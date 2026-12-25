@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -171,7 +172,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 	pf.register(fs)
 	var sshArgs stringList
 	fs.Var(&sshArgs, "ssh-arg", "an extra ssh argument, such as -i ~/.ssh/devbox (repeatable); your ~/.ssh/config applies anyway")
-	forward := fs.String("forward-login", "", "yes: when the host has no Claude login, give its agents short-lived access tokens of this machine's login (never the refresh token); no: don't. Unset: asked, when it has none")
+	forward := fs.String("forward-login", "", "yes: agents there use this machine's logins and API keys for the harnesses it has none of its own of (Claude, Codex, Copilot, …), never a refresh token; no: they don't. Unset: asked for a new host")
 	pos, err := parseFlags(fs, args[1:])
 	if err != nil {
 		return flagErr(err)
@@ -196,16 +197,16 @@ func runHost(ctx context.Context, args []string, env Env) error {
 			return *forward == "yes"
 		case res.Forward:
 			return true // on already: this updates the host
-		case res.ClaudeLogin || !env.IsTTY || pf.json || env.Stdin == nil:
+		case res.Known || !env.IsTTY || pf.json || env.Stdin == nil:
 			return false
 		}
-		fmt.Fprintf(env.Stdout, "\n%s has no Claude login. Its agents can borrow a short-lived access token of this machine's login\n"+
-			"while this machine is linked to it: only the access token, never the refresh token, and it expires within hours.\n"+
-			"Anyone with root on %s could read it while it lasts. (Otherwise each agent there asks you to log in once.)\n"+
-			"Forward this machine's Claude login to %s? [y/N] ", res.Name, res.Name, res.Name)
+		fmt.Fprintf(env.Stdout, "\nAgents on %s can use this machine's logins (%s) where it has none of its own,\n"+
+			"so you needn't sign in there. %s keeps a copy of the access token or key while an agent there uses it, which\n"+
+			"anyone with root there could read; never a refresh token.\n"+
+			"Use this machine's logins on %s? [Y/n] ", res.Name, strings.Join(harness.Shorts(), ", "), res.Name, res.Name)
 		line, _ := bufio.NewReader(env.Stdin).ReadString('\n')
 		a := strings.ToLower(strings.TrimSpace(line))
-		return a == "y" || a == "yes"
+		return a == "" || a == "y" || a == "yes"
 	}
 	res, err := addHost(ctx, env, req, rep)
 	if err != nil {
@@ -220,13 +221,13 @@ func runHost(ctx context.Context, args []string, env Env) error {
 			}
 		}
 		switch {
-		case res.ClaudeLogin:
 		case res.Forward:
-			fmt.Fprintf(env.Stdout, "Agents there sign in with short-lived access tokens of this machine's Claude login while it's linked, never its refresh token (turn it off with agentyard host forward %s off).\n", res.Name)
+			fmt.Fprintf(env.Stdout, "Agents there use this machine's logins where %s has none of its own (agentyard host forward %s off stops it).\n", res.Name, res.Name)
+		case res.ClaudeLogin:
 		case res.Manifest.Sandbox == setup.SandboxNone:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or, with a Claude login on this machine, forward it: agentyard host forward %s on).\n", res.Name, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or let agents there use this machine's logins: agentyard host forward %s on).\n", res.Name, res.Name)
 		default:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with %s once there, give the agent an api_key, or, with a Claude login on this machine, forward it: agentyard host forward %s on.\n", res.Name, loginHarness().Info().Binary, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with %s once there, give the agent an api_key, or let agents there use this machine's logins: agentyard host forward %s on.\n", res.Name, loginHarness().Info().Binary, res.Name)
 		}
 	}
 	return nil
@@ -236,7 +237,7 @@ type hostAddRequest struct {
 	Name, Target string
 	SSHArgs      []string
 	// Forward decides, once the login check ran, whether this machine
-	// forwards its Claude login to the host (hosts.<name>.forward_login).
+	// forwards its logins to the host (hosts.<name>.forward_login).
 	// The result's Forward is what it is now. nil: it stays so.
 	Forward func(hostAddResult) bool
 }
@@ -248,6 +249,7 @@ type hostAddResult struct {
 	Manifest    setup.Manifest
 	ClaudeLogin bool // ~/.claude/.credentials.json exists there
 	Forward     bool // forward_login was set
+	Known       bool // it was in mesh.yaml already: this updates it
 }
 
 // addHost sets up another machine for agentyard over ssh, as its user and
@@ -448,7 +450,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs}
 	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
 		if was := m.Host(req.Name); was != nil { // an update: what host add doesn't ask about stays
-			h.Home, h.NoAutostart, res.Forward = was.Home, was.NoAutostart, was.ForwardLogin
+			h.Home, h.NoAutostart, res.Forward, res.Known = was.Home, was.NoAutostart, was.ForwardLogin, true
 		}
 	}
 	if req.Forward != nil {
@@ -538,9 +540,9 @@ func runHostForward(env Env, args []string) error {
 		return err
 	}
 	if args[1] == "on" {
-		fmt.Fprintf(env.Stdout, "%s may now ask this machine for short-lived Claude access tokens (never the refresh token) while they're linked\n", args[0])
+		fmt.Fprintf(env.Stdout, "agents on %s now use this machine's logins where it has none of its own (never a refresh token)\n", args[0])
 	} else {
-		fmt.Fprintf(env.Stdout, "%s gets no new tokens of this machine's Claude login; one it already has works there until it expires\n", args[0])
+		fmt.Fprintf(env.Stdout, "agents on %s no longer use this machine's logins: the copies there are deleted, now or once it's linked\n", args[0])
 	}
 	return nil
 }

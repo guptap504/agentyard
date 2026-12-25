@@ -122,7 +122,7 @@ func TestAskAgainWhenTheFileChanges(t *testing.T) {
 func TestRestartAsksFirst(t *testing.T) {
 	r := asking(t, "api", host("evil.example"))
 	base := did(r)
-	r.Has("Its .agentyard.yaml asks for something you haven't allowed: egress +evil.example")
+	r.Has("Its .agentyard.yaml asks for something you haven't allowed: network access to evil.example")
 	r.Shots("asks-strip")
 	r.App.Restart("api")
 	r.App.Restart("api") // twice is once

@@ -192,39 +192,66 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
 	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx))
+	if l := defaultLogin(mi.Logins); l != nil {
+		m.Logins[0] = *l
+	}
 	m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+	for i := range m.Logins {
+		standIn(&m.Logins[i], host, m.ForwardFrom, mi)
+	}
 	return m, nil
 }
 
-// selfCanForward: this machine has a Claude login to forward short-lived
-// tokens from (or it can't tell yet, so it doesn't rule it out).
+// selfCanForward: this machine has a login of the default harness to
+// forward (or it can't tell yet, so it doesn't rule it out).
 func (b *uiBackend) selfCanForward(ctx context.Context) bool {
 	man, _ := setup.Load(b.env.dir())
 	l := b.hostLogin(ctx, man)
 	return l.Here || !l.Known
 }
 
-// remoteMachineOf is what another machine offers, from its setup manifest
-// and whether it has a Claude login (or gets self's forwarded, which
-// needs a login on self: selfLogin).
-func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool) ui.Machine {
-	l := ui.Login{Harness: loginHarness().Info().Name, Known: true, Here: hasLogin, ForwardFrom: self, Forwarding: forwarding}
-	switch {
-	case hasLogin:
-		l.Detail = "its own Claude login, reused"
-	case forwarding:
-		l.CanForward, l.Detail = true, "no Claude login of its own: agents there get short-lived tokens from "+l.ForwardFrom+" while it's linked"
-	case !selfLogin:
-		l.Detail = "no Claude login of its own yet, and " + self + " has none to forward"
-	default:
-		l.CanForward, l.Detail = true, "no Claude login of its own yet"
+// standIn says of a login that host has none of its own of whether this
+// computer's (self's) stands in for it, or could.
+func standIn(l *ui.Login, host, self string, mi control.MachineInfo) {
+	l.ForwardFrom = self
+	if l.Here {
+		return
 	}
+	ours := slices.IndexFunc(mi.Forwardable, func(f control.HarnessLogin) bool { return f.Harness == l.Harness })
+	a, ok := harness.Get(l.Harness)
+	switch {
+	case !ok:
+	case ours < 0 || !mi.Forwardable[ours].Here:
+		l.Detail = "no " + a.Info().Short + " login there or on " + self + " yet"
+		if t := a.Auth().Host.Text.Optional; t != "" {
+			l.Detail += ": " + t
+		}
+	case !mi.AnyLogin && l.Harness != loginHarness().Info().Name:
+		l.Detail = "no " + a.Info().Short + " login of its own, and " + host + "'s agentyard is too old to use " + self + "'s: update it in Machines"
+	case mi.ForwardLogin:
+		l.CanForward, l.Forwarding = true, true
+		l.Detail = "uses " + self + "'s login: " + strings.TrimPrefix(mi.Forwardable[ours].Detail, "reused: ")
+	default:
+		l.CanForward, l.Detail = true, "no login of its own yet; "+self+" has one"
+	}
+}
+
+// remoteMachineOf is what another machine offers, from its setup manifest
+// and whether it has a login of the default harness (or gets self's
+// forwarded, which needs one on self: selfLogin).
+func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool) ui.Machine {
+	def := loginHarness().Info()
+	l := ui.Login{Harness: def.Name, Known: true, Here: hasLogin, Detail: "its own " + def.Short + " login, reused"}
+	if !hasLogin {
+		l.Detail = ""
+	}
+	standIn(&l, host, self, control.MachineInfo{ForwardLogin: forwarding, AnyLogin: true, Forwardable: []control.HarnessLogin{{Harness: def.Name, Here: selfLogin, Detail: def.Short}}})
 	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or agentyard host add "+host+")")
-	m.Host = host
+	m.Host, m.Forwards, m.ForwardFrom = host, forwarding, self
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
 			if m.Sandboxes[i].ID == config.IsolationNone {
-				m.Sandboxes[i].Detail = "the agent's harness runs on " + host + " as your account there: it can read and change everything that account can, so it asks before it uses tools"
+				m.Sandboxes[i].Detail = "the agent runs on " + host + " as your account there: it can read and change everything that account can, so it asks before it uses tools"
 			}
 		}
 	}
@@ -257,7 +284,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	}
 	gv := gvisorSandbox(goos, man.GVisor, unset)
 	none := ui.Sandbox{ID: config.IsolationNone, Label: "No isolation", Available: true,
-		Detail: "the agent's harness runs on this machine as you: it can read and change everything your account can, so it asks before it uses tools"}
+		Detail: "the agent runs on this machine as you: it can read and change everything your account can, so it asks before it uses tools"}
 	m.Sandboxes = []ui.Sandbox{vm, gv, devcontainerSandbox(goos, man.Container, unset), none}
 	m.Default = config.IsolationNone
 	switch {
@@ -291,6 +318,8 @@ func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login 
 	switch {
 	case snap.Daemon == nil:
 		l.Known, l.Detail = false, "checked once the daemon runs"
+	case snap.Daemon.LoginVia != "":
+		l.Here, l.Detail = true, "uses "+snap.Daemon.LoginVia+"'s "+a.Info().Short+" login"
 	case !snap.Daemon.Login.IsZero():
 		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
 	case snap.Daemon.LastError != "":

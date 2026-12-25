@@ -107,6 +107,9 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.far.measured(); err != nil {
 		t.Fatal(err)
 	}
+	if w.real {
+		return w
+	}
 	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
 		t.Fatal(err)
 	}
@@ -134,9 +137,7 @@ func TestRemoteVM(t *testing.T) {
 	}
 	for i, h := range harness.Names() {
 		add(h, []string{"reuse", "api_key", "login"}[i%3])
-		if h == harness.DefaultName() { // the one whose login can be
-			add(h, "forward")
-		}
+		add(h, "forward")
 	}
 	w := farWorld(t, target, cells)
 	if w == nil {
@@ -163,7 +164,7 @@ func (w *world) addMachine(name, target string) error {
 	if err := w.click(want{Role: "button", Label: "Set it up"}); err != nil {
 		return err
 	}
-	if _, err := w.find(want{Role: "button", Label: "Done"}, 5*time.Minute); err != nil {
+	if _, err := w.find(want{Role: "button", Label: "Done"}, 10*time.Minute); err != nil {
 		return errors.Join(err, errors.New(tail(w.texts(), 900)))
 	}
 	if err := w.click(want{Role: "button", Label: "Done"}); err != nil {

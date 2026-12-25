@@ -314,7 +314,7 @@ func TestRemovingAsks(t *testing.T) {
 	r := open(t, uitest.Options{}, "README.md")
 	r.Type("mine ")
 	remove := func() {
-		r.Choose("web", "Remove from the mesh…")
+		r.Choose("web", "Remove from agentyard…")
 		r.Settle()
 	}
 	remove()

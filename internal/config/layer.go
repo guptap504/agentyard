@@ -232,9 +232,9 @@ type HarnessAuth struct {
 // AuthModes are the auth modes a harness entry may name (§6).
 var AuthModes = []string{"api_key", "reuse", "login", AuthForward}
 
-// AuthForward: a short-lived access token from the machine you work on
-// (the one whose daemon links to this one), never its refresh token; for
-// a machine with no login of its own.
+// AuthForward: the harness's login on the machine you work on (the one whose
+// daemon links to this one), never its refresh token, when this machine has
+// none of its own. reuse does the same; forward says it's meant.
 const AuthForward = "forward"
 
 // Isolation levels (isolation:). Unset is the best the machine has.
@@ -253,8 +253,21 @@ var Isolations = []string{IsolationVM, IsolationGVisor, IsolationContainer, Isol
 // SecretRef points at a secret on the host. agentyard reads it at spawn; the
 // value never appears in config, command lines, templates or the VM.
 type SecretRef struct {
-	Scheme string `json:"scheme"` // keychain, env or file
-	Name   string `json:"name"`   // keychain service[/account], env var, or file path
+	Scheme string `json:"scheme"` // keychain, env, file or machine
+	Name   string `json:"name"`   // keychain service[/account], env var, file path, or machine
+}
+
+// RefMachine is the scheme of a key that's kept on the computer that dials
+// this machine (machine:<its name>): that one's mesh.yaml has, in the
+// agent's entry, where. It's read there and forwarded, as its logins are.
+const RefMachine = "machine"
+
+// OnMachine is the computer the secret is kept on ("": this one).
+func (r SecretRef) OnMachine() string {
+	if r.Scheme == RefMachine {
+		return r.Name
+	}
+	return ""
 }
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
@@ -866,8 +879,13 @@ func parseSecretRef(s string) (SecretRef, error) {
 	switch scheme {
 	case "keychain", "env", "file":
 		return SecretRef{Scheme: scheme, Name: name}, nil
+	case RefMachine:
+		if err := ValidName(name); err != nil {
+			return SecretRef{}, fmt.Errorf("machine: names the computer that dials this one and keeps the key: %w", err)
+		}
+		return SecretRef{Scheme: scheme, Name: name}, nil
 	}
-	return SecretRef{}, fmt.Errorf("unknown secret scheme %q: use keychain:, env: or file:", scheme)
+	return SecretRef{}, fmt.Errorf("unknown secret scheme %q: use keychain:, env: or file: (or machine:<name> for a key kept on the computer that dials this one)", scheme)
 }
 
 // redact keeps an accidentally pasted secret out of error messages.

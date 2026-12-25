@@ -215,7 +215,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -494,7 +494,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.Tabs(ctx, tp)
 	case "canvas":
 		return l.d.canvasFromLink(ctx, host, p.Params)
-	case control.MethodFileList, control.MethodFileRead, control.MethodFileWrite, control.MethodFileStat:
+	case control.MethodFileList, control.MethodFileRead, control.MethodFileWrite, control.MethodFileStat, control.MethodFileNames:
 		return l.d.filesFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodKeys:
 		return l.d.keysFromLink(p.Params)
@@ -650,7 +650,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if p := c.Peers; p != nil {
 			lc.Peers = &link.CardPeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}
@@ -673,7 +673,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if p := c.Peers; p != nil {
 			rc.Peers = &broker.RemotePeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}
@@ -691,7 +691,12 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	l.d.Broker.RemoteCards(host, out)
 }
 
-func (l *linkLocal) LinkChanged(host string, up bool) { l.d.Broker.RemoteLinkChanged(host, up) }
+func (l *linkLocal) LinkChanged(host string, up bool) {
+	l.d.Broker.RemoteLinkChanged(host, up)
+	if up {
+		l.d.lookAtForwarded() // it may have what agents here wait for
+	}
+}
 
 func (l *linkLocal) Acked(host, method string, params, result json.RawMessage) {
 	if method != link.MethodTask {
@@ -715,33 +720,6 @@ func (l *linkLocal) Failed(host, method string, params json.RawMessage, e *wire.
 	}
 }
 
-// Login answers a host this daemon dialled: a short-lived access token of
-// this machine's login of a harness that forwards, if mesh.yaml says to
-// forward it there
-// (hosts.<host>.forward_login: true). Never the refresh token: the source
-// doesn't even decode it. Every answer is audited, without the token.
-func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) (link.LoginResult, error) {
-	l.d.ReloadConfig()
-	h := l.d.Broker.Mesh().Host(host)
-	fwd := harness.NamesOf(harness.Where(func(a harness.Adapter) bool { return a.Auth().Forward }))
-	switch {
-	case !slices.Contains(fwd, p.Harness):
-		return link.LoginResult{}, fmt.Errorf("forwarding a %s login isn't supported; only %s", p.Harness, strings.Join(fwd, ", "))
-	case h == nil || !h.ForwardLogin:
-		return link.LoginResult{}, fmt.Errorf("%s doesn't forward its %s login to %s: turn it on for %s in the app, or set forward_login: true under hosts.%s in its mesh.yaml", l.d.Broker.Mesh().SelfName(), short(p.Harness), host, host, host)
-	case l.d.own[p.Harness] == nil:
-		return link.LoginResult{}, fmt.Errorf("this daemon has no %s login source", short(p.Harness))
-	}
-	lg, err := l.d.own[p.Harness].Login(ctx)
-	if err != nil {
-		return link.LoginResult{}, fmt.Errorf("no %s login here to forward: %w", short(p.Harness), err)
-	}
-	l.d.Broker.AuditEntry(audit.Entry{Kind: "login_forwarded", Detail: map[string]any{"host": host, "harness": p.Harness, "expires": lg.Expires().UTC().Format(time.RFC3339)}})
-	l.d.log.Info("forwarded a short-lived "+short(p.Harness)+" access token", "host", host, "expires", lg.Expires().Format(time.RFC3339))
-	return link.LoginResult{AccessToken: lg.AccessToken, ExpiresAt: lg.ExpiresAt, Scopes: lg.Scopes,
-		SubscriptionType: lg.SubscriptionType, RateLimitTier: lg.RateLimitTier}, nil
-}
-
 // Machine says what this machine, or a host it dials, offers agents.
 func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.MachineInfo, error) {
 	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
@@ -753,10 +731,10 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		if err := d.control(ctx, p.Host, "machine", control.MachineParams{SSH: p.SSH, SSHHosts: p.SSHHosts}, &mi); err != nil {
 			return mi, err
 		}
-		mi.ForwardLogin = h.ForwardLogin
+		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx)
 		return mi, nil
 	}
-	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH}
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true}
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := d.macPerms(ctx)
 		mi.MacPerms = &st
@@ -769,7 +747,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		mi.Manifest = b
 	}
 	mi.Logins = d.hostLogins(ctx)
-	// The login a linked machine could forward (the default harness's).
+	// For an app from before Logins.
 	if src := d.own[harness.DefaultName()]; src != nil {
 		if lg, err := src.Login(ctx); err == nil {
 			mi.ClaudeLogin, mi.LoginDetail = true, "token "+creds.ExpiryText(lg.Expires(), time.Now())
@@ -789,7 +767,7 @@ func (d *Daemon) Models(ctx context.Context, p control.ModelsParams) (control.Mo
 		}
 		var r control.ModelsResult
 		err := d.control(ctx, p.Host, control.MethodModels, control.ModelsParams{Harness: p.Harness}, &r)
-		return r, err
+		return d.withForwarded(ctx, p, r, err)
 	}
 	ms, err := setup.ListModels(ctx, setup.Options{Home: d.o.Dir, User: d.o.UserHome}, p.Harness)
 	r := control.ModelsResult{Models: []control.ModelInfo{}}

@@ -2,6 +2,7 @@ package add_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -36,15 +37,19 @@ func TestAddHere(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Has("Isolation: smolvm microVM (automatic)", "Login: the login already on this computer", "Nothing in the folder changes")
-	if !r.Off("Check") {
+	if !r.Off("Add and start") {
 		t.Error("Check with no folder")
 	}
 	r.Click("Choose…")
 	r.Has("Left empty, it's my-shop, from the folder")
-	r.Until("the folder's toolchain", func() bool { return r.HasText("in go.mod") })
+	r.Until("the folder's toolchain", func() bool { return r.HasText("Go, from go.mod") })
+	r.Hasnt("Description", "How it takes work", "Runs")
 	r.Shots("add-project")
+	r.Click("More options")
+	r.Has("in go.mod")
+	r.Shots("add-project-more")
 	r.Fill("Description", "Sells things")
-	r.Click("Check")
+	r.Click("Review")
 	r.Has("Add my-shop?", "/code/My Shop", "smolvm microVM (automatic)", "The login already on this computer", "Go 1.27", "Description", "It adds this to ~/.agentyard/mesh.yaml, then the settings under Also")
 	if len(r.Daemon.Calls()) != 0 {
 		t.Errorf("Check wrote something: %q", r.Daemon.Calls())
@@ -69,7 +74,7 @@ func TestAddStartsBeforeItsStateIsKnown(t *testing.T) {
 		r.App.AddProject.Set(&app.AddProject{})
 		r.Settle()
 		r.Fill("Folder", "~/code/new")
-		r.Click("Check")
+		r.Click("Review")
 		if slow { // its page is still asking for the session of a running agent
 			time.AfterFunc(500*time.Millisecond, r.Daemon.Hold("OpenRunning"))
 		}
@@ -92,8 +97,7 @@ func TestNoLoginOfItsOwnWithoutIsolation(t *testing.T) {
 	r.Click("No isolation")
 	r.Has("so a sign-in in its window is for the whole computer")
 	r.Click("Log in once in its window")
-	r.Click("Check")
-	r.Click("Add and start new")
+	r.Click("Add and start")
 	if v := settings(r, "new"); v.Auth == "login" {
 		t.Error("it can still be chosen")
 	}
@@ -114,35 +118,45 @@ func TestProblems(t *testing.T) {
 	for name, want := range map[string]string{"devbox": "devbox is a machine's name", "Shop": "Lowercase letters, digits and dashes", "api": "api is already an agent"} {
 		r.Fill("Name", name)
 		r.Has(want)
-		if !r.Off("Check") {
-			t.Errorf("Check with the name %s", name)
+		if !r.Off("Add and start") {
+			t.Errorf("It can be added with the name %s", name)
 		}
 	}
 	// etl is devbox's: here the name is free.
 	r.Fill("Name", "etl")
 	r.Hasnt("already an agent")
 	r.Daemon.Fail("PlanAdd", errors.New("~/code/new isn't a folder"))
-	r.Click("Check")
+	r.Click("Add and start")
 	r.Has("~/code/new isn't a folder", "Add a project")
 }
 
-// A machine with no login asks how the agent logs in; none is guessed.
-func TestAsksForALogin(t *testing.T) {
-	r := rig(t, func(m *coretest.Mesh) {
+// noLogins leaves this computer with those harnesses' logins alone.
+func noLogins(but ...string) func(m *coretest.Mesh) {
+	return func(m *coretest.Mesh) {
 		v := m.Machines[""]
 		for i := range v.Logins {
-			v.Logins[i].Here, v.Logins[i].Detail = false, "not signed in"
+			if !slices.Contains(but, v.Logins[i].Harness) {
+				v.Logins[i].Here, v.Logins[i].Detail = false, "not signed in"
+			}
 		}
-	})
+	}
+}
+
+// With no login on this computer a project can be added at once: its start
+// opens the sign-in. The form says so, and another way can be chosen.
+func TestNoLoginYet(t *testing.T) {
+	r := rig(t, noLogins())
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
-	r.Has("Login: none found, choose one", "Choose how it logs in first.")
-	if !r.Off("Check") {
-		t.Error("Check with no login")
+	r.Has("Login: none yet, you sign in to Claude Code as it starts")
+	r.Hasnt("Choose how it logs in first.", "choose one")
+	if r.Off("Add and start") {
+		t.Error("held up for a login that its start asks for")
 	}
-	r.Click("Choose how it logs in first.")
-	r.Has("No login to reuse was found on ")
+	r.Click("Change")
+	r.Hasnt("No login to reuse was found on ")
+	r.Has("a start asks you to sign in there first")
 	r.Shots("add-login")
 	r.Click("API key")
 	r.Has("Say where its API key is kept first.", "Say where the key is kept")
@@ -152,7 +166,7 @@ func TestAsksForALogin(t *testing.T) {
 	r.Hasnt("sk-fake", "0123456789")
 	r.Fill("Where the API key is kept", "env:FAKE_KEY")
 	r.Hasnt("so it wasn't kept", "Say where its API key is kept first.")
-	r.Click("Check")
+	r.Click("Review")
 	r.Has("Where its API key is")
 	r.Click("Add and start new")
 	if v := settings(r, "new"); v.Auth != "api_key" || v.APIKey != "env:FAKE_KEY" {
@@ -160,8 +174,93 @@ func TestAsksForALogin(t *testing.T) {
 	}
 }
 
+// The form starts with a harness this computer is signed in to when the
+// default one has no login here. The user's own choice stays, and closing
+// the form then asks nothing.
+func TestSuggestsASignedInHarness(t *testing.T) {
+	r := rig(t, noLogins("codex"), func(m *coretest.Mesh) { m.Snap.Links[0].Up = true })
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Has("Codex CLI", "Login: the login already on this computer")
+	r.Click("devbox") // none of this computer's logins are there
+	r.Hasnt("Codex CLI")
+	r.Click("This computer")
+	r.Click("Cancel")
+	r.Hasnt("Its folder is all it needs", "Discard")
+
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Add and start")
+	if v := settings(r, "new"); v.Harness != "codex" {
+		t.Errorf("harness %q", v.Harness)
+	}
+
+	r = rig(t) // signed in to the default one, too
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Has("unless the project or your defaults say otherwise")
+}
+
+// Cancel while it looks at the folder adds nothing.
+func TestClosedWhileItLooks(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	release := r.Daemon.Hold("PlanAdd")
+	if err := r.Tester.Click("Add and start"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	if !r.Off("Review") || !r.Off("Add and start") {
+		t.Error("it can be pressed again")
+	}
+	if err := r.Tester.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	release()
+	r.Settle()
+	if r.Daemon.Called("Add new") {
+		t.Error("it was added after Cancel")
+	}
+}
+
+// An add that failed may have been done all the same (its answer was lost):
+// the same form asks for that one again, a changed one is worked out anew.
+func TestAddTriedAgain(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Daemon.Fail("Add", errors.New("the link went down before the answer"))
+	r.Click("Add and start")
+	r.Has("the link went down before the answer", "Its folder is all it needs")
+	r.Daemon.Fail("Add", nil)
+	r.Daemon.Fail("PlanAdd", errors.New("worked out again"))
+	r.Click("More options")
+	r.Fill("Description", "Sells things.")
+	r.Click("Add and start")
+	r.Has("worked out again")
+	r.Fill("Description", "")
+	r.Click("Add and start")
+	r.Until("its start", func() bool { return r.Daemon.Called("Open new") })
+}
+
+// "Choose a folder…" is the system's picker at once, with the form under it.
+func TestChooseAFolderPicks(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards, m.Snap.Links = nil, nil })
+	r.Sys.Folder = "/code/shop"
+	r.Click("Choose a folder…")
+	r.Has("Add a project", "Left empty, it's shop, from the folder")
+	if r.Off("Add and start") {
+		t.Error("there's something left to say")
+	}
+}
+
 // A login the chosen model may do without isn't asked for: the way to sign
-// in is there, and Check works.
+// in is there, and it can be added.
 func TestOptionalLogin(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) {
 		v := m.Machines[""]
@@ -174,7 +273,7 @@ func TestOptionalLogin(t *testing.T) {
 	r.Fill("Folder", "~/code/new")
 	r.Has("Login: none, for the models that need none")
 	r.Hasnt("Choose how it logs in first.")
-	if r.Off("Check") {
+	if r.Off("Add and start") {
 		t.Error("held up for a login it may not need")
 	}
 }
@@ -185,11 +284,13 @@ func TestNoIsolation(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
-	r.Has("Isolation: No isolation (automatic)", "With no isolation it uses its machine's own tools")
+	r.Has("Isolation: No isolation (automatic)")
+	r.Click("More options")
+	r.Has("With no isolation it uses its machine's own tools")
 	r.Click("Change")
 	r.Has("Automatic means no isolation here", "The agent runs as you", "Unavailable: the download failed.")
 	r.Shots("add-none")
-	r.Click("Check")
+	r.Click("Review")
 	r.Has("Automatic means no isolation here", "Its machine's own (no isolation)")
 }
 
@@ -229,15 +330,56 @@ func TestAddThere(t *testing.T) {
 	r.Fill("Name", "infra")
 	r.Has("infra is already an agent on devbox")
 	r.Fill("Name", "")
-	// It has no login, so the form asks; a forwarded token will do.
+	// It has no login, so the form asks; this computer's will do.
 	r.Click("Choose how it logs in first.")
 	// The machine gets none until that's turned on for it.
-	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login")
-	r.Click("Short-lived token from " + forms.Here())
-	r.Click("Check")
-	r.Click("Add and start shop")
+	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login", "Use "+forms.Here()+"'s logins on devbox")
+	r.Click("Login of " + forms.Here())
+	r.Click("Add and start")
 	r.Called("Add shop")
 	if v := settings(r, "shop@devbox"); v.Auth != "forward" || v.Host != "devbox" {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// A machine that has no login of its own needs one click at most: then an
+// agent there uses this computer's, and the form says so.
+func TestAddThereWithThisComputersLogin(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Fill("Folder", "~/shop")
+	r.Click("Isolation & login")
+	r.Click("Use " + forms.Here() + "'s logins on devbox")
+	r.Called("ForwardLogin devbox true")
+	r.Has("Use studio's login", "devbox has none of its own, so there's nothing to sign in to.")
+	r.Hasnt("Login of studio", "No login to reuse was found", "Use "+forms.Here()+"'s logins on devbox")
+	r.Shots("add-forwarded")
+	r.Click("API key")
+	r.Has("Kept on studio", "Kept on devbox")
+	r.Fill("Where the API key is kept", "env:SHOP_KEY")
+	r.Click("Add and start")
+	r.Called("Add shop")
+	if v := settings(r, "shop@devbox"); v.Auth != "api_key" || v.APIKey != "env:SHOP_KEY" || !v.KeyHere {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// Once a machine uses this computer's logins, as one added here does, an agent
+// there is its folder and one button: nothing is asked about its login.
+func TestAddThereIsOneButton(t *testing.T) {
+	r := rig(t)
+	if err := r.App.Core.ForwardLogin("devbox", true); err != nil {
+		t.Fatal(err)
+	}
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Fill("Folder", "~/shop")
+	r.Has("studio's login")
+	r.Hasnt("Choose how it logs in first.", "no login yet")
+	r.Click("Add and start")
+	r.Until("its start", func() bool { return r.Daemon.Called("Open shop@devbox") })
+	if v := settings(r, "shop@devbox"); v.Auth != "" || v.Host != "devbox" {
 		t.Errorf("settings %+v", v)
 	}
 }
@@ -259,8 +401,8 @@ func TestNoKeyLeaves(t *testing.T) {
 	r.Shots("add-mcp-key")
 	r.Click("Agent")
 	r.Fill("Folder", "~/shop")
-	if !r.Off("Check") {
-		t.Error("it can be checked")
+	if !r.Off("Add and start") {
+		t.Error("it can be added")
 	}
 }
 
@@ -270,13 +412,15 @@ func TestCloseWhileAdding(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
-	r.Click("Check")
 	release := r.Daemon.Hold("Add")
-	if err := r.Tester.Click("Add and start new"); err != nil {
+	if err := r.Tester.Click("Add and start"); err != nil {
 		t.Fatal(err)
 	}
-	r.Frame()
-	r.Has("You can close this")
+	for end := time.Now().Add(10 * time.Second); !r.HasText("You can close this: it's added and started all the same.") && time.Now().Before(end); time.Sleep(time.Millisecond) {
+		r.App.Drain()
+		r.Frame()
+	}
+	r.Has("You can close this", "Its folder is all it needs") // the form stays while it's written
 	if err := r.Tester.Click("Close"); err != nil {
 		t.Fatal(err)
 	}
@@ -300,6 +444,7 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
+	r.Click("More options")
 	r.Fill("Description", "x")
 	r.Sys.Answer = func(q native.Question) int { return q.Cancel }
 	r.Key(0, ui.KeyEscape)
@@ -309,8 +454,7 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 		t.Fatalf("asked %+v", q)
 	}
 	r.Daemon.Fail("SaveSettings", errors.New("the disk is full"))
-	r.Click("Check")
-	r.Click("Add and start new")
+	r.Click("Add and start")
 	r.Has("Added new, but its other settings weren't saved", "the disk is full")
 	if r.Daemon.Called("Start new") {
 		t.Error("started without its settings")
@@ -327,11 +471,49 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	}
 }
 
+// What has defaults is folded, says in a line what's set there, opens when
+// something in it needs an answer, and is folded again for the next form.
+func TestMoreOptions(t *testing.T) {
+	r := rig(t)
+	open := func() {
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		r.Has("Folder", "Name", "Agent", "Isolation: smolvm microVM (automatic)", "More options")
+		r.Hasnt("How it takes work", "Model", "Description", "Toolchains", "Runs")
+	}
+	open()
+	r.Fill("Folder", "~/code/new")
+	r.Click("More options")
+	r.Click("web")
+	r.Fill("Model", "big-1")
+	r.Fill("Instructions", "Run make test.")
+	r.Click("Isolation & login")
+	r.Click("Agent")
+	r.Has("Instructions") // still open
+	r.Click("More options")
+	r.Has("Messages web · ", "model big-1 · instructions")
+	r.Hasnt("Instructions")
+	r.Click("More options")
+	r.Fill("Model", "big 1")
+	r.Click("More options")
+	r.Hasnt("Model")
+	r.Click("Its model ID has a space in it.")
+	r.Settle()
+	if !r.Focused("Model") {
+		t.Error("the model isn't at the keyboard")
+	}
+	r.Fill("Model", "")
+	r.App.AddProject.Set(nil)
+	r.Settle()
+	open()
+}
+
 // The model comes from the harness, asked where it runs.
 func TestModels(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Models = []uib.Choice{{ID: "big-1", Label: "Big"}} })
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
+	r.Click("More options")
 	r.Click("Ask it")
 	r.Has("1 model listed by ")
 	r.Daemon.Fail("Models", errors.New("not signed in"))
@@ -382,7 +564,7 @@ func TestAddAgainAfterAFailure(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "/code/shop")
-	r.Click("Check")
+	r.Click("Review")
 	r.Daemon.Fail("Add", errors.New("no space left on device"))
 	r.Click("Add and start shop")
 	r.Has("no space left on device")
@@ -399,29 +581,25 @@ func TestCheckErrorIsOfItsFolder(t *testing.T) {
 	r.Settle()
 	r.Fill("Folder", "/code/nope")
 	r.Daemon.Fail("PlanAdd", errors.New("no folder at /code/nope"))
-	r.Click("Check")
+	r.Click("Review")
 	r.Has("no folder at /code/nope")
 	r.Daemon.Fail("PlanAdd", nil)
 	r.Fill("Folder", "/code/shop")
 	r.Hasnt("no folder at /code/nope")
-	r.Click("Check")
+	r.Click("Review")
 	r.Has("Add shop?")
 }
 
 // What the button asks for is under the isolations: it's brought into sight,
 // on that tab already too.
 func TestAskedForInSight(t *testing.T) {
-	m := coretest.Sample()
-	for i := range m.Machines[""].Logins {
-		m.Machines[""].Logins[i].Here = false
-	}
-	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1000, Height: 560})
-	r.App.AddProject.Set(&app.AddProject{})
+	r := uitest.New(t, uitest.Options{Mesh: coretest.Sample(), Width: 1000, Height: 560})
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
 	for range 2 {
 		r.Click("Choose how it logs in first.")
-		if login, check := find(t, r, "Reuse this machine's login"), find(t, r, "Check"); login.Y+login.H > check.Y {
+		if login, check := find(t, r, "Reuse its login"), find(t, r, "Add and start"); login.Y+login.H > check.Y {
 			t.Errorf("what it asks for, at %v, is under the foot at %v", login.Y, check.Y)
 		}
 	}

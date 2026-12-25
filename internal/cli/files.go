@@ -15,6 +15,7 @@ type filer interface {
 	FileRead(ctx context.Context, p control.FileParams) (control.FileContent, error)
 	FileWrite(ctx context.Context, p control.FileWriteParams) (control.FileWritten, error)
 	FileStat(ctx context.Context, p control.FileParams) (control.FileStat, error)
+	FileNames(ctx context.Context, p control.FileParams) (control.FileNames, error)
 }
 
 // files is the daemon's file calls, and agent (an address) as their host
@@ -155,4 +156,13 @@ func (b *uiBackend) GitDo(ctx context.Context, agent string, q control.GitDoPara
 	q.GitParams = p
 	st, err := g.GitDo(ctx, q)
 	return st, gitOlder(err)
+}
+
+func (b *uiBackend) FileNames(ctx context.Context, agent string) (control.FileNames, error) {
+	f, p, err := b.files(ctx, agent, "")
+	if err != nil {
+		return control.FileNames{}, err
+	}
+	r, err := f.FileNames(ctx, p)
+	return r, older(err)
 }

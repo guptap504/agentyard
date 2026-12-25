@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strings"
@@ -39,9 +40,13 @@ type Local interface {
 	// host's user (only asked on sessions the other host dialled).
 	Control(ctx context.Context, host string, p ControlParams) (any, error)
 	// Login answers a host that this daemon dialled and that has no login
-	// of its own: a short-lived access token, if this host forwards its
-	// login to that one (hosts.<host>.forward_login).
+	// of its own: this host's, if it forwards its logins to that one
+	// (hosts.<host>.forward_login).
 	Login(ctx context.Context, host string, p LoginParams) (LoginResult, error)
+	// Forwards is whether this host forwards its logins to host, one it
+	// dials; Forwarding that host, which dialled in, says whether it does.
+	Forwards(host string) bool
+	Forwarding(host string, on bool)
 
 	// Cards is what this host shares with host now (Trace.Local and
 	// Task.Local/OriginHost filled in; the Manager turns them into ids).
@@ -228,8 +233,13 @@ func (m *Manager) sync(ctx context.Context) {
 			p.stop = nil
 		}
 		if !ok {
-			if p.cur != nil {
-				go p.cur.close(fmt.Errorf("%s was removed from hosts:", name))
+			if s := p.cur; s != nil {
+				go func() {
+					if s.dialed { // what it has of our logins goes with it
+						s.tellForwards(false)
+					}
+					s.close(fmt.Errorf("%s was removed from hosts:", name))
+				}()
 			}
 			delete(m.peers, name)
 			m.o.Log.Info("link: host removed from mesh.yaml", "host", name)
@@ -588,6 +598,9 @@ func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b
 			_ = m.o.Store.pinHost(p.name, hostID)
 		}
 		m.o.Local.LinkChanged(p.name, true)
+		if s.dialed {
+			s.tellForwards(m.o.Local.Forwards(p.name))
+		}
 		m.sendSnapshot(p, s)
 	}()
 	go func() {
@@ -703,6 +716,21 @@ func (m *Manager) process(s *session, msg *wire.Message) {
 			}
 			s.respond(msg.ID, res)
 		}()
+	case MethodForwards:
+		if !msg.IsRequest() {
+			return
+		}
+		var fp ForwardsParams
+		if err := msg.DecodeParams(&fp); err != nil {
+			s.respondErr(msg.ID, err.(*wire.Error))
+			return
+		}
+		if s.dialed {
+			s.respondErr(msg.ID, Refused("%s dials %s, not the other way round", m.o.Self(), host))
+			return
+		}
+		m.o.Local.Forwarding(host, fp.On)
+		s.respond(msg.ID, struct{}{})
 	case MethodLogin:
 		if !msg.IsRequest() {
 			return
@@ -1286,39 +1314,74 @@ func (m *Manager) toLocalLocked(from string, t Trace) string {
 	return t.ID + "@" + from
 }
 
-// Login asks the hosts that dialled this one, in turn, for a forwarded
-// login (LoginParams): the first that answers wins. It's how a machine
-// with no login of its own borrows a short-lived access token from the
-// machine you work on.
-func (m *Manager) Login(ctx context.Context, harness string) (LoginResult, string, error) {
+// ErrAway: no machine that could forward a login is linked now.
+var ErrAway = errors.New("no machine you work on is linked to this one now")
+
+// Login asks the hosts that dialled this one, in turn, for a login
+// (LoginParams), or only the one named: the first that answers wins, and is
+// returned with it. It's how a machine with no login of its own uses the
+// one of the machine you work on. With none linked, or one lost while it
+// was asked, the error is ErrAway.
+func (m *Manager) Login(ctx context.Context, only string, lp LoginParams) (LoginResult, string, error) {
+	lp.Any = true
 	m.mu.Lock()
 	var cands []*session
 	var names []string
-	for name, p := range m.peers {
-		if s := p.cur; s != nil && !s.dialed {
+	for _, name := range slices.Sorted(maps.Keys(m.peers)) {
+		if s := m.peers[name].cur; s != nil && !s.dialed && (only == "" || only == name) {
 			cands, names = append(cands, s), append(names, name)
 		}
 	}
 	m.mu.Unlock()
 	if len(cands) == 0 {
-		return LoginResult{}, "", errors.New("no machine you work on is linked to this one now")
+		return LoginResult{}, "", ErrAway
 	}
 	var errs []string
+	away := false
 	for i, s := range cands {
-		msg, err := s.call(ctx, MethodLogin, LoginParams{Harness: harness})
+		msg, err := s.call(ctx, MethodLogin, lp)
 		switch {
 		case err != nil:
+			away = true
 			errs = append(errs, names[i]+": "+err.Error())
 		case msg.Error != nil:
 			errs = append(errs, names[i]+": "+msg.Error.Message)
 		default:
 			var r LoginResult
-			if err := json.Unmarshal(msg.Result, &r); err != nil || r.AccessToken == "" {
+			if err := json.Unmarshal(msg.Result, &r); err != nil || r.AccessToken == "" && !lp.List {
 				errs = append(errs, names[i]+": an empty answer")
 				continue
 			}
 			return r, names[i], nil
 		}
 	}
+	if away {
+		return LoginResult{}, "", fmt.Errorf("%w (%s)", ErrAway, strings.Join(errs, "; "))
+	}
 	return LoginResult{}, "", errors.New(strings.Join(errs, "; "))
+}
+
+// ForwardsChanged tells the hosts this one dials whether it forwards its
+// logins to them.
+func (m *Manager) ForwardsChanged() {
+	m.mu.Lock()
+	to := map[string]*session{}
+	for name, p := range m.peers {
+		if s := p.cur; s != nil && s.dialed {
+			to[name] = s
+		}
+	}
+	m.mu.Unlock()
+	for name, s := range to {
+		go s.tellForwards(m.o.Local.Forwards(name))
+	}
+}
+
+// tellForwards tells the host at the other end whether we forward our logins
+// to it, and waits a moment for it to have acted on it. One from before
+// this doesn't know the question, and keeps what it has.
+func (s *session) tellForwards(on bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = s.call(ctx, MethodForwards, ForwardsParams{On: on})
 }

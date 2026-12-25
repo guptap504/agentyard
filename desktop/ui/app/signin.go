@@ -32,6 +32,9 @@ type SignIn struct {
 	// Said is what came of the last one, when it wasn't a login.
 	Said *ui.Signal[string]
 	Call *Call
+	// Began is when the sign-in under way was asked for, zero before: its
+	// program may have to be installed first.
+	Began *ui.Signal[time.Time]
 	// Fresh: it came on screen this moment, so Enter may have been meant for
 	// what was there before.
 	Fresh *ui.Signal[bool]
@@ -100,7 +103,7 @@ func (a *App) newSignIn(agent, host string, n core.SignInNeed, then func(bool)) 
 		pick = n.Pick[0].ID
 	}
 	return &SignIn{Agent: agent, host: host, Need: ui.NewSignalFunc(n, nil), Pick: ui.NewSignal(pick), Run: ui.NewSignal[*core.SignInRun](nil),
-		Said: ui.NewSignal(""), Fresh: ui.NewSignal(false), Call: a.NewCall(), a: a, then: then}
+		Said: ui.NewSignal(""), Fresh: ui.NewSignal(false), Call: a.NewCall(), Began: ui.NewSignal(time.Time{}), a: a, then: then}
 }
 
 func (a *App) showSignIn(q *SignIn) {
@@ -149,6 +152,7 @@ func (q *SignIn) watch() {
 
 // LookAgain looks for the login now.
 func (q *SignIn) LookAgain() {
+	q.Began.Set(time.Time{})
 	q.Said.Set("")
 	q.look(true, q.again)
 }
@@ -205,6 +209,7 @@ func (q *SignIn) Here() {
 		return
 	}
 	q.Said.Set("")
+	q.Began.Set(time.Now())
 	var run *core.SignInRun
 	q.Call.Run(func() (err error) { run, err = a.Core.SignIn(need.Harness, need.Host, pick); return err }, func() {
 		if a.SignIn.Peek() != q { // closed meanwhile

@@ -3,6 +3,8 @@ package broker
 import (
 	"errors"
 	"fmt"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -33,6 +35,9 @@ var spawnBackoff = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minut
 // looks at the free space again.
 const spaceEvery = 15 * time.Second
 
+// folderEvery is the same for a project folder that's gone.
+const folderEvery = 3 * time.Second
+
 // startFail is why the agent's last start failed. Guarded by Broker.mu.
 type startFail struct {
 	msg       string
@@ -51,6 +56,7 @@ type startFail struct {
 	room     func() bool        // free space is back
 	memory   func() bool        // so is memory
 	freed    func() bool        // a same-named VM that wasn't ours is gone (D2)
+	folder   func() bool        // the project's folder is back
 	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
 	need     *signin.Need       // … and what's wrong
 	checked  time.Time
@@ -58,6 +64,41 @@ type startFail struct {
 
 func backoff(n int) time.Duration {
 	return spawnBackoff[min(max(n, 1), len(spawnBackoff))-1]
+}
+
+// errNoFolder: the project's folder isn't where mesh.yaml says.
+var errNoFolder = errors.New("its project folder isn't there")
+
+// networkMarks are what programs say when the network is away, or a proxy or
+// a server on it is.
+var networkMarks = []string{"no such host", "dial tcp", "network is unreachable", "network is down", "no route to host", "could not resolve host", "temporary failure in name resolution", "tls handshake", "bad gateway", "service unavailable", "gateway time"}
+
+func ofNetwork(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return slices.ContainsFunc(networkMarks, func(m string) bool { return strings.Contains(msg, m) })
+}
+
+// unreachable are the ways programs name what they couldn't reach, the
+// surest first.
+var unreachable = []*regexp.Regexp{
+	regexp.MustCompile(`https?://([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`lookup ([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`(?i)resolve host:? '?([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`dial tcp ([A-Za-z0-9.-]+):`),
+}
+
+// networkError is err in the user's words when it's the network's: programs
+// tell that in a screenful. The log keeps the whole.
+func networkError(err error) error {
+	if !ofNetwork(err) {
+		return err
+	}
+	for _, re := range unreachable {
+		if m := re.FindStringSubmatch(err.Error()); m != nil {
+			return errors.New("couldn't reach " + strings.Trim(m[1], ".") + ": is this computer's network up?")
+		}
+	}
+	return errors.New("couldn't reach the network: is it up?")
 }
 
 // transientMarks are failures that go away by themselves.
@@ -81,8 +122,11 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if _, ok := errors.AsType[*foreignVMError](err); ok {
 		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed
 	}
+	if errors.Is(err, errNoFolder) {
+		return true, state.ReasonNoFolder
+	}
 	msg := strings.ToLower(err.Error())
-	transient := false
+	transient := ofNetwork(err)
 	for _, m := range transientMarks {
 		transient = transient || strings.Contains(msg, m)
 	}
@@ -103,6 +147,7 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 // Callers hold mu.
 func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err error, p *spec.Plan) {
 	now := b.clk.Now()
+	whole := err
 	a.m.Apply(state.ChildExited{At: now}) // back to stopped, out of building
 	a.failure = startFailed + err.Error()
 	a.ready, a.launched = nil, false
@@ -111,7 +156,10 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		step = progress.StepSpec
 	}
 	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now}
-	f.permanent, f.reason = classify(step, err)
+	if f.permanent, f.reason = classify(step, err); !f.permanent {
+		err = networkError(err)
+		f.msg, a.failure = err.Error(), startFailed+err.Error()
+	}
 	if p != nil {
 		if strings.HasPrefix(step, progress.StepTemplate) {
 			t := p.Template
@@ -161,6 +209,12 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		f.room = func() bool { free, err := disk.Free(dir); return err == nil && free >= need }
 		f.hint = "free some disk space (agentyard clean shows what agentyard can remove); " + a.addr + " starts by itself once there's room"
 		f.short = "out of disk space"
+	case f.reason == state.ReasonNoFolder:
+		f.hint, f.short = "", err.Error()
+		if s != nil {
+			dir := s.Path
+			f.folder = func() bool { fi, err := os.Stat(dir); return err == nil && fi.IsDir() }
+		}
 	case f.permanent && step == progress.StepSpec:
 		f.short = "its spec doesn't resolve (agentyard spec " + a.addr + ")"
 	case f.permanent:
@@ -171,6 +225,9 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		detail["retry"], detail["reason"] = false, string(f.reason)
 		rep.Fail(step, "start failed, not retried until that's fixed: "+err.Error(), err, f.hint, detail)
 	} else {
+		if err != whole {
+			f.hint = "check this computer's network; it tries again by itself"
+		}
 		f.attempts = 1
 		if prev := a.startFail; prev != nil && !prev.permanent {
 			f.attempts = prev.attempts + 1
@@ -179,7 +236,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		a.retryAfter = now.Add(f.retryIn)
 		f.short = "its start failed (" + oneLine(err.Error(), 120) + "); retrying in " + waitText(f.retryIn)
 		detail["retry_in_ms"], detail["attempt"] = f.retryIn.Milliseconds(), f.attempts
-		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), err, f.hint, detail)
+		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), whole, f.hint, detail)
 	}
 	a.startFail = f
 	if d != nil && a.inflight == d {
@@ -255,6 +312,11 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 			why = "the VM in its way is gone"
 		}
 	}
+	if why == "" && f.folder != nil && now.Sub(f.checked) >= folderEvery {
+		if f.checked = now; f.folder() {
+			why = "its project folder is back"
+		}
+	}
 	if why == "" {
 		return false
 	}
@@ -319,6 +381,28 @@ func (b *Broker) SetOwnLogin(agent string, on bool, signIn string) {
 	changed := a != nil && (a.ownLogin != on || a.signIn != signIn)
 	if changed {
 		a.ownLogin, a.signIn = on, signIn
+	}
+	b.mu.Unlock()
+	if changed {
+		b.publish()
+	}
+}
+
+// SetLoginEnded says that the login which harness's agents here reuse is
+// machine's and has ended ("": it hasn't): registry.Live.LoginEnded.
+func (b *Broker) SetLoginEnded(harness, machine string) {
+	changed := false
+	b.mu.Lock()
+	for _, a := range b.agentList() {
+		ended := machine
+		if a.spec == nil || a.spec.Harness != harness {
+			continue
+		}
+		if a.spec.Auth.Mode != spec.AuthReuse || a.ownLogin {
+			ended = ""
+		}
+		changed = changed || a.loginEnded != ended
+		a.loginEnded = ended
 	}
 	b.mu.Unlock()
 	if changed {

@@ -45,6 +45,9 @@ type world struct {
 	seen  map[string]map[int]string // an agent's processes, by PID: when each started
 	far   *far                      // another machine, nil for none
 	dirs  map[string]string         // folders that aren't in dir by their name: another machine's
+	ended atomic.Value              // the login (its key's name) providers refuse as ended
+	real  bool                      // TestRealHello: the user's own logins and the real providers
+	dry   bool                      // its rehearsal: made-up ones in a home of its own, and the stand-in
 }
 
 // downloads are the hosts that agentyard fetches programs from, open only
@@ -54,9 +57,10 @@ var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis
 
 // about is what the test knows of a harness (testdata/logins/<name>).
 type about struct {
-	Key   string // its login on this computer, a fake one
-	API   string // the key of its API key mode
-	Model string // one to choose; "" to leave it at the default
+	Socket bool   // it keeps a WebSocket to its model open
+	Key    string // its login on this computer, a fake one
+	API    string // the key of its API key mode
+	Model  string // one to choose; "" to leave it at the default
 	// Asks are what it asks in its window before it's ready, and the keys
 	// that answer.
 	Asks []struct {
@@ -109,9 +113,12 @@ func newWorld(t *testing.T, names []string) *world {
 	if home, _ := os.UserHomeDir(); dir == home || strings.Contains(filepath.ToSlash(dir)+"/", "/.agentyard/") {
 		t.Fatalf("%s is the user's own", dir)
 	}
-	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}, seen: map[string]map[int]string{}}
+	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}, seen: map[string]map[int]string{}, real: t.Name() == realHello, dry: os.Getenv(realHelloVar) == "dry"}
 	if out, err := w.command(bin, "status", "--json").Output(); err == nil && strings.Contains(string(out), `"daemon_running":true`) {
 		t.Fatal("a daemon of an earlier run is still there: ", w.in("m"))
+	}
+	if err := w.unlink(); err != nil {
+		t.Fatal(err)
 	}
 	for _, d := range []string{"m", "v", "a", "t", "w", "p"} {
 		if err := removeAll(w.in(d)); err != nil {
@@ -141,15 +148,18 @@ func newWorld(t *testing.T, names []string) *world {
 	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
 	for _, h := range harness.Names() { // what somebody who has used it before has, login or not
 		base := filepath.Join("testdata", "logins", h, "base")
-		if _, err := os.Stat(base); err == nil {
+		if _, err := os.Stat(base); err == nil && !w.real {
 			if err := putFiles(base, w.in("h"), "", true); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	w.stubs()
+	if w.real {
+		w.realLogins()
+	}
 
-	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Placeholder: w.secretOf, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
+	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Placeholder: w.secretOf, Ended: func(name string) bool { e, _ := w.ended.Load().(string); return e != "" && e == name }, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
 	if err := w.front.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +220,11 @@ func (w *world) stubs() {
 	for _, n := range stubbed {
 		link(self, n)
 	}
+	_ = os.Remove(w.in("b", exe("gh")))
+	if w.real {
+		link(self, "gh")
+		w.noRenewal()
+	}
 	for _, n := range []string{"rex", "smolvm"} {
 		if p, err := exec.LookPath(n); err == nil {
 			link(p, n)
@@ -251,6 +266,7 @@ func (w *world) env() []string {
 		"MYGO_AUTOMATION": w.in("a.sock"),
 	}
 	maps.Copy(e, w.providers())
+	maps.Copy(e, w.realEnv())
 	systemEnv(e, w.in("h"))
 	var out []string
 	for k, v := range e {
@@ -435,6 +451,9 @@ func (w *world) trust() map[string]string {
 // providers is what has programs meet the stand-in: agentyard's own proxy,
 // and whatever doesn't go through that, which it refuses unless it plays it.
 func (w *world) providers() map[string]string {
+	if w.real && !w.dry {
+		return map[string]string{}
+	}
 	e := w.trust()
 	maps.Copy(e, map[string]string{
 		"AGENTYARD_E2E_PROVIDERS": w.at, "AGENTYARD_E2E_CA": w.in("p", "ca.pem"),
@@ -456,8 +475,36 @@ func loginShell(vars map[string]string) map[string]string {
 	return map[string]string{".profile": sh.String(), ".bash_profile": sh.String(), ".zshenv": sh.String(), ".config/fish/conf.d/matrix.fish": fish.String()}
 }
 
+// loginFor is how long a login that's put there is good for.
+var loginFor = 8 * time.Hour
+
 func putLogin(home, h, key string, there bool) error {
 	return putFiles(filepath.Join("testdata", "logins", h, "home"), home, key, there)
+}
+
+// within fails unless at is really in home: no link on its way leads out,
+// where the user's own login would be written over.
+func within(home, at string) error {
+	home, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return err
+	}
+	if i, err := os.Lstat(at); err == nil && i.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a link: it isn't written through", at)
+	}
+	for dir := filepath.Dir(at); ; dir = filepath.Dir(dir) {
+		real, err := filepath.EvalSymlinks(dir)
+		if os.IsNotExist(err) && dir != filepath.Dir(dir) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if real != home && !strings.HasPrefix(real, home+string(os.PathSeparator)) {
+			return fmt.Errorf("%s is in %s, outside the test's home", at, real)
+		}
+		return nil
+	}
 }
 
 // putFiles copies a tree into home, with key in it, or takes its files out.
@@ -468,6 +515,9 @@ func putFiles(from, home, key string, there bool) error {
 		}
 		rel, _ := filepath.Rel(from, p)
 		at := filepath.Join(home, rel)
+		if err := within(home, at); err != nil {
+			return err
+		}
 		if !there {
 			if err := os.Remove(at); err != nil && !os.IsNotExist(err) {
 				return err
@@ -478,7 +528,7 @@ func putFiles(from, home, key string, there bool) error {
 		if err != nil {
 			return err
 		}
-		text := strings.NewReplacer("@KEY@", key, "@EXPIRES@", strconv.FormatInt(time.Now().Add(8*time.Hour).UnixMilli(), 10)).Replace(string(b))
+		text := strings.NewReplacer("@KEY@", key, "@EXPIRES@", strconv.FormatInt(time.Now().Add(loginFor).UnixMilli(), 10)).Replace(string(b))
 		return errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, []byte(text), 0o600))
 	})
 }

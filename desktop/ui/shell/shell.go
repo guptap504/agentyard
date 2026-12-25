@@ -31,6 +31,7 @@ type Shell struct {
 	last  map[tab]int // when each terminal last showed, by turns
 	turn  int
 	note  notifier
+	files *files // the project last gone through by name
 }
 
 // tab is one of an agent's tabs that has a view: a window or a pane.
@@ -74,7 +75,7 @@ func (sh *Shell) View() {
 			idle()
 		}
 	})
-	ui.Watch(func() bool { return a.Palette.Get() || a.Switcher.Get() }, func(open, _ bool) {
+	ui.Watch(func() bool { return a.Picking() }, func(open, _ bool) {
 		if !open {
 			idle()
 		}
@@ -123,6 +124,7 @@ func (sh *Shell) window() {
 	}
 	a.Overlay("palette", sh.palette, app.Asked(a.Palette))
 	a.Overlay("switcher", sh.switcher, app.Asked(a.Switcher))
+	a.Overlay("files", sh.goFile, app.Asked(a.Files))
 }
 
 // switcher is every agent and window, over the window.
@@ -173,7 +175,7 @@ func (sh *Shell) main() {
 		a.TakeFocus(func() bool { return t == ui.Untrack(shown) }, func() bool { return take(t) })
 	}
 	a.ToView = func() {
-		if !kit.DialogOpen() && !a.Palette.Peek() && !a.Switcher.Peek() {
+		if !kit.DialogOpen() && !ui.Untrack(a.Picking) {
 			take(ui.Untrack(shown))
 		}
 	}

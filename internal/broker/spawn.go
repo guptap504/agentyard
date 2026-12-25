@@ -41,7 +41,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	if err := b.workerRefusal(a); err != nil {
 		return err
 	}
-	a.stoppedByUser = false
+	a.stoppedByUser, a.ended = false, false
 	if a.spawnCancel != nil && a.cancelSpawn != "" && a.cancelSpawn != cancelRestart {
 		// A stop is cancelling its start: start it again once that's over.
 		a.cancelSpawn = cancelUp
@@ -79,7 +79,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
 	a.spawning = true
 	a.spawns++
-	a.launchErr, a.launchExit, a.cutShort = "", "", false
+	a.launchErr, a.launchExit, a.asks, a.cutShort = "", "", false, false
 	if d != nil {
 		a.inflight = d
 		d.launch = true
@@ -151,7 +151,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
-	a.block, a.badge, a.unsent, a.stoppedByUser = blk, "", false, false
+	a.block, a.badge, a.unsent, a.stoppedByUser, a.ended = blk, "", false, false, false
 	b.byBlock[blk.ID] = a
 	b.clk.AfterFunc(0, func() { b.lookAtLaunch(a, blk, 5) })
 	b.openTabsLocked(a, s)
@@ -190,7 +190,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			case serr == nil:
 				err = fmt.Errorf("its project folder %s is a file now", at)
 			case errors.Is(serr, os.ErrNotExist):
-				err = fmt.Errorf("its project folder %s isn't there: bring it back, or change path: in mesh.yaml", at)
+				err = fmt.Errorf("%w: %s was moved or deleted. Bring it back, or say where it is now (path: in mesh.yaml)", errNoFolder, at)
 			default:
 				err = fmt.Errorf("its project folder %s can't be read: %w", at, serr)
 			}
@@ -878,7 +878,7 @@ func (b *Broker) exited(a *agent) {
 			why = "the harness exited at launch (its window's reason is above)"
 		}
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+"; nothing was in flight, so it stays stopped until a message or agentyard up, and its VM is stopped", nil)
-		a.stopWhy = "idle_exit"
+		a.stopWhy, a.ended = "idle_exit", a.launchErr == "" && a.launchExit == ""
 		vm, addr := vmName(a.spec), a.addr
 		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })
 	}

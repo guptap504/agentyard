@@ -258,7 +258,7 @@ func TestResolveFileUnderHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	pr := &Projector{Home: t.TempDir()}
-	b, err := pr.resolve(context.Background(), config.SecretRef{Scheme: "file", Name: "~/key"})
+	b, err := pr.Resolve(context.Background(), config.SecretRef{Scheme: "file", Name: "~/key"})
 	if err != nil || string(b) != "sk-ant-api03-FAKE" {
 		t.Errorf("file:~/key = %q, %v", b, err)
 	}

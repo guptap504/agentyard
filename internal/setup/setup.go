@@ -173,6 +173,8 @@ type Options struct {
 	Run func(ctx context.Context, name string, args ...string) ([]byte, error)
 	// HTTP fetches the downloads (nil: http.DefaultClient).
 	HTTP *http.Client
+	// Free is the free space on a path's volume (nil: disk.Free).
+	Free func(path string) (int64, error)
 	// KVM says whether this user can open /dev/kvm (kvmAccess).
 	KVM func() KVMAccess
 	// WHP says whether the Windows Hypervisor Platform is on, and

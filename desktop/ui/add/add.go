@@ -5,7 +5,9 @@
 //     another machine is never looked for here.
 //   - What a machine offers, the isolation, the login and every other setting
 //     are package forms'.
-//   - Check says what adding writes; nothing is written before Add.
+//   - Adding takes one button. It stops at a review of what it writes only
+//     when the folder's .agentyard.yaml asks for what the user has to allow,
+//     or can't be used; Review shows one anyway.
 package add
 
 import (
@@ -26,6 +28,9 @@ func New(a *app.App) app.Feature {
 					p.reset(to.Host)
 				}
 				p.open.Set(to != nil)
+				if to != nil && to.Pick && to.Host == "" {
+					p.pick()
+				}
 			})
 			ui.Watch(p.open.Get, func(on, was bool) {
 				if was && !on && a.AddProject.Peek() != nil {

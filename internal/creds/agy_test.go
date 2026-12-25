@@ -141,7 +141,7 @@ func TestAgyRefresher(t *testing.T) {
 	if !st.Stale || st.Refreshed || len(sec.calls) != 2 {
 		t.Errorf("near expiry: %+v, %d reads", st, len(sec.calls))
 	}
-	if n := Notice(agyHost, Status{Stale: true, Expires: st.Expires}); !strings.Contains(n, "run agy on the host once, or set an api_key") {
+	if n := Notice(agy.Adapter{}, Status{Stale: true, Expires: st.Expires}); !strings.Contains(n, "run agy on the host once, or set an api_key") {
 		t.Errorf("notice %q", n)
 	}
 	sec.item = agyItem(now.Add(time.Hour)) // the host agy refreshed

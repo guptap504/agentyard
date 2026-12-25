@@ -33,6 +33,8 @@ func TestClassify(t *testing.T) {
 		{progress.StepTemplateStep, errors.New("template abc, step 2 (machine start (runs init)): exit 1"), true, state.ReasonStartFailed},
 		{progress.StepTemplate, errors.New("template abc: init didn't finish (no /etc/agentyard-template)"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 1 (machine create): the machine database is locked"), false, ""},
+		{progress.StepTemplateStep, errors.New(`template abc, step 1 (machine create): crane manifest failed: Get "https://index.docker.io/v2/": dial tcp: lookup index.docker.io: no such host`), false, ""},
+		{progress.StepSpec, fmt.Errorf("%w: ~/x was moved", errNoFolder), true, state.ReasonNoFolder},
 		{progress.StepVM, context.DeadlineExceeded, false, ""},
 		{progress.StepVM, errors.New("smolvm machine start: the VM didn't boot within 30 s"), false, ""},
 		{progress.StepRex, errors.New("rex: connection refused"), false, ""},
@@ -46,6 +48,20 @@ func TestClassify(t *testing.T) {
 	for i, want := range []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute, 5 * time.Minute} {
 		if got := backoff(i + 1); got != want {
 			t.Errorf("backoff(%d) = %v, want %v", i+1, got, want)
+		}
+	}
+}
+
+func TestNetworkError(t *testing.T) {
+	for in, want := range map[string]string{
+		`pull image: crane manifest failed: 2026/12/25 13:13:31 retrying dial tcp: lookup index.docker.io on 100.100.100.100:53: dial udp: connect: operation not permitted\nError: Get "https://index.docker.io/v2/": dial tcp`: "couldn't reach index.docker.io: is this computer's network up?",
+		"curl: (6) Could not resolve host: deb.debian.org":    "couldn't reach deb.debian.org: is this computer's network up?",
+		"dial tcp 10.0.0.1:443: connect: no route to host":    "couldn't reach 10.0.0.1: is this computer's network up?",
+		"network is unreachable":                              "couldn't reach the network: is it up?",
+		"the machine database is locked (https://smolvm.dev)": "the machine database is locked (https://smolvm.dev)",
+	} {
+		if got := networkError(errors.New(in)).Error(); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
 		}
 	}
 }

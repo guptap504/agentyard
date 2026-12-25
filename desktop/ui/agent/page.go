@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -58,6 +59,13 @@ func (v *view) page(agent string) {
 		busy := func() bool { p := now(); return p == starting || p == opening }
 		failed := func() bool { x := a.Agent(agent); return x != nil && x.State == state.Error }
 		steps := func() []progress.Event { return recent(a.Progress.Get(), agent) }
+		// What it did is for a start under way, or one that failed and nothing
+		// above says why.
+		open := ui.NewSignal(false)
+		folds := func() bool {
+			x := a.Agent(agent)
+			return !busy() && (!failed() || x.StartError != "")
+		}
 		kit.Scroll(func() {
 			ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40)).Children(func() {
 				ui.Column().Style(kit.Wide, s.MaxWidth(576), s.Align(s.Center)).Children(func() {
@@ -68,17 +76,29 @@ func (v *view) page(agent string) {
 					ui.Show(func() bool { return !busy() }, func() {
 						v.whyNot(agent)
 						v.loginNote(agent)
+						v.folderNote(agent)
+						v.roomNote(agent)
+						v.endedNote(agent)
 						v.heldNote(agent)
 					})
-					ui.DynamicOn(now, func(p phase) {
+					gone := app.OfAgent(a, agent, folderGone)
+					ui.DynamicOn(func() main { return main{now(), gone()} }, func(is main) {
+						p := is.phase
 						if p == starting || p == opening {
 							return
 						}
-						word := "Start "
+						word, ic, do := "Start ", icon.Play, func() { a.Open(agent) }
 						if p == away {
 							word = "Open "
 						}
-						start := kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) })
+						word += nameOf(a.PeekAgent(agent), agent)
+						if is.gone { // it can't start, and does by itself once the folder is back
+							if app.Host(a.PeekAgent(agent).Card) != "" {
+								return
+							}
+							word, ic, do = "Choose where it is now…", icon.Folder, func() { v.moved(agent) }
+						}
+						start := kit.KeyButton(kit.Default, kit.MD, ic, word, "↵", do)
 						a.TakeFocus(start.Valid, func() bool { start.Focus(); return true })
 						where := app.OfAgent(a, agent, elsewhere)
 						ui.Show(func() bool { return where() != "" }, func() {
@@ -101,8 +121,19 @@ func (v *view) page(agent string) {
 									}
 									return "Recently"
 								}).Role(ui.RoleStatus)
+								ui.Show(folds, func() {
+									word := func() string {
+										if open.Get() {
+											return "Hide the steps"
+										}
+										return "Show the steps"
+									}
+									ui.ButtonBase().Label(word).Expanded(open.Get).OnClick(func() { open.Set(!open.Peek()) }).
+										Style(s.FontSize(12), s.FontWeight(s.Regular), s.TextColor(kit.Sky), s.Radius(4), s.Hover(s.Underline(true))).
+										Children(func() { ui.Text(word) })
+								})
 							})
-							v.steps(steps, func() bool { return now() == starting })
+							ui.Show(func() bool { return open.Get() || !folds() }, func() { v.steps(steps, func() bool { return now() == starting }) })
 							ui.Show(func() bool { return now() == starting }, func() {
 								ui.Text("A first start sets the agent up once. In a sandbox that takes a few minutes, on a small server up to ten; later starts take about a second. It goes on when you leave this page.").Style(kit.Small, s.Margin(4, 0, 0, 0))
 							})
@@ -129,7 +160,7 @@ func (v *view) who(agent string) {
 		ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return x.Name })).Role(ui.RoleHeading).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
-		return app.Subtitle(a.Snap.Get(), *x, "the harness's default model")
+		return app.Subtitle(a.Snap.Get(), *x, "its default model")
 	})).Style(kit.Wide, s.MaxLines(6), s.FontSize(14), kit.Muted, s.TextAlign(s.Center)).TooltipTruncated()
 	path := app.OfAgent(a, agent, func(x *core.Agent) string {
 		if x.Path == nil {
@@ -153,13 +184,22 @@ func (v *view) whyNot(agent string) {
 				ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() { kit.ErrorBox(fn) })
 			})
 		}
+		// below: the answer to opening it has the reason too, with what to do
+		// about it, and is the one shown.
+		below := func(x *core.Agent) bool {
+			return x.StartError != "" && strings.Contains(a.Tabs(agent).Error, x.StartError) && !strings.HasPrefix(x.StartError, "the harness exited at launch") &&
+				!ofLogin(x) && reasonOf(x) != state.ReasonNoFolder && noRoom(x) == nil
+		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error, ofLogin(x): // loginNote says it
+			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder, noRoom(x) != nil: // a note says it
 				return ""
-			case x.StartError != "" && strings.Contains(a.Tabs(agent).Error, x.StartError):
-				return "" // said below, with what to do about it
+			case below(x):
+				return ""
 			case x.StartError != "":
+				if rest, ok := strings.CutPrefix(x.StartError, "the harness exited at launch"); ok {
+					return app.HarnessName(x.Harness) + " ended as it started" + rest
+				}
 				return x.StartError
 			case x.StateReason != nil:
 				return strings.ReplaceAll(*x.StateReason, "_", " ")
@@ -168,10 +208,10 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && ofLogin(x) && x.StartError != "" && strings.Contains(o.Error, x.StartError) {
-				return "" // loginNote says it
+			if x != nil && x.State == state.Error && x.StartError != "" && !below(x) && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
+				return "" // said above, or by a note, and what's here is an earlier try's
 			}
-			return o.Error
+			return strings.Replace(o.Error, "; agentyard log --agent "+agent+")", ")", 1) // its steps are below
 		})
 		ui.DynamicOn(func() [2]string {
 			m := a.Snap.Get()
@@ -204,6 +244,98 @@ func (v *view) whyNot(agent string) {
 	})
 }
 
+// main is what the page's main button is for.
+type main struct {
+	phase
+	gone bool // the project's folder is
+}
+
+func folderGone(x *core.Agent) bool {
+	return x.State == state.Error && reasonOf(x) == state.ReasonNoFolder
+}
+
+// folderNote is for a project whose folder isn't where it was: the way on is
+// to say where it is now, or to take the agent out.
+func (v *view) folderNote(agent string) {
+	a := v.a
+	ui.DynamicOn(app.OfAgent(a, agent, folderGone), func(gone bool) {
+		x := a.PeekAgent(agent)
+		if !gone || x == nil {
+			return
+		}
+		body := "It was moved, renamed or deleted. Bring it back and " + x.Name + " starts by itself, or say where it is now."
+		if h := app.Host(x.Card); h != "" {
+			body = "It was moved, renamed or deleted on " + h + ". Bring it back there and " + x.Name + " starts by itself."
+		}
+		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+			kit.Note(kit.Warn, icon.TriangleAlert, x.Name+"'s folder isn't there any more", body, func() {
+				kit.Button(kit.Outline, kit.XS, nil, "Remove "+x.Name+"…", func() { v.remove(agent) }).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
+			})
+		})
+	})
+}
+
+var roomWords = regexp.MustCompile(`([\d.]+ [KMG]?B) free on the volume of .+?, needs about ([\d.]+ [KMG]?B)(?:.*agentyard clean frees ([\d.]+ [KMG]?B))?`)
+
+// noRoom is what a start had, needed and could get by cleaning up ("" if
+// nothing), when it's the disk that's too full for it.
+func noRoom(x *core.Agent) []string {
+	if x.State != state.Error || reasonOf(x) != state.ReasonNoDiskSpace {
+		return nil
+	}
+	if m := roomWords.FindStringSubmatch(x.StartError); m != nil {
+		return m[1:]
+	}
+	return nil
+}
+
+// roomNote says that the disk is too full, without the paths and hashes.
+func (v *view) roomNote(agent string) {
+	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string { return strings.Join(noRoom(x), "\x00") }), func(is string) {
+		x := v.a.PeekAgent(agent)
+		if is == "" || x == nil {
+			return
+		}
+		m := strings.Split(is, "\x00")
+		body := m[0] + " is free and " + x.Name + " needs about " + m[1] + " to start. Make room, then start it again."
+		if m[2] != "" {
+			body += " agentyard itself has " + m[2] + " that nothing uses: agentyard clean, in a terminal, shows and removes it."
+		}
+		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+			kit.Note(kit.Warn, icon.TriangleAlert, "Not enough disk space on "+forms.Where(app.Host(x.Card)), body)
+		})
+	})
+}
+
+// moved asks where the project's folder is now, and starts it there.
+func (v *view) moved(agent string) {
+	a := v.a
+	app.Go(a, func() (string, error) { return a.Sys.PickFolder("Where "+agent+"'s folder is now", "") }, func(dir string, err error) {
+		switch {
+		case err != nil:
+			a.Fail("Choosing a folder", err)
+		case dir != "":
+			a.Act("Moving "+agent, func() error { return a.Core.MoveFolder(agent, dir) }, func() { a.Open(agent) })
+		}
+	})
+}
+
+// endedNote says that nobody stopped it, which "stopped" alone doesn't.
+func (v *view) endedNote(agent string) {
+	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string {
+		if x.State != state.Stopped || reasonOf(x) != state.ReasonEnded {
+			return ""
+		}
+		return app.HarnessName(x.Harness)
+	}), func(name string) {
+		if name != "" {
+			ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+				kit.Note(kit.Info, icon.Info, name+" ended by itself", "It was quit in its window, or it crashed. Nothing in the project folder is lost, and it goes on with its conversation when you start it.")
+			})
+		}
+	})
+}
+
 // elsewhere says where an agent of another machine runs.
 func elsewhere(x *core.Agent) string {
 	h := app.Host(x.Card)
@@ -232,20 +364,24 @@ func (v *view) strip(agent string) {
 		if x.Stale == nil || !*x.Stale || !x.Running {
 			return change{}
 		}
-		what := strings.Join(x.Changes, ", ")
-		if what == "" {
-			what = "its spec"
-		}
-		return change{what, x.NewVM, x.Harness}
+		return change{changedSpec(x.Changes), x.NewVM, app.HarnessName(x.Harness)}
 	}), func(c change) {
 		if c == (change{}) {
 			return
 		}
 		tone, button := kit.Info, "Restart "+c.harness
-		then := "A restart applies it: " + c.harness + " restarts with its conversation, and the VM keeps running with its shells."
+		then := "A restart applies it: " + c.harness + " goes on with its conversation, and the other tabs stay open."
+		if strings.HasPrefix(c.what, "harness ") {
+			then = "A restart applies it: " + c.harness + " starts in the other one's place, with a conversation of its own, and the other tabs stay open."
+		}
 		if c.vm != "" {
 			tone, button = kit.Warn, "Restart with a new VM…"
 			then = "Applying it needs a new VM, because " + c.vm + ": its shells close and anything installed outside /workspace is lost."
+		}
+		if _, how, ok := strings.Cut(", "+c.what, ", isolation "); ok && strings.Contains(strings.SplitN(how, ",", 2)[0], "none") {
+			// Its folder has another path there, and a conversation is its folder's.
+			tone, button = kit.Info, "Restart "+c.harness
+			then = "A restart applies it: " + c.harness + " moves there with a new conversation, and its other tabs open as new shells. Change it back and the old conversation is there again."
 		}
 		kit.Strip(tone, func() {
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
@@ -258,6 +394,24 @@ func (v *view) strip(agent string) {
 			kit.Button(kit.Outline, kit.XS, icon.RotateCw, button, func() { v.restart(agent) })
 		})
 	})
+}
+
+// changedSpec says what a spec changed, for people: a template's hashes say
+// nothing, and something else often says why it changed.
+func changedSpec(all []string) string {
+	var out []string
+	for _, c := range all {
+		if !strings.HasPrefix(c, "template ") {
+			out = append(out, forms.ChangeWords(c))
+		}
+	}
+	switch {
+	case len(out) > 0:
+		return strings.Join(out, ", ")
+	case len(all) > 0:
+		return "its tools or setup"
+	}
+	return "its settings"
 }
 
 // recent is the agent's progress since its last start began.

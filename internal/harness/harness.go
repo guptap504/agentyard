@@ -140,6 +140,15 @@ func Labels(as []Adapter) []string {
 	return out
 }
 
+// Shorts are the short names of every harness, in the registry's order.
+func Shorts() []string {
+	var out []string
+	for _, a := range All() {
+		out = append(out, a.Info().Short)
+	}
+	return out
+}
+
 // NamesOf are the names of as.
 func NamesOf(as []Adapter) []string {
 	out := make([]string, len(as))

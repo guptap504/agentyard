@@ -15,6 +15,9 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
+// whatTrace says what the word is for, where it's met.
+const whatTrace = "A trace is a task and every task that came of it."
+
 var heldWords = map[string]string{
 	"approval": "needs your approval",
 	"accept":   "waits for you to accept it",
@@ -80,7 +83,7 @@ func (v *view) row(id string) {
 				})
 			})
 			ui.Show(paused, func() {
-				kit.Badge(kit.Neutral, "trace paused").Style(s.Background(s.Transparent), s.BorderColor(s.Palette.Border))
+				kit.Badge(kit.Neutral, "trace paused").Style(s.Background(s.Transparent), s.BorderColor(s.Palette.Border)).Tooltip(whatTrace + " Nothing more is delivered in it until it's resumed.")
 			})
 			ui.Text(func() string {
 				if on() {
@@ -357,10 +360,10 @@ func (v *view) actions(id string, read func() bool) {
 				if tr.paused {
 					kit.Button(kit.Ghost, kit.XS, icon.Play, "Resume trace", on(a.Core.Resume)).Disabled(call.Busy)
 				} else {
-					kit.Button(kit.Ghost, kit.XS, icon.Pause, "Pause trace", on(a.Core.Pause)).Disabled(call.Busy).Tooltip("Nothing more is delivered in it until it's resumed")
+					kit.Button(kit.Ghost, kit.XS, icon.Pause, "Pause trace", on(a.Core.Pause)).Disabled(call.Busy).Tooltip(whatTrace + " Nothing more is delivered in it until it's resumed.")
 				}
 				kit.Button(kit.Ghost, kit.XS, icon.Zap, "Kill trace", func() {
-					a.Confirm(app.Confirm{Title: "Kill this trace?", Body: "Every open task in it is cancelled. The agents keep running.", Action: "Kill", Danger: true, Run: on(a.Core.Kill)})
+					a.Confirm(app.Confirm{Title: "Kill this trace?", Body: whatTrace + " Those still open are cancelled. The agents keep running.", Action: "Kill", Danger: true, Run: on(a.Core.Kill)})
 				}).Style(s.TextColor(kit.Red)).Disabled(call.Busy)
 			})
 		})

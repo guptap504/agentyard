@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -82,6 +83,7 @@ func (v *view) signIn() {
 			})
 		}),
 		Pinned: with(func(q *app.SignIn) {
+			installing(a, q)
 			ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
 				ui.Show(func() bool { return q.Said.Get() != "" || q.Call.Err.Get() != "" }, func() {
 					ui.Column().Style(kit.Wide, s.Gap(8), s.Padding(10, 16)).Children(func() {
@@ -106,16 +108,6 @@ func signInChoice(q *app.SignIn) {
 			if n.Detail != "" {
 				ui.Text(forms.Upper(kit.Visible(n.Detail))).Style(kit.Wide, s.FontSize(14)).Selectable()
 			}
-			if g := signin.Group(n.Places, "", n.OS); len(g) > 0 {
-				ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
-					ui.Text("Looked in").Style(kit.Small)
-					ui.Column().Role(ui.RoleList).Label("Looked in").Style(kit.Wide, s.Gap(2)).Children(func() {
-						for _, p := range g {
-							ui.Text(kit.Visible(p)).Role(ui.RoleListItem).Style(kit.Wide, kit.Mono, s.FontSize(12)).Selectable()
-						}
-					})
-				})
-			}
 			part := func(title, text string, more func()) {
 				kit.Card(func() {
 					ui.Column().Style(kit.Wide, s.Gap(6)).Children(func() {
@@ -130,7 +122,7 @@ func signInChoice(q *app.SignIn) {
 			if n.CanHere() {
 				text := "Every agent that reuses this login gets it. It's " + n.Label + "'s own sign-in, run as you in a terminal here; agentyard only looks whether there's a login after."
 				if n.NotInstalled {
-					text += " " + n.Label + " isn't installed there yet, so that comes first."
+					text += " " + n.Label + " isn't installed there yet, so agentyard installs it first, which takes about a minute."
 				}
 				part("Sign in on "+n.Where(), text, func() {
 					if len(n.Pick) > 0 {
@@ -159,6 +151,46 @@ func signInChoice(q *app.SignIn) {
 			case n.AgentWhy != "":
 				part("Not for this agent only", forms.Upper(n.AgentWhy)+".", nil)
 			}
+			if g := signin.Group(n.Places, "", n.OS); len(g) > 0 {
+				ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+					ui.Text("Looked for a login in").Style(kit.Small)
+					ui.Column().Role(ui.RoleList).Label("Looked for a login in").Style(kit.Wide, s.Gap(2)).Children(func() {
+						for _, p := range g {
+							ui.Text(kit.Visible(p)).Role(ui.RoleListItem).Style(kit.Wide, kit.Mono, s.FontSize(12), kit.Muted).Selectable()
+						}
+					})
+				})
+			}
+		})
+	})
+}
+
+// installing says how far the harness's installation is that comes before its
+// sign-in.
+func installing(a *app.App, q *app.SignIn) {
+	ui.DynamicOn(func() bool {
+		return q.Call.Busy.Get() && !q.Began.Get().IsZero() && q.Need.Get().NotInstalled && q.Run.Get() == nil
+	}, func(on bool) {
+		if !on {
+			return
+		}
+		n, began := q.Need.Peek(), q.Began.Peek()
+		ui.Column().Style(kit.Wide, s.Gap(8), s.Padding(10, 16)).Children(func() {
+			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
+				kit.Spinner(16)
+				ui.Text("Installing " + n.Label + " on " + n.Where() + ", then its sign-in opens here…").Role(ui.RoleStatus).Style(s.FontSize(14))
+			})
+			ui.Dynamic(func() {
+				var steps forms.Steps
+				for _, e := range a.Progress.Get() {
+					if e.Agent == n.Label && e.Op == progress.OpSetup && e.Time.After(began) {
+						steps = steps.With(e)
+					}
+				}
+				if len(steps) > 0 {
+					steps.Show(true)
+				}
+			})
 		})
 	})
 }
@@ -199,9 +231,8 @@ func (v *view) signInFooter(q *app.SignIn) {
 					n := q.Need.Peek()
 					kit.Button(kit.Ghost, kit.MD, nil, "Cancel", q.Cancel)
 					look := kit.Button(kit.Ghost, kit.MD, icon.RefreshCw, "Look again", q.LookAgain).Disabled(q.Call.Busy)
-					if q.Agent != "" {
-						el := kit.Button(kit.Outline, kit.MD, nil, "Sign in for this agent only", q.ForAgent)
-						el.Disabled(func() bool { return q.Call.Busy.Get() || !n.CanAgent() })
+					if q.Agent != "" && n.CanAgent() {
+						kit.Button(kit.Outline, kit.MD, nil, "Sign in for this agent only", q.ForAgent).Disabled(q.Call.Busy)
 					}
 					if n.CanHere() {
 						kit.BusyButton(kit.Default, kit.MD, nil, "Sign in on "+n.Where(), q.Call.Busy, q.Here).AutoFocus()
@@ -273,11 +304,12 @@ func (v *view) loginStrip(agent string) {
 	}
 	type what struct {
 		asks, refused, own bool
-		signIn             string
+		signIn, ended      string
 	}
 	is := app.OfAgent(a, agent, func(x *core.Agent) what {
 		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin,
-			map[bool]string{true: x.SignIn}[x.State != state.Building && x.State != state.Starting]} // it has no window till then
+			map[bool]string{true: x.SignIn}[x.State != state.Building && x.State != state.Starting], // it has no window till then
+			map[bool]string{true: x.LoginEnded}[x.Running]}
 	})
 	ui.Watch(func() bool { return is().own }, func(own, _ bool) {
 		if !own && a.PeekAgent(agent) != nil && a.PeekAgent(agent).Running {
@@ -305,6 +337,24 @@ func (v *view) loginStrip(agent string) {
 					}
 					ui.Text("That login is for this agent alone: no other agent gets it.").Style(s.Opacity(0.8))
 				})
+			})
+		case w.ended != "":
+			whose := w.ended
+			here := false
+			for _, l := range a.Snap.Peek().Links {
+				here = here || l.Self == w.ended
+			}
+			if here {
+				whose = forms.Here()
+			}
+			kit.Strip(kit.Warn, func() {
+				ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
+					ui.Text(x.Name+" uses "+whose+"'s login, and that has ended.").Style(s.FontWeight(s.Medium), kit.Wide)
+					ui.Text("Sign in again on " + whose + ", not in the window below. " + x.Name + " has the new login within a minute; then ask it again.").Style(s.Opacity(0.8))
+				})
+				if here {
+					kit.Button(kit.Outline, kit.XS, nil, "Sign in again…", func() { a.SignInAgain(x.Harness, "", func() {}) })
+				}
 			})
 		case w.refused:
 			kit.Strip(kit.Warn, func() {

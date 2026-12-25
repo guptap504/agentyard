@@ -174,10 +174,18 @@ func fillMenu(m *ui.Menu, items []MenuItem) {
 	}
 }
 
+// letters are a text's to match by, with one space for any others between
+// them: "editor: show" is found as it's written, and as "editor show".
+func letters(text string) []rune {
+	return []rune(strings.Join(strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+		return unicode.IsSpace(r) || strings.ContainsRune(":·…,;()", r)
+	}), " "))
+}
+
 // Match scores how text matches what was typed, letters in order: higher is
 // better, -1 no match. Runs of letters and starts of words count most.
 func Match(q, text string) int {
-	qs, ts := []rune(strings.ToLower(strings.TrimSpace(q))), []rune(strings.ToLower(text))
+	qs, ts := letters(q), letters(text)
 	if len(qs) == 0 {
 		return 0
 	}

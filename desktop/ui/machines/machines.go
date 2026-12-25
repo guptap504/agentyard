@@ -292,7 +292,7 @@ func (f *feature) host(h core.Host) {
 				ui.Dynamic(func() {
 					switch {
 					case h.ForwardLogin:
-						ui.Text("Short-lived tokens from this computer")
+						ui.Text("Its own, else this computer's")
 					case !m.Loaded():
 						ui.Text("Its own")
 					default:
@@ -374,9 +374,16 @@ func (f *feature) remove(h core.Host) {
 	if len(h.Agents) > 0 {
 		gone = ", with " + strings.Join(h.Agents, ", ") + " and who they may message"
 	}
+	copies := ""
+	if h.ForwardLogin {
+		copies = " It deletes its copies of this computer's logins and keys now, and agents that use them can't go on."
+		if l, _ := f.link(h.Name); !l.Up {
+			copies = " It isn't linked now, so its copies of this computer's logins and keys stay until its agents no longer use them: link it first to have them deleted."
+		}
+	}
 	file := or(f.a.Snap.Peek().MeshFile, "mesh.yaml")
 	f.a.Confirm(app.Confirm{Title: "Remove " + h.Name + "?", Action: "Remove", Danger: true,
-		Body: "This computer stops linking to " + h.Name + ", and " + file + " forgets it" + gone + ". Nothing changes on " + h.Name + ": its agentyard, agents and files stay there. Add it again any time.",
+		Body: "This computer stops linking to " + h.Name + ", and " + file + " forgets it" + gone + ". Nothing changes on " + h.Name + ": its agentyard, agents and files stay there." + copies + " Add it again any time.",
 		Run: func() {
 			f.a.Act("Removing "+h.Name, func() error { _, err := f.a.Core.RemoveHost(h.Name); return err }, func() {
 				delete(f.there, h.Name)

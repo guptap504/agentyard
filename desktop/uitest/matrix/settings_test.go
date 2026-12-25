@@ -16,7 +16,7 @@ import (
 // TestSettings changes an agent's settings by clicks, one after another, and
 // checks each outside the app after a restart: when it runs, its harness,
 // its login, and with AGENTYARD_MATRIX_VM=1 its isolation, hosts and ports.
-// Then the resident agents after agentyard was stopped, and an orchestrator.
+// Then the always-on agents after agentyard was stopped, and an orchestrator.
 func TestSettings(t *testing.T) {
 	w := newWorld(t, []string{mate, "s1", "s2", "lead"})
 	vms := os.Getenv("AGENTYARD_MATRIX_VM") != ""
@@ -40,7 +40,7 @@ func TestSettings(t *testing.T) {
 	r.row.Name = "settings"
 
 	r.do("resident", false, func() (string, error) {
-		if err := w.changes(c, func(in string) error { return w.choose(want{Role: "popUpButton", Label: "Runs", In: in}, "Resident") }); err != nil {
+		if err := w.changes(c, func(in string) error { return w.choose(want{Role: "popUpButton", Label: "Runs", In: in}, "Always on") }); err != nil {
 			return "", err
 		}
 		return "", w.entryHas(c.Name, "lifecycle: resident")
@@ -145,7 +145,7 @@ func TestSettings(t *testing.T) {
 		w.c.Close()
 		w.nothingRuns()
 		w.open()
-		if err := w.palettePick("Start the resident agents"); err != nil {
+		if err := w.palettePick("Start the always-on agents"); err != nil {
 			return "", err
 		}
 		if _, err := w.ready(c, 3*time.Minute); err != nil {

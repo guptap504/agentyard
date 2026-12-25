@@ -29,7 +29,6 @@ func (Adapter) Auth() harness.Auth {
 		KeyFile:   KeyFile,
 		Modes:     []string{harness.AuthReuse, harness.AuthAPIKey, harness.AuthLogin},
 		Default:   harness.AuthReuse,
-		Forward:   true,
 		SwapHosts: []string{APIHost},
 		KeyHint:   "keychain:anthropic-key",
 		Host: &harness.HostLogin{
@@ -48,10 +47,7 @@ func (Adapter) Auth() harness.Auth {
 			Text: harness.LoginText{
 				Reusing:    "reusing the host Claude login",
 				Renew:      "renewed whenever you use claude on the host",
-				Forwarded:  "a short-lived Claude token forwarded by %s (never its refresh token)",
-				RenewVia:   "renewed from %s while it's linked",
 				Ending:     "the host login itself ends at %s: log in to claude on the host again before then",
-				StaleVia:   "it expires soon and %s has nothing newer: run claude there once",
 				Stale:      "it expires soon and nothing has refreshed it: run claude on the host once",
 				NoReuse:    "%w",
 				NoSource:   "%w: no Claude login source configured",

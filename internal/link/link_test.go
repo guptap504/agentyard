@@ -44,7 +44,8 @@ type fakeLocal struct {
 	kills     []string
 	progress  []ProgressParams
 	steps     []string // host: agent step status
-	noLogin   bool     // Login refuses
+	noLogin   bool     // Login refuses, and Forwards says no
+	told      []string // host: what it said of its logins (Forwarding)
 	cards     []Card
 	owner     map[string]bool // the last Cards call's owner, by host
 	peerCards map[string][]Card
@@ -85,6 +86,18 @@ func (f *fakeLocal) Task(host string, p TaskParams) (TaskAck, error) {
 		_ = f.m.SendReply(host, ReplyParams{TaskID: p.TaskID, RemoteID: id, Status: status, Summary: "done " + p.Text})
 	})
 	return TaskAck{TaskID: id, Status: "submitted"}, nil
+}
+
+func (f *fakeLocal) Forwards(string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.noLogin
+}
+
+func (f *fakeLocal) Forwarding(host string, on bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.told = append(f.told, fmt.Sprint(host, " ", on))
 }
 
 func (f *fakeLocal) Cancel(host string, p CancelParams) error {
@@ -897,24 +910,48 @@ func TestAttachSSHArgs(t *testing.T) {
 }
 
 // A host with no login asks the host that dials it; the dialer answers
-// only for hosts it dials, and the dialee is never asked.
+// only for hosts it dials, and the dialee is never asked. The dialer says
+// whether it forwards its logins at each link, when that changes, and when
+// the host goes from its mesh.yaml.
 func TestLoginForwardedOnlyByTheDialer(t *testing.T) {
 	p := newPair(t, nil, nil)
 	p.up(t)
-	r, from, err := p.b.Login(context.Background(), "claude")
+	ctx, lp := context.Background(), LoginParams{Harness: "claude"}
+	told := func(want ...string) {
+		t.Helper()
+		waitUntil(t, 5*time.Second, fmt.Sprintf("b told %v", want), func() bool {
+			p.lb.mu.Lock()
+			defer p.lb.mu.Unlock()
+			return slices.Equal(p.lb.told, want)
+		})
+	}
+	told("a true")
+	r, from, err := p.b.Login(ctx, "", lp)
 	if err != nil || r.AccessToken != "tok-a-for-b" || from != "a" || r.ExpiresAt != 42 || r.SubscriptionType != "max" {
 		t.Errorf("b's login from a: %+v %q %v", r, from, err)
 	}
 	if strings.Contains(r.String(), "tok-") {
 		t.Errorf("String shows the token: %s", r)
 	}
-	if _, _, err := p.a.Login(context.Background(), "claude"); err == nil {
-		t.Error("a got a login from the host it dials")
+	if _, _, err := p.b.Login(ctx, "elsewhere", lp); !errors.Is(err, ErrAway) {
+		t.Errorf("from a machine that isn't linked: %v", err)
+	}
+	if _, _, err := p.a.Login(ctx, "", lp); !errors.Is(err, ErrAway) {
+		t.Errorf("a got a login from the host it dials: %v", err)
 	}
 	p.la.mu.Lock()
 	p.la.noLogin = true
 	p.la.mu.Unlock()
-	if _, _, err := p.b.Login(context.Background(), "claude"); err == nil || !strings.Contains(err.Error(), "doesn't forward") {
+	p.a.ForwardsChanged()
+	p.b.ForwardsChanged() // it dials nobody
+	told("a true", "a false")
+	if _, _, err := p.b.Login(ctx, "", lp); err == nil || errors.Is(err, ErrAway) || !strings.Contains(err.Error(), "doesn't forward") {
 		t.Errorf("refused: %v", err)
+	}
+	p.la.mu.Lock()
+	told2 := slices.Clone(p.la.told)
+	p.la.mu.Unlock()
+	if len(told2) != 0 {
+		t.Errorf("the dialer was told %v by the host it dials", told2)
 	}
 }

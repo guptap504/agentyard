@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // row is what became of a cell: a word for each thing checked.
@@ -319,8 +317,8 @@ func (w *world) try(c cell) row {
 		defer w.pass.Store(false)
 	}
 	addr := c.addr()
-	if c.Login == "forward" && c.Harness == harness.DefaultName() { // the one whose login can be
-		r.do("turn forwarding on", true, func() (string, error) { return "", w.forwarding(c.Host) })
+	if c.Login == "forward" {
+		r.do("nothing to sign in to", true, func() (string, error) { return "", w.standsIn(c) })
 	}
 	if c.Login == "login" || c.Login == "forward" {
 		if why := w.cantLogin(c); why != "" {
@@ -338,9 +336,19 @@ func (w *world) try(c cell) row {
 				if err := w.form(before, dir); err != nil {
 					return "", err
 				}
-				_, err := w.find(want{Role: "button", Label: "Choose how it logs in first."}, 3*time.Second)
-				n, cerr := w.find(want{Role: "button", Label: "Check", In: dialog}, time.Second)
-				r.asked = err == nil && cerr == nil && n.Is("disabled")
+				if c.Host == "" { // its start opens the sign-in: the first tab sums it up
+					if err := w.click(want{Role: "tab", Label: "Agent", In: dialog}); err != nil {
+						return "", err
+					}
+					err := w.until(3*time.Second, "it says so", func() (bool, string) {
+						return strings.Contains(w.texts(), "Login: none yet, you sign in to "), ""
+					})
+					r.asked = err == nil
+				} else {
+					_, err := w.find(want{Role: "button", Label: "Choose how it logs in first."}, 3*time.Second)
+					n, cerr := w.find(want{Role: "button", Label: "Add and start", In: dialog}, time.Second)
+					r.asked = err == nil && cerr == nil && n.Is("disabled")
+				}
 				if t := w.texts(); !r.asked && strings.Contains(t, "not checked yet") {
 					_, t, _ = strings.Cut(t, "not checked yet") // it says that it doesn't know
 					r.asked, r.unknown = true, "the form says: not checked yet"+strings.SplitN(t, "\n", 2)[0]
@@ -364,7 +372,7 @@ func (w *world) try(c cell) row {
 	if c.NoLogin {
 		r.do("the form asks", false, func() (string, error) {
 			if !r.asked {
-				return "", errors.New("Check could be pressed with no login chosen, and nothing asked for one")
+				return "", errors.New("the form didn't say that there's no login")
 			}
 			return r.unknown, nil
 		})
@@ -438,6 +446,9 @@ func (w *world) try(c cell) row {
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
 		talk("task", func() (string, error) { return w.task(c) })
+	}
+	if c.Login == "forward" {
+		w.lent(talk, c)
 	}
 	r.do("stop", false, func() (string, error) {
 		if err := w.palette(addr, "Stop "+addr); err != nil {
@@ -576,7 +587,7 @@ const removeDialog = "Remove an agent"
 // removing opens the dialog that asks before an agent is removed, waits until
 // it knows what goes with it, and gives what it says.
 func (w *world) removing(c cell) (string, error) {
-	if err := w.palette(c.addr(), "Remove "+c.addr()+" from the mesh"); err != nil {
+	if err := w.palette(c.addr(), "Remove "+c.addr()+" from agentyard"); err != nil {
 		return "", err
 	}
 	button := want{Role: "button", Label: "Remove", In: removeDialog}
@@ -640,34 +651,6 @@ func (w *world) removed(c cell, dir string) error {
 }
 
 const mate = "mate"
-
-// forwarding turns this computer's short-lived tokens on for a machine, on
-// its sheet. That offers them once the machine has no login of its own,
-// which its daemon looks for once a minute.
-func (w *world) forwarding(host string) error {
-	if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
-		return err
-	}
-	var err error
-	for end := time.Now().Add(75 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Second) {
-		if err = w.click(want{Role: "button", Label: "Isolation and login: " + host}); err != nil {
-			return err
-		}
-		if err = w.click(want{Role: "radio", Label: "Short-lived tokens from …"}); err == nil {
-			break
-		}
-		w.clear()
-	}
-	if err != nil {
-		return err
-	}
-	err = w.until(20*time.Second, "forward_login in mesh.yaml", func() (bool, string) {
-		b, _ := os.ReadFile(w.in("m", "mesh.yaml"))
-		return strings.Contains(string(b), "forward_login: true"), string(b)
-	})
-	w.clear()
-	return err
-}
 
 // link links two agents on the Peers page, by clicks.
 func (w *world) link(a, b string) error {

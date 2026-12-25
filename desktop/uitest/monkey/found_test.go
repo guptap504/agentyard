@@ -123,7 +123,7 @@ func TestLongSelectScrolls(t *testing.T) {
 // What a mesh change puts on screen under a dialog leaves the keyboard in
 // the dialog, wherever that is in it.
 func TestKeyboardStaysInADialog(t *testing.T) {
-	for _, press := range []string{"", "Check"} {
+	for _, press := range []string{"", "Review"} {
 		r := rig(t, 1320, 840, nil)
 		r.Go("web")
 		r.Click("Add a project")
@@ -299,7 +299,7 @@ func TestLongFolderInReview(t *testing.T) {
 	r.Click("Add a project")
 	r.Fill("Folder", "/tmp/"+strings.Repeat("W", 200))
 	r.Settle()
-	r.Click("Check")
+	r.Click("Review")
 	r.Settle()
 	r.Has("Isolation")
 	clean(t, r, "what it writes")

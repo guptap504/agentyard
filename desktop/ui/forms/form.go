@@ -38,10 +38,11 @@ type Form struct {
 	Harness, Model, Description, Instructions *ui.Signal[string]
 	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
 	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
-	Auth, APIKey, Python, Init                *ui.Signal[string]
+	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
 	Allow, Toolchains                         *ui.Signal[[]string]
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
+	more                                      *ui.Signal[bool] // a new agent's "More options" show
 	mounts                                    *ui.Signal[[]*mount]
 	servers                                   *ui.Signal[[]*server]
 	models                                    *app.Load[[]core.Choice]
@@ -65,10 +66,10 @@ func New(a *app.App) *Form {
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
 		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
-		Auth: text(), APIKey: text(), Python: text(), Init: text(),
+		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
 		Allow: list(), Toolchains: list(), layers: list(),
-		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false),
+		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false), more: ui.NewSignal(false),
 		mounts: ui.NewSignalFunc([]*mount(nil), nil), servers: ui.NewSignalFunc([]*server(nil), nil),
 		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
 		modelsOf: ui.NewSignal([2]string{}),
@@ -83,6 +84,7 @@ func New(a *app.App) *Form {
 func (f *Form) Open(agent, host string, v core.Settings) {
 	f.agent.Set(agent)
 	f.Tab.Set(TabAgent)
+	f.more.Set(false)
 	f.Machine.At(host)
 	f.from = v
 	f.Harness.Set(v.Harness)
@@ -103,6 +105,10 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 		v.APIKey = ""
 	}
 	f.APIKey.Set(v.APIKey)
+	f.KeyAt.Set(keyThere)
+	if v.KeyHere || v.Auth != "api_key" { // without one, the form offers this computer first
+		f.KeyAt.Set(keyHere)
+	}
 	f.Python.Set(v.Python)
 	f.Init.Set(strings.Join(v.Init, "\n"))
 	f.Egress.Set(slices.Clone(v.Egress))
@@ -126,6 +132,32 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	}
 	f.servers.Set(ss)
 	f.was = f.Settings()
+}
+
+// Suggest chooses the harness that a new agent's form starts with, which
+// doesn't count as a change of the user's.
+func (f *Form) Suggest(harness string) {
+	f.Harness.Set(harness)
+	f.was.Harness = harness
+}
+
+// SignedIn is the harness to suggest for a new agent on a machine: "" (the
+// default) when that has a login there or none has. first are those to look
+// at before the machine's own order: the ones its other agents run.
+func SignedIn(m core.Machine, first ...string) string {
+	usable := func(h string) bool { l := LoginOf(m, h); return l != nil && (l.Here || l.Forwarding) }
+	if l := LoginOf(m, ""); l == nil || !l.Known || usable("") {
+		return ""
+	}
+	for _, c := range m.Harnesses {
+		first = append(first, c.ID)
+	}
+	for _, h := range first {
+		if usable(h) {
+			return h
+		}
+	}
+	return ""
 }
 
 // Move takes a new agent's form to another machine, and drops what belonged
@@ -152,9 +184,9 @@ func (f *Form) Settings() core.Settings {
 	v.IdleTimeout, v.Approval = trim(f.IdleTimeout), f.Approval.Peek()
 	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
 	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
-	v.Auth, v.APIKey, v.Python = f.Auth.Peek(), "", f.Python.Peek()
+	v.Auth, v.APIKey, v.KeyHere, v.Python = f.Auth.Peek(), "", false, f.Python.Peek()
 	if v.Auth == "api_key" {
-		v.APIKey = trim(f.APIKey)
+		v.APIKey, v.KeyHere = trim(f.APIKey), ui.Untrack(f.keptHere)
 	}
 	v.Init = steps(f.Init.Peek(), f.from.Init)
 	v.Egress, v.Reads, v.Ports = slices.Clone(f.Egress.Peek()), slices.Clone(f.Reads.Peek()), slices.Clone(f.Ports.Peek())
@@ -288,6 +320,9 @@ func (f *Form) Ready() bool {
 	p := ui.Untrack(func() at { t, of, why := f.problem(); return at{t, of, why} })
 	if p.why != "" {
 		f.Tab.Set(p.tab)
+		if p.tab == TabAgent {
+			f.more.Set(true)
+		}
 		f.a.Post(func() { // once the tab shows
 			if el, ok := f.spots[p.of]; ok {
 				el.Focus(ui.FocusOptions{FocusVisible: true})
@@ -323,8 +358,19 @@ func (f *Form) BlockedNote() {
 
 // Options change what Tabs shows.
 type Options struct {
-	Lead func() // first on the first tab: a new agent's folder and name
+	// Lead is first on the first tab: a new agent's folder and name, with
+	// Harness. The tab's rest is then folded under "More options".
+	Lead func()
+	// Peers and Tools are in there, before and after who the agent is, and
+	// Set says in a few words what's chosen in them.
+	Peers, Tools func()
+	Set          func() []string
+	// Asks says that Tools needs an answer.
+	Asks func() bool
 }
+
+// PickHarness is the field of which coding agent it is, for a Lead.
+func (f *Form) PickHarness() { f.harness() }
 
 // Tabs shows every setting. Call it once, in a view.
 func (f *Form) Tabs(o Options) {
@@ -340,10 +386,12 @@ func (f *Form) Tabs(o Options) {
 	}
 	kit.Tabs(f.Tab, "Settings", []kit.Tab{
 		{Label: "Agent", Icon: icon.Agent, Mark: at(TabAgent, nil), View: page(func() {
-			if o.Lead != nil {
-				o.Lead()
+			if o.Lead == nil {
+				f.agentTab(o)
+				return
 			}
-			f.agentTab()
+			o.Lead()
+			f.moreOptions(o)
 		})},
 		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(f.IsolationAndLogin)},
 		{Label: "Access", Icon: icon.Network, Mark: at(TabAccess, nil), View: page(f.accessTab)},
@@ -398,6 +446,8 @@ func (f *Form) Summary() {
 			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()), s.Palette.TextMuted
 			if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), true) {
 				login, warn = "Login: none found, choose one", kit.Amber
+			} else if SignsIn(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()) {
+				warn = kit.Sky
 			}
 			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {
 				line(IsolationIcon(iso), colour, "Isolation: "+name)
@@ -460,43 +510,122 @@ func (f *Form) only(why string) func() string {
 	}
 }
 
-func (f *Form) agentTab() {
+// moreOptions folds what a new agent has defaults for, and says in a line
+// what's set there. It opens by itself when something in it needs an answer.
+func (f *Form) moreOptions(o Options) {
+	ui.Watch(func() bool {
+		t, _, why := f.problem()
+		return why != "" && t == TabAgent || f.runsProblem() != "" || o.Asks != nil && o.Asks()
+	}, func(asks, _ bool) {
+		if asks {
+			f.more.Set(true)
+		}
+	})
+	set := func() string {
+		if f.more.Get() {
+			return ""
+		}
+		said := f.whoSet()
+		if o.Set != nil {
+			said = append(o.Set(), said...)
+		}
+		return Upper(strings.Join(append(said, f.workSet()...), " · "))
+	}
+	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
+		ui.ButtonBase().Label("More options").Expanded(f.more.Get).OnClick(func() { f.more.Set(!f.more.Peek()) }).
+			Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(6), s.Height(32), s.Radius(6), s.FontSize(14), s.FontWeight(s.Medium), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+			ui.Show(f.more.Get, func() { ui.Icon(icon.ChevronDown).Style(kit.I14, kit.Muted) }, func() { ui.Icon(icon.ChevronRight).Style(kit.I14, kit.Muted) })
+			ui.Text("More options")
+			ui.Text(set).Style(kit.Grow, s.MinWidth(0), s.MaxLines(1), s.FontWeight(s.Regular), s.FontSize(12), kit.Muted, s.MarginLeft(6)).TooltipTruncated()
+		})
+		ui.Show(f.more.Get, func() { ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() { f.agentTab(o) }) })
+	})
+}
+
+// whoSet and workSet say what's chosen under "Who it is" and "How it takes
+// work".
+func (f *Form) whoSet() []string {
+	var out []string
+	if m := strings.TrimSpace(f.Model.Get()); m != "" {
+		out = append(out, "model "+m)
+	}
+	if strings.TrimSpace(f.Description.Get()) != "" {
+		out = append(out, "a description")
+	}
+	if strings.TrimSpace(f.Instructions.Get()) != "" {
+		out = append(out, "instructions")
+	}
+	return out
+}
+
+func (f *Form) workSet() []string {
+	var out []string
+	add := func(x string) {
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	add(map[string]string{"resident": "always on", "on-demand": "on demand", "ephemeral": "a fresh VM for each task"}[f.Lifecycle.Get()])
+	if t := strings.TrimSpace(f.IdleTimeout.Get()); t != "" && f.Lifecycle.Get() != "resident" {
+		add("stops after " + t + " idle")
+	}
+	add(map[string]string{"auto": "takes tasks at once", "ask": "asks before a task", "queue": "tasks wait till you've left"}[f.Inbound.Get()])
+	add(map[string]string{"true": "you approve each task", "false": "tasks need no approval"}[f.Approval.Get()])
+	return out
+}
+
+// runsProblem is why it can't run as chosen where it's contained now.
+func (f *Form) runsProblem() string {
+	if f.Lifecycle.Get() != "ephemeral" {
+		return ""
+	}
+	if why := noWorkers(f.iso()); why != "" {
+		return "Ephemeral: " + why + ". Pick another, or a microVM."
+	}
+	return ""
+}
+
+func (f *Form) agentTab(o Options) {
+	if o.Peers != nil {
+		o.Peers()
+	}
 	kit.Section(icon.Agent, "Who it is", "", func() {
-		f.Who()
+		if o.Lead == nil {
+			f.harness()
+		}
+		f.model()
 		kit.Field{Label: "Description", Icon: icon.FileText, Hint: "Shown to other agents in their peer list, so they know what to ask it."}.Show(func() {
 			kit.TextField(f.Description, "Description", "what this project is")
 		})
-		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra system-prompt text for its work in the mesh. The repo's own instructions are still read as usual."}.Show(func() {
+		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra text for its system prompt. The repo's own instructions are still read as usual."}.Show(func() {
 			kit.TextArea(f.Instructions, "Instructions", "e.g. Run make test before you reply.", 3)
 		})
 	})
+	if o.Tools != nil {
+		o.Tools()
+	}
 	kit.Section(icon.Messages, "How it takes work", "", func() {
-		kit.Field{Label: "Runs", Icon: icon.Power, Error: func() string {
-			if why := noWorkers(f.iso()); why != "" && f.Lifecycle.Get() == "ephemeral" {
-				return "Ephemeral: " + why + ". Pick another, or a microVM."
-			}
-			return ""
-		}}.Show(func() {
+		kit.Field{Label: "Runs", Icon: icon.Power, Error: f.runsProblem}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
-				return pick("the project's or mesh's setting, else on demand",
-					kit.Option{Value: "resident", Label: "Resident", Detail: "starts with agentyard and keeps running", Icon: icon.Power},
+				return pick("on demand, unless the project or your defaults say otherwise",
+					kit.Option{Value: "resident", Label: "Always on", Detail: "starts with agentyard and keeps running (lifecycle: resident)", Icon: icon.Power},
 					kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap},
 					kit.Option{Value: "ephemeral", Label: "Ephemeral", Detail: "a fresh VM and clone for each task, thrown away after (VM only)", Icon: icon.Worker, Disabled: noWorkers(f.iso())},
 				)()
 			})
 		})
 		ui.Show(func() bool { return f.Lifecycle.Get() != "resident" }, func() {
-			f.typed(f.IdleTimeout, "Idle timeout", icon.Timer, "Default: the mesh's setting, else it isn't stopped", "Stop it after this long with nothing to do. Type another, e.g. 90m.", durationProblem, nil,
+			f.typed(f.IdleTimeout, "Idle timeout", icon.Timer, "Default: it isn't stopped, unless your defaults say when", "Stop it after this long with nothing to do. Type another, e.g. 90m.", durationProblem, nil,
 				kit.Option{Value: "15m", Label: "15 minutes"}, kit.Option{Value: "30m", Label: "30 minutes"}, kit.Option{Value: "1h", Label: "1 hour"}, kit.Option{Value: "4h", Label: "4 hours"})
 		})
 		kit.Field{Label: "New tasks", Icon: icon.Task}.Show(func() {
-			kit.Select(f.Inbound, "New tasks", pick("the mesh's setting, else automatic",
+			kit.Select(f.Inbound, "New tasks", pick("automatic, unless your defaults say otherwise",
 				kit.Option{Value: "auto", Label: "Automatic", Detail: "tasks are typed in, unless you're using its window", Icon: icon.Send},
 				kit.Option{Value: "ask", Label: "Ask me", Detail: "while you're at its window, a task waits for you to accept it", Icon: icon.Hand},
 				kit.Option{Value: "queue", Label: "Queue", Detail: "tasks wait until you've left its window", Icon: icon.ListOrdered}))
 		})
 		kit.Field{Label: "Approval", Icon: icon.Approval}.Show(func() {
-			kit.Select(f.Approval, "Approval", pick("the mesh's setting, else no approval",
+			kit.Select(f.Approval, "Approval", pick("no approval, unless your defaults say otherwise",
 				kit.Option{Value: "false", Label: "No approval", Detail: "tasks sent to it go straight in", Icon: icon.Zap},
 				kit.Option{Value: "true", Label: "Approve each task", Detail: "every task sent to it waits for you in Messages", Icon: icon.Approval}))
 		})

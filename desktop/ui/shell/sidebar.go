@@ -140,7 +140,7 @@ func (sh *Shell) group(host string) {
 				}
 			})
 			if host == "" {
-				sh.small(icon.Lead, "Add an orchestrator: an agent that coordinates and manages your projects", "", func() { a.AddOrchestrator.Set(true) })
+				sh.small(icon.Lead, "Add an orchestrator: an agent that plans across your projects and hands their agents the work", "", func() { a.AddOrchestrator.Set(true) })
 				sh.small(icon.Plus, "Add a project", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
 			} else {
 				sh.small(icon.Settings2, host+": isolation and login", "", func() { a.HostSheet.Set(host) })
@@ -176,7 +176,10 @@ func (sh *Shell) agent(addr string) {
 				return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
 			}
 			return s.Attr{}
-		})).OnClick(func() { a.ShowAgent(addr) }).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
+		})).OnClick(func() {
+		a.ShowAgent(addr)
+		ui.AfterFrame(func() { a.ToView() }) // also when it's on screen already: what's typed next is for it
+	}).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
 		app.StateDot(8, st)
 		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
 		ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {

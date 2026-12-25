@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -22,6 +23,8 @@ func TestLaunchReason(t *testing.T) {
 		{[]string{"booting", "sh: 1: claude: not found"}, "sh: 1: claude: not found"},
 		{[]string{"a", "b", "c", "d", "e"}, "c d e"},
 		{nil, ""},
+		{[]string{"❯ No, exit", "enter to confirm · esc to cancel", "", "It didn't start because", "this folder isn't trusted."}, "It didn't start because this folder isn't trusted."},
+		{[]string{"Trust it?", "❯ No, exit", "enter to confirm · esc to cancel"}, "Trust it? ❯ No, exit"},
 	} {
 		if got := launchReason(c.lines); got != c.want {
 			t.Errorf("launchReason(%q) = %q, want %q", c.lines, got, c.want)
@@ -158,6 +161,33 @@ func TestLaunchTimeoutShowsWindow(t *testing.T) {
 	eventually(t, "the reason in live", func() bool {
 		return strings.Contains(asString(h.live("backend")["start_error"]), "ECONNREFUSED")
 	})
+}
+
+// A launch that asks something in its window (a first run's theme, a folder's
+// trust) waits for the user: blocked, not a failed start, and soon.
+func TestLaunchAsks(t *testing.T) {
+	h := newHarness(t)
+	c := h.claude("backend")
+	h.mu.Lock()
+	c.hang = []string{"Is this a project you trust?", "❯ No, exit", "  Yes", "enter to confirm · esc to cancel"}
+	h.mu.Unlock()
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	var l registry.Live
+	eventually(t, "its question", func() bool {
+		h.advance(time.Second)
+		live, _ := h.b.Live(t.Context())
+		l = live["backend"]
+		return l.State != state.Starting && l.State != state.Stopped
+	})
+	if l.State != state.Blocked || l.StateReason != state.ReasonAsks || l.StartError != "" {
+		t.Errorf("%s %q %q", l.State, l.StateReason, l.StartError)
+	}
+	h.advance(5 * time.Minute)
+	if live, _ := h.b.Live(t.Context()); live["backend"].State != state.Blocked {
+		t.Errorf("later: %+v", live["backend"])
+	}
 }
 
 func asString(v any) string { s, _ := v.(string); return s }

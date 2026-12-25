@@ -187,7 +187,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 			fmt.Fprintf(w, "daemon: running (pid %d, up %s)\n", d.PID, time.Since(d.Started).Round(time.Second))
 			writeRexServer(w, d.RexServer, home)
 		}
-		if !d.Login.IsZero() {
+		if !d.Login.IsZero() && d.LoginVia == "" { // else it has a line below
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)
 		}
 		for _, name := range slices.Sorted(maps.Keys(d.Reused)) {
@@ -323,8 +323,12 @@ func writeAgents(w io.Writer, st control.Status) {
 		switch l := st.Live[n]; {
 		case l.StateReason == state.ReasonSignIn:
 			fmt.Fprintf(w, "\n%s: it's at its sign-in screen: agentyard open %s, and sign in once (that login is for %s alone, no other agent gets it)\n", n, n, n)
+		case l.StateReason == state.ReasonAsks:
+			fmt.Fprintf(w, "\n%s: it asks something in its window before it starts: agentyard open %s, and answer it\n", n, n)
 		case l.StateReason == state.ReasonLoginRefused:
 			fmt.Fprintf(w, "\n%s: the login it reuses was refused: sign in again on the machine that has it, then agentyard restart %s\n", n, n)
+		case l.LoginEnded != "":
+			fmt.Fprintf(w, "\n%s: the login it uses, %s's, has ended: sign in again on %s, and it goes on by itself\n", n, l.LoginEnded, l.LoginEnded)
 		case l.SignIn != "":
 			fmt.Fprintf(w, "\n%s: it isn't signed in yet: agentyard open %s. %s (That login is for %s alone, no other agent gets it.)\n", n, n, l.SignIn, n)
 		case l.OwnLogin:

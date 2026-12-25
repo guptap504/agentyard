@@ -159,8 +159,11 @@ func (c *Core) Models(host, harness string) ([]Choice, error) {
 // memory.
 func (c *Core) Fallback() Machine { return cli.FallbackMachine() }
 
-// ForwardLogin lets a host with no login of its own borrow short-lived
-// access tokens of this machine's login, or stops it.
+// HarnessChoices are the harnesses agentyard knows, installed or not.
+func HarnessChoices() []Choice { return cli.FallbackMachine().Harnesses }
+
+// ForwardLogin has agents on a host use this machine's logins where it has
+// none of its own, or stops it.
 func (c *Core) ForwardLogin(host string, on bool) error { return c.b.ForwardLogin(host, on) }
 
 func (c *Core) Settings(agent string) (Settings, error) { return c.b.Settings(agent) }
@@ -201,7 +204,7 @@ func (c *Core) AllowLinks(host, self string, links [][2]string) error {
 // Hosts are the other machines in mesh.yaml.
 func (c *Core) Hosts() ([]Host, error) { return c.b.Hosts() }
 
-// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+// SSHTargets are the servers named in ~/.ssh/config, to choose from.
 func (c *Core) SSHTargets() []SSHTarget { return c.b.SSHTargets() }
 
 // AddHost sets up another machine over ssh, as the user there, and adds it

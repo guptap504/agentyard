@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -316,10 +317,10 @@ func (f *far) cut(hang bool) int {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	theirs := map[int]bool{}
-	for _, p := range all {
-		theirs[p.PID] = p.PID == w.cmd.Process.Pid || strings.HasPrefix(p.Command, w.bin+" daemon")
-	}
+	// By its own daemon's pid: another run of these tests may use the same build.
+	pid, _ := os.ReadFile(w.in("m", "agentyardd.pid"))
+	daemon, _ := strconv.Atoi(strings.TrimSpace(string(pid)))
+	theirs := map[int]bool{w.cmd.Process.Pid: true, daemon: daemon > 0}
 	n := 0
 	for _, p := range all {
 		if theirs[p.Parent] && (strings.Contains(p.Command, " BatchMode=yes") || f.set.SSH == "" && (strings.Contains(p.Command, "base64 -d") || strings.Contains(p.Command, f.set.Dir+"/.agentyard/bin/"))) {

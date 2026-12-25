@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -349,6 +350,33 @@ func (b *uiBackend) OwnLogin(agent, harness string) error {
 	return config.SetAuth(b.meshFile(), b.env.UserHome, agent, harness, config.HarnessAuth{Mode: spec.AuthLogin})
 }
 
+func (b *uiBackend) MoveFolder(agent, dir string) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		return fmt.Errorf("%s runs on %s: change its path: in the mesh.yaml there", name, host)
+	}
+	m, err := b.env.loadMesh()
+	if err != nil {
+		return err
+	}
+	p := m.Project(agent)
+	if p == nil {
+		return m.NoAgent(agent)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("no folder at %s", dir)
+	}
+	if err := notAboveHome(dir, b.env.UserHome, b.env.addIsolated(addRequest{Isolation: p.Overrides.Isolation.V}, m)); err != nil {
+		return err
+	}
+	for _, o := range m.Projects {
+		if o.Host == "" && o.Name != agent && config.SameFolder(o.Path, dir) {
+			return fmt.Errorf("%s is already project %s's folder, and a folder has one agent", config.AbbrevPath(dir, b.env.UserHome), o.Name)
+		}
+	}
+	at := config.AbbrevPath(dir, b.env.UserHome)
+	return config.UpdateProject(b.meshFile(), b.env.UserHome, agent, config.ProjectUpdate{Path: &at})
+}
+
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {
 	if _, err := b.env.Dial(ctx, b.env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(b.env.dir()) {
 		return nil // agentyard down stopped it: no daemon starts for this
@@ -609,6 +637,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 			return ui.Settings{Remote: true, Host: host}, nil // the sheet says it runs elsewhere
 		}
 		s.Remote, s.Host = false, host
+		b.keyHere(&s, name)
 		return s, nil
 	}
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
@@ -664,10 +693,79 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	return s, nil
 }
 
+// keyHere turns an agent's API key that its machine has from this one into
+// where it's kept here.
+func (b *uiBackend) keyHere(s *ui.Settings, name string) {
+	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if err != nil || s.APIKey != config.RefMachine+":"+m.SelfName() {
+		return
+	}
+	s.KeyHere, s.APIKey = true, ""
+	if p := m.Project(name); p != nil {
+		if ref := p.Overrides.Auth.V[cmp.Or(s.Harness, loginHarness().Info().Name)].APIKey; ref.Scheme != "" {
+			s.APIKey = ref.String()
+		}
+	}
+}
+
+// saveOn saves the settings of host's agent name there. Where an API key is
+// kept on this computer stays here: that machine has only that it's here.
+func (b *uiBackend) saveOn(host, name string, s ui.Settings) error {
+	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if err != nil {
+		return err
+	}
+	at := config.RefMachine + ":" + m.SelfName()
+	kept := config.SecretRef{}
+	if s.Auth == config.AuthModes[0] && s.KeyHere {
+		ha, err := harnessAuth(s.Auth, s.APIKey)
+		if err != nil {
+			return err
+		}
+		if h := m.Host(host); h != nil && !h.ForwardLogin {
+			return fmt.Errorf("auth: %s doesn't forward keys to %s: turn on its logins for %s in Machines, or keep the key on %s", m.SelfName(), host, host, host)
+		}
+		kept, s.APIKey = ha.APIKey, at
+	}
+	harness := cmp.Or(s.Harness, loginHarness().Info().Name)
+	if s.Was != nil {
+		was := *s.Was
+		if was.KeyHere {
+			was.APIKey = at
+		}
+		was.Host, was.KeyHere = "", false
+		s.Was = &was
+		if h := cmp.Or(was.Harness, loginHarness().Info().Name); h != harness {
+			if err := b.setKept(m, name, h, config.SecretRef{}); err != nil {
+				return err
+			}
+		}
+	}
+	if err := b.setKept(m, name, harness, kept); err != nil {
+		return err
+	}
+	s.Host, s.KeyHere = "", false
+	err = b.manage(context.Background(), host, manageSaveSettings, saveParams{Agent: name, Settings: s}, nil)
+	if err != nil && strings.Contains(err.Error(), "unknown secret scheme") {
+		return fmt.Errorf("%s's agentyard is too old to use a key kept here: update it in Machines", host)
+	}
+	return err
+}
+
+func (b *uiBackend) setKept(m *config.Mesh, name, harness string, ref config.SecretRef) error {
+	p := m.Project(name)
+	switch {
+	case p == nil && ref.Scheme != "":
+		return fmt.Errorf("%s isn't in %s, so a key kept here can't be named for it", name, config.AbbrevPath(b.meshFile(), b.env.UserHome))
+	case p == nil || p.Overrides.Auth.V[harness].APIKey == ref:
+		return nil
+	}
+	return config.SetKeptKey(b.meshFile(), b.env.UserHome, name, harness, ref)
+}
+
 func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if host, name, ok := b.remoteEntry(agent); ok {
-		s.Host = ""
-		return b.manage(context.Background(), host, manageSaveSettings, saveParams{Agent: name, Settings: s}, nil)
+		return b.saveOn(host, name, s)
 	}
 	num := func(key, v string) (*int, error) {
 		if v == "" {

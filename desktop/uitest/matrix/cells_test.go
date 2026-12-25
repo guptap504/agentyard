@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // cell is one configuration of an agent, made by clicks.
@@ -19,7 +18,7 @@ type cell struct {
 	// NoLogin: the computer has no login of the harness when it's added.
 	NoLogin bool
 	Model   string
-	Runs    string // the entry of the form's list: "Resident"; "" for the default
+	Runs    string // the entry of the form's list: "Always on"; "" for the default
 	Peers   []string
 	Memory  string // of its VM, in MiB
 	Host    string // the machine it's on, "" for this one
@@ -37,7 +36,7 @@ var isolations = map[string]string{"": "Automatic", "vm": "MicroVM", "gvisor": "
 func (c cell) loginCard() string {
 	switch c.Login {
 	case "forward":
-		return "Short-lived token from …"
+		return "Use …" // this computer's, which the form has chosen by itself
 	case "login":
 		return "Log in once in its window"
 	case "api_key":
@@ -156,6 +155,11 @@ func (w *world) form(c cell, dir string) error {
 	if err := w.fill(in("textField", "Name"), c.Name); err != nil {
 		return err
 	}
+	if len(c.Peers) > 0 || c.Model != "" || c.Runs != "" {
+		if err := w.click(in("button", "More options")); err != nil {
+			return err
+		}
+	}
 	for _, p := range c.Peers {
 		if err := w.click(want{Role: "button", Label: p, In: "Peers"}); err != nil {
 			return err
@@ -215,11 +219,8 @@ func (w *world) keyFile(c cell) string {
 
 // add checks the form and presses Add.
 func (w *world) add(c cell) error {
-	if err := w.click(want{Role: "button", Label: "Check", In: dialog}); err != nil {
-		return err
-	}
-	if _, err := w.find(want{Role: "button", Label: "Back", In: dialog}, 30*time.Second); err != nil {
+	if err := w.click(want{Role: "button", Label: "Add and start", In: dialog}); err != nil {
 		return errors.Join(err, errors.New(w.said()))
 	}
-	return w.click(want{Role: "button", Label: "Add and start " + c.Name, In: dialog})
+	return nil
 }

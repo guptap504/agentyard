@@ -74,6 +74,8 @@ type Front struct {
 	// place of a VM's placeholder, "" if it knows of none: smolvm does so only
 	// on a VM's direct way to a provider, not on its way here.
 	Placeholder func(host, placeholder string) string
+	// Ended says that a login has ended: its key is refused like a wrong one.
+	Ended func(name string) bool
 	// Peers are the agents that "ask-<peer>" sends a task to.
 	Peers []string
 	// Pass, when set, is which hosts the proxy tunnels to, played or not.
@@ -221,7 +223,7 @@ func script(name string, peers []string) mockmodel.Script {
 		}
 	}
 	for range 20 {
-		t = append(t, mockmodel.Say("pong one").On("ping-one"),
+		t = append(t, mockmodel.Say("pong one").On("ping-one"), mockmodel.Say("42").On("19 plus 23"),
 			mockmodel.Call("a2a_list_peers", args(map[string]any{})).On("peers-please"), mockmodel.Say("peers listed").On("peers-please"))
 		for _, p := range peers {
 			t = append(t, mockmodel.Call("a2a_send_task", args(map[string]any{"peer": p, "message": "hello from a peer", "wait": true})).On("ask-"+p), mockmodel.Say("asked "+p).On("ask-"+p))
@@ -298,6 +300,9 @@ func (f *Front) key(r *http.Request) string {
 	for _, v := range []string{bearer, h.Get("X-Api-Key"), h.Get("X-Goog-Api-Key"), r.URL.Query().Get("key")} {
 		if v == "" {
 			continue
+		}
+		if f.Ended != nil && f.Ended(f.Keys[v]) {
+			return "WRONG"
 		}
 		if n, ok := f.Keys[v]; ok {
 			return n

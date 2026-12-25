@@ -320,7 +320,7 @@ func (d *Daemon) SignIn(ctx context.Context, p control.SignInParams) (control.Si
 		}
 		// A login forwarded from here is signed in here.
 		if r.Need.Forward && h.ForwardLogin {
-			if a, ok := harness.Get(r.Need.Harness); ok && a.Auth().Forward {
+			if a, ok := harness.Get(r.Need.Harness); ok && d.own[r.Need.Harness] != nil {
 				if own, _ := d.needOf(ctx, a, d.own[r.Need.Harness], false, 0, false); own != nil {
 					own.Agent, own.AgentHow, own.AgentWhy = r.Need.Agent, r.Need.AgentHow, r.Need.AgentWhy
 					r.Need = own
@@ -547,6 +547,9 @@ func (d *Daemon) followSignIn(ctx context.Context, a harness.Adapter, rd opener,
 			found := d.foundText(ctx, a)
 			d.loginChanged()
 			d.log.Info("signed in to "+labelOf(a)+" on this computer", "harness", name)
+			if mgr := d.links.Load(); mgr != nil {
+				go mgr.ForwardsChanged() // agents on other machines may wait for it
+			}
 			if !run.stays && !gone && !p.Exited {
 				// It says so itself, and ends: a moment to be read.
 				for i := 0; i < 6 && !p.Exited && err == nil; i++ {
@@ -745,7 +748,7 @@ func (d *Daemon) watchLogins(ctx context.Context) {
 			seen, all := d.placesNow(ctx, w.Need.Places)
 			was, before := looked[w.Agent]
 			looked[w.Agent] = seen
-			if before && seen == was && ((all && !w.Need.Forward) || i%10 != 0) {
+			if before && seen == was && ((all && !w.Need.Forward && !d.forwards()) || i%10 != 0) {
 				continue
 			}
 			if d.ready(ctx, w) {

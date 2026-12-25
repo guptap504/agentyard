@@ -49,7 +49,7 @@ func TestNarrow(t *testing.T) {
 	r.App.Keys = keys.Map{} // not a Mac's
 	r.App.Show(app.View{Kind: app.Messages})
 	r.Settle()
-	r.Has("Ctrl+Enter sends. It waits for the agent's turn to end, as a peer's task does.", "Clear finished", "Kill all")
+	r.Has("Ctrl+Enter sends. It waits for the agent's turn to end, as a peer's task does.", "Clear finished", "Cancel all")
 	r.Shots("messages-narrow")
 }
 
@@ -197,10 +197,13 @@ func TestTraces(t *testing.T) {
 	if r.Daemon.Called("Kill tr-4") {
 		t.Error("killed it though the user said no")
 	}
+	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "every task that came of it") {
+		t.Errorf("asked %+v", q)
+	}
 	r.Sys.Answer = func(native.Question) int { return 0 }
 	r.Click("Kill trace")
 	r.Called("Kill tr-4")
-	r.Click("Kill all")
+	r.Click("Cancel all")
 	r.Called("Kill")
 }
 
@@ -273,14 +276,14 @@ func TestNothing(t *testing.T) {
 	m := coretest.Sample()
 	m.Snap.Tasks = nil
 	r := open(t, uitest.Options{Mesh: m})
-	r.Has("No messages yet", "Send one below")
-	r.Hasnt("Kill all", "Clear finished")
+	r.Has("No messages yet", "Give an agent a task below")
+	r.Hasnt("Cancel all", "Clear finished")
 	r.Shots("messages-empty")
 
 	m = coretest.Sample()
 	m.Snap.Tasks, m.Snap.Cards = nil, nil
 	r = open(t, uitest.Options{Mesh: m})
-	r.Has("Add a project on this computer to send it tasks from here")
+	r.Has("Add a project on this computer to give its agent tasks from here")
 	r.Hasnt("New task")
 }
 

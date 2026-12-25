@@ -64,6 +64,8 @@ func cardState(c registry.Card) string {
 			return sErr.Render("✗ failed")
 		case state.ReasonNoLogin:
 			return sErr.Render("✗ no login")
+		case state.ReasonNoFolder:
+			return sErr.Render("✗ no folder")
 		case state.ReasonNoDiskSpace:
 			return sErr.Render("✗ no disk")
 		case state.ReasonStartTimeout:

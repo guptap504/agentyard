@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -139,6 +140,27 @@ func TestSignInStoppedUnseen(t *testing.T) {
 	r.Has(title, "Couldn't look for the login again: devbox is away")
 }
 
+// Signing in to a harness that isn't here installs it first, which the dialog
+// says and shows: it takes a minute.
+func TestSignInInstallsFirst(t *testing.T) {
+	r := lacking(t, func(n *signin.Need) { n.NotInstalled = true })
+	ask(r)
+	r.Hasnt("Installing Codex")
+	release := r.Daemon.Hold("SignIn")
+	defer release()
+	if err := r.Tester.Click("Sign in on this Mac"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Has("Installing Codex on this Mac, then its sign-in opens here…")
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "Codex", Op: progress.OpSetup, Step: "codex", Status: progress.Info, Msg: "downloading Codex 1.2.3", Bytes: &progress.Bytes{Done: 5e6, Total: 10e6}})
+	until(r, "ownloading Codex 1.2.3")
+	r.Shots("signin-installs")
+	release()
+	r.Until("its terminal", func() bool { return len(r.Terms) > 0 })
+	r.Hasnt("Installing Codex")
+}
+
 func TestSignInThatFails(t *testing.T) {
 	r := lacking(t, nil)
 	ask(r)
@@ -188,7 +210,7 @@ func TestSignInForThisAgent(t *testing.T) {
 	r = lacking(t, func(n *signin.Need) { n.AgentHow, n.AgentWhy = "", "It can't be kept in a sandbox yet" })
 	ask(r)
 	r.Has("Not for this agent only", "It can't be kept in a sandbox yet.")
-	if !r.Off("Sign in for this agent only") {
+	if _, ok := r.Find("Sign in for this agent only"); ok {
 		t.Error("offered though it can't be")
 	}
 	r.Shots("signin-not-agent")
@@ -403,4 +425,21 @@ func TestStartFailsBesideTheLogin(t *testing.T) {
 	r.Click("Start billing")
 	r.Settle()
 	r.Hasnt("start failed: ", "disk is on fire") // the note has it
+}
+
+// An agent on a server whose login is this computer's, which has ended.
+func TestLoginOfAnotherComputerEnded(t *testing.T) {
+	r := lacking(t, nil)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Needs = nil
+		c := card(m, "api")
+		c.State, c.StateReason, c.LoginEnded = state.Error, nil, "laptop"
+	})
+	r.Refresh()
+	r.Go("api")
+	r.Has("api uses laptop's login, and that has ended.", "Sign in again on laptop, not in the window below.")
+	r.Hasnt("Sign in again…") // it's another one's
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").LoginEnded = "" })
+	r.Refresh()
+	r.Hasnt("that has ended.")
 }

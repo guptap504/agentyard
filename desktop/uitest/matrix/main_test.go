@@ -20,7 +20,10 @@ func TestMain(m *testing.M) {
 		os.Exit(sshStub(os.Args[1:]))
 	case farUse:
 		os.Exit(useThere(os.Args[1:]))
-	case "security":
+	case "security", "gh":
+		if home := os.Getenv(realHomeVar); home != "" {
+			os.Exit(realProgram(name, home, os.Args[1:]))
+		}
 		fmt.Fprintln(os.Stderr, "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")
 		os.Exit(44)
 	case "launchctl", "systemctl", "loginctl", "secret-tool", "scp":

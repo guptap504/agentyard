@@ -164,9 +164,9 @@ type Auth struct {
 	// applies: reuse, unless the harness picks one (harness.Auth.Pick: agy
 	// takes reuse when the host has a fresh login and login otherwise).
 	Default bool `json:"default,omitempty"`
-	// Forward: auth: forward asked for a login forwarded from the machine
+	// Forward: auth: forward asked for the login of the machine
 	// you work on. It's reuse, through the same token file: the machine's
-	// own login when it has one, else the forwarded short-lived token.
+	// own login when it has one, else the forwarded one.
 	Forward bool `json:"forward,omitempty"`
 	// Endpoint is the harness's API endpoint mesh.yaml names, for a
 	// harness that takes one ("": its own default or lookup).
@@ -177,7 +177,7 @@ const (
 	AuthReuse   = "reuse"            // reuse the host harness's login (the default)
 	AuthAPIKey  = "api_key"          // an API key named in mesh.yaml
 	AuthLogin   = "login"            // the harness's own login, made once in the agent's pane and kept in agent state
-	AuthForward = config.AuthForward // a short-lived token from the machine you work on (never its refresh token)
+	AuthForward = config.AuthForward // the login of the machine you work on (never its refresh token)
 )
 
 // Duration marshals as "off" or a Go duration string.
@@ -537,7 +537,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		case ha.Mode == AuthForward && forwards(s.Harness):
 			s.Auth = Auth{Mode: AuthReuse, Forward: true}
 		case ha.Mode == AuthForward:
-			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": mode forward is only for "+strings.Join(forwarders(), ", ")+" so far, so "+s.Harness+"'s default applies")
+			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": it has no login that's reused, so there's none to forward: its default applies")
 		case ha.Mode != "":
 			s.Auth = Auth{Mode: ha.Mode}
 		}

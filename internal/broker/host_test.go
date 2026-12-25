@@ -104,8 +104,19 @@ func TestHostAgentFolderGone(t *testing.T) {
 		t.Errorf("%d launches", n)
 	}
 	live, _ := h.b.Live(t.Context())
-	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartFailed || !strings.Contains(l.StartError, "isn't there: bring it back") {
+	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonNoFolder || !strings.Contains(l.StartError, "was moved or deleted. Bring it back") {
 		t.Errorf("%+v", l)
+	}
+	// Back again, the start that was asked for goes ahead.
+	if err := os.Mkdir(filepath.Join(h.root, "backend"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(folderEvery)
+	if live, _ := h.b.Live(t.Context()); live["backend"].State == state.Error {
+		t.Errorf("with its folder back: %+v", live["backend"])
+	}
+	if n := len(h.rex.Launches()); n != 1 {
+		t.Errorf("%d launches with its folder back", n)
 	}
 }
 

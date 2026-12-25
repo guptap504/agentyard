@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core"
@@ -156,6 +157,13 @@ func (a *App) set(agent string, fn func(*Open)) {
 
 func (a *App) took(s core.Snapshot) {
 	a.Snap.Set(s)
+	if !a.Loaded.Peek() && a.View.Peek() == (View{Kind: Home}) && a.last == (View{}) {
+		// It opens on the agent it was left on.
+		if last := core.Pref(a.Core, "last-agent", ""); last != "" && s.Agent(last) != nil {
+			a.Show(View{Agent, last})
+			a.last = View{}
+		}
+	}
 	a.Loaded.Set(true)
 	for agent, o := range a.agents.Peek() {
 		// One whose machine can't be heard keeps them: they say so, and are
@@ -253,6 +261,7 @@ func (a *App) ShowAgent(agent string) { a.Show(View{Agent, agent}) }
 // leave keeps the view on screen as the one to go back to: moving between
 // one agent's tabs isn't leaving it.
 func (a *App) leave(to View) {
+	core.SetPref(a.Core, "last-agent", to.Agent)
 	if v := a.View.Peek(); v != to {
 		a.last = v
 	}
@@ -819,6 +828,24 @@ func Groups(s core.Snapshot) []Group {
 	return out
 }
 
+// harnessNames are the harnesses' own names ("Claude Code") by the name in
+// mesh.yaml.
+var harnessNames = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	for _, h := range core.HarnessChoices() {
+		out[h.ID] = h.Label
+	}
+	return out
+})
+
+// HarnessName is a harness as people know it.
+func HarnessName(name string) string {
+	if l := harnessNames()[name]; l != "" {
+		return l
+	}
+	return name
+}
+
 // Subtitle is the line under an agent's name: its description, or for an
 // orchestrator what it coordinates, or how it runs; model stands for an
 // unset one.
@@ -835,7 +862,7 @@ func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	if x.Model != nil && *x.Model != "" {
 		model = *x.Model
 	}
-	parts := slices.DeleteFunc([]string{x.Harness, model, x.Lifecycle}, func(p string) bool { return p == "" })
+	parts := slices.DeleteFunc([]string{HarnessName(x.Harness), model}, func(p string) bool { return p == "" })
 	return strings.Join(parts, " · ")
 }
 

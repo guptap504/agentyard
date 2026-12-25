@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/vcs"
 )
 
 var _ control.Filer = (*Daemon)(nil)
@@ -49,16 +50,24 @@ func (d *Daemon) fileRemote(ctx context.Context, host, method string, params, re
 	return err
 }
 
-// projectFS is a local project's folder.
-func (d *Daemon) projectFS(agent string) (*projectfs.FS, error) {
+// projectFolder is where a local project's files are.
+func (d *Daemon) projectFolder(agent string) (string, error) {
 	s, err := d.specOf(agent)
+	if err != nil {
+		return "", err
+	}
+	if s.Kind != spec.KindProject || s.Path == "" || s.Host != "" {
+		return "", fmt.Errorf("%s has no project folder (it's an %s)", agent, s.Kind)
+	}
+	return s.Path, nil
+}
+
+func (d *Daemon) projectFS(agent string) (*projectfs.FS, error) {
+	folder, err := d.projectFolder(agent)
 	if err != nil {
 		return nil, err
 	}
-	if s.Kind != spec.KindProject || s.Path == "" || s.Host != "" {
-		return nil, fmt.Errorf("%s has no project folder (it's an %s)", agent, s.Kind)
-	}
-	return projectfs.Open(s.Path)
+	return projectfs.Open(folder)
 }
 
 func (d *Daemon) FileList(ctx context.Context, p control.FileParams) (control.FileList, error) {
@@ -112,6 +121,24 @@ func (d *Daemon) FileStat(ctx context.Context, p control.FileParams) (control.Fi
 	return fs.Stat(p.Path)
 }
 
+// FileNames is every file of a project's folder (vcs.Files).
+func (d *Daemon) FileNames(ctx context.Context, p control.FileParams) (control.FileNames, error) {
+	host, name, err := d.fileHost(p)
+	if err != nil {
+		return control.FileNames{}, err
+	}
+	if host != "" {
+		var r control.FileNames
+		err := d.fileRemote(ctx, host, control.MethodFileNames, control.FileParams{Agent: name}, &r)
+		return r, err
+	}
+	folder, err := d.projectFolder(name)
+	if err != nil {
+		return control.FileNames{}, err
+	}
+	return vcs.Files(ctx, folder)
+}
+
 func (d *Daemon) FileWrite(ctx context.Context, p control.FileWriteParams) (control.FileWritten, error) {
 	host, name, err := d.fileHost(p.FileParams)
 	if err != nil {
@@ -162,6 +189,8 @@ func (d *Daemon) filesFromLink(ctx context.Context, host, method string, raw jso
 		return d.FileList(ctx, p.FileParams)
 	case control.MethodFileRead:
 		return d.FileRead(ctx, p.FileParams)
+	case control.MethodFileNames:
+		return d.FileNames(ctx, p.FileParams)
 	}
 	return d.FileStat(ctx, p.FileParams)
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -101,6 +102,31 @@ func TestReloadStaleAndRestart(t *testing.T) {
 	}
 	if s := h.stale("backend"); s == nil || *s {
 		t.Errorf("stale after the restart = %v", s)
+	}
+}
+
+// An agent that runs without a sandbox has no VM to replace.
+func TestNewVMFromNone(t *testing.T) {
+	a := &agent{spawned: &specSummary{}, wantVM: wanted{template: "x"}}
+	if a.newVM() == "" {
+		t.Error("one whose VM isn't known")
+	}
+	a.ranIn = config.IsolationNone
+	if why := a.newVM(); why != "" {
+		t.Error(why)
+	}
+}
+
+// Another harness, isolation or login is said by name.
+func TestChangesOfHow(t *testing.T) {
+	was := &specSummary{Harness: "claude", Isolation: "vm", Login: "reuse", Template: "a"}
+	now := &specSummary{Harness: "codex", Login: "api_key", Template: "b"}
+	if got := changes(was, now); !slices.Equal(got, []string{"harness claude → codex", "isolation vm → (default)", "login reuse → api_key", "template a → b"}) {
+		t.Errorf("%q", got)
+	}
+	was.Harness = "" // of an agentyard that didn't keep it
+	if got := changes(was, now); !slices.Equal(got, []string{"template a → b"}) {
+		t.Errorf("%q", got)
 	}
 }
 

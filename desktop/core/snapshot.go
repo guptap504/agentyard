@@ -250,6 +250,14 @@ func attention(c registry.Card) string {
 	case c.State == state.Blocked:
 		r := "blocked"
 		if c.StateReason != nil {
+			switch state.Reason(*c.StateReason) {
+			case state.ReasonAsks:
+				return "asks something in its window before it starts"
+			case state.ReasonSignIn:
+				return "waits for you to sign in"
+			case state.ReasonLoginRefused:
+				return "its login was refused: sign in again"
+			}
 			r += ": " + *c.StateReason
 		}
 		return r

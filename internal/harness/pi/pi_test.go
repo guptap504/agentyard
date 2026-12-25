@@ -361,6 +361,8 @@ func TestTranslate(t *testing.T) {
 		{"agent_settled", `{"aborted":false,"outcome":"completed"}`, harness.Event{Kind: harness.TurnEnd}},
 		{"agent_settled", `{"aborted":true,"outcome":"aborted"}`, harness.Event{Kind: harness.Interrupted}},
 		{"agent_settled", `{"outcome":"error","error":"401 invalid x-api-key"}`, harness.Event{Kind: harness.Error, Error: "401 invalid x-api-key"}},
+		{"agent_settled", `{"outcome":"error","error":"402 {\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"No credit\"}}"}`, harness.Event{Kind: harness.Error, Error: "402 No credit"}},
+		{"agent_settled", `{"outcome":"error","error":"bad {json"}`, harness.Event{Kind: harness.Error, Error: "bad {json"}},
 		{"session_compact", `{"reason":"manual"}`, harness.Event{Kind: harness.Compact, Manual: true, Done: true, Reason: "manual"}},
 		{"session_shutdown", `{"reason":"quit"}`, harness.Event{Kind: harness.SessionEnd, UserExit: true, Reason: "quit"}},
 		{"session_shutdown", `{"reason":"new"}`, harness.Event{Kind: harness.SessionEnd, Continues: true, Reason: "new"}},

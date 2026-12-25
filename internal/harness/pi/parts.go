@@ -2,6 +2,7 @@ package pi
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -215,7 +216,7 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		case in.Aborted || in.Outcome == "aborted":
 			ev.Kind = harness.Interrupted
 		case in.Outcome == "error":
-			ev.Kind, ev.Error = harness.Error, in.Error
+			ev.Kind, ev.Error = harness.Error, sentence(in.Error)
 		default:
 			ev.Kind = harness.TurnEnd
 		}
@@ -227,6 +228,25 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 		ev.Continues = in.Reason != "" && in.Reason != "quit"
 	}
 	return event, raw, []harness.Event{ev}
+}
+
+// sentence is pi's error without the JSON it quotes the provider's answer
+// in: `402 {"error":{"message":"No credit"}}` is "402 No credit".
+func sentence(s string) string {
+	i := strings.IndexByte(s, '{')
+	if i < 0 {
+		return s
+	}
+	var o struct {
+		Message string `json:"message"`
+		Error   struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(s[i:]), &o) != nil || o.Message+o.Error.Message == "" {
+		return s
+	}
+	return s[:i] + cmp.Or(o.Error.Message, o.Message)
 }
 
 // Reply is what a hook prints for the extension: the broker's brief at

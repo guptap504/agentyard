@@ -232,6 +232,7 @@ func (w *world) screenOf(c cell) (string, error) {
 // stand-in's answer there.
 func (w *world) hello(c cell) (string, error) {
 	from := w.logAt()
+	had, _ := w.screenOf(c) // with older ones on it, perhaps
 	if err := w.types(c.addr(), "ping-one", "Enter"); err != nil {
 		return "", err
 	}
@@ -243,13 +244,14 @@ func (w *world) hello(c cell) (string, error) {
 		}
 		// A harness that isn't quite ready may refuse a prompt and leave it in
 		// its box: a person presses Enter again.
-		if note == "" && time.Since(start) > 8*time.Second && strings.Contains(s, "ping-one") && w.askedModel(from, " key=") == "" {
+		typed := strings.Count(s, "ping-one") > strings.Count(had, "ping-one")
+		if note == "" && time.Since(start) > 8*time.Second && typed && w.askedModel(from, " key=") == "" {
 			note = "Enter had to be pressed twice"
 			_ = w.types(c.addr(), "", "Enter")
 		}
 		// The app drops what's typed before its terminal shows the window,
 		// which it says when that takes long: a person types it again.
-		if note == "" && time.Since(start) > 8*time.Second && !strings.Contains(s, "ping-one") {
+		if note == "" && time.Since(start) > 8*time.Second && !typed && w.askedModel(from, " key=") == "" {
 			note = "typed again: its window wasn't on screen yet"
 			_ = w.types(c.addr(), "ping-one", "Enter")
 		}

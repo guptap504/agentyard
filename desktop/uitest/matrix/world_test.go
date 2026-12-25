@@ -272,6 +272,11 @@ func removeAll(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// noContainers keeps agentyard from the computer's own Docker and Podman,
+// which it finds without a PATH, and which may run what somebody needs:
+// nothing answers there.
+var noContainers = map[string]string{"DOCKER_HOST": "tcp://127.0.0.1:1", "CONTAINER_HOST": "tcp://127.0.0.1:1"}
+
 // env is all that a program here is started with.
 func (w *world) env() []string {
 	e := map[string]string{
@@ -285,6 +290,7 @@ func (w *world) env() []string {
 		e["AGENTYARD_E2E_DESKTOP"], e["AGENTYARD_E2E_MEMORY"] = "", "" // which counts the fake one's dialogs
 		e["AGENTYARD_E2E_FOCUS"] = "1"
 	}
+	maps.Copy(e, noContainers)
 	maps.Copy(e, w.providers())
 	maps.Copy(e, w.realEnv())
 	systemEnv(e, w.in("h"))

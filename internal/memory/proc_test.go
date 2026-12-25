@@ -23,6 +23,9 @@ func TestAt(t *testing.T) {
 		{"no limit in the cgroup", map[string]string{"cg/user.slice/a.slice/memory.max": "max\n", "cg/user.slice/a.slice/memory.current": "5\n"}, Room{Free: 1700 * mb, Total: 3794 * mb}},
 		{"a limit above its own", map[string]string{"cg/user.slice/a.slice/memory.max": "943718400\n", "cg/user.slice/a.slice/memory.current": "314572800\n",
 			"cg/user.slice/a.slice/memory.stat": "anon 1\ninactive_file 104857600\n"}, Room{Free: 700 * mb, Total: 900 * mb, Limited: true}},
+		// On a server after two VMs: nothing runs, and nearly all is file cache.
+		{"a limit filled with files read again and again", map[string]string{"cg/user.slice/memory.max": "1887436800\n", "cg/user.slice/memory.current": "1415577600\n",
+			"cg/user.slice/memory.stat": "anon 52428800\nfile 1258291200\nfile_mapped 104857600\ninactive_file 524288000\nactive_file 734003200\nslab_reclaimable 104857600\n"}, Room{Free: 1650 * mb, Total: 1800 * mb, Limited: true}},
 		{"a limit that swap doesn't add to", map[string]string{"proc/meminfo": "MemTotal: 2097152 kB\nMemAvailable: 2048000 kB\nSwapTotal: 1048576 kB\nSwapFree: 1024000 kB\n",
 			"cg/user.slice/memory.max": "943718400\n", "cg/user.slice/memory.current": "104857600\n", "cg/user.slice/memory.swap.max": "0\n"}, Room{Free: 800 * mb, Total: 900 * mb, Limited: true}},
 		{"a limit that leaves more than there is", map[string]string{"cg/user.slice/memory.max": "3221225472\n", "cg/user.slice/memory.current": "0\n"}, Room{Free: 1700 * mb, Total: 3794 * mb}},

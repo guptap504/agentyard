@@ -378,7 +378,7 @@ func TestLastOfAFailedRequest(t *testing.T) {
 	m := run([]step{start, prompt(10), {1000, func(t time.Time) Signal {
 		return Event{harness.Event{Kind: harness.RequestFailed, Name: "PostModelRequest"}, t}
 	}}, {1100, osc("idle")}})
-	l := m.Last()
+	l := m.Last(false)
 	if l == nil || l.State != Error {
 		t.Fatalf("last = %+v", l)
 	}

@@ -187,10 +187,10 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && (x.StartError == o.Error || x.StartError != "" && strings.Contains(o.Error, x.StartError)) {
-				return "" // said above
+			if x != nil && x.State == state.Error && x.StartError != "" && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
+				return "" // said above, and what's here is an earlier try's
 			}
-			return o.Error
+			return strings.Replace(o.Error, "; agentyard log --agent "+agent+")", ")", 1) // its steps are below
 		})
 		ui.DynamicOn(func() [2]string {
 			m := a.Snap.Get()

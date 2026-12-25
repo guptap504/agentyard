@@ -180,6 +180,24 @@ func TestEnded(t *testing.T) {
 	r.Hasnt("spec resolved")
 }
 
+// The page tells one failure, the last; a command to type isn't for it.
+func TestOneError(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	r.Daemon.Fail("Open", errors.New("billing: start failed: couldn't reach x.test: is this computer's network up? (it tries again in 30s; agentyard log --agent billing)"))
+	r.Click("Start billing")
+	r.Has("couldn't reach x.test", "(it tries again in 30s)")
+	r.Hasnt("agentyard log")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonStartFailed)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, "init ended with 1"
+	})
+	r.Refresh()
+	r.Has("init ended with 1")
+	r.Hasnt("couldn't reach x.test")
+}
+
 // A harness that ended as it started is called by its name, and the steps it
 // took, which say the same, are folded away.
 func TestEndedAsItStarted(t *testing.T) {

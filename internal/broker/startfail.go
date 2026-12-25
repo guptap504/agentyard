@@ -3,6 +3,7 @@ package broker
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -70,6 +71,29 @@ func ofNetwork(err error) bool {
 	return slices.ContainsFunc(networkMarks, func(m string) bool { return strings.Contains(msg, m) })
 }
 
+// unreachable are the ways programs name what they couldn't reach, the
+// surest first.
+var unreachable = []*regexp.Regexp{
+	regexp.MustCompile(`https?://([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`lookup ([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`(?i)resolve host:? '?([A-Za-z0-9.-]+)`),
+	regexp.MustCompile(`dial tcp ([A-Za-z0-9.-]+):`),
+}
+
+// networkError is err in the user's words when it's the network's: programs
+// tell that in a screenful. The log keeps the whole.
+func networkError(err error) error {
+	if !ofNetwork(err) {
+		return err
+	}
+	for _, re := range unreachable {
+		if m := re.FindStringSubmatch(err.Error()); m != nil {
+			return errors.New("couldn't reach " + strings.Trim(m[1], ".") + ": is this computer's network up?")
+		}
+	}
+	return errors.New("couldn't reach the network: is it up?")
+}
+
 // transientMarks are failures that go away by themselves.
 var transientMarks = []string{"busy", "locked", "timed out", "timeout", "deadline exceeded", "temporarily", "try again", "connection refused", "connection reset", "broken pipe"}
 
@@ -113,6 +137,7 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 // Callers hold mu.
 func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err error, p *spec.Plan) {
 	now := b.clk.Now()
+	whole := err
 	a.m.Apply(state.ChildExited{At: now}) // back to stopped, out of building
 	a.failure = startFailed + err.Error()
 	a.ready, a.launched = nil, false
@@ -121,7 +146,10 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		step = progress.StepSpec
 	}
 	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now}
-	f.permanent, f.reason = classify(step, err)
+	if f.permanent, f.reason = classify(step, err); !f.permanent {
+		err = networkError(err)
+		f.msg, a.failure = err.Error(), startFailed+err.Error()
+	}
 	if p != nil {
 		if strings.HasPrefix(step, progress.StepTemplate) {
 			t := p.Template
@@ -177,7 +205,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		detail["retry"], detail["reason"] = false, string(f.reason)
 		rep.Fail(step, "start failed, not retried until that's fixed: "+err.Error(), err, f.hint, detail)
 	} else {
-		if ofNetwork(err) {
+		if err != whole {
 			f.hint = "check this computer's network; it tries again by itself"
 		}
 		f.attempts = 1
@@ -188,7 +216,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		a.retryAfter = now.Add(f.retryIn)
 		f.short = "its start failed (" + oneLine(err.Error(), 120) + "); retrying in " + waitText(f.retryIn)
 		detail["retry_in_ms"], detail["attempt"] = f.retryIn.Milliseconds(), f.attempts
-		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), err, f.hint, detail)
+		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), whole, f.hint, detail)
 	}
 	a.startFail = f
 	if d != nil && a.inflight == d {

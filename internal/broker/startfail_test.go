@@ -50,6 +50,20 @@ func TestClassify(t *testing.T) {
 	}
 }
 
+func TestNetworkError(t *testing.T) {
+	for in, want := range map[string]string{
+		`pull image: crane manifest failed: 2026/12/25 13:13:31 retrying dial tcp: lookup index.docker.io on 100.100.100.100:53: dial udp: connect: operation not permitted\nError: Get "https://index.docker.io/v2/": dial tcp`: "couldn't reach index.docker.io: is this computer's network up?",
+		"curl: (6) Could not resolve host: deb.debian.org":    "couldn't reach deb.debian.org: is this computer's network up?",
+		"dial tcp 10.0.0.1:443: connect: no route to host":    "couldn't reach 10.0.0.1: is this computer's network up?",
+		"network is unreachable":                              "couldn't reach the network: is it up?",
+		"the machine database is locked (https://smolvm.dev)": "the machine database is locked (https://smolvm.dev)",
+	} {
+		if got := networkError(errors.New(in)).Error(); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
 // creates counts the VM creates of one machine so far.
 func (h *harness) creates(name string) int {
 	n := 0

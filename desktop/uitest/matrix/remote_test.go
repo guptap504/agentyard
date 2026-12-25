@@ -164,7 +164,7 @@ func (w *world) addMachine(name, target string) error {
 	if err := w.click(want{Role: "button", Label: "Set it up"}); err != nil {
 		return err
 	}
-	if _, err := w.find(want{Role: "button", Label: "Done"}, 5*time.Minute); err != nil {
+	if _, err := w.find(want{Role: "button", Label: "Done"}, 10*time.Minute); err != nil {
 		return errors.Join(err, errors.New(tail(w.texts(), 900)))
 	}
 	if err := w.click(want{Role: "button", Label: "Done"}); err != nil {

@@ -62,6 +62,30 @@ func TestFailedPageSaysWhy(t *testing.T) {
 	r.Shots("page-failed")
 }
 
+// A build says far more lines than the app keeps steps: the start's own
+// stay on screen, with the bar of the one under way.
+func TestStepsOutlastABuildsOutput(t *testing.T) {
+	r := uitest.New(t)
+	release := r.Daemon.Hold("Open")
+	defer release()
+	r.Daemon.SetState("billing", state.Starting, "")
+	r.Refresh()
+	say := func(e progress.Event) {
+		e.Agent, e.Op, e.Time = "billing", progress.OpUp, time.Now()
+		r.Daemon.Push(e)
+	}
+	r.App.ShowAgent("billing")
+	say(progress.Event{Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "2/6 machine start"})
+	until(r, "2/6 machine start")
+	for i := range 900 {
+		say(progress.Event{Step: progress.StepTemplateOutput, Status: progress.Info, Msg: fmt.Sprint("a line of the build ", i)})
+	}
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "3/6 the last step"})
+	until(r, "3/6 the last step")
+	r.Has("spec resolved", "2/6 machine start")
+}
+
 func TestStartingShowsSteps(t *testing.T) {
 	r := uitest.New(t)
 	release := r.Daemon.Hold("Open")

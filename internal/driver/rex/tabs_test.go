@@ -41,11 +41,11 @@ func TestProcess(t *testing.T) {
 		name, out string
 		want      driver.Proc
 	}{
-		{"plain mac tab", `{"last_exit":null,"child":{"pid":1,"name":"login","path":"/usr/bin/login","argv0":"login"},"foreground":{"pid":2,"name":"fish","argv0":"-fish"}}`, driver.Proc{Started: true, Program: "login", Shell: true, Foreground: "fish", ForegroundSelf: true}},
-		{"vim in a linux tab", `{"last_exit":null,"child":{"pid":1,"name":"bash","path":"/bin/bash","argv0":"-bash"},"foreground":{"pid":3,"name":"nvim","argv0":"nvim"},"ancestors":[{"pid":1,"name":"bash","argv0":"-bash"}]}`, driver.Proc{Started: true, Program: "bash", Shell: true, Foreground: "nvim"}},
-		{"a VM shell", `{"last_exit":null,"child":{"pid":5,"name":"smolvm","argv0":"smolvm"},"foreground":{"pid":5,"name":"smolvm","argv0":"smolvm"}}`, driver.Proc{Started: true, Program: "smolvm", Foreground: "smolvm", ForegroundSelf: true}},
-		{"plain linux tab", `{"last_exit":null,"child":{"pid":1,"name":"bash","path":"/bin/bash","argv0":"-bash"}}`, driver.Proc{Started: true, Program: "bash", Shell: true}},
-		{"command", `{"last_exit":null,"child":{"pid":1,"name":"smolvm","path":"/opt/homebrew/bin/smolvm","argv0":"smolvm"}}`, driver.Proc{Started: true, Program: "smolvm"}},
+		{"plain mac tab", `{"last_exit":null,"child":{"pid":1,"name":"login","path":"/usr/bin/login","argv0":"login"},"foreground":{"pid":2,"name":"fish","argv0":"-fish"}}`, driver.Proc{Started: true, Program: "login", PID: 1, Shell: true, Foreground: "fish", ForegroundSelf: true}},
+		{"vim in a linux tab", `{"last_exit":null,"child":{"pid":1,"name":"bash","path":"/bin/bash","argv0":"-bash"},"foreground":{"pid":3,"name":"nvim","argv0":"nvim"},"ancestors":[{"pid":1,"name":"bash","argv0":"-bash"}]}`, driver.Proc{Started: true, Program: "bash", PID: 1, Shell: true, Foreground: "nvim"}},
+		{"a VM shell", `{"last_exit":null,"child":{"pid":5,"name":"smolvm","argv0":"smolvm"},"foreground":{"pid":5,"name":"smolvm","argv0":"smolvm"}}`, driver.Proc{Started: true, Program: "smolvm", PID: 5, Foreground: "smolvm", ForegroundSelf: true}},
+		{"plain linux tab", `{"last_exit":null,"child":{"pid":1,"name":"bash","path":"/bin/bash","argv0":"-bash"}}`, driver.Proc{Started: true, Program: "bash", PID: 1, Shell: true}},
+		{"command", `{"last_exit":null,"child":{"pid":1,"name":"smolvm","path":"/opt/homebrew/bin/smolvm","argv0":"smolvm"}}`, driver.Proc{Started: true, Program: "smolvm", PID: 1}},
 		{"starting", `{"last_exit":null,"child":null}`, driver.Proc{}},
 		{"exited", `{"last_exit":{"exit_code":0},"child":null}`, driver.Proc{Exited: true}},
 	} {

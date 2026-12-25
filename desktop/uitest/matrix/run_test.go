@@ -243,11 +243,12 @@ func (w *world) hello(c cell) (string, error) {
 		}
 		// A harness that isn't quite ready may refuse a prompt and leave it in
 		// its box: a person presses Enter again.
-		if note == "" && time.Since(start) > 8*time.Second && strings.Contains(s, "ping-one") && w.askedModel(from, "ping-one") == "" {
+		if note == "" && time.Since(start) > 8*time.Second && strings.Contains(s, "ping-one") && w.askedModel(from, " key=") == "" {
 			note = "Enter had to be pressed twice"
 			_ = w.types(c.addr(), "", "Enter")
 		}
-		return strings.Contains(s, "pong one"), tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
+		// A restarted one shows its old answers too, so it must have asked.
+		return strings.Contains(s, "pong one") && w.askedModel(from, " key=") != "", tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
 	})
 	return note, err
 }

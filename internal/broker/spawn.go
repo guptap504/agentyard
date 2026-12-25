@@ -218,6 +218,9 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 	}
+	if b.cfg.LoginAgain != nil {
+		b.cfg.LoginAgain()
+	}
 	has := spec.HasConversation(s.StateDir(b.cfg.Dir), s.Workdir())
 	if p, err = spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) })); err != nil {
 		return

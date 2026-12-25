@@ -246,3 +246,25 @@ func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 		t.Errorf("Activity: %s", b)
 	}
 }
+
+// A key that appears just after a look found none: Meta says so for the
+// next start (which has it forget), not only a minute later, when the
+// agent would have been given the placeholder of another kind of login.
+func TestMetaAfterForget(t *testing.T) {
+	key := ""
+	own := Own(claude.Adapter{}.Auth().Host, func(k string) string {
+		if k == "ANTHROPIC_API_KEY" {
+			return key
+		}
+		return ""
+	}, func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("none") }, "windows", t.TempDir())
+	c := &HostLoginCheck{Sources: map[string]Source{claude.Name: own}, Home: t.TempDir()}
+	if m, ok := c.Meta(claude.Name); ok {
+		t.Fatalf("found %+v", m)
+	}
+	key = "sk-ant-api03-FAKE"
+	c.Forget()
+	if m, ok := c.Meta(claude.Name); !ok || m.Kind != harness.KindAPIKey || m.From != "ANTHROPIC_API_KEY in your environment variables" {
+		t.Errorf("%v %+v", ok, m)
+	}
+}

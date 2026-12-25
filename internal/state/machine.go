@@ -186,8 +186,10 @@ func (l *Last) Same(o *Last) bool {
 }
 
 // Last is the hooks' last word, nil if there's none or it needn't hold
-// later: blocked, as you may answer with no hook to say so.
-func (m *Machine) Last() *Last {
+// later: blocked, as you may answer with no hook to say so. Not with
+// hooksOnly, for a harness whose hooks tell of every answer, as nothing
+// else would (harness.Status.HooksOnly).
+func (m *Machine) Last(hooksOnly bool) *Last {
 	if !m.seenHook || m.exited || m.phase != "" {
 		return nil
 	}
@@ -195,6 +197,11 @@ func (m *Machine) Last() *Last {
 		return &Last{Error, m.lastChange(), m.lastEvent, m.bg, m.sessionID} // its turn failed, with no hook to end it
 	}
 	switch m.hook {
+	case Blocked:
+		if !hooksOnly {
+			return nil
+		}
+		fallthrough
 	case Idle, Waiting, Working, Error:
 		return &Last{m.hook, m.hookSince, m.lastEvent, m.bg, m.sessionID}
 	}

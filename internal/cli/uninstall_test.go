@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -32,6 +33,9 @@ type fakeUninstallDaemon struct {
 	down    bool
 	pid     int
 	onDown  func() // after down has answered
+	asked   int    // times it was asked to end (shutdown)
+	ends    bool   // and it does
+	hangs   bool   // it answers nothing
 }
 
 func (f *fakeUninstallDaemon) Live(context.Context) (map[string]registry.Live, error) {
@@ -53,7 +57,18 @@ func (f *fakeUninstallDaemon) Down(context.Context) (map[string]string, error) {
 	return map[string]string{"api": "stopped"}, nil
 }
 
+func (f *fakeUninstallDaemon) Shutdown(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.asked++
+	f.down = f.down || f.ends
+	return nil
+}
+
 func (f *fakeUninstallDaemon) Status(context.Context) (control.Status, error) {
+	if f.hangs {
+		return control.Status{}, control.ErrStuck
+	}
 	return control.Status{Daemon: &control.DaemonInfo{PID: f.pid}}, nil
 }
 
@@ -181,20 +196,79 @@ func TestUninstallStopsCleanly(t *testing.T) {
 	}
 }
 
-// A daemon that doesn't stop is ended by its pid, within the timeout.
+// aliveUntilKilled has d's process run until it ends or is killed, and a
+// daemon that's asked to end have little time for it.
+func aliveUntilKilled(t *testing.T, d *fakeUninstallDaemon, killed *[]int) {
+	t.Helper()
+	processAlive = func(pid int) bool { return pid == d.pid && !d.gone() && !slices.Contains(*killed, pid) }
+	was := daemonEnds
+	daemonEnds = 200 * time.Millisecond
+	t.Cleanup(func() { daemonEnds = was })
+}
+
+// A daemon whose agents don't stop is asked to end all the same, and one
+// that doesn't is ended by its pid, within the timeout.
 func TestUninstallForcesWhatDoesntStop(t *testing.T) {
-	d := &fakeUninstallDaemon{downErr: errors.New("stuck"), pid: 99}
-	env, _, killed := uninstallEnv(t, d)
-	start := time.Now()
-	code := runUninstall(context.Background(), []string{"--timeout", "200ms"}, env)
-	if code != exitFail {
-		t.Errorf("exit %d: the stop failed, and says so", code)
+	for _, ends := range []bool{false, true} {
+		d := &fakeUninstallDaemon{downErr: errors.New("stuck"), pid: 99, ends: ends}
+		env, _, killed := uninstallEnv(t, d)
+		aliveUntilKilled(t, d, killed)
+		start := time.Now()
+		code := runUninstall(context.Background(), []string{"--timeout", "200ms"}, env)
+		if code != exitFail {
+			t.Errorf("exit %d: the stop failed, and says so", code)
+		}
+		if slices.Contains(*killed, 99) == ends || d.asked != 1 {
+			t.Errorf("ends %v: asked %d times, killed %v", ends, d.asked, *killed)
+		}
+		if time.Since(start) > 10*time.Second {
+			t.Error("the timeout wasn't kept")
+		}
 	}
-	if !slices.Contains(*killed, 99) {
-		t.Errorf("the daemon wasn't ended: %v", *killed)
+}
+
+// A restart asks the daemon to end, by the same request on every OS; only
+// one that doesn't is killed, and then no other is started before it's gone.
+func TestRestartAsksTheDaemonToEnd(t *testing.T) {
+	for _, ends := range []bool{true, false} {
+		d := &fakeUninstallDaemon{pid: 99, ends: ends}
+		env, _, killed := uninstallEnv(t, d)
+		aliveUntilKilled(t, d, killed)
+		started := 0
+		env.StartDaemon = func(context.Context, string, string) error {
+			started++
+			if processAlive(99) {
+				t.Error("started beside the old one")
+			}
+			return nil
+		}
+		pid, err := env.restartDaemon(context.Background())
+		if err != nil || pid != 99 || started != 1 || d.asked != 1 {
+			t.Errorf("ends %v: pid %d, %v; started %d, asked %d times", ends, pid, err, started, d.asked)
+		}
+		if slices.Contains(*killed, 99) == ends {
+			t.Errorf("ends %v: killed %v", ends, *killed)
+		}
+	}
+}
+
+// One that has left the CLI without an answer for seconds is asked too, and
+// not waited for as long.
+func TestRestartOfOneThatHangs(t *testing.T) {
+	d := &fakeUninstallDaemon{pid: 99, hangs: true}
+	env, _, killed := uninstallEnv(t, d)
+	aliveUntilKilled(t, d, killed)
+	was, held := stuckEnds, heldDaemon
+	daemonEnds, stuckEnds, heldDaemon = time.Minute, 100*time.Millisecond, func(string) bool { return true }
+	defer func() { stuckEnds, heldDaemon = was, held }()
+	os.WriteFile(daemon.PIDFile(env.dir()), []byte("99"), 0o600)
+	env.StartDaemon = func(context.Context, string, string) error { return nil }
+	start := time.Now()
+	if pid, err := env.restartDaemon(context.Background()); err != nil || pid != 99 || d.asked != 1 || !slices.Contains(*killed, 99) {
+		t.Errorf("pid %d, %v; asked %d times, killed %v", pid, err, d.asked, *killed)
 	}
 	if time.Since(start) > 10*time.Second {
-		t.Error("the timeout wasn't kept")
+		t.Error("it was waited for as if it answered")
 	}
 }
 

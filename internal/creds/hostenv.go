@@ -23,7 +23,7 @@ type Host struct {
 	OS      string // runtime.GOOS
 	HomeDir string // the user's home
 	// Env is the user's environment: their login shell's (LoginShellEnv),
-	// or nil for this process's.
+	// what Windows stores (NewProgramEnv), or nil for this process's.
 	Env func(string) string
 	// Run runs host commands (nil: HostRunner).
 	Run Runner

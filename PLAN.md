@@ -435,7 +435,7 @@ Rules:
   - **agy:** its Google sign-in (keyring service `gemini`, either account, or its token file), or `GEMINI_API_KEY` when its settings pick the Gemini API. Refused: Vertex ADC, an LLM gateway.
   - **pi:** the provider pi itself would use (`defaultProvider`, else pi's own order), its `auth.json` entry (literal, `$VAR`, `!command`) before its variables; Anthropic's sign-in, OpenAI and OpenRouter sign-ins as keys, and keys of 20 providers with one fixed API host. Refused: Bedrock, Vertex, Azure, Cloudflare, and sign-ins that need a token exchange (Copilot, ChatGPT's Codex, Google AI Ultra). A model of another provider warns at plan time.
   - **Unisolated:** a key the login shell exports never reaches the agent as it is (its launch keeps those variables): it goes in through the swap proxy. A cloud backend set in the shell means the harness's own login.
-  - **Windows, unchecked live:** `CredReadW` blobs and target names per harness, `cmd /c` helpers, Claude's managed-settings path, and the daemon's own environment standing in for a login shell.
+  - **Windows, unchecked live:** `CredReadW` blobs and target names per harness, `cmd /c` helpers, Claude's managed-settings path, and the variables a harness's login may be in, read by name as Windows stores them for new programs (the user's, then the machine's; checked live with a stand-in for the store).
 - **The secret is read on the host by agentyard, at spawn and again before each expiry,** and written only to a host-only file (0600). It never goes on a command line, into a template, into the VM, or into a log.
 
 - Interactive delivery (§3) means agentyard only ever runs the official CLIs the way you would. No headless `-p` on subscriptions.

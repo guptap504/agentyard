@@ -477,11 +477,12 @@ func TestAdoptedAfterAKill(t *testing.T) {
 		waits   bool // one more hook, that nobody answered
 		want    state.State
 	}{
-		"idle":         {"opencode", []string{"start"}, false, state.Idle},
-		"working":      {"opencode", []string{"start", "prompt", "tool.before"}, false, state.Working},
-		"a turn since": {"opencode", []string{"start", "prompt", "session.execution.succeeded"}, false, state.Idle},
-		// Nothing needs to say that you answered (state.Machine.Last).
-		"asking":             {"opencode", []string{"start", "prompt", "permission.asked"}, false, state.Unknown},
+		"idle":               {"opencode", []string{"start"}, false, state.Idle},
+		"working":            {"opencode", []string{"start", "prompt", "tool.before"}, false, state.Working},
+		"a turn since":       {"opencode", []string{"start", "prompt", "session.execution.succeeded"}, false, state.Idle},
+		"asking":             {"opencode", []string{"start", "prompt", "permission.asked"}, false, state.Blocked},
+		"a question":         {"opencode", []string{"start", "prompt", "form.created"}, false, state.Blocked},
+		"asking and waiting": {"opencode", []string{"start", "prompt", "permission.asked"}, true, state.Unknown}, // the answer, maybe
 		"answered":           {"opencode", []string{"start", "prompt", "permission.asked", "permission.replied"}, false, state.Working},
 		"a hook that waits":  {"opencode", []string{"start"}, true, state.Unknown},
 		"asked by its title": {"codex", []string{"SessionStart"}, false, state.Unknown}, // it shows none here

@@ -5,6 +5,7 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/ui"
 )
@@ -29,4 +30,24 @@ func TestFormWaitsForTheLink(t *testing.T) {
 	r.Hasnt("offers couldn't be read")
 	r.Click("Isolation & login")
 	r.Has("No isolation")
+}
+
+// A project that's on the machine already and isn't listed here is listed,
+// with the settings it has there: not the form's, and not started.
+func TestListsWhatIsThere(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.Already = map[string]string{"~/shop": "store"} })
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Fill("Folder", "~/shop")
+	r.Fill("Description", "Sells things.")
+	r.Click("Isolation & login")
+	r.Click("Short-lived token from " + forms.Here())
+	r.Click("Check")
+	r.Has("already project store", "store@devbox")
+	r.Hasnt("Add and start store", "Login")
+	r.Click("List store@devbox here")
+	r.Called("Add store")
+	if r.Daemon.Called("SaveSettings store@devbox") || r.Daemon.Called("Start store@devbox") {
+		t.Error("its settings were changed, or it was started")
+	}
 }

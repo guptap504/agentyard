@@ -213,6 +213,9 @@ func (p *project) submit() {
 	var got core.AddPlan
 	p.check.Run(func() (err error) { got, err = p.a.Core.PlanAdd(r); return err }, func() {
 		if run == p.run {
+			if got.Already != "" { // its own there stay
+				v = core.Settings{}
+			}
 			p.req, p.set = r, v
 			p.plan.Set(got)
 			p.a.Fresh(p.fresh)
@@ -274,6 +277,10 @@ func (p *project) write(allow bool) {
 			a.ToastGo(ui.Toast{ID: "add:" + name, Type: "error", Title: "Added " + name + ", but its other settings weren't saved",
 				Description: saved.Error() + " It hasn't been started: set them in its settings first.", Timeout: -1, Action: "Settings",
 				OnAction: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: name}) }})
+		case plan.Already != "": // it runs, or not, as it did
+			if !showing {
+				a.ToastGo(ui.Toast{ID: "add:" + name, Type: "success", Title: name + " is listed here now", Action: "Show", OnAction: func() { a.ShowAgent(name) }})
+			}
 		case showing:
 			a.Open(name) // its page shows the start, step by step
 		default:
@@ -543,6 +550,9 @@ func (p *project) review(file func() string) {
 			if p.req.Host != "" {
 				forms.Fact("Machine", func() { ui.Text(p.req.Host).Style(kit.Wide) })
 			}
+			if plan.Already != "" {
+				return
+			}
 			forms.Fact("Agent", func() { ui.Text(forms.HarnessName(m, p.set.Harness)) })
 			forms.Fact("Isolation", func() {
 				name := forms.IsolationName(m, iso)
@@ -580,7 +590,7 @@ func (p *project) review(file func() string) {
 				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))).Style(kit.Wide) })
 			}
 		})
-		if iso == "none" {
+		if iso == "none" && plan.Already == "" {
 			forms.NoIsolation(m, p.set.Harness, p.set.Isolation == "")
 		}
 	})
@@ -622,6 +632,9 @@ func (p *project) footer() {
 				kit.Button(kit.Ghost, kit.MD, icon.ArrowLeft, "Back", func() { p.plan.Set(core.AddPlan{}); j.err.Set("") }).Disabled(j.busy)
 				ui.Text(func() string {
 					if j.busy.Get() {
+						if p.plan.Peek().Already != "" {
+							return ""
+						}
 						return "You can close this: it's added and started all the same."
 					}
 					return ""
@@ -629,6 +642,8 @@ func (p *project) footer() {
 				if plan := p.plan.Peek(); asksNew(plan) {
 					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(false) }).Disabled(j.busy)
 					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
+				} else if plan.Already != "" {
+					kit.BusyButton(kit.Default, kit.MD, nil, "List "+plan.Name+"@"+p.req.Host+" here", j.busy, p.submit)
 				} else {
 					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
 				}

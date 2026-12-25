@@ -118,6 +118,13 @@ func (env Env) addIsolated(req addRequest, m *config.Mesh) bool {
 	return iso != config.IsolationNone
 }
 
+// folderTaken refuses a folder that's a project already.
+type folderTaken struct{ Name, Dir, short string }
+
+func (e *folderTaken) Error() string {
+	return fmt.Sprintf("%s is already project %s's folder, and a folder has one agent: open %s, or agentyard remove %s first to add it again", e.short, e.Name, e.Name, e.Name)
+}
+
 // planAdd checks an add and runs toolchain detection, writing nothing.
 func (env Env) planAdd(req addRequest) (addPlan, error) {
 	dir, err := config.ExpandPath(req.Path, env.UserHome)
@@ -143,7 +150,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	name := req.Name
 	for _, p := range m.Projects {
 		if p.Host == "" && config.SameFolder(p.Path, dir) {
-			return addPlan{}, fmt.Errorf("%s is already project %s's folder, and a folder has one agent: open %s, or agentyard remove %s first to add it again", config.AbbrevPath(dir, env.UserHome), p.Name, p.Name, p.Name)
+			return addPlan{}, &folderTaken{Name: p.Name, Dir: dir, short: config.AbbrevPath(dir, env.UserHome)}
 		}
 	}
 	if name == "" {

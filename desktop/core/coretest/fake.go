@@ -76,6 +76,8 @@ type Mesh struct {
 	// folder's does, by its path.
 	Asks     map[string][]spec.RepoChange
 	PlanAsks map[string][]spec.RepoChange
+	// Already are the projects of folders on other machines, not listed here.
+	Already map[string]string
 	// PlanRepoErr is why a folder being added has a repo spec that can't be
 	// used.
 	PlanRepoErr string
@@ -854,6 +856,9 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 		if c.Name == r.Name && (c.Host == nil && r.Host == "" || c.Host != nil && *c.Host == r.Host) {
 			return ui.AddPlan{}, fmt.Errorf("%s is already an agent's name", r.Name)
 		}
+	}
+	if n := f.Mesh.Already[r.Path]; n != "" {
+		return ui.AddPlan{Request: r, Dir: r.Path, Name: n, Already: n, Note: "It's already project " + n + " on " + r.Host + ". This computer's mesh.yaml will list it as " + n + "@" + r.Host + "."}, nil
 	}
 	repo := &spec.RepoReview{Agent: r.Name, File: r.Path + "/.agentyard.yaml", Changes: f.PlanAsks[r.Path], TooMuch: spec.TooMuch(f.PlanAsks[r.Path])}
 	return ui.AddPlan{Repo: repo, RepoErr: f.PlanRepoErr, Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},

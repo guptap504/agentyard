@@ -218,3 +218,51 @@ func TestAddWhoseAnswerIsLost(t *testing.T) {
 		}
 	}
 }
+
+// A link's other machine is told to allow it from here: its mesh.yaml lists
+// this one's agent and the link, one way or both, and nothing that isn't
+// about an agent of its own.
+func TestAllowLinksThere(t *testing.T) {
+	rhome, ruser := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(ruser, "api"), 0o755)
+	noDaemon := func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
+	remote := newManager(testEnv(t, rhome, ruser, noDaemon))
+	const there = "version: 1\nhosts:\n  mac: {}\nprojects:\n  api: { path: ~/api, isolation: none }\n  web2: { host: mac }\n"
+	os.WriteFile(config.MeshFile(rhome), []byte(there), 0o600)
+	lhome := t.TempDir()
+	os.WriteFile(config.MeshFile(lhome), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
+	b := newUIBackend(testEnv(t, lhome, t.TempDir(), func(context.Context, string) (registry.Source, error) {
+		return managedDaemon{host: "devbox", m: remote}, nil
+	}))
+	peers := func() map[string][]string {
+		m, err := config.LoadMesh(config.MeshFile(rhome), ruser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Peers
+	}
+	ctx := context.Background()
+	for range 2 { // again changes nothing
+		if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{{"web", "api@devbox"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := peers(); len(got) != 1 || !slices.Equal(got["web@mac"], []string{"api"}) {
+			t.Fatalf("one way: %v", got)
+		}
+	}
+	if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{{"api@devbox", "web"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := peers(); len(got) != 2 || !slices.Equal(got["api"], []string{"web@mac"}) {
+		t.Errorf("both: %v", got)
+	}
+	before, _ := os.ReadFile(config.MeshFile(rhome))
+	for _, l := range [][2]string{{"new", "gone@devbox"}, {"new", "new"}, {"api@devbox", "api@devbox"}} {
+		if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{l}); err == nil {
+			t.Errorf("%v is allowed", l)
+		}
+	}
+	if after, _ := os.ReadFile(config.MeshFile(rhome)); string(after) != string(before) {
+		t.Errorf("a refused link changed\n%s\nto\n%s", before, after)
+	}
+}

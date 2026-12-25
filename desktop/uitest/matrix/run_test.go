@@ -430,7 +430,10 @@ func (w *world) try(c cell) row {
 			if err := errors.Join(w.far.allow(mate, c.Name, "--one-way"), w.linked(one)); err != nil {
 				return "", err
 			}
-			return "not allowed there at first, and it said what to write; then one way, then both, as that was written there by hand", errors.Join(w.far.allow(mate, c.Name), w.linked(both))
+			if err := w.click(want{Role: "button", Label: "Allow it on " + c.Host}); err != nil {
+				return "", err
+			}
+			return "not allowed there at first, and it said what's written there; then one way, by hand there; then both, by its button", w.linked(both)
 		})
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
@@ -683,7 +686,7 @@ func (w *world) link(a, b string) error {
 		says = " are linked here, but " + host + " doesn't allow it yet"
 	}
 	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + says}, 15*time.Second)
-	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Add to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
+	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Allowing it writes this to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
 		err = errors.New("it doesn't say what to write there: " + tail(text, 900))
 	}
 	w.clear()

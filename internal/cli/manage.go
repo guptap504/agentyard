@@ -35,6 +35,7 @@ const (
 	manageSettings     = "settings"      // agentParams → ui.Settings
 	manageSaveSettings = "save_settings" // saveParams → {}
 	manageOwnLogin     = "own_login"     // ownLoginParams → {}
+	manageAllow        = "allow_links"   // allowParams → {}
 )
 
 type saveParams struct {
@@ -46,6 +47,12 @@ type saveParams struct {
 type ownLoginParams struct {
 	Agent   string `json:"agent"`
 	Harness string `json:"harness"`
+}
+
+// allowParams are links to allow, each from an agent to another, by their
+// addresses there: one of the two is that machine's own.
+type allowParams struct {
+	Links [][2]string `json:"links"`
 }
 
 type pathParams struct {
@@ -185,8 +192,51 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return struct{}{}, m.b.OwnLogin(p.Agent, p.Harness)
+	case manageAllow:
+		var p allowParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.allow(p.Links)
 	}
 	return nil, fmt.Errorf("unknown request %q (this machine's agentyard may be older: update it in Machines)", method)
+}
+
+// allow writes links between this machine's agents and others in its
+// mesh.yaml, where the others' are listed too.
+func (m *manager) allow(links [][2]string) error {
+	var theirs []config.Address
+	for _, l := range links {
+		own := 0
+		for _, addr := range l {
+			a, err := config.ParseAddress(addr)
+			if err != nil {
+				return err
+			}
+			if a.Host != "" {
+				theirs = append(theirs, a)
+				continue
+			}
+			own++
+			if err := m.ownAgent(a.Name); err != nil {
+				return err
+			}
+		}
+		if own != 1 {
+			return fmt.Errorf("%s to %s isn't a link between an agent of this machine and another's", l[0], l[1])
+		}
+	}
+	for _, a := range theirs {
+		if err := config.AddRemoteProject(m.b.meshFile(), m.b.env.UserHome, a.Name, a.Host); err != nil {
+			return err
+		}
+	}
+	for _, l := range links {
+		if err := m.b.Peer(l[0], l[1], true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ownAgent checks that agent is one of this machine's own projects.

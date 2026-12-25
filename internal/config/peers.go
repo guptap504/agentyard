@@ -422,18 +422,7 @@ func equalStrings(a, b []string) bool {
 // needs both to. self is this machine's name there; each link is from an
 // address to another, one of them on host.
 func AllowThere(self, host string, links ...[2]string) string {
-	there := func(addr string) string {
-		a, err := ParseAddress(addr)
-		switch {
-		case err != nil:
-			return addr
-		case a.Host == host:
-			return a.Name
-		case a.Host == "":
-			return Address{Name: a.Name, Host: self}.String()
-		}
-		return addr
-	}
+	there := func(addr string) string { return AddressThere(self, host, addr) }
 	var ours, froms []string
 	to := map[string][]string{}
 	for _, l := range links {
@@ -459,4 +448,19 @@ func AllowThere(self, host string, links ...[2]string) string {
 		out = append(out, "projects: { "+strings.Join(ours, ", ")+" }")
 	}
 	return strings.Join(append(out, "peers: { "+strings.Join(froms, ", ")+" }"), "\n")
+}
+
+// AddressThere is what host calls the agent that's addr here, with self
+// this machine's name there.
+func AddressThere(self, host, addr string) string {
+	a, err := ParseAddress(addr)
+	switch {
+	case err != nil:
+		return addr
+	case a.Host == host:
+		return a.Name
+	case a.Host == "":
+		return Address{Name: a.Name, Host: self}.String()
+	}
+	return addr
 }

@@ -950,6 +950,10 @@ func (f *Fake) Peer(a, b string, oneWay bool) error {
 	})
 }
 
+func (f *Fake) AllowLinks(ctx context.Context, host, self string, links [][2]string) error {
+	return f.do(ctx, "AllowLinks", fmt.Sprint(host, " ", self, " ", links), func(*Mesh) error { return nil })
+}
+
 func (f *Fake) Unpeer(a, b string, oneWay bool) error {
 	return f.do(context.Background(), "Unpeer", a+" "+b, func(m *Mesh) error {
 		p := maps.Clone(m.Snap.Peers)

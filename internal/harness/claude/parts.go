@@ -34,6 +34,8 @@ func (Adapter) Auth() harness.Auth {
 		Host: &harness.HostLogin{
 			SignIn:      signIn,
 			InAgent:     inAgent,
+			InApart:     inApart,
+			Outside:     outside,
 			RefreshFor:  []string{harness.AuthReuse, harness.AuthLogin},
 			Token:       TokenFile,
 			Keychain:    harness.Keychain{Service: KeychainService},

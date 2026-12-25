@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -257,6 +258,22 @@ func (d *Daemon) forwards() bool {
 	return false
 }
 
+// lender names the computer whose logins agents here use, in a space, and
+// says whether it lets them.
+func (d *Daemon) lender() (name string, on bool) {
+	d.fwd.mu.Lock()
+	defer d.fwd.mu.Unlock()
+	for _, n := range slices.Sorted(maps.Keys(d.fwd.from)) {
+		if d.fwd.from[n] {
+			return n, true
+		}
+		if name == "" {
+			name = n
+		}
+	}
+	return cmp.Or(name, "your own computer"), name == ""
+}
+
 // lookAtForwarded has every look at a login look again, and the refresh
 // loops ask for the forwarded ones now.
 func (d *Daemon) lookAtForwarded() {
@@ -375,6 +392,26 @@ func (d *Daemon) unusedForwarded() {
 	}
 	off := d.notAllowed()
 	d.dropForwarded(func(c creds.ForwardedCopy) bool { return off(c) || !d.usesLogin(c.Harness) })
+	d.dropMachine()
+}
+
+// dropMachine deletes the copies of this machine's own logins that no agent
+// in this space uses any more.
+func (d *Daemon) dropMachine() {
+	if !d.space() {
+		return
+	}
+	live, _ := d.Live(d.ctx)
+	for _, a := range harness.All() {
+		name := a.Info().Name
+		if !slices.ContainsFunc(d.local(), func(s *spec.Spec) bool {
+			return s.LoginName() == creds.OfMachine(name) || keyCopyInUse(live[s.Address()], false)
+		}) {
+			if err := creds.DropMachine(d.o.Dir, name); err != nil {
+				d.log.Warn("deleting a copy of this machine's own login", "harness", name, "error", err.Error())
+			}
+		}
+	}
 }
 
 // notAllowed is which copies are of a computer that says it doesn't forward
@@ -394,7 +431,7 @@ func (d *Daemon) notAllowed() func(creds.ForwardedCopy) bool {
 func (d *Daemon) usesLogin(name string) bool {
 	live, _ := d.Live(d.ctx)
 	return slices.ContainsFunc(d.local(), func(s *spec.Spec) bool {
-		return s.Harness == name && s.Auth.Mode != spec.AuthAPIKey || keyCopyInUse(live[s.Address()], false)
+		return s.LoginName() == name && s.Auth.Mode != spec.AuthAPIKey || keyCopyInUse(live[s.Address()], false)
 	})
 }
 
@@ -432,7 +469,7 @@ func (d *Daemon) withForwarded(ctx context.Context, p control.ModelsParams, r co
 		return slices.ContainsFunc(ls, func(l control.HarnessLogin) bool { return l.Harness == p.Harness && l.Here })
 	}
 	var mi control.MachineInfo
-	if !mine(d.hostLogins(ctx)) || d.control(ctx, p.Host, "machine", control.MachineParams{}, &mi) != nil || mine(mi.Logins) {
+	if !mine(d.hostLogins(ctx)) || d.control(ctx, p.Host, "machine", control.MachineParams{}, &mi) != nil || mine(mi.Logins) && h.RemoteSpaceID() == "" {
 		return r, err
 	}
 	ours, oerr := d.Models(ctx, control.ModelsParams{Harness: p.Harness})

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -119,6 +120,7 @@ func (Adapter) Info() harness.Info {
 			Allow:   "the default mode, with the allow list as permissions.allow: those run without asking",
 			Skip:    "bypassPermissions: it asks for nothing",
 		},
+		HomeVars: []string{ConfigEnv, "CLAUDE_CODE_FORCE_WINDOWS_CREDMAN"},
 		Tokens: []string{Name, "claude-code", "claudecode/toolUseId", ConfigEnv, apiKeyEnv, tokenEnv, oauthEnv, authTok, "ANTHROPIC_BASE_URL",
 			APIHost, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
 			".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KeyFile, TokenFile},
@@ -171,6 +173,9 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 // --- Configure ---
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
+	if in.Isolation == harness.IsolationNone && in.Apart {
+		return a.apart(in)
+	}
 	if in.Isolation == harness.IsolationNone {
 		return a.host(in)
 	}
@@ -313,6 +318,48 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 		argv = append(argv, "--continue")
 	}
 	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars}
+	hostAuth(in, &c)
+	return c, withKeyHelper(in, &c)
+}
+
+// apart is the config of an unisolated Claude on an account that isn't the
+// user's own: a config dir of the agent's, as in a sandbox. So the
+// account's login, settings, hooks, MCP servers, instructions and history
+// in ~/.claude and ~/.claude.json aren't read, and nothing is left there.
+func (a Adapter) apart(in harness.Input) (harness.Config, error) {
+	dir := filepath.Join(in.StateDir, "claude")
+	in.Workdir = in.Project
+	settings, err := settingsWith(in, in.HookExe, nil)
+	if err != nil {
+		return harness.Config{}, err
+	}
+	seed, err := claudeSeed(in)
+	if err != nil {
+		return harness.Config{}, err
+	}
+	c := harness.Config{
+		Home:        harness.Home{Host: dir, Guest: dir},
+		Env:         append(slices.Clone(Env), ConfigEnv+"="+dir),
+		AuthMode:    in.Auth.Mode,
+		Credentials: []harness.Credential{},
+		Files: []harness.File{
+			{Rel: SettingsFile, Purpose: "agentyard hooks (" + fmt.Sprint(len(Hooks)) + " events) and permission mode " + permissionMode(in.Permissions) + ", in the agent's own config folder: this account's ~/.claude isn't used", Content: settings, Merge: harness.MergeTop},
+			{Rel: ClaudeJSON, Purpose: "merged into the existing file: onboarding done, " + in.Workdir + " trusted, MCP servers", Content: seed, Merge: harness.MergeDeep},
+		},
+	}
+	if in.Instructions != "" {
+		c.Files = append(c.Files, harness.File{Rel: InstructionsFile, Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: InstructionsHeader + in.Instructions, Merge: harness.MergeReplace})
+	}
+	for i := range c.Files {
+		c.Files[i].Path = filepath.Join(dir, c.Files[i].Rel)
+	}
+	exe := Name
+	if in.HostBinary != "" {
+		exe = in.HostBinary
+	}
+	c.Continues = in.Session == "resume" && hasConversation(dir, in.Project)
+	c.Launch = launch(in, exe, c.Continues)
+	c.Launch.Keep = AuthVars
 	hostAuth(in, &c)
 	return c, withKeyHelper(in, &c)
 }

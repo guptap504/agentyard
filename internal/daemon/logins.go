@@ -41,7 +41,16 @@ func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 			continue
 		}
 		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out = append(out, loginOf(cctx, a, h, src))
+		if d.space() {
+			// Its owner's: whether there's one, and no more.
+			l := control.HarnessLogin{Harness: a.Info().Name, Optional: h.Optional, Detail: "none on this machine"}
+			if _, err := d.here(a).Login(cctx); err == nil {
+				l.Here, l.Detail = true, "its owner's: used only by an agent whose settings say so"
+			}
+			out = append(out, l)
+		} else {
+			out = append(out, loginOf(cctx, a, h, src))
+		}
 		cancel()
 	}
 	d.hostLogin.at, d.hostLogin.list = time.Now(), out

@@ -70,6 +70,9 @@ type Info struct {
 	// PromptFlag, if any, goes right before the first prompt on its
 	// command line (agy's -i).
 	PromptFlag string
+	// HomeVars are the variables that move its config home, which an agent
+	// that's Input.Apart mustn't get from the account's shell.
+	HomeVars []string
 	// Tokens are the strings only its adapter may name (its name, binary,
 	// config variables, API hosts, …): the no-names test looks for them
 	// everywhere else.
@@ -254,6 +257,14 @@ type Input struct {
 	// (Auth.Unopened). "" with no isolation: it's the launch's HTTPS_PROXY
 	// with UnopenedUser as the user, where agentyard set one.
 	UnopenedProxy string
+	// Apart, with no isolation: the account isn't the user's own but
+	// someone else's, or shared (config.Space). The harness gets a config
+	// home of the agent's own, with none of the account's login, settings,
+	// hooks, MCP servers or history, and leaves none of its own there.
+	Apart bool
+	// ToolsHome is the home folder the unisolated harness was installed
+	// under (HostInstall): UserHome, unless Apart.
+	ToolsHome string
 	// HasConversation: the state dir holds a conversation (spec's
 	// HasConversation), so session: resume continues it.
 	HasConversation bool
@@ -352,6 +363,9 @@ const (
 	// MergeTop: agentyard's top-level keys replace the file's, the rest
 	// stays, also where no adapter merges (an unisolated agent's files).
 	MergeTop = "top"
+	// MergeDeep is MergeTop for objects within objects, too: only the
+	// values the file names are replaced.
+	MergeDeep = "deep"
 )
 
 // Launch is the harness command line.
@@ -716,6 +730,13 @@ type HostLogin struct {
 	// InAgent is a login made in one agent's own window instead, under an
 	// isolation on a host OS.
 	InAgent func(isolation, goos string) AgentSignIn
+	// InApart is InAgent for an unisolated agent that's Input.Apart (nil:
+	// the same).
+	InApart func(goos string) AgentSignIn
+	// Outside is what such an agent's harness keeps outside its state dir
+	// once it's signed in in its window, as the commands that delete it
+	// (each may fail: it isn't there). nil: nothing.
+	Outside func(stateDir, goos string) [][]string
 	// Refused reports whether text, a failed launch's window, says that the
 	// login was refused (nil: it never ends for that).
 	Refused func(text string) bool

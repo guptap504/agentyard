@@ -748,7 +748,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 	}
 	mi.Logins = d.hostLogins(ctx)
 	// For an app from before Logins.
-	if src := d.own[harness.DefaultName()]; src != nil {
+	if src := d.own[harness.DefaultName()]; src != nil && !d.space() {
 		if lg, err := src.Login(ctx); err == nil {
 			mi.ClaudeLogin, mi.LoginDetail = true, "token "+creds.ExpiryText(lg.Expires(), time.Now())
 		} else {

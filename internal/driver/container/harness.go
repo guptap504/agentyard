@@ -71,7 +71,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		return err
 	}
 	if s.Auth.Mode != spec.AuthAPIKey && h.LoginUsed != nil {
-		h.LoginUsed(s.Harness)
+		h.LoginUsed(s.LoginName())
 	}
 	// The state dir is the agent's to write too: never follow a link it left.
 	root, err := os.OpenRoot(filepath.Dir(p.Container.EnvFile))

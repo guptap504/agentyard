@@ -47,7 +47,7 @@ func ListModels(ctx context.Context, o Options, name string) ([]harness.Model, e
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
 	cmd := proc.CommandContext(ctx, bin, in.ListModels.Args...)
-	cmd.Dir = o.User
+	cmd.Dir, cmd.Env = o.tools(), homeEnv(o.atHome(ctx)) // in a space never the account's own settings or login
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

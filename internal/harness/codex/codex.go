@@ -171,6 +171,7 @@ func (Adapter) Info() harness.Info {
 			Allow:   "as default: Codex has no allow list agentyard can render, so the list isn't applied (the plan warns)",
 			Skip:    "--dangerously-bypass-approvals-and-sandbox: it asks for nothing, and no sandbox of its own",
 		},
+		HomeVars: []string{HomeEnv},
 		Tokens: []string{Name, HomeEnv, ".codex", ChatGPTHost, APIHost, AuthHost, tokenEnv, keyEnv, EnvLoginFile, TokenFile, KeyFile,
 			"codex-package"},
 	}

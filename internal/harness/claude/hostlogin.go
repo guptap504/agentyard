@@ -74,12 +74,17 @@ type claudeHost struct {
 	from   string // the settings file the helper is in
 }
 
+// configSuffix ends the names of the secrets kept for config dir d.
+func configSuffix(d string) string {
+	sum := sha256.Sum256([]byte(d))
+	return "-" + hex.EncodeToString(sum[:])[:8]
+}
+
 func readHost(h harness.HostEnv) *claudeHost {
 	c := &claudeHost{h: h, dir: filepath.Join(h.Home(), ".claude"), env: map[string]string{}, envAt: map[string]string{}}
 	if d := h.Getenv(ConfigEnv); d != "" {
 		c.dir = d
-		sum := sha256.Sum256([]byte(d))
-		c.suffix = "-" + hex.EncodeToString(sum[:])[:8]
+		c.suffix = configSuffix(d)
 	}
 	// The user's settings, then the managed ones over them.
 	for _, f := range []string{filepath.Join(c.dir, SettingsFile), ManagedSettings[h.GOOS()]} {

@@ -12,7 +12,16 @@ import (
 // RefresherFor is the refresher of a harness's host login: its store, and
 // its margin (Host.Margin; 0 is the default).
 func RefresherFor(a harness.Adapter, src Source, home string) *Refresher {
-	st := StoreOf(home, a)
+	return RefresherNamed(a.Info().Name, src, home)
+}
+
+// RefresherNamed is RefresherFor by a source's name (OfMachine).
+func RefresherNamed(name string, src Source, home string) *Refresher {
+	a, ok := AdapterOf(name)
+	if !ok {
+		return &Refresher{Source: src, Home: home, Store: &Store{Harness: name}}
+	}
+	st := StoreNamed(home, name)
 	r := &Refresher{Source: src, Home: home, Store: &st}
 	if h := a.Auth().Host; h != nil {
 		r.Margin = h.Margin
@@ -80,7 +89,7 @@ func (c *HostLoginCheck) now() time.Time {
 
 // Fresh is the spec.HostLogin func.
 func (c *HostLoginCheck) Fresh(name string) bool {
-	a, ok := harness.Get(name)
+	a, ok := AdapterOf(name)
 	if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 || c.Sources[name] == nil {
 		return false
 	}
@@ -90,7 +99,7 @@ func (c *HostLoginCheck) Fresh(name string) bool {
 	if last, ok := c.seen[name]; ok && now.Sub(last.at) < time.Minute {
 		return last.fresh
 	}
-	r := RefresherFor(a, c.Sources[name], c.Home)
+	r := RefresherNamed(name, c.Sources[name], c.Home)
 	r.Now = c.Now
 	st, err := r.Check(context.Background())
 	fresh := err == nil && (st.Expires.IsZero() || st.Expires.Sub(now) > a.Auth().Host.Fresh)
@@ -107,7 +116,7 @@ func (c *HostLoginCheck) Fresh(name string) bool {
 // login as it reads it, at most once a minute per harness; ok is false
 // when the host has none.
 func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
-	a, ok := harness.Get(name)
+	a, ok := AdapterOf(name)
 	if !ok || a.Auth().Host == nil || c.Sources[name] == nil {
 		return Meta{}, false
 	}
@@ -117,10 +126,10 @@ func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
 	if last, ok := c.metas[name]; ok && now.Sub(last.at) < time.Minute {
 		return last.m, last.ok
 	}
-	r := RefresherFor(a, c.Sources[name], c.Home)
+	r := RefresherNamed(name, c.Sources[name], c.Home)
 	r.Now = c.Now
 	_, err := r.Check(context.Background())
-	m, ok, rerr := ReadMetaAt(StoreOf(c.Home, a))
+	m, ok, rerr := ReadMetaAt(StoreNamed(c.Home, name))
 	// One forwarded from another computer that's signed out is still what
 	// agents here have, until that computer has a new one.
 	ok = ok && rerr == nil && (err == nil || m.Via != "")
@@ -143,11 +152,11 @@ type metaAt struct {
 // the daemon would pick from that.
 func ProjectedFresh(home string, now time.Time) func(harness string) bool {
 	return func(name string) bool {
-		a, ok := harness.Get(name)
+		a, ok := AdapterOf(name)
 		if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 {
 			return false
 		}
-		m, ok, err := ReadMetaAt(StoreOf(home, a))
+		m, ok, err := ReadMetaAt(StoreNamed(home, name))
 		return err == nil && ok && m.Expires().Sub(now) > a.Auth().Host.Fresh
 	}
 }
@@ -158,11 +167,11 @@ func ProjectedFresh(home string, now time.Time) func(harness string) bool {
 // been projected.
 func ProjectedMeta(home string) func(harness string) (Meta, bool) {
 	return func(name string) (Meta, bool) {
-		a, ok := harness.Get(name)
+		a, ok := AdapterOf(name)
 		if !ok || a.Auth().Host == nil {
 			return Meta{}, false
 		}
-		m, ok, err := ReadMetaAt(StoreOf(home, a))
+		m, ok, err := ReadMetaAt(StoreNamed(home, name))
 		return m, ok && err == nil
 	}
 }

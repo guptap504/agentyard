@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
 )
@@ -107,6 +108,8 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 		Agentyard:     harness.MCPServer{Name: "agentyard", Command: append([]string{guestBinary}, guestMCPArgs(s)...)},
 		HookExe:       shellQuote(guestBinary),
 		UnopenedProxy: unopenedProxy(iso),
+		Apart:         iso == IsolationNone && config.SpaceID(env.Dir) != "",
+		ToolsHome:     config.ToolsHome(env.Dir, env.UserHome),
 		// The state dir holds a conversation: session: resume continues it.
 		HasConversation: env.HasConversation,
 		Auth: harness.AuthInput{
@@ -117,20 +120,22 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 				if fresh == nil {
 					fresh = HostLogin
 				}
-				return fresh(s.Harness)
+				return fresh(s.LoginName())
 			},
 		},
 	}
-	if env.OwnLoginOf != nil {
+	if in.Apart {
+		in.Auth.OwnLogin = false
+	} else if env.OwnLoginOf != nil {
 		in.Auth.OwnLogin = env.OwnLoginOf(s.Harness)
 	}
 	if env.HostMeta != nil {
-		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return env.HostMeta(s.Harness) }
+		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return env.HostMeta(s.LoginName()) }
 	} else if f := hostMeta.Load(); f != nil && *f != nil {
-		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return (*f)(s.Harness) }
+		in.Auth.HostMeta = func() (harness.LoginMeta, bool) { return (*f)(s.LoginName()) }
 	}
 	if env.HostLogins != nil {
-		in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return env.HostLogins(s.Harness) }
+		in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return env.HostLogins(s.LoginName()) }
 	}
 	if s.Auth.APIKey != nil {
 		in.Auth.APIKey = s.Auth.APIKey.String()
@@ -147,6 +152,42 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 	return in
 }
 
+// LoginName names, among the daemon's sources, the login s's agent reuses:
+// its harness's, or in a space the machine's own (creds.OfMachine).
+func (s *Spec) LoginName() string {
+	if s.Auth.Machine {
+		return s.Harness + "@machine"
+	}
+	return s.Harness
+}
+
+// apart settles, for an agent in a space, whose login it reuses: where the
+// machine's own is kept, and what the plan says of it.
+func (p *Plan) apart(s *Spec, dir string) {
+	if config.SpaceID(dir) == "" || p.AuthMode != AuthReuse {
+		return
+	}
+	reused := false
+	for i := range p.Credentials {
+		if c := &p.Credentials[i]; c.HostLogin {
+			reused = true
+			if s.Auth.Machine {
+				c.File = filepath.Join(filepath.Dir(c.File), "machine-"+filepath.Base(c.File))
+				c.Source = "the login of this machine's own " + s.Harness + ", which the agent's settings name: never its refresh token"
+			} else {
+				c.Source = "the " + s.Harness + " login of the computer that added this machine, forwarded: never its refresh token"
+			}
+		}
+	}
+	switch {
+	case !reused:
+	case s.Auth.Machine:
+		p.AuthNote = "this machine's own login, as the agent's settings say; the harness holds a placeholder"
+	default:
+		p.AuthNote = "the login of the computer that added this machine, forwarded (never its refresh token); this machine's own isn't used; the harness holds a placeholder"
+	}
+}
+
 // hostBinary is where setup linked a harness binary for agents with no
 // isolation (runtime/bin, so a Rex server started without ~/.local/bin on
 // its PATH still finds it), or "" for the bare name.
@@ -161,7 +202,7 @@ func hostBinary(home, name string) string {
 
 // applyConfig puts an adapter's config into the plan: auth, credentials,
 // the rendered files and the launch.
-func (p *Plan) applyConfig(c harness.Config) {
+func (p *Plan) applyConfig(s *Spec, dir string, c harness.Config) {
 	p.AuthMode, p.AuthNote = c.AuthMode, c.AuthNote
 	p.Credentials = make([]Credential, 0, len(c.Credentials))
 	for _, cr := range c.Credentials {
@@ -176,6 +217,7 @@ func (p *Plan) applyConfig(c harness.Config) {
 	p.Launch = c.Launch
 	p.HostUnset = c.HostUnset
 	p.Warnings = c.Warnings
+	p.apart(s, dir)
 }
 
 // noContinueYet is the Rex note of a resume with nothing to continue.

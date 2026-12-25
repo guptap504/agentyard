@@ -108,7 +108,7 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 		Workdir:     s.Workdir(),
 		Placeholder: placeholder,
 		Login: func() (harness.LoginMeta, error) {
-			m, _, err := creds.ReadMetaAt(creds.StoreFor(r.Home, a, loginAccount(p)))
+			m, _, err := creds.ReadMetaAt(loginStore(r.Home, a, p))
 			return m, err
 		},
 		Now: now(),
@@ -206,13 +206,13 @@ func (d Dir) MkdirAll(dir string) error {
 	return nil
 }
 
-// loginAccount is the account of the plan's reused host login (its first
-// HostLogin credential's; "" for a harness's one login).
-func loginAccount(p *spec.Plan) string {
+// loginStore is where the plan's reused host login is (its first HostLogin
+// credential's file; without one, the harness's one login).
+func loginStore(home string, a harness.Adapter, p *spec.Plan) creds.Store {
 	for _, c := range p.Credentials {
 		if c.HostLogin {
-			return c.Account
+			return creds.StoreAt(c.File, c.Account)
 		}
 	}
-	return ""
+	return creds.StoreOf(home, a)
 }

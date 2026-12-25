@@ -450,7 +450,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.applyConfig(hc)
+	p.applyConfig(s, env.Dir, hc)
 	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
@@ -708,8 +708,11 @@ func rexServer(s *Spec, env Env) string {
 // No argv: a login shell.
 func VMExec(vm, tz, workdir string, argv []string) []string {
 	out := []string{SmolvmBin(), "machine", "exec", "-it", "-u", "agent"}
-	if SmolvmStateDir != "" {
-		out = append(out, "--state-dir", SmolvmStateDir)
+	if dir := os.Getenv("SMOLVM_DATA_DIR"); dir != "" {
+		// The daemon's smolvm state folder when it isn't smolvm's default:
+		// its windows name it, because the Rex server that runs them has
+		// its own environment.
+		out = append(out, "--state-dir", dir)
 	}
 	if workdir != "" {
 		out = append(out, "-w", workdir)
@@ -743,11 +746,6 @@ func SmolvmBin() string {
 	}
 	return "smolvm"
 }
-
-// SmolvmStateDir is the daemon's smolvm state folder when it isn't
-// smolvm's default ($SMOLVM_DATA_DIR): its windows name it, because the
-// Rex server that runs them has its own environment.
-var SmolvmStateDir = os.Getenv("SMOLVM_DATA_DIR")
 
 // ReportDir makes a sandbox's bash (the template makes agent with
 // /bin/bash) say where it is at each prompt (OSC 7,

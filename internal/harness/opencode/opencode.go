@@ -233,7 +233,8 @@ func (Adapter) Info() harness.Info {
 			Allow:   "default's rules, then the allow list as allow rules (action or action(resource)), which win",
 			Skip:    "--auto: it asks for nothing that isn't explicitly denied",
 		},
-		Tokens: toks,
+		HomeVars: []string{ConfigDirEnv, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"},
+		Tokens:   toks,
 	}
 }
 

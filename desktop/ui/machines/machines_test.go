@@ -3,10 +3,12 @@ package machines_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -93,6 +95,35 @@ func TestOutdated(t *testing.T) {
 	r.Hasnt("Add a project on devbox, ")
 	r.Click("Done")
 	r.Hasnt("devbox is up to date")
+}
+
+// The servers in ~/.ssh/config are offered by name: the ones added already
+// marked, and of many those like what's typed.
+func TestServersOffered(t *testing.T) {
+	r := rig(t)
+	r.Click("Add a machine")
+	r.Has("Servers named in ~/.ssh/config.", "added")
+	if !r.Off("Use devbox") || r.Off("Use buildbox") {
+		t.Error("only the one that isn't added can be chosen")
+	}
+	r = rig(t, func(m *coretest.Mesh) {
+		m.Targets = nil
+		for i := range 40 {
+			m.Targets = append(m.Targets, core.SSHTarget{Alias: fmt.Sprintf("node-%02d", i)})
+		}
+	})
+	r.Click("Add a machine")
+	r.Has("Servers named in ~/.ssh/config: 40, type to find one.", "node-11")
+	r.Hasnt("node-12")
+	r.Fill("SSH host", "33")
+	r.Hasnt("node-01")
+	r.Click("Use node-33")
+	r.Has("name@node-33", "node-33", "node-01") // chosen: it stays, and others are there again
+	r.Shots("machine-servers")
+	r = rig(t, func(m *coretest.Mesh) { m.Targets = nil })
+	r.Click("Add a machine")
+	r.Hasnt("Servers named in")
+	r.Has("SSH host")
 }
 
 func TestAdd(t *testing.T) {

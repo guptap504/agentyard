@@ -957,7 +957,7 @@ func (s *Service) Hosts() ([]Host, error) {
 func (s *Service) SSHTargets() []SSHTarget {
 	out := []SSHTarget{}
 	for _, t := range s.b.SSHTargets() {
-		out = append(out, SSHTarget(t))
+		out = append(out, SSHTarget{Alias: t.Alias, Host: t.Host})
 	}
 	return out
 }

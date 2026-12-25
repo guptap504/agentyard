@@ -194,7 +194,7 @@ func (c *Core) Unpeer(a, b string, oneWay bool) error {
 // Hosts are the other machines in mesh.yaml.
 func (c *Core) Hosts() ([]Host, error) { return c.b.Hosts() }
 
-// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+// SSHTargets are the servers named in ~/.ssh/config, to choose from.
 func (c *Core) SSHTargets() []SSHTarget { return c.b.SSHTargets() }
 
 // AddHost sets up another machine over ssh, as the user there, and adds it

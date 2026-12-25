@@ -165,7 +165,7 @@ type Backend interface {
 
 	// Other machines (hosts: in mesh.yaml).
 	Hosts() ([]Host, error)
-	// SSHTargets are the Host aliases in ~/.ssh/config, to choose from.
+	// SSHTargets are the servers named in ~/.ssh/config, to choose from.
 	SSHTargets() []SSHTarget
 	// AddHost is agentyard host add: over ssh, as the user there, it puts
 	// this agentyard there, runs setup and adds the host to both machines'
@@ -188,13 +188,11 @@ type Host struct {
 	Agents       []string // the entries here that run there (name@host)
 }
 
-// SSHTarget is a Host alias from ~/.ssh/config.
+// SSHTarget is a server's name in ~/.ssh/config; nothing else in there is
+// passed on.
 type SSHTarget struct {
-	Alias    string
-	HostName string // "" = the alias itself
-	User     string
-	Port     string
-	Host     string // the mesh.yaml host it's already added as, if any
+	Alias string
+	Host  string // the mesh.yaml host it's already added as, if any
 }
 
 // Dirs is one folder's subfolders.

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -86,38 +87,67 @@ func TestMachinesFromTheApp(t *testing.T) {
 	}
 }
 
-func TestSSHTargets(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), ".ssh")
-	os.MkdirAll(filepath.Join(dir, "conf.d"), 0o700)
-	os.WriteFile(filepath.Join(dir, "config"), []byte(`# mine
-Include conf.d/*
-Host orb wtt
+func TestSSHNames(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".ssh")
+	put := func(p, text string) {
+		p = filepath.Join(home, filepath.FromSlash(p))
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		if err := os.WriteFile(p, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(".ssh/config", "\ufeff# mine\r\nInclude conf.d/* ~/elsewhere/ssh \"with space\" missing\r\n"+`Host orb wtt orb # the lab
   HostName = 10.0.0.2
   User me
+  Include in-orb
 Host *
   User nobody
-Host civo
+  Include for-all
+HOST=civo
   Hostname civo.example.com
-  Port 2222
+  IdentityFile ~/.ssh/secret
 Match host foo
   User x
+  Include in-match
 Host github.com gist.github.com
   User git
 Host gl
   HostName gitlab.com
-`), 0o600)
-	os.WriteFile(filepath.Join(dir, "conf.d", "work"), []byte("Host build !bad box?\n  User ci\n"), 0o600)
-	got := sshTargets(dir)
-	want := []ui.SSHTarget{{Alias: "build", User: "ci"}, {Alias: "orb", HostName: "10.0.0.2", User: "me"}, {Alias: "wtt", HostName: "10.0.0.2", User: "me"}, {Alias: "civo", HostName: "civo.example.com", Port: "2222"}}
-	if len(got) != len(want) {
-		t.Fatalf("got %+v", got)
+Host "quoted" -oProxyCommand=x
+Host
+`)
+	put(".ssh/conf.d/work", "Host build !bad box? *.corp\n  User ci\nInclude conf.d/*\nInclude config\n")
+	put(".ssh/with space", "Host spaced")
+	put("elsewhere/ssh", "Host away\n")
+	put(".ssh/for-all", "Host all\n")
+	put(".ssh/in-orb", "Host never\n") // ssh reads it for orb alone
+	put(".ssh/in-match", "Host nor-this\n")
+	if got, want := strings.Join(sshNames(dir), " "), "build away spaced orb wtt all civo quoted"; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("%d: %+v, want %+v", i, got[i], want[i])
+	// None, a folder in its place, one far too large: nothing to offer.
+	os.MkdirAll(filepath.Join(home, "b", "config"), 0o700)
+	put("c/config", "Host big\n"+strings.Repeat("#", sshConfigMax))
+	for _, d := range []string{"a", "b", "c"} {
+		if got := sshNames(filepath.Join(home, d)); len(got) != 0 {
+			t.Errorf("%s: %q", d, got)
 		}
 	}
-	if got := sshTargets(filepath.Join(t.TempDir(), "none")); got == nil || len(got) != 0 {
-		t.Errorf("no config: %+v", got)
+
+	// The ones already added say so, and nothing but names comes out.
+	yard := t.TempDir()
+	if err := os.WriteFile(config.MeshFile(yard), []byte("hosts:\n  lab: {url: \"ssh://me@orb\"}\n  civo: {url: \"ssh://civo\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := newUIBackend(Env{Getenv: func(k string) string { return map[string]string{"AGENTYARD_HOME": yard}[k] }, UserHome: home, Stdout: io.Discard, Stderr: io.Discard})
+	got := b.SSHTargets()
+	for _, x := range got {
+		if want := map[string]string{"orb": "lab", "civo": "civo"}[x.Alias]; x.Host != want {
+			t.Errorf("%+v, want added as %q", x, want)
+		}
+	}
+	if s := fmt.Sprintf("%+v", got); len(got) != 8 || strings.Contains(s, "secret") || strings.Contains(s, "10.0.0.2") || strings.Contains(s, "example.com") {
+		t.Error(s)
 	}
 }

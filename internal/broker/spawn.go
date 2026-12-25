@@ -78,7 +78,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
 	a.spawning = true
 	a.spawns++
-	a.launchErr, a.launchExit = "", ""
+	a.launchErr, a.launchExit, a.asks = "", "", false
 	if d != nil {
 		a.inflight = d
 		d.launch = true

@@ -53,6 +53,9 @@ const (
 	ReasonNoFolder    Reason = "no_folder"     // start_failed: its project's folder was moved or deleted
 	// blocked: it's up, at its harness's sign-in screen.
 	ReasonSignIn Reason = "sign_in"
+	// blocked: it was launched, and asks something in its window before it's
+	// up: its first run's questions, a folder's trust, an update.
+	ReasonAsks Reason = "asks"
 	// blocked: its harness asks to sign in though it was given a login to
 	// reuse, so its service turned that one away.
 	ReasonLoginRefused Reason = "login_refused"

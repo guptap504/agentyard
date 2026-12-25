@@ -183,8 +183,11 @@ type agent struct {
 	// before SessionStart (the last lines, such as smolvm's error), until
 	// the next start or SessionStart. vmReset says this start already
 	// restarted the VM once to get past a broken exec.
-	launchErr   string
-	launchExit  string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
+	launchErr  string
+	launchExit string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
+	// asks: it was launched, and a question of its own is on its window
+	// before it's up: a first run's, or its update's (state.ReasonAsks).
+	asks        bool
 	vmReset     bool
 	launchFails int  // launches in a row that died before SessionStart
 	continued   bool // the last launch passed --continue

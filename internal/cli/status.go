@@ -323,6 +323,8 @@ func writeAgents(w io.Writer, st control.Status) {
 		switch l := st.Live[n]; {
 		case l.StateReason == state.ReasonSignIn:
 			fmt.Fprintf(w, "\n%s: it's at its sign-in screen: agentyard open %s, and sign in once (that login is for %s alone, no other agent gets it)\n", n, n, n)
+		case l.StateReason == state.ReasonAsks:
+			fmt.Fprintf(w, "\n%s: it asks something in its window before it starts: agentyard open %s, and answer it\n", n, n)
 		case l.StateReason == state.ReasonLoginRefused:
 			fmt.Fprintf(w, "\n%s: the login it reuses was refused: sign in again on the machine that has it, then agentyard restart %s\n", n, n)
 		case l.SignIn != "":

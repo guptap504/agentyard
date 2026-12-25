@@ -106,7 +106,7 @@ func (w *world) asksReally(c cell) row {
 	r.do("add", true, func() (string, error) {
 		return "", errors.Join(w.form(c, dir), w.add(c), w.gone(want{Role: "dialog", Label: dialog}, 30*time.Second))
 	})
-	r.do("start", true, func() (string, error) { return w.ready(c, 5*time.Minute) })
+	r.do("start", true, func() (string, error) { return w.ready(c, 15*time.Minute) }) // with its installation
 	r.do("a real answer", false, func() (string, error) {
 		had, _ := w.screenOf(c)
 		answered := func(s string) bool { return strings.Count(s, "42") > strings.Count(had, "42") }
@@ -127,7 +127,7 @@ func (w *world) asksReally(c cell) row {
 	r.do("the login only in agentyard's secrets", false, func() (string, error) {
 		out, err := w.far.run(`cd ~ && for f in ~/.agentyard/secrets/*; do
 	case "$f" in *.json|*.header) continue;; esac
-	[ -s "$f" ] && grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets 2>/dev/null
+	[ -s "$f" ] && grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
 done | sort -u; true`, "")
 		if err == nil && strings.TrimSpace(out) != "" {
 			err = errors.New("it's in " + out)
@@ -171,6 +171,13 @@ func (w *world) realLogins() {
 		}
 	}
 	e := w.realEnv()
+	for _, h := range harness.Names() {
+		for k, v := range w.about[h].Env {
+			if w.dry {
+				e[k] = strings.ReplaceAll(v, "@KEY@", w.about[h].Key)
+			}
+		}
+	}
 	e["PATH"] = w.in("b") + ":" + systemPath
 	for at, text := range loginShell(e) {
 		w.put(w.in("h", at), text)

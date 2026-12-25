@@ -61,7 +61,7 @@ func (w *world) vm(c cell) (vm, error) {
 		return vm{}, fmt.Errorf("%w: %s", err, tail(out, 300))
 	}
 	for _, x := range all {
-		if strings.Contains(x.Name, "-"+c.Name+"-") {
+		if strings.HasPrefix(x.Name, c.Name+"-") || strings.Contains(x.Name, "-"+c.Name+"-") {
 			return x, nil
 		}
 	}

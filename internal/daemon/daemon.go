@@ -225,8 +225,8 @@ func Run(ctx context.Context, o Options) error {
 	}
 	lg := logx.New(o.Log, logx.Options{TTY: o.LogTTY, Color: o.LogColor, Level: logx.ParseLevel(o.Getenv(logx.EnvLevel))})
 	hub := &progress.Hub{Log: lg}
-	if s, err := config.ReadSpace(o.Dir); err == nil && s.Leaving {
-		return fmt.Errorf("%s: %w", o.Dir, config.ErrLeaving)
+	if err := config.SpaceOpen(o.Dir); err != nil {
+		return fmt.Errorf("%s: %w", o.Dir, err)
 	}
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return err

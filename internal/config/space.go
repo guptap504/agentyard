@@ -157,6 +157,9 @@ func SpaceID(dir string) string {
 	if !spacePattern.MatchString(name) {
 		return ""
 	}
+	if name == entered { // still so while it's deleted
+		return strings.TrimPrefix(name, spacePrefix)
+	}
 	for _, f := range []string{spaceFile, filepath.Join("bin", binName())} {
 		if fi, err := os.Lstat(filepath.Join(dir, f)); err == nil && fi.Mode().IsRegular() {
 			return strings.TrimPrefix(name, spacePrefix)
@@ -205,6 +208,9 @@ func SpaceOfBinary(exe, userHome string) (dir string, ok bool) {
 	return dir, true
 }
 
+// entered is the name of the space this process works on (EnterSpace).
+var entered string
+
 // EnterSpace makes this process work on the space its binary is in, if it's
 // in one, whatever the account's own environment says: its shells may
 // export AGENTYARD_HOME for the agentyard of its owner.
@@ -213,6 +219,7 @@ func EnterSpace(exe, userHome string) {
 	if !ok {
 		return
 	}
+	entered = filepath.Base(dir)
 	os.Setenv("AGENTYARD_HOME", dir)
 	os.Unsetenv("AGENTYARD_REX_SERVER")
 	os.Unsetenv("SMOLVM_DATA_DIR")
@@ -324,6 +331,24 @@ func JoinSpace(dir, id, name string, now time.Time) (Space, error) {
 
 // ErrLeaving: the space is being removed.
 var ErrLeaving = errors.New("its removal was begun and didn't finish: remove the machine again to finish it, then add it")
+
+// ErrNoSpace: the folder has a space's name and nothing says that it's one.
+var ErrNoSpace = errors.New("it was removed from this machine: add the machine again")
+
+// SpaceOpen says why no daemon may start in dir: a space that's being
+// removed, or is gone. A program of it that still runs would make it again.
+func SpaceOpen(dir string) error {
+	if SpaceID(dir) == "" {
+		return nil
+	}
+	switch s, err := ReadSpace(dir); {
+	case errors.Is(err, fs.ErrNotExist):
+		return ErrNoSpace
+	case err == nil && s.Leaving:
+		return ErrLeaving
+	}
+	return nil
+}
 
 // CleanName is a computer's name as it's shown: one line of it.
 func CleanName(s string) string {

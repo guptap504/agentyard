@@ -149,6 +149,7 @@ func TestEnterSpace(t *testing.T) {
 	for k, v := range map[string]string{"AGENTYARD_HOME": owner, "AGENTYARD_REX_SERVER": "/their.sock", "SMOLVM_DATA_DIR": "/theirs", "TERMINFO_DIRS": ""} {
 		t.Setenv(k, v)
 	}
+	t.Cleanup(func() { entered = "" })
 	theirs := filepath.Join(owner, "bin", binName())
 	write(t, theirs, "x")
 	EnterSpace(theirs, home)
@@ -164,6 +165,21 @@ func TestEnterSpace(t *testing.T) {
 	}
 	if ToolsHome(dir, home) == home || ToolsHome(owner, home) != home {
 		t.Error("tools' home")
+	}
+	// A program of it that outlives its removal doesn't take the folder for
+	// the account's own, and starts nothing in it.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if SpaceID(dir) != "abc123" || ToolsHome(dir, home) == home {
+		t.Error("with the folder gone it's no space")
+	}
+	if err := SpaceOpen(dir); !errors.Is(err, ErrNoSpace) {
+		t.Errorf("open: %v", err)
+	}
+	// Somebody's own second home may have such a name.
+	if err := SpaceOpen(filepath.Join(home, ".agentyard-second")); err != nil {
+		t.Errorf("a home that's no space: %v", err)
 	}
 }
 

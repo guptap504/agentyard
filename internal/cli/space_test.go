@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 )
 
 // farAccount is an account on another machine: a home folder here, whose
@@ -524,7 +525,26 @@ func TestNoDaemonInALeavingSpace(t *testing.T) {
 	if err := config.WriteSpace(dir, s); err != nil {
 		t.Fatal(err)
 	}
-	if err := daemon.Run(context.Background(), daemon.Options{Dir: dir, UserHome: f.home, Log: io.Discard}); !errors.Is(err, config.ErrLeaving) {
+	run := func() error {
+		return daemon.Run(context.Background(), daemon.Options{Dir: dir, UserHome: f.home, Log: io.Discard})
+	}
+	if err := run(); !errors.Is(err, config.ErrLeaving) {
 		t.Errorf("%v", err)
+	}
+	// Nor once only its program is left of it, or a link that was starting
+	// as it was deleted would make it again.
+	if err := os.Remove(filepath.Join(dir, "space.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); !errors.Is(err, config.ErrNoSpace) {
+		t.Errorf("%v", err)
+	}
+	spawned := false
+	err = startDaemon(context.Background(), dir, "", func(string, []string) (func() error, error) {
+		spawned = true
+		return nil, errors.New("spawned")
+	}, func(context.Context, string) (registry.Source, error) { return nil, errors.New("none") })
+	if !errors.Is(err, config.ErrNoSpace) || spawned {
+		t.Errorf("started one: %v", err)
 	}
 }

@@ -209,10 +209,11 @@ func (v *view) connection(t *app.Term) {
 // unsentFor is how long the note of lost keys stays with nothing to choose.
 const unsentFor = 10 * time.Second
 
-// unsent says that keys typed while it wasn't connected may not have got to the
-// window, and types them again if the user wants that: agentyard doesn't
-// by itself, as it can't tell what they'd do now, nor whether the first got
-// there. They aren't shown, as they may be a password.
+// unsent says that keys typed while it wasn't connected, or had only just
+// shown, may not have got to the window, and types them again if the user
+// wants that: agentyard doesn't by itself, as it can't tell what they'd do
+// now, nor whether the first got there. They aren't shown, as they may be a
+// password.
 func unsent(t *app.Term) {
 	c := ui.Current()
 	done := func(again bool) {
@@ -229,9 +230,9 @@ func unsent(t *app.Term) {
 		if u.Keys == 0 {
 			return
 		}
-		say := fmt.Sprintf("The last %d keys you typed may not have arrived: this window wasn't connected", u.Keys)
+		say := fmt.Sprintf("The last %d keys you typed may not have arrived: this window wasn't ready", u.Keys)
 		if u.Keys == 1 {
-			say = "The last key you typed may not have arrived: this window wasn't connected"
+			say = "The last key you typed may not have arrived: this window wasn't ready"
 		}
 		ui.Row().Role(ui.RoleStatus).Label(say).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
 			ui.Icon(icon.Unplug).Style(kit.I14, s.TextColor(kit.Amber))

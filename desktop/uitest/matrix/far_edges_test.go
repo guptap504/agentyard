@@ -275,7 +275,8 @@ func (w *world) taskCut(c cell, hang bool) (string, error) {
 		return "", err
 	}
 	id, was := "", ""
-	if err := w.until(30*time.Second, "a task", func() (bool, string) {
+	start, again := time.Now(), false
+	if err := w.until(time.Minute, "a task", func() (bool, string) {
 		s, err := w.status()
 		if err != nil {
 			return false, err.Error()
@@ -286,7 +287,12 @@ func (w *world) taskCut(c cell, hang bool) (string, error) {
 				return true, ""
 			}
 		}
-		return false, "none"
+		screen, _ := w.screenOf(cell{Name: mate})
+		if !again && time.Since(start) > 15*time.Second && w.askedModel(from, "ask-"+c.addr()) == "" {
+			again = true // what's typed as its window opens is dropped
+			_ = w.types(mate, "ask-"+c.addr(), "Enter")
+		}
+		return false, "none; " + tail(screen, 500)
 	}); err != nil {
 		return "", err
 	}

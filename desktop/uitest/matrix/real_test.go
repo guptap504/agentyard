@@ -122,15 +122,20 @@ func (w *world) asksReally(c cell) row {
 	r.do("a real answer", false, func() (string, error) {
 		had, _ := w.screenOf(c)
 		answered := func(s string) bool { return strings.Count(s, "42") > strings.Count(had, "42") }
-		if err := w.types(c.addr(), "Reply with only the number that is 19 plus 23.", "Enter"); err != nil {
+		const question = "Reply with only the number that is 19 plus 23."
+		if err := w.types(c.addr(), question, "Enter"); err != nil {
 			return "", err
 		}
 		start, again := time.Now(), false
 		err := w.until(2*time.Minute, "the answer", func() (bool, string) {
 			s, err := w.screenOf(c)
-			if !again && time.Since(start) > 20*time.Second && !answered(s) {
+			if !again && err == nil && time.Since(start) > 20*time.Second && !answered(s) {
 				again = true
-				_ = w.types(c.addr(), "", "Enter")
+				text := "" // it's in its box, and wants Enter once more
+				if strings.Count(s, "19 plus 23") == strings.Count(had, "19 plus 23") {
+					text = question // it was dropped: the window wasn't on screen yet
+				}
+				_ = w.types(c.addr(), text, "Enter")
 			}
 			return err == nil && answered(s), tail(s, 700)
 		})

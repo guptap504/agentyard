@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -21,6 +22,14 @@ type vm struct {
 
 func (w *world) smolvm(args ...string) (string, error) { return w.smolvmOf(cell{}, args...) }
 
+// smolvmAt is agentyard's smolvm here, else the one installed.
+func (w *world) smolvmAt() string {
+	if at := w.in("m", "runtime", "bin", exe("smolvm")); exists(at) {
+		return at
+	}
+	return exe("smolvm")
+}
+
 // smolvmOf is smolvm on the machine the cell is on.
 func (w *world) smolvmOf(c cell, args ...string) (string, error) {
 	if c.Host != "" {
@@ -30,10 +39,7 @@ func (w *world) smolvmOf(c cell, args ...string) (string, error) {
 		}
 		return w.far.run(script, "")
 	}
-	at := w.in("m", "runtime", "bin", exe("smolvm"))
-	if !exists(at) {
-		at = exe("smolvm")
-	}
+	at := w.smolvmAt()
 	x := w.command(at, args...)
 	x.WaitDelay = time.Second
 	stop := time.AfterFunc(time.Minute, func() { _ = x.Process.Kill() })
@@ -51,6 +57,9 @@ func (w *world) smolvmOf(c cell, args ...string) (string, error) {
 func (w *world) vm(c cell) (vm, error) {
 	if !w.vms {
 		return vm{}, nil // none was ever asked for
+	}
+	if _, err := exec.LookPath(w.smolvmAt()); c.Host == "" && err != nil {
+		return vm{}, nil // agentyard fetches it for the first one
 	}
 	out, err := w.smolvmOf(c, "machine", "ls", "--json")
 	if err != nil {

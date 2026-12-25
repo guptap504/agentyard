@@ -37,7 +37,8 @@ type session struct {
 	listing, listAgain   bool
 	treeFocus            func()
 	line                 fileLine
-	take                 bool // the file takes the keyboard as it's made
+	take                 bool             // the file takes the keyboard as it's made
+	roomy                *ui.Signal[bool] // the text's part is wide enough for a minimap
 }
 
 // fileLine is a line (from 1) to go to in a file that's being opened.
@@ -92,7 +93,8 @@ type clash struct {
 
 func newSession(e *Editor, agent string) *session {
 	return &session{e: e, a: e.a, agent: agent, docs: ui.NewSignalFunc[[]*doc](nil, nil), active: ui.NewSignal(0), opening: ui.NewSignal(""),
-		refused: ui.NewSignal(refusal{}), dirs: ui.NewSignalFunc(map[string]dir{}, nil), open: ui.NewSet[string](), chosen: ui.NewSignal(""), side: ui.NewSignal(0)}
+		refused: ui.NewSignal(refusal{}), dirs: ui.NewSignalFunc(map[string]dir{}, nil), open: ui.NewSet[string](), chosen: ui.NewSignal(""), side: ui.NewSignal(0),
+		roomy: ui.NewSignal(true)}
 }
 
 func (x *session) unsaved() []string {
@@ -399,8 +401,8 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 	d := &doc{x: x, path: p, lang: lang, disk: f.Content, base: f.Stat, dirty: ui.NewSignal(false), edits: ui.NewSignal(0), saving: ui.NewSignal(false),
 		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), noGit: ui.NewSignal(""), preview: ui.NewSignal(false),
 		copy: x.a.Recovery.Draft()}
-	d.st = &editor.State{Buffer: b, Font: code.Font, LineHeight: code.LineHeight, Theme: code.Theme(x.a.Dark.Peek()), SoftWrap: x.e.wrap.Peek(),
-		Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input}
+	d.st = code.Look(&editor.State{Buffer: b, SoftWrap: x.e.wrap.Peek(), Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input},
+		x.a.Dark.Peek())
 	d.marks()
 	b.OnEdit(func(_, now editor.Snapshot, changes []editor.Change) {
 		d.edits.Set(d.edits.Peek() + 1)

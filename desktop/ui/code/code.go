@@ -4,7 +4,6 @@
 package code
 
 import (
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -15,60 +14,6 @@ import (
 var Font = editor.Font{Family: kit.MonoFamily, Size: 12.5}
 
 const LineHeight = 1.55
-
-var themes = [2]*editor.Theme{theme(false), theme(true)}
-
-// Theme is the app's colours with the terminal's palette for the syntax, so
-// code reads the same here as in a shell. It's one value for light and one
-// for dark: compare them to see whether an editor has the right one.
-func Theme(dark bool) *editor.Theme {
-	if dark {
-		return themes[1]
-	}
-	return themes[0]
-}
-
-func theme(dark bool) *editor.Theme {
-	app := kit.Light
-	if dark {
-		app = kit.Dark
-	}
-	c := kit.Terminal(dark)
-	const (
-		red, green, yellow, blue, magenta, cyan = 1, 2, 3, 4, 5, 6
-		gray, brightRed, brightYellow, bright   = 8, 9, 11, 12
-	)
-	th := editor.DefaultTheme(app)
-	th.Background, th.Text = app.Background, app.Text
-	th.Selection, th.Cursor = c.Selection, c.Cursor
-	th.InactiveSelection = c.Selection.Alpha(0.6)
-	th.ActiveLine = app.Surface.Alpha(0.45)
-	th.ActiveLineGutter = th.ActiveLine
-	th.LineNumber = app.TextMuted.Alpha(0.7)
-	th.ActiveLineNumber = app.Text
-	th.Match, th.CurrentMatch = c.ANSI[yellow].Alpha(0.25), c.ANSI[yellow].Alpha(0.5)
-	th.Occurrence = c.ANSI[blue].Alpha(0.25)
-	th.Added, th.Deleted, th.Modified = c.ANSI[green], c.ANSI[red], c.ANSI[blue]
-	set := func(col s.Color, kinds ...editor.TokenKind) {
-		for _, k := range kinds {
-			th.Tokens[k] = editor.TokenStyle{Color: col}
-		}
-	}
-	set(c.ANSI[magenta], editor.TokenKeyword)
-	set(c.ANSI[green], editor.TokenString, editor.TokenRegexp, editor.TokenCode, editor.TokenInserted)
-	set(c.ANSI[yellow], editor.TokenNumber, editor.TokenConstant)
-	set(c.ANSI[bright], editor.TokenFunction)
-	set(c.ANSI[cyan], editor.TokenType, editor.TokenEscape)
-	set(c.ANSI[blue], editor.TokenProperty, editor.TokenAttribute)
-	set(c.ANSI[red], editor.TokenTag, editor.TokenDeleted)
-	set(app.Text.Alpha(0.7), editor.TokenOperator, editor.TokenPunctuation)
-	set(c.ANSI[brightYellow], editor.TokenMeta)
-	set(c.ANSI[brightRed], editor.TokenInvalid)
-	th.Tokens[editor.TokenComment] = editor.TokenStyle{Color: c.ANSI[gray], Italic: true}
-	th.Tokens[editor.TokenHeading] = editor.TokenStyle{Color: c.ANSI[bright], Bold: true}
-	th.Tokens[editor.TokenLink] = editor.TokenStyle{Color: c.ANSI[cyan], Underline: true}
-	return th
-}
 
 // ---- keys
 
@@ -135,5 +80,5 @@ func NewDiff(m keys.Map, path, before, after string, dark bool) *editor.DiffStat
 	_, lang := LanguageOf(path, after)
 	o.SetLanguage(lang)
 	n.SetLanguage(lang)
-	return &editor.DiffState{Old: o, New: n, Font: Font, LineHeight: LineHeight, Theme: Theme(dark), Bindings: Bindings(m)}
+	return &editor.DiffState{Old: o, New: n, Font: Font, LineHeight: LineHeight, Theme: Theme(dark), BracketColors: BracketColors(lang), Bindings: Bindings(m)}
 }

@@ -52,6 +52,7 @@ type Editor struct {
 	git      Side
 	sessions map[string]*session
 	wrap     *ui.Signal[bool]
+	minimap  *ui.Signal[bool]    // the file drawn small beside its text
 	side     *ui.Signal[float32] // the width of the files' column
 	bindings []editor.Binding
 	left     *ui.Signal[[]*lost] // what the last run left (recover.go)
@@ -60,7 +61,8 @@ type Editor struct {
 // New is the feature.
 func New(a *app.App, git Side) app.Feature {
 	e := &Editor{a: a, git: git, sessions: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
-		side: ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys),
+		minimap: ui.NewSignal(core.Pref(a.Core, "editor-minimap", false)),
+		side:    ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys),
 		left: ui.NewSignalFunc[[]*lost](nil, nil)}
 	e.offer()
 	app.On(a, func(ev core.SnapshotChanged) { e.took(ev.Snapshot) })
@@ -171,6 +173,13 @@ func (e *Editor) setWrap(on bool) {
 	}
 }
 
+// setMinimap shows each file small beside its text, or doesn't. Only the
+// files on screen have one made (session.file).
+func (e *Editor) setMinimap(on bool) {
+	e.minimap.Set(on)
+	core.SetPref(e.a.Core, "editor-minimap", on)
+}
+
 // commands are the palette's: a file's while an editor is on screen.
 func (e *Editor) commands() []app.Command {
 	v := e.a.View.Peek()
@@ -193,6 +202,7 @@ func (e *Editor) commands() []app.Command {
 		}
 		add("line", "Go to line", "jump number", icon.FileText, func() { x.run(editor.GoToLine) })
 		add("wrap", "Wrap long lines: "+map[bool]string{true: "off", false: "on"}[e.wrap.Peek()], "soft", icon.FileText, func() { e.setWrap(!e.wrap.Peek()) })
+		add("minimap", "Minimap: "+map[bool]string{true: "off", false: "on"}[e.minimap.Peek()], "map overview outline small", icon.FileText, func() { e.setMinimap(!e.minimap.Peek()) })
 		if d.markdown() {
 			add("preview", map[bool]string{true: "Edit the Markdown", false: "Preview the Markdown"}[d.preview.Peek()], "md read", icon.FileText, x.togglePreview)
 		}

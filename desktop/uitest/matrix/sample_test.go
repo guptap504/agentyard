@@ -342,11 +342,14 @@ func TestResources(t *testing.T) {
 	if k := len(on); k != 1 && k != 5 && k != len(many) {
 		s.settle(fmt.Sprintf("agents %d", k), rest)
 	}
-	shells := 0
+	shells, most := 0, 20
+	if n, err := strconv.Atoi(os.Getenv("AGENTYARD_MATRIX_SHELLS")); err == nil {
+		most = n
+	}
 	if err := w.show(on[0].Name); err != nil {
 		t.Error(err)
 	}
-	for shells < 20 {
+	for shells < most {
 		if err := w.newShell(on[0], shells+2); err != nil {
 			t.Errorf("shell %d: %v", shells+1, err)
 			break

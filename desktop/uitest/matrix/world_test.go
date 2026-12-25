@@ -200,10 +200,10 @@ func (w *world) stubs() {
 	link := func(to, name string) {
 		at := w.in("b", exe(name))
 		_ = os.Remove(at)
-		if os.Symlink(to, at) == nil {
+		if os.Symlink(to, at) == nil || os.Link(to, at) == nil { // Windows has links for few
 			return
 		}
-		if err := copyFile(to, at); err != nil { // Windows without links
+		if err := copyFile(to, at); err != nil { // another disk
 			w.t.Fatal(err)
 		}
 	}

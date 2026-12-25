@@ -294,11 +294,16 @@ type Attach struct {
 	Typing *rexattach.Typing
 }
 
-// Attach says where an open agent's window is, for a terminal on it, from
-// memory.
+// Attach says where an open agent's window is, for a terminal on it. For an
+// agent on another machine it may take a while.
 func (c *Core) Attach(agent, window string) (Attach, error) {
 	t, err := c.target(agent)
 	if err != nil {
+		return Attach{}, err
+	}
+	reach, cancel := c.call(20 * time.Second)
+	defer cancel()
+	if t, err = c.gui.Reach(reach, t); err != nil {
 		return Attach{}, err
 	}
 	a := Attach{Agent: agent, Window: window, Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Own: window == t.Agent, Version: cli.Version}

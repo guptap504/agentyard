@@ -157,7 +157,9 @@ func (a *App) took(s core.Snapshot) {
 	a.Snap.Set(s)
 	a.Loaded.Set(true)
 	for agent, o := range a.agents.Peek() {
-		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running) && !o.Opening {
+		// One whose machine can't be heard keeps them: they say so, and are
+		// back when it is.
+		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running && !x.Away) && !o.Opening {
 			a.forget(agent)
 		}
 	}

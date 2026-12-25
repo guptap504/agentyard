@@ -48,6 +48,7 @@ type Snapshot struct {
 type Agent struct {
 	registry.Card
 	Running bool // has a session to show
+	Away    bool // on another machine, whose link is down: it may run or not
 	// Unseen: it finished (working → idle) while you weren't looking at it.
 	Unseen bool
 	// Attention says why it needs you ("" = it doesn't): blocked, or
@@ -160,7 +161,7 @@ func (c *Core) took(snap Snapshot, raw ui.Snapshot, force bool) (_ Snapshot, eve
 		if card.State == state.Working {
 			delete(c.unseen, card.Address)
 		}
-		snap.Agents = append(snap.Agents, Agent{Card: card, Running: ui.Running(card), Unseen: c.unseen[card.Address], Attention: attention(card)})
+		snap.Agents = append(snap.Agents, Agent{Card: card, Running: ui.Running(card), Away: ui.Away(card), Unseen: c.unseen[card.Address], Attention: attention(card)})
 	}
 	for _, t := range raw.Tasks {
 		if t.Held != "" && !c.held[t.TaskID] {

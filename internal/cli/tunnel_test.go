@@ -159,3 +159,45 @@ func TestLeftoverTunnelStopped(t *testing.T) {
 		t.Errorf("its pid file stays: %v", err)
 	}
 }
+
+// A connection that dropped took the tunnel along: the next attach of a
+// terminal gets another one.
+func TestReachAfterADrop(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forwards no sockets")
+	}
+	home, err := shortTemp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := tunnelRun
+	t.Cleanup(func() { tunnelRun = old })
+	var ln net.Listener
+	runs := 0
+	tunnelRun = func(ctx context.Context, args []string, stderr *strings.Builder) (*exec.Cmd, error) {
+		runs++
+		local, _, _ := strings.Cut(args[slices.Index(args, "-L")+1], ":")
+		if ln, err = net.Listen("unix", local); err != nil {
+			return nil, err
+		}
+		cmd := exec.Command("sleep", "30")
+		return cmd, cmd.Start()
+	}
+	os.WriteFile(config.MeshFile(home), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
+	g := &GUI{b: newUIBackend(testEnv(t, home, t.TempDir(), nil))}
+	t.Cleanup(g.tunnels.close)
+	was := Target{SessionID: "s1", Addr: "unix:///nowhere", host: "devbox", remote: "unix:///run/rex.sock"}
+	now, err := g.Reach(context.Background(), was)
+	if err != nil || now.Addr == was.Addr || now.SessionID != "s1" || runs != 1 {
+		t.Fatalf("%+v, %v, %d ssh runs", now, err, runs)
+	}
+	ln.Close() // the ssh is gone, and its socket with it
+	if again, err := g.Reach(context.Background(), now); err != nil || again.Addr != now.Addr || runs != 2 {
+		t.Errorf("after the drop: %+v, %v, %d ssh runs", again, err, runs)
+	}
+	ln.Close()
+	here := Target{Addr: "unix:///here"}
+	if now, err := g.Reach(context.Background(), here); err != nil || now.Addr != here.Addr || runs != 2 {
+		t.Errorf("an agent of this machine: %+v, %v, %d ssh runs", now, err, runs)
+	}
+}

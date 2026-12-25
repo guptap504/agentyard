@@ -542,3 +542,39 @@ func TestSettingsTabsStay(t *testing.T) {
 		}
 	}
 }
+
+// The link to another machine drops: its agent's terminal stays, says so and
+// comes back by itself. It's let go once the agent is known to have stopped.
+func TestTerminalOverADrop(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("infra@devbox")
+	r.Click("Open infra")
+	x := r.Showing()
+	becomes := func(s state.State, why state.Reason) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			for i := range m.Snap.Cards {
+				if c := &m.Snap.Cards[i]; c.Address == "infra@devbox" {
+					reason := string(why)
+					if c.State, c.StateReason = s, nil; why != "" {
+						c.StateReason = &reason
+					}
+				}
+			}
+		})
+		r.Refresh()
+	}
+	becomes(state.Unknown, state.ReasonLinkDown)
+	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has("Lost the connection to this window. Trying again…")
+	becomes(state.Unknown, state.ReasonNotShared) // up again, its cards not here yet
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	becomes(state.Idle, "")
+	r.Hasnt("Lost the connection to this window. Trying again…", "Open infra")
+	if r.Showing() != x {
+		t.Error("another terminal")
+	}
+	becomes(state.Stopped, "")
+	r.Has("Start infra")
+}

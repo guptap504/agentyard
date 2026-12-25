@@ -84,6 +84,8 @@ type Target struct {
 	Agent     string      // the agent's own window, by ID
 	Windows   []ui.Window // every window of the session
 	Started   bool        // this open started the agent
+
+	host, remote string // on another machine: its name, and Addr there
 }
 
 // Open opens the agent's Rex session, starting the agent first if it's
@@ -139,21 +141,17 @@ func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res
 	addr := res.RexServer
 	if res.RemoteHost != "" {
 		// Its machine opened it on its own Rex server: reach that over ssh.
-		m, err := g.b.env.loadMesh()
-		if err != nil {
-			return Target{}, err
-		}
-		h := m.Host(res.RemoteHost)
-		if h == nil || !h.Dials() {
-			return Target{}, fmt.Errorf("%s runs on %s, which mesh.yaml has no ssh url for", agent, res.RemoteHost)
-		}
-		if addr, err = g.tunnels.rexTunnel(ctx, g.b.env, *h, res.RexServer); err != nil {
+		var err error
+		if addr, err = g.rexOn(ctx, res.RemoteHost, res.RexServer); err != nil {
 			return Target{}, err
 		}
 	} else if addr == "" { // an older daemon: its own server
 		addr = g.b.env.daemonRex(ctx, src)
 	}
 	t := Target{Addr: addr, SessionID: res.SessionID, Session: res.Session, Started: res.Started}
+	if res.RemoteHost != "" {
+		t.host, t.remote = res.RemoteHost, res.RexServer
+	}
 	wins, err := g.windows(ctx, t)
 	if err != nil {
 		return t, err
@@ -167,20 +165,39 @@ func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res
 	return t, nil
 }
 
+// rexOn is an address here for host's Rex server, at remote there.
+func (g *GUI) rexOn(ctx context.Context, host, remote string) (string, error) {
+	m, err := g.b.env.loadMesh()
+	if err != nil {
+		return "", err
+	}
+	h := m.Host(host)
+	if h == nil || !h.Dials() {
+		return "", fmt.Errorf("mesh.yaml has no ssh url for %s", host)
+	}
+	return g.tunnels.rexTunnel(ctx, g.b.env, *h, remote)
+}
+
+// Reach is t with a server that can be reached: the way to another machine's
+// ends with the connection, and is made again.
+func (g *GUI) Reach(ctx context.Context, t Target) (Target, error) {
+	if t.host == "" {
+		return t, nil
+	}
+	addr, err := g.rexOn(ctx, t.host, t.remote)
+	if err == nil {
+		t.Addr = addr
+	}
+	return t, err
+}
+
 // SignInTarget is where a sign-in's terminal is: here, or on the machine it
 // runs on, over ssh.
 func (g *GUI) SignInTarget(ctx context.Context, r control.SignInRun) (Target, error) {
 	addr := r.RexServer
 	if r.Host != "" {
-		m, err := g.b.env.loadMesh()
-		if err != nil {
-			return Target{}, err
-		}
-		h := m.Host(r.Host)
-		if h == nil || !h.Dials() {
-			return Target{}, fmt.Errorf("mesh.yaml has no ssh url for %s", r.Host)
-		}
-		if addr, err = g.tunnels.rexTunnel(ctx, g.b.env, *h, r.RexServer); err != nil {
+		var err error
+		if addr, err = g.rexOn(ctx, r.Host, r.RexServer); err != nil {
 			return Target{}, err
 		}
 	}

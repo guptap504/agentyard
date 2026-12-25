@@ -1155,6 +1155,8 @@ func (f *Fake) Windows(ctx context.Context, t cli.Target) ([]ui.Window, error) {
 	return slices.Clone(f.Mesh.Windows[t.Session]), nil
 }
 
+func (f *Fake) Reach(ctx context.Context, t cli.Target) (cli.Target, error) { return t, nil }
+
 func (f *Fake) CloseWindow(ctx context.Context, t cli.Target, window string) error {
 	return f.do(ctx, "CloseWindow", t.Session+" "+window, func(m *Mesh) error {
 		if window == t.Agent {

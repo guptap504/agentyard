@@ -46,6 +46,8 @@ type Sessions interface {
 	// OpenRunning starts nothing: cli.ErrNotRunning.
 	OpenRunning(ctx context.Context, agent string) (cli.Target, error)
 	Windows(ctx context.Context, t cli.Target) ([]ui.Window, error)
+	// Reach makes the way to another machine again, if it's gone.
+	Reach(ctx context.Context, t cli.Target) (cli.Target, error)
 	SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
 	Shell(ctx context.Context, agent string) (string, error)

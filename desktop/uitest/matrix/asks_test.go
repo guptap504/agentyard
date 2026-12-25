@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,27 +13,54 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 )
 
-// TestRemoteAsks is an agent whose harness, once it's up, asks something of
-// its own at its first start (Claude's "Make auto mode your default permission
-// mode?"): the app says that it needs you for as long as you don't answer, a
-// task sent meanwhile isn't typed into the question, and it's done after.
+// TestRemoteAsks is an agent of each harness that asks something of its own
+// at its first start (Claude's "Make auto mode your default permission
+// mode?", Codex's about the folder): the app says that it needs you for as
+// long as you don't answer, a task sent meanwhile isn't typed into the
+// question, and it's done after. One that asks nothing just starts.
 func TestRemoteAsks(t *testing.T) {
 	target := os.Getenv("AGENTYARD_MATRIX_FAR")
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	const question = "Make auto mode your default permission mode?"
-	c := cell{Name: "s01", Harness: harness.DefaultName(), Isolation: "none", Login: "forward", Host: farHost}
-	w := farWorld(t, target, []cell{c})
+	var cells []cell
+	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
+	for i, h := range harness.Names() {
+		if len(only) == 0 || slices.Contains(only, h) {
+			cells = append(cells, cell{Name: fmt.Sprintf("s%02d", i+1), Harness: h, Isolation: "none", Login: "forward", Host: farHost})
+		}
+	}
+	w := farWorld(t, target, cells)
 	if w == nil {
 		return
 	}
+	setup := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
+	setup.do("add the machine", true, func() (string, error) { return "", w.addMachine(farHost, "far") })
+	rows := []row{setup.row}
+	for _, c := range cells {
+		if setup.bad {
+			break
+		}
+		rows = append(rows, w.asks(t, c))
+	}
+	setup.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
+	t.Log("\n" + table(rows[:1]) + "\n" + table(rows[1:]))
+}
+
+func (w *world) asks(t *testing.T, c cell) row {
 	c.Model = w.about[c.Harness].Model
 	r := &ran{w: w, row: row{cell: c}}
-	r.do("asks", true, func() (string, error) {
-		if err := w.addMachine(farHost, "far"); err != nil {
-			return "", err
+	seen := func() string { // the question its window shows, if any
+		s, _ := w.screenOf(c)
+		for _, a := range w.about[c.Harness].Asks {
+			if strings.Contains(s, a.Sees) {
+				return a.Sees
+			}
 		}
+		return ""
+	}
+	question := ""
+	r.do("asks", true, func() (string, error) {
 		w.pass.Store(true)
 		defer w.pass.Store(false)
 		w.logins(c.Harness)
@@ -46,13 +74,31 @@ func TestRemoteAsks(t *testing.T) {
 		if err := errors.Join(w.form(c, dir), w.add(c)); err != nil {
 			return "", err
 		}
+		up := time.Time{}
 		return "", w.until(5*time.Minute, "its question", func() (bool, string) {
-			s, err := w.screenOf(c)
-			return err == nil && strings.Contains(s, question), tail(s, 500)
+			card, err := w.card(c.addr())
+			if err != nil {
+				return false, err.Error()
+			}
+			if card.State == state.Unknown {
+				t.Errorf("%s: unknown while it starts", c.Harness)
+			}
+			if card.State != state.Idle {
+				up = time.Time{}
+			} else if up.IsZero() {
+				up = time.Now()
+			}
+			question = seen()
+			s, _ := w.screenOf(c)
+			return question != "" || !up.IsZero() && time.Since(up) > 10*time.Second, string(card.State) + ": " + tail(s, 500)
 		})
 	})
 	if r.bad {
-		t.FailNow()
+		return r.row
+	}
+	if question == "" {
+		r.do("asks nothing", false, func() (string, error) { return w.hello(c) })
+		return r.row
 	}
 	// needs: it does all the while, in the list and in the app's own count.
 	needs := func(long time.Duration) error {
@@ -61,23 +107,31 @@ func TestRemoteAsks(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			if s, _ := w.screenOf(c); !strings.Contains(s, question) {
+			if seen() == "" {
+				s, _ := w.screenOf(c)
 				return errors.New("the question went: " + tail(s, 500))
 			}
 			if card.State != state.Blocked {
-				why := ""
-				if card.StateReason != nil {
-					why = *card.StateReason
-				}
-				return fmt.Errorf("%s (%s) while it asks", card.State, why)
+				return fmt.Errorf("%s while it asks", card.State)
 			}
 		}
 		_, err := w.find(want{Role: "button", Label: "Next agent that needs you"}, 5*time.Second)
 		return err
 	}
-	time.Sleep(time.Second)
-	r.do("needs you", false, func() (string, error) { return "", needs(5 * time.Second) })
-	w.picture("asks")
+	r.do("needs you", false, func() (string, error) {
+		from := time.Now()
+		if err := w.until(time.Minute, "blocked", func() (bool, string) { // one that asks before it's up: once it's late
+			card, err := w.card(c.addr())
+			if err != nil {
+				return false, err.Error()
+			}
+			return card.State == state.Blocked, string(card.State)
+		}); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%q, blocked within %s", question, time.Since(from).Round(time.Second)), needs(5 * time.Second)
+	})
+	w.picture("asks-" + c.Name)
 	r.do("a task waits", false, func() (string, error) {
 		if err := errors.Join(w.link(c.addr(), mate), w.far.allow(mate, c.Name)); err != nil {
 			return "", err
@@ -104,8 +158,7 @@ func TestRemoteAsks(t *testing.T) {
 		if err := needs(12 * time.Second); err != nil {
 			return "", err
 		}
-		// The user answers it.
-		if err := w.replies(c, ask{Sees: question, Keys: []string{"Escape"}}); err != nil {
+		if _, err := w.ready(c, time.Minute); err != nil { // the user answers it
 			return "", err
 		}
 		return id, w.until(time.Minute, "the task done", func() (bool, string) {
@@ -122,6 +175,5 @@ func TestRemoteAsks(t *testing.T) {
 		})
 	})
 	r.do("hello", false, func() (string, error) { return w.hello(c) })
-	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
-	t.Log("\n" + table([]row{r.row}))
+	return r.row
 }

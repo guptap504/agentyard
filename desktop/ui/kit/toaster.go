@@ -45,6 +45,15 @@ var panels = ui.NewSignalFunc([]*panel(nil), nil)
 // binding.
 func DialogOpen() bool { return len(panels.Peek()) > 0 }
 
+// TopDialog tells the Dialog or sheet on top from the others; nil if none is
+// open. Don't call it in a binding.
+func TopDialog() any {
+	if open := panels.Peek(); len(open) > 0 {
+		return open[len(open)-1]
+	}
+	return nil
+}
+
 // OnDialogs runs fn as the first Dialog or sheet opens and as the last closes.
 // Call it in a view.
 func OnDialogs(fn func(open bool)) {

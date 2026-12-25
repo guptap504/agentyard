@@ -9,6 +9,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
@@ -94,7 +95,7 @@ func (v *view) signIn() {
 				})
 			})
 		}),
-		Footer: with(signInFooter),
+		Footer: with(v.signInFooter),
 	}.Show(open)
 }
 
@@ -170,11 +171,13 @@ func signInTerm(a *app.App, q *app.SignIn) {
 	ui.Box().Label("Sign-in terminal").Style(kit.Wide, s.Height(380), s.Radius(8), s.BorderWidth(1), s.BorderColor(kit.Ring), s.Overflow(s.Clip)).Children(t.View)
 	ui.Watch(func() bool { return a.Dark.Get() || a.TermDark.Get() }, func(on, _ bool) { t.SetDark(on) })
 	ui.Watch(a.TermSize.Get, func(n, _ float32) { t.SetSize(n) })
+	mods, key := a.Keys.Of(keys.CloseWindow) // with the keyboard on the button, too
+	ui.Shortcut(mods, key, q.Again)
 	t.SetShown(true)
 	t.Focus()
 }
 
-func signInFooter(q *app.SignIn) {
+func (v *view) signInFooter(q *app.SignIn) {
 	ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(8), s.Justify(s.End)).Children(func() {
 		ui.DynamicOn(func() int {
 			switch {
@@ -187,7 +190,7 @@ func signInFooter(q *app.SignIn) {
 		}, func(at int) {
 			switch at {
 			case 1:
-				kit.Button(kit.Outline, kit.MD, nil, "Stop signing in", q.Again)
+				kit.KeyButton(kit.Outline, kit.MD, icon.X, "Stop signing in", v.a.Keys.Label(keys.CloseWindow), q.Again)
 			case 2:
 				kit.Button(kit.Ghost, kit.MD, nil, "Cancel", q.Cancel)
 				kit.Button(kit.Default, kit.MD, nil, "Back", q.Again).AutoFocus()

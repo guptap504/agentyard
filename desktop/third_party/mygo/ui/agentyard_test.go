@@ -408,3 +408,104 @@ func TestOnPanicDialog(t *testing.T) {
 		})
 	}
 }
+
+// A dialog that opens while the window hasn't the keyboard has it as the
+// window does again, and what had it before the dialog has it after.
+func TestFocusOfAWindowAway(t *testing.T) {
+	open := NewSignal(false)
+	tt := NewTester(func() {
+		ButtonBase().Label("under").AutoFocus().Children(func() { Text("under") })
+		DialogBase(open, func(back, panel Element) {
+			ButtonBase().Label("over").AutoFocus().Children(func() { Text("over") })
+		})
+	}, 300, 300)
+	has := func() string {
+		boxes, _ := tt.Boxes()
+		for _, b := range boxes {
+			if b.Focused {
+				return b.Name
+			}
+		}
+		return ""
+	}
+	at := func(when, want string) {
+		t.Helper()
+		if got := has(); got != want {
+			t.Errorf("%s: the keyboard is on %q, not %q", when, got, want)
+		}
+	}
+	tt.Frame()
+	at("at first", "under")
+	tt.SetFocused(false)
+	open.Set(true)
+	tt.Frame()
+	tt.SetFocused(true)
+	at("in the dialog", "over")
+	tt.SetFocused(false)
+	tt.SetFocused(true)
+	at("there and back", "over")
+	open.Set(false)
+	tt.Advance(time.Second)
+	at("the dialog closed", "under")
+}
+
+// A view that takes the focus as it's made moves the tip that shows, which
+// writes nothing the view would have to follow.
+func TestTipOfAViewMade(t *testing.T) {
+	on := NewSignal(false)
+	tt := NewTester(func() {
+		ButtonBase().Label("first").Tooltip("the first").AutoFocus(FocusOptions{FocusVisible: true}).Children(func() { Text("first") })
+		Show(on, func() {
+			ButtonBase().Label("second").Tooltip("the second").Children(func() { Text("second") }).Focus(FocusOptions{FocusVisible: true})
+		})
+	}, 300, 300)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the first") {
+		t.Fatalf("no tip: %q", tt.Texts())
+	}
+	on.Set(true)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the second") {
+		t.Errorf("no tip of what was made: %q", tt.Texts())
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("written as the view was made: %q", w)
+	}
+}
+
+// A dialog that breaks with a tooltip up, of the button in it that has the
+// focus: hiding the one closes the other.
+func TestBreaksWithATooltipUp(t *testing.T) {
+	bug := NewSignal(false)
+	open := NewSignal(true)
+	tt := NewTester(func() {
+		Errored(func(err error, _ func()) { Text("it broke") }, func() {
+			DialogBase(open, func(_, _ Element) {
+				ButtonBase().Label("other").Children(func() { Text("other") })
+				ButtonBase().Label("field").Tooltip("the tip").Children(func() { Text("field") })
+			})
+			Text(func() string {
+				if bug.Get() {
+					panic("planted")
+				}
+				return "fine"
+			})
+		})
+	}, 300, 300)
+	tt.Advance(time.Second)
+	tt.Key(0, KeyTab)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the tip") {
+		t.Fatalf("no tip: %q", tt.Texts())
+	}
+	bug.Set(true)
+	tt.Advance(time.Second)
+	if !showsText(tt, "it broke") || showsText(tt, "the tip") {
+		t.Errorf("%q", tt.Texts())
+	}
+	bug.Set(false)
+	tt.Advance(time.Second)
+	if !showsText(tt, "field") || showsText(tt, "it broke") {
+		t.Errorf("mended: %q", tt.Texts())
+	}
+}

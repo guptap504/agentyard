@@ -164,7 +164,7 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && (x.StartError == o.Error || ofLogin(x)) {
+			if x != nil && x.State == state.Error && (x.StartError == o.Error || ofLogin(x) && x.StartError != "" && strings.Contains(o.Error, x.StartError)) {
 				return "" // said above
 			}
 			return o.Error

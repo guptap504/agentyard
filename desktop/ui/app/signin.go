@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // Before a start: the login the agent would have.
@@ -52,7 +53,12 @@ func (a *App) askLogin(agent string, restart bool, then func(bool, error)) {
 			then(true, nil)
 			return
 		}
-		a.showSignIn(a.newSignIn(agent, "", *n, func(start bool) { then(start, nil) }))
+		q := a.newSignIn(agent, "", *n, func(start bool) { then(start, nil) })
+		if a.SignIn.Peek() != nil {
+			a.showSignIn(q) // after that one
+			return
+		}
+		a.question(nil, "signin:"+agent, agent+" needs a login to start", func() { a.showSignIn(q) }, func() { then(false, nil) })
 	})
 }
 
@@ -68,6 +74,7 @@ func (a *App) SignInTo(harness, host string, then func()) { a.signInTo(harness, 
 func (a *App) SignInAgain(harness, host string, then func()) { a.signInTo(harness, host, true, then) }
 
 func (a *App) signInTo(harness, host string, again bool, then func()) {
+	over := kit.TopDialog()
 	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed("", harness, host, again) }, func(n *core.SignInNeed, err error) {
 		switch {
 		case err != nil:
@@ -82,7 +89,7 @@ func (a *App) signInTo(harness, host string, again bool, then func()) {
 				}
 			})
 			q.again = again
-			a.showSignIn(q)
+			a.question(over, "signin:"+host+"/"+harness, "Sign in to "+n.Label, func() { a.showSignIn(q) }, func() {})
 		}
 	})
 }
@@ -141,9 +148,16 @@ func (q *SignIn) watch() {
 }
 
 // LookAgain looks for the login now.
-func (q *SignIn) LookAgain() { q.look(true, q.again) }
+func (q *SignIn) LookAgain() {
+	q.Said.Set("")
+	q.look(true, q.again)
+}
 
-func (q *SignIn) look(asked, again bool) {
+func (q *SignIn) look(asked, again bool) { q.lookOr(asked, again, func(error) {}) }
+
+// lookOr is look, where failed hears why it couldn't, unless the user asked:
+// then the dialog says so. It goes on looking.
+func (q *SignIn) lookOr(asked, again bool, failed func(error)) {
 	a, was := q.a, q.Need.Peek()
 	var n *core.SignInNeed
 	work := func() (err error) {
@@ -175,6 +189,7 @@ func (q *SignIn) look(asked, again bool) {
 	Go(a, func() (struct{}, error) { return struct{}{}, work() }, func(_ struct{}, err error) {
 		if err != nil {
 			if a.SignIn.Peek() == q {
+				failed(err)
 				q.every(q.watch)
 			}
 			return
@@ -256,7 +271,7 @@ func (q *SignIn) found(what string) {
 func (q *SignIn) Again() {
 	q.stop()
 	q.Said.Set("")
-	q.look(false, q.again)
+	q.lookOr(false, q.again, func(err error) { q.Said.Set("Couldn't look for the login again: " + err.Error()) })
 }
 
 // Failed says that the sign-in on screen ended without a login.
@@ -286,12 +301,31 @@ func (q *SignIn) stop() {
 	if q.Run.Peek() == nil {
 		return
 	}
+	q.close()
+	q.Run.Set(nil)
+	q.drop()
+}
+
+// close lets go of the sign-in's terminal.
+func (q *SignIn) close() {
 	if q.Term != nil {
 		q.Term.Close()
 		q.Term = nil
 	}
-	q.Run.Set(nil)
-	q.drop()
+}
+
+// askedSignIn is SignIn's Request. A sign-in under way ends with the dialog
+// that shows it, which opens again at the choices.
+func (a *App) askedSignIn() Request {
+	return Request{func() bool { return a.SignIn.Get() != nil }, func() func() {
+		q := a.SignIn.Peek()
+		if q == nil {
+			return nil
+		}
+		q.stop()
+		a.SignIn.Set(nil)
+		return func() { a.showSignIn(q) }
+	}}
 }
 
 func (q *SignIn) drop() {

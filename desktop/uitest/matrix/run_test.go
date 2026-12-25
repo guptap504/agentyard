@@ -298,9 +298,9 @@ func (w *world) try(c cell) row {
 	}
 	marker := w.in("h", ".has-"+c.Harness)
 	first := 5 * time.Minute
-	if c.Isolation == "vm" {
+	if c.boxed() {
 		first = 25 * time.Minute // its template is built
-		marker = w.in("m", ".has-vm-"+c.Harness)
+		marker = w.in("m", ".has-"+c.Isolation+"-"+c.Harness)
 	}
 	if c.Host != "" {
 		marker = w.in("t", ".far-has-"+c.Harness)
@@ -372,7 +372,7 @@ func (w *world) try(c cell) row {
 	}
 	r.do("process", false, func() (string, error) { return w.isolated(c, dir) })
 	r.do("no raw key", false, func() (string, error) { return w.noKey(c) })
-	silent := about.SilentOn == goos && (c.Host == "" || w.far.set.SSH == "") && c.Isolation != "vm"
+	silent := about.SilentOn == goos && (c.Host == "" || w.far.set.SSH == "") && !c.boxed()
 	talk := func(what string, fn func() (string, error)) {
 		if c.Login == "login" {
 			return // it isn't signed in

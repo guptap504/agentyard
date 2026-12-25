@@ -228,6 +228,9 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 		}
 		return "", fmt.Errorf("no process of %s's: %s", c.Harness, strings.Join(s, "; "))
 	}
+	if c.Isolation == "gvisor" {
+		return w.sandboxRuns(c)
+	}
 	return w.vmRuns(c)
 }
 
@@ -258,16 +261,16 @@ func (w *world) noKey(c cell) (string, error) {
 		return "", err
 	}
 	var bad []string
-	if c.Isolation == "vm" {
-		all, err := w.inVM(c, `cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n'; find /state /home /root /run /tmp /etc -xdev -type f -size -2000k -exec cat {} + 2>/dev/null; true`)
+	if c.boxed() {
+		all, err := w.inBox(c, `cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n'; find /state /home /root /run /tmp /etc -xdev -type f -size -2000k -exec cat {} + 2>/dev/null; true`)
 		if err != nil {
 			return "", err
 		}
 		if len(all) < 1000 {
-			return "", fmt.Errorf("only %d bytes read in the VM", len(all))
+			return "", fmt.Errorf("only %d bytes read in the sandbox", len(all))
 		}
 		if k := w.hasKey(all); k != "" {
-			bad = append(bad, "the VM has "+k+" in a file or a process")
+			bad = append(bad, "the sandbox has "+k+" in a file or a process")
 		}
 	}
 	var hidden []string
@@ -275,7 +278,7 @@ func (w *world) noKey(c cell) (string, error) {
 		if p.Hidden {
 			hidden = append(hidden, strconv.Itoa(p.PID))
 		}
-		if c.Isolation == "vm" { // on this side of the VM: what the user exported is theirs, and the agent can't see it
+		if c.boxed() { // on this side of the sandbox: what the user exported is theirs, and the agent can't see it
 			continue
 		}
 		if k := w.hasKey(p.Env); k != "" {
@@ -287,8 +290,8 @@ func (w *world) noKey(c cell) (string, error) {
 		return "", errors.New(strings.Join(bad, "; "))
 	}
 	note := fmt.Sprintf("%d processes, its state folder", len(ps))
-	if c.Isolation == "vm" {
-		note += ", the VM's processes and files"
+	if c.boxed() {
+		note += ", the sandbox's processes and files"
 	}
 	if len(hidden) > 0 {
 		note += "; NOT the environment of " + strings.Join(hidden, ", ") + ", which can't be read"

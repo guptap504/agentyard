@@ -456,3 +456,21 @@ func TestLongMachineSetUp(t *testing.T) {
 	r.Click("Done")
 	r.Hasnt("Done")
 }
+
+// Why a machine isn't linked is as long as ssh makes it: the tooltip that says
+// so stays in the window.
+func TestLongReasonInTooltip(t *testing.T) {
+	for _, why := range []string{strings.Repeat("long words that wrap ", 400), long, strings.Repeat("a\n", 500)} {
+		r := rig(t, 900, 460, func(m *coretest.Mesh) { m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, why })
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		if err := r.Hover("devbox"); err != nil {
+			t.Fatal(err)
+		}
+		r.Advance(2 * time.Second)
+		if !r.HasText("devbox isn't linked: " + why[:1]) {
+			t.Fatalf("no tooltip: %q", r.Texts())
+		}
+		clean(t, r, "the tooltip")
+	}
+}

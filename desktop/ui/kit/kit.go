@@ -105,7 +105,7 @@ func Tip(el ui.Element, text, keys string) ui.Element {
 	ui.TooltipBase(el, full, func(tip ui.Element) {
 		tip.Style(Row, s.Gap(6), s.MaxWidth(320), s.Padding(6, 12), s.Radius(8), s.FontSize(12),
 			s.Background(s.Palette.Text), s.TextColor(s.Palette.Background))
-		ui.Text(text)
+		ui.Text(text).Style(s.MinWidth(0), s.Shrink(1), s.MaxLines(12)) // else what a program said may run off the window
 		if keys != "" {
 			ui.Text(keys).Style(s.Padding(0, 4), s.Radius(6), s.FontWeight(s.Medium), s.NoShrink(true), s.SingleLine(true),
 				s.Background(ld("#ffffff33", "#0a0a0a1a")))

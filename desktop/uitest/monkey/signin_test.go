@@ -1,6 +1,7 @@
 package monkey
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/signin"
 )
 
 // signingIn has a sign-in's terminal on screen, from an agent's menu.
@@ -81,4 +83,24 @@ func TestSignInDialogBreaks(t *testing.T) {
 	if !r.Terms[1].Closed {
 		t.Error("the second terminal is left open")
 	}
+}
+
+// An error as long as it likes leaves a dialog its buttons, and room for what
+// it asks; the error scrolls. It takes the place of what was said before.
+func TestSignInWithALongError(t *testing.T) {
+	r := rig(t, 900, 460, func(m *coretest.Mesh) { m.Needs = map[string]*signin.Need{"billing": need("billing", 0)} })
+	r.App.Open("billing")
+	r.Settle()
+	time.Sleep(750 * time.Millisecond)
+	r.Click("Look again")
+	r.Settle()
+	const old = "There's still no login that agents can use."
+	r.Has(old)
+	r.Daemon.Fail("SignIn", errors.New(strings.Repeat("a very long reason ", 60)))
+	r.Click("Look again")
+	r.Settle()
+	r.Has("a very long reason")
+	r.Hasnt(old)
+	clean(t, r, "with a long error")
+	r.Shots("signin-long-error")
 }

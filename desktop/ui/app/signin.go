@@ -148,7 +148,10 @@ func (q *SignIn) watch() {
 }
 
 // LookAgain looks for the login now.
-func (q *SignIn) LookAgain() { q.look(true, q.again) }
+func (q *SignIn) LookAgain() {
+	q.Said.Set("")
+	q.look(true, q.again)
+}
 
 func (q *SignIn) look(asked, again bool) { q.lookOr(asked, again, func(error) {}) }
 

@@ -447,7 +447,9 @@ func (c *crawl) failing(x todo) {
 		}
 		var made []string
 		for m, n := range calls() {
-			if !polled[m] && n > before[m] {
+			// A task's toast fetches its message, and offers to read it
+			// in Messages where that fails.
+			if !polled[m] && n > before[m] && !(m == "Task" && w.HasText("Read it")) {
 				made = append(made, m)
 			}
 		}

@@ -67,7 +67,7 @@ func view(a *app.App) {
 func count(loaded bool, m core.Snapshot) string {
 	switch {
 	case !loaded:
-		return "Reading the mesh…"
+		return "Reading your projects…"
 	case len(m.Agents) == 0 && m.Error != "":
 		return "The mesh can't be read."
 	case len(m.Agents) == 0:

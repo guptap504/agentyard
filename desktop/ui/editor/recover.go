@@ -77,7 +77,7 @@ const (
 	hasThem  = "The file has these changes already."
 	differs  = "The file changed on disk since: you'll see both, and choose."
 	deleted  = "The file was deleted since: saving writes it again."
-	noAgent  = "This agent isn't in the mesh now. You can copy the text."
+	noAgent  = "This agent isn't in agentyard now. You can copy the text."
 	cantRead = "The file can't be read now: "
 	openElse = "The file is open with other changes of yours. Save or close it first."
 )

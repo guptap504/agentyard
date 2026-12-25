@@ -236,7 +236,13 @@ func TestPendingChanges(t *testing.T) {
 	r.Refresh()
 	r.Has("harness claude → codex", "starts in the other one's place, with a conversation of its own")
 	r.Hasnt("0123456789ab", "VM")
-	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").Changes = []string{"isolation (default) → none", "model haiku → sonnet"} })
+	r.Refresh()
+	r.Has("moves there with a new conversation")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "api")
+		c.NewVM, c.Changes = "its ports changed", []string{"ports"}
+	})
 	r.Refresh()
 	answer(r, 1)
 	r.Click("Restart with a new VM…")
@@ -394,7 +400,7 @@ func TestPortWords(t *testing.T) {
 
 func TestMenu(t *testing.T) {
 	r := uitest.New(t)
-	r.Choose("infra", "Remove from the mesh…")
+	r.Choose("infra", "Remove from agentyard…")
 	r.Click("Remove")
 	r.Called("Remove infra@devbox")
 	r.Choose("api", "Stop")
@@ -416,7 +422,7 @@ func TestRemove(t *testing.T) {
 			"api": {Terminals: wire.Terminals{Open: 1}, Purge: &core.Purge{Bytes: 12_000_000, State: true}},
 		}
 	})
-	const ask, purge = "Remove from the mesh…", "Also delete its VM and history, 1.8 GB. This can't be undone."
+	const ask, purge = "Remove from agentyard…", "Also delete its VM and history, 1.8 GB. This can't be undone."
 	r.Choose("web", ask)
 	r.Until("what goes with it", func() bool { return r.HasText("Its 3 open terminals are closed, with what runs in them: node, vim.") })
 	r.Has("Remove web?", purge, "agentyard remove --purge deletes them.", "the template that no other agent uses. Never the project folder.")

@@ -572,7 +572,7 @@ const removeDialog = "Remove an agent"
 // removing opens the dialog that asks before an agent is removed, waits until
 // it knows what goes with it, and gives what it says.
 func (w *world) removing(c cell) (string, error) {
-	if err := w.palette(c.addr(), "Remove "+c.addr()+" from the mesh"); err != nil {
+	if err := w.palette(c.addr(), "Remove "+c.addr()+" from agentyard"); err != nil {
 		return "", err
 	}
 	button := want{Role: "button", Label: "Remove", In: removeDialog}

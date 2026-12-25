@@ -67,7 +67,7 @@ func New(a *app.App) app.Feature {
 				for _, c := range v.actions(at.Agent) {
 					c.ID, c.Group, c.Title = c.ID+":"+at.Agent, at.Agent, strings.TrimSuffix(c.Title, "…")+" "+at.Agent
 					if c.ID == "remove:"+at.Agent {
-						c.Title = "Remove " + at.Agent + " from the mesh"
+						c.Title = "Remove " + at.Agent + " from agentyard"
 					}
 					out = append(out, c)
 				}
@@ -108,7 +108,7 @@ func (v *view) actions(agent string) []app.Command {
 	more = append(more, []app.Command{
 		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: agent}) }},
 		{ID: "signin", Title: "Sign in again…", Words: "login refused expired account " + x.Harness, Icon: icon.Login, Run: func() { a.SignInAgain(x.Harness, app.Host(x.Card), func() {}) }},
-		{ID: "remove", Title: "Remove from the mesh…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(agent) }},
+		{ID: "remove", Title: "Remove from agentyard…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(agent) }},
 	}...)
 	if !x.Running {
 		return append([]app.Command{{ID: "start", Title: "Start", Icon: icon.Play, Run: func() {

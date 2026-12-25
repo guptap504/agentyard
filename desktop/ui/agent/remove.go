@@ -13,7 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/disk"
 )
 
-// removal is Remove from the mesh… of an agent, until it's answered.
+// removal is Remove from agentyard… of an agent, until it's answered.
 type removal struct {
 	agent, where, folder string
 	there                string   // " on <machine>", for another machine's

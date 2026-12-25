@@ -323,6 +323,11 @@ func (v *view) strip(agent string) {
 			tone, button = kit.Warn, "Restart with a new VM…"
 			then = "Applying it needs a new VM, because " + c.vm + ": its shells close and anything installed outside /workspace is lost."
 		}
+		if _, how, ok := strings.Cut(", "+c.what, ", isolation "); ok && strings.Contains(strings.SplitN(how, ",", 2)[0], "none") {
+			// Its folder has another path there, and a conversation is its folder's.
+			tone, button = kit.Info, "Restart "+c.harness
+			then = "A restart applies it: " + c.harness + " moves there with a new conversation, and its other tabs open as new shells. Change it back and the old conversation is there again."
+		}
 		kit.Strip(tone, func() {
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 				ui.Row().Style(kit.Row, s.Gap(4), s.Align(s.Start), kit.Wide).Children(func() {

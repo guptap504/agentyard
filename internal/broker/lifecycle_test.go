@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -448,6 +450,11 @@ func (s *killStore) Load(prefix string) (map[string][]byte, error) {
 	return s.Store.Load(prefix)
 }
 
+// lostRex is a Rex a daemon doesn't get to ask before its end.
+type lostRex struct{ driver.Rex }
+
+func (lostRex) Instance(context.Context) (string, error) { return "", errors.New("killed") }
+
 // kill ends the daemon at once: nothing more is written.
 func (h *harness) kill() {
 	s := h.cfg.Store.(*killStore)
@@ -505,8 +512,20 @@ func TestAdoptedAfterAKill(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for n := range 2 { // killed again, with no hook between
+			for n := range 3 { // killed again, with no hook between
 				h.kill()
+				if n == 1 { // and the next one as it starts
+					cfg := h.cfg
+					cfg.Rex = lostRex{cfg.Rex}
+					b, err := New(cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := b.Start(); err == nil {
+						t.Fatal("it started")
+					}
+					h.cfg.Store.(*killStore).Flush() // what it wrote by then
+				}
 				h.restartBroker()
 				live, _ := h.b.Live(t.Context())
 				if l := live["backend"]; l.State != c.want {

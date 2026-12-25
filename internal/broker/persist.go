@@ -107,7 +107,8 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
-	// Last is what its hooks said last, taken out as the next daemon starts.
+	// Last is what its hooks said last, taken out as the next daemon starts
+	// (takeLast).
 	// Close alone writes it: a daemon that was killed leaves none, as it may
 	// have heard more than it wrote. For a harness known by its hooks alone
 	// it's written before each hook is answered (keepLast).
@@ -155,7 +156,7 @@ func (b *Broker) putLocked(key string, v any) {
 // Marshalling happens here, under the lock; the Store queues the writes.
 // Callers hold mu.
 func (b *Broker) persistLocked() {
-	if b.cfg.Store == nil {
+	if b.cfg.Store == nil || b.matching {
 		return
 	}
 	// Counters first: an id is never reused, even if the task's row is lost.
@@ -271,16 +272,24 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			recs[strings.TrimPrefix(k, keyAgent)] = r
-			if r.Last != nil { // it holds for this start only
-				r.Last = nil
-				if raw, err := json.Marshal(r); err == nil {
-					b.saved[k] = string(raw)
-					b.cfg.Store.Put(k, raw)
-				}
-			}
 		}
 	}
 	return recs, nil
+}
+
+// takeLast takes the agents' last states out of the store: they hold for
+// this start only, as this daemon may be killed having heard more. Not
+// where each hook is written as it comes (keepLast): what's there is true
+// until the next, so a daemon killed as it starts leaves it to the one
+// after. Callers hold mu.
+func (b *Broker) takeLast(recs map[string]agentRecord) {
+	for addr, r := range recs {
+		if a := b.agents[addr]; r.Last == nil || a != nil && statusOf(a.spec).HooksOnly() {
+			continue
+		}
+		r.Last = nil // in the store; recs keeps it
+		b.putLocked(keyAgent+addr, r)
+	}
 }
 
 // noHookMissed reports whether the agent's hooks all reached a daemon: one

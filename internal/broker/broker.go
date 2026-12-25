@@ -197,6 +197,7 @@ type Broker struct {
 	subs       map[int]func(string, registry.Live)
 	nSub       int
 	closed     bool
+	matching   bool // Start is matching agents to their windows: a record written now would lack its own
 	stopRex    func()
 	notice     string            // a mesh-wide notice badge (SetNotice)
 	saved      map[string]string // what the Store holds, to write only changes
@@ -303,6 +304,8 @@ func (b *Broker) Start() error {
 	recs, err := b.load()
 	if err == nil {
 		b.restoreWorkers(recs)
+		b.takeLast(recs)
+		b.matching = true
 	}
 	b.mu.Unlock()
 	if err != nil {
@@ -347,6 +350,7 @@ func (b *Broker) Start() error {
 	b.mu.Lock()
 	b.requeue()
 	b.requeuedWorkers()
+	b.matching = false
 	b.persistLocked()
 	b.mu.Unlock()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)

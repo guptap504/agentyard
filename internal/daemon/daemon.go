@@ -1392,6 +1392,13 @@ func (d *Daemon) forwardedLogin(ctx context.Context, name string) (creds.Login, 
 		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}, nil
 }
 
+// providers and providerDial send what's for a model provider to a test's
+// stand-in: set only in the end-to-end tests' build (e2e.go), nil otherwise.
+var (
+	providers    func(*swapproxy.Options)
+	providerDial swapproxy.DialFunc
+)
+
 // swapProxy is the credential swap proxy for unisolated agents, started
 // on first use and kept while the daemon runs.
 func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
@@ -1400,8 +1407,12 @@ func (d *Daemon) swapProxy(context.Context) (hostdrv.Swapper, error) {
 	if d.swap != nil {
 		return d.swap, nil
 	}
-	p, err := swapproxy.Start(d.ctx, swapproxy.Options{Dir: filepath.Join(d.o.Dir, "runtime", "swap"), Hosts: spec.SwapHosts(), Log: d.log,
-		UnopenedUser: harness.UnopenedUser, Unopened: spec.UnopenedHosts()})
+	o := swapproxy.Options{Dir: filepath.Join(d.o.Dir, "runtime", "swap"), Hosts: spec.SwapHosts(), Log: d.log,
+		UnopenedUser: harness.UnopenedUser, Unopened: spec.UnopenedHosts()}
+	if providers != nil {
+		providers(&o)
+	}
+	p, err := swapproxy.Start(d.ctx, o)
 	if err != nil {
 		return nil, err
 	}

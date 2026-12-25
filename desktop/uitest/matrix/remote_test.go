@@ -181,6 +181,7 @@ func (w *world) addMachine(name, target string) error {
 	return err
 }
 
+// removingDialog is the title of the dialog that removes a machine.
 const removingDialog = "Remove a machine"
 
 // askRemoval opens the dialog that asks before a machine is removed, and gives
@@ -219,13 +220,20 @@ func (w *world) removeMachine(name string) error {
 	if err := w.click(want{Role: "button", Label: "Delete it all", In: removingDialog}); err != nil {
 		return err
 	}
-	if err := w.gone(want{Role: "button", Label: "Add a project on " + name}, 3*time.Minute); err != nil {
-		return errors.Join(err, errors.New(tail(w.texts(), 900)))
+	if err := w.until(3*time.Minute, name+" removed", func() (bool, string) { return !w.known(name), tail(w.texts(), 900) }); err != nil {
+		return err
 	}
-	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); strings.Contains(string(b), name+":") {
-		return errors.New("mesh.yaml still has " + name)
+	if err := errors.Join(w.gone(want{Role: "dialog", Label: removingDialog}, 10*time.Second), w.gone(want{Role: "button", Label: "Add a project on " + name}, 10*time.Second)); err != nil {
+		return err
 	}
 	return w.nothingThere()
+}
+
+// known says whether mesh.yaml has the machine. (What's behind a dialog can't
+// be seen, so that a button there is gone says nothing.)
+func (w *world) known(host string) bool {
+	b, _ := os.ReadFile(w.in("m", "mesh.yaml"))
+	return strings.Contains(string(b), host+":")
 }
 
 // nothingThere: neither a file nor a process of ours is on the machine.

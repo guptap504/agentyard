@@ -1,10 +1,12 @@
 package agent_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -925,6 +927,71 @@ func TestOpenOverADrop(t *testing.T) {
 	infra(state.Idle, "")
 	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
 	r.Hasnt("the link to devbox is down")
+}
+
+// The connection drops and is back while the first opening is under way, which
+// fails for it: the page opens by itself, whichever news comes first. One that
+// fails so each time isn't tried for ever.
+func TestOpeningOverADrop(t *testing.T) {
+	r := uitest.New(t)
+	away := func(on bool) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c := card(m, "infra@devbox")
+			if c.State, c.StateReason = state.Idle, nil; on {
+				why := string(state.ReasonLinkDown)
+				c.State, c.StateReason = state.Unknown, &why
+			}
+		})
+		r.Core.Wake() // the held call keeps the app from settling
+		for end := time.Now().Add(5 * time.Second); r.App.PeekAgent("infra@devbox").Away != on; time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatal("the app doesn't hear of the link")
+			}
+			r.App.Drain()
+			r.Frame()
+		}
+	}
+	fail := func(err error) {
+		for _, m := range []string{"Open", "OpenRunning"} {
+			r.Daemon.Fail(m, err)
+		}
+	}
+	held := func() func() {
+		a, b := r.Daemon.Hold("Open"), r.Daemon.Hold("OpenRunning")
+		return func() { a(); b() }
+	}
+	r.Go("infra@devbox")
+	fail(errors.New("the machine went away"))
+	release := held()
+	if err := r.Tester.Click("Open infra"); err != nil {
+		t.Fatal(err)
+	}
+	r.App.Drain()
+	r.Frame()
+	away(true)
+	away(false)
+	fail(nil) // the next one works
+	release()
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	r.Hasnt("the machine went away")
+
+	r = uitest.New(t)
+	r.Go("infra@devbox")
+	var n atomic.Int32
+	r.Daemon.Gate = func(_ context.Context, method string) error {
+		if method == "Open" || method == "OpenRunning" {
+			n.Add(1)
+			return errors.New("devbox: the link to devbox went down")
+		}
+		return nil
+	}
+	r.Click("Open infra")
+	time.Sleep(4500 * time.Millisecond)
+	r.Settle()
+	r.Has("the link to devbox went down")
+	if n := n.Load(); n != 4 {
+		t.Errorf("tried %d times", n)
+	}
 }
 
 func TestTerminalOverADrop(t *testing.T) {

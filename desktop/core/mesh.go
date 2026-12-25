@@ -31,6 +31,8 @@ type (
 	Choice              = ui.Choice
 	Host                = ui.Host
 	HostRemoval         = ui.HostRemoval
+	RemovedAgent        = ui.RemovedAgent
+	RemovedSandbox      = ui.RemovedSandbox
 	OtherSpace          = ui.OtherSpace
 	SSHTarget           = ui.SSHTarget
 	Dirs                = ui.Dirs

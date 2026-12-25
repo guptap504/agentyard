@@ -469,6 +469,12 @@ func (w *world) cutRemoval(after time.Duration) (string, error) {
 	return fmt.Sprintf("%d connections cut; it said: %s; finished after", n, said), w.nothingThere()
 }
 
+// shared are the files of the account that no setting keeps a harness from:
+// skills for every harness; a folder of OpenCode's that it takes for the
+// project's, as for one below the home folder it is; and what holds nothing of
+// anybody's: Rex's and Copilot's ids of the machine, and Claude's cache.
+var shared = regexp.MustCompile(`^\./(\.agents/|\.opencode/|\.local/state/(rex|gh)/|Library/Application Support/Microsoft/DeveloperTools/|\.cache/Microsoft/DeveloperTools/|(Library/Caches|\.cache)/claude-cli-nodejs/)`)
+
 // TestSpacesApart is an agent of each harness, without isolation, on an
 // account whose owner uses every one of them, with logins, settings, hooks and
 // servers of their own: which of the owner's files ours read (the times say
@@ -560,14 +566,12 @@ func TestSpacesApart(t *testing.T) {
 				err = errors.Join(err, errors.New("too few are seen"))
 			}
 			for _, f := range read {
-				if !strings.HasPrefix(f, "./.agents/") { // every harness's own to share
+				if !shared.MatchString(f) {
 					err = errors.Join(err, errors.New("it read "+f))
 				}
 			}
 			for _, f := range wrote {
-				// Rex's ids of the machine, and Claude's own cache: neither can
-				// be told to go elsewhere.
-				if !regexp.MustCompile(`^\./(\.local/state/rex/|(Library/Caches|\.cache)/claude-cli-nodejs/)`).MatchString(f) {
+				if !shared.MatchString(f) {
 					err = errors.Join(err, errors.New("it left "+f))
 				}
 			}
@@ -587,7 +591,7 @@ func (w *world) aged() (map[string]string, error) {
 	// The checksum is read first of all and last, so the time is taken before
 	// it. What a shell, git and a test's own stand-ins read is no harness's.
 	out, err := w.far.run(`cd ~ && at() { stat -c %X "$1" 2>/dev/null || stat -f %a "$1"; }
-find . \( -name '.agentyard*' -o -path ./w -o -path ./p -o -path ./b -o -path ./.tmp -o -path ./.run -o -path ./hooked \) -prune -o -type f -print | grep -v '^./\.\(profile\|zshenv\|bash_profile\|gitconfig\)$\|/fish/' | while read -r f; do
+find . \( -name '.agentyard*' -o -path ./w -o -path ./p -o -path ./b -o -path ./.tmp -o -path ./.run -o -path ./hooked \) -prune -o -type f -print | grep -vE '^./[.](profile|zshenv|bash_profile|gitconfig)$|/fish/' | while read -r f; do
 	r=read; [ "$(at "$f")" -lt 1600000000 ] && r=unread
 	touch -a -t 202001010000 "$f"
 	echo "$f|$(cksum < "$f" | tr ' ' -) $r"

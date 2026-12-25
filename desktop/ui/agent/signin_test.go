@@ -426,3 +426,20 @@ func TestStartFailsBesideTheLogin(t *testing.T) {
 	r.Settle()
 	r.Hasnt("start failed: ", "disk is on fire") // the note has it
 }
+
+// An agent on a server whose login is this computer's, which has ended.
+func TestLoginOfAnotherComputerEnded(t *testing.T) {
+	r := lacking(t, nil)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Needs = nil
+		c := card(m, "api")
+		c.State, c.StateReason, c.LoginEnded = state.Error, nil, "laptop"
+	})
+	r.Refresh()
+	r.Go("api")
+	r.Has("api uses laptop's login, and that has ended.", "Sign in again on laptop, not in the window below.")
+	r.Hasnt("Sign in again…") // it's another one's
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").LoginEnded = "" })
+	r.Refresh()
+	r.Hasnt("that has ended.")
+}

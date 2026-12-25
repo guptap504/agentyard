@@ -59,9 +59,10 @@ type Card struct {
 	// Held is what its repo spec asks for that it starts (or runs) without
 	// until the user allows it, in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
-	// OwnLogin and SignIn: see Live.
-	OwnLogin bool   `json:"own_login,omitempty"`
-	SignIn   string `json:"sign_in,omitempty"`
+	// OwnLogin, SignIn and LoginEnded: see Live.
+	OwnLogin   bool   `json:"own_login,omitempty"`
+	SignIn     string `json:"sign_in,omitempty"`
+	LoginEnded string `json:"login_ended,omitempty"`
 	// Allows is which links of an agent on another machine that machine
 	// allows, by its own mesh.yaml: a task between two needs both sides'
 	// leave. Null: not known (its link is down, or its agentyard is older),
@@ -120,6 +121,9 @@ type Live struct {
 	// SignIn: it runs with a login of its own to make, and none made yet:
 	// how, in its harness's words. Some show no sign-in screen of theirs.
 	SignIn string `json:"sign_in,omitempty"`
+	// LoginEnded is the computer whose login it uses, once that has ended:
+	// it goes on by itself when that computer is there and signed in again.
+	LoginEnded string `json:"login_ended,omitempty"`
 	// Changes, NewVM and Held: see Card.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
@@ -294,7 +298,7 @@ func (c Card) WithLive(l Live) Card {
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError, c.Allows = l.StartError, l.Allows
-	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn
+	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
 	}

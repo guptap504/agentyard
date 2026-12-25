@@ -114,22 +114,33 @@ type Lister interface {
 // one login).
 var ErrNoAccounts = errors.New("this login source keeps one login, not one per account")
 
-// AccountsOf lists the accounts src holds (through a Fallback, the first
-// source that lists them).
+// AccountsOf lists the accounts src holds. Through a Fallback it's those of
+// every source that lists them, an account once: the first one's.
 func AccountsOf(ctx context.Context, src Source) ([]Meta, error) {
 	switch s := src.(type) {
 	case Lister:
 		return s.Accounts(ctx)
 	case Fallback:
 		var errs []error
+		var all []Meta
+		listed := false
 		for _, sub := range s {
-			m, err := AccountsOf(ctx, sub)
-			if err == nil {
-				return m, nil
+			ms, err := AccountsOf(ctx, sub)
+			if err != nil {
+				if !errors.Is(err, ErrNoAccounts) {
+					errs = append(errs, err)
+				}
+				continue
 			}
-			if !errors.Is(err, ErrNoAccounts) {
-				errs = append(errs, err)
+			listed = true
+			for _, m := range ms {
+				if !slices.ContainsFunc(all, func(o Meta) bool { return o.AuthMethod == m.AuthMethod }) {
+					all = append(all, m)
+				}
 			}
+		}
+		if listed {
+			return all, nil
 		}
 		if len(errs) == 0 {
 			return nil, ErrNoAccounts
@@ -196,6 +207,12 @@ func OwnLogins(getenv func(string) string, goos, userHome string) func(harness s
 	}
 }
 
+// ViaText is a "reusing the host …" text for a login that another machine
+// forwards.
+func ViaText(text, via string) string {
+	return "using " + via + "'s " + strings.TrimPrefix(text, "reusing the host ") + ", forwarded (never a refresh token)"
+}
+
 // Reused says which of a's host logins are projected now, one line each:
 // which login it is (HostLogin.Describe: provider and kind; else its kind
 // and where on the host it was found, never a secret) and when its token
@@ -209,15 +226,12 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 	describe := h.Describe
 	if describe == nil {
 		describe = func(m Meta) string {
-			if m.Kind == harness.KindOAuth && m.From == "" {
+			if m.Kind == harness.KindOAuth && m.From == "" && m.Via == "" {
 				return ""
 			}
 			line := "reusing the host " + a.Info().Label + "'s " + harness.KindText(m.Kind)
 			if m.From != "" {
 				line += " (" + m.From + ")"
-			}
-			if m.Via != "" {
-				line += ", forwarded by " + m.Via
 			}
 			return line
 		}
@@ -235,6 +249,9 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 		line := describe(m)
 		if line == "" {
 			continue
+		}
+		if m.Via != "" {
+			line = ViaText(line, m.Via)
 		}
 		if !m.Expires().IsZero() {
 			line += ", token " + ExpiryText(m.Expires(), now)

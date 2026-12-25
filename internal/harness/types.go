@@ -572,8 +572,6 @@ func msTime(ms int64) time.Time {
 type Auth struct {
 	Modes   []string
 	Default string
-	// Forward: its login can be forwarded between linked machines.
-	Forward bool
 	// SwapHosts are every host one of its credentials may be swapped in
 	// for (the swap proxy's CA is constrained to them).
 	SwapHosts []string
@@ -808,11 +806,8 @@ type LoginText struct {
 	// "no … login to reuse yet: ".
 	Optional string
 	Renew    string // how the token is renewed
-	// Forwarded is a forwarded token's (%s the machine), RenewVia its
-	// renewal (%s the machine).
-	Forwarded, RenewVia string
-	Ending              string // the login itself ends (%s the time)
-	Stale, StaleVia     string // nothing refreshed it (StaleVia: %s the machine)
+	Ending   string // the login itself ends (%s the time)
+	Stale    string // nothing refreshed it
 	// StaleIfExpired: an expired token is told as Stale too.
 	StaleIfExpired bool
 	// NoSource is the error with no source configured (%w ErrNoLogin).

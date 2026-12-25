@@ -1,6 +1,8 @@
 package machines
 
 import (
+	"slices"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
@@ -103,16 +105,14 @@ func sandbox(b core.Sandbox, best bool) {
 	})
 }
 
-// logins are the machine's own, by harness, and whether this computer
-// forwards short-lived tokens there instead. That's the default harness's
-// login, the one that can be forwarded.
+// logins are the machine's own, by harness, and whether agents there use this
+// computer's for the harnesses it has none of its own of.
 func (f *feature) logins(m *forms.Machine) {
 	a, host := f.a, ui.Untrack(m.Host)
 	choice, call := ui.NewSignal(""), a.NewCall()
 	now := func() string {
-		l := forms.LoginOf(m.Get(), "")
 		switch {
-		case l != nil && l.Forwarding:
+		case m.Get().Forwards:
 			return "forward"
 		case f.there[host]:
 			return "there"
@@ -144,22 +144,21 @@ func (f *feature) logins(m *forms.Machine) {
 	ui.Dynamic(func() { forms.Logins(a, m, m.Get()) })
 	ui.Dynamic(func() {
 		v := m.Get()
-		l := forms.LoginOf(v, "")
-		if l == nil || l.Here || !l.CanForward && !l.Forwarding {
+		self := or(v.ForwardFrom, forms.Here())
+		if v.Host == "" || !v.Forwards && !slices.ContainsFunc(v.Logins, func(l core.Login) bool { return !l.Here && l.CanForward }) {
 			return
 		}
-		name, self := forms.HarnessName(v, ""), or(l.ForwardFrom, forms.Here())
 		ui.Show(func() bool { return choice.Get() == "" }, func() {
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.FontSize(14), s.FontWeight(s.Medium), s.TextColor(kit.Amber)).Children(func() {
 				ui.Icon(icon.AlertTriangle).Style(kit.I16)
-				ui.Text(host + " has no " + name + " login of its own. How should its agents sign in?").Style(kit.Grow)
+				ui.Text(host + " has no login of its own for some of these. How should its agents sign in?").Style(kit.Grow)
 			})
 		})
 		ui.RadioGroup(func() {
-			forms.RadioCard(choice, "forward", icon.Send, "Short-lived tokens from "+self,
-				"While "+self+" is linked to "+host+", agents there get the access token of "+self+"'s "+name+" login, isolated or not: never the refresh token, and it expires within hours. The agent holds only a stand-in; agentyard's proxy there swaps the token in. Anyone with root on "+host+" could read it while it lasts.", call.Busy.Get)
+			forms.RadioCard(choice, "forward", icon.Send, "Use "+self+"'s logins",
+				"Where "+host+" has none of its own, agents there use "+self+"'s, with nothing to sign in to. "+host+" keeps a copy of the access token or key while an agent there uses it, and anyone with root there could read it. Never a refresh token.", call.Busy.Get)
 			forms.RadioCard(choice, "there", icon.Login, "Log in on that machine",
-				"Nothing leaves "+self+". Each agent there shows "+name+"'s own login the first time; log in once in its window.", call.Busy.Get)
+				"Nothing leaves "+self+". Sign in there once for each harness, or in an agent's window.", call.Busy.Get)
 		}).Label("How agents there log in").Style(kit.Wide, s.Gap(8))
 	})
 	kit.ErrorBox(func() string { return call.Err.Get() })

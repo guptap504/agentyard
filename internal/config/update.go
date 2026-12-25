@@ -103,7 +103,23 @@ func UpdateProject(path, home, name string, u ProjectUpdate) error {
 	return lockedEdit(path, func() error { return updateProject(path, home, name, u) })
 }
 
+// SetKeptKey says where this machine keeps the API key of harness for name,
+// an agent on another host that has api_key: machine:<this machine>; a zero
+// ref takes that out. The agent's other settings are its host's.
+func SetKeptKey(path, home, name, harness string, ref SecretRef) error {
+	if ref.OnMachine() != "" {
+		return fmt.Errorf("%s is about a key on another machine: say where it's kept on this one", ref)
+	}
+	return lockedEdit(path, func() error {
+		return editEntry(path, home, name, ProjectUpdate{Auth: map[string]HarnessAuth{harness: {APIKey: ref}}}, true)
+	})
+}
+
 func updateProject(path, home, name string, u ProjectUpdate) error {
+	return editEntry(path, home, name, u, false)
+}
+
+func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	if u.ApprovalRequired != nil && u.ClearApprovalRequired {
 		return errors.New("approval_required: set it or clear it, not both")
 	}
@@ -115,7 +131,7 @@ func updateProject(path, home, name string, u ProjectUpdate) error {
 	if err != nil {
 		return err
 	}
-	if p.Host != "" {
+	if p.Host != "" && !remote {
 		return fmt.Errorf("%s runs on host %s: change its settings in the mesh.yaml on %s", p.Address(), p.Host, p.Host)
 	}
 	var doc yaml.Node

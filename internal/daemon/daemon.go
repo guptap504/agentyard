@@ -174,13 +174,17 @@ type Daemon struct {
 
 	mu           sync.Mutex
 	logins       map[string]time.Time // per harness: the projected host login's expiry
+	loginVia     string               // the machine the default harness's is forwarded from; mu
 	notice       string               // every harness's notice, joined
 	notices      map[string]string    // per harness: the login notice (§11 decision 6)
 	lastErr      string
 	swap         *swapproxy.Proxy
-	macApp       string                  // the app macOS judges agents by (macperm.App at start)
-	keyCopies    chan struct{}           // keepKeyCopies is to look
-	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
+	macApp       string        // the app macOS judges agents by (macperm.App at start)
+	keyCopies    chan struct{} // keepKeyCopies is to look
+	unused       chan struct{} // keepForwarded is to look
+	fwd          forwarding
+	refill       sync.Mutex              // refillKeys
+	own          map[string]creds.Source // per harness: this machine's own login, which it forwards (never a forwarded one)
 	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
 	hostEnv      *creds.Host
 	loginCheck   *creds.HostLoginCheck
@@ -296,9 +300,9 @@ func Run(ctx context.Context, o Options) error {
 		sup.Log = lg
 	}
 	// Each harness's own login on this machine (its Keychain item on
-	// macOS, its login file elsewhere), then, for one that forwards, when
-	// it has none, a short-lived token forwarded by a machine you work on
-	// that dials this one and allows it (hosts.<this>.forward_login there).
+	// macOS, its login file elsewhere), then, when it has none, that of a
+	// machine you work on that dials this one and allows it
+	// (hosts.<this>.forward_login there; forward.go).
 	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
 	userEnv := o.UserEnv
 	agentEnv := userEnv // what an unisolated agent gets of it
@@ -325,9 +329,6 @@ func Run(ctx context.Context, o Options) error {
 		}
 		own[name] = creds.OwnOn(h, o.Getenv, o.Run, host)
 		srcs[name] = own[name]
-		if a.Auth().Forward {
-			srcs[name] = creds.Fallback{own[name], creds.SourceFunc(func(ctx context.Context) (creds.Login, error) { return d.forwardedLogin(ctx, name) })}
-		}
 	}
 	// A harness's default auth may depend on a fresh host login (agy's:
 	// reuse when it is, else login).
@@ -351,9 +352,14 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{keyCopies: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{keyCopies: make(chan struct{}, 1), unused: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	for _, a := range harness.All() {
+		if name := a.Info().Name; own[name] != nil {
+			srcs[name] = creds.Fallback{own[name], d.forwarded(a)}
+		}
+	}
 	// The one writer of every harness's config (its adapter merges).
-	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
+	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs, Ask: d.askKey}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
 	answers := NewGuestAnswers(ctx, lg, nil, func(vm string) (string, string, bool) {
 		if d.Broker == nil {
@@ -415,7 +421,7 @@ func Run(ctx context.Context, o Options) error {
 			}
 		}
 		if runtime.GOOS == "darwin" && h.Keychain.Service != "" {
-			return true
+			return !d.usesForwarded(name)
 		}
 		_, err := os.Stat(filepath.Join(o.UserHome, filepath.FromSlash(h.File)))
 		return err == nil
@@ -427,7 +433,7 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.LoginAgain = loginCheck.Forget
 	}
 	bcfg.HostHarness = hostdrv.Harness{
-		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},
+		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs, Ask: d.askKey},
 		Config:    &render.Renderer{Home: o.Dir}, // its credentials are filled first, by Creds
 		Swap:      d.swapProxy,
 		LoginUsed: func(h string) { d.ensureRefreshFor(h, true) },
@@ -562,6 +568,7 @@ func Run(ctx context.Context, o Options) error {
 	defer stopLog()
 	defer b.Subscribe(func(string, registry.Live) { d.lookAtKeyCopies() })()
 	go d.keepKeyCopies(ctx)
+	go d.keepForwarded(ctx)
 
 	sock := control.SocketPath(o.Dir)
 	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
@@ -586,6 +593,9 @@ func Run(ctx context.Context, o Options) error {
 	d.mu.Unlock()
 	if o.Drivers == nil {
 		d.ensureLogins(d.local())
+	}
+	for _, c := range creds.ForwardedCopies(o.Dir) {
+		d.ensureRefreshFor(c.Harness, true)
 	}
 	// Agents that kept running through a restart (the daemon adopts them)
 	// may hold placeholders: the proxy that swaps them in must be up now,
@@ -865,14 +875,36 @@ func needsLogin(specs []*spec.Spec, home string) []string {
 // once (§11 decision 6). It never refreshes the host login itself.
 func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter) {
 	name := a.Info().Name
+	woken := false
 	for {
-		st, err := r.Check(ctx)
+		if !d.usesLogin(name) { // its forwarded copy went with its last agent
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.kick(name):
+			case <-time.After(time.Minute):
+			}
+			continue
+		}
+		if woken && d.forwards() {
+			d.regain(ctx, a, r.Source)
+		}
+		now := *r
+		now.Reread = woken && d.hasForwarded(name) // it may be another one now
+		st, err := now.Check(ctx)
 		notice := ""
 		switch {
+		case st.Via != "" && errors.Is(err, creds.ErrNoLogin):
+			// Its computer is signed out: agents here go on with what they
+			// have until that ends.
+			d.log.Info("no new login from "+st.Via, "harness", name, "error", err.Error())
+			if err = nil; !st.Expires.IsZero() {
+				notice = creds.NoticeVia(a, st, time.Now())
+			}
 		case err != nil:
 			d.log.Warn("credentials check failed", "harness", name, "error", err.Error())
 		default:
-			notice = creds.Notice(a.Auth().Host, st)
+			notice = creds.Notice(a, st)
 		}
 		d.mu.Lock()
 		if d.notices == nil {
@@ -892,12 +924,20 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			d.logins = map[string]time.Time{}
 		}
 		d.logins[name] = st.Expires
+		if name == harness.DefaultName() {
+			d.loginVia = st.Via
+		}
 		if err != nil {
 			d.lastErr = err.Error()
 		} else {
 			d.lastErr = ""
 		}
 		d.mu.Unlock()
+		ended := ""
+		if st.Via != "" && a.Auth().Host.Accounts == nil && !st.Expires.IsZero() && !st.Expires.After(time.Now()) {
+			ended = st.Via
+		}
+		d.Broker.SetLoginEnded(name, ended)
 		if changed {
 			if notice != "" {
 				d.log.Warn("notice: " + notice)
@@ -905,11 +945,15 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			d.SetNotice(combined)
 		}
 		t := time.NewTimer(r.Next(st, err))
+		woken = false
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
 		case <-t.C:
+		case <-d.kick(name):
+			t.Stop()
+			woken = true
 		}
 	}
 }
@@ -1009,7 +1053,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], LoginVia: d.loginVia, Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
 }
 
 func (d *Daemon) storeError() string {
@@ -1410,22 +1454,6 @@ func (d *Daemon) otherLogins() map[string]time.Time {
 		}
 	}
 	return out
-}
-
-// forwardedLogin asks the machines that dial this one for a short-lived
-// access token of their login of a harness (link.Manager.Login).
-func (d *Daemon) forwardedLogin(ctx context.Context, name string) (creds.Login, error) {
-	mgr := d.links.Load()
-	if mgr == nil {
-		return creds.Login{}, fmt.Errorf("%w: and no linked machine to forward one", creds.ErrNoLogin)
-	}
-	r, from, err := mgr.Login(ctx, name)
-	if err != nil {
-		return creds.Login{}, fmt.Errorf("%w: none forwarded either (%v)", creds.ErrNoLogin, err)
-	}
-	d.log.Info("using a short-lived "+short(name)+" access token forwarded by "+from, "expires", time.UnixMilli(r.ExpiresAt).Format(time.RFC3339))
-	return creds.Login{AccessToken: r.AccessToken, ExpiresAt: r.ExpiresAt, Scopes: r.Scopes,
-		SubscriptionType: r.SubscriptionType, RateLimitTier: r.RateLimitTier, Via: from}, nil
 }
 
 // providers and providerDial send what's for a model provider to a test's

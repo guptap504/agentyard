@@ -156,7 +156,7 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 		},
 		Host: &harness.HostInstall{
 			Version:   Version,
-			Script:    `curl -fsSL https://claude.ai/install.sh | bash -s -- "$1"`,
+			Script:    `s=$(curl -fsSL https://claude.ai/install.sh) && printf '%s\n' "$s" | bash -s -- "$1"`, // not curl | bash: a failed download would count as done
 			WinScript: `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) `,
 			Via:       "Anthropic's installer (claude.ai/install.sh)",
 			WinVia:    "Anthropic's installer (claude.ai/install.ps1)",
@@ -263,7 +263,7 @@ func sandboxAuth(in harness.Input, c *harness.Config) {
 		cred.InVM = "a placeholder (the accessToken in .credentials.json, the apiKeyHelper's key or ANTHROPIC_AUTH_TOKEN in settings.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + APIHost
 	}
 	if in.Auth.Forward {
-		c.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
+		c.AuthNote = "this machine's own Claude login, or when it has none, the one of the machine you work on (forward_login there); never a refresh token"
 	}
 	c.Credentials = []harness.Credential{cred}
 }
@@ -407,7 +407,7 @@ func withKeyHelper(in harness.Input, c *harness.Config) error {
 // hostKind is the kind of the login the host's Claude uses, as the daemon
 // last found it ("" when unknown: a sign-in).
 func hostKind(a harness.AuthInput) string {
-	if a.HostMeta == nil || a.Forward {
+	if a.HostMeta == nil {
 		return harness.KindOAuth
 	}
 	if m, ok := a.HostMeta(); ok {

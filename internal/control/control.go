@@ -216,6 +216,8 @@ type DaemonInfo struct {
 	// still on another one (nil: an older daemon).
 	RexServer *rexhome.Info `json:"rex_server,omitempty"`
 	Login     time.Time     `json:"login_expires"` // the default harness's projected host login's expiry (zero if unknown)
+	// LoginVia is the machine that login is forwarded from ("": this one's).
+	LoginVia string `json:"login_via,omitempty"`
 	// Logins are the other harnesses' projected host logins' expiries.
 	Logins map[string]time.Time `json:"logins,omitempty"`
 	// Reused says, per harness with several host logins, which of them
@@ -441,9 +443,13 @@ type MachineInfo struct {
 	// ClaudeLogin: it has a Claude login of its own that agents reuse.
 	ClaudeLogin bool   `json:"claude_login"`
 	LoginDetail string `json:"login_detail,omitempty"`
-	// ForwardLogin: this machine forwards its Claude login to that host
-	// (hosts.<host>.forward_login here); for a host only.
-	ForwardLogin bool `json:"forward_login,omitempty"`
+	// ForwardLogin: this machine forwards its logins to that host
+	// (hosts.<host>.forward_login here); for a host only. Forwardable are
+	// this machine's logins, and AnyLogin is whether that host's agentyard
+	// takes any of them (one from before knows Claude's sign-in only).
+	ForwardLogin bool           `json:"forward_login,omitempty"`
+	Forwardable  []HarnessLogin `json:"forwardable,omitempty"`
+	AnyLogin     bool           `json:"any_login,omitempty"`
 	// Logins say, for every harness whose host login agents reuse,
 	// whether the machine has one (nil from a daemon without them).
 	Logins []HarnessLogin `json:"logins,omitempty"`

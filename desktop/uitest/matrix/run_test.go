@@ -8,8 +8,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // row is what became of a cell: a word for each thing checked.
@@ -319,8 +317,8 @@ func (w *world) try(c cell) row {
 		defer w.pass.Store(false)
 	}
 	addr := c.addr()
-	if c.Login == "forward" && c.Harness == harness.DefaultName() { // the one whose login can be
-		r.do("turn forwarding on", true, func() (string, error) { return "", w.forwarding(c.Host) })
+	if c.Login == "forward" {
+		r.do("nothing to sign in to", true, func() (string, error) { return "", w.standsIn(c) })
 	}
 	if c.Login == "login" || c.Login == "forward" {
 		if why := w.cantLogin(c); why != "" {
@@ -448,6 +446,9 @@ func (w *world) try(c cell) row {
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
 		talk("task", func() (string, error) { return w.task(c) })
+	}
+	if c.Login == "forward" {
+		w.lent(talk, c)
 	}
 	r.do("stop", false, func() (string, error) {
 		if err := w.palette(addr, "Stop "+addr); err != nil {
@@ -650,34 +651,6 @@ func (w *world) removed(c cell, dir string) error {
 }
 
 const mate = "mate"
-
-// forwarding turns this computer's short-lived tokens on for a machine, on
-// its sheet. That offers them once the machine has no login of its own,
-// which its daemon looks for once a minute.
-func (w *world) forwarding(host string) error {
-	if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
-		return err
-	}
-	var err error
-	for end := time.Now().Add(75 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Second) {
-		if err = w.click(want{Role: "button", Label: "Isolation and login: " + host}); err != nil {
-			return err
-		}
-		if err = w.click(want{Role: "radio", Label: "Short-lived tokens from …"}); err == nil {
-			break
-		}
-		w.clear()
-	}
-	if err != nil {
-		return err
-	}
-	err = w.until(20*time.Second, "forward_login in mesh.yaml", func() (bool, string) {
-		b, _ := os.ReadFile(w.in("m", "mesh.yaml"))
-		return strings.Contains(string(b), "forward_login: true"), string(b)
-	})
-	w.clear()
-	return err
-}
 
 // link links two agents on the Peers page, by clicks.
 func (w *world) link(a, b string) error {

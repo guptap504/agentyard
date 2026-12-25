@@ -41,7 +41,7 @@ func TestListsWhatIsThere(t *testing.T) {
 	r.Fill("Folder", "~/shop")
 	r.Fill("Description", "Sells things.")
 	r.Click("Isolation & login")
-	r.Click("Short-lived token from " + forms.Here())
+	r.Click("Login of " + forms.Here())
 	r.Click("Add and start")
 	r.Has("already project store", "store@devbox")
 	r.Hasnt("Add and start store", "Login")

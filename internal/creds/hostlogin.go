@@ -25,16 +25,29 @@ func RefresherFor(a harness.Adapter, src Source, home string) *Refresher {
 
 // Notice is the user-facing notice for a host login that needs the user
 // ("" if it doesn't): its hard end nearing, or nothing refreshing it.
-func Notice(h *harness.HostLogin, st Status) string {
+func Notice(a harness.Adapter, st Status) string {
+	h := a.Auth().Host
 	switch {
 	case h == nil:
 		return ""
+	case st.Stale && st.Via != "":
+		return NoticeVia(a, st, time.Now())
 	case st.LoginEnding && h.Text.NoticeEnds != "":
 		return fmt.Sprintf(h.Text.NoticeEnds, st.LoginEnds.Format("Jan 2 15:04"))
 	case st.Stale && h.Text.Notice != "":
 		return fmt.Sprintf(h.Text.Notice, st.Expires.Local().Format("15:04"))
 	}
 	return ""
+}
+
+// NoticeVia says that a forwarded login ends, or has, and what agents that
+// use it wait for.
+func NoticeVia(a harness.Adapter, st Status, now time.Time) string {
+	is := "the " + a.Info().Short + " login forwarded by " + st.Via + " " + ExpiryText(st.Expires, now)
+	if st.Expires.After(now) {
+		return is + ": agents here get the next one once " + st.Via + " is connected and has one"
+	}
+	return is + ": agents here that use it wait for " + st.Via + ", and go on by themselves once it's connected and signed in there"
 }
 
 // HostLoginCheck reports whether a harness's host login is fresh
@@ -108,7 +121,9 @@ func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
 	r.Now = c.Now
 	_, err := r.Check(context.Background())
 	m, ok, rerr := ReadMetaAt(StoreOf(c.Home, a))
-	ok = ok && err == nil && rerr == nil
+	// One forwarded from another computer that's signed out is still what
+	// agents here have, until that computer has a new one.
+	ok = ok && rerr == nil && (err == nil || m.Via != "")
 	if c.metas == nil {
 		c.metas = map[string]metaAt{}
 	}

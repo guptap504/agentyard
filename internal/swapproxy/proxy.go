@@ -32,6 +32,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -702,7 +703,43 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("Accept-Encoding")
 		r = r.WithContext(context.WithValue(r.Context(), scrubKey{}, pairs))
 	}
+	if len(hits) > 0 && r.Header.Get("Upgrade") != "" {
+		ctx, end := context.WithCancel(r.Context())
+		defer end()
+		var files []string
+		for _, x := range hits {
+			files = append(files, x.b.File)
+		}
+		go func() {
+			defer end()
+			whileThere(ctx, files)
+		}()
+		r = r.WithContext(ctx)
+	}
 	p.rp.ServeHTTP(w, r)
+}
+
+// lookEvery is how often an open socket's credentials are looked for.
+var lookEvery = 2 * time.Second
+
+// whileThere returns once ctx ends or one of files is gone: a socket stays
+// open for as long as a harness likes, and a login that was taken away, by
+// its machine's user or another's, ends with it.
+func whileThere(ctx context.Context, files []string) {
+	t := time.NewTicker(lookEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			for _, f := range files {
+				if _, err := os.Stat(f); errors.Is(err, fs.ErrNotExist) {
+					return
+				}
+			}
+		}
+	}
 }
 
 // StatusWriter is a response that notes the status it got, for a log.

@@ -374,6 +374,28 @@ func (b *Broker) SetOwnLogin(agent string, on bool, signIn string) {
 	}
 }
 
+// SetLoginEnded says that the login which harness's agents here reuse is
+// machine's and has ended ("": it hasn't): registry.Live.LoginEnded.
+func (b *Broker) SetLoginEnded(harness, machine string) {
+	changed := false
+	b.mu.Lock()
+	for _, a := range b.agentList() {
+		ended := machine
+		if a.spec == nil || a.spec.Harness != harness {
+			continue
+		}
+		if a.spec.Auth.Mode != spec.AuthReuse || a.ownLogin {
+			ended = ""
+		}
+		changed = changed || a.loginEnded != ended
+		a.loginEnded = ended
+	}
+	b.mu.Unlock()
+	if changed {
+		b.publish()
+	}
+}
+
 // startNote is what a waiting sender's progress says about a target whose
 // start failed ("" if none did). Callers hold mu.
 func (a *agent) startNote(now time.Time) string {

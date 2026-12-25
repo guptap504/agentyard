@@ -42,6 +42,7 @@ func (d *Daemon) keepKeyCopies(ctx context.Context) {
 
 // lookAtKeyCopies has keepKeyCopies look again.
 func (d *Daemon) lookAtKeyCopies() {
+	d.lookAtUnused()
 	select {
 	case d.keyCopies <- struct{}{}:
 	default:

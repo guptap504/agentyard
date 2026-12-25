@@ -36,6 +36,7 @@ type Status struct {
 	// host it was found (Meta.Kind, Meta.From).
 	Kind, From string
 	item       bool // it's in a Keychain item (Meta.Item)
+	keys       bool // several accounts' (checkAccounts), and one doesn't expire
 	// Account is the account this status is of, for a harness with one
 	// host login per account ("": its one login, or several accounts'
 	// combined: the earliest expiry, stale if any is).
@@ -124,12 +125,18 @@ const fileLoginEvery = time.Minute
 // expiry, every 5 minutes while it's stale or err is a failed check's,
 // and every minute at most for a login that is a file, for a new sign-in.
 func (r *Refresher) Next(st Status, err error) time.Duration {
+	if err == nil && st.Stale && st.Via != "" {
+		return time.Minute // its user may have signed in again there
+	}
 	if err != nil || st.Stale || st.Expires.IsZero() {
 		return 5 * time.Minute
 	}
 	wait := max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
 	if st.Via == "" && (filepath.IsAbs(st.From) || st.item) {
 		wait = min(wait, fileLoginEvery)
+	}
+	if st.keys { // it may be another one now
+		wait = min(wait, 5*time.Minute)
 	}
 	return wait
 }
@@ -225,6 +232,10 @@ func (r *Refresher) checkAccounts(ctx context.Context) (Status, error) {
 		}
 		if !s.LoginEnds.IsZero() && (all.LoginEnds.IsZero() || s.LoginEnds.Before(all.LoginEnds)) {
 			all.LoginEnds = s.LoginEnds
+		}
+		all.keys = all.keys || s.Expires.IsZero()
+		if s.Stale && (!all.Stale || all.Account == st.Account) {
+			all.Via = s.Via
 		}
 		all.Refreshed = all.Refreshed || s.Refreshed
 		all.Stale = all.Stale || s.Stale

@@ -103,7 +103,7 @@ func Logins(a *app.App, at *Machine, m core.Machine) {
 			case !l.Known:
 				ic, text = icon.CircleHelp, cmpOr(l.Detail, "not known")
 			case l.Forwarding:
-				ic, colour, text = icon.Send, kit.Sky, "short-lived tokens from "+l.ForwardFrom
+				ic, colour, text = icon.Send, kit.Sky, cmpOr(l.Detail, "uses "+l.ForwardFrom+"'s login")
 			}
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() {

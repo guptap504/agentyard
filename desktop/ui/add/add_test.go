@@ -229,15 +229,39 @@ func TestAddThere(t *testing.T) {
 	r.Fill("Name", "infra")
 	r.Has("infra is already an agent on devbox")
 	r.Fill("Name", "")
-	// It has no login, so the form asks; a forwarded token will do.
+	// It has no login, so the form asks; this computer's will do.
 	r.Click("Choose how it logs in first.")
 	// The machine gets none until that's turned on for it.
-	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login")
-	r.Click("Short-lived token from " + forms.Here())
+	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login", "Use "+forms.Here()+"'s logins on devbox")
+	r.Click("Login of " + forms.Here())
 	r.Click("Check")
 	r.Click("Add and start shop")
 	r.Called("Add shop")
 	if v := settings(r, "shop@devbox"); v.Auth != "forward" || v.Host != "devbox" {
+		t.Errorf("settings %+v", v)
+	}
+}
+
+// A machine that has no login of its own needs one click at most: then an
+// agent there uses this computer's, and the form says so.
+func TestAddThereWithThisComputersLogin(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Fill("Folder", "~/shop")
+	r.Click("Isolation & login")
+	r.Click("Use " + forms.Here() + "'s logins on devbox")
+	r.Called("ForwardLogin devbox true")
+	r.Has("Use studio's login", "devbox has none of its own, so there's nothing to sign in to.")
+	r.Hasnt("Login of studio", "No login to reuse was found", "Use "+forms.Here()+"'s logins on devbox")
+	r.Shots("add-forwarded")
+	r.Click("API key")
+	r.Has("Kept on studio", "Kept on devbox")
+	r.Fill("Where the API key is kept", "env:SHOP_KEY")
+	r.Click("Check")
+	r.Click("Add and start shop")
+	r.Called("Add shop")
+	if v := settings(r, "shop@devbox"); v.Auth != "api_key" || v.APIKey != "env:SHOP_KEY" || !v.KeyHere {
 		t.Errorf("settings %+v", v)
 	}
 }

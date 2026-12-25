@@ -262,6 +262,9 @@ func (f *Form) login(key bool) {
 		ui.Dynamic(func() {
 			LoginStatus(m.Get(), f.Harness.Get())
 			if l := LoginOf(m.Get(), f.Harness.Get()); l != nil && l.Known && !l.Here && !l.Forwarding {
+				if host := m.Host(); host != "" && l.CanForward {
+					f.allow(host, cmpOr(l.ForwardFrom, Here()))
+				}
 				kit.Button(kit.Outline, kit.SM, icon.Login, "Sign in on "+Where(m.Host())+"…", func() { m.a.SignInTo(l.Harness, m.host.Peek(), m.Reload) }).Style(s.AlignSelf(s.Start))
 			}
 		})
@@ -279,6 +282,9 @@ func (f *Form) login(key bool) {
 			cards := loginCards(m.Get(), f.Harness.Get(), sandboxed.Get(), key)
 			ui.RadioGroup(func() {
 				for _, c := range cards {
+					if l := LoginOf(m.Get(), f.Harness.Get()); c.value == "forward" && l != nil && l.Forwarding && ui.Untrack(f.Auth.Get) != c.value {
+						continue // the first card is that already
+					}
 					c.off = c.off && ui.Untrack(f.Auth.Get) != c.value
 					if el := c.show(choice); !c.off && !first {
 						first = true
@@ -291,6 +297,16 @@ func (f *Form) login(key bool) {
 			ui.Show(func() bool { return f.Auth.Get() == "api_key" }, f.apiKey)
 		}
 	}, func() { f.waiting() })
+}
+
+// allow is one step for every agent on a machine that has no login of its
+// own: it uses this computer's.
+func (f *Form) allow(host, self string) {
+	call := f.Machine.a.NewCall()
+	kit.Button(kit.Outline, kit.SM, icon.Send, "Use "+self+"'s logins on "+host, func() {
+		call.Run(func() error { return f.Machine.a.Core.ForwardLogin(host, true) }, f.Machine.Reload)
+	}).Disabled(call.Busy.Get).Style(s.AlignSelf(s.Start))
+	kit.ErrorBox(func() string { return call.Err.Get() })
 }
 
 func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
@@ -307,29 +323,32 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		detail: "The login already on the machine it runs on. Nothing is copied."}
 	if l != nil && l.Known && !l.Here {
 		if l.Forwarding {
-			reuse.detail = "The short-lived token " + l.ForwardFrom + " forwards to " + Where(m.Host) + ", as every agent there gets it."
+			reuse.label = "Use " + from + "'s login"
+			reuse.detail = Where(m.Host) + " has none of its own, so there's nothing to sign in to. It keeps a copy of the access token or key, never a refresh token, and gets a new one while " + from + " is connected."
 		} else if len(l.Optional) > 0 {
 			reuse.detail = "There's none to reuse yet, and it starts at once on a model that needs none. For any other, a start asks you to sign in there first."
 		} else {
 			reuse.badge, reuse.detail = "", "There's none to reuse yet: a start asks you to sign in there first, then every agent that reuses it has it."
 		}
 	}
-	forward := card{row: true, value: "forward", icon: icon.Send, label: "Short-lived token from " + from,
-		detail: "Only the access token, never the refresh token. Stored on that machine, it works while " + from + " is connected and expires within hours."}
+	forward := card{row: true, value: "forward", icon: icon.Send, label: "Login of " + from,
+		detail: "The access token or key " + from + " uses, never a refresh token. That machine keeps a copy, and gets a new one while " + from + " is connected."}
 	if l == nil || !l.CanForward {
 		forward.off = true
-		forward.warning = "Not needed here: " + Here() + " is where forwarded tokens come from."
+		forward.warning = "Not needed here: " + Here() + " is where forwarded logins come from."
 		switch {
 		case m.Host == "":
 		case l == nil || l.ForwardFrom == "":
 			forward.warning = "Not available: " + HarnessName(m, harness) + "'s login can't be forwarded. Sign in on " + Where(m.Host) + " and reuse that, or use an API key."
+		case m.Forwards && !l.CanForward && !l.Here && l.Detail != "":
+			forward.warning = "Not available: " + l.Detail + "."
 		case l.Here:
 			forward.warning = "Not needed: " + Where(m.Host) + " has a login of its own, which agents there reuse."
 		default:
 			forward.warning = "Not available: " + from + " has no " + HarnessName(m, harness) + " login to forward."
 		}
 	} else if m.Host != "" && !l.Forwarding {
-		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on for " + m.Host + " in Machines, under Isolation and login."
+		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on above, or for " + m.Host + " in Machines, under Isolation and login."
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
 		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}
@@ -353,6 +372,29 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 // taken out at once.
 func (f *Form) apiKey() {
 	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+		ui.Dynamic(func() {
+			m := f.Machine.Get()
+			if m.Host == "" {
+				return
+			}
+			where := func() string {
+				if f.keptHere() {
+					return keyHere
+				}
+				return keyThere
+			}
+			at := ui.NewSignal(ui.Untrack(where))
+			ui.Watch(where, func(v, _ string) { at.Set(v) })
+			ui.Watch(at.Get, func(v, _ string) {
+				if v != ui.Untrack(where) {
+					f.KeyAt.Set(v)
+				}
+			})
+			ui.RadioGroup(func() {
+				RadioCard(at, keyHere, icon.Machine, "Kept on "+cmpOr(m.ForwardFrom, Here()), "Read here each time it's asked for, and forwarded to "+m.Host+", which keeps a copy.", func() bool { return !m.Forwards })
+				RadioCard(at, keyThere, icon.Credentials, "Kept on "+m.Host, "Read on "+m.Host+" at each start.", func() bool { return false })
+			}).Label("Where the API key is kept").Style(kit.Wide, s.Gap(6))
+		})
 		in := kit.TextField(f.APIKey, "Where the API key is kept", "keychain:my-api-key")
 		f.spot(f.APIKey, in.Element)
 		in.Style(kit.Mono, s.FontSize(12)).Invalid(func() bool { return f.keyProblem() != "" })
@@ -373,10 +415,27 @@ func (f *Form) apiKey() {
 			case why != "":
 				ui.Text(why).Role(ui.RoleAlert).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 			default:
-				ui.Text("Where the key is kept on " + Where(f.Machine.Host()) + ": keychain:<service>, env:<VAR> or file:<path>. The key itself never goes here or in mesh.yaml.").Style(kit.Small)
+				ui.Text("Where the key is kept on " + f.keyOn() + ": keychain:<service>, env:<VAR> or file:<path>. The key itself never goes here or in mesh.yaml.").Style(kit.Small)
 			}
 		})
 	})
+}
+
+// Where another machine's agent's API key is kept (Form.KeyAt).
+const keyHere, keyThere = "here", "there"
+
+// keptHere: the key of an agent on another machine is on this computer, which
+// that machine may use, or was when the form opened.
+func (f *Form) keptHere() bool {
+	m := f.Machine.Get()
+	return m.Host != "" && f.KeyAt.Get() == keyHere && (m.Forwards || f.from.KeyHere)
+}
+
+func (f *Form) keyOn() string {
+	if f.keptHere() {
+		return cmpOr(f.Machine.Get().ForwardFrom, Here())
+	}
+	return Where(f.Machine.Host())
 }
 
 func (f *Form) keyProblem() string {

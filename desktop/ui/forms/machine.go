@@ -230,7 +230,7 @@ func LoginSource(m core.Machine, harness, model, auth string) string {
 	switch auth {
 	case "", "reuse":
 		if l != nil && l.Forwarding {
-			return "short-lived tokens from " + l.ForwardFrom
+			return l.ForwardFrom + "'s login"
 		}
 		if l != nil && l.Known && !l.Here && mayNeedNone(l, model) {
 			return "none, for the models that need none"
@@ -238,9 +238,9 @@ func LoginSource(m core.Machine, harness, model, auth string) string {
 		return "the login already on " + on
 	case "forward":
 		if l != nil && l.ForwardFrom != "" {
-			return "a short-lived token from " + l.ForwardFrom
+			return l.ForwardFrom + "'s login"
 		}
-		return "a short-lived token from the machine you work on"
+		return "the login of the machine you work on"
 	case "login":
 		return "its own login, made once in its window"
 	case "api_key":

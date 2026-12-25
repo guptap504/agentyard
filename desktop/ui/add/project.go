@@ -346,7 +346,7 @@ func merged(cur, v core.Settings) core.Settings {
 	put(&cur.CPUs, v.CPUs)
 	put(&cur.Memory, v.Memory)
 	if v.Auth == "api_key" {
-		cur.Auth, cur.APIKey = v.Auth, v.APIKey
+		cur.Auth, cur.APIKey, cur.KeyHere = v.Auth, v.APIKey, v.KeyHere
 	}
 	join := func(a, b []string) []string {
 		out := slices.Clone(a)

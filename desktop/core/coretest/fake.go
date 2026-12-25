@@ -1039,10 +1039,11 @@ func (f *Fake) ForwardLogin(host string, on bool) error {
 		if v, ok := m.Machines[host]; ok {
 			v.Logins = slices.Clone(v.Logins)
 			for i := range v.Logins {
-				if v.Logins[i].Harness == v.DefaultHarness {
+				if !v.Logins[i].Here {
 					v.Logins[i].Forwarding, v.Logins[i].ForwardFrom = on, "studio"
 				}
 			}
+			v.Forwards, v.ForwardFrom = on, "studio"
 			m.Machines[host] = v
 		}
 		return nil

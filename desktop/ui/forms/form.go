@@ -38,7 +38,7 @@ type Form struct {
 	Harness, Model, Description, Instructions *ui.Signal[string]
 	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
 	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
-	Auth, APIKey, Python, Init                *ui.Signal[string]
+	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
 	Allow, Toolchains                         *ui.Signal[[]string]
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
@@ -65,7 +65,7 @@ func New(a *app.App) *Form {
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
 		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
-		Auth: text(), APIKey: text(), Python: text(), Init: text(),
+		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
 		Allow: list(), Toolchains: list(), layers: list(),
 		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false),
@@ -103,6 +103,10 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 		v.APIKey = ""
 	}
 	f.APIKey.Set(v.APIKey)
+	f.KeyAt.Set(keyThere)
+	if v.KeyHere || v.Auth != "api_key" { // without one, the form offers this computer first
+		f.KeyAt.Set(keyHere)
+	}
 	f.Python.Set(v.Python)
 	f.Init.Set(strings.Join(v.Init, "\n"))
 	f.Egress.Set(slices.Clone(v.Egress))
@@ -152,9 +156,9 @@ func (f *Form) Settings() core.Settings {
 	v.IdleTimeout, v.Approval = trim(f.IdleTimeout), f.Approval.Peek()
 	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
 	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
-	v.Auth, v.APIKey, v.Python = f.Auth.Peek(), "", f.Python.Peek()
+	v.Auth, v.APIKey, v.KeyHere, v.Python = f.Auth.Peek(), "", false, f.Python.Peek()
 	if v.Auth == "api_key" {
-		v.APIKey = trim(f.APIKey)
+		v.APIKey, v.KeyHere = trim(f.APIKey), ui.Untrack(f.keptHere)
 	}
 	v.Init = steps(f.Init.Peek(), f.from.Init)
 	v.Egress, v.Reads, v.Ports = slices.Clone(f.Egress.Peek()), slices.Clone(f.Reads.Peek()), slices.Clone(f.Ports.Peek())

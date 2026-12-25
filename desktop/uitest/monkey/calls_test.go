@@ -70,7 +70,7 @@ func TestForwardLogin(t *testing.T) {
 	r := rig(t, 1320, 1200, nil)
 	r.App.HostSheet.Set("devbox")
 	r.Settle()
-	forward := "Short-lived tokens from " + here(r)
+	forward := "Use " + here(r) + "'s logins"
 	free := r.Daemon.Hold("ForwardLogin")
 	if err := r.Tester.Click(forward); err != nil {
 		t.Fatal(err)
@@ -94,8 +94,8 @@ func TestForwardLogin(t *testing.T) {
 
 func here(r *uitest.Rig) string {
 	for _, x := range r.Texts() {
-		if at, ok := strings.CutPrefix(x, "Short-lived tokens from "); ok {
-			return at
+		if at, ok := strings.CutSuffix(x, "'s logins"); ok && strings.HasPrefix(at, "Use ") {
+			return strings.TrimPrefix(at, "Use ")
 		}
 	}
 	return "this computer"

@@ -184,8 +184,8 @@ func (b *Broker) recordLocked(a *agent) agentRecord {
 	if a.worker != nil {
 		rec.Worker = a.worker.record()
 	}
-	if (b.closed || statusOf(a.spec).HooksOnly()) && a.block.ID != "" {
-		rec.Last = a.m.Last()
+	if only := statusOf(a.spec).HooksOnly(); (b.closed || only) && a.block.ID != "" {
+		rec.Last = a.m.Last(only)
 	}
 	return rec
 }
@@ -201,8 +201,8 @@ const flushWait = 200 * time.Millisecond
 // (noHookMissed). was is the machine's Last before the hook. It returns what
 // to call without the lock. Callers hold mu.
 func (b *Broker) keepLast(a *agent, was *state.Last) (written func()) {
-	now := a.m.Last()
-	if b.cfg.Store == nil || !statusOf(a.spec).HooksOnly() || now.Same(was) {
+	only := statusOf(a.spec).HooksOnly()
+	if b.cfg.Store == nil || !only || a.m.Last(only).Same(was) {
 		return func() {}
 	}
 	b.putLocked(keyAgent+a.addr, b.recordLocked(a))

@@ -343,12 +343,15 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	// 2. This agentyard, built for it, into ~/.agentyard/bin there (and on
 	// Windows, the Linux build its agents' VMs run, beside it).
 	rep.Start(stepCopy, "copying agentyard to "+rem.bin()+" on "+req.Name, nil)
+	var copies [][2]string
 	bin, err := binaryFor(env.Exe, goos, arch)
-	if err != nil {
+	if err == nil {
+		copies = append(copies, [2]string{bin, rem.bin()})
+	} else if v, _ := out(rem.agentyard("version")); !lineIs(v, "agentyard "+Version) {
+		// Unless the user put this version there, as the error says to.
 		rep.Fail(stepCopy, "", err, "", nil)
 		return res, err
 	}
-	copies := [][2]string{{bin, rem.bin()}}
 	if g := rem.guest(); g != "" {
 		gb, err := binaryFor(env.Exe, "linux", arch)
 		if err != nil {
@@ -474,6 +477,16 @@ func lineWith(s, want string) bool {
 	return false
 }
 
+// lineIs reports whether a line of s is want.
+func lineIs(s, want string) bool {
+	for l := range strings.Lines(s) {
+		if strings.TrimSpace(l) == want {
+			return true
+		}
+	}
+	return false
+}
+
 // platformOf reads `uname -sm`, the last line of what it's given.
 func platformOf(uname string) (goos, arch string, ok bool) {
 	f := strings.Fields(lastLine(uname))
@@ -514,7 +527,7 @@ func binaryFor(exe, goos, arch string) (string, error) {
 	}
 	name := map[string]string{"linux": "agentyard", "windows": "agentyard.exe"}[goos]
 	if name == "" {
-		return "", fmt.Errorf("this agentyard can't set up a %s machine: copy a %s build there yourself", platformName(goos, arch), platformName(goos, arch))
+		return "", fmt.Errorf("this agentyard has no build for %s to copy there: put agentyard %s for it at ~/.agentyard/bin/agentyard on that machine, then add it again", platformName(goos, arch), Version)
 	}
 	dir := filepath.Dir(exe)
 	sub := goos + "-" + arch

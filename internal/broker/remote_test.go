@@ -316,6 +316,49 @@ func TestRemoteCards(t *testing.T) {
 	}
 }
 
+// Each host says with an agent's card whom it lets it exchange tasks with,
+// and what an agent there allows is known only while its host can say.
+func TestCardsSayWhatTheirHostAllows(t *testing.T) {
+	h, _ := newRemoteHarness(t)
+	card := func(name string, owner bool) *RemotePeers {
+		for _, c := range h.b.CardsFor("devbox", owner) {
+			if c.Name == name {
+				return c.Peers
+			}
+		}
+		t.Fatalf("no card of %s", name)
+		return nil
+	}
+	if p := card("backend", false); !slices.Equal(p.From, []string{"trainer"}) || !slices.Equal(p.To, []string{"trainer"}) || p.Here != nil || p.Owner {
+		t.Errorf("to devbox: %+v", p)
+	}
+	if p := card("frontend", true); len(p.From) != 0 || !slices.Contains(p.Here, "backend") || !p.Owner {
+		t.Errorf("to the owner: %+v", p)
+	}
+
+	allows := func() *registry.Allows { return h.rlive("trainer@devbox").Allows }
+	h.b.RemoteLinkChanged("devbox", true)
+	if a := allows(); a != nil {
+		t.Errorf("before it said anything: %+v", a)
+	}
+	h.b.RemoteCards("devbox", []RemoteCard{})
+	if a := allows(); a == nil || len(a.From) != 0 || !a.ToUnknown {
+		t.Errorf("not shared: %+v", a)
+	}
+	h.b.RemoteCards("devbox", []RemoteCard{{Name: "trainer", State: state.Idle}})
+	if a := allows(); a != nil {
+		t.Errorf("an older agentyard's: %+v", a)
+	}
+	h.b.RemoteCards("devbox", []RemoteCard{{Name: "trainer", State: state.Idle, Peers: &RemotePeers{From: []string{"backend"}, Here: []string{"etl"}, Owner: true}}})
+	if a := allows(); a == nil || !slices.Equal(a.From, []string{"backend"}) || !slices.Equal(a.To, []string{"etl@devbox"}) || !a.All || a.ToUnknown {
+		t.Errorf("told: %+v", a)
+	}
+	h.b.RemoteLinkChanged("devbox", false)
+	if a := allows(); a != nil {
+		t.Errorf("offline: %+v", a)
+	}
+}
+
 func (h *harness) rlive(addr string) registry.Live {
 	live, _ := h.b.Live(context.Background())
 	return live[addr]

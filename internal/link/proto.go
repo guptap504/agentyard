@@ -163,6 +163,17 @@ type Card struct {
 	Task             *TaskRef   `json:"task,omitempty"`
 	Trace            *Trace     `json:"trace,omitempty"`
 	UpdatedAt        *time.Time `json:"updated_at,omitempty"`
+	Peers            *CardPeers `json:"peers,omitempty"` // nil from an older agentyard
+}
+
+// CardPeers is whom an agent may exchange tasks with, by its own host's
+// mesh.yaml: names of the receiver's agents, and for the receiver that is
+// the host's own user, of the host's (Here; Owner says it's told).
+type CardPeers struct {
+	From  []string `json:"from"`
+	To    []string `json:"to"`
+	Here  []string `json:"here,omitempty"`
+	Owner bool     `json:"owner,omitempty"`
 }
 
 // Cards is a snapshot (MethodCards, and cards.get's answer).

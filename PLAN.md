@@ -642,7 +642,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - **Both ends check:** the receiver needs `hosts: { a: {} }`, `x: { host: a }` and `peers: { x@a: [y] }`. Approval and `land` belong to the owner.
     - **Guardrails across hosts:** hop and the trace's task count travel with the task, and each side uses the larger count.
   - **Ids:** traces are `tr-N` here and `tr-N@a` when made on host a. Each host gives a remote task its own id and keeps `their_task`.
-  - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped.
+  - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped. Each card says whom its host lets the agent exchange tasks with, so Peers (and `agentyard list --json`, `allows`) shows a link the other side doesn't allow yet as such, with the lines its mesh.yaml needs, and as not known while the host can't say.
   - **Cancel and kill** propagate without echo. open/shell for `y@b` are accepted only from the side that dialled: b's daemon opens the session on its own Rex server, and the local side prints how to see it (never `rex hosts add`).
   - **Transport:**
     - **Sockets and errors:** `agentyardd-link.sock` (0600), separate from control. Error codes run -32001 busy and -32002 hello-first, both retryable; -32003 unknown host, -32004 refused and -32005 too large are permanent.

@@ -221,4 +221,3 @@ func TestRemoveStartsADaemonForWhatsLeft(t *testing.T) {
 		t.Errorf("exit %d %s, daemon started: %v, asked for %q", code, f.err, up, d.calls)
 	}
 }
-

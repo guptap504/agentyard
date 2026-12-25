@@ -80,6 +80,25 @@ func TestAddStartsBeforeItsStateIsKnown(t *testing.T) {
 	}
 }
 
+// Without isolation some harnesses run on the account's own login, so one
+// "for this agent" would be the whole computer's: the form says so in place
+// of offering it.
+func TestNoLoginOfItsOwnWithoutIsolation(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Isolation & login")
+	r.Click("No isolation")
+	r.Has("so a sign-in in its window is for the whole computer")
+	r.Click("Log in once in its window")
+	r.Click("Check")
+	r.Click("Add and start new")
+	if v := settings(r, "new"); v.Auth == "login" {
+		t.Error("it can still be chosen")
+	}
+}
+
 // A name is unique on its machine, isn't a machine's, and a folder has one
 // agent: said before anything is asked.
 func TestProblems(t *testing.T) {

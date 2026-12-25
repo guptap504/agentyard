@@ -28,12 +28,18 @@ import (
 func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 	fallback := sandboxes == nil
 	m.DefaultHarness, m.Runs, m.SandboxLogin, m.Asks = harness.DefaultName(), map[string][]string{}, map[string]bool{}, map[string]string{}
+	m.SharedLogin = map[string]string{}
 	m.ProjectSettings = harness.Default().UI().ProjectSettings
 	for _, a := range harness.All() {
 		in := a.Info()
 		m.Runs[in.Name], m.SandboxLogin[in.Name] = in.Isolations, a.UI().SandboxLogin
 		if harness.Runs(a, harness.IsolationNone) {
 			m.Asks[in.Name] = a.Status().Text.Asks
+			if h := a.Auth().Host; h != nil && h.InAgent != nil {
+				if why := h.InAgent(harness.IsolationNone, runtime.GOOS).Why; why != "" {
+					m.SharedLogin[in.Name] = why
+				}
+			}
 		}
 		ins, _ := a.Install(harness.InstallInput{})
 		m.HarnessMounts = append(m.HarnessMounts, ins.Reserved...)

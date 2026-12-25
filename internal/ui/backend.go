@@ -227,6 +227,9 @@ type Machine struct {
 	DefaultHarness string
 	Runs           map[string][]string
 	SandboxLogin   map[string]bool
+	// SharedLogin says of a harness why, with no sandbox, a login made in
+	// an agent's window isn't that agent's alone.
+	SharedLogin map[string]string
 	// Asks is how each harness that runs with no sandbox asks before it
 	// uses a tool there ("pi asks … before each tool that writes or runs").
 	Asks map[string]string

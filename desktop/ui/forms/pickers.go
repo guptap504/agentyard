@@ -329,6 +329,10 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."
 	}
+	if why := m.SharedLogin[HarnessOf(m, harness)]; !sandboxed && why != "" {
+		own.off = true
+		own.warning = strings.TrimSuffix(why, ".") + ". Sign in on " + Where(m.Host) + ", reuse its login, or use an API key."
+	}
 	out := []card{reuse, forward, own}
 	if key {
 		out = append(out, card{row: true, value: "api_key", icon: icon.Credentials, label: "API key",

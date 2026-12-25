@@ -327,6 +327,17 @@ func TestRemoveLeftovers(t *testing.T) {
 		"kept: template " + h + " (used by backend, frontend, lead)\n"; f.out.String() != want {
 		t.Errorf("remove:\n%s\nwant:\n%s", f.out, want)
 	}
+	// The --purge it (and the app's dialog) speaks of works afterwards too.
+	if code := f.run("remove", "infra", "--purge"); code != 0 {
+		t.Fatalf("remove --purge after remove: exit %d %s", code, f.err)
+	}
+	if out := f.out.String(); !strings.Contains(out, "deleted VM infra-agent (0.7 GB)\n") || !strings.Contains(out, "deleted state dir ~/.agentyard/state/infra (3 MB)") ||
+		!slices.Equal(f.vms.deleted, []string{"infra-agent"}) {
+		t.Errorf("remove --purge after remove: deleted %v\n%s", f.vms.deleted, out)
+	}
+	if code := f.run("remove", "nobody", "--purge"); code == 0 || !strings.Contains(f.err.String(), `no agent "nobody"`) {
+		t.Errorf("remove --purge of nothing: exit %d %s", code, f.err)
+	}
 
 	// --purge: legacy-agent is another home's (left alone); frontend's own
 	// VM and state dir go; its template stays if another agent uses it.

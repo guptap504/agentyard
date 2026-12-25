@@ -216,3 +216,22 @@ func TestResponsesCallsAToolInAScript(t *testing.T) {
 		t.Errorf("answered %v", out)
 	}
 }
+
+// Codex has some models look for an MCP server's tools with its own
+// tool_search first.
+func TestResponsesSearchesForATool(t *testing.T) {
+	s := New(Script{Turns: []Turn{Call("a2a_reply", map[string]any{"task_id": "t-1"}).On("go")}})
+	defer s.Close()
+	input := []any{map[string]any{"type": "message", "role": "user", "content": "go"}}
+	body := map[string]any{"model": "m", "stream": false, "tools": []any{map[string]any{"type": "tool_search", "execution": "client"}}, "input": input}
+	out := readJSON(t, post(t, s.URL()+"/v1/responses", nil, body), 200)
+	if at(out, "output", 0, "type") != "tool_search_call" || at(out, "output", 0, "arguments", "query") != "a2a_reply" {
+		t.Fatalf("answered %v", out)
+	}
+	body["input"] = append(input, at(out, "output", 0), map[string]any{"type": "tool_search_output", "call_id": at(out, "output", 0, "call_id"), "tools": []any{
+		map[string]any{"type": "namespace", "name": "mcp__agentyard__", "tools": []any{map[string]any{"type": "function", "name": "a2a_reply"}}}}})
+	out = readJSON(t, post(t, s.URL()+"/v1/responses", nil, body), 200)
+	if at(out, "output", 0, "type") != "function_call" || at(out, "output", 0, "namespace") != "mcp__agentyard__" || at(out, "output", 0, "name") != "a2a_reply" {
+		t.Errorf("then answered %v", out)
+	}
+}

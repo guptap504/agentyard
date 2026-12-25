@@ -61,6 +61,7 @@ type Open struct {
 	order   []string // the tabs as the user moved them
 
 	restarting bool // by Restart: another click asks nothing
+	start      bool // the user wants it open: start it, should it not run after all
 }
 
 // Shown is the tab on screen: a Tab's ID.
@@ -315,13 +316,22 @@ func (a *App) Attention() {
 func (a *App) Open(agent string) { a.open(agent, "") }
 
 func (a *App) open(agent, window string) {
-	if o := a.PeekTabs(agent); o.Opening || o.asking {
+	o := a.PeekTabs(agent)
+	if o.asking || o.restarting {
 		return
 	}
-	if x := a.PeekAgent(agent); x != nil && x.Running {
-		a.openRun(agent, window)
+	// Only what the daemon last said has it running, and of a new agent it
+	// may have said nothing yet: should it not run, it's started.
+	if x := a.PeekAgent(agent); o.Opening || x != nil && x.Running {
+		a.set(agent, func(o *Open) { o.start = true })
+		a.openRun(agent, window) // nothing, while it's being opened already
 		return
 	}
+	a.start(agent, window)
+}
+
+// start starts an agent and opens its session.
+func (a *App) start(agent, window string) {
 	a.mayStart(agent, false, func() { a.openNow(agent, window) }, func(err error) {
 		a.set(agent, func(o *Open) { o.Error = err.Error() })
 		a.cantOpen(agent, err)
@@ -363,8 +373,9 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 	}
 	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
 	Go(a, func() (core.Opened, error) { return open(agent) }, func(t core.Opened, err error) {
+		start := a.PeekTabs(agent).start
 		a.set(agent, func(o *Open) {
-			o.Opening = false
+			o.Opening, o.start = false, false
 			if errors.Is(err, core.ErrNotRunning) {
 				return // its page says so, and offers to start it
 			}
@@ -390,6 +401,8 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			a.readTabs(agent)
 		} else if !errors.Is(err, core.ErrNotRunning) {
 			a.cantOpen(agent, err)
+		} else if start {
+			a.start(agent, window)
 		}
 	})
 }

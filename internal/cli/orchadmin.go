@@ -95,7 +95,8 @@ func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) 
 		return err
 	}
 	env.stopRemoved(ctx, agent)
-	return env.removeLeftovers(ctx, agent, hash, true)
+	_, err = env.removeLeftovers(ctx, agent, hash, true)
+	return err
 }
 
 // settingKey is a Settings field as an orchestrator names it, and

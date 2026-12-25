@@ -1,0 +1,30 @@
+package matrix
+
+import (
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// stubbed are the programs this test binary stands in for, by the name it's
+// started with.
+var stubbed = []string{"security", "launchctl", "systemctl", "loginctl", "secret-tool", "ssh", "scp"}
+
+func TestMain(m *testing.M) {
+	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
+	case "ssh":
+		os.Exit(sshStub(os.Args[1:]))
+	case "security":
+		fmt.Fprintln(os.Stderr, "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")
+		os.Exit(44)
+	case "launchctl", "systemctl", "loginctl", "secret-tool", "scp":
+		fmt.Fprintln(os.Stderr, name+": not in this test")
+		os.Exit(1)
+	}
+	log.SetOutput(io.Discard) // the stand-in's server on connections that were dropped
+	os.Exit(m.Run())
+}

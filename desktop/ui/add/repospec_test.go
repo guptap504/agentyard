@@ -76,6 +76,18 @@ func TestReviewAnswerFails(t *testing.T) {
 	}
 }
 
+// A .agentyard.yaml that can't be used keeps the agent from starting: the
+// review says so, and why.
+func TestReviewBrokenRepoSpec(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.PlanRepoErr = `~/code/new/.agentyard.yaml: unknown key "egress"` })
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Check")
+	r.Until("the review", func() bool { return r.HasText("Add new?") })
+	r.Has("new won't start until", `unknown key "egress"`)
+}
+
 func TestReviewTooMuch(t *testing.T) {
 	var many []spec.RepoChange
 	for i := range 300 {

@@ -107,3 +107,43 @@ func TestHostAgentFolderGone(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 }
+
+// Settings that take a running agent out of its VM apply at its next start.
+// The VM goes then, or with a stop before that, also when the daemon
+// restarted in between: it was left running, with its memory, and not even
+// agentyard down ended it.
+func TestLeavingAVMStopsIt(t *testing.T) {
+	out := strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: none, path: $ROOT/backend", 1)
+	runs := func(h *harness) bool {
+		m, err := h.vm.Machine(t.Context(), "backend-agent")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Running
+	}
+	for name, act := range map[string]func(h *harness) error{
+		"restart":             func(h *harness) error { return h.b.Restart("backend") },
+		"stop":                func(h *harness) error { return h.b.Stop("backend") },
+		"down":                func(h *harness) error { return h.b.Down() },
+		"new daemon":          func(h *harness) error { h.restartBroker(); return h.b.Restart("backend") },
+		"new daemon and down": func(h *harness) error { h.restartBroker(); return h.b.Down() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, withStore(), func(_ *harness, c *Config) { c.HostExe, c.HostUser = "/opt/sm/agentyard", "ada" })
+			h.up("backend")
+			if !runs(h) {
+				t.Fatal("it has no VM")
+			}
+			h.b.SetMesh(parseMesh(t, h.root, out))
+			h.cfg.Mesh = parseMesh(t, h.root, out)
+			if !runs(h) {
+				t.Fatal("its VM went as the settings were saved, with the agent running in it")
+			}
+			if err := act(h); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(3 * time.Second)
+			waitFor(t, func() bool { return !runs(h) })
+		})
+	}
+}

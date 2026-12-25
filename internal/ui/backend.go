@@ -227,6 +227,9 @@ type Machine struct {
 	DefaultHarness string
 	Runs           map[string][]string
 	SandboxLogin   map[string]bool
+	// SharedLogin says of a harness why, with no sandbox, a login made in
+	// an agent's window isn't that agent's alone.
+	SharedLogin map[string]string
 	// Asks is how each harness that runs with no sandbox asks before it
 	// uses a tool there ("pi asks … before each tool that writes or runs").
 	Asks map[string]string
@@ -356,8 +359,11 @@ type AddPlan struct {
 	// Repo is what the folder's own repo spec asks for, which applies once
 	// RepoAnswer says yes. nil: an agentyard on another machine too old to
 	// say.
-	Repo   *spec.RepoReview
-	Opaque any // the backend's own plan
+	Repo *spec.RepoReview
+	// RepoErr is why the folder's repo spec can't be used: the agent won't
+	// start until it's put right.
+	RepoErr string
+	Opaque  any // the backend's own plan
 }
 
 // Settings are a project's own keys in mesh.yaml: an empty value means the

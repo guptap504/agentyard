@@ -53,7 +53,7 @@ func NewGuestAnswers(ctx context.Context, log *slog.Logger, client *http.Client,
 	if client == nil {
 		client = directClient()
 	}
-	g := &GuestAnswers{log: log, client: client, credential: credential, conns: make(chan net.Conn), done: ctx.Done()}
+	g := &GuestAnswers{log: log, client: client, credential: credential, conns: make(chan net.Conn), done: ctx.Done(), Dial: providerDial}
 	srv := &http.Server{
 		Handler: http.HandlerFunc(g.serve),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
@@ -71,7 +71,7 @@ func NewGuestAnswers(ctx context.Context, log *slog.Logger, client *http.Client,
 }
 
 // directClient reaches the internet itself, never through a proxy.
-func directClient() *http.Client {
+var directClient = func() *http.Client {
 	return &http.Client{Transport: &http.Transport{Proxy: nil, ForceAttemptHTTP2: true}, Timeout: time.Minute}
 }
 

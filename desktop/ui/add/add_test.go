@@ -3,6 +3,7 @@ package add_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
@@ -57,6 +58,44 @@ func TestAddHere(t *testing.T) {
 	}
 	if v := settings(r, "my-shop"); v.Description != "Sells things" || len(v.Egress) != 1 || len(v.Toolchains) != 1 {
 		t.Errorf("settings %+v", v)
+	}
+}
+
+// "Add and start" starts it also while the daemon hasn't said yet that it's
+// stopped: the app then takes it for one that runs.
+func TestAddStartsBeforeItsStateIsKnown(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		r := rig(t, func(m *coretest.Mesh) { m.Untold = map[string]bool{} })
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		r.Fill("Folder", "~/code/new")
+		r.Click("Check")
+		if slow { // its page is still asking for the session of a running agent
+			time.AfterFunc(500*time.Millisecond, r.Daemon.Hold("OpenRunning"))
+		}
+		r.Click("Add and start new")
+		r.Called("Add new")
+		r.Until("its start", func() bool { return r.Daemon.Called("Open new") })
+		r.Until("its session", func() bool { return r.App.PeekTabs("new").Windows != nil })
+	}
+}
+
+// Without isolation some harnesses run on the account's own login, so one
+// "for this agent" would be the whole computer's: the form says so in place
+// of offering it.
+func TestNoLoginOfItsOwnWithoutIsolation(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Isolation & login")
+	r.Click("No isolation")
+	r.Has("so a sign-in in its window is for the whole computer")
+	r.Click("Log in once in its window")
+	r.Click("Check")
+	r.Click("Add and start new")
+	if v := settings(r, "new"); v.Auth == "login" {
+		t.Error("it can still be chosen")
 	}
 }
 
@@ -192,6 +231,8 @@ func TestAddThere(t *testing.T) {
 	r.Fill("Name", "")
 	// It has no login, so the form asks; a forwarded token will do.
 	r.Click("Choose how it logs in first.")
+	// The machine gets none until that's turned on for it.
+	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login")
 	r.Click("Short-lived token from " + forms.Here())
 	r.Click("Check")
 	r.Click("Add and start shop")

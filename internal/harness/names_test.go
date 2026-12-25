@@ -31,7 +31,8 @@ var allow = map[string][]string{
 	// The test stand-in for the model APIs harnesses call: it speaks
 	// providers' wire formats (Google's Gemini API among them), not a
 	// choice of harness.
-	"internal/harness/mockmodel/mockmodel.go": {"*"},
+	"internal/harness/mockmodel/mockmodel.go":   {"*"},
+	"internal/harness/mockmodel/front/front.go": {"*"}, // and plays their hosts
 }
 
 // TestHarnessNamesStayInAdapters fails if any non-test Go file outside

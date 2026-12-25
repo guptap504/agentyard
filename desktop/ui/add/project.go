@@ -584,6 +584,11 @@ func (p *project) review(file func() string) {
 			forms.NoIsolation(m, p.set.Harness, p.set.Isolation == "")
 		}
 	})
+	if plan.RepoErr != "" {
+		kit.ErrorBox(func() string {
+			return plan.Name + " won't start until its .agentyard.yaml is put right: " + plan.RepoErr
+		})
+	}
 	if plan.Repo != nil && len(plan.Repo.Changes) > 0 {
 		kit.Section(icon.ShieldAlert, "The folder's own .agentyard.yaml", "Whoever can write in the folder wrote it, and its agent can change it. What's marked applies only if you allow it.", func() {
 			if plan.Repo.TooMuch != "" {

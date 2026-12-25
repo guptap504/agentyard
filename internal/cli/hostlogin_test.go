@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -16,10 +18,11 @@ import (
 type loginDaemon struct {
 	registry.Source
 	machine control.MachineInfo
+	login   time.Time // the last one it had
 }
 
 func (d loginDaemon) Status(context.Context) (control.Status, error) {
-	return control.Status{Daemon: &control.DaemonInfo{}}, nil
+	return control.Status{Daemon: &control.DaemonInfo{Login: d.login}}, nil
 }
 
 func (d loginDaemon) Machine(context.Context, string) (control.MachineInfo, error) {
@@ -52,6 +55,45 @@ func TestHostLoginNotCheckedYet(t *testing.T) {
 		want.Harness = loginHarness().Info().Name
 		if l := defaultLogin([]control.HarnessLogin{{Harness: "other"}, want}); l == nil || !l.Known || l.Here != want.Here || l.Detail != want.Detail || l.More != want.More {
 			t.Errorf("after: %+v, want %+v", l, want)
+		}
+	}
+}
+
+// Signed out since an agent last had the login: what the daemon finds now
+// counts, not what it had.
+func TestHostLoginGone(t *testing.T) {
+	home := t.TempDir()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool := map[string]any{"path": exe}
+	man, _ := json.Marshal(map[string]any{"pins": "smolvm " + setup.SmolvmVersion + ", rex " + setup.RexVersion + ", gvisor " + setup.GVisorVersion,
+		"sandbox": setup.SandboxSmolvm, "smolvm": tool, "rex": tool, "container": map[string]any{}, "gvisor": map[string]any{}})
+	os.MkdirAll(filepath.Join(home, "runtime"), 0o755)
+	if err := os.WriteFile(filepath.Join(home, "runtime", "manifest.json"), man, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if m, ok := setup.Load(home); !ok || m.Sandbox != setup.SandboxSmolvm {
+		t.Fatalf("the setup this test made isn't taken: %+v", m)
+	}
+	if err := os.WriteFile(config.MeshFile(home), []byte("version: 1\nprojects: {}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, here := range []bool{false, true} {
+		d := loginDaemon{login: time.Now().Add(time.Hour), machine: control.MachineInfo{Logins: []control.HarnessLogin{{Harness: loginHarness().Info().Name, Here: here, Detail: "looked"}}}}
+		b := newUIBackend(Env{Getenv: func(k string) string {
+			if k == "AGENTYARD_HOME" {
+				return home
+			}
+			return ""
+		}, UserHome: t.TempDir(), Dial: func(context.Context, string) (registry.Source, error) { return d, nil }})
+		m, err := b.Machine(context.Background(), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l := m.Logins[0]; l.Here != here || !l.Known {
+			t.Errorf("found now: %v; the form says %+v", here, l)
 		}
 	}
 }

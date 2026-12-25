@@ -43,11 +43,17 @@ func parseResponses(body []byte, prior []any) (*conv, []any, error) {
 			c.add(msg{role: str(it, "role"), text: textOf(it["content"])})
 		case "function_call", "custom_tool_call", "local_shell_call", "tool_search_call", "web_search_call":
 			names[str(it, "call_id")] = str(it, "name")
+			if typ == "tool_search_call" {
+				names[str(it, "call_id")] = "tool_search"
+			}
 			c.add(msg{role: "assistant", calls: 1})
 		case "reasoning":
 			c.add(msg{role: "assistant"})
 		case "function_call_output", "custom_tool_call_output", "local_shell_call_output", "tool_search_output":
 			id := str(it, "call_id")
+			if typ == "tool_search_output" {
+				c.declare(list(it, "tools")) // found: they can be called from now on
+			}
 			out := it["output"]
 			res := ToolResult{CallID: id, Name: names[id]}
 			if o := obj(out); o != nil {
@@ -148,6 +154,21 @@ func (s *Server) responsesOutput(c *conv, p plan, respID string) (head, body []m
 		if p.call.id == "" {
 			p.call.id = s.id("call")
 		}
+	}
+	if p.call != nil && p.call.tool.kind == "tool_search" { // the client runs it, and answers with the tools
+		var args any
+		_ = json.Unmarshal([]byte(p.call.args), &args)
+		item := func(status string) map[string]any {
+			return map[string]any{"id": s.id("tsc"), "type": "tool_search_call", "status": status, "call_id": p.call.id, "execution": "client", "arguments": args}
+		}
+		done := item("completed")
+		added := item("in_progress")
+		added["id"] = done["id"]
+		body = append(body,
+			map[string]any{"type": "response.output_item.added", "output_index": idx, "item": added},
+			map[string]any{"type": "response.output_item.done", "output_index": idx, "item": done})
+		output = append(output, done)
+	} else if p.call != nil {
 		t := p.call.tool
 		typ, field, prefix, delta, doneEv := "function_call", "arguments", "fc",
 			"response.function_call_arguments.delta", "response.function_call_arguments.done"

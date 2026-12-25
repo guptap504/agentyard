@@ -1,0 +1,56 @@
+//go:build !windows
+
+package matrix
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+)
+
+// proc is a process, with the environment it was started with.
+type proc struct {
+	PID, Parent int
+	Command     string // and, on macOS, its environment after it
+	Env         string
+	Start       string // when it started: with the PID, which process it is
+	Hidden      bool   // its environment can't be read
+}
+
+// procs is every process of this account.
+func procs() ([]proc, error) {
+	args := []string{"-axww", "-o", "pid=,ppid=,lstart=,command="}
+	if runtime.GOOS == "darwin" {
+		args = []string{"-axEww", "-o", "pid=,ppid=,lstart=,command="}
+	}
+	c := exec.Command("ps", args...)
+	c.Env = append(os.Environ(), "LC_ALL=C") // lstart is five words
+	b, err := c.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ps: %w", err)
+	}
+	var out []proc
+	for l := range strings.Lines(string(b)) {
+		f := strings.Fields(l)
+		if len(f) < 8 {
+			continue
+		}
+		var p proc
+		p.PID, _ = strconv.Atoi(f[0])
+		p.Parent, _ = strconv.Atoi(f[1])
+		p.Start, p.Command = strings.Join(f[2:7], " "), strings.Join(f[7:], " ")
+		p.Env = p.Command
+		if runtime.GOOS != "darwin" {
+			e, err := os.ReadFile(filepath.Join("/proc", f[0], "environ"))
+			p.Hidden = errors.Is(err, os.ErrPermission) // it made itself undumpable
+			p.Env = strings.ReplaceAll(string(e), "\x00", " ")
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}

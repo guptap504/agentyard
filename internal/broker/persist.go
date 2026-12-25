@@ -89,6 +89,9 @@ type agentRecord struct {
 	Print   string       `json:"print,omitempty"`
 	Spawned *specSummary `json:"spawned,omitempty"`
 	Create  string       `json:"create,omitempty"`
+	// Isolation is what that instance runs in: mesh.yaml may say another
+	// since, and its sandbox still has to go.
+	Isolation string `json:"isolation,omitempty"`
 	// The other tabs in its session (tabs.go), and under rex: vm the agent
 	// block a VM stop cut off, closed at the next start.
 	Tabs   map[string]string `json:"tabs,omitempty"`
@@ -175,7 +178,7 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
-	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 	if a.cutOff.ID != "" {
 		cut := a.cutOff
@@ -444,7 +447,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	b.mu.Lock()
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
-	a.spawnPrint, a.spawned, a.createdAs = rec.Print, rec.Spawned, rec.Create
+	a.spawnPrint, a.spawned, a.createdAs, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Isolation
 	a.forMessage, a.touched = rec.ForMessage, rec.Touched
 	maps.Copy(a.tabs, rec.Tabs)
 	if len(rec.Opened) > 0 {

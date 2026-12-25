@@ -502,6 +502,11 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 		}
 		select {
 		case err := <-exited:
+			// Another was started at the same moment and holds the lock:
+			// that one will do.
+			if answered, werr := waitHeldDaemon(ctx, dir, dial); answered || werr != nil {
+				return werr
+			}
 			return fmt.Errorf("it exited (%v): %s", err, exitReason(daemon.LogFile(dir), from, 3))
 		case <-deadline:
 			return fmt.Errorf("no answer after %v: see %s", startWait, daemon.LogFile(dir))

@@ -576,7 +576,9 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 		}
 	}
 	out.Repo = &spec.RepoReview{Agent: p.Name}
-	if rs, err := config.LoadRepoSpec(p.Dir, b.env.UserHome); err == nil && rs != nil {
+	if rs, err := config.LoadRepoSpec(p.Dir, b.env.UserHome); err != nil {
+		out.RepoErr = err.Error()
+	} else if rs != nil {
 		out.Note = strings.TrimSpace(out.Note + " The folder has a " + config.SpecFileName + " of its own; settings here override it.")
 		if out.Repo.Changes, err = b.env.addAsks(p, rs); err != nil {
 			return ui.AddPlan{}, err

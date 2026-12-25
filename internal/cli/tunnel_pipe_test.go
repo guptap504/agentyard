@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +29,8 @@ import (
 
 // standInSSH is what this test program does as ssh: it runs the command it's
 // given here, over a network that files in dir say things of. "dead": nothing
-// gets through, and nobody is told; what was open then stays dead. "old": the
+// gets through, and nobody is told; what was open then stays dead (with a
+// machine's name in it: to and from that one only). "old": the
 // agentyard there knows no --shared. "slow": how long connecting takes.
 func standInSSH(dir string) {
 	is := func(what string) bool { _, err := os.Stat(filepath.Join(dir, what)); return err == nil }
@@ -36,7 +39,11 @@ func standInSSH(dir string) {
 		fmt.Fprintln(f, strings.Join(os.Args[1:], " "))
 		f.Close()
 	}
-	if is("dead") {
+	dead := func() bool {
+		b, err := os.ReadFile(filepath.Join(dir, "dead"))
+		return err == nil && (len(b) == 0 || slices.Contains(os.Args, string(b)))
+	}
+	if dead() {
 		time.Sleep(time.Hour)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "slow")); err == nil {
@@ -46,7 +53,7 @@ func standInSSH(dir string) {
 	_, cmd, _ := strings.Cut(os.Args[len(os.Args)-1], " pipe ")
 	sock, shared := strings.CutPrefix(cmd, "--shared ")
 	sock = strings.Trim(sock, `'"`)
-	net := &network{dead: func() bool { return is("dead") }}
+	net := &network{dead: dead}
 	if shared && !is("old") {
 		fmt.Print("Welcome to devbox!\n") // what a login shell may do
 		sharePipe(context.Background(), sock, net)
@@ -141,8 +148,14 @@ func newDevbox(t *testing.T) *devbox {
 	return d
 }
 
-func (d *devbox) set(what, to string) { os.WriteFile(filepath.Join(d.dir, what), []byte(to), 0o600) }
-func (d *devbox) unset(what string)   { os.Remove(filepath.Join(d.dir, what)) }
+// set is there at once and whole: an empty "dead" would be another word.
+func (d *devbox) set(what, to string) {
+	at := filepath.Join(d.dir, what)
+	os.WriteFile(at+".new", []byte(to), 0o600)
+	os.Rename(at+".new", at)
+}
+
+func (d *devbox) unset(what string) { os.Remove(filepath.Join(d.dir, what)) }
 
 func (d *devbox) runs() int {
 	b, _ := os.ReadFile(filepath.Join(d.dir, "runs"))
@@ -440,7 +453,7 @@ func TestDeadMachineHoldsNoOther(t *testing.T) {
 	if _, err := g.Reach(ctxFor(t, 20*time.Second), at); err != nil {
 		t.Fatal(err)
 	}
-	d.set("dead", "")
+	d.set("dead", "other")
 	dead := make(chan error, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -449,7 +462,6 @@ func TestDeadMachineHoldsNoOther(t *testing.T) {
 		dead <- err
 	}()
 	eventually(t, "it's tried", func() bool { return d.runs() == 2 })
-	d.unset("dead")
 	start := time.Now()
 	if _, err := g.Reach(ctxFor(t, 5*time.Second), at); err != nil || time.Since(start) > 2*time.Second {
 		t.Errorf("devbox: %v after %v", err, time.Since(start))
@@ -457,6 +469,22 @@ func TestDeadMachineHoldsNoOther(t *testing.T) {
 	cancel()
 	if err := <-dead; err == nil {
 		t.Error("reached a dead machine")
+	}
+}
+
+// One whose time is up as it asks a dead machine hasn't reached it.
+func TestNotReachedInTime(t *testing.T) {
+	d := newDevbox(t)
+	g, at := d.gui()
+	if _, err := g.Reach(ctxFor(t, 20*time.Second), at); err != nil {
+		t.Fatal(err)
+	}
+	d.set("dead", "devbox")
+	if _, err := g.Reach(ctxFor(t, 300*time.Millisecond), at); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("Reach: %v", err)
+	}
+	if err := g.CheckWay(ctxFor(t, 300*time.Millisecond), at); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("CheckWay: %v", err)
 	}
 }
 

@@ -203,6 +203,9 @@ func (g *GUI) through(ctx context.Context, t Target, wait time.Duration) (_ Targ
 		wins, err = g.windows(look, t)
 		hung := err != nil && look.Err() != nil && ctx.Err() == nil
 		cancel()
+		if err != nil && ctx.Err() != nil { // nobody knows whether the server is there
+			return t, nil, false, ctx.Err()
+		}
 		if !hung {
 			return t, wins, true, err
 		}

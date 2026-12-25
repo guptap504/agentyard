@@ -45,6 +45,7 @@ type world struct {
 	seen  map[string]map[int]string // an agent's processes, by PID: when each started
 	far   *far                      // another machine, nil for none
 	dirs  map[string]string         // folders that aren't in dir by their name: another machine's
+	ended atomic.Value              // the login (its key's name) providers refuse as ended
 	real  bool                      // TestRealHello: the user's own logins and the real providers
 }
 
@@ -55,9 +56,10 @@ var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis
 
 // about is what the test knows of a harness (testdata/logins/<name>).
 type about struct {
-	Key   string // its login on this computer, a fake one
-	API   string // the key of its API key mode
-	Model string // one to choose; "" to leave it at the default
+	Socket bool   // it keeps a WebSocket to its model open
+	Key    string // its login on this computer, a fake one
+	API    string // the key of its API key mode
+	Model  string // one to choose; "" to leave it at the default
 	// Asks are what it asks in its window before it's ready, and the keys
 	// that answer.
 	Asks []struct {
@@ -156,7 +158,7 @@ func newWorld(t *testing.T, names []string) *world {
 		w.realLogins()
 	}
 
-	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Placeholder: w.secretOf, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
+	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Placeholder: w.secretOf, Ended: func(name string) bool { e, _ := w.ended.Load().(string); return e != "" && e == name }, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
 	if err := w.front.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -471,6 +473,9 @@ func loginShell(vars map[string]string) map[string]string {
 	return map[string]string{".profile": sh.String(), ".bash_profile": sh.String(), ".zshenv": sh.String(), ".config/fish/conf.d/matrix.fish": fish.String()}
 }
 
+// loginFor is how long a login that's put there is good for.
+var loginFor = 8 * time.Hour
+
 func putLogin(home, h, key string, there bool) error {
 	return putFiles(filepath.Join("testdata", "logins", h, "home"), home, key, there)
 }
@@ -521,7 +526,7 @@ func putFiles(from, home, key string, there bool) error {
 		if err != nil {
 			return err
 		}
-		text := strings.NewReplacer("@KEY@", key, "@EXPIRES@", strconv.FormatInt(time.Now().Add(8*time.Hour).UnixMilli(), 10)).Replace(string(b))
+		text := strings.NewReplacer("@KEY@", key, "@EXPIRES@", strconv.FormatInt(time.Now().Add(loginFor).UnixMilli(), 10)).Replace(string(b))
 		return errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, []byte(text), 0o600))
 	})
 }

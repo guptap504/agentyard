@@ -4,8 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // An agent on another machine that uses this computer's login ("forward").
@@ -152,6 +156,11 @@ func (w *world) lent(talk func(string, func() (string, error)), c cell) {
 		}
 		time.Sleep(3 * time.Second) // an open WebSocket ends within two
 		_, err = w.says(c, "")
+		if err != nil && c.Isolation == "vm" && w.about[c.Harness].Socket {
+			// smolvm swaps the login in as a connection opens, and one that's
+			// open stays so: the copy is gone, and its next one has none.
+			had, err = had+" (asked once more over a connection from before)", nil
+		}
 		return "had " + strings.ReplaceAll(had, "\n", ", "), err
 	})
 	talk("allowed again", func() (string, error) {
@@ -167,4 +176,116 @@ func (w *world) lent(talk func(string, func() (string, error)), c cell) {
 		time.Sleep(2 * time.Second)
 		return w.says(c, c.Harness)
 	})
+}
+
+// TestRemoteLoginEnds is an agent on another machine whose login of this
+// computer's ends: once while this computer is away, once as it's signed out
+// here. It waits, the app says so (pictures in shots), and it goes on by
+// itself once there's a login again.
+func TestRemoteLoginEnds(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
+	}
+	own := harness.DefaultName()
+	c := cell{Name: "e01", Harness: own, Isolation: "none", Login: "forward", Host: farHost}
+	defer func(d time.Duration) { loginFor = d }(loginFor)
+	w := farWorld(t, target, []cell{c})
+	if w == nil {
+		return
+	}
+	c.Model = w.about[own].Model
+	r := &ran{w: w, row: row{cell: c}}
+	here := func(good time.Duration) error {
+		loginFor = good
+		return putLogin(w.in("h"), own, w.about[own].Key, good > 0)
+	}
+	// look takes the pictures and gives what they say of the login.
+	look := func(name string) string {
+		w.picture(name + " app")
+		var said []string
+		if err := w.show(c.addr()); err == nil {
+			w.picture(name + " agent")
+			said = append(said, w.texts())
+		}
+		if err := w.sheet(farHost); err == nil {
+			time.Sleep(3 * time.Second)
+			w.picture(name + " machine")
+			said = append(said, w.texts())
+		}
+		w.clear()
+		var out []string
+		for l := range strings.Lines(strings.Join(said, "\n")) {
+			if l = strings.TrimSpace(l); strings.Contains(l, "login") && !slices.Contains(out, l) {
+				out = append(out, l)
+			}
+		}
+		there, _ := w.far.run(farAy+" status 2>&1 | grep -i 'login\\|notice'", "")
+		return strings.Join(out, "\n") + "\nstatus there: " + there
+	}
+	r.do("start", true, func() (string, error) {
+		if err := errors.Join(here(5*time.Minute), w.addMachine(farHost, "far"), w.standsIn(c)); err != nil {
+			return "", err
+		}
+		return "", w.start(c)
+	})
+	if r.bad {
+		w.picture(c.Name)
+		t.FailNow()
+	}
+	ended := func() (string, error) {
+		return "", w.until(6*time.Minute, "its login there over", func() (bool, string) {
+			s, _ := w.far.run(farAy+" status", "")
+			return strings.Contains(s, "wait for "), tail(s, 500)
+		})
+	}
+	waits := func(name string) (string, error) {
+		w.ended.Store(own) // as its provider has it
+		defer w.ended.Store("")
+		if _, err := w.says(c, ""); err != nil {
+			return "", err
+		}
+		s, _ := w.far.screen(c.Name)
+		return look(name) + "\nits window: " + tail(s, 600), nil
+	}
+	goesOn := func() (string, error) {
+		if err := w.until(2*time.Minute, "a login there that's good", func() (bool, string) {
+			s, _ := w.far.run(farAy+" status", "")
+			return !strings.Contains(s, "wait for "), tail(s, 500)
+		}); err != nil {
+			return "", err
+		}
+		note, err := w.says(c, own)
+		return note + look("goes on"), err
+	}
+	r.do("ends while this computer is away", false, func() (string, error) {
+		w.far.cut(false)
+		defer w.far.mend()
+		if _, err := ended(); err != nil {
+			return "", err
+		}
+		return waits("away")
+	})
+	r.do("back, with a new login", false, func() (string, error) {
+		if err := here(5 * time.Minute); err != nil {
+			return "", err
+		}
+		return goesOn()
+	})
+	r.do("signed out here", false, func() (string, error) {
+		if err := here(0); err != nil {
+			return "", err
+		}
+		if _, err := ended(); err != nil {
+			return "", err
+		}
+		return waits("signed out")
+	})
+	r.do("signed in again", false, func() (string, error) {
+		if err := here(8 * time.Hour); err != nil {
+			return "", err
+		}
+		return goesOn()
+	})
+	t.Log("\n" + table([]row{r.row}))
 }

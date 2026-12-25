@@ -96,25 +96,23 @@ func splitSnapshot(pre []byte, nonce uint64) (snap []byte, first json.RawMessage
 // saved cursor, which would put the detach line in the wrong place.
 type screenModes struct{ alt bool }
 
-var (
-	altOn  = [][]byte{[]byte("\x1b[?1049h"), []byte("\x1b[?1047h"), []byte("\x1b[?47h")}
-	altOff = [][]byte{[]byte("\x1b[?1049l"), []byte("\x1b[?1047l"), []byte("\x1b[?47l")}
-)
+// altModes are the private modes that turn the alternate screen on (h) and
+// off (l).
+var altModes = []string{"1049", "1047", "47"}
 
+// see reads each output there is, so it only stops at what may be a mode.
 func (m *screenModes) see(b []byte) {
-	last := func(seqs [][]byte) int {
-		n := -1
-		for _, s := range seqs {
-			n = max(n, bytes.LastIndex(b, s))
+	for {
+		_, after, ok := bytes.Cut(b, []byte("\x1b[?"))
+		if !ok {
+			return
 		}
-		return n
-	}
-	on, off := last(altOn), last(altOff)
-	switch {
-	case on > off:
-		m.alt = true
-	case off > on:
-		m.alt = false
+		b = after
+		for _, n := range altModes {
+			if len(b) > len(n) && string(b[:len(n)]) == n && (b[len(n)] == 'h' || b[len(n)] == 'l') {
+				m.alt = b[len(n)] == 'h'
+			}
+		}
 	}
 }
 

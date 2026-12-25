@@ -3,6 +3,7 @@ package add_test
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
@@ -57,6 +58,25 @@ func TestAddHere(t *testing.T) {
 	}
 	if v := settings(r, "my-shop"); v.Description != "Sells things" || len(v.Egress) != 1 || len(v.Toolchains) != 1 {
 		t.Errorf("settings %+v", v)
+	}
+}
+
+// "Add and start" starts it also while the daemon hasn't said yet that it's
+// stopped: the app then takes it for one that runs.
+func TestAddStartsBeforeItsStateIsKnown(t *testing.T) {
+	for _, slow := range []bool{false, true} {
+		r := rig(t, func(m *coretest.Mesh) { m.Untold = map[string]bool{} })
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		r.Fill("Folder", "~/code/new")
+		r.Click("Check")
+		if slow { // its page is still asking for the session of a running agent
+			time.AfterFunc(500*time.Millisecond, r.Daemon.Hold("OpenRunning"))
+		}
+		r.Click("Add and start new")
+		r.Called("Add new")
+		r.Until("its start", func() bool { return r.Daemon.Called("Open new") })
+		r.Until("its session", func() bool { return r.App.PeekTabs("new").Windows != nil })
 	}
 }
 

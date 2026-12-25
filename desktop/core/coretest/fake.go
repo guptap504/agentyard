@@ -77,6 +77,10 @@ type Mesh struct {
 	Asks     map[string][]spec.RepoChange
 	PlanAsks map[string][]spec.RepoChange
 	Refused  map[string]bool
+	// Untold, unless nil, has Add as a daemon that hasn't said yet that the
+	// new agent is stopped: its state is unknown until it's opened. They're
+	// in it.
+	Untold map[string]bool
 	// Needs is what an agent's login lacks, by its address, or a harness's
 	// own on a machine, by "harness" or "harness@host". SignIns are those
 	// under way, by the latter; a test says how they go.
@@ -880,6 +884,9 @@ func (f *Fake) Add(ctx context.Context, p ui.AddPlan) error {
 		if host := p.Request.Host; host != "" {
 			c.Address, c.Host = p.Name+"@"+host, &host
 		}
+		if m.Untold != nil {
+			c.State, m.Untold[c.Address] = state.Unknown, true
+		}
 		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), c)
 		if x := m.PlanAsks[p.Dir]; x != nil {
 			if m.Asks == nil {
@@ -1102,9 +1109,10 @@ func (f *Fake) Open(ctx context.Context, agent string) (cli.Target, error) {
 		if c == nil {
 			return fmt.Errorf("no agent %q", agent)
 		}
-		started := c.State == state.Stopped
+		started := c.State == state.Stopped || m.Untold[agent]
 		if started {
 			c.State = state.Idle
+			delete(m.Untold, agent)
 		}
 		if len(m.Windows[agent]) == 0 {
 			m.Windows[agent] = []ui.Window{{ID: "w-" + agent, Label: agent, Active: true}}
@@ -1122,7 +1130,7 @@ func (f *Fake) OpenRunning(ctx context.Context, agent string) (cli.Target, error
 	}
 	f.mu.Lock()
 	c := f.Mesh.card(agent)
-	stopped := f.gone || f.died || c != nil && c.State == state.Stopped
+	stopped := f.gone || f.died || c != nil && (c.State == state.Stopped || f.Mesh.Untold[agent])
 	f.mu.Unlock()
 	if stopped {
 		return cli.Target{}, cli.ErrNotRunning

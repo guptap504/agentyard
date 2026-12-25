@@ -139,8 +139,9 @@ func (w *world) asksReally(c cell) row {
 	r.do("the login only in agentyard's secrets", false, func() (string, error) {
 		out, err := w.far.run(`cd ~ && for f in ~/@AY/secrets/*; do
 	case "$f" in *.json|*.header) continue;; esac
-	[ -s "$f" ] && grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
-done | sort -u; true`, "")
+	[ -s "$f" ] || continue
+	grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
+done | sort -u; [ -n "$(ls ~/@AY/secrets/*.meta.json 2>/dev/null)" ] || echo "none of the secrets: there are none"; true`, "")
 		if err == nil && strings.TrimSpace(out) != "" {
 			err = errors.New("it's in " + out)
 		}

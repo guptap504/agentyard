@@ -85,7 +85,7 @@ func TestSpaces(t *testing.T) {
 		return "", err
 	})
 	r.do("untouched", false, untouched)
-	start := func() (string, error) {
+	start := func(c cell) (string, error) {
 		w.pass.Store(true)
 		defer w.pass.Store(false)
 		if err := w.standsIn(c); err != nil {
@@ -93,7 +93,7 @@ func TestSpaces(t *testing.T) {
 		}
 		return "", w.start(c)
 	}
-	r.do("an agent", true, start)
+	r.do("an agent", true, func() (string, error) { return start(c) })
 	r.do("hello", false, func() (string, error) {
 		from := w.logAt()
 		note, err := w.hello(c)
@@ -127,7 +127,14 @@ func TestSpaces(t *testing.T) {
 		if !strings.Contains(out, "~/"+other) || strings.Contains(out, c.Name) {
 			return "", errors.New("it says: " + out)
 		}
-		return tail(out, 900), w.workThere(other, second)
+		if err := w.workThere(other, second); err != nil {
+			return "", err
+		}
+		up, err := w.ayIn(at, "up") // its daemon, which links
+		if err == nil {
+			err = w.seesUp(at)
+		}
+		return tail(out, 900) + tail(up, 200), err
 	})
 	defer func() {
 		if out, err := w.ayIn(at, "down"); err != nil {
@@ -200,7 +207,9 @@ func TestSpaces(t *testing.T) {
 				return "", err
 			}
 			if i == 0 {
-				if note, err := start(); err != nil {
+				again := c // its project folder is still there
+				again.Name = "s02"
+				if note, err := start(again); err != nil {
 					return note, err
 				}
 			}

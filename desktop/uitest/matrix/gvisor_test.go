@@ -14,6 +14,16 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
+// images are where a sandbox's image comes from: the daemon pulls it itself,
+// through the test's proxy (smolvm, for a VM's, goes past it).
+var images = []string{"index.docker.io", "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "production.cloudfront.docker.com", "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com"}
+
+func openImages(t *testing.T) {
+	was := downloads
+	downloads = append(slices.Clone(was), images...)
+	t.Cleanup(func() { downloads = was })
+}
+
 // TestGVisor makes an agent of every harness in a gVisor sandbox, by clicks:
 // the sandbox of a Linux machine without a hypervisor. AGENTYARD_MATRIX_DIR
 // must be under /home, where Ubuntu's AppArmor lets agentyard's runsc run.
@@ -22,6 +32,7 @@ func TestGVisor(t *testing.T) {
 		t.Skip("gVisor runs only on Linux")
 	}
 	cells := []cell{{Login: "reuse"}, {Login: "api_key"}, {Login: "login"}, {Login: "api_key", NoLogin: true}}
+	openImages(t)
 	w := newWorld(t, append([]string{mate}, names("g", len(harness.Names()))...))
 	w.open()
 	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
@@ -99,6 +110,7 @@ func TestGVisorSettings(t *testing.T) {
 	if goos != "linux" {
 		t.Skip("gVisor runs only on Linux")
 	}
+	openImages(t)
 	w := newWorld(t, []string{"s1"})
 	w.vms = os.Getenv("AGENTYARD_MATRIX_VM") != ""
 	w.open()

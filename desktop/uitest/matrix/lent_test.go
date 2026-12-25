@@ -85,6 +85,9 @@ func (w *world) lentTo(c cell) (string, error) {
 // has it with this computer's login or, with no key, a while for none.
 func (w *world) says(c cell, key string) (string, error) {
 	from := w.logAt()
+	if w.far.set.There != "" {
+		return w.saysThere(c, key)
+	}
 	rex := `R=~/@AY/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); r() { "$R" -S "unix://$HOME/@AY/rex/_server.sock" --autostart=false "$@"; }; `
 	enter := `r send-key -s ` + quote(c.Name) + ` enter`
 	if out, err := w.far.run(rex+`r send -s `+quote(c.Name)+` ping-one && sleep 1 && `+enter, ""); err != nil {

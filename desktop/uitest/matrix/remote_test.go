@@ -86,12 +86,22 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.reach(target); err != nil {
 		t.Fatal(err)
 	}
-	dry, err := w.far.run(`echo "home $(cd ~ && pwd -P)"; echo "account $(id -un), real home ${MATRIX_REAL:-?}"; for x in "$HOME" "$AGENTYARD_HOME" "$SMOLVM_DATA_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" ~/@AY/bin/agentyard; do echo "writes $x"; done; env | grep -i "agentyard\|smolvm" | sed 's/=.*//' | sort | tr '\n' ' '; uname -sm; free -m 2>/dev/null | head -2; df -h "$HOME" | tail -1`, "")
+	dry, err := "", error(nil)
+	if w.far.set.There != "" {
+		dry, err = w.far.do("dry")
+		free, ferr := w.far.do("memory")
+		dry, err = dry+"free memory, MB: "+free, errors.Join(err, ferr)
+	} else {
+		dry, err = w.far.run(`echo "home $(cd ~ && pwd -P)"; echo "account $(id -un), real home ${MATRIX_REAL:-?}"; for x in "$HOME" "$AGENTYARD_HOME" "$SMOLVM_DATA_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" ~/@AY/bin/agentyard; do echo "writes $x"; done; env | grep -i "agentyard\|smolvm" | sed 's/=.*//' | sort | tr '\n' ' '; uname -sm; free -m 2>/dev/null | head -2; df -h "$HOME" | tail -1`, "")
+	}
 	t.Logf("on %s, before anything is started:\n%s", target, dry)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for l := range strings.Lines(dry) {
+		if w.far.set.There != "" { // it has said no by itself
+			break
+		}
 		if p, ok := strings.CutPrefix(strings.TrimSpace(l), "writes "); ok && p != w.far.set.Dir && !strings.HasPrefix(p, w.far.set.Dir+"/") {
 			t.Fatalf("%s isn't in the throwaway home", p)
 		}
@@ -99,6 +109,7 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if os.Getenv("AGENTYARD_MATRIX_DRY") != "" {
 		return nil
 	}
+	w.far.roomy()
 	if err := w.far.furnish(); err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +256,17 @@ func (w *world) nothingThere() error {
 		}
 		return nil
 	}
-	return w.until(10*time.Second, "nothing of ours there", func() (bool, string) {
+	return w.until(20*time.Second, "nothing of ours there", func() (bool, string) {
+		if w.far.set.There != "" {
+			out, err := w.far.run("ls -d ~/@AY 2>/dev/null; true", "")
+			ps, perr := w.far.procs("all")
+			for _, p := range ps {
+				if strings.Contains(p.Command, `\`+w.far.home+`\`) {
+					out += fmt.Sprintf("%d %.200s\n", p.PID, p.Command)
+				}
+			}
+			return err == nil && perr == nil && strings.TrimSpace(out) == "", fmt.Sprint(tail(out, 600), err, perr)
+		}
 		out, err := w.far.run(`ls -d ~/@AY 2>/dev/null; ps -axww -o pid=,command= | grep -F "$HOME/@AY" | grep -v "grep\|/bin/sh -c\|base64"; true`, "")
 		return err == nil && strings.TrimSpace(out) == "", fmt.Sprint(tail(out, 600), err)
 	})
@@ -270,16 +291,19 @@ func (w *world) reach(target string) error {
 		}
 		f.set.SSH, f.set.Host, f.set.Agent, f.set.Config = ssh, target, os.Getenv("SSH_AUTH_SOCK"), os.Getenv("AGENTYARD_MATRIX_FAR_CONFIG")
 	}
+	f.set.There = os.Getenv("AGENTYARD_MATRIX_FAR_THERE")
 	if err := f.named(); err != nil {
 		return err
 	}
-	if why := confined(f.set.Dir); why != "" {
+	if why := f.set.confined(); why != "" {
 		return fmt.Errorf("AGENTYARD_MATRIX_FAR_DIR %q can't be the home there: %s", f.set.Dir, why)
 	}
 	port := w.at[strings.LastIndex(w.at, ":")+1:]
 	e := w.providers()
 	for k, v := range e { // the same, with the far side's files
-		e[k] = strings.ReplaceAll(filepath.ToSlash(v), filepath.ToSlash(w.in("p")), f.in("p"))
+		if was := filepath.ToSlash(v); strings.Contains(was, filepath.ToSlash(w.in("p"))) {
+			e[k] = f.typed(strings.ReplaceAll(was, filepath.ToSlash(w.in("p")), f.in("p")))
+		}
 	}
 	f.set.Env = e
 	b, err := json.Marshal(f.set)
@@ -288,6 +312,11 @@ func (w *world) reach(target string) error {
 	}
 	w.put(w.in("b", "ssh.json"), string(b))
 	w.far = f
+	if f.set.There != "" {
+		if err := f.setUp(); err != nil {
+			return err
+		}
+	}
 	if f.set.SSH == "" || os.Getenv("AGENTYARD_MATRIX_PORT") != "" {
 		return nil
 	}
@@ -313,10 +342,17 @@ func (f *far) named() error {
 // this computer's folder in that home.
 func (f *far) run(script, stdin string) (string, error) {
 	script = strings.ReplaceAll(script, "@AY", f.home)
+	if f.set.There != "" {
+		script = inSh + b64(strings.ReplaceAll(script, "-exec cksum ", "-exec b2sum "))
+	}
+	return f.command(script, stdin)
+}
+
+func (f *far) command(script, stdin string) (string, error) {
 	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", script)
 	c.Stdin, c.Env = strings.NewReader(stdin), append(c.Env, cutFile+"=no")
 	c.WaitDelay = time.Second
-	stop := time.AfterFunc(3*time.Minute, func() { _ = c.Process.Kill() })
+	stop := time.AfterFunc(8*time.Minute, func() { _ = c.Process.Kill() })
 	defer stop.Stop()
 	var out, bad strings.Builder
 	c.Stdout, c.Stderr = &out, &bad
@@ -358,7 +394,11 @@ func (f *far) furnish() error {
 		return err
 	}
 	errs := []error{f.put(f.in("p", "ca.pem"), string(ca))}
-	_, err = f.run(`cat /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem 2>/dev/null > ~/p/roots.pem; cat ~/p/ca.pem >> ~/p/roots.pem`, "")
+	if f.set.There != "" { // Windows keeps its roots in no file
+		roots, rerr := os.ReadFile(f.w.in("p", "roots.pem"))
+		errs = append(errs, rerr, f.put(f.in("p", "roots.pem"), string(roots)))
+	}
+	_, err = f.run(`[ -s ~/p/roots.pem ] || cat /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem 2>/dev/null > ~/p/roots.pem; cat ~/p/ca.pem >> ~/p/roots.pem`, "")
 	errs = append(errs, err, f.put(f.in(".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"))
 	var pat strings.Builder
 	for h, a := range f.w.about {
@@ -421,6 +461,9 @@ func (f *far) logins(names ...string) error {
 			}
 		}
 	}
+	if f.set.There != "" { // it has none
+		return errors.Join(errs...)
+	}
 	for at, text := range loginShell(vars) {
 		errs = append(errs, f.put(f.in(at), text))
 	}
@@ -471,6 +514,9 @@ func (f *far) screen(session string) (string, error) {
 	if f.win {
 		return screenAt(filepath.Join(f.set.Dir, f.home), session)
 	}
+	if f.set.There != "" {
+		return f.do("screen", f.home, session)
+	}
 	out, err := f.run(`R=~/@AY/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/@AY/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
 	return plain(out), err
 }
@@ -495,6 +541,9 @@ func plain(s string) string {
 // environment (Codex on Linux) is found by Rex, and as the parent of
 // agentyard's helper in it, and any seen once, by PID and start time, for as long as it lives.
 func (f *far) of(name string) ([]string, error) {
+	if f.set.There != "" {
+		return f.ofThere(name)
+	}
 	var had []string
 	for pid, start := range f.seen[name] {
 		had = append(had, pid+" "+start)
@@ -581,6 +630,10 @@ func (f *far) end() {
 	}
 	if f.quiet != nil {
 		f.quiet()
+	}
+	if f.set.There != "" {
+		f.endThere()
+		return
 	}
 	out, err := f.run(`for a in ~/.agentyard ~/.agentyard-*; do [ -x "$a/bin/agentyard" ] && AGENTYARD_HOME="$a" "$a/bin/agentyard" down; done; sleep 1; for i in 1 2 3 4 5 6 7 8 9 10; do
 	n=$(ps -axww -o pid=,command= 2>/dev/null | grep -F "$HOME/" | grep -v "grep\|/bin/sh -c\|base64" || true)

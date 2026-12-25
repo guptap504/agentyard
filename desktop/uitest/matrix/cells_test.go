@@ -60,7 +60,7 @@ func (w *world) project(c cell) (dir string, had map[string]string, err error) {
 		if err := w.far.project(dir, name); err != nil {
 			return "", nil, err
 		}
-		return dir, w.far.contents(dir), nil
+		return w.far.typed(dir), w.far.contents(dir), nil
 	}
 	dir = w.in("w", name)
 	if c.Host != "" {
@@ -215,7 +215,7 @@ func (w *world) isolationAndLogin(c cell, dialog string) error {
 
 func (w *world) keyFile(c cell) string {
 	if c.Host != "" && !w.far.win {
-		return w.far.in("p", "key."+c.Harness)
+		return w.far.typed(w.far.in("p", "key."+c.Harness))
 	}
 	return w.in("p", "key."+c.Harness)
 }

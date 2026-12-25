@@ -69,6 +69,8 @@ func (h *Host) path(p string) string {
 	return filepath.Join(h.HomeDir, filepath.FromSlash(p))
 }
 
+var readCredential = osCredential // another in end-to-end tests (e2e.go)
+
 // Secret reads an OS credential store item: `security` on macOS, the
 // Credential Manager on Windows, `secret-tool` (libsecret) elsewhere. Its
 // errors name the item, never a value; a missing item wraps ErrNoLogin.
@@ -96,7 +98,7 @@ func (h *Host) Secret(ctx context.Context, it harness.SecretItem) ([]byte, error
 		}
 		read := h.Cred
 		if read == nil {
-			read = osCredential
+			read = readCredential
 		}
 		b, err := read(it.Target)
 		if err != nil {

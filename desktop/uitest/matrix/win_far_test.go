@@ -64,10 +64,24 @@ func winFar(s sshSettings, beside string, scp bool, args []string) int {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}()
-	cmd := exec.Command("cmd.exe")
-	asSshd(cmd, command)
+	if c, ok := strings.CutPrefix(command, coded); ok {
+		command = unb64(c)
+	}
+	if v, ok := strings.CutPrefix(command, verb); ok {
+		if err := thereDo(s, v); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
+	}
+	cmd, err := thereCommand(s, command)
+	if err != nil {
+		return no(err)
+	}
+	if s.There != "" {
+		quietly(cmd)
+	}
 	cmd.Dir = s.Dir
-	cmd.Env = winFarEnv(s)
 	in, err1 := cmd.StdinPipe()
 	out, err2 := cmd.StdoutPipe()
 	bad, err3 := cmd.StderrPipe()
@@ -124,6 +138,9 @@ func winFarEnv(s sshSettings) []string {
 	}
 	for k, v := range s.Env {
 		e[k] = v
+	}
+	if s.There != "" {
+		e["PATH"] = filepath.Join(filepath.Dir(s.There), "off") + ";" + e["PATH"]
 	}
 	var out []string
 	for k, v := range e {

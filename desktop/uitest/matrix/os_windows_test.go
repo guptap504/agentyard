@@ -11,6 +11,11 @@ var systemPath = os.Getenv("SystemRoot") + `\System32;` + os.Getenv("SystemRoot"
 // gitPath is the git the test was started with (a portable one, where none is
 // installed), else the usual one.
 func gitPath() string {
+	if self, err := os.Executable(); err == nil { // the one brought along with this program (win_there_test.go)
+		if at := filepath.Join(filepath.Dir(filepath.Dir(self)), "git", "cmd"); exists(at) {
+			return at
+		}
+	}
 	if p, err := exec.LookPath("git"); err == nil {
 		return filepath.Dir(p)
 	}

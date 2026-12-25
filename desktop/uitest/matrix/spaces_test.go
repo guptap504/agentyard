@@ -43,6 +43,7 @@ func TestSpaces(t *testing.T) {
 	w.logins(own)
 
 	var was map[string]string
+	theirHook := ""
 	r.do("its owner's agentyard", true, func() (string, error) {
 		// Their login has another key, to tell the two apart at the provider.
 		if err := errors.Join(w.far.logins(), w.far.files(filepath.Join("testdata", "logins", own, "home"), w.about[own].API, true),
@@ -56,7 +57,9 @@ func TestSpaces(t *testing.T) {
 			return "", err
 		}
 		out, err := w.far.run("cat ~/hooked", "")
-		if err != nil || !strings.Contains(out, ".agentyard/state/olga") {
+		theirHook = out
+		out = strings.ReplaceAll(out, "\x00", "") // PowerShell's UTF-16
+		if err != nil || !strings.Contains(out, ".agentyard/state/olga") && (w.far.set.There == "" || !strings.Contains(out, "started by")) {
 			return "", fmt.Errorf("the account's own hook didn't run for its own agent, so the test shows nothing: %v %s", err, out)
 		}
 		was, err = w.theirs()
@@ -121,7 +124,7 @@ func TestSpaces(t *testing.T) {
 	})
 	r.do("nothing of the account's in it", false, func() (string, error) {
 		out, err := w.far.run("cat ~/hooked", "")
-		if strings.Contains(out, mine) {
+		if strings.Contains(out, mine) || out != theirHook {
 			err = errors.New("the owner's hook ran in our agent: " + out)
 		}
 		return "", err
@@ -249,7 +252,11 @@ func TestSpaces(t *testing.T) {
 			return "", err
 		}
 		w.picture("spaces unreachable")
-		wipe := "~/" + mine + "/bin/agentyard space remove --for " + strings.TrimPrefix(mine, ".agentyard-")
+		me := strings.TrimPrefix(mine, ".agentyard-")
+		wipe := "~/" + mine + "/bin/agentyard space remove --for " + me
+		if at := w.far.set.Dir + `\` + mine; w.far.set.There != "" {
+			wipe = `"` + at + `\bin\agentyard.exe" space remove --for ` + me + ` && rmdir /s /q "` + at + `"`
+		}
 		if !strings.Contains(said, wipe) || !strings.Contains(said, "can't be reached") {
 			return "", errors.New("the dialog says: " + tail(said, 900))
 		}
@@ -266,7 +273,11 @@ func TestSpaces(t *testing.T) {
 		if out, err := w.far.run("ls ~/@AY/space.json", ""); err != nil {
 			return "", fmt.Errorf("its folder went all the same: %w %s", err, out)
 		}
-		if out, err := w.far.run(wipe, ""); err != nil {
+		do := w.far.run
+		if w.far.set.There != "" { // for its own shell
+			do = w.far.command
+		}
+		if out, err := do(wipe, ""); err != nil {
 			return "", fmt.Errorf("the command it names: %w %s", err, out)
 		}
 		return wipe, w.nothingThere()
@@ -318,14 +329,23 @@ func (w *world) ayIn(home string, args ...string) (string, error) {
 func (w *world) installThere(home string) error {
 	out, err := w.far.run("uname -sm", "")
 	f := strings.Fields(out)
-	if err != nil || len(f) != 2 {
+	if err != nil || len(f) < 2 {
 		return fmt.Errorf("uname: %w %s", err, out)
+	}
+	if w.far.set.There != "" {
+		f = []string{"Windows", "x86_64"}
+		if strings.Contains(out, "ARM64") {
+			f[1] = "arm64"
+		}
 	}
 	arch := map[string]string{"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[f[1]]
 	linux := filepath.Join(filepath.Dir(w.bin), "linux-"+arch, "agentyard")
 	files := map[string]string{"agentyard": linux}
 	if f[0] == "Darwin" {
 		files = map[string]string{"agentyard": w.bin, "linux-" + arch + "/agentyard": linux}
+	}
+	if f[0] == "Windows" {
+		files = map[string]string{"agentyard.exe": filepath.Join(filepath.Dir(w.bin), "windows-"+arch, "agentyard.exe"), "linux-" + arch + "/agentyard": linux}
 	}
 	for at, from := range files {
 		b, err := os.ReadFile(from)
@@ -368,7 +388,13 @@ func (w *world) workThere(home string, c cell) error {
 		if home != ".agentyard" {
 			do(`F=~/@AY/mesh.yaml; awk '{ print } $0 == "  ` + c.Name + `:" { print "    auth: {` + c.Harness + `: {mode: api_key, api_key: \"file:` + w.far.in("p", "key."+c.Harness) + `\"}}" }' $F > $F.new && mv $F.new $F`)
 		}
-		do(ay + "up " + c.Name + " > ~/.tmp/up.log 2>&1 & sleep 1; true")
+		if up := ay + "up " + c.Name + " > ~/.tmp/up.log 2>&1"; w.far.set.There != "" { // Windows' sshd ends all that a command started with it
+			at := strings.ReplaceAll(up, "@AY", home)
+			go func() { _, _ = w.far.run(at, "") }()
+			time.Sleep(time.Second)
+		} else {
+			do(up + " & sleep 1; true")
+		}
 		if err != nil {
 			return
 		}
@@ -383,6 +409,11 @@ func (w *world) workThere(home string, c cell) error {
 				if strings.Contains(s, a.Sees) && !answered[i] {
 					answered[i] = true
 					for _, k := range a.Keys {
+						if w.far.set.There != "" {
+							_, _ = w.far.do("type", home, c.Name, map[string]string{"Enter": "\r", "Escape": "\x1b", "Down": "\x1b[B"}[k])
+							time.Sleep(time.Second)
+							continue
+						}
 						_, _ = w.far.run(`R=~/@AY/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/@AY/rex/_server.sock" --autostart=false send-key -s `+quote(c.Name)+` `+strings.ToLower(k), "")
 						time.Sleep(time.Second)
 					}
@@ -442,6 +473,15 @@ echo "version|$(~/.agentyard/bin/agentyard version)"`, "")
 	for l := range strings.Lines(out) {
 		if k, v, ok := strings.Cut(strings.TrimSpace(l), "|"); ok {
 			m[k] = v
+		}
+	}
+	if w.far.set.There != "" && err == nil {
+		var ps []proc
+		ps, err = w.far.procs("all")
+		for _, p := range ps {
+			if strings.Contains(p.Command, `\.agentyard\`) {
+				m[fmt.Sprintf("process %d", p.PID)] = p.Start + " " + p.Command
+			}
 		}
 	}
 	if err == nil && len(m) < 8 {

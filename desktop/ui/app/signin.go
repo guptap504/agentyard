@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // Before a start: the login the agent would have.
@@ -52,7 +53,12 @@ func (a *App) askLogin(agent string, restart bool, then func(bool, error)) {
 			then(true, nil)
 			return
 		}
-		a.showSignIn(a.newSignIn(agent, "", *n, func(start bool) { then(start, nil) }))
+		q := a.newSignIn(agent, "", *n, func(start bool) { then(start, nil) })
+		if a.SignIn.Peek() != nil {
+			a.showSignIn(q) // after that one
+			return
+		}
+		a.question(nil, "signin:"+agent, agent+" needs a login to start", func() { a.showSignIn(q) }, func() { then(false, nil) })
 	})
 }
 
@@ -68,6 +74,7 @@ func (a *App) SignInTo(harness, host string, then func()) { a.signInTo(harness, 
 func (a *App) SignInAgain(harness, host string, then func()) { a.signInTo(harness, host, true, then) }
 
 func (a *App) signInTo(harness, host string, again bool, then func()) {
+	over := kit.TopDialog()
 	Go(a, func() (*core.SignInNeed, error) { return a.Core.LoginNeed("", harness, host, again) }, func(n *core.SignInNeed, err error) {
 		switch {
 		case err != nil:
@@ -82,7 +89,7 @@ func (a *App) signInTo(harness, host string, again bool, then func()) {
 				}
 			})
 			q.again = again
-			a.showSignIn(q)
+			a.question(over, "signin:"+host+"/"+harness, "Sign in to "+n.Label, func() { a.showSignIn(q) }, func() {})
 		}
 	})
 }

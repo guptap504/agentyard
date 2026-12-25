@@ -89,14 +89,18 @@ func (a *App) ask(agent string, restart, look bool, then func(bool, error)) {
 		q := &RepoAsk{Agent: agent, Restart: restart, Look: look, Review: ui.NewSignalFunc(r, nil), Changed: ui.NewSignal(false), Fresh: ui.NewSignal(false), Call: a.NewCall(),
 			a: a, then: func(start bool) { then(start, nil) }}
 		if a.RepoSpec.Peek() != nil {
-			a.askNext = append(a.askNext, q) // one at a time
+			a.showAsk(q) // after that one
 			return
 		}
-		a.showAsk(q)
+		a.question(nil, "ask:"+agent, agent+" asks for what you haven't allowed", func() { a.showAsk(q) }, func() { then(false, nil) })
 	})
 }
 
 func (a *App) showAsk(q *RepoAsk) {
+	if a.RepoSpec.Peek() != nil { // one at a time
+		a.askNext = append(a.askNext, q)
+		return
+	}
 	q.settle()
 	a.RepoSpec.Set(q)
 }

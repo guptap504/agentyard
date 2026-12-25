@@ -335,7 +335,10 @@ func (a *App) Pending() int {
 // The shell calls it.
 func (a *App) Attach(c *ui.Context) {
 	a.ctx = c
-	a.waiting = nil // its toast went with the window
+	for _, w := range a.waiting { // its toast went with the window
+		a.Post(w.drop)
+	}
+	a.waiting = nil
 	if ts := a.toasts; c != nil && len(ts) > 0 {
 		a.toasts = nil
 		a.Post(func() { // not as its view is made

@@ -12,6 +12,8 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/signin"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
 // keyboard is what has it.
@@ -312,5 +314,76 @@ func TestSheetInALowWindow(t *testing.T) {
 	clean(t, r, "the sheet")
 	if n := ui.Untrack(kit.ToastRoom); n != 0 {
 		t.Errorf("the page leaves %.0f to them", n)
+	}
+}
+
+// What a slow check before a start asks doesn't open over a dialog the user
+// is in by then: it waits, says so, and comes once that closes. Dismissed, the
+// agent isn't started, and can be.
+func TestQuestionWaitsForTheDialog(t *testing.T) {
+	for _, c := range []struct{ name, method, waits, asks string }{
+		{"what it asks for", "RepoSpec", "billing asks for what you haven't allowed", "Start billing with what it asks for?"},
+		{"its login", "SignIn", "billing needs a login to start", "is set to reuse that login"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := rig(t, 1280, 800, func(m *coretest.Mesh) {
+				if c.method == "RepoSpec" {
+					m.Asks = map[string][]spec.RepoChange{"billing": {{Key: "egress", Name: "Host it may reach", New: "db.example.com", Widens: true}}}
+				} else {
+					m.Needs = map[string]*signin.Need{"billing": need("billing", 0)}
+				}
+			})
+			late := func() {
+				release := r.Daemon.Hold(c.method)
+				r.App.Open("billing")
+				r.Frame()
+				r.App.Settings.Set(true)
+				r.Frame()
+				release()
+				r.Until("its answer", func() bool { return r.HasText(c.waits) || r.HasText(c.asks) })
+				r.Settle()
+				if n := look(r.Tester).modals(); n != 1 || r.HasText(c.asks) {
+					t.Fatalf("%d dialogs over the window", n)
+				}
+				r.Has(c.waits, "Next, once you close what's open here.")
+			}
+			late()
+			clean(t, r, "waiting")
+			r.App.Settings.Set(false)
+			r.Settle()
+			if n := look(r.Tester).modals(); n != 1 || !r.HasText(c.asks) {
+				t.Fatalf("closed: %d dialogs", n)
+			}
+			r.Hasnt(c.waits)
+			r.Key(0, ui.KeyEscape)
+			r.Settle()
+
+			late()
+			for _, id := range []string{"ask:billing", "signin:billing"} {
+				r.App.CloseToast(id)
+			}
+			r.Settle()
+			r.App.Settings.Set(false)
+			r.Settle()
+			r.Hasnt(c.asks)
+			if r.Daemon.Called("Open") {
+				t.Error("it started")
+			}
+			r.App.Open("billing")
+			r.Settle()
+			r.Has(c.asks)
+		})
+	}
+}
+
+// A sign-in asked for in a form does open over it.
+func TestSignInOverItsForm(t *testing.T) {
+	r := rig(t, 1280, 800, nil)
+	r.App.Settings.Set(true)
+	r.Settle()
+	r.App.SignInAgain("claude", "", func() {})
+	r.Settle()
+	if n := look(r.Tester).modals(); n != 2 || r.App.SignIn.Peek() == nil {
+		t.Errorf("%d dialogs", n)
 	}
 }

@@ -686,7 +686,7 @@ func (d *Daemon) foundText(ctx context.Context, a harness.Adapter) string {
 // loginChanged has every cached look at the logins look again.
 func (d *Daemon) loginChanged() {
 	d.hostLogin.mu.Lock()
-	d.hostLogin.list = nil
+	d.hostLogin.seen = nil
 	d.hostLogin.mu.Unlock()
 	if d.loginCheck != nil {
 		d.loginCheck.Forget()

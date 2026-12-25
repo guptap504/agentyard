@@ -189,7 +189,7 @@ type Daemon struct {
 	hostEnv      *creds.Host
 	loginCheck   *creds.HostLoginCheck
 	signins      signIns
-	hostLogin    loginCache      // hostLogins, for a minute
+	hostLogin    loginCache      // hostLogins, for a while
 	unisolated   bool            // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   map[string]bool // per harness: its login refresh loop runs
 	startRefresh func(harness string)

@@ -472,3 +472,40 @@ func TestTipOfAViewMade(t *testing.T) {
 		t.Errorf("written as the view was made: %q", w)
 	}
 }
+
+// A dialog that breaks with a tooltip up, of the button in it that has the
+// focus: hiding the one closes the other.
+func TestBreaksWithATooltipUp(t *testing.T) {
+	bug := NewSignal(false)
+	open := NewSignal(true)
+	tt := NewTester(func() {
+		Errored(func(err error, _ func()) { Text("it broke") }, func() {
+			DialogBase(open, func(_, _ Element) {
+				ButtonBase().Label("other").Children(func() { Text("other") })
+				ButtonBase().Label("field").Tooltip("the tip").Children(func() { Text("field") })
+			})
+			Text(func() string {
+				if bug.Get() {
+					panic("planted")
+				}
+				return "fine"
+			})
+		})
+	}, 300, 300)
+	tt.Advance(time.Second)
+	tt.Key(0, KeyTab)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the tip") {
+		t.Fatalf("no tip: %q", tt.Texts())
+	}
+	bug.Set(true)
+	tt.Advance(time.Second)
+	if !showsText(tt, "it broke") || showsText(tt, "the tip") {
+		t.Errorf("%q", tt.Texts())
+	}
+	bug.Set(false)
+	tt.Advance(time.Second)
+	if !showsText(tt, "field") || showsText(tt, "it broke") {
+		t.Errorf("mended: %q", tt.Texts())
+	}
+}

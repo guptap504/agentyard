@@ -244,10 +244,11 @@ func TestParseLogin(t *testing.T) {
 
 func TestTranslateModelRequest(t *testing.T) {
 	for in, want := range map[string]harness.Event{
-		`{"session_id":"s","thread_id":"s","status":"failed","error":"unexpected status 402"}`: {Kind: harness.RequestFailed, Error: "unexpected status 402", SessionID: "s"},
-		`{"session_id":"s","thread_id":"s","status":"failed"}`:                                 {Kind: harness.RequestFailed, Error: "a model request failed", SessionID: "s"},
-		`{"session_id":"s","thread_id":"s","status":"completed"}`:                              {Kind: harness.Other, SessionID: "s"},
-		`{"session_id":"s","thread_id":"t2","status":"failed","error":"x"}`:                    {Kind: harness.RequestFailed, Error: "x", SessionID: "s", Subagent: true},
+		`{"session_id":"s","thread_id":"s","status":"failed","error":"unexpected status 402"}`:                               {Kind: harness.RequestFailed, Error: "unexpected status 402", SessionID: "s"},
+		`{"session_id":"s","thread_id":"s","status":"failed"}`:                                                               {Kind: harness.RequestFailed, Error: "a model request failed", SessionID: "s"},
+		`{"session_id":"s","status":"failed","error":"error sending request for url (https://auth.openai.com/oauth/token)"}`: {Kind: harness.RequestFailed, Error: "error sending request for url (https://auth.openai.com/oauth/token): " + codex.Refused, SessionID: "s"},
+		`{"session_id":"s","thread_id":"s","status":"completed"}`:                                                            {Kind: harness.Other, SessionID: "s"},
+		`{"session_id":"s","thread_id":"t2","status":"failed","error":"x"}`:                                                  {Kind: harness.RequestFailed, Error: "x", SessionID: "s", Subagent: true},
 	} {
 		want.Name = "PostModelRequest"
 		if _, _, evs := codex.Translate("PostModelRequest", []byte(in)); len(evs) != 1 || evs[0] != want {

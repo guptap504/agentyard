@@ -372,3 +372,14 @@ func TestProgressColdSpawnRendered(t *testing.T) {
 		}
 	}
 }
+
+// A session full of tabs is no stopped Rex server.
+func TestHintWhenItsSessionIsFull(t *testing.T) {
+	full := errors.New("rex window new: Error: limit reached: the session already has its maximum of 64 windows; close one before opening another (status=409 code=conflict)")
+	if h := failHint(nil, progress.StepRex, "web", full); !strings.Contains(h, "close some of its tabs") {
+		t.Errorf("hint %q", h)
+	}
+	if h := failHint(nil, progress.StepRex, "web", errors.New("connection refused")); !strings.Contains(h, "Rex server running") {
+		t.Errorf("hint %q", h)
+	}
+}

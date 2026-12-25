@@ -227,6 +227,15 @@ func TestPortsSandbox(t *testing.T) {
 		t.Fatalf("web's VM is %q, without its home's prefix", webVM(d))
 	}
 
+	// Ports there when an agent is first read are no news: these open later.
+	waitFor(t, func() bool {
+		m := d.ports()
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		_, read := m.views["web"]
+		return read
+	})
+
 	vite, stopVite := echo(t)
 	node, stopNode := echo(t)
 	defer stopNode()

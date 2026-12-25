@@ -1110,12 +1110,42 @@ func (r *Repo) Push(ctx context.Context) error {
 		if err := r.Seen.agrees(st.PushTo, st.PushURL); err != nil { // once more: it's this one that's pushed to
 			return err
 		}
+		if err := r.refuseLFS(ctx, st.Branch, st.Remote); err != nil {
+			return err
+		}
 		dest := "refs/heads/" + strings.TrimPrefix(st.PushTo, st.Remote+"/")
 		if _, err = r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "push", "--quiet", "--no-verify", st.Remote, "refs/heads/"+st.Branch+":"+dest); err != nil || st.Upstream != "" {
 			return err
 		}
 		return r.setUpstream(ctx, st.Branch, st.Remote)
 	})
+}
+
+// refuseLFS refuses a push of commits with files in Git LFS. LFS's own
+// pre-push hook uploads those files, and no hook runs here: the remote would
+// have pointers to files that nobody can get. Nor can agentyard run LFS for
+// it: the project's .lfsconfig, which the agent can write, says where the
+// files go.
+func (r *Repo) refuseLFS(ctx context.Context, branch, remote string) error {
+	names, err := r.gitOut(ctx, nil, nil, "log", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=AM", "refs/heads/"+branch, "--not", "--remotes="+remote)
+	if err != nil || len(names) == 0 {
+		return err
+	}
+	up, err := r.git(ctx, nil, "rev-parse", "--show-cdup")
+	if err != nil {
+		return err
+	}
+	out, err := gitsafe.Feed(ctx, filepath.Join(r.dir, up), bytes.NewReader(names), nil, nil, "check-attr", "-z", "--stdin", "filter")
+	if err != nil {
+		return friendly(err)
+	}
+	f := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(f); i += 3 {
+		if f[i+2] == "lfs" {
+			return fmt.Errorf("%s is in Git LFS, and a push from here wouldn't upload it (agentyard runs no hooks): git push in a terminal there does", f[i])
+		}
+	}
+	return nil
 }
 
 // setUpstream is push -u's last step, in the repo's own config: the git that

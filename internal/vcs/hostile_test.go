@@ -568,9 +568,9 @@ func TestHelperLeftRunning(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the filter is sh")
 	}
-	you(t, "[filter \"lfs\"]\n\tclean = \"(sleep 8 >/dev/null </dev/null &); cat\"\n\tsmudge = cat")
+	you(t, "[filter \"slow\"]\n\tclean = \"(sleep 8 >/dev/null </dev/null &); cat\"\n\tsmudge = cat")
 	dir := repo(t)
-	write(t, filepath.Join(dir, ".gitattributes"), "a.txt filter=lfs\n")
+	write(t, filepath.Join(dir, ".gitattributes"), "a.txt filter=slow\n")
 	write(t, filepath.Join(dir, "a.txt"), "A\n")
 	start := time.Now()
 	nothing(t, open(t, dir).Stage(context.Background(), []string{"a.txt"}))

@@ -256,6 +256,15 @@ type hookInput struct {
 	Error    string `json:"error"`
 }
 
+// Refused is added to a failed request's error when OpenAI refused the login:
+// Codex says only that it couldn't renew it, or in a sandbox that it can't
+// reach auth.openai.com, which it never may.
+const Refused = "OpenAI refused the host login this agent reuses, which agentyard never renews itself: use codex on the host (it renews its own sign-in), or codex login there, then restart the agent"
+
+func loginRefused(e string) bool {
+	return slices.ContainsFunc([]string{"auth.openai.com/oauth/token", "access token could not be refreshed"}, func(w string) bool { return strings.Contains(e, w) })
+}
+
 // userExits are SessionEnd reasons that mean the user quit.
 var userExits = []string{"exit", "quit", "logout", "prompt_input_exit", "user_exit"}
 
@@ -292,6 +301,9 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 			ev.Kind, ev.Error = harness.RequestFailed, in.Error
 			if ev.Error == "" {
 				ev.Error = "a model request failed"
+			}
+			if loginRefused(ev.Error) {
+				ev.Error = strings.TrimSuffix(ev.Error, ".") + ": " + Refused
 			}
 		}
 	case "Stop":

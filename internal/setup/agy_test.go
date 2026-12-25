@@ -3,6 +3,7 @@ package setup
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,5 +122,20 @@ func TestAgyHostScripts(t *testing.T) {
 	}
 	if strings.Contains(h.Script, "sudo") || strings.Contains(h.WinScript, "RunAs") {
 		t.Error("a host install must never need root")
+	}
+}
+
+// An installer that fails says why, in its last words.
+func TestFailedInstallerSaysWhy(t *testing.T) {
+	m := agyMachine(t)
+	run := m.o.Run
+	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "sh" && len(args) > 3 && args[2] == "install-agy" {
+			return nil, &exec.ExitError{Stderr: []byte("downloading\nError: EACCES: permission denied, mkdir '/home/me/.config'\n")}
+		}
+		return run(ctx, name, args...)
+	}
+	if _, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "agy"); err == nil || !strings.HasSuffix(err.Error(), "permission denied, mkdir '/home/me/.config'") {
+		t.Errorf("%v", err)
 	}
 }

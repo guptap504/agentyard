@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -18,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/copilot"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 type fakeCreds struct{ n int }
@@ -157,6 +159,7 @@ func TestTranslate(t *testing.T) {
 		{"postToolUse", `{"toolName":"bash"}`, harness.Event{Kind: harness.ToolEnd, Tool: "bash"}},
 		{"postToolUseFailure", `{"toolName":"slow-sleep","error":"MCP error -32001: Request timed out"}`, harness.Event{Kind: harness.ToolEnd, Tool: "slow-sleep", Error: "MCP error -32001: Request timed out"}},
 		{"postToolUseFailure", `{"error":{"message":"boom"}}`, harness.Event{Kind: harness.ToolEnd, Error: "boom"}},
+		{"errorOccurred", `{"error":{"message":"{\"code\":null,\"message\":\"You have no quota\",\"type\":\"server_error\"}"}}`, harness.Event{Kind: harness.Other, Error: "You have no quota"}},
 		{"permissionRequest", `{"toolName":"bash"}`, harness.Event{Kind: harness.Other, Tool: "bash"}},
 		{"notification", `{"notification_type":"permission_prompt","title":"Permission needed"}`, harness.Event{Kind: harness.PermissionAsked}},
 		{"notification", `{"notification_type":"idle_prompt"}`, harness.Event{Kind: harness.IdleNote}},
@@ -455,5 +458,17 @@ func TestHasConversation(t *testing.T) {
 	os.WriteFile(filepath.Join(copilot.ConfigDir(dir), "session-state", "abc", "events.jsonl"), []byte("{}\n"), 0o600)
 	if !(copilot.Adapter{}).HasConversation(dir, "") {
 		t.Error("a session")
+	}
+}
+
+// Rate limited, Copilot 1.0.129 asks "Switch to Copilot Fusion mode?" with
+// a status that says blocked and no hook: the agent waits for the user.
+func TestADialogWithNoHookBlocks(t *testing.T) {
+	at := func(s int) time.Time { return time.Unix(int64(s), 0) }
+	m := state.New()
+	m.Apply(state.Event{Event: harness.Event{Kind: harness.PromptSubmitted}, At: at(1)})
+	m.Apply(state.OSC{State: "blocked", Kind: "question", At: at(60), BlocksAlone: copilot.Adapter{}.Status().BlocksAlone})
+	if got := m.State(at(90)); got != state.Blocked {
+		t.Errorf("%s, want blocked", got)
 	}
 }

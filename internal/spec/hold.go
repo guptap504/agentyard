@@ -157,9 +157,7 @@ var repoKeys = []repoKey{
 		hold: func(h *holding, k repoKey) {
 			tell(h, k, func(l *config.Layer) *config.Opt[string] { return &l.Description }, self)
 		}},
-	{key: "permissions", name: "Permissions", why: "it does more without asking you", hold: func(h *holding, k repoKey) {
-		holdValue(h, k, func(l *config.Layer) *config.Opt[config.Permissions] { return &l.Permissions }, wider, permWords)
-	}},
+	{key: "permissions", name: "Permissions", why: "it does more without asking you", hold: holdPermissions},
 	{key: "session", name: "Conversation at a start", harmless: "whether it continues its own conversation",
 		hold: func(h *holding, k repoKey) {
 			tell(h, k, func(l *config.Layer) *config.Opt[string] { return &l.Session }, self)
@@ -518,6 +516,24 @@ func wider(a, b config.Permissions) bool {
 		return ra > rb
 	}
 	return a.Mode == config.PermAllow && !subset(a.Allow, b.Allow)
+}
+
+// holdPermissions: unset is skip in a sandbox, which contains the agent, and
+// default with none (HostPermissions), where the same skip widens a lot.
+func holdPermissions(h *holding, k repoKey) {
+	in, n := *h, len(h.changes)
+	if h.host && len(h.below) > 0 {
+		builtin := *h.below[len(h.below)-1]
+		builtin.Permissions.V = config.Permissions{Mode: config.PermDefault}
+		h.below = append(slices.Clone(h.below[:len(h.below)-1]), &builtin)
+	}
+	holdValue(h, k, func(l *config.Layer) *config.Opt[config.Permissions] { return &l.Permissions }, wider, permWords)
+	h.below = in.below
+	if !h.host && h.cur.Permissions.Set && !h.ok.Permissions.Set && len(h.changes) == n {
+		// What the sandbox has anyway, so nobody was asked: no yes to it
+		// should the agent lose its sandbox.
+		h.now.Permissions, h.yes.Permissions = h.ok.Permissions, h.ok.Permissions
+	}
 }
 
 func permWords(p config.Permissions) string {

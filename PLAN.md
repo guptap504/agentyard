@@ -189,7 +189,7 @@ The broker owns every message. There are two ways to get one into an agent:
 | `idle` | yes, or the pane is just focused | Follow the agent's `inbound` policy (below) |
 | `working`, or `waiting` (idle at the prompt with background tasks still running) | either | Queue it, and deliver at the next stable `idle` |
 | `blocked` (a permission prompt, a question, or a dialog, as its hooks or status say) | either | Queue it. **Never type into a dialog.** |
-| `error` | either | Queue it, and raise a badge |
+| `error` | either | Queue it, and raise a badge. A turn that failed is over a minute later (`idle`): the next task may work, or fails with its own reason |
 | `unknown` (the broker just restarted, or the signals disagree) | either | Queue until the next hook settles it |
 
 `inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `agentyard accept` or a key binding.

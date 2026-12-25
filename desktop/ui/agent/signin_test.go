@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/signin"
@@ -279,7 +280,7 @@ func TestSignInFromSettings(t *testing.T) {
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "billing"})
 	r.Settle()
 	r.Click("Isolation & login")
-	r.Click("Sign in on this Mac…")
+	r.Click("Sign in on " + forms.Here() + "…")
 	r.Has(title)
 	r.Shots("signin-over-settings")
 	time.Sleep(750 * time.Millisecond)

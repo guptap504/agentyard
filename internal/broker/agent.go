@@ -143,8 +143,14 @@ type agent struct {
 	saved     *savedTabs
 	restoring int
 	saveCue   clock.Timer // saveTabsSoon's, on its way
-	opening   int
-	checking  map[string]bool
+	saving    bool        // captureTabs reads the tabs now
+	saveAgain bool        // and something changed meanwhile
+	// What captureTabs read of each tab, by block, and how many changes of
+	// the tab were told of: only what changed is read again.
+	tabRead    map[string]tabRead
+	tabChanges map[string]int
+	opening    int
+	checking   map[string]bool
 	// tabsCue is the "tabs changed" cue on its way (tabsChanged), and
 	// stateCue the tab state's (tabstate.go). sandboxPorts are what
 	// listens in its sandbox, as its relay last said.

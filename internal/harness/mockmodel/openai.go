@@ -17,31 +17,7 @@ func parseResponses(body []byte, prior []any) (*conv, []any, error) {
 	}
 	c := &conv{model: str(m, "model")}
 	c.stream, _ = m["stream"].(bool)
-	for _, t := range list(m, "tools") {
-		tt := obj(t)
-		typ := str(tt, "type")
-		switch typ {
-		case "namespace":
-			for _, in := range list(tt, "tools") {
-				it := obj(in)
-				k := str(it, "type")
-				if k == "" {
-					k = "function"
-				}
-				if n := str(it, "name"); n != "" {
-					c.tools = append(c.tools, tool{name: n, ns: str(tt, "name"), kind: k})
-				}
-			}
-		default:
-			n := str(tt, "name")
-			if n == "" {
-				n = typ // built-ins such as web_search or local_shell
-			}
-			if n != "" {
-				c.tools = append(c.tools, tool{name: n, kind: typ})
-			}
-		}
-	}
+	c.declare(list(m, "tools"))
 	if f := obj(obj(m["text"])["format"]); str(f, "type") == "json_schema" {
 		c.schema = obj(f["schema"])
 	}
@@ -61,6 +37,8 @@ func parseResponses(body []byte, prior []any) (*conv, []any, error) {
 			typ = "message"
 		}
 		switch typ {
+		case "additional_tools": // Codex's newer models' tools
+			c.declare(list(it, "tools"))
 		case "message":
 			c.add(msg{role: str(it, "role"), text: textOf(it["content"])})
 		case "function_call", "custom_tool_call", "local_shell_call", "tool_search_call", "web_search_call":
@@ -85,6 +63,35 @@ func parseResponses(body []byte, prior []any) (*conv, []any, error) {
 		}
 	}
 	return c, items, nil
+}
+
+// declare adds a Responses tools list.
+func (c *conv) declare(ts []any) {
+	for _, t := range ts {
+		tt := obj(t)
+		typ := str(tt, "type")
+		switch typ {
+		case "namespace":
+			for _, in := range list(tt, "tools") {
+				it := obj(in)
+				k := str(it, "type")
+				if k == "" {
+					k = "function"
+				}
+				if n := str(it, "name"); n != "" {
+					c.tools = append(c.tools, tool{name: n, ns: str(tt, "name"), kind: k})
+				}
+			}
+		default:
+			n := str(tt, "name")
+			if n == "" {
+				n = typ // built-ins such as web_search or local_shell
+			}
+			if n != "" {
+				c.tools = append(c.tools, tool{name: n, kind: typ})
+			}
+		}
+	}
 }
 
 // addResult adds a tool result, to the trailing tool message if there is one.

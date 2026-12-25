@@ -30,7 +30,9 @@
 // resolves to the declared tool with that exact name, else the first whose name
 // ends with it, else the first that contains it, so "a2a_send_task" finds
 // mcp__agentyard__a2a_send_task (Claude), agentyard_a2a_send_task (opencode) or
-// slow_echo in Codex's mcp__agentyard namespace.
+// slow_echo in Codex's mcp__agentyard namespace. A tool that isn't declared,
+// in a request that has Claude Code's ToolSearch, is searched for first; in
+// one that has Codex's exec, a script calls it.
 //
 // Every request is logged (Requests, Wait) with its credential redacted to its
 // first 8 characters; Auth.Is checks the full value without storing it.
@@ -38,6 +40,7 @@ package mockmodel
 
 import (
 	"bytes"
+	"cmp"
 	"compress/flate"
 	"compress/gzip"
 	"compress/zlib"
@@ -50,6 +53,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -600,6 +604,31 @@ func (c *conv) resolve(want string) tool {
 	return tool{name: want, kind: "function"}
 }
 
+func (c *conv) declares(want tool) bool {
+	return slices.ContainsFunc(c.tools, func(t tool) bool { return t.full() == want.full() })
+}
+
+// find is the declared tool of that very name (nil: none).
+func (c *conv) find(name string) *tool {
+	for _, t := range c.tools {
+		if t.name == name {
+			return &t
+		}
+	}
+	return nil
+}
+
+// inScript is the script with which a model that has Codex's exec (it runs
+// JavaScript) calls the tool whose name ends with name: MCP servers' tools
+// are declared to it only there. As a JSON string.
+func inScript(name, args string) string {
+	n, _ := json.Marshal(name)
+	js := fmt.Sprintf("const names = [...Object.keys(tools), ...(globalThis.ALL_TOOLS ?? []).map(t => t.name)];\n"+
+		"const name = names.find(n => n.endsWith(%s));\nif (!name) throw new Error(\"no such tool: \" + %s + \" in \" + names);\ntext(await tools[name](%s));", n, n, cmp.Or(args, "{}"))
+	b, _ := json.Marshal(js)
+	return string(b)
+}
+
 // plan is the reply to send.
 type plan struct {
 	text   string
@@ -625,7 +654,7 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 	} else {
 		s.mu.Lock()
 		for i, tt := range s.script.Turns {
-			if !s.used[i] && (tt.Match == "" || strings.Contains(ut, tt.Match)) {
+			if !s.used[i] && (tt.Match == "" || strings.Contains(ut, tt.Match)) && (tt.Status == 0 || s.asksLast(ut, tt.Match)) {
 				s.used[i] = true
 				t, idx = tt, i
 				break
@@ -651,6 +680,19 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 	called := ""
 	if t.Tool != "" && t.Status == 0 {
 		tl := c.resolve(t.Tool)
+		if !c.declares(tl) {
+			if script := c.find("exec"); script != nil && script.kind == "custom" {
+				tl, t.Args = *script, inScript(t.Tool, t.Args)
+			} else if find := c.find("ToolSearch"); find != nil && !slices.ContainsFunc(c.toolResults(), func(r ToolResult) bool { return r.Name == "ToolSearch" }) {
+				tl, t.Args = *find, `{"query":"+`+t.Tool+`","max_results":1}`
+				// The turn is for the request after this, which declares it.
+				if idx >= 0 {
+					s.mu.Lock()
+					s.used[idx] = false
+					s.mu.Unlock()
+				}
+			}
+		}
 		args := t.Args
 		if args == "" {
 			args = "{}"
@@ -673,6 +715,14 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 		r.ToolCalled = called
 	})
 	return p
+}
+
+// asksLast reports whether no other turn's Match comes after match's last
+// place in the user's text. A refused prompt has no answer, so its text
+// stays in the turn of the prompts after it, which aren't refused for it.
+func (s *Server) asksLast(text, match string) bool {
+	rest := text[strings.LastIndex(text, match)+len(match):]
+	return !slices.ContainsFunc(s.script.Turns, func(t Turn) bool { return t.Match != "" && strings.Contains(rest, t.Match) })
 }
 
 // sample makes a value that fits a JSON schema, for structured side requests.

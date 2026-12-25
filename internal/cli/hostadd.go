@@ -194,6 +194,8 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		switch {
 		case *forward != "":
 			return *forward == "yes"
+		case res.Forward:
+			return true // on already: this updates the host
 		case res.ClaudeLogin || !env.IsTTY || pf.json || env.Stdin == nil:
 			return false
 		}
@@ -235,6 +237,7 @@ type hostAddRequest struct {
 	SSHArgs      []string
 	// Forward decides, once the login check ran, whether this machine
 	// forwards its Claude login to the host (hosts.<name>.forward_login).
+	// The result's Forward is what it is now. nil: it stays so.
 	Forward func(hostAddResult) bool
 }
 
@@ -442,15 +445,16 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, fmt.Errorf("letting %s accept links from %s: %w", req.Name, self, err)
 	}
+	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs}
+	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
+		if was := m.Host(req.Name); was != nil { // an update: what host add doesn't ask about stays
+			h.Home, h.NoAutostart, res.Forward = was.Home, was.NoAutostart, was.ForwardLogin
+		}
+	}
 	if req.Forward != nil {
 		res.Forward = req.Forward(res)
 	}
-	h := config.Host{Name: req.Name, URL: "ssh://" + req.Target, Agentyard: rem.bin(), SSHArgs: req.SSHArgs, ForwardLogin: res.Forward}
-	if m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome); err == nil {
-		if was := m.Host(req.Name); was != nil { // an update: what host add doesn't ask about stays
-			h.Home, h.NoAutostart = was.Home, was.NoAutostart
-		}
-	}
+	h.ForwardLogin = res.Forward
 	if err := config.SetHost(config.MeshFile(env.dir()), env.UserHome, h); err != nil {
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, err

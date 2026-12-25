@@ -941,3 +941,31 @@ func TestVMToolBeforeThePlan(t *testing.T) {
 		t.Errorf("started from %q, now %q", a.spawnPrint, now)
 	}
 }
+
+// A start's first prompt waits behind the harness's own question (trust
+// this folder?) for as long as the user leaves it. Given up on meanwhile and
+// queued again, it goes in when they answer: it isn't typed a second time.
+func TestGuardLatePromptNotTypedTwice(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	be := h.claude("backend")
+	h.mu.Lock()
+	be.late = 3 * time.Minute
+	h.mu.Unlock()
+	sendNoWait(h, "frontend", "backend", "do it")
+	eventually(t, "the late start", func() bool {
+		h.advance(time.Second)
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(be.prompts) > 0
+	})
+	h.advance(3 * time.Second)
+	h.stop("backend", 0)
+	h.advance(20 * time.Second)
+	if n := len(h.pastes("backend")); n != 0 {
+		t.Errorf("typed %d times after its first prompt", n)
+	}
+	if k := h.auditKinds("t-1"); !slices.Contains(k, "unconfirmed") || !slices.Contains(k, "delivered") {
+		t.Errorf("t-1: %v", k)
+	}
+}

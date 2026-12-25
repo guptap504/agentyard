@@ -200,3 +200,19 @@ func TestResponsesWebSocketRefused(t *testing.T) {
 		t.Fatalf("request %+v", r)
 	}
 }
+
+// Codex's newer models get their tools in the input, and an MCP server's
+// only within exec, which runs a script.
+func TestResponsesCallsAToolInAScript(t *testing.T) {
+	s := New(Script{Turns: []Turn{Call("a2a_reply", map[string]any{"task_id": "t-1"}).On("go")}})
+	defer s.Close()
+	body := map[string]any{"model": "m", "stream": false, "input": []any{
+		map[string]any{"type": "additional_tools", "role": "developer", "tools": []any{map[string]any{"type": "namespace", "name": "functions", "tools": []any{map[string]any{"type": "custom", "name": "exec"}}}}},
+		map[string]any{"type": "message", "role": "user", "content": "go"},
+	}}
+	out := readJSON(t, post(t, s.URL()+"/v1/responses", nil, body), 200)
+	input, _ := at(out, "output", 0, "input").(string)
+	if at(out, "output", 0, "type") != "custom_tool_call" || !strings.Contains(input, `endsWith("a2a_reply")`) || !strings.Contains(input, `{"task_id":"t-1"}`) {
+		t.Errorf("answered %v", out)
+	}
+}

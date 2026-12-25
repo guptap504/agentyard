@@ -30,6 +30,9 @@ const (
 	maxMarks  = 8  // on one letter; no writing has more, and thousands take the system minutes to lay out
 	maxBlank  = 3  // empty lines in a row
 	maxSpaces = 64 // spaces in a row, but at a line's start
+	// maxRoom is spaces in a row anywhere, in any text: Linux's text layout
+	// takes time by their square, and a few thousand lines of them, minutes.
+	maxRoom = 256
 )
 
 // Visible writes out what a text hides: the characters that don't show or that
@@ -54,13 +57,13 @@ func rewrite(text string, all bool) string {
 	lines, spaces, blank, inside := 0, 0, "", false // line ends and spaces not yet written; whether the line has text
 	flush := func() {
 		switch {
-		case !all:
+		case lines == 0:
 		case lines > maxBlank+1:
 			fmt.Fprintf(&b, "\n‹%d empty lines›\n", lines-1)
 		default:
 			b.WriteString(strings.Repeat("\n", lines))
 		}
-		if spaces > maxSpaces && inside {
+		if spaces > maxRoom || all && spaces > maxSpaces && inside {
 			fmt.Fprintf(&b, " ‹%d spaces› ", spaces)
 		} else {
 			b.WriteString(blank)
@@ -75,7 +78,14 @@ func rewrite(text string, all bool) string {
 	}
 	room := 0 // where the spaces under way begin
 	for i, r := range text {
-		if all && (r == '\n' || r == ' ' || r == '\t' || r != '\r' && unicode.Is(unicode.Zs, r)) {
+		if r == '\n' && !all {
+			drop()
+			flush()
+			b.WriteByte('\n')
+			last = r
+			continue
+		}
+		if r == '\n' || r == ' ' || r == '\t' || r != '\r' && unicode.Is(unicode.Zs, r) {
 			drop()
 			if r == '\n' {
 				lines, spaces, blank, inside = lines+1, 0, "", false
@@ -89,7 +99,7 @@ func rewrite(text string, all bool) string {
 			last = r
 			continue
 		}
-		if all && (lines > 0 || spaces > 0) {
+		if lines > 0 || spaces > 0 {
 			flush()
 		}
 		inside = true
@@ -115,7 +125,7 @@ func rewrite(text string, all bool) string {
 	drop()
 	if all && lines > maxBlank+1 {
 		fmt.Fprintf(&b, "\n‹%d empty lines›", lines)
-	} else if all {
+	} else {
 		flush()
 	}
 	return b.String()

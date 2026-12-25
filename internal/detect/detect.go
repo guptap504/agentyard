@@ -468,7 +468,7 @@ func (s scanner) golang() []Finding {
 			note = "go.mod names no Go version: pinned to " + GoDefault
 		}
 	}
-	url := fmt.Sprintf("https://go.dev/dl/go%s.linux-arm64.tar.gz", v)
+	url := fmt.Sprintf("https://go.dev/dl/go%s.linux-$(dpkg --print-architecture).tar.gz", v)
 	return []Finding{{
 		Tool: "go", Title: "Go " + v, From: from, Pinned: true, Note: note,
 		Init: []string{
@@ -550,7 +550,7 @@ func (s scanner) node() []Finding {
 	if want != "" && note == "" && !exactVersion.MatchString(strings.TrimSpace(want)) {
 		note = fmt.Sprintf("%s asks for %q: pinned to %s", from, want, v)
 	}
-	url := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-arm64.tar.gz", v, v)
+	url := fmt.Sprintf("https://nodejs.org/dist/v%s/node-v%s-linux-$(dpkg --print-architecture | sed s/amd64/x64/).tar.gz", v, v)
 	node := Finding{
 		Tool: "node", Title: "Node " + v, From: from, Pinned: true, Note: note,
 		Init:    []string{"curl -fsSL " + url + " | tar -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE -xz"},
@@ -621,7 +621,7 @@ func (s scanner) node() []Finding {
 		}
 		out = append(out, Finding{
 			Tool: "bun", Title: "bun " + ver, From: pmFrom, Pinned: true, Apt: []string{"unzip"},
-			Init:  []string{"curl -fsSL https://github.com/oven-sh/bun/releases/download/" + tag + "/bun-linux-aarch64.zip -o /tmp/bun.zip && unzip -qjo /tmp/bun.zip -d /usr/local/bin && rm /tmp/bun.zip"},
+			Init:  []string{"curl -fsSL https://github.com/oven-sh/bun/releases/download/" + tag + "/bun-linux-$(uname -m | sed s/x86_64/x64-baseline/).zip -o /tmp/bun.zip && unzip -qjo /tmp/bun.zip -d /usr/local/bin && rm /tmp/bun.zip"},
 			Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: npmHosts, markers: []string{"oven-sh/bun", "bun.sh"},
 		})
 	}
@@ -765,7 +765,7 @@ func (s scanner) python() []Finding {
 	// with any uv project.
 	uvf := Finding{
 		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true, Layer: layerRef("uv", UVVersion),
-		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-aarch64-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
+		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-$(uname -m)-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
 		Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: pyHosts,
 		markers: []string{"astral-sh/uv", "astral.sh/uv"},
 	}

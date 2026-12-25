@@ -138,6 +138,12 @@ func TestStateRules(t *testing.T) {
 		{"OSC working without a hook, past window", []step{start, {10, osc("working")}}, 300, Unknown},
 		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
+		// Claude 2.1.351 refused with a 401: its status asks for a login 15 ms later
+		{"a refused turn, a minute later: at its prompt", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 61100, Idle},
+		{"a refused turn, not yet a minute", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 60000, Error},
+		{"only its status says error", []step{start, prompt(10), {3000, osc("error")}}, 62000, Error},
+		{"only its status says error, a minute later", []step{start, prompt(10), {3000, osc("error")}}, 63100, Idle},
+		{"signed in again", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}, {70000, osc("idle")}}, 75000, Idle},
 		{"Esc on a dialog: no hook, OSC idle", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("idle")}}, 3300, Idle},
 		{"status error mid-turn with no hook", []step{start, {5, osc("working")}, prompt(10), {3000, osc("error")}}, 9000, Error},
 		{"status error with no prompt hook at all", []step{start, {5, osc("idle")}, {3000, osc("error")}}, 9000, Error},
@@ -159,9 +165,9 @@ func TestStateRules(t *testing.T) {
 		{"waiting agrees with OSC done", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}, {30, osc("done")}}, 5000, Waiting},
 		{"error agrees with OSC done", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("done")}}, 5000, Error},
 		{"error agrees with OSC error", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("error")}}, 5000, Error},
-		{"a refused turn is still an error when the idle note comes", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 60400, Error},
-		{"and a minute on", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Error},
-		{"the same with the idle note alone, adopted after it failed", []step{start, {20, restart}, {30, osc("error")}, {50000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Error},
+		{"a refused turn is over when the idle note comes, though its status shows it", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 60400, Idle},
+		{"and a minute on", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Idle},
+		{"the same with the idle note alone, adopted after it failed", []step{start, {20, restart}, {30, osc("error")}, {50000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Idle},
 		{"its next turn takes it out of the error", []step{start, prompt(10), {20, osc("error")}, {300, hk("StopFailure", `{}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}, prompt(70000), {70010, osc("working")}, stopped(71000), {71010, osc("idle")}}, 75000, Idle},
 		{"login refused: error agrees with OSC blocked (auth)", []step{start, prompt(10), {15, osc("working")}, {20, oscAuth}, {300, hk("StopFailure", `{"error":"authentication_failed"}`)}}, 5000, Error},
 		{"login refused, a minute on", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, oscAuth}, {60000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
@@ -230,6 +236,8 @@ func TestStableIdle(t *testing.T) {
 		{"self-started turn right after Stop", with(prompt(1026)), 3100, false},
 		{"Stop then OSC still working past the window", []step{start, {5, osc("working")}, prompt(10), stopped(1000)}, 5000, false},
 		{"error is not idle", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}}, 10000, false},
+		{"idle a while after an error its status keeps", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {25, osc("error")}, {60000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 63000, true},
+		{"over an error of a minute ago", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {25, osc("idle")}}, 61000, true},
 		{"unknown after restart", with(step{4000, restart}), 10000, false},
 		// adopted after a restart, Claude's status read then: it stands for the hooks
 		{"adopted idle, 2 s later", with(step{4000, restart}, step{4010, osc("idle")}), 6010, true},
@@ -361,5 +369,25 @@ func TestRequestFailed(t *testing.T) {
 	}
 	if got := m.State(at(20)); got != Error {
 		t.Errorf("a quick one: %s", got)
+	}
+}
+
+// Codex fires no hook when it gives a turn up. A daemon that starts anew
+// then has nothing but Last: it isn't working for good.
+func TestLastOfAFailedRequest(t *testing.T) {
+	m := run([]step{start, prompt(10), {1000, func(t time.Time) Signal {
+		return Event{harness.Event{Kind: harness.RequestFailed, Name: "PostModelRequest"}, t}
+	}}, {1100, osc("idle")}})
+	l := m.Last(false)
+	if l == nil || l.State != Error {
+		t.Fatalf("last = %+v", l)
+	}
+	n := New()
+	n.Restore(*l)
+	if s := n.State(at(5000)); s != Error {
+		t.Errorf("restored: %s", s)
+	}
+	if s := n.State(at(62000)); s != Idle || !n.StableIdle(at(62000)) {
+		t.Errorf("a minute later: %s", s)
 	}
 }

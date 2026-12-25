@@ -181,6 +181,9 @@ func failHint(s *spec.Spec, step, addr string, err error) string {
 	case progress.StepVM:
 		return "agentyard log --agent " + addr + "; smolvm machine ls shows the VM"
 	case progress.StepRex:
+		if err != nil && strings.Contains(err.Error(), "limit reached") { // Rex's own words: 64 windows in a session
+			return "close some of its tabs: Rex has room for no more windows in its session"
+		}
 		return "is the Rex server running? agentyard status shows which one the daemon uses"
 	}
 	return "agentyard log --agent " + addr

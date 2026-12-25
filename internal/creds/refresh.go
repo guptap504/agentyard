@@ -59,6 +59,12 @@ type Refresher struct {
 	// Margin is how long before expiry to look for a newer token; default
 	// 30 min.
 	Margin time.Duration
+	// Reread has Check read the Source even while the projected token
+	// lasts: an agent's start gets the login the host has now, not one the
+	// user has since replaced (another account, a new sign-in after the
+	// old one was revoked). When the host can't be read, the projected one
+	// goes on.
+	Reread bool
 	// LoginWarn is how long before the login's hard end to warn; default
 	// 24 h.
 	LoginWarn time.Duration
@@ -141,19 +147,21 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From, item: cur.Item != ""}
+	due := !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin()
 	again := ok && signedInAgain(ctx, r.store(), cur)
-	if !ok || again || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin() {
+	if due || again || r.Reread {
 		l, err := r.Source.Login(ctx)
-		if err != nil && again && !errors.Is(err, ErrNoLogin) && cur.Expires().Sub(now) >= r.margin() {
+		if err != nil && !due && !errors.Is(err, ErrNoLogin) {
 			return st, nil // half written: the next look reads it
 		}
-		if err != nil {
+		if err != nil && (due || again) {
 			return st, err
 		}
+		replaced := err == nil && !due && l.Expires().Sub(now) >= r.margin() && !r.projected(l)
 		// A static key (no expiry) is re-read every time: the host's
 		// current one is what's swapped in, and the place it's found may
 		// change (a key exported now, a sign-in made since).
-		if !ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From {
+		if err == nil && (!ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From || replaced) {
 			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
@@ -171,6 +179,13 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		r.Notify(st)
 	}
 	return st, nil
+}
+
+// projected reports whether l's token is the one projected now.
+func (r *Refresher) projected(l Login) bool {
+	b, err := os.ReadFile(r.store().Token)
+	defer clear(b)
+	return err == nil && string(b) == l.AccessToken
 }
 
 // Run checks until ctx ends: at the start, then as Next says.

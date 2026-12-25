@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -179,6 +180,9 @@ func TestReal(t *testing.T) {
 					break
 				}
 				shells++
+			}
+			if runtime.GOOS != "darwin" && r.IntN(3) > 0 { // the app's own there; Ctrl alone is the terminal's and the fields'
+				k = strings.Replace(k, "CmdOrCtrl", "Ctrl+Shift", 1)
 			}
 			do("key "+k, key(k))
 		case slices.Contains(pick.Actions, "setValue") && n < 60:

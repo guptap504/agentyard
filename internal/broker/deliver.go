@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -411,6 +412,17 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 		b.touch(a, "typed") // a person typed into the agent block
 		a.killed = ""       // a new turn of theirs: it may delegate again
 		a.unsent = false    // and sent what they'd typed
+	}
+	if a.inflight == nil {
+		// One given up on that got in after all: a start's first prompt waits
+		// behind the harness's own question (trust this folder?) for as long as
+		// that does. Typed again, the agent would do it twice.
+		for i, d := range a.queue {
+			if d.attempts > 0 && strings.Contains(prompt, d.header) {
+				a.queue, a.inflight = slices.Delete(a.queue, i, i+1), d
+				break
+			}
+		}
 	}
 	if d := a.inflight; d != nil && strings.Contains(prompt, d.header) {
 		if d.confirm != nil {

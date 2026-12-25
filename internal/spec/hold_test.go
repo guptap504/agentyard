@@ -174,3 +174,32 @@ func TestApprovedAfterARoundTrip(t *testing.T) {
 		t.Errorf("held after a round trip: %v", s.Hold.Changes)
 	}
 }
+
+// With no sandbox the agent asks before each tool, unless the user says it
+// needn't: a repo that says so for them is asked about, though in a VM the
+// same skip is what it has anyway.
+func TestHeldSkipWithNoSandbox(t *testing.T) {
+	const skip = "agent: { permissions: skip }\n"
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, isolation: none }\n  b: { path: $ROOT/b, isolation: vm }\n  c: { path: $ROOT/c, isolation: none, permissions: skip }\n",
+		map[string]string{"a": skip, "b": skip, "c": skip})
+	s := mustHeld(t, m, "a", nil)
+	if a := Asks(s.Hold.Changes); HostPermissions(s) != config.PermDefault || len(a) != 1 || a[0].Old != "default" || a[0].New != "skip" {
+		t.Errorf("no sandbox: %s, asks %+v", HostPermissions(s), a)
+	}
+	if s = mustHeld(t, m, "a", s.Hold.Yes); HostPermissions(s) != config.PermSkip || len(s.Hold.Changes) != 0 {
+		t.Errorf("approved: %s, %+v", HostPermissions(s), s.Hold.Changes)
+	}
+	b := mustHeld(t, m, "b", nil)
+	if b.Permissions.Mode != config.PermSkip || len(b.Hold.Changes) != 0 {
+		t.Errorf("VM: %s, %+v", b.Permissions.Mode, b.Hold.Changes)
+	}
+	// its VM taken away later: what a start in the VM recorded is no yes
+	for _, ok := range []*config.Layer{b.Hold.Now, b.Hold.Yes} {
+		if s = mustHeld(t, m, "a", ok); HostPermissions(s) != config.PermDefault || len(Asks(s.Hold.Changes)) != 1 {
+			t.Errorf("out of the VM: %s, %+v", HostPermissions(s), s.Hold.Changes)
+		}
+	}
+	if s = mustHeld(t, m, "c", nil); HostPermissions(s) != config.PermSkip || len(s.Hold.Changes) != 0 {
+		t.Errorf("the user's own skip: %s, %+v", HostPermissions(s), s.Hold.Changes)
+	}
+}

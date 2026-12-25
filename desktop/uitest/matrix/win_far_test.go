@@ -237,7 +237,10 @@ func TestFarTerminal(t *testing.T) {
 	e.do("hello", true, func() (string, error) { return w.hello(c) })
 	e.do("shells", true, func() (string, error) {
 		start := time.Now()
-		for n := 2; n < 5; n++ {
+		for _, n := range []int{2, 3, 4} {
+			if !w.far.win { // its Rex isn't to be asked from here
+				n = 0
+			}
 			if err := w.newShell(c, n); err != nil {
 				return "", err
 			}

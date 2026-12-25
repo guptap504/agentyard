@@ -107,6 +107,9 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.far.measured(); err != nil {
 		t.Fatal(err)
 	}
+	if w.real {
+		return w
+	}
 	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
 		t.Fatal(err)
 	}

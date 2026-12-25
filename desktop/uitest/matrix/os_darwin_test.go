@@ -17,6 +17,9 @@ func systemEnv(e map[string]string, home string) {}
 // AGENTYARD_MATRIX_NET=1 leaves the internet open, which a VM's template is
 // built from. ps and login are setuid, which a fenced program can't start.
 func (w *world) fence(argv []string) []string {
+	if w.real {
+		return w.readsOnly(argv)
+	}
 	home, _ := os.UserHomeDir()
 	p := []string{"(version 1)", "(allow default)",
 		`(deny mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.secd"))`,

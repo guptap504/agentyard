@@ -14,7 +14,16 @@ const cutOff = "Log in on that machine"
 
 // sheet opens the machine's page.
 func (w *world) sheet(host string) error {
-	return errors.Join(w.click(want{Role: "button", Label: "Machines", In: "Views"}), w.click(want{Role: "button", Label: "Isolation and login: " + host}))
+	n, err := w.find(want{Role: "button", Label: "Machines", In: "Views"}, 10*time.Second)
+	if err != nil {
+		return err
+	}
+	if !n.Is("checked") { // another click would leave it
+		if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
+			return err
+		}
+	}
+	return w.click(want{Role: "button", Label: "Isolation and login: " + host})
 }
 
 // standsIn waits until the machine's page says that agents there use this

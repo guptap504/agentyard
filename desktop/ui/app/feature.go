@@ -149,6 +149,10 @@ func (a *App) Key(mods ui.Modifiers, key ui.Key) bool {
 
 // Do does an action, as its key does.
 func (a *App) Do(act keys.Action) {
+	if q := a.SignIn.Peek(); act == keys.CloseWindow && q != nil && q.Run.Peek() != nil {
+		q.Again()
+		return
+	}
 	v := a.View.Peek()
 	if p := a.PeekTabs(v.Agent).Pane; v.Kind == Agent && p != "" {
 		if f := a.pane(p); f != nil && f.Do != nil && f.Do(v.Agent, act) {

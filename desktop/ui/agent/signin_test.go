@@ -10,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/forms"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/signin"
@@ -97,16 +98,25 @@ func TestSignInThenStart(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 	r.Has("Stop signing in")
+	// The key that closes a tab is the way out, back to the choices.
+	r.Press(keys.CloseWindow)
+	r.Settle()
+	r.Has(title)
+	if !r.Terms[0].Closed {
+		t.Error("its terminal stays")
+	}
+	r.Click("Sign in on this Mac")
+	r.Until("another terminal", func() bool { return len(r.Terms) > 1 })
 	run{exited: true, found: "~/.codex/auth.json"}.set(r)
 	r.Until("billing starts", func() bool { return strings.HasSuffix(calls(r, "Open"), "Open billing") })
 	r.Settle()
 	r.Hasnt("Sign in to Codex on this Mac")
 	r.Has("Signed in to Codex on this Mac")
 	r.Shots("signin-done")
-	if got := calls(r, "SignIn"); got != "SignIn start codex; SignIn end codex" {
+	if got := calls(r, "SignIn"); got != "SignIn start codex; SignIn end codex; SignIn start codex; SignIn end codex" {
 		t.Errorf("%s", got)
 	}
-	if !r.Terms[0].Closed {
+	if !r.Terms[1].Closed {
 		t.Error("its terminal stays")
 	}
 }

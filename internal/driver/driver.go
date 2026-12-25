@@ -125,7 +125,7 @@ type Proc struct {
 	// of its own: a plain new tab or split, as Rex's "new tab" opens.
 	Shell  bool
 	Exited bool
-	Code   int // its exit code, once Exited
+	Code   int // its exit code, once Exited (-1 for a signal)
 }
 
 // Window is one window of a session, with its blocks.
@@ -142,6 +142,7 @@ type Capture struct {
 	CursorRow int    // 1-based; 0 if unknown
 	CursorCol int
 	Exited    bool // the block's process has exited: a send would still "succeed"
+	Code      int  // its exit code, once Exited (-1 for a signal)
 }
 
 // View is what Rex says about who is looking at a session. Rex 1.0.1 has no

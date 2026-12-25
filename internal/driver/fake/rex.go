@@ -81,6 +81,7 @@ type fakeBlock struct {
 	shell       bool // a plain login shell (a person's new tab)
 	polls       int  // Process calls so far
 	exited      bool
+	code        int // its exit code
 	closed      bool
 	box         string
 	dialog      []string
@@ -280,7 +281,7 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 		lines = []string{"⏺ Done.", "", rule, "❯ " + b.box, rule, "  ⏵⏵ bypass permissions on (shift+tab to cycle)"}
 		row, col = 4, 3+utf8.RuneCountInString(b.box)
 	}
-	return driver.Capture{VT: "scrollback\n" + strings.Join(lines, "\n"), Rows: len(lines), CursorRow: row, CursorCol: col, Exited: b.exited}, nil
+	return driver.Capture{VT: "scrollback\n" + strings.Join(lines, "\n"), Rows: len(lines), CursorRow: row, CursorCol: col, Exited: b.exited, Code: b.code}, nil
 }
 
 // Text is the block's output (SetOutput), or the screen Capture draws.
@@ -604,15 +605,19 @@ func (r *Rex) SetDialog(block string, lines ...string) {
 func (r *Rex) Exit(block string) { r.ExitWith(block, 1) }
 
 // ExitWith ends the block's process with code: child_exited, then (the
-// pane isn't kept) block_closed, not by a person.
+// pane isn't kept: --keep-open) block_closed, not by a person.
 func (r *Rex) ExitWith(block string, code int) {
 	r.mu.Lock()
+	kept := false
 	if b := r.blocks[block]; b != nil {
-		b.exited = true
+		b.exited, b.code = true, code
+		kept = slices.Contains(b.argv, "--keep-open")
 	}
 	r.mu.Unlock()
 	r.emit(block, driver.Event{Kind: driver.EventChildExited, ExitCode: code})
-	r.emit(block, driver.Event{Kind: driver.EventBlockClosed})
+	if !kept {
+		r.emit(block, driver.Event{Kind: driver.EventBlockClosed})
+	}
 }
 
 // CloseByUser is a person closing the block's window: block_closed with no
@@ -897,7 +902,7 @@ func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
 	if b.polls <= r.ProcDelay {
 		return driver.Proc{}, nil
 	}
-	p := driver.Proc{Started: true, Shell: b.shell, Exited: b.exited, Program: "login"}
+	p := driver.Proc{Started: true, Shell: b.shell, Exited: b.exited, Code: b.code, Program: "login"}
 	if c := cmdOf(b.argv); c != nil {
 		p.Program = c[0]
 	} else if len(b.argv) > 0 && !b.shell {

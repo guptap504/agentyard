@@ -34,6 +34,7 @@ type script struct {
 	api     map[string]func(in []byte) (string, error)
 	spawn   map[string]string // "new" / "window" → stdout
 	streams chan *fakeStream  // handed to Stream calls in order
+	silent  bool              // a session's stream doesn't begin with its own client_connected
 	down    func() bool       // the server is down: Stream fails
 }
 
@@ -93,6 +94,13 @@ func (s *script) Stream(ctx context.Context, args []string) (io.ReadCloser, func
 	select {
 	case f := <-s.streams:
 		go func() { <-ctx.Done(); f.w.Close() }()
+		if slices.Contains(args, "-s") && !s.silent {
+			own := `{"type":"session_event","payload":{"session_id":"x","event":{"type":"client_connected","payload":{}}}}` + "\n"
+			return struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(strings.NewReader(own), f.r), f.r}, func() error { return nil }, nil
+		}
 		return f.r, func() error { return nil }, nil
 	case <-time.After(2 * time.Second):
 		return nil, nil, errors.New("script: no stream")
@@ -494,6 +502,36 @@ func TestWatchEndsOnSessionDestroyed(t *testing.T) {
 	}
 	if s.calls[len(s.calls)-1][len(s.calls[len(s.calls)-1])-1] != "--json" || !slices.Contains(s.calls[len(s.calls)-1], sid) {
 		t.Fatalf("stream argv %q", s.calls[len(s.calls)-1])
+	}
+}
+
+// Watch returns once the server sends events, so what a caller finds out
+// after it, and what the events say, leaves no gap between them.
+func TestWatchReturnsSubscribed(t *testing.T) {
+	s := newScript()
+	s.silent = true
+	s.answer("session.view", `{"windows":[]}`)
+	st := newFakeStream()
+	s.streams <- st
+	back := make(chan func(), 1)
+	go func() {
+		stop, err := New(WithRunner(s)).Watch(context.Background(), sid, func(driver.Event) {})
+		if err != nil {
+			t.Error(err)
+		}
+		back <- stop
+	}()
+	select {
+	case <-back:
+		t.Fatal("back before the stream began")
+	case <-time.After(100 * time.Millisecond):
+	}
+	st.send(`{"type":"session_event","payload":{"session_id":"` + sid + `","event":{"type":"client_connected","payload":{}}}}`)
+	select {
+	case stop := <-back:
+		stop()
+	case <-time.After(time.Second):
+		t.Fatal("not back once it began")
 	}
 }
 

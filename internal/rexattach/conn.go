@@ -248,20 +248,25 @@ func (ct *control) call(ctx context.Context, method string, payload any, out any
 	if err := ct.c.Write(ctx, websocket.MessageText, req); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
+	var e envelope
 	select {
-	case e := <-ch:
-		if e.Error != nil {
-			return fmt.Errorf("%s: %w", method, e.Error)
-		}
-		if out != nil && len(e.Payload) > 0 {
-			return json.Unmarshal(e.Payload, out)
-		}
-		return nil
+	case e = <-ch:
 	case <-ct.done:
-		return fmt.Errorf("%s: the Rex connection closed", method)
+		select {
+		case e = <-ch: // it answered before it closed
+		default:
+			return fmt.Errorf("%s: the Rex connection closed", method)
+		}
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	if e.Error != nil {
+		return fmt.Errorf("%s: %w", method, e.Error)
+	}
+	if out != nil && len(e.Payload) > 0 {
+		return json.Unmarshal(e.Payload, out)
+	}
+	return nil
 }
 
 // blockCall calls a block method: {session_id, block_id, args}.

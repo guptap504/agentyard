@@ -55,6 +55,9 @@ import (
 // by ID (or by label, Session, without one), and the window's ID or label.
 type Target struct {
 	Addr, SessionID, Session, Window string
+	// Asks: its program may be asking something, so what was typed before the
+	// window showed isn't typed into it, only told (OnUnsent).
+	Asks bool
 }
 
 // State is how the terminal is connected to its window.
@@ -158,7 +161,8 @@ type Terminal struct {
 	holdCap    *time.Timer
 	holdQuiet  *time.Timer
 	closed     bool
-	attachedOK bool // this attach showed its screen
+	attachedOK bool      // this attach showed its screen
+	liveAt     time.Time // when it did
 	early      early
 }
 

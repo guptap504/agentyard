@@ -31,7 +31,7 @@ func attachTerminal(o app.TerminalOptions, attach func(context.Context, rexattac
 			if !w.types(at.Typing) {
 				return term.Target{}, errors.New("the terminal is closed")
 			}
-			return term.Target{Addr: at.Addr, SessionID: at.SessionID, Session: at.Session, Window: at.Window}, nil
+			return term.Target{Addr: at.Addr, SessionID: at.SessionID, Session: at.Session, Window: at.Window, Asks: at.Asks}, nil
 		},
 		Version: cli.Version, Dark: o.Dark, FontSize: o.Size, Typed: w.typed,
 		AppKey: o.Key, OnLink: o.OnLink, OnPath: o.OnPath, OnTitle: o.OnTitle, OnCopy: o.OnCopy, OnHover: o.OnHover, OnZoom: o.OnZoom,

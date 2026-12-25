@@ -273,7 +273,7 @@ func (r *rig) sawStates() []State {
 }
 
 func quick(t *testing.T) {
-	a, b, c := retryMin, retryMax, goneWait
-	retryMin, retryMax, goneWait = 5*time.Millisecond, 40*time.Millisecond, 150*time.Millisecond
-	t.Cleanup(func() { retryMin, retryMax, goneWait = a, b, c })
+	a, b, c, d := retryMin, retryMax, goneWait, burstGap
+	retryMin, retryMax, goneWait, burstGap = 5*time.Millisecond, 40*time.Millisecond, 150*time.Millisecond, 0
+	t.Cleanup(func() { retryMin, retryMax, goneWait, burstGap = a, b, c, d })
 }

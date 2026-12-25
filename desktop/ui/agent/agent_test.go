@@ -466,7 +466,7 @@ func TestUnsentNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")
 	x := r.Showing()
-	const three, one = "The last 3 keys you typed may not have arrived: this window wasn't connected", "The last key you typed may not have arrived: this window wasn't connected"
+	const three, one = "The last 3 keys you typed may not have arrived: this window wasn't ready", "The last key you typed may not have arrived: this window wasn't ready"
 	tell := func(n int, again bool) {
 		x.Options.OnUnsent(app.TermUnsent{Keys: n, Again: again})
 		r.Settle()

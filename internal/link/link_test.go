@@ -955,3 +955,92 @@ func TestLoginForwardedOnlyByTheDialer(t *testing.T) {
 		t.Errorf("the dialer was told %v by the host it dials", told2)
 	}
 }
+
+// Two computers that both call themselves mac, and one machine they dial:
+// each keeps its link, by its id. (By the name alone the newest hello wins,
+// and the two throw each other out for as long as both run.)
+func TestTwoComputersOfOneName(t *testing.T) {
+	fast := func(o Options) Options {
+		o.Keepalive, o.Misses, o.BackoffBase, o.BackoffMax, o.HelloTimeout, o.SyncEvery = 50*time.Millisecond, 3, 10*time.Millisecond, 50*time.Millisecond, 2*time.Second, 20*time.Millisecond
+		return o
+	}
+	var mu sync.Mutex
+	at := []config.Host{{Name: "mac"}} // hosts: on the machine, from before ids
+	store := func() *Store {
+		s, err := OpenStore(openDB(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	box, err := New(fast(Options{Self: func() string { return "box" }, Store: store(), Local: newFakeLocal("box"), Hosts: func() []config.Host {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(at)
+	}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go box.Run(t.Context())
+	type computer struct {
+		m  *Manager
+		l  *fakeLocal
+		as atomic.Pointer[string]
+	}
+	start := func(id string) *computer {
+		c := &computer{l: newFakeLocal(id)}
+		none := ""
+		c.as.Store(&none)
+		c.m, err = New(fast(Options{Self: func() string { return "mac" }, ID: func() string { return id }, Store: store(), Local: c.l, Dial: (&chaos{}).dialer(box),
+			Hosts: func() []config.Host { return []config.Host{{Name: "box", URL: "ssh://me@box", As: *c.as.Load()}} }}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		go c.m.Run(t.Context())
+		return c
+	}
+	up := func(c *computer) func() bool { return func() bool { is, _ := c.m.Up("box"); return is } }
+	steady := func(cs ...*computer) {
+		t.Helper()
+		downs := func(c *computer) int { c.l.mu.Lock(); defer c.l.mu.Unlock(); return c.l.downs["box"] }
+		var was []int
+		for _, c := range cs {
+			was = append(was, downs(c))
+		}
+		time.Sleep(400 * time.Millisecond)
+		for i, c := range cs {
+			if n := downs(c); n != was[i] || !up(c)() {
+				t.Errorf("computer %d: its link went down %d times", i, n-was[i])
+			}
+		}
+	}
+	a := start("aaaaa1")
+	waitUntil(t, 5*time.Second, "a's link", up(a))
+	b := start("bbbbb2")
+	waitUntil(t, 5*time.Second, "b's refusal", func() bool {
+		return slices.ContainsFunc(b.m.Status(), func(s Status) bool { return strings.Contains(s.LastError, `knows another computer as "mac"`) })
+	})
+	steady(a)
+
+	// What adding the machine again does: b has a name of its own there.
+	mu.Lock()
+	at = []config.Host{{Name: "mac", ID: "aaaaa1"}, {Name: "mac-2", ID: "bbbbb2"}}
+	mu.Unlock()
+	as := "mac-2"
+	b.as.Store(&as)
+	b.m.Retry()
+	waitUntil(t, 5*time.Second, "both links", func() bool { return up(a)() && up(b)() })
+	steady(a, b)
+	names := func() (out []string) {
+		for _, s := range box.Status() {
+			if s.Up {
+				out = append(out, s.Host)
+			}
+		}
+		slices.Sort(out)
+		return
+	}
+	if n := names(); !slices.Equal(n, []string{"mac", "mac-2"}) {
+		t.Errorf("the machine has links with %q", n)
+	}
+}

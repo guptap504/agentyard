@@ -70,7 +70,7 @@ func (d *Daemon) markUsed(now bool) {
 	if !d.space() {
 		return
 	}
-	linked := slices.ContainsFunc(d.Links(), func(l control.LinkInfo) bool { return l.Up })
+	linked := d.ctx.Err() == nil && slices.ContainsFunc(d.Links(), func(l control.LinkInfo) bool { return l.Up })
 	if !linked && !now {
 		return
 	}
@@ -188,6 +188,9 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		cancel()
 		ln.Close()
 		os.Remove(sock)
+		if _, linked := config.LastUsed(d.o.Dir, time.Now()); linked {
+			d.markUsed(true) // not any more
+		}
 	}
 }
 

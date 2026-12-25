@@ -183,20 +183,28 @@ func IsolationName(m core.Machine, id string) string {
 	return id
 }
 
-// NeedsLogin says that another machine has no login to reuse and none was
-// chosen, so the form asks rather than guesses. (One whose login another
-// machine forwards has one, and a model that may need none asks at the start
-// if it does.) On this computer the start asks: see SignsIn.
+// NeedsLogin says that another machine has no login to reuse, this computer
+// has one it doesn't lend, and none was chosen, so the form asks rather than
+// guesses. (A model that may need none asks at the start if it does.) With no
+// login on either there's nothing to choose: the start asks, see SignsIn.
 func NeedsLogin(m core.Machine, harness, model, auth string, loaded bool) bool {
 	l := LoginOf(m, harness)
-	return loaded && m.Host != "" && auth == "" && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.Forwarding
+	return loaded && m.Host != "" && auth == "" && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.Forwarding && l.CanForward
 }
 
-// SignsIn says that the agent reuses this computer's login and there's none
-// yet: its start opens the harness's own sign-in, and goes on after it.
+// SignsIn says that the agent reuses a login and there's none yet, on its
+// machine or here: its start asks for the harness's own sign-in, and goes on
+// after it.
 func SignsIn(m core.Machine, harness, model, auth string) bool {
 	l := LoginOf(m, harness)
-	return m.Host == "" && (auth == "" || auth == "reuse") && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here
+	return (auth == "" || auth == "reuse" && m.Space == "") && !mayNeedNone(l, model) && l != nil && l.Known && !l.Here && !l.CanForward
+}
+
+// FreeModel says that the agent has a login, and with no model chosen its
+// harness may take a free one of its own that doesn't use it.
+func FreeModel(m core.Machine, harness, model, auth string) bool {
+	l := LoginOf(m, harness)
+	return strings.TrimSpace(model) == "" && auth != "api_key" && l != nil && len(l.Optional) > 0 && (l.Here || l.Forwarding || auth == "login" || auth == "reuse" && l.Theirs)
 }
 
 func mayNeedNone(l *core.Login, model string) bool {
@@ -242,14 +250,14 @@ func LoginSource(m core.Machine, harness, model, auth string) string {
 		if l != nil && l.Known && !l.Here && mayNeedNone(l, model) {
 			return "none, for the models that need none"
 		}
+		if SignsIn(m, harness, model, auth) {
+			return "none yet, you sign in to " + HarnessName(m, harness) + " as it starts"
+		}
 		if m.Space != "" && auth == "" {
 			return cmpOr(m.ForwardFrom, "this computer") + "'s login"
 		}
 		if m.Space != "" {
 			return "the login of " + on + "'s owner"
-		}
-		if SignsIn(m, harness, model, auth) {
-			return "none yet, you sign in to " + HarnessName(m, harness) + " as it starts"
 		}
 		return "the login already on " + on
 	case "forward":

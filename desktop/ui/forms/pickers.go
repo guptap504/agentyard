@@ -285,11 +285,7 @@ func (f *Form) login(key bool) {
 				ui.Icon(icon.AlertTriangle).Style(kit.I16)
 				ui.Text(func() string {
 					if v := m.Get(); v.Space != "" {
-						l := LoginOf(v, f.Harness.Get())
-						if l != nil && l.CanForward {
-							return "Agents on " + v.Host + " don't use " + cmpOr(l.ForwardFrom, Here()) + "'s logins: turn that on, or choose how this agent logs in."
-						}
-						return Upper(Here()) + " has no " + HarnessName(v, f.Harness.Get()) + " login for it to use: sign in here, or choose how this agent logs in."
+						return "Agents on " + v.Host + " don't use " + cmpOr(v.ForwardFrom, Here()) + "'s logins: turn that on, or choose how this agent logs in."
 					}
 					return "No login to reuse was found on " + Where(m.Host()) + ": sign in there, or choose how this agent logs in."
 				}).Style(kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))

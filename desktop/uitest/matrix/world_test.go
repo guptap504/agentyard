@@ -223,6 +223,7 @@ func (w *world) stubs() {
 	_ = os.Remove(w.in("b", exe("gh")))
 	if w.real {
 		link(self, "gh")
+		w.noRenewal()
 	}
 	for _, n := range []string{"rex", "smolvm"} {
 		if p, err := exec.LookPath(n); err == nil {

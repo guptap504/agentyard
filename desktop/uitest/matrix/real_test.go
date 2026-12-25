@@ -196,6 +196,25 @@ func (w *world) realLogins() {
 	}
 }
 
+// noRenewal stands in for the programs with which a harness renews its login
+// in place (HostLogin.Renew): with the login's folder closed to writing, the
+// new refresh token would be lost and the user signed out. The login is used
+// as it is.
+func (w *world) noRenewal() {
+	for _, a := range harness.All() {
+		h := a.Auth().Host
+		if h == nil || len(h.Renew) == 0 {
+			continue
+		}
+		at := w.in("b", h.Renew[0])
+		_ = os.Remove(at)
+		w.put(at, "#!/bin/sh\necho \"$0 $*\" >> '"+w.in("t", "not-renewed")+"'\nexit 1\n")
+		if err := os.Chmod(at, 0o700); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
 // unlink takes the links away: the links, never what they lead to.
 func (w *world) unlink() error {
 	var errs []error

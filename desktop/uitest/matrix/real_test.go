@@ -101,6 +101,8 @@ func (w *world) asksReally(c cell) row {
 	if none {
 		return r.row
 	}
+	w.pass.Store(true) // the harness is installed there
+	defer w.pass.Store(false)
 	r.do("add", true, func() (string, error) {
 		return "", errors.Join(w.form(c, dir), w.add(c), w.gone(want{Role: "dialog", Label: dialog}, 30*time.Second))
 	})

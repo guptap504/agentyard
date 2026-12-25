@@ -152,6 +152,7 @@ func (s *Spec) InitScript() (string, error) {
 	fmt.Fprintf(&b, "  apt-get install -yqq --no-install-recommends %s >/dev/null\nfi\n", pkgs)
 	b.WriteString("id agent >/dev/null 2>&1 || useradd -m -u 1000 -s /bin/bash agent\n")
 	b.WriteString("mkdir -p /state /workspace && chown agent:agent /state\n")
+	b.WriteString("set +x\n" + toollayer.Retry + "set -x\n")
 	for _, step := range s.initSteps() {
 		b.WriteString(step + "\n")
 	}
@@ -176,6 +177,7 @@ func (s *Spec) InitScript() (string, error) {
 		}
 		b.WriteString(layer)
 	}
+	b.WriteString(toollayer.RetryEnd)
 	b.WriteString("git config --system --add safe.directory '*'\n")
 	b.WriteString("cat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
 	marker := `echo "harness=$(su - agent -c '` + a.Info().Binary + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`

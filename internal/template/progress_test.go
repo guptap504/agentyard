@@ -61,3 +61,21 @@ func TestBuildProgress(t *testing.T) {
 		t.Errorf("last: %+v", last)
 	}
 }
+
+type dropVM struct{ *fakeVM }
+
+func (s dropVM) CommandLines(ctx context.Context, argv []string, line func(string)) ([]byte, error) {
+	if argv[2] == "start" {
+		line("agentyard: couldn't download https://nodejs.org/x.tar.gz (4 tries): curl: (56) Recv failure: Connection reset by peer")
+		line("tar: Unexpected EOF in archive")
+	}
+	return s.Command(ctx, argv)
+}
+
+// A build that a download ended says which, with nobody following it too.
+func TestBuildNamesTheDownload(t *testing.T) {
+	err := (&Builder{VM: dropVM{&fakeVM{failOn: "machine start"}}}).Build(context.Background(), plan(t))
+	if err == nil || !strings.Contains(err.Error(), "runs init)): couldn't download https://nodejs.org/x.tar.gz (4 tries): curl: (56) Recv failure: Connection reset by peer: ") {
+		t.Errorf("err = %v", err)
+	}
+}

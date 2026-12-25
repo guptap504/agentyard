@@ -439,6 +439,7 @@ func FillScript(l Layer, out string, needs []string) string {
 	}
 	b.WriteString("rm -rf \"$L\" && mkdir -p \"$L\"\n")
 	fmt.Fprintf(&b, "echo '== filling layer %s (%s)'\n", l.Key(), l.Title)
+	b.WriteString(Retry)
 	b.WriteString("(\nset -x\n" + l.Fill + "\n)\n")
 	b.WriteString("chmod -R a+rX \"$L\"\n")
 	// What Linux wrote: every path, with its type, mode, size and link target.

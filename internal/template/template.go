@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/flock"
+	toollayer "github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -294,12 +295,28 @@ const TempPrefix = ".build-"
 // command runs one build step, streaming its output lines to rep when the
 // VM driver can.
 func (b *Builder) command(ctx context.Context, argv []string, rep *progress.Reporter) ([]byte, error) {
-	if ls, ok := b.VM.(LineStreamer); ok && rep != nil {
-		return ls.CommandLines(ctx, argv, func(line string) {
-			rep.Info(progress.StepTemplateOutput, line, nil)
-		})
+	ls, ok := b.VM.(LineStreamer)
+	if !ok {
+		return b.VM.Command(ctx, argv)
 	}
-	return b.VM.Command(ctx, argv)
+	var mu sync.Mutex
+	failed := ""
+	out, err := ls.CommandLines(ctx, argv, func(line string) {
+		if d := toollayer.FailedDownload(line); d != "" {
+			mu.Lock()
+			failed = d
+			mu.Unlock()
+		}
+		if rep != nil {
+			rep.Info(progress.StepTemplateOutput, line, nil)
+		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if err != nil && failed != "" {
+		err = fmt.Errorf("%s: %w", failed, err)
+	}
+	return out, err
 }
 
 func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {

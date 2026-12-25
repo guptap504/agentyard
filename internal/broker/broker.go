@@ -308,6 +308,7 @@ func (b *Broker) Start() error {
 	recs, err := b.load()
 	if err == nil {
 		b.restoreWorkers(recs)
+		b.restoreRemoved(recs)
 		b.takeLast(recs)
 		b.matching = true
 	}
@@ -346,6 +347,13 @@ func (b *Broker) Start() error {
 	}
 	b.mu.Unlock()
 	for _, a := range agents {
+		if a.removed { // not there yet as the others' sockets were opened
+			if err := b.listenAgent(a.addr, a.spec.Name, true); err != nil {
+				b.mu.Lock()
+				b.audit(audit.Entry{Kind: "listen_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error()}})
+				b.mu.Unlock()
+			}
+		}
 		if err := b.reconcile(a, recs[a.addr], instance); err != nil {
 			return err
 		}
@@ -355,6 +363,7 @@ func (b *Broker) Start() error {
 	b.requeue()
 	b.requeuedWorkers()
 	b.matching = false
+	b.pruneLocked() // one that mesh.yaml has no more, whose window went meanwhile
 	b.persistLocked()
 	b.mu.Unlock()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)

@@ -621,6 +621,34 @@ func TestSettingsTabsStay(t *testing.T) {
 
 // The link to another machine drops: its agent's terminal stays, says so and
 // comes back by itself. It's let go once the agent is known to have stopped.
+// An open that failed because the machine wasn't connected is made again when
+// it is: its page doesn't go on saying that the link is down.
+func TestOpenOverADrop(t *testing.T) {
+	r := uitest.New(t)
+	infra := func(s state.State, why state.Reason) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c, reason := card(m, "infra@devbox"), string(why)
+			if c.State, c.StateReason = s, nil; why != "" {
+				c.StateReason = &reason
+			}
+		})
+		r.Refresh()
+	}
+	r.Go("infra@devbox")
+	for _, m := range []string{"Open", "OpenRunning"} {
+		r.Daemon.Fail(m, errors.New("devbox: the link to devbox is down"))
+	}
+	r.Click("Open infra")
+	until(r, "the link to devbox is down")
+	infra(state.Unknown, state.ReasonLinkDown)
+	r.Has("the link to devbox is down")
+	r.Daemon.Fail("Open", nil)
+	r.Daemon.Fail("OpenRunning", nil)
+	infra(state.Idle, "")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	r.Hasnt("the link to devbox is down")
+}
+
 func TestTerminalOverADrop(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("infra@devbox")

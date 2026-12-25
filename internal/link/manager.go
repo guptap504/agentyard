@@ -937,7 +937,13 @@ func (m *Manager) Control(ctx context.Context, host string, p ControlParams) (js
 	s := m.current(pr)
 	switch {
 	case s == nil:
-		return nil, fmt.Errorf("the link to %s is down (agentyard status shows why)", host)
+		m.mu.Lock()
+		why := pr.lastErr
+		m.mu.Unlock()
+		if why != "" {
+			why = " (" + why + ")"
+		}
+		return nil, fmt.Errorf("the link to %s is down%s; agentyard keeps trying to connect", host, why)
 	case !s.dialed:
 		return nil, fmt.Errorf("%s dialled in to this host, and a host only takes open and shell from the host that dials it: give %s a url under hosts: here", host, host)
 	}

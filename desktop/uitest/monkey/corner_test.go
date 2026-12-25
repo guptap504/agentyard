@@ -387,3 +387,36 @@ func TestSignInOverItsForm(t *testing.T) {
 		t.Errorf("%d dialogs", n)
 	}
 }
+
+// What lies on a terminal is made again after a bug, the find bar with it: that
+// leaves the keyboard to a dialog the user is in by then, and has it after.
+func TestFindUnderADialog(t *testing.T) {
+	remade := ui.NewSignal(0)
+	r := uitest.New(t, uitest.Options{Width: 1280, Height: 800, Features: func(_ *app.App, all []app.Feature) []app.Feature {
+		for i := range all {
+			if fn := all[i].AgentOver; fn != nil {
+				all[i].AgentOver = func(agent string) { ui.DynamicOn(remade.Get, func(int) { fn(agent) }) }
+			}
+		}
+		return all
+	}})
+	r.Go("web")
+	r.Settle()
+	r.Press(keys.Find)
+	r.Settle()
+	if k := keyboard(r); !strings.Contains(k, "Find in the terminal") {
+		t.Fatalf("the keyboard is on %s", k)
+	}
+	r.App.Settings.Set(true)
+	r.Settle()
+	remade.Set(1)
+	r.Settle()
+	if p := look(r.Tester).focus(); p != "" {
+		t.Error(p)
+	}
+	r.App.Settings.Set(false)
+	r.Settle()
+	if k := keyboard(r); !strings.Contains(k, "Find in the terminal") {
+		t.Errorf("closed, the keyboard is on %s", k)
+	}
+}

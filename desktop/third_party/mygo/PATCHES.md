@@ -34,6 +34,7 @@
 | Lists of a control scrolled away | A drop-down's list ran past the window's edge as the control that opened it was scrolled out of view | `ui/layer.go` | `TestDropDownStaysInWindow` passes without it |
 | A window behind another | A terminal's program that asked for focus events never heard that the window lost the keyboard, and its cursor stayed solid and blinking. MyGo's tester hid it: its `SetFocused` took the focus off the element, and gave it back under a dialog opened meanwhile, as no real window does | `plugins/terminal/view.go`, `ui/tester.go` | `TestWindowFocusTold` and `TestFocusOfAWindowAway` pass without it |
 | A tip that moves as a view is made | A dialog whose field takes the focus moved the tooltip on screen, which was reported as a signal written while a view is made | `ui/tooltip.go` | `TestTipOfAViewMade` passes without it |
+| Find and go to line | The editor's two bars were drawn over each other. The one that opens closes the other | `ui/editor/find.go` | `TestFindAndGoToLine` (`desktop/uitest/monkey`) passes without it |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 
 `agentyard_test.go`, `agentyard_linux_test.go`, `ui/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.

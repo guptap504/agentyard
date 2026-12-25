@@ -148,6 +148,7 @@ func (f *finder) setQuery(q FindQuery) {
 const maxMatches = 100000
 
 func (f *finder) show(ed *editor, replace bool) {
+	ed.goTo.open, ed.goTo.preview = false, -1 // they'd be over each other (agentyard)
 	f.open = true
 	f.replacing = f.replacing || replace
 	if replace {
@@ -721,6 +722,9 @@ type goToLine struct {
 }
 
 func (g *goToLine) show(ed *editor) {
+	if ed.find.master == nil { // they'd be over each other (agentyard)
+		ed.find.open = false
+	}
 	g.open, g.text, g.focus = true, "", true
 	g.savedY, g.savedX = ed.scrollY, ed.scrollX
 	g.preview = -1

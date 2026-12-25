@@ -497,3 +497,29 @@ func TestMergeWithLittleRoom(t *testing.T) {
 	r.Has("yours: what you'll save")
 	r.Shots("merge-low")
 }
+
+// The editor's find bar and its go to line box are in the same place: the one
+// that opens takes it from the other, with the keyboard.
+func TestFindAndGoToLine(t *testing.T) {
+	r := rig(t, 1320, 840, nil)
+	r.App.ShowPane("web", app.Editor)
+	r.Until("the files", func() bool { return r.HasText("README.md") })
+	r.Click("README.md")
+	r.Until("the file", func() bool { return r.HasText("Markdown") })
+	r.Settle()
+	r.Press(keys.Find)
+	r.Settle()
+	if k := keyboard(r); !strings.Contains(k, "Find") {
+		t.Fatalf("the keyboard is on %s", k)
+	}
+	r.Click("Go to line")
+	clean(t, r, "going to a line")
+	if k := keyboard(r); !strings.Contains(k, "Go to line") {
+		t.Errorf("going to a line, the keyboard is on %s", k)
+	}
+	r.Press(keys.Find)
+	clean(t, r, "finding again")
+	if k := keyboard(r); strings.Contains(k, "Go to line") || !strings.Contains(k, "Find") {
+		t.Errorf("finding again, the keyboard is on %s", k)
+	}
+}

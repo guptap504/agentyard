@@ -6,7 +6,7 @@
     <title>agentyard: A Desktop App for Isolated AI Coding Agents That Work Together</title>
     <meta
       name="description"
-      content="agentyard gives each of your projects its own AI coding agent, in its own sandbox, and lets the agents hand each other work, on your Mac and across your Linux machines over ssh. Free, open source, for macOS and Linux."
+      content="agentyard gives each of your projects its own AI coding agent, in its own sandbox, and lets the agents hand each other work, on your computer and across your machines over ssh. Free, open source, for macOS, Linux and Windows."
     />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0b0c0e" />
@@ -911,7 +911,7 @@
             agentyard gives every project its own AI coding agent, each in a sandbox of its own, and lets them hand each other work: on your laptop, and across your other machines.
           </p>
           <div class="cta">
-            <a class="btn btn-primary" id="dl-main" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip" data-installer="agentyard-darwin-arm64.dmg">
+            <a class="btn btn-primary" id="dl-main" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.dmg">
               <svg aria-hidden="true"><use href="#i-download" /></svg>
               <span>Download latest for macOS</span>
             </a>
@@ -1162,35 +1162,32 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
             <div class="dl">
               <h3>macOS</h3>
               <div class="btns">
-                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip" data-installer="agentyard-darwin-arm64.dmg"><svg aria-hidden="true"><use href="#i-download" /></svg>Apple silicon</a>
-                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-amd64.zip" data-installer="agentyard-darwin-amd64.dmg">Intel</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.dmg"><svg aria-hidden="true"><use href="#i-download" /></svg>Apple silicon</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-amd64.dmg">Intel</a>
               </div>
-              <p>Open the disk image and drag agentyard to Applications. The app isn't notarized yet: the first time, right-click it and choose Open. MicroVMs need Apple silicon.</p>
-              <p class="small">Or the zip: <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-arm64.zip">Apple silicon</a> · <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-darwin-amd64.zip">Intel</a></p>
+              <p>For macOS 13 and later. Open the disk image and drag agentyard to Applications. The app isn't notarized yet: the first time, right-click it and choose Open, or allow it in System Settings › Privacy &amp; Security. MicroVMs need Apple silicon.</p>
             </div>
             <div class="dl">
               <h3>Linux</h3>
               <div class="btns">
-                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-amd64.zip" data-installer="agentyard-linux-amd64.AppImage"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
-                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-arm64.zip" data-installer="agentyard-linux-arm64.AppImage">arm64</a>
+                <a class="btn btn-primary btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-amd64.AppImage"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-arm64.AppImage">arm64</a>
               </div>
-              <p>An AppImage: make it executable and open it. The first start copies the app to <code>~/.local/share/agentyard</code>, where it updates itself. It uses your system's GTK 4 and WebKitGTK 6 (<code>libgtk-4-1</code>, <code>libwebkitgtk-6.0-4</code> on Ubuntu 24.04 and later), and says what to install if they're missing. A Linux machine you only reach over ssh needs nothing: the app sets it up.</p>
-              <p class="small">Or the zip: <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-amd64.zip">x86-64</a> · <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-arm64.zip">arm64</a></p>
+              <p>An AppImage: make it executable and open it. The first start copies the app to <code>~/.local/share/agentyard</code>, where it updates itself. It needs GTK 4.14 or later from your system (<code>libgtk-4-1</code> on Ubuntu 24.04 and later), and the canvas alone needs WebKitGTK 6 (<code>libwebkitgtk-6.0-4</code>). It says what to install if one is missing. A Linux machine you only reach over ssh needs nothing: the app sets it up.</p>
             </div>
             <div class="dl">
               <h3>Windows</h3>
               <div class="btns">
-                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64.zip" data-installer="agentyard-windows-amd64-setup.exe"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64-setup.exe"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
               </div>
-              <p>The installer is for you only, with no admin, and can put the <code>agentyard</code> command on your PATH; Settings › Apps uninstalls it. An early build: the app starts on Windows, but agents don't run there yet, and it hasn't been tried with remote machines. Windows may warn that the app isn't signed.</p>
-              <p class="small">Or the zip: <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64.zip">x86-64</a></p>
+              <p>The installer is for you only, with no admin, and puts the <code>agentyard</code> command on your PATH; Settings › Apps uninstalls it. Agents run in a microVM (with the Windows Hypervisor Platform and Developer Mode on) or without isolation. Tested on Windows 11 without isolation; microVMs haven't been tried there with this version. Windows may warn that the app isn't signed.</p>
             </div>
           </div>
           <p class="caption">
             Every release is signed, and the app checks the signature before it installs an update.
             <a href="https://github.com/guptap504/agentyard/releases">All releases</a> ·
-            <a href="https://github.com/guptap504/agentyard/wiki/Install">Install guide</a> ·
-            <a href="https://github.com/guptap504/agentyard#build-and-test">Build from source</a>
+            <a href="https://github.com/guptap504/agentyard/wiki/Install">Install guide</a> (from 0.8.5 or earlier, install this one by hand once) ·
+            <a href="https://github.com/guptap504/agentyard/wiki/Development">Build from source</a>
           </p>
         </div>
       </section>
@@ -1239,35 +1236,19 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
     </footer>
 
     <script>
-      // The main button offers this visitor's platform. Every download
-      // button links a zip, which every release has; it links the
-      // installer instead (data-installer) once the latest release has one.
+      // The main button offers this visitor's platform.
       (function () {
         var a = document.getElementById('dl-main');
         var ua = navigator.userAgent || '';
         var base = 'https://github.com/guptap504/agentyard/releases/latest/download/';
         if (/Linux/.test(ua) && !/Android/.test(ua)) {
           var arch = /aarch64|arm64/i.test(ua) ? 'arm64' : 'amd64';
-          a.href = base + 'agentyard-linux-' + arch + '.zip';
-          a.setAttribute('data-installer', 'agentyard-linux-' + arch + '.AppImage');
+          a.href = base + 'agentyard-linux-' + arch + '.AppImage';
           a.lastElementChild.textContent = 'Download latest for Linux';
         } else if (/Windows/.test(ua)) {
-          a.href = base + 'agentyard-windows-amd64.zip';
-          a.setAttribute('data-installer', 'agentyard-windows-amd64-setup.exe');
+          a.href = base + 'agentyard-windows-amd64-setup.exe';
           a.lastElementChild.textContent = 'Download latest for Windows';
         }
-        if (!window.fetch) return;
-        fetch('https://api.github.com/repos/guptap504/agentyard/releases/latest')
-          .then(function (r) { return r.ok ? r.json() : null; })
-          .then(function (rel) {
-            var have = {};
-            ((rel && rel.assets) || []).forEach(function (x) { have[x.name] = true; });
-            document.querySelectorAll('a[data-installer]').forEach(function (b) {
-              var f = b.getAttribute('data-installer');
-              if (have[f]) b.href = base + f;
-            });
-          })
-          .catch(function () {});
       })();
     </script>
   </body>

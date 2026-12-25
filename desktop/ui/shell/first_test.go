@@ -27,6 +27,20 @@ func TestPanesInSight(t *testing.T) {
 	}
 }
 
+// A click on the agent, or the tab, that's on screen already leaves the
+// keyboard with its terminal.
+func TestClickOnWhatsShown(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	for _, label := range []string{"web", "npm run dev", "npm run dev"} {
+		r.Click(label)
+		r.Settle()
+		if !r.Focused("Terminal") {
+			t.Errorf("after a click on %q the keyboard isn't the terminal's", label)
+		}
+	}
+}
+
 // The app opens on the agent it was left on, if it's still there.
 func TestOpensWhereItWasLeft(t *testing.T) {
 	dir := t.TempDir()

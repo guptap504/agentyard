@@ -176,7 +176,10 @@ func (sh *Shell) agent(addr string) {
 				return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
 			}
 			return s.Attr{}
-		})).OnClick(func() { a.ShowAgent(addr) }).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
+		})).OnClick(func() {
+		a.ShowAgent(addr)
+		ui.AfterFrame(func() { a.ToView() }) // also when it's on screen already: what's typed next is for it
+	}).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
 		app.StateDot(8, st)
 		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
 		ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {

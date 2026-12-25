@@ -262,12 +262,16 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
 	if !own {
 		el.Style(s.PaddingRight(6))
-		el.OnPointer(func(e ui.PointerEvent) {
-			if e.Kind == ui.PointerRelease && e.Button == 2 { // a middle click, as in a browser
-				a.CloseTab(addr, t)
-			}
-		})
 	}
+	el.OnPointer(func(e ui.PointerEvent) {
+		switch {
+		case e.Kind != ui.PointerRelease:
+		case e.Button == 2 && !own: // a middle click, as in a browser
+			a.CloseTab(addr, t)
+		case e.Button == 0 && ui.Untrack(func() string { return a.Tabs(addr).Shown() }) == id:
+			ui.AfterFrame(func() { a.ToView() }) // it's on screen already: what's typed next is for it
+		}
+	})
 	el.Children(func() {
 		ic := icon.Shell
 		if own {
@@ -319,7 +323,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		i := info()
 		name, harness := addr, ""
 		if x := a.Agent(addr); x != nil {
-			name, harness = x.Name, x.Harness
+			name, harness = x.Name, app.HarnessName(x.Harness)
 		}
 		parts := []string{"a shell where " + name + " runs"}
 		if own {

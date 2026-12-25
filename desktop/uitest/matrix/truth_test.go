@@ -51,6 +51,18 @@ func (w *world) card(name string) (registry.Card, error) {
 	return findCard(out, name)
 }
 
+// agents are the names of all.
+func (w *world) agents() (out []string) {
+	list, _ := w.ay("list", "--json")
+	for d := json.NewDecoder(strings.NewReader(list)); ; {
+		var c registry.Card
+		if d.Decode(&c) != nil {
+			return out
+		}
+		out = append(out, c.Name)
+	}
+}
+
 func findCard(list, name string) (registry.Card, error) {
 	for d := json.NewDecoder(strings.NewReader(list)); ; { // one after another
 		var c registry.Card
@@ -95,7 +107,7 @@ func (w *world) rex() *rex.Driver { return rexAt(w.in("m")) }
 // rexAt is the Rex server of the agentyard whose home is at.
 func rexAt(at string) *rex.Driver {
 	o := []rex.Option{rex.WithServer(rexhome.Addr(at)), rex.WithAutostart(false)}
-	if m, ok := setup.Load(at); ok && m.Rex != nil { // agentyard's, on a computer that had none
+	if m, _ := setup.Load(at); m.Rex != nil && exists(m.Rex.Path) { // agentyard's, on a computer that had none; also when setup is to run again
 		o = append(o, rex.WithBinary(m.Rex.Path))
 	}
 	return rex.New(o...)

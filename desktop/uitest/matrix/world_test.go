@@ -133,7 +133,11 @@ func newWorld(t *testing.T, names []string) *world {
 	if err := w.unlink(); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{"m", "v", "a", "t", "w", "p"} {
+	old := []string{"m", "v", "a", "t", "w", "p"}
+	if forMonkey() > 0 {
+		old = append(old, "h", "b") // with real harnesses of an earlier run
+	}
+	for _, d := range old {
 		if err := removeAll(w.in(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -168,6 +172,9 @@ func newWorld(t *testing.T, names []string) *world {
 		}
 	}
 	w.stubs()
+	if forMonkey() > 0 {
+		w.echoOnly()
+	}
 	if w.real {
 		w.realLogins()
 	}
@@ -469,7 +476,7 @@ func (w *world) logins(names ...string) {
 		}
 	}
 	for at, text := range loginShell(vars) {
-		w.put(w.in("h", at), text)
+		w.put(w.in("h", at), text+w.echoShell(at))
 	}
 }
 

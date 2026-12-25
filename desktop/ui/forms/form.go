@@ -619,7 +619,7 @@ func (f *Form) agentTab(o Options) {
 		kit.Field{Label: "Runs", Icon: icon.Power, Error: f.runsProblem}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
 				return pick("on demand, unless the project or your defaults say otherwise",
-					kit.Option{Value: "resident", Label: "Always on", Detail: "starts with agentyard and keeps running (lifecycle: resident)", Icon: icon.Power},
+					kit.Option{Value: "resident", Label: "Always on", Detail: "never stopped for being idle; Start the always-on agents starts them all (lifecycle: resident)", Icon: icon.Power},
 					kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap},
 					kit.Option{Value: "ephemeral", Label: "Ephemeral", Detail: "a fresh VM and clone for each task, thrown away after (VM only)", Icon: icon.Worker, Disabled: noWorkers(f.iso())},
 				)()

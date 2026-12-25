@@ -72,6 +72,12 @@ func TestReal(t *testing.T) {
 	for end := time.Now().Add(long); time.Now().Before(end); {
 		nodes, err := c.Tree()
 		must(err)
+		if slices.ContainsFunc(nodes, func(n auto.Node) bool { return n.Label == "Resize the inspector" }) {
+			// Ctrl+Shift+C opens MyGo's, which no release has. It keeps the keyboard.
+			log = append(log, "close the inspector")
+			must(key("F12"))
+			continue
+		}
 		var can []auto.Node
 		for _, n := range nodes {
 			b := n.Bounds
@@ -158,7 +164,9 @@ func TestReal(t *testing.T) {
 				picture(c, fmt.Sprintf("real-%d", len(log)))
 				fail(errors.New(n.Label))
 			}
-			if (n.Role == "dialog" || n.Role == "alertDialog") && !n.Is("offscreen") {
+			// The editor's box to go to a line keeps nobody: Escape closes it
+			// from there and from the text, as a find bar.
+			if (n.Role == "dialog" || n.Role == "alertDialog") && !n.Is("offscreen") && n.Label != "Go to line" {
 				picture(c, fmt.Sprintf("real-%d", len(log)))
 				fail(fmt.Errorf("Escape doesn't close %q", n.Label))
 			}

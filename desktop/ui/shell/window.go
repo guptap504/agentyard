@@ -3,6 +3,7 @@ package shell
 import (
 	"runtime"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -151,8 +152,24 @@ func (h *Host) open() {
 	if h.Quiet {
 		w.ShowInactive()
 	}
-	front := func() { h.sh.SetFront(w.IsFocused() && w.IsVisible()) }
-	w.OnFocus(func() { h.sh.SetFront(true) })
+	front := func() { h.sh.SetFront(focused(w) && w.IsVisible()) }
+	// A window may open behind the others, or while the screen is locked:
+	// Windows gives the front to few programs that start, and tells the ones
+	// that didn't get it nothing, or that they did. Until the app knew, it
+	// showed in itself what the system's notifications are for.
+	look := func() {
+		if !h.Quiet { // the tests' build is never in front, and shows it all
+			time.AfterFunc(time.Second, func() {
+				mygo.RunOnMain(func() {
+					if h.win.Load() == w {
+						front()
+					}
+				})
+			})
+		}
+	}
+	look()
+	w.OnFocus(func() { h.sh.SetFront(true); look() })
 	w.OnBlur(func() { h.sh.SetFront(false) })
 	w.OnHide(front)
 	w.OnMinimize(front)
@@ -168,6 +185,9 @@ func (h *Host) open() {
 		h.sh.SetFront(false)
 	})
 }
+
+// focused is whether a window is the one in front, by the system's word.
+var focused = (*mygo.Window).IsFocused
 
 // do has a menu's item do an action, in the window.
 func (h *Host) do(act keys.Action) func(*mygo.MenuItem, *mygo.Window) {

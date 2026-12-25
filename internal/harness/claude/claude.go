@@ -21,6 +21,7 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -330,7 +331,11 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 func (a Adapter) apart(in harness.Input) (harness.Config, error) {
 	dir := filepath.Join(in.StateDir, "claude")
 	in.Workdir = in.Project
-	settings, err := settingsWith(in, in.HookExe, nil)
+	settings, err := settingsWith(in, in.HookExe, nil, map[string]any{
+		"claudeMdExcludes": ownersMemory(in),
+		// It would put an app that opens links in the account's ~/Applications.
+		"disableDeepLinkRegistration": "disable",
+	})
 	if err != nil {
 		return harness.Config{}, err
 	}
@@ -363,6 +368,28 @@ func (a Adapter) apart(in harness.Input) (harness.Config, error) {
 	c.Launch.Keep = AuthVars
 	hostAuth(in, &c)
 	return c, withKeyHelper(in, &c)
+}
+
+// ownersMemory are the instructions of the account's owner. Claude reads those
+// of every folder above the project as the project's, and for one below the
+// home folder ~/.claude is such a one.
+func ownersMemory(in harness.Input) []string {
+	homes := []string{in.UserHome}
+	if real, err := filepath.EvalSymlinks(in.UserHome); err == nil && real != in.UserHome {
+		homes = append(homes, real)
+	}
+	out := []string{}
+	for _, h := range homes {
+		if h == "" {
+			continue
+		}
+		h = filepath.ToSlash(h)
+		out = append(out, h+"/.claude/CLAUDE.md", h+"/.claude/rules/**")
+		if in.Project != in.UserHome {
+			out = append(out, h+"/CLAUDE.md", h+"/CLAUDE.local.md")
+		}
+	}
+	return out
 }
 
 // hostAuth decides how an unisolated Claude logs in. With a login of its
@@ -496,8 +523,8 @@ func permissionMode(p harness.Permissions) string {
 }
 
 // settingsWith renders the settings with hooks that run exe's guest hook,
-// and env (nil: none).
-func settingsWith(in harness.Input, exe string, env map[string]string) (string, error) {
+// env (nil: none) and more settings.
+func settingsWith(in harness.Input, exe string, env map[string]string, more ...map[string]any) (string, error) {
 	hooks := map[string]any{}
 	for _, ev := range Hooks {
 		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
@@ -508,6 +535,9 @@ func settingsWith(in harness.Input, exe string, env map[string]string) (string, 
 	settings := map[string]any{"hooks": hooks, "permissions": perms}
 	if env != nil {
 		settings["env"] = env
+	}
+	for _, m := range more {
+		maps.Copy(settings, m)
 	}
 	switch in.Permissions.Mode {
 	case harness.PermSkip:

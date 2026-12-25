@@ -201,7 +201,7 @@ func TestSpaces(t *testing.T) {
 	})
 	r.do("the others whole", false, others)
 
-	for i, after := range []time.Duration{100 * time.Millisecond, 1500 * time.Millisecond, 4 * time.Second} {
+	for i, after := range []time.Duration{100 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond} {
 		r.do(fmt.Sprintf("cut %v into it", after), true, func() (string, error) {
 			if err := w.addMachine(farHost, "far"); err != nil {
 				return "", err
@@ -490,7 +490,6 @@ func TestSpacesApart(t *testing.T) {
 		return
 	}
 	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
-	w.logins(harness.Names()...)
 	r.do("add the machine", true, func() (string, error) {
 		// The owner's keys are others than ours, to tell the two apart.
 		errs := []error{w.far.logins()}
@@ -511,6 +510,7 @@ func TestSpacesApart(t *testing.T) {
 		e.do("start", true, func() (string, error) {
 			w.pass.Store(true)
 			defer w.pass.Store(false)
+			w.logins(c.Harness)
 			if err := w.standsIn(c); err != nil {
 				return "", err
 			}
@@ -565,7 +565,11 @@ func TestSpacesApart(t *testing.T) {
 				}
 			}
 			for _, f := range wrote {
-				err = errors.Join(err, errors.New("it left "+f))
+				// Rex's ids of the machine, and Claude's own cache: neither can
+				// be told to go elsewhere.
+				if !regexp.MustCompile(`^\./(\.local/state/rex/|(Library/Caches|\.cache)/claude-cli-nodejs/)`).MatchString(f) {
+					err = errors.Join(err, errors.New("it left "+f))
+				}
 			}
 			return note, err
 		})
@@ -583,9 +587,11 @@ func (w *world) aged() (map[string]string, error) {
 	// The checksum is read first of all and last, so the time is taken before
 	// it. What a shell, git and a test's own stand-ins read is no harness's.
 	out, err := w.far.run(`cd ~ && at() { stat -c %X "$1" 2>/dev/null || stat -f %a "$1"; }
-find . \( -name '.agentyard*' -o -path ./w -o -path ./p -o -path ./b -o -path ./.tmp -o -path ./.run -o -path ./hooked \) -prune -o -type f -print | grep -v '^./\.\(profile\|zshenv\|bash_profile\|gitconfig\)$' | while read -r f; do
+find . \( -name '.agentyard*' -o -path ./w -o -path ./p -o -path ./b -o -path ./.tmp -o -path ./.run -o -path ./hooked \) -prune -o -type f -print | grep -v '^./\.\(profile\|zshenv\|bash_profile\|gitconfig\)$\|/fish/' | while read -r f; do
 	r=read; [ "$(at "$f")" -lt 1600000000 ] && r=unread
+	touch -a -t 202001010000 "$f"
 	echo "$f|$(cksum < "$f" | tr ' ' -) $r"
+	[ "$(at "$f")" -lt 1600000000 ] && echo "$f: its disk keeps no times of access" >&2 && exit 1
 	touch -a -t 202001010000 "$f"
 done`, "")
 	m := map[string]string{}

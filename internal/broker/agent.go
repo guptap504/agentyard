@@ -184,6 +184,7 @@ type agent struct {
 	// the next start or SessionStart. vmReset says this start already
 	// restarted the VM once to get past a broken exec.
 	launchErr  string
+	cutShort   bool   // the daemon before this one ended while it was starting it; until its next start
 	launchExit string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
 	// asks: it was launched, and a question of its own is on its window
 	// before it's up: a first run's, or its update's (state.ReasonAsks).

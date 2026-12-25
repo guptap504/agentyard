@@ -277,6 +277,14 @@ func TestNotSignedInYet(t *testing.T) {
 	r.Go("api")
 	r.Has("api isn't signed in yet: do that before you ask it anything.", "Type /login in its window and choose the provider.")
 	r.Shots("signin-first")
+	// While it's built or starts there's no window to sign in in.
+	for _, st := range []state.State{state.Building, state.Starting} {
+		r.Daemon.SetState("api", st, "")
+		r.Refresh()
+		r.Hasnt("isn't signed in yet")
+	}
+	how("Type /login in its window and choose the provider.")
+	r.Has("api isn't signed in yet: do that before you ask it anything.")
 	how("")
 	r.Hasnt("isn't signed in yet")
 }

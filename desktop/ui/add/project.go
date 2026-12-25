@@ -3,6 +3,7 @@ package add
 import (
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type project struct {
 	set        core.Settings    // the form's, as of plan
 	check      *app.Call
 	adding     *ui.Signal[bool] // check is Add's, which goes on if there's nothing to ask
+	tried      core.AddPlan     // the last one whose adding failed: the same form takes it again, as it may have been added
 	stopped    bool             // the review came up by itself: something in it is to be answered
 	job        *job
 	run        int    // counts openings: an answer for an earlier one is late
@@ -66,6 +68,7 @@ func (p *project) reset(host string) {
 	p.peers.Set(nil)
 	p.touched, p.suggested = false, ""
 	p.plan.Set(core.AddPlan{})
+	p.tried = core.AddPlan{}
 	p.check.Reset()
 	p.job = newJob() // one still adding goes on by itself
 	p.form.Open("", host, core.Settings{Host: host})
@@ -224,6 +227,10 @@ func (p *project) plannedFor(add bool) {
 	if slices.Contains(r.Toolchains, "python") {
 		r.Python = v.Python
 	}
+	if add && p.tried.Token != "" && reflect.DeepEqual(r, p.req) && reflect.DeepEqual(v, p.set) {
+		p.write(p.tried, false)
+		return
+	}
 	run := p.run
 	p.adding.Set(add)
 	p.job.err.Set("")
@@ -232,8 +239,11 @@ func (p *project) plannedFor(add bool) {
 		if run != p.run || !p.open.Peek() { // closed meanwhile: nothing is added
 			return
 		}
+		if got.Already != "" { // its own there stay
+			v = core.Settings{}
+		}
 		p.req, p.set = r, v
-		if add && !asksNew(got) && got.RepoErr == "" && (got.Repo == nil || got.Repo.TooMuch == "") {
+		if add && got.Already == "" && !asksNew(got) && got.RepoErr == "" && (got.Repo == nil || got.Repo.TooMuch == "") {
 			p.write(got, false)
 			return
 		}
@@ -282,6 +292,7 @@ func (p *project) write(plan core.AddPlan, allow bool) {
 		showing := run == p.run && p.open.Peek()
 		switch {
 		case err != nil && showing:
+			p.tried = plan
 			j.err.Set(err.Error())
 			return
 		case err != nil:
@@ -297,6 +308,10 @@ func (p *project) write(plan core.AddPlan, allow bool) {
 			a.ToastGo(ui.Toast{ID: "add:" + name, Type: "error", Title: "Added " + name + ", but its other settings weren't saved",
 				Description: saved.Error() + " It hasn't been started: set them in its settings first.", Timeout: -1, Action: "Settings",
 				OnAction: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: name}) }})
+		case plan.Already != "": // it runs, or not, as it did
+			if !showing {
+				a.ToastGo(ui.Toast{ID: "add:" + name, Type: "success", Title: name + " is listed here now", Action: "Show", OnAction: func() { a.ShowAgent(name) }})
+			}
 		case showing:
 			a.Open(name) // its page shows the start, step by step
 		default:
@@ -603,6 +618,9 @@ func (p *project) review(file func() string) {
 			if p.req.Host != "" {
 				forms.Fact("Machine", func() { ui.Text(p.req.Host).Style(kit.Wide) })
 			}
+			if plan.Already != "" {
+				return
+			}
 			forms.Fact("Agent", func() { ui.Text(forms.HarnessName(m, p.set.Harness)) })
 			forms.Fact("Isolation", func() {
 				name := forms.IsolationName(m, iso)
@@ -640,7 +658,7 @@ func (p *project) review(file func() string) {
 				forms.Fact("Also", func() { ui.Text(forms.Upper(strings.Join(more, ", "))).Style(kit.Wide) })
 			}
 		})
-		if iso == "none" {
+		if iso == "none" && plan.Already == "" {
 			forms.NoIsolation(m, p.set.Harness, p.set.Isolation == "")
 		}
 	})
@@ -682,6 +700,9 @@ func (p *project) footer() {
 				kit.Button(kit.Ghost, kit.MD, icon.ArrowLeft, "Back", func() { p.plan.Set(core.AddPlan{}); j.err.Set("") }).Disabled(j.busy)
 				ui.Text(func() string {
 					if j.busy.Get() {
+						if p.plan.Peek().Already != "" {
+							return ""
+						}
 						return "You can close this: it's added and started all the same."
 					}
 					return ""
@@ -689,6 +710,8 @@ func (p *project) footer() {
 				if plan := p.plan.Peek(); asksNew(plan) {
 					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(plan, false) }).Disabled(j.busy)
 					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(plan, true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
+				} else if plan.Already != "" {
+					kit.BusyButton(kit.Default, kit.MD, nil, "List "+plan.Name+"@"+p.req.Host+" here", j.busy, p.submit)
 				} else {
 					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
 				}

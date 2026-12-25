@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -684,4 +685,47 @@ func TestByteOrderMark(t *testing.T) {
 			t.Errorf("wrote %q", got)
 		}
 	})
+}
+
+// The terminals on another machine have a connection of their own: it's looked
+// at when the machine's link goes down and when it's back, and only then.
+func TestTerminalsWayIsLookedAt(t *testing.T) {
+	r := start(t)
+	up := func(on bool) {
+		r.daemon.Update(func(m *coretest.Mesh) {
+			for i := range m.Snap.Links {
+				m.Snap.Links[i].Up = on
+			}
+		})
+		r.refresh(false)
+	}
+	looks := func() int {
+		n := 0
+		for _, c := range r.daemon.Calls() {
+			if strings.HasPrefix(c, "Reach") {
+				n++
+			}
+		}
+		return n
+	}
+	up(true)
+	up(false) // no terminal is open there
+	up(true)
+	if _, err := r.Open("infra@devbox"); err != nil {
+		t.Fatal(err)
+	}
+	if n := looks(); n != 0 {
+		t.Fatalf("%d looks before anything is open there", n)
+	}
+	done := func() bool { r.Core.mu.Lock(); defer r.Core.mu.Unlock(); return len(r.Core.looking) == 0 }
+	up(false)
+	wait(t, "a look as it goes down", func() bool { return looks() == 1 && done() })
+	up(false)
+	up(true)
+	wait(t, "a look as it's back", func() bool { return looks() == 2 && done() })
+	up(true)
+	time.Sleep(20 * time.Millisecond)
+	if n := looks(); n != 2 {
+		t.Errorf("%d looks", n)
+	}
 }

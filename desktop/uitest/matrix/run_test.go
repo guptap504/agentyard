@@ -232,6 +232,7 @@ func (w *world) screenOf(c cell) (string, error) {
 // stand-in's answer there.
 func (w *world) hello(c cell) (string, error) {
 	from := w.logAt()
+	had, _ := w.screenOf(c) // with older ones on it, perhaps
 	if err := w.types(c.addr(), "ping-one", "Enter"); err != nil {
 		return "", err
 	}
@@ -243,9 +244,16 @@ func (w *world) hello(c cell) (string, error) {
 		}
 		// A harness that isn't quite ready may refuse a prompt and leave it in
 		// its box: a person presses Enter again.
-		if note == "" && time.Since(start) > 8*time.Second && strings.Contains(s, "ping-one") && w.askedModel(from, " key=") == "" {
+		typed := strings.Count(s, "ping-one") > strings.Count(had, "ping-one")
+		if note == "" && time.Since(start) > 8*time.Second && typed && w.askedModel(from, " key=") == "" {
 			note = "Enter had to be pressed twice"
 			_ = w.types(c.addr(), "", "Enter")
+		}
+		// The app drops what's typed before its terminal shows the window,
+		// which it says when that takes long: a person types it again.
+		if note == "" && time.Since(start) > 8*time.Second && !typed && w.askedModel(from, " key=") == "" {
+			note = "typed again: its window wasn't on screen yet"
+			_ = w.types(c.addr(), "ping-one", "Enter")
 		}
 		// A restarted one shows its old answers too, so it must have asked.
 		return strings.Contains(s, "pong one") && w.askedModel(from, " key=") != "", tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
@@ -432,7 +440,10 @@ func (w *world) try(c cell) row {
 			if err := errors.Join(w.far.allow(mate, c.Name, "--one-way"), w.linked(one)); err != nil {
 				return "", err
 			}
-			return "not allowed there at first, and it said what to write; then one way, then both, as that was written there by hand", errors.Join(w.far.allow(mate, c.Name), w.linked(both))
+			if err := w.click(want{Role: "button", Label: "Allow it on " + c.Host}); err != nil {
+				return "", err
+			}
+			return "not allowed there at first, and it said what's written there; then one way, by hand there; then both, by its button", w.linked(both)
 		})
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
@@ -685,7 +696,7 @@ func (w *world) link(a, b string) error {
 		says = " are linked here, but " + host + " doesn't allow it yet"
 	}
 	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + says}, 15*time.Second)
-	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Add to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
+	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Allowing it writes this to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
 		err = errors.New("it doesn't say what to write there: " + tail(text, 900))
 	}
 	w.clear()

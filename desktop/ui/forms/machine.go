@@ -104,8 +104,9 @@ func (m *Machine) Stale() {
 // Ready is Loaded in a handler.
 func (m *Machine) Ready() bool { return m.load.Ready.Peek() }
 
-// Follow reads it again after this computer was set up again. Call it in a
-// view.
+// Follow reads it again after this computer was set up again, and when the
+// link to the machine comes up: a form can open before a new machine's link
+// is up. Call it in a view.
 func (m *Machine) Follow() {
 	times := m.a.SetUp.Peek().Times
 	ui.Watch(m.a.SetUp.Get, func(now, _ app.SetUp) {
@@ -113,6 +114,21 @@ func (m *Machine) Follow() {
 			m.Reload()
 		}
 	})
+	ui.Watch(m.up, func(now, _ string) {
+		if now != "" {
+			m.Reload()
+		}
+	})
+}
+
+// up is the machine's name while its link is up, else "".
+func (m *Machine) up() string {
+	for _, l := range m.a.Snap.Get().Links {
+		if l.Host == m.host.Get() && l.Up {
+			return l.Host
+		}
+	}
+	return ""
 }
 
 // ---- what a machine's answer means for an agent

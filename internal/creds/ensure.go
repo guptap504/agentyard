@@ -96,7 +96,9 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			if err != nil {
 				return fmt.Errorf("auth %s: %w", s.Auth.APIKey, err)
 			}
-			err = atomicfile.Write(c.File, key, 0o600)
+			if err = noteKeyCopy(pr.Home, c.File, *s.Auth.APIKey); err == nil {
+				err = atomicfile.Write(c.File, key, 0o600)
+			}
 			clear(key)
 			if err != nil {
 				return err

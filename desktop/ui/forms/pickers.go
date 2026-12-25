@@ -319,8 +319,14 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 	if l == nil || !l.CanForward {
 		forward.off = true
 		forward.warning = "Not needed here: " + Here() + " is where forwarded tokens come from."
-		if m.Host != "" {
-			forward.warning = "Not available: " + from + " has no login of this agent's to forward."
+		switch {
+		case m.Host == "":
+		case l == nil || l.ForwardFrom == "":
+			forward.warning = "Not available: " + HarnessName(m, harness) + "'s login can't be forwarded. Sign in on " + Where(m.Host) + " and reuse that, or use an API key."
+		case l.Here:
+			forward.warning = "Not needed: " + Where(m.Host) + " has a login of its own, which agents there reuse."
+		default:
+			forward.warning = "Not available: " + from + " has no " + HarnessName(m, harness) + " login to forward."
 		}
 	} else if m.Host != "" && !l.Forwarding {
 		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on for " + m.Host + " in Machines, under Isolation and login."

@@ -307,7 +307,8 @@ func (v *view) loginStrip(agent string) {
 		signIn             string
 	}
 	is := app.OfAgent(a, agent, func(x *core.Agent) what {
-		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin, x.SignIn}
+		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin,
+			map[bool]string{true: x.SignIn}[x.State != state.Building && x.State != state.Starting]} // it has no window till then
 	})
 	ui.Watch(func() bool { return is().own }, func(own, _ bool) {
 		if !own && a.PeekAgent(agent) != nil && a.PeekAgent(agent).Running {

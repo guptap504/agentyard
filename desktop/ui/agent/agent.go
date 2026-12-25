@@ -29,13 +29,14 @@ type view struct {
 	find  finder
 	rates map[string]*progress.Rate // each download's speed, by agent and step
 	speed map[string]float64
+	began map[string]time.Time // when a step under way was heard of, by agent, step and text
 	// removing is the agent that's asked to be removed, nil for none.
 	removing *ui.Signal[*removal]
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{}, removing: ui.NewSignal[*removal](nil),
+	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{}, began: map[string]time.Time{}, removing: ui.NewSignal[*removal](nil),
 		find: finder{open: ui.NewSignal(false), text: ui.NewSignal(""), again: ui.NewSignal(0)}}
 	return app.Feature{
 		Name:       "agent",
@@ -147,6 +148,11 @@ func (v *view) restart(agent string) {
 func (v *view) rate(e progress.Event) {
 	k := e.Agent + "\x00" + e.Step
 	if !e.Tick() {
+		if b := k + "\x00" + e.Msg; e.Status == progress.Start {
+			v.began[b] = time.Now()
+		} else {
+			delete(v.began, b)
+		}
 		delete(v.rates, k)
 		delete(v.speed, k)
 		return

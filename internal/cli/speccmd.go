@@ -269,7 +269,7 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 // writeSandboxPlan is the plan's template and instance steps.
 func writeSandboxPlan(w io.Writer, p *spec.Plan, short func(string) string) {
 	fmt.Fprintf(w, "1. template %s\n", short(p.Template.Path))
-	fmt.Fprintln(w, "   if it doesn't exist, build it (about a minute; the message waits, the sender sees building):")
+	fmt.Fprintln(w, "   if it doesn't exist, build it (a few minutes; the message waits, the sender sees building):")
 	for _, f := range p.Template.Files {
 		fmt.Fprintf(w, "     write %s  (%s)\n", short(f.Path), f.Purpose)
 	}

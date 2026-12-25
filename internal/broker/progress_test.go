@@ -151,7 +151,7 @@ func TestProgressColdSpawn(t *testing.T) {
 	if e := find(t, evs, progress.StepSpec, progress.OK); !strings.Contains(e.Msg, "claude") || e.Detail["template"] != s.TemplateHash() {
 		t.Errorf("spec: %q %v", e.Msg, e.Detail)
 	}
-	if e := find(t, evs, progress.StepTemplate, progress.Start); !strings.Contains(e.Msg, "about a minute") || e.Detail["cached"] != false {
+	if e := find(t, evs, progress.StepTemplate, progress.Start); !strings.Contains(e.Msg, "a few minutes") || e.Detail["cached"] != false {
 		t.Errorf("template start: %q %v", e.Msg, e.Detail)
 	}
 	if e := find(t, evs, progress.StepTemplateStep, progress.Start); e.Msg != "1/3 machine create" || e.Detail["i"] != 1 || e.Detail["of"] != 3 {

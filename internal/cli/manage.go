@@ -35,6 +35,7 @@ const (
 	manageSettings     = "settings"      // agentParams → ui.Settings
 	manageSaveSettings = "save_settings" // saveParams → {}
 	manageOwnLogin     = "own_login"     // ownLoginParams → {}
+	manageAllow        = "allow_links"   // allowParams → {}
 )
 
 type saveParams struct {
@@ -46,6 +47,12 @@ type saveParams struct {
 type ownLoginParams struct {
 	Agent   string `json:"agent"`
 	Harness string `json:"harness"`
+}
+
+// allowParams are links to allow, each from an agent to another, by their
+// addresses there: one of the two is that machine's own.
+type allowParams struct {
+	Links [][2]string `json:"links"`
 }
 
 type pathParams struct {
@@ -76,6 +83,7 @@ type manager struct {
 type plannedAdd struct {
 	plan ui.AddPlan
 	at   time.Time
+	done bool // added: asked again, its answer was lost on the way
 }
 
 const planTTL = 30 * time.Minute
@@ -105,6 +113,10 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		}
 		req.Host = ""
 		plan, err := m.b.PlanAdd(ctx, req)
+		if taken := (*folderTaken)(nil); errors.As(err, &taken) {
+			// The machine that asks knows whether it lists that one.
+			return ui.AddPlan{Request: req, Dir: taken.Dir, Name: taken.Name, Already: taken.Name}, nil
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -131,11 +143,20 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		if !ok {
 			return nil, errors.New("that plan is gone: work it out again")
 		}
+		if pa.done {
+			if mesh, err := config.LoadMesh(m.b.meshFile(), m.b.env.UserHome); err != nil {
+				return nil, err
+			} else if p := mesh.Project(pa.plan.Name); p == nil || !config.SameFolder(p.Path, pa.plan.Dir) {
+				return nil, errors.New("that plan is gone: work it out again") // removed since
+			}
+			return nameResult{Name: pa.plan.Name}, nil
+		}
 		if err := m.b.Add(ctx, pa.plan); err != nil {
 			return nil, err // the plan stays, to try again
 		}
+		pa.done = true
 		m.mu.Lock()
-		delete(m.plans, p.Token)
+		m.plans[p.Token] = pa
 		m.mu.Unlock()
 		return nameResult{Name: pa.plan.Name}, nil
 	case manageRemove, managePurge, manageRemoval, manageSettings:
@@ -171,8 +192,51 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return struct{}{}, m.b.OwnLogin(p.Agent, p.Harness)
+	case manageAllow:
+		var p allowParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.allow(p.Links)
 	}
 	return nil, fmt.Errorf("unknown request %q (this machine's agentyard may be older: update it in Machines)", method)
+}
+
+// allow writes links between this machine's agents and others in its
+// mesh.yaml, where the others' are listed too.
+func (m *manager) allow(links [][2]string) error {
+	var theirs []config.Address
+	for _, l := range links {
+		own := 0
+		for _, addr := range l {
+			a, err := config.ParseAddress(addr)
+			if err != nil {
+				return err
+			}
+			if a.Host != "" {
+				theirs = append(theirs, a)
+				continue
+			}
+			own++
+			if err := m.ownAgent(a.Name); err != nil {
+				return err
+			}
+		}
+		if own != 1 {
+			return fmt.Errorf("%s to %s isn't a link between an agent of this machine and another's", l[0], l[1])
+		}
+	}
+	for _, a := range theirs {
+		if err := config.AddRemoteProject(m.b.meshFile(), m.b.env.UserHome, a.Name, a.Host); err != nil {
+			return err
+		}
+	}
+	for _, l := range links {
+		if err := m.b.Peer(l[0], l[1], true); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ownAgent checks that agent is one of this machine's own projects.
@@ -279,6 +343,8 @@ func (b *uiBackend) remoteEntry(agent string) (host, name string, ok bool) {
 // remotePlan is a plan worked out on another machine: its token there.
 type remotePlan struct {
 	Host, Token string
+	// Listed is a project there already, which is only listed here.
+	Listed string
 }
 
 func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPlan, error) {
@@ -297,10 +363,20 @@ func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPla
 	tok, _ := plan.Opaque.(string)
 	plan.Opaque = remotePlan{Host: req.Host, Token: tok}
 	plan.Request = req
-	if plan.Already != "" { // an older agentyard there plans it rather than refusing
-		return ui.AddPlan{}, fmt.Errorf("%s on %s is already project %s's folder, and a folder has one agent", plan.Dir, req.Host, plan.Already)
+	m, merr := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if plan.Already != "" {
+		// Listed here too, there's nothing to add. Else an add's answer was
+		// lost, the machine was removed here and added again, or someone
+		// added the project there.
+		if merr != nil {
+			return ui.AddPlan{}, merr
+		}
+		if p := m.Project(plan.Already); p != nil && p.Host == req.Host {
+			return ui.AddPlan{}, &folderTaken{Name: plan.Already, Dir: plan.Dir, short: req.Path + " on " + req.Host}
+		}
+		plan.Name, plan.Opaque = plan.Already, remotePlan{Host: req.Host, Listed: plan.Already}
 	}
-	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil {
+	if merr == nil {
 		if p := m.Project(plan.Name); p != nil && p.Host != req.Host || m.Orchestrator(plan.Name) != nil {
 			return plan, fmt.Errorf("%s is already an agent's name here: give the one on %s another name", plan.Name, req.Host)
 		}
@@ -308,14 +384,20 @@ func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPla
 			return plan, errors.New(why)
 		}
 	}
+	if plan.Already != "" {
+		plan.Note = "It's already project " + plan.Name + " on " + req.Host + ", with settings of its own there, which stay as they are. This computer's mesh.yaml will list it as " + plan.Name + "@" + req.Host + "."
+		return plan, nil
+	}
 	plan.Note = strings.TrimSpace(plan.Note + " It's added to " + req.Host + "'s own mesh.yaml, and this computer's lists it as " + plan.Name + "@" + req.Host + ".")
 	return plan, nil
 }
 
 func (b *uiBackend) addOn(ctx context.Context, rp remotePlan) error {
-	var res nameResult
-	if err := b.manage(ctx, rp.Host, manageAdd, tokenParams{Token: rp.Token}, &res); err != nil {
-		return err
+	res := nameResult{Name: rp.Listed}
+	if rp.Listed == "" {
+		if err := b.manage(ctx, rp.Host, manageAdd, tokenParams{Token: rp.Token}, &res); err != nil {
+			return err
+		}
 	}
 	if err := config.AddRemoteProject(b.meshFile(), b.env.UserHome, res.Name, rp.Host); err != nil {
 		return fmt.Errorf("%s was added on %s, but not here: %w", res.Name, rp.Host, err)

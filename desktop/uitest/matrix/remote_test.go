@@ -35,14 +35,45 @@ func TestRemote(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	const host = "far"
 	var cells []cell
 	for _, h := range harness.Names() {
 		for _, c := range []cell{{Login: "reuse"}, {Login: "api_key"}, {Login: "login"}, {Login: "forward"}} {
-			c.Name, c.Harness, c.Isolation, c.Host = fmt.Sprintf("r%02d", len(cells)+1), h, "none", host
+			c.Name, c.Harness, c.Isolation, c.Host = fmt.Sprintf("r%02d", len(cells)+1), h, "none", farHost
 			cells = append(cells, c)
 		}
 	}
+	w := farWorld(t, target, cells)
+	if w == nil {
+		return
+	}
+	w.remote(cells)
+}
+
+// remote adds the machine, tries the cells on it and removes it.
+func (w *world) remote(cells []cell) {
+	t := w.t
+	var rows []row
+	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
+	r.do("add the machine", true, func() (string, error) { return "", w.addMachine(farHost, "far") })
+	if r.bad {
+		t.FailNow()
+	}
+	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
+	for _, c := range cells {
+		if len(only) > 0 && !slices.Contains(only, c.Harness) && !slices.Contains(only, c.Harness+"/"+c.kind()) ||
+			slices.Contains(strings.Fields(os.Getenv("AGENTYARD_MATRIX_SKIP")), c.Login) {
+			continue
+		}
+		c.Model = w.about[c.Harness].Model
+		rows = append(rows, w.try(c))
+	}
+	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
+	t.Log("\n" + table(append(rows, r.row)))
+}
+
+// farWorld is a world with the machine within reach, its far side looked at,
+// and the mate at work on this computer; nil once that's all that was asked.
+func farWorld(t *testing.T, target string, cells []cell) *world {
 	names := []string{mate}
 	for _, c := range cells {
 		names = append(names, c.addr())
@@ -62,31 +93,57 @@ func TestRemote(t *testing.T) {
 		}
 	}
 	if os.Getenv("AGENTYARD_MATRIX_DRY") != "" {
-		return
+		return nil
 	}
 	if err := w.far.furnish(); err != nil {
 		t.Fatal(err)
 	}
+	if at := os.Getenv("AGENTYARD_MATRIX_FAR_SEED"); at != "" {
+		if err := w.far.seed(at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.open()
+	if err := w.far.measured(); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
 		t.Fatal(err)
 	}
-	var rows []row
-	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: host}}}
-	r.do("add the machine", true, func() (string, error) { return "", w.addMachine(host, "far") })
-	if r.bad {
-		t.FailNow()
+	return w
+}
+
+// farHost is the machine's name in the app.
+const farHost = "far"
+
+// TestRemoteVM is every harness once and every login mode once in a microVM
+// on the machine, one VM at a time. Its memory is
+// $AGENTYARD_MATRIX_FAR_VM_MEMORY MiB (1024).
+func TestRemoteVM(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
-	for _, c := range cells {
-		if len(only) > 0 && !slices.Contains(only, c.Harness) && !slices.Contains(only, c.Harness+"/"+c.kind()) {
-			continue
+	memory := os.Getenv("AGENTYARD_MATRIX_FAR_VM_MEMORY")
+	if memory == "" {
+		memory = "1024"
+	}
+	var cells []cell
+	add := func(h, login string) {
+		cells = append(cells, cell{Name: fmt.Sprintf("m%02d", len(cells)+1), Harness: h, Isolation: "vm", Login: login, Host: farHost, Memory: memory})
+	}
+	for i, h := range harness.Names() {
+		add(h, []string{"reuse", "api_key", "login"}[i%3])
+		if h == harness.DefaultName() { // the one whose login can be
+			add(h, "forward")
 		}
-		c.Model = w.about[c.Harness].Model
-		rows = append(rows, w.try(c))
 	}
-	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(host) })
-	t.Log("\n" + table(append(rows, r.row)))
+	w := farWorld(t, target, cells)
+	if w == nil {
+		return
+	}
+	w.vms = true
+	w.remote(cells)
 }
 
 // addMachine is "Add a machine", from the click on it to "Done".
@@ -181,7 +238,7 @@ func (w *world) reach(target string) error {
 		return err
 	}
 	return w.until(30*time.Second, "the way back to the stand-in", func() (bool, string) {
-		out, err := f.run(`exec 3<>/dev/tcp/127.0.0.1/`+port+` 2>/dev/null || bash -c 'exec 3<>/dev/tcp/127.0.0.1/`+port+`'`, "")
+		out, err := f.run(`bash -c 'exec 3<>/dev/tcp/127.0.0.1/`+port+`'`, "") // sh has no /dev/tcp
 		return err == nil, fmt.Sprint(out, err)
 	})
 }
@@ -189,7 +246,7 @@ func (w *world) reach(target string) error {
 // run runs a sh script in the throwaway home there.
 func (f *far) run(script, stdin string) (string, error) {
 	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", script)
-	c.Stdin = strings.NewReader(stdin)
+	c.Stdin, c.Env = strings.NewReader(stdin), append(c.Env, cutFile+"=no")
 	c.WaitDelay = time.Second
 	stop := time.AfterFunc(3*time.Minute, func() { _ = c.Process.Kill() })
 	defer stop.Stop()
@@ -199,6 +256,22 @@ func (f *far) run(script, stdin string) (string, error) {
 		return out.String(), fmt.Errorf("on the machine: %w: %s", err, tail(bad.String(), 500))
 	}
 	return out.String(), nil
+}
+
+// seed unpacks an archive (.tar) in the home there: a template built on
+// another machine of its kind, say, where there's no room to build one.
+func (f *far) seed(at string) error {
+	in, err := os.Open(at)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", "umask 077; tar -x -C ~ -f -")
+	c.Stdin, c.Env = in, append(c.Env, cutFile+"=no")
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("unpacking %s there: %w: %s", at, err, tail(string(out), 300))
+	}
+	return nil
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -347,8 +420,8 @@ func plain(s string) string {
 
 // of is the agent's processes there: "pid command", a line each. Those
 // started with one of the test's keys say so. A harness that hides its
-// environment (Codex on Linux) is found as the parent of agentyard's helper
-// in it, and any seen once, by PID and start time, for as long as it lives.
+// environment (Codex on Linux) is found by Rex, and as the parent of
+// agentyard's helper in it, and any seen once, by PID and start time, for as long as it lives.
 func (f *far) of(name string) ([]string, error) {
 	var had []string
 	for pid, start := range f.seen[name] {
@@ -357,10 +430,14 @@ func (f *far) of(name string) ([]string, error) {
 	out, err := f.run(`S="AGENTYARD_STATE=$HOME/.agentyard/state/`+name+`"
 start() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
 if [ -d /proc/self ]; then
-	P=$(for d in /proc/[0-9]*; do tr '\0' '\n' < $d/environ 2>/dev/null | grep -qxF "$S" && echo "${d#/proc/}"; done)
+	# With limits, all that's this test's is in its slice: nothing is read of
+	# another process, which may be a container's.
+	grep -q '`+slice+`' /proc/self/cgroup && in='`+slice+`' || in=
+	P=$(for d in /proc/[0-9]*; do grep -q "$in" $d/cgroup 2>/dev/null || continue; tr '\0' '\n' < $d/environ 2>/dev/null | grep -qxF "$S" && echo "${d#/proc/}"; done)
 else
 	P=$(ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do echo "${l%% *}"; done)
 fi
+P="$P $([ -x ~/b/`+farUse+` ] && ~/b/`+farUse+` "$HOME" '`+name+`' 2>/dev/null | tr '\n' ' ')"
 for p in $P; do
 	case "$(ps -ww -o command= -p $p)" in *"guest mcp"*) P="$P $(ps -o ppid= -p $p)";; esac
 done
@@ -409,9 +486,26 @@ func (f *far) contents(dir string) map[string]string {
 	return map[string]string{"the project there": out + fmt.Sprint(err)}
 }
 
+// noSlice takes the slice with the limits away, with anything that's still
+// in it: the one thing of the test outside its throwaway home.
+func (f *far) noSlice() error {
+	if f.set.SSH == "" || f.set.Memory == "" && f.set.CPU == "" {
+		return nil
+	}
+	c := exec.Command(f.set.SSH, "-T", "-o", "BatchMode=yes", "--", f.set.Host, `/bin/sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop `+slice+`; systemctl --user revert `+slice+` 2>/dev/null >&2; systemctl --user list-units --state=active --plain --no-legend `+slice+`; ls -d $XDG_RUNTIME_DIR/systemd/user.control/`+slice+`.d 2>/dev/null; true'`)
+	out, err := c.Output()
+	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
+		err = errors.New(string(out))
+	}
+	return err
+}
+
 // end stops what's there, checks that nothing of it still runs, and deletes
 // the throwaway home.
 func (f *far) end() {
+	if f.quiet != nil {
+		f.quiet()
+	}
 	out, err := f.run(`[ -x `+farAy+` ] && `+farAy+` down; sleep 1; for i in 1 2 3 4 5 6 7 8 9 10; do
 	n=$(ps -axww -o pid=,command= 2>/dev/null | grep -F "$HOME/" | grep -v "grep\|/bin/sh -c\|base64" || true)
 	[ -z "$n" ] && break; sleep 1; done; echo "left: $n"
@@ -419,8 +513,35 @@ cd / && case "$HOME" in */*matrix*) chmod -R u+w "$HOME" 2>/dev/null; rm -rf "$H
 	if err != nil || !strings.Contains(out, "left: \n") {
 		f.w.t.Errorf("ending on the machine: %v %s", err, out)
 	}
+	if err := f.noSlice(); err != nil {
+		f.w.t.Errorf("the test's slice there: %v", err)
+	}
 	if f.back != nil {
 		_ = f.back.Process.Kill()
 		_ = f.back.Wait()
 	}
+}
+
+// read is a file there ("" for none), at as sh takes it.
+func (f *far) read(at string) string {
+	out, _ := f.run("cat "+at+" 2>/dev/null", "")
+	return out
+}
+
+// noRefresh looks through all of the home there and the environment of the
+// test's processes for a refresh token and for any key that isn't one of this
+// test's fakes or agentyard's placeholders (…smph and hex): it names where it
+// is, never what it is.
+func (f *far) noRefresh() error {
+	const keys = `sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{24,}|sk-(proj-|or-v1-)?[A-Za-z0-9]{32,}|gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|ya29\.[A-Za-z0-9_-]{30,}|1//0[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{35}`
+	out, err := f.run(`cd ~ && { grep -rIlF FAKE-never-sent . --exclude-dir=node_modules 2>/dev/null | sed 's/^/the refresh token in /'
+grep -rIoE '`+keys+`' . --exclude-dir=node_modules 2>/dev/null | grep -v 'FAKE\|XXXX\|xxxx\|smph[0-9a-f]\{24\}' | sed 's/:[^:]*$//' | sort -u | sed 's/^/a key that is not the test'"'"'s in /'
+grep -q '`+slice+`' /proc/self/cgroup 2>/dev/null && for d in /proc/[0-9]*; do
+	grep -q '`+slice+`' $d/cgroup 2>/dev/null || continue
+	tr '\0' '\n' < $d/environ 2>/dev/null | grep -E 'FAKE-never-sent|`+keys+`' | grep -v 'FAKEmatrix\|smph[0-9a-f]\{24\}' | sed "s/=.*/ of process ${d#\/proc\/}/;s/^/a key in /"
+done; true; }`, "")
+	if err == nil && strings.TrimSpace(out) != "" {
+		err = errors.New(tail(out, 900))
+	}
+	return err
 }

@@ -239,8 +239,11 @@ func needs(a *app.App, me string, l link) {
 	if l.refused&in != 0 {
 		links = append(links, [2]string{l.peer, me})
 	}
-	kit.Note(kit.Warn, icon.TriangleAlert, "", l.host+" doesn't allow it yet: "+now+". Add to its mesh.yaml, there, what it doesn't have yet:", func() {
+	kit.Note(kit.Warn, icon.TriangleAlert, "", l.host+" doesn't allow it yet: "+now+". Allowing it writes this to its mesh.yaml, there:", func() {
 		kit.CodeBox(config.AllowThere(l.self, l.host, links...))
+		kit.Button(kit.Outline, kit.SM, nil, "Allow it on "+l.host, func() {
+			a.Act("Allowing "+x+" and "+y+"'s link on "+l.host, func() error { return a.Core.AllowLinks(l.host, l.self, links) })
+		}).Style(s.AlignSelf(s.Start))
 	})
 }
 

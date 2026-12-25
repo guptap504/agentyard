@@ -908,6 +908,15 @@ func (b *uiBackend) Unpeer(a, c string, oneWay bool) error {
 	return err
 }
 
+// AllowLinks has host write the links in its own mesh.yaml.
+func (b *uiBackend) AllowLinks(ctx context.Context, host, self string, links [][2]string) error {
+	var p allowParams
+	for _, l := range links {
+		p.Links = append(p.Links, [2]string{config.AddressThere(self, host, l[0]), config.AddressThere(self, host, l[1])})
+	}
+	return b.manage(ctx, host, manageAllow, p, nil)
+}
+
 // Removal says what removing an agent takes with it: asked of its own
 // machine.
 func (b *uiBackend) Removal(ctx context.Context, agent string) (ui.Removal, error) {

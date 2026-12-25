@@ -56,6 +56,7 @@ type Open struct {
 	Opening bool          // its session is being opened, which may start it
 	asking  bool          // whether it may start is being asked (Ask)
 	Error   string        // why opening it failed
+	lost    bool          // Error is of when its machine wasn't connected
 	State   wire.TabState // its tabs' programs, progress, bells and ports
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
@@ -165,8 +166,22 @@ func (a *App) took(s core.Snapshot) {
 	}
 	a.Loaded.Set(true)
 	for agent, o := range a.agents.Peek() {
-		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running) && !o.Opening {
+		// One whose machine can't be heard keeps them: they say so, and are
+		// back when it is.
+		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running && !x.Away) && !o.Opening {
 			a.forget(agent)
+		}
+		// An open that failed for want of the connection isn't said to have
+		// once it's back, and is made again for the user who waits for it.
+		switch x := s.Agent(agent); {
+		case x == nil || o.Error == "" || o.Opening || o.asking:
+		case x.Away && !o.lost:
+			a.set(agent, func(o *Open) { o.lost = true })
+		case !x.Away && o.lost:
+			a.set(agent, func(o *Open) { o.Error, o.lost = "", false })
+			if x.Running && a.View.Peek() == (View{Agent, agent}) {
+				a.openRun(agent, "")
+			}
 		}
 	}
 	// The agent on screen was removed: home. (Not while the mesh can't be
@@ -362,7 +377,7 @@ func (a *App) cantOpen(agent string, err error) {
 // mayStart runs then once the user has answered what agent's repo spec asks
 // for, if it asks for anything new, unless they cancel.
 func (a *App) mayStart(agent string, restart bool, then func(), failed func(error)) {
-	a.set(agent, func(o *Open) { o.asking, o.Error = true, "" })
+	a.set(agent, func(o *Open) { o.asking, o.Error, o.lost = true, "", false })
 	a.Ask(agent, restart, func(start bool, err error) {
 		a.set(agent, func(o *Open) { o.asking = false })
 		switch {
@@ -384,7 +399,7 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 	if a.PeekTabs(agent).Opening {
 		return
 	}
-	a.set(agent, func(o *Open) { o.Opening, o.Error = true, "" })
+	a.set(agent, func(o *Open) { o.Opening, o.Error, o.lost = true, "", false })
 	Go(a, func() (core.Opened, error) { return open(agent) }, func(t core.Opened, err error) {
 		start := a.PeekTabs(agent).start
 		a.set(agent, func(o *Open) {
@@ -442,7 +457,7 @@ func (a *App) restart(agent string) {
 	}
 	was, active := a.PeekTabs(agent).Windows != nil, a.PeekTabs(agent).Active
 	a.forget(agent)
-	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error = true, true, "" })
+	a.set(agent, func(o *Open) { o.Opening, o.restarting, o.Error, o.lost = true, true, "", false })
 	Go(a, func() (struct{}, error) { return struct{}{}, a.Core.Restart(agent) }, func(_ struct{}, err error) {
 		a.set(agent, func(o *Open) { o.Opening, o.restarting = false, false })
 		if err != nil {

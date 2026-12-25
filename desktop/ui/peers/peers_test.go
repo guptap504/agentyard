@@ -140,15 +140,17 @@ func TestOtherMachinesLeave(t *testing.T) {
 	if has(r, both) || !has(r, "web and infra are linked here, but devbox doesn't allow it yet") {
 		t.Errorf("not allowed there: %q", r.Texts())
 	}
-	r.Has("devbox doesn't allow it yet: it refuses the tasks between web and infra. Add to its mesh.yaml, there, what it doesn't have yet:",
+	r.Has("devbox doesn't allow it yet: it refuses the tasks between web and infra. Allowing it writes this to its mesh.yaml, there:",
 		"projects: { web: { host: mac } }\npeers: { web@mac: [infra], infra: [web@mac] }")
 	r.Shots("peers-not-allowed")
+	r.Click("Allow it on devbox")
+	r.Called("AllowLinks devbox mac [[web infra@devbox] [infra@devbox web]]")
 
 	allow(state.Idle, &registry.Allows{From: []string{"web"}, To: []string{"api"}, All: true})
 	if !has(r, "web may send infra tasks; devbox doesn't allow the other way yet") || !has(r, "infra may send api tasks") {
 		t.Errorf("one way: %q", r.Texts())
 	}
-	r.Has("devbox doesn't allow it yet: only web may send infra tasks. Add to its mesh.yaml, there, what it doesn't have yet:", "projects: { web: { host: mac } }\npeers: { infra: [web@mac] }")
+	r.Has("devbox doesn't allow it yet: only web may send infra tasks. Allowing it writes this to its mesh.yaml, there:", "projects: { web: { host: mac } }\npeers: { infra: [web@mac] }")
 
 	allow(state.Idle, &registry.Allows{From: []string{"web"}, To: []string{"api", "web"}, All: true})
 	if !has(r, both) {

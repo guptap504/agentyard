@@ -223,6 +223,26 @@ func TestClosedWhileItLooks(t *testing.T) {
 	}
 }
 
+// An add that failed may have been done all the same (its answer was lost):
+// the same form asks for that one again, a changed one is worked out anew.
+func TestAddTriedAgain(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Daemon.Fail("Add", errors.New("the link went down before the answer"))
+	r.Click("Add and start")
+	r.Has("the link went down before the answer", "Its folder is all it needs")
+	r.Daemon.Fail("Add", nil)
+	r.Daemon.Fail("PlanAdd", errors.New("worked out again"))
+	r.Fill("Description", "Sells things.")
+	r.Click("Add and start")
+	r.Has("worked out again")
+	r.Fill("Description", "")
+	r.Click("Add and start")
+	r.Until("its start", func() bool { return r.Daemon.Called("Open new") })
+}
+
 // "Choose a folder…" is the system's picker at once, with the form under it.
 func TestChooseAFolderPicks(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards, m.Snap.Links = nil, nil })

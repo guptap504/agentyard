@@ -18,6 +18,8 @@ func TestMain(m *testing.M) {
 	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
 	case "ssh":
 		os.Exit(sshStub(os.Args[1:]))
+	case farUse:
+		os.Exit(useThere(os.Args[1:]))
 	case "security":
 		fmt.Fprintln(os.Stderr, "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")
 		os.Exit(44)

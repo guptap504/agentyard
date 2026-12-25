@@ -19,18 +19,28 @@ type vm struct {
 	PID    int               `json:"pid"`
 }
 
-func (w *world) smolvm(args ...string) (string, error) {
+func (w *world) smolvm(args ...string) (string, error) { return w.smolvmOf(cell{}, args...) }
+
+// smolvmOf is smolvm on the machine the cell is on.
+func (w *world) smolvmOf(c cell, args ...string) (string, error) {
+	if c.Host != "" {
+		script := "exec ~/.agentyard/runtime/bin/smolvm"
+		for _, a := range args {
+			script += " " + quote(a)
+		}
+		return w.far.run(script, "")
+	}
 	at := w.in("m", "runtime", "bin", exe("smolvm"))
 	if !exists(at) {
 		at = exe("smolvm")
 	}
-	c := w.command(at, args...)
-	c.WaitDelay = time.Second
-	stop := time.AfterFunc(time.Minute, func() { _ = c.Process.Kill() })
+	x := w.command(at, args...)
+	x.WaitDelay = time.Second
+	stop := time.AfterFunc(time.Minute, func() { _ = x.Process.Kill() })
 	defer stop.Stop()
 	var out, bad strings.Builder
-	c.Stdout, c.Stderr = &out, &bad
-	if err := c.Run(); err != nil {
+	x.Stdout, x.Stderr = &out, &bad
+	if err := x.Run(); err != nil {
 		return out.String(), fmt.Errorf("smolvm %s: %w: %s", args[1], err, tail(bad.String(), 400))
 	}
 	return out.String(), nil
@@ -42,7 +52,7 @@ func (w *world) vm(c cell) (vm, error) {
 	if !w.vms {
 		return vm{}, nil // none was ever asked for
 	}
-	out, err := w.smolvm("machine", "ls", "--json")
+	out, err := w.smolvmOf(c, "machine", "ls", "--json")
 	if err != nil {
 		return vm{}, err
 	}
@@ -51,7 +61,7 @@ func (w *world) vm(c cell) (vm, error) {
 		return vm{}, fmt.Errorf("%w: %s", err, tail(out, 300))
 	}
 	for _, x := range all {
-		if strings.Contains(x.Name, "-"+c.Name+"-") {
+		if strings.HasPrefix(x.Name, c.Name+"-") || strings.Contains(x.Name, "-"+c.Name+"-") {
 			return x, nil
 		}
 	}
@@ -65,10 +75,19 @@ func (w *world) vm(c cell) (vm, error) {
 //
 // For a binding that sets a header, whatever the VM sent is replaced.
 func (w *world) secretOf(host, placeholder string) string {
+	read := func(at string) string { b, _ := os.ReadFile(at); return string(b) }
+	if w.far != nil && w.vms { // then every VM is there
+		if s := secretIn(w.far.read("~/.agentyard/e2e-vm"), host, placeholder, func(at string) string { return w.far.read(quote(at)) }); s != "" {
+			return s
+		}
+	}
+	return secretIn(read(w.in("m", "e2e-vm")), host, placeholder, read)
+}
+
+func secretIn(notes, host, placeholder string, read func(string) string) string {
 	_, rest, held := strings.Cut(placeholder, "SMOL_PLACEHOLDER_")
-	b, _ := os.ReadFile(w.in("m", "e2e-vm"))
 	files, secret := map[string]string{}, ""
-	for l := range strings.Lines(string(b)) {
+	for l := range strings.Lines(notes) {
 		flag, v, _ := strings.Cut(strings.TrimSpace(l), " ")
 		name, of, _ := strings.Cut(v, "=")
 		if flag == "--secret-file" {
@@ -84,10 +103,13 @@ func (w *world) secretOf(host, placeholder string) string {
 		env, to, _ := strings.Cut(of, "@")
 		hosts, _, sets := strings.Cut(to, ":set-header=")
 		if held && strings.HasPrefix(rest, up+"_") || sets && slices.Contains(strings.Split(hosts, ","), host) {
-			x, _ := os.ReadFile(files[env]) // the last one wins: the newest VM's
-			secret = strings.TrimSpace(string(x))
+			secret = files[env] // the last one wins: the newest VM's
 		}
 	}
+	if secret == "" {
+		return ""
+	}
+	secret = strings.TrimSpace(read(secret))
 	return secret[strings.LastIndex(secret, " ")+1:] // a header's file starts with "Bearer "
 }
 
@@ -100,7 +122,7 @@ func (w *world) inVM(c cell, script string) (string, error) {
 	if x.Name == "" {
 		return "", errors.New("it has no VM")
 	}
-	return w.smolvm("machine", "exec", "--name", x.Name, "--", "/bin/sh", "-c", script)
+	return w.smolvmOf(c, "machine", "exec", "--name", x.Name, "--", "/bin/sh", "-c", script)
 }
 
 // vmRuns checks that the harness runs in a Linux of its own and not on this
@@ -119,6 +141,18 @@ func (w *world) vmRuns(c cell) (string, error) {
 	}
 	if !strings.HasPrefix(out, "Linux") || !strings.Contains(strings.ToLower(out), c.Harness) {
 		return "", fmt.Errorf("no %s in its VM: %s", c.Harness, tail(out, 600))
+	}
+	if c.Host != "" {
+		ls, err := w.far.of(c.Name)
+		if err != nil {
+			return "", err
+		}
+		for _, l := range ls {
+			if f := strings.Fields(strings.ReplaceAll(l, "WITH A KEY ", "")); len(f) > 1 && strings.Contains(strings.ToLower(filepath.Base(f[1])), c.Harness) {
+				return "", fmt.Errorf("%s runs on the machine itself: %s", c.Harness, l)
+			}
+		}
+		return "in the VM " + x.Name + " there", nil
 	}
 	ps, err := w.of(c)
 	if err != nil {

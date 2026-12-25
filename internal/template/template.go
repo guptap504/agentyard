@@ -23,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/flock"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -66,6 +67,9 @@ type Builder struct {
 	// Disk, if set, is the free-space preflight a build runs before its
 	// first smolvm call: too little room fails it with a *disk.ErrNoSpace.
 	Disk *disk.Check
+	// Memory, if set, is what a build in a VM may still take: less than the
+	// VM has fails it, before its first smolvm call, with a *memory.ErrNoRoom.
+	Memory func() (memory.Room, bool)
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -174,6 +178,9 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 		}
 		return err
 	}
+	if err := b.room("building the agent's template"); err != nil {
+		return err
+	}
 	expect := ExpectedSize(filepath.Dir(t.Path))
 	warn, err := b.Disk.Need(ctx, "build template "+t.Hash, BuildNeeds(expect), expect)
 	if err != nil {
@@ -186,6 +193,11 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 		return b.buildImage(ctx, t)
 	}
 	return b.build(ctx, t)
+}
+
+// room checks that what fits in memory.
+func (b *Builder) room(what string) error {
+	return memory.Need(b.Memory, what, spec.MinBuildMemory<<20)
 }
 
 // buildImage builds a dev container template: t.Build makes the image,
@@ -479,6 +491,9 @@ func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
 	defer unlock()
 	if HaveLayer(l) {
 		return nil
+	}
+	if err := b.room("installing " + l.Title); err != nil {
+		return err
 	}
 	warn, err := b.Disk.Need(ctx, "fill layer "+l.Title, LayerNeeds, LayerNeeds/4)
 	if err != nil {

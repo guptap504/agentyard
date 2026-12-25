@@ -187,9 +187,9 @@ const LayerVMPrefix = "agentyard-layer-"
 // names can't hold dots, so the version's become dashes.
 func LayerVMName(key string) string { return LayerVMPrefix + strings.ReplaceAll(key, ".", "-") }
 
-// minBuildMemory (MiB) is the least a template or layer is built with: an
+// MinBuildMemory (MiB) is the least a template or layer is built with: an
 // agent may run in less than installing its tools takes.
-const minBuildMemory = 1024
+const MinBuildMemory = 1024
 
 // buildMemory is the create flags for a build machine's memory: the
 // agent's own when its spec sets one, so its build takes no more of the
@@ -200,7 +200,7 @@ func buildMemory(s *Spec) []string {
 	if mem <= 0 {
 		return nil
 	}
-	return []string{"--mem", fmt.Sprint(max(mem, minBuildMemory))}
+	return []string{"--mem", fmt.Sprint(max(mem, MinBuildMemory))}
 }
 
 // layerPlans plans the fills of ls from the template at tpl.

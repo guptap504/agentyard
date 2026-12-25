@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -125,7 +126,7 @@ func (v *view) page(agent string) {
 							})
 							ui.Show(func() bool { return open.Get() || !folds() }, func() { v.steps(steps, func() bool { return now() == starting }) })
 							ui.Show(func() bool { return now() == starting }, func() {
-								ui.Text("A first start sets the agent up once (in a sandbox, its template and tool layers: about a minute); later starts take about a second.").Style(kit.Small, s.Margin(4, 0, 0, 0))
+								ui.Text("A first start sets the agent up once. In a sandbox that takes a few minutes, on a small server up to ten; later starts take about a second. It goes on when you leave this page.").Style(kit.Small, s.Margin(4, 0, 0, 0))
 							})
 						})
 					})
@@ -174,9 +175,17 @@ func (v *view) whyNot(agent string) {
 				ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() { kit.ErrorBox(fn) })
 			})
 		}
+		// below: the answer to opening it has the reason too, with what to do
+		// about it, and is the one shown.
+		below := func(x *core.Agent) bool {
+			return x.StartError != "" && strings.Contains(a.Tabs(agent).Error, x.StartError) && !strings.HasPrefix(x.StartError, "the harness exited at launch") &&
+				!ofLogin(x) && reasonOf(x) != state.ReasonNoFolder && noRoom(x) == nil
+		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
 			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder, noRoom(x) != nil: // a note says it
+				return ""
+			case below(x):
 				return ""
 			case x.StartError != "":
 				if rest, ok := strings.CutPrefix(x.StartError, "the harness exited at launch"); ok {
@@ -190,8 +199,8 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && x.StartError != "" && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
-				return "" // said above, and what's here is an earlier try's
+			if x != nil && x.State == state.Error && x.StartError != "" && !below(x) && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
+				return "" // said above, or by a note, and what's here is an earlier try's
 			}
 			return strings.Replace(o.Error, "; agentyard log --agent "+agent+")", ")", 1) // its steps are below
 		})
@@ -416,11 +425,14 @@ type line struct {
 	bar bool // it's under way and counts no bytes
 }
 
-// lines leaves out the downloads whose step ended.
+// lines leaves out what a later line stands for: a step's start and its
+// downloads, once it ended.
 func lines(all []progress.Event, live bool) []line {
 	var out []line
 	for i, e := range all {
-		if e.Tick() && slices.ContainsFunc(all[i+1:], func(l progress.Event) bool { return l.Step == e.Step && !l.Tick() }) {
+		if (e.Tick() || e.Status == progress.Start) && slices.ContainsFunc(all[i+1:], func(l progress.Event) bool {
+			return l.Step == e.Step && !l.Tick() && (e.Tick() || l.Status == progress.OK || l.Status == progress.Fail)
+		}) {
 			continue
 		}
 		out = append(out, line{Event: e, at: i})
@@ -464,17 +476,90 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 			ui.Column().Role(ui.RoleListItem).Style(kit.Wide, s.Gap(4)).Children(func() {
 				ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(8), kit.Mono).Children(func() {
 					ui.Text(mark).Style(s.Width(12), s.NoShrink(true), s.TextAlign(s.Center), look)
-					ui.Text(kit.Calm(l.Msg)).Style(kit.Grow, words).Selectable()
+					ui.Text(kit.Calm(plain(l.Event))).Style(kit.Grow, words).Selectable()
+					if l.bar {
+						v.clock(l.Event)
+					}
 					if l.Elapsed > 0 {
 						ui.Text(took(l.Elapsed)).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 					}
 				})
 				if l.bar {
-					ui.Row().Style(kit.Wide, s.PaddingLeft(20)).Children(func() { kit.Progress(l.Msg, func() float64 { return -1 }) })
+					ui.Row().Style(kit.Wide, s.PaddingLeft(20)).Children(func() { kit.Progress(plain(l.Event), func() float64 { return -1 }) })
 				}
 			})
 		})
 	})
+}
+
+// plain says a start's step in words for the user: hashes, layers and the
+// commands it runs are what the log has.
+func plain(e progress.Event) string {
+	msg := e.Msg
+	switch e.Step {
+	case progress.StepSpec:
+		msg = theHash.ReplaceAllString(msg, "")
+	case progress.StepTemplate:
+		for _, w := range templateWords {
+			msg = w.re.ReplaceAllString(msg, w.to)
+		}
+	case progress.StepTemplateStep:
+		msg = strings.TrimPrefix(msg, "layer ")
+		for _, w := range [][2]string{
+			{"machine create", "make a microVM"}, {"machine start (runs init)", "install the agent and its tools"}, {"machine stop", "stop it"},
+			{"machine update", "write its settings"}, {"pack create", "save it for every later start"}, {"machine delete", "clean up"},
+		} {
+			if at, ok := strings.CutSuffix(msg, w[0]); ok {
+				return at + w[1]
+			}
+		}
+	}
+	return msg
+}
+
+var (
+	theHash       = regexp.MustCompile(`, template [0-9a-f]{12}$`)
+	templateWords = []struct {
+		re *regexp.Regexp
+		to string
+	}{
+		{regexp.MustCompile(`^building template [0-9a-f]{12}: it isn't there yet`), "making its sandbox"},
+		{regexp.MustCompile(`^template [0-9a-f]{12} is cached; filling `), "installing "},
+		{regexp.MustCompile(`^filling layer (.*) \([^ ]*\) from `), "$1 comes from "},
+		{regexp.MustCompile(`^built template [0-9a-f]{12}`), "its sandbox is made"},
+		{regexp.MustCompile(`^filled `), "installed "},
+		{regexp.MustCompile(`^template [0-9a-f]{12} is cached`), "its sandbox is ready"},
+		{regexp.MustCompile(`^no template: `), ""},
+		{regexp.MustCompile(`^waiting for another build of template [0-9a-f]{12} to finish`), "another agent's start makes the same sandbox: waiting for it"},
+		{regexp.MustCompile(`^another build made template [0-9a-f]{12} meanwhile`), "another agent's start made it meanwhile"},
+		{regexp.MustCompile(`^waiting for another fill of layer (.*) to finish`), "another agent's start installs $1: waiting for it"},
+	}
+)
+
+// clock counts how long the step under way takes.
+func (v *view) clock(e progress.Event) {
+	since, ok := v.began[e.Agent+"\x00"+e.Step+"\x00"+e.Msg]
+	if !ok {
+		since = time.Now()
+	}
+	text, open := ui.NewSignal(""), true
+	ui.OnCleanup(func() { open = false })
+	var tick func()
+	tick = func() {
+		if !open {
+			return
+		}
+		if d := time.Since(since); d >= 2*time.Second {
+			t := strconv.Itoa(int(d.Seconds())) + " s"
+			if d >= time.Minute {
+				t = took(d)
+			}
+			text.Set(t)
+		}
+		time.AfterFunc(time.Second, func() { v.a.Post(tick) })
+	}
+	tick()
+	ui.Text(text.Get).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 }
 
 func (v *view) download(first progress.Event, now func() progress.Event) {

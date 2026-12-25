@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -26,6 +27,7 @@ func TestClassify(t *testing.T) {
 		reason    state.Reason
 	}{
 		{progress.StepVM, ns, true, state.ReasonNoDiskSpace},
+		{progress.StepTemplate, &memory.ErrNoRoom{What: "building the agent's template", Need: 1 << 30}, true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 4 (pack create): smolvm pack create: No space left on device (os error 28)"), true, state.ReasonNoDiskSpace},
 		{progress.StepSpec, errors.New("backend/.agentyard.yaml:3:1: unknown key"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 2 (machine start (runs init)): exit 1"), true, state.ReasonStartFailed},
@@ -145,6 +147,40 @@ func TestStartFailNoSpace(t *testing.T) {
 		t.Errorf("start error kept: %+v", l)
 	}
 	p.cancel()
+}
+
+// Too little memory for the VM that builds the template: it says so with the
+// numbers, and starts by itself once there's enough.
+func TestStartFailNoMemory(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	s, _ := spec.Resolve(h.mesh, "backend")
+	h.tpl.Forget(s.TemplateHash())
+	var free atomic.Int64
+	free.Store(700 << 20)
+	h.tpl.Fail = memory.Need(func() (memory.Room, bool) { return memory.Room{Free: free.Load(), Total: 3794 << 20}, true }, "building the agent's template", 1<<30)
+	h.b.Up("backend")
+	h.advance(5 * time.Second)
+	live, _ := h.b.Live(context.Background())
+	if l := live["backend"]; l.State != state.Error || strings.Contains(l.StartError, "template "+s.TemplateHash()) || !strings.Contains(l.StartError, "1024 MB of memory, and this machine has 700 MB free of 3794 MB") {
+		t.Fatalf("backend: %+v", l)
+	}
+	fail := find(t, log.takeAll("backend"), progress.StepTemplate, progress.Fail)
+	if hint := fail.Str(progress.DetailHint); !strings.Contains(hint, "another isolation") || !strings.Contains(hint, "starts by itself once there's room") {
+		t.Errorf("hint %q", hint)
+	}
+	h.advance(10 * time.Minute)
+	if st := h.state("backend"); st != state.Error {
+		t.Fatalf("still no memory, and it's %s", st)
+	}
+	free.Store(2 << 30)
+	h.advance(16 * time.Second)
+	if st := h.state("backend"); st != state.Idle {
+		t.Fatalf("with memory it's %s", st)
+	}
+	if e := find(t, log.takeAll("backend"), progress.StepRecover, progress.Info); !strings.Contains(e.Msg, "there's enough memory now") {
+		t.Errorf("recover: %q", e.Msg)
+	}
 }
 
 // A failed template build (init failed) isn't retried by itself: building

@@ -48,7 +48,7 @@ func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdo
 			return &exitErr{}
 		}
 		io.WriteString(stdout, sum())
-	case strings.HasPrefix(cmd, "mkdir -p ~/.agentyard/bin && cat >"):
+	case strings.HasPrefix(cmd, "mkdir -p ~/.agentyard/bin && "):
 		f.bin, _ = io.ReadAll(stdin)
 		io.WriteString(stdout, sum())
 	case cmd == remoteBin+" setup --json":

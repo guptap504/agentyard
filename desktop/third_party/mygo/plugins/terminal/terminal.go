@@ -695,6 +695,7 @@ type Terminal struct {
 	heldSince time.Time
 
 	draw     atomic.Pointer[func()] // asks for a frame of the view
+	resting  atomic.Bool            // Rest (agentyard)
 	done     chan struct{}
 	doneOnce sync.Once
 	code     atomic.Int64
@@ -1387,6 +1388,16 @@ func (t *Terminal) SetNoClipboardWrite(on bool) {
 	t.mu.Unlock()
 }
 
+// Rest has the terminal's view leave the screen unread while the app hides
+// it (Element.Hidden), as each read costs the main thread as much as one
+// that shows; the view catches up when it's over. The terminal goes on
+// taking its program's output (agentyard).
+func (t *Terminal) Rest(on bool) {
+	if t.resting.Swap(on) && !on {
+		t.redraw()
+	}
+}
+
 // SetRightClick changes what a secondary click does, as Options.RightClick.
 func (t *Terminal) SetRightClick(action RightClickAction) {
 	t.mu.Lock()
@@ -1580,6 +1591,7 @@ func (t *Terminal) Close() error {
 		return nil
 	}
 	t.closed = true
+	t.resting.Store(false) // the view lets go of what it keeps (agentyard)
 	t.offer = nil
 	t.clipReads = nil
 	src, proc, waiting := t.src, t.proc, t.launch != nil

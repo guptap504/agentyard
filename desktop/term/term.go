@@ -270,6 +270,7 @@ func (t *Terminal) show(on bool) {
 	}
 	t.shown = on
 	latest(t.own, on)
+	t.term.Rest(!on)
 	copies := on && !t.behind
 	t.mu.Unlock()
 	t.term.SetNoClipboardWrite(!copies)

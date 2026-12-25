@@ -231,6 +231,14 @@ func TestHiddenView(t *testing.T) {
 	held := func() []bool { return get(f, func() []bool { return slices.Clone(f.held) }) }
 	r.SetShown(false)
 	r.wait("the window let go", func() bool { return slices.Equal(held(), []bool{true, false}) })
+	// (This one is still drawn, to see that nothing reads its screen.)
+	still := r.image()
+	f.program("\x1b[Hprinted unseen")
+	r.wait("the output", func() bool { return strings.Contains(r.Text(), "printed unseen") })
+	r.frame()
+	if !same(still, r.image()) {
+		t.Error("a hidden view follows its program")
+	}
 	r.show.Set(false)
 	r.frame()
 	r.show.Set(true)
@@ -241,6 +249,10 @@ func TestHiddenView(t *testing.T) {
 	}
 	r.SetShown(true)
 	r.wait("the window held again", func() bool { return slices.Equal(held(), []bool{true, false, true}) })
+	r.frame()
+	if same(still, r.image()) {
+		t.Error("shown again, it doesn't show what was printed meanwhile")
+	}
 }
 
 func TestResizeSettles(t *testing.T) {

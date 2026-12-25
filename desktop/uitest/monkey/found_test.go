@@ -474,3 +474,26 @@ func TestLongReasonInTooltip(t *testing.T) {
 		clean(t, r, "the tooltip")
 	}
 }
+
+// With less room still, as a banner and messages leave it, the merge scrolls:
+// it isn't painted over the line below it.
+func TestMergeWithLittleRoom(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine \u202e\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 900, Height: 460, Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"]["README.md"] = "theirs \u202e\n" })
+	}})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	for _, h := range []float32{360, 300, 260, 460} {
+		r.Resize(900, h)
+		clean(t, r, fmt.Sprintf("%v high", h))
+	}
+	r.Resize(900, 300)
+	at, _ := r.Find("Keep theirs")
+	r.Scroll(ui.Point{X: at.X, Y: at.Y}, 0, 500)
+	r.Settle()
+	r.Has("yours: what you'll save")
+	r.Shots("merge-low")
+}

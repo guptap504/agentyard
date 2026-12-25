@@ -158,3 +158,19 @@ func TestClickedPathOpens(t *testing.T) {
 		return r.HasText("Ln 300, Col 1")
 	})
 }
+
+// A right click on a terminal the app adds nothing to, as a sign-in's.
+func TestMenuOfASignIn(t *testing.T) {
+	f := &fakeWindow{drop: make(chan error)}
+	x := attachTerminal(app.TerminalOptions{Dark: true, Size: 13, Key: func(ui.Modifiers, ui.Key) bool { return false },
+		Attach: func() (core.Attach, error) { return core.Attach{Window: "w"}, nil }}, f.attach)
+	defer x.Close()
+	tt := ui.NewTester(x.View, 600, 400)
+	defer tt.Close()
+	x.SetShown(true)
+	wait(t, tt, "the attach", func() bool { return f.attaches.Load() == 1 })
+	tt.RightClickAt(ui.Point{X: 300, Y: 200})
+	if n := len(tt.MenuPaths()); n < 3 {
+		t.Errorf("%d items: %q", n, tt.MenuPaths())
+	}
+}

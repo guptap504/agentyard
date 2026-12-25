@@ -562,7 +562,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 		}
 	}
 	if t.text == nil {
-		t.text = NewSignal("")
+		t.text = NewSignal("").OwnedWrite() // a view that takes the focus as it's made shows a tip (agentyard)
 	}
 	look := t.looks[id]
 	if tn, ok := e.ext[id].widget.(*textNode); ok && link >= 0 {

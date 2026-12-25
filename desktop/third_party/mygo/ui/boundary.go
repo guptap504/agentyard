@@ -105,7 +105,7 @@ func (e *engine) syncLayers() {
 	// Layers opened from inside layers: until nothing changes.
 	for range len(e.layers) {
 		changed := false
-		for _, l := range e.layers {
+		for _, l := range slices.Clone(e.layers) { // one closes others that go by the focus (agentyard)
 			if l.open && !l.ghost && e.muteLayer(l, e.hiddenFrom(l)) {
 				changed = true
 			}
@@ -114,7 +114,7 @@ func (e *engine) syncLayers() {
 			break
 		}
 	}
-	for _, l := range e.layers {
+	for _, l := range slices.Clone(e.layers) {
 		if l.modal != 0 && l.open && !l.ghost && !l.muted {
 			e.syncModal(l)
 		}

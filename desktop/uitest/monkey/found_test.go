@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -455,4 +456,95 @@ func TestLongMachineSetUp(t *testing.T) {
 	clean(t, r, "set up")
 	r.Click("Done")
 	r.Hasnt("Done")
+}
+
+// Why a machine isn't linked is as long as ssh makes it: the tooltip that says
+// so stays in the window.
+func TestLongReasonInTooltip(t *testing.T) {
+	for _, why := range []string{strings.Repeat("long words that wrap ", 400), long, strings.Repeat("a\n", 500)} {
+		r := rig(t, 900, 460, func(m *coretest.Mesh) { m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, why })
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		if err := r.Hover("devbox"); err != nil {
+			t.Fatal(err)
+		}
+		r.Advance(2 * time.Second)
+		if !r.HasText("devbox isn't linked: " + why[:1]) {
+			t.Fatalf("no tooltip: %q", r.Texts())
+		}
+		clean(t, r, "the tooltip")
+	}
+}
+
+// With less room still, as a banner and messages leave it, the merge scrolls:
+// it isn't painted over the line below it.
+func TestMergeWithLittleRoom(t *testing.T) {
+	dir := t.TempDir()
+	left(dir, "web", "mine \u202e\n", "README.md")
+	r := uitest.New(t, uitest.Options{StateDir: dir, Width: 900, Height: 460, Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Files["web"]["README.md"] = "theirs \u202e\n" })
+	}})
+	r.Settle()
+	r.Click("Restore")
+	r.Settle()
+	for _, h := range []float32{360, 300, 260, 460} {
+		r.Resize(900, h)
+		clean(t, r, fmt.Sprintf("%v high", h))
+	}
+	r.Resize(900, 300)
+	at, _ := r.Find("Keep theirs")
+	r.Scroll(ui.Point{X: at.X, Y: at.Y}, 0, 500)
+	r.Settle()
+	r.Has("yours: what you'll save")
+	r.Shots("merge-low")
+}
+
+// The editor's find bar and its go to line box are in the same place: the one
+// that opens takes it from the other, with the keyboard.
+func TestFindAndGoToLine(t *testing.T) {
+	r := rig(t, 1320, 840, nil)
+	r.App.ShowPane("web", app.Editor)
+	r.Until("the files", func() bool { return r.HasText("README.md") })
+	r.Click("README.md")
+	r.Until("the file", func() bool { return r.HasText("Markdown") })
+	r.Settle()
+	r.Press(keys.Find)
+	r.Settle()
+	if k := keyboard(r); !strings.Contains(k, "Find") {
+		t.Fatalf("the keyboard is on %s", k)
+	}
+	r.Click("Go to line")
+	clean(t, r, "going to a line")
+	if k := keyboard(r); !strings.Contains(k, "Go to line") {
+		t.Errorf("going to a line, the keyboard is on %s", k)
+	}
+	r.Press(keys.Find)
+	clean(t, r, "finding again")
+	if k := keyboard(r); strings.Contains(k, "Go to line") || !strings.Contains(k, "Find") {
+		t.Errorf("finding again, the keyboard is on %s", k)
+	}
+}
+
+// Why a change matters stays in its dialog, however long its words are.
+func TestLongReasonOfAChange(t *testing.T) {
+	for _, widens := range []bool{true, false} {
+		for _, size := range [][2]float32{{2560, 1440}, {900, 460}} {
+			t.Run(fmt.Sprintf("%v, widens %v", size, widens), func(t *testing.T) {
+				r := rig(t, size[0], size[1], func(m *coretest.Mesh) {
+					m.Asks = map[string][]spec.RepoChange{"billing": {
+						{Key: "egress", Name: "Host it may reach", New: "db.example.com", Widens: true, Why: "it can send anything there"},
+						{Key: "model", Name: strings.Repeat("W", 300), Old: strings.Repeat("W", 300), New: strings.Repeat("M", 300), Widens: widens, Why: strings.Repeat("W", 300)},
+					}}
+				})
+				r.App.Open("billing")
+				r.Settle()
+				r.Has("Start billing with what it asks for?")
+				for range 6 { // all of it
+					clean(t, r, "scrolled")
+					at, _ := r.Find("Cancel")
+					r.Scroll(ui.Point{X: size[0] / 2, Y: at.Y - 100}, 0, 200)
+				}
+			})
+		}
+	}
 }

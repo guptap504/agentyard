@@ -433,7 +433,14 @@ func takeTheirs(bar ui.Element, h *editor.DiffHunkActions) {
 	})
 }
 
+// merge scrolls where a low window leaves it too little room to merge in.
 func (x *session) merge(d *doc, m *editor.DiffState) {
+	kit.Scroll(func() {
+		ui.Column().Style(kit.Wide, s.Height(s.Fill), s.MinHeight(300), s.NoShrink(true)).Children(func() { x.mergeView(d, m) })
+	})
+}
+
+func (x *session) mergeView(d *doc, m *editor.DiffState) {
 	kit.Strip(kit.Warn, func() {
 		ui.Column().Style(kit.Grow, s.Basis(320)).Children(func() {
 			ui.Text(code.Short(d.path) + " changed on disk while you were editing it.").Style(s.FontWeight(s.Medium))

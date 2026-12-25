@@ -71,7 +71,16 @@ func View(t *Terminal) ui.Element {
 	root.Draw(v.paintRoot)
 	root.TextClient(v)
 	root.OnKey(v.keyDown)
-	root.OnFocus(v.focus)
+	// It's in focus while the window is too (agentyard).
+	var has bool
+	active := c.WindowActive()
+	follow := func(on bool) {
+		if on = on && has; on != v.focused {
+			v.focus(on)
+		}
+	}
+	root.OnFocus(func(in bool) { has = in; follow(active.Peek()) })
+	ui.Watch(active.Get, func(on, _ bool) { follow(on) })
 	root.OnPointer(func(ev ui.PointerEvent) {
 		v.input(ptrEvent{kind: ev.Kind, x: ev.X, y: ev.Y, button: ev.Button, mods: ev.Mods})
 	})

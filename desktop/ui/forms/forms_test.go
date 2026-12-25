@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/guptap504/agentyard/desktop/core"
 )
 
 func TestArgs(t *testing.T) {
@@ -58,5 +60,31 @@ func TestSteps(t *testing.T) {
 	}
 	if got := steps("x\nz", []string{"x\ny"}); !slices.Equal(got, []string{"x", "z"}) {
 		t.Errorf("edited: %q", got)
+	}
+}
+
+// Why a login can't be forwarded is true: a harness whose login never can be
+// isn't said to have none.
+func TestForwardSaysWhyNot(t *testing.T) {
+	m := core.Machine{Host: "box", Harnesses: []core.Choice{{ID: "one", Label: "One"}, {ID: "two", Label: "Two"}}}
+	for _, x := range []struct {
+		harness string
+		login   *core.Login
+		says    string
+	}{
+		{"two", &core.Login{Harness: "two", Known: true}, "Two's login can't be forwarded"},
+		{"two", nil, "Two's login can't be forwarded"},
+		{"one", &core.Login{Harness: "one", Known: true, ForwardFrom: "here"}, "here has no One login to forward"},
+		{"one", &core.Login{Harness: "one", Known: true, Here: true, ForwardFrom: "here"}, "box has a login of its own"},
+	} {
+		m.Logins = nil
+		if x.login != nil {
+			m.Logins = []core.Login{*x.login}
+		}
+		cards := loginCards(m, x.harness, false, true)
+		i := slices.IndexFunc(cards, func(c card) bool { return c.value == "forward" })
+		if c := cards[i]; !c.off || !strings.Contains(c.warning, x.says) {
+			t.Errorf("%s: off %v, %q doesn't say %q", x.harness, c.off, c.warning, x.says)
+		}
 	}
 }

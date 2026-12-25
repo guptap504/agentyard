@@ -304,3 +304,47 @@ func TestRemovedWhileStarting(t *testing.T) {
 		t.Errorf("backend launched %d times", n)
 	}
 }
+
+// A daemon that ends while a template is built (its computer ran out of
+// memory, say) leaves an agent that says so, not one that's just stopped as
+// if nobody had started it. It isn't started again by itself.
+func TestStartCutShort(t *testing.T) {
+	h := newHarness(t, withStore())
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	h.advance(10 * time.Second) // it's written as time passes: a daemon that's killed writes nothing more
+	h.b.Close()
+	release()
+	<-over
+	h.restartBroker()
+	for range 2 {
+		h.advance(time.Minute)
+		l := h.live("backend")
+		if why, _ := l["start_error"].(string); l["state"] != "error" || !strings.Contains(why, "start it again") {
+			t.Fatalf("after a start that was cut short: %v", l)
+		}
+		h.restartBroker() // it's still so
+	}
+	n := h.claude("backend").launches
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it's up", func() bool {
+		h.advance(500 * time.Millisecond)
+		return h.state("backend") == state.Idle
+	})
+	if l := h.live("backend"); l["start_error"] != nil || h.claude("backend").launches != n+1 {
+		t.Errorf("started again: %v, %d launches", l, h.claude("backend").launches-n)
+	}
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.restartBroker()
+	h.advance(time.Second)
+	if l := h.live("backend"); l["state"] != "stopped" {
+		t.Errorf("stopped by a person: %v", l)
+	}
+}

@@ -39,7 +39,7 @@ access
 
 spawn plan (what starting this agent from stopped would run)
 1. template ~/.agentyard/templates/d96ec92137f0.smolmachine
-   if it doesn't exist, build it (about a minute; the message waits, the sender sees building):
+   if it doesn't exist, build it (a few minutes; the message waits, the sender sees building):
      write ~/.agentyard/templates/build/d96ec92137f0/Smolfile  (build machine: image, init)
      write ~/.agentyard/templates/build/d96ec92137f0/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
      $ smolvm machine create \

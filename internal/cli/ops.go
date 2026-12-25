@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/driver/gvisor"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/plaintext"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -350,7 +351,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	vmb := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m)}
+	vmb := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m), Memory: memory.Now}
 	var ctrb *template.Builder  // isolation: devcontainer's, made when one needs it
 	done := map[string]string{} // hash and layers → the agent they were built for
 	for _, s := range specs {
@@ -429,13 +430,16 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		if have, _ := os.Stat(p.Template.Path); have != nil && have.Size() > 0 {
 			rep.Start(progress.StepTemplate, fmt.Sprintf("template %s is cached; filling layers %s (once each: seconds plus the download)", h, strings.Join(missing, ", ")), detail)
 		} else {
-			rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (about a minute)", h, or(s.Toolchain.Image, "the default image")), detail)
+			rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (a few minutes)", h, or(s.Toolchain.Image, "the default image")), detail)
 		}
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()
 			hint := "agentyard build " + s.Address() + " -v shows each step's output"
 			if ns, ok := errors.AsType[*disk.ErrNoSpace](err); ok {
 				hint = ns.Hint()
+			}
+			if nm, ok := errors.AsType[*memory.ErrNoRoom](err); ok {
+				hint = nm.Hint()
 			}
 			rep.Fail(step, "build failed: "+err.Error(), err, hint, nil)
 			return err

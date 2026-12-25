@@ -33,16 +33,20 @@ func Running(c registry.Card) bool {
 	case state.Error:
 		return c.StateReason == nil || !state.Reason(*c.StateReason).StartFailed()
 	case state.Unknown:
-		// An agent on another machine that hasn't been heard from (its
-		// link is down, or its card hasn't come yet) isn't known to run.
-		if c.StateReason != nil {
-			switch state.Reason(*c.StateReason) {
-			case state.ReasonLinkDown, state.ReasonNotShared:
-				return false
-			}
-		}
+		return !Away(c)
 	}
 	return true
+}
+
+// Away says that the agent is on another machine that hasn't been heard from
+// (its link is down, or its card hasn't come yet): it isn't known to run, nor
+// to have stopped.
+func Away(c registry.Card) bool {
+	if c.State != state.Unknown || c.StateReason == nil {
+		return false
+	}
+	why := state.Reason(*c.StateReason)
+	return why == state.ReasonLinkDown || why == state.ReasonNotShared
 }
 
 // NeedsYou reports whether the agent waits for a person: at a prompt or

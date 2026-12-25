@@ -9,6 +9,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -48,6 +49,7 @@ type startFail struct {
 	specErr  string             // the spec error then
 	template *spec.TemplatePlan // a build failed: the template existing now retries
 	room     func() bool        // free space is back
+	memory   func() bool        // so is memory
 	freed    func() bool        // a same-named VM that wasn't ours is gone (D2)
 	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
 	need     *signin.Need       // … and what's wrong
@@ -72,6 +74,9 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	}
 	if errors.Is(err, spec.ErrNeedsSandbox) || errors.Is(err, spec.ErrTooManyFolders) {
 		return true, state.ReasonStartFailed // its spec or this machine must change first
+	}
+	if _, ok := errors.AsType[*memory.ErrNoRoom](err); ok {
+		return true, state.ReasonStartFailed // until there's room
 	}
 	if _, ok := errors.AsType[*foreignVMError](err); ok {
 		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed
@@ -119,6 +124,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	}
 	f.hint = failHint(s, step, a.addr, err)
 	var ns *disk.ErrNoSpace
+	var nm *memory.ErrNoRoom
 	var fe *foreignVMError
 	var nl *signin.Error
 	detail := map[string]any{}
@@ -141,6 +147,11 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 			f.short += "; agentyard clean frees " + disk.Human(ns.Frees)
 		}
 		detail["free_bytes"], detail["need_bytes"], detail["clean_frees_bytes"] = ns.Free, ns.Need, ns.Frees
+	case errors.As(err, &nm):
+		f.memory = nm.Enough
+		f.hint = nm.Hint() + "; " + a.addr + " starts by itself once there's room"
+		f.short = fmt.Sprintf("too little memory (%d MB free, needs %d MB)", max(nm.Room.Free, 0)>>20, nm.Need>>20)
+		detail["free_memory_bytes"], detail["need_memory_bytes"] = nm.Room.Free, nm.Need
 	case f.reason == state.ReasonNoDiskSpace:
 		need := int64(disk.GB)
 		if strings.HasPrefix(step, progress.StepTemplate) {
@@ -233,11 +244,13 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 			why = "its template " + f.template.Hash + " exists now"
 		}
 	}
-	if why == "" && (f.room != nil || f.freed != nil) && now.Sub(f.checked) >= spaceEvery {
+	if why == "" && (f.room != nil || f.memory != nil || f.freed != nil) && now.Sub(f.checked) >= spaceEvery {
 		f.checked = now
 		switch {
 		case f.room != nil && f.room():
 			why = "there's enough disk space now"
+		case f.memory != nil && f.memory():
+			why = "there's enough memory now"
 		case f.freed != nil && f.freed():
 			why = "the VM in its way is gone"
 		}

@@ -23,10 +23,10 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -223,6 +223,7 @@ type agents struct {
 	uses   map[string][]string
 	layers map[string][]string // layer key → agents
 	broken []string
+	specs  []*spec.Spec
 }
 
 func meshAgents(m *config.Mesh) agents {
@@ -247,6 +248,7 @@ func meshAgents(m *config.Mesh) agents {
 			a.broken = append(a.broken, addr)
 			continue
 		}
+		a.specs = append(a.specs, s)
 		tools, err := s.ToolLayers()
 		if err != nil {
 			a.broken = append(a.broken, addr)
@@ -783,34 +785,16 @@ func mounter(machines []smolvm.MachineInfo, path string) string {
 // `clean --seeds` can still tie its storage seed to it.
 func ledgerFile(templates, hash string) string { return filepath.Join(templates, "."+hash+".digest") }
 
-// AgentSecretSuffixes are the per-agent secret files (secrets/<agent>
-// plus one of these: each harness's API key file); the others there are
-// shared.
-var AgentSecretSuffixes = func() []string {
-	var out []string
-	for _, a := range harness.All() {
-		if f := a.Auth().KeyFile; f != "" {
-			out = append(out, f)
-		}
-	}
-	return out
-}()
-
-// planSecrets removes the API key files of agents no longer in mesh.yaml.
+// planSecrets removes the copies of API keys of agents no longer in
+// mesh.yaml.
 func (p *Plan) planSecrets(ag agents) {
-	if ag.broken != nil && len(ag.broken) > 0 {
-		return // an agent whose spec doesn't resolve might still be one of them
-	}
-	for _, suf := range AgentSecretSuffixes {
-		files, _ := filepath.Glob(filepath.Join(p.in.Home, "secrets", "*"+suf))
-		for _, f := range files {
-			name := strings.TrimSuffix(filepath.Base(f), suf)
-			if ag.names[name] {
-				continue
-			}
-			p.Remove = append(p.Remove, disk.Item{Kind: KindSecret, Name: filepath.Base(f), Path: f,
-				Why: name + " isn't in mesh.yaml: its API key copy goes (the source the config named stays)"})
+	cs, _ := creds.KeyCopies(p.in.Home, creds.KeyFiles(ag.specs))
+	for _, c := range cs {
+		if ag.names[c.Agent] {
+			continue
 		}
+		p.Remove = append(p.Remove, disk.Item{Kind: KindSecret, Name: filepath.Base(c.File), Path: c.File,
+			Why: c.Agent + " isn't in mesh.yaml: its API key copy goes (the source the config named stays)"})
 	}
 }
 

@@ -135,25 +135,31 @@ func count(q string, f app.TermFind) string {
 // back at once.
 const lostFor = 700 * time.Millisecond
 
-// connection says that what shows is old: the terminal lost its window and
-// tries again by itself, or the window is over.
+// connection says that nothing shows yet, which takes a while on another
+// machine, or that what shows is old: the terminal lost its window and tries
+// again by itself, or the window is over. What's typed then goes nowhere, but
+// for text in the first seconds, which waits for the window.
 func (v *view) connection(t *app.Term) {
-	c, lost := ui.Current(), ui.NewSignal(false)
+	c, lost, slow := ui.Current(), ui.NewSignal(false), ui.NewSignal(false)
 	cancel := func() {}
 	look := func(st app.TermState) {
 		cancel()
 		cancel = func() {}
 		switch st {
+		case app.TermConnecting:
+			cancel = c.After(lostFor, func() { slow.Set(true) })
 		case app.TermRetrying:
 			if !lost.Peek() {
 				cancel = c.After(lostFor, func() { lost.Set(true) })
 			}
 		case app.TermLive:
 			lost.Set(false)
+			slow.Set(false)
 		}
 	}
 	state := func() app.TermState { return t.Status.Get().State }
 	ui.Watch(state, func(now, _ app.TermState) { look(now) })
+	look(ui.Untrack(state))
 	ui.OnCleanup(func() { cancel() })
 	ui.DynamicOn(func() string {
 		switch {
@@ -161,13 +167,26 @@ func (v *view) connection(t *app.Term) {
 			return "ended"
 		case lost.Get():
 			return "lost"
+		case slow.Get():
+			return "slow"
 		}
 		return ""
 	}, func(what string) {
 		if what == "" {
 			return
 		}
+		if what == "slow" {
+			const say = "Connecting to this window…"
+			ui.Row().Role(ui.RoleStatus).Label(say).PassThrough(true).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 10)).Children(func() {
+				kit.Spinner(14)
+				ui.Text(say)
+			})
+			return
+		}
 		say, ask := "Lost the connection to this window. Trying again…", "Try now"
+		if what == "lost" && !t.Shown {
+			say = "Can't connect to this window yet. Trying again…"
+		}
 		if what == "ended" {
 			say, ask = "This window's connection ended.", "Open it again"
 		}

@@ -223,6 +223,9 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		d.log.Info("links: asking "+host+" to "+method, "host", host)
 	}
 	res, err := mgr.Control(ctx, host, link.ControlParams{Method: method, Params: raw})
+	if errors.Is(err, link.ErrClosed) {
+		return fmt.Errorf("the link to %s went down before it answered, so it may have done this or not: try again once it's back (%w)", host, err)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", host, err)
 	}

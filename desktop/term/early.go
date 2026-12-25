@@ -1,0 +1,98 @@
+package term
+
+import (
+	"bytes"
+	"io"
+	"time"
+)
+
+var (
+	// earlyFor is how old the first key typed before the window showed may
+	// be for it to still get them.
+	earlyFor = 10 * time.Second
+	// enterWait is the pause around an Enter among them: agents take text
+	// with an Enter in it, all at once, for a paste.
+	enterWait = 300 * time.Millisecond
+)
+
+// early is what the user typed before the terminal first showed its window,
+// which takes a moment, on another machine a few: text, Enter and Backspace.
+// Any other key's meaning depends on what's on the screen, so with one of
+// those nothing is kept. Guarded by Terminal.mu.
+type early struct {
+	keys   [][]byte
+	since  time.Time // the first one's
+	to     *Target   // the window that they were typed for
+	off    bool      // nothing is kept: the window has shown, or a key says no
+	typing bool      // typeEarly hands them over; later keys queue behind
+}
+
+// take keeps p, if it's to be kept or has to wait for those before it.
+func (e *early) take(p []byte, live bool) bool {
+	switch {
+	case e.typing:
+	case live || e.off:
+		return false
+	case !plain(p) || len(e.keys) > 1000:
+		e.keys, e.off = nil, true
+		return true
+	case len(e.keys) == 0:
+		e.since = time.Now()
+	}
+	e.keys = append(e.keys, bytes.Clone(p))
+	return true
+}
+
+// plain: characters, as they're typed or pasted, one Enter or one Backspace.
+func plain(p []byte) bool {
+	return len(p) == 1 && (p[0] == '\r' || p[0] == 0x7f) || !bytes.ContainsFunc(p, func(r rune) bool { return r < 0x20 || r >= 0x7f && r < 0xa0 })
+}
+
+// goesTo says which window an attach is to: another than the first one's
+// doesn't get them.
+func (e *early) goesTo(t Target) {
+	t.Addr = "" // another way to the same one
+	if e.to == nil {
+		e.to = &t
+	} else if *e.to != t {
+		e.keys, e.off = nil, true
+	}
+}
+
+// ready says, as the window first shows, whether there's something to type.
+func (e *early) ready() bool {
+	if !e.off && time.Since(e.since) > earlyFor {
+		e.keys = nil
+	}
+	e.off = true
+	e.typing = len(e.keys) > 0
+	return e.typing
+}
+
+// typeEarly types them, in order, then those typed meanwhile.
+func (t *Terminal) typeEarly(in io.Writer) {
+	for {
+		t.mu.Lock()
+		if len(t.early.keys) == 0 {
+			t.early.typing = false
+			t.mu.Unlock()
+			return
+		}
+		k := t.early.keys[0]
+		t.early.keys = t.early.keys[1:]
+		t.mu.Unlock()
+		enter := len(k) == 1 && k[0] == '\r'
+		if enter {
+			time.Sleep(enterWait)
+		}
+		if _, err := in.Write(k); err != nil { // the window is gone again
+			t.mu.Lock()
+			t.early.keys, t.early.typing = nil, false
+			t.mu.Unlock()
+			return
+		}
+		if enter {
+			time.Sleep(enterWait)
+		}
+	}
+}

@@ -135,6 +135,7 @@ func (d *Daemon) ReloadConfig() {
 	ch := d.Broker.SetMesh(m)
 	d.log.Info("mesh.yaml reloaded", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
 	d.ensureLogins(d.local())
+	d.lookAtKeyCopies()
 }
 
 // badMesh notes why mesh.yaml doesn't load now. Callers hold meshMu.
@@ -150,6 +151,7 @@ func (d *Daemon) logSpecChange(ch broker.MeshChange) {
 	if ch.Empty() {
 		return
 	}
+	d.lookAtKeyCopies()
 	d.log.Info("specs changed", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
 }
 

@@ -76,6 +76,8 @@ type Mesh struct {
 	// folder's does, by its path.
 	Asks     map[string][]spec.RepoChange
 	PlanAsks map[string][]spec.RepoChange
+	// Already are the projects of folders on other machines, not listed here.
+	Already map[string]string
 	// PlanRepoErr is why a folder being added has a repo spec that can't be
 	// used.
 	PlanRepoErr string
@@ -857,6 +859,9 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 			return ui.AddPlan{}, fmt.Errorf("%s is already an agent's name", r.Name)
 		}
 	}
+	if n := f.Mesh.Already[r.Path]; n != "" {
+		return ui.AddPlan{Request: r, Dir: r.Path, Name: n, Already: n, Note: "It's already project " + n + " on " + r.Host + ". This computer's mesh.yaml will list it as " + n + "@" + r.Host + "."}, nil
+	}
 	repo := &spec.RepoReview{Agent: r.Name, File: r.Path + "/.agentyard.yaml", Changes: f.PlanAsks[r.Path], TooMuch: spec.TooMuch(f.PlanAsks[r.Path])}
 	return ui.AddPlan{Repo: repo, RepoErr: f.PlanRepoErr, Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
 		YAML: "projects:\n  " + r.Name + ":\n    path: " + r.Path + "\n"}, nil
@@ -943,6 +948,10 @@ func (f *Fake) Peer(a, b string, oneWay bool) error {
 		m.Snap.Peers = p
 		return nil
 	})
+}
+
+func (f *Fake) AllowLinks(ctx context.Context, host, self string, links [][2]string) error {
+	return f.do(ctx, "AllowLinks", fmt.Sprint(host, " ", self, " ", links), func(*Mesh) error { return nil })
 }
 
 func (f *Fake) Unpeer(a, b string, oneWay bool) error {
@@ -1164,6 +1173,10 @@ func (f *Fake) Windows(ctx context.Context, t cli.Target) ([]ui.Window, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.Mesh.Windows[t.Session]), nil
+}
+
+func (f *Fake) Reach(ctx context.Context, t cli.Target) (cli.Target, error) {
+	return t, f.do(ctx, "Reach", t.Session, func(*Mesh) error { return nil })
 }
 
 func (f *Fake) CloseWindow(ctx context.Context, t cli.Target, window string) error {

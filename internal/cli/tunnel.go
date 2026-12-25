@@ -37,6 +37,7 @@ type tunnel struct {
 	cmd           *exec.Cmd
 	done          chan struct{}
 	stderr        *strings.Builder
+	made          time.Time
 }
 
 // tunnelRun starts ssh (tests replace it).
@@ -113,8 +114,24 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 			return "", fmt.Errorf("reaching %s's terminals over ssh: no answer in 15 s", h.Name)
 		}
 	}
+	tn.made = time.Now()
 	t.m[h.Name] = tn
 	return "unix://" + local, nil
+}
+
+// tunnelWait is how long a server beyond a tunnel may take to answer, before
+// the tunnel is made again (once). Its ssh takes up to a minute to notice
+// that the network under it went away, and connects all the same till then.
+var tunnelWait = 8 * time.Second
+
+// drop ends host's tunnel, unless another one was made since at.
+func (t *tunnels) drop(host string, at time.Time) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if tn := t.m[host]; tn != nil && !tn.made.After(at) {
+		tn.stop()
+		delete(t.m, host)
+	}
 }
 
 // close ends every tunnel (the app quits).

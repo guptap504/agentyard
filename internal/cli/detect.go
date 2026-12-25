@@ -332,7 +332,7 @@ func runDetect(args []string, env Env) error {
 		cost = "the next start fills " + strings.Join(tp.AddLayers, ", ") + " once if no other agent has (seconds plus the download), and recreates the VM (about half a second)"
 	}
 	if tp.HashAfter != tp.HashBefore {
-		cost = fmt.Sprintf("template %s → %s: built once at the next start or agentyard build %s (about a minute, plus downloads)", tp.HashBefore, tp.HashAfter, p.Name)
+		cost = fmt.Sprintf("template %s → %s: built once at the next start or agentyard build %s (a few minutes, plus downloads)", tp.HashBefore, tp.HashAfter, p.Name)
 	}
 	line("cost", cost)
 	if !*apply {

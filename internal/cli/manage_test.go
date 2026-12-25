@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 type managedDaemon struct {
 	host string
 	m    *manager
+	lost *bool // the machine does what it's asked and its answers are lost
 }
 
 func (d managedDaemon) Live(context.Context) (map[string]registry.Live, error) {
@@ -33,6 +35,9 @@ func (d managedDaemon) Manage(ctx context.Context, host, method string, params, 
 	}
 	raw, _ := json.Marshal(params)
 	res, err := d.m.handle(ctx, method, raw)
+	if d.lost != nil && *d.lost {
+		return errors.New("devbox: link: session closed")
+	}
 	if err != nil {
 		return err
 	}
@@ -122,8 +127,12 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 	if p := lm.Project("api"); p == nil || p.Host != "devbox" {
 		t.Fatalf("here: %+v", p)
 	}
-	if err := b.Add(ctx, plan); err == nil {
-		t.Error("the same plan twice")
+	was, _ := os.ReadFile(config.MeshFile(rhome))
+	if err := b.Add(ctx, plan); err != nil { // as after an answer that was lost
+		t.Errorf("the same plan again: %v", err)
+	}
+	if now, _ := os.ReadFile(config.MeshFile(rhome)); string(now) != string(was) {
+		t.Errorf("the same plan again wrote\n%s", now)
 	}
 
 	// Its settings, there.
@@ -150,5 +159,110 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 	lm, _ = config.LoadMesh(config.MeshFile(lhome), "")
 	if rm.Project("api") != nil || lm.Project("api") != nil {
 		t.Error("still in a mesh.yaml after remove")
+	}
+}
+
+// The connection drops after the other machine added a project and before it
+// could say so: the agent is there and isn't listed here. Adding again, in
+// the same form or a new one, lists it.
+func TestAddWhoseAnswerIsLost(t *testing.T) {
+	rhome, ruser := t.TempDir(), t.TempDir()
+	repo := filepath.Join(ruser, "api")
+	os.MkdirAll(repo, 0o755)
+	noDaemon := func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
+	remote := newManager(testEnv(t, rhome, ruser, noDaemon))
+	ctx := context.Background()
+	for _, name := range []string{"the same form", "another form", "another name in it"} {
+		os.WriteFile(config.MeshFile(rhome), []byte("version: 1\n"), 0o600)
+		lhome, lost := t.TempDir(), true
+		os.WriteFile(config.MeshFile(lhome), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
+		b := newUIBackend(testEnv(t, lhome, t.TempDir(), func(context.Context, string) (registry.Source, error) {
+			return managedDaemon{host: "devbox", m: remote, lost: &lost}, nil
+		}))
+		req := ui.AddRequest{Host: "devbox", Path: "~/api"}
+		lost = false
+		plan, err := b.PlanAdd(ctx, req)
+		if err != nil {
+			t.Fatal(name, ": ", err)
+		}
+		lost = true
+		if err := b.Add(ctx, plan); err == nil {
+			t.Fatal(name, ": it didn't notice")
+		}
+		lost = false
+		if name != "the same form" {
+			if name == "another name in it" {
+				req.Name = "other"
+			}
+			if plan, err = b.PlanAdd(ctx, req); err != nil {
+				t.Error(name, ": ", err)
+				continue
+			}
+			if plan.Name != "api" || plan.Already != "api" || !strings.Contains(plan.Note, "already") {
+				t.Errorf("%s: plan %+v", name, plan)
+			}
+		}
+		if err := b.Add(ctx, plan); err != nil {
+			t.Error(name, ": ", err)
+		}
+		m, _ := config.LoadMesh(config.MeshFile(lhome), "")
+		if p := m.Project("api"); p == nil || p.Host != "devbox" || len(m.Projects) != 1 {
+			t.Errorf("%s: here %+v", name, m.Projects)
+		}
+		if m, _ = config.LoadMesh(config.MeshFile(rhome), ruser); len(m.Projects) != 1 || m.Project("api") == nil {
+			t.Errorf("%s: there %+v", name, m.Projects)
+		}
+		// Listed here too, it's refused.
+		if _, err := b.PlanAdd(ctx, req); err == nil || !strings.Contains(err.Error(), "already project api's folder") {
+			t.Errorf("%s: once more: %v", name, err)
+		}
+	}
+}
+
+// A link's other machine is told to allow it from here: its mesh.yaml lists
+// this one's agent and the link, one way or both, and nothing that isn't
+// about an agent of its own.
+func TestAllowLinksThere(t *testing.T) {
+	rhome, ruser := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(ruser, "api"), 0o755)
+	noDaemon := func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
+	remote := newManager(testEnv(t, rhome, ruser, noDaemon))
+	const there = "version: 1\nhosts:\n  mac: {}\nprojects:\n  api: { path: ~/api, isolation: none }\n  web2: { host: mac }\n"
+	os.WriteFile(config.MeshFile(rhome), []byte(there), 0o600)
+	lhome := t.TempDir()
+	os.WriteFile(config.MeshFile(lhome), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
+	b := newUIBackend(testEnv(t, lhome, t.TempDir(), func(context.Context, string) (registry.Source, error) {
+		return managedDaemon{host: "devbox", m: remote}, nil
+	}))
+	peers := func() map[string][]string {
+		m, err := config.LoadMesh(config.MeshFile(rhome), ruser)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Peers
+	}
+	ctx := context.Background()
+	for range 2 { // again changes nothing
+		if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{{"web", "api@devbox"}}); err != nil {
+			t.Fatal(err)
+		}
+		if got := peers(); len(got) != 1 || !slices.Equal(got["web@mac"], []string{"api"}) {
+			t.Fatalf("one way: %v", got)
+		}
+	}
+	if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{{"api@devbox", "web"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := peers(); len(got) != 2 || !slices.Equal(got["api"], []string{"web@mac"}) {
+		t.Errorf("both: %v", got)
+	}
+	before, _ := os.ReadFile(config.MeshFile(rhome))
+	for _, l := range [][2]string{{"new", "gone@devbox"}, {"new", "new"}, {"api@devbox", "api@devbox"}} {
+		if err := b.AllowLinks(ctx, "devbox", "mac", [][2]string{l}); err == nil {
+			t.Errorf("%v is allowed", l)
+		}
+	}
+	if after, _ := os.ReadFile(config.MeshFile(rhome)); string(after) != string(before) {
+		t.Errorf("a refused link changed\n%s\nto\n%s", before, after)
 	}
 }

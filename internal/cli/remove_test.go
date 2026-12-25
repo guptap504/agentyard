@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -103,6 +104,39 @@ func TestPurge(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dir, "templates", f.used+".smolmachine")); err != nil {
 		t.Errorf("the template others use: %v", err)
+	}
+}
+
+// Removing an agent deletes agentyard's copy of its API key at once, also
+// when its VM and state stay. Another agent's copy, and the files that keys
+// are kept in, aren't touched: not even one in agentyard's own folder.
+func TestRemoveDeletesTheKeyCopy(t *testing.T) {
+	for _, purge := range []bool{false, true} {
+		f := newDiskFixture(t)
+		in := func(name string) string { return filepath.Join(f.dir, "secrets", name) }
+		suf := harness.Default().Auth().KeyFile
+		source, spare := filepath.Join(f.home, "my-key"), in("spare"+suf)
+		os.MkdirAll(in(""), 0o700)
+		os.MkdirAll(filepath.Join(f.dir, "state", "infra"), 0o700)
+		for _, at := range []string{source, spare, in("backend" + suf), in("infra" + suf)} {
+			if err := os.WriteFile(at, []byte("fake-key"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := newUIBackend(f.env).Remove(t.Context(), "backend", purge); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(in("backend" + suf)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("purge %v: the copy of its API key is still there", purge)
+		}
+		for _, at := range []string{source, spare, in("infra" + suf)} {
+			if _, err := os.Stat(at); err != nil {
+				t.Errorf("purge %v: %v", purge, err)
+			}
+		}
+		if _, err := os.Stat(filepath.Join(f.dir, "state", "backend")); purge == (err == nil) {
+			t.Errorf("purge %v: its state: %v", purge, err)
+		}
 	}
 }
 

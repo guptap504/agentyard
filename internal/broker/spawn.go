@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -78,7 +79,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
 	a.spawning = true
 	a.spawns++
-	a.launchErr, a.launchExit = "", ""
+	a.launchErr, a.launchExit, a.cutShort = "", "", false
 	if d != nil {
 		a.inflight = d
 		d.launch = true
@@ -306,7 +307,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			b.mu.Unlock()
 			b.publish()
 			tpl, layers := p.Template.Missing()
-			what := fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash)
+			what := fmt.Sprintf("building template %s: it isn't there yet (a few minutes, once for every agent like it)", p.Template.Hash)
 			done := "built template " + p.Template.Hash
 			if !tpl && len(layers) > 0 {
 				what = fmt.Sprintf("template %s is cached; filling %s (once each: seconds plus the download)", p.Template.Hash, strings.Join(layers, ", "))
@@ -315,7 +316,9 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			tdetail["layers_missing"] = layers
 			rep.Start(progress.StepTemplate, what, tdetail)
 			if err = tpls.Build(ctx, p.Template); err != nil {
-				err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
+				if _, ok := errors.AsType[*memory.ErrNoRoom](err); !ok { // which has nothing to do with this one
+					err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
+				}
 				return
 			}
 			built = true

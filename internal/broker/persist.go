@@ -84,6 +84,7 @@ type agentRecord struct {
 	Server        string `json:"server,omitempty"`
 	Current       string `json:"current,omitempty"`
 	StoppedByUser bool   `json:"stopped_by_user,omitempty"`
+	Starting      bool   `json:"starting,omitempty"` // a start was under way
 	// What the running instance was started from: its plan's fingerprint
 	// (stale detection), its spec (to say what changed), and its
 	// agentyard.create label (the startup sweep: only VMs this home made).
@@ -222,7 +223,7 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
-	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.relaunch || a.cutShort, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 	if a.cutOff.ID != "" {
 		cut := a.cutOff
@@ -549,6 +550,10 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	case "stopped":
 		a.m.Apply(state.ChildExited{At: now})
 		a.spawnPrint = ""
+		if rec.Starting && !rec.StoppedByUser && a.worker == nil {
+			a.cutShort = true
+			b.note(a.addr, progress.OpRecover, progress.StepRecover, cutShort, nil)
+		}
 	}
 	if sweep {
 		if how == "stopped" {
@@ -585,6 +590,10 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	return nil
 }
+
+// cutShort is why an agent isn't up whose start never ended. It isn't
+// started again by itself: the start may be what ended the daemon.
+const cutShort = "agentyard ended while it was starting it (stopped, restarted, or out of memory): start it again"
 
 // adoptStatus reads the harness's status as it stands, for an agent just
 // adopted: no hook has come since the restart, and Claude's status says

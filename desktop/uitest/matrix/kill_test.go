@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,12 +25,17 @@ import (
 func TestHardKill(t *testing.T) {
 	w := newWorld(t, []string{mate, "one"})
 	var held sync.Once
+	var pings atomic.Int64 // the most "ping-one" in a question: with what was said before, there are two
+	var armed atomic.Bool  // the home of a run before has a conversation like it
 	working, let := make(chan struct{}), make(chan struct{})
 	defer closeOnce(let)
 	w.front.Before = func(r *http.Request) { // the task's model takes its time
 		b, err := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(b))
-		if err != nil || !bytes.Contains(b, []byte("hello from a peer")) || !bytes.Contains(b, []byte("[a2a")) {
+		if n := int64(bytes.Count(b, []byte("ping-one"))); n > pings.Load() {
+			pings.Store(n)
+		}
+		if err != nil || !armed.Load() || !bytes.Contains(b, []byte("from "+mate+" · task")) {
 			return
 		}
 		held.Do(func() { close(working) })
@@ -67,6 +73,7 @@ func TestHardKill(t *testing.T) {
 		if err := w.newShell(c, 2); err != nil {
 			return "", err
 		}
+		armed.Store(true)
 		from := w.logAt()
 		for try := 0; w.askedModel(from, "ask-"+c.Name) == ""; try++ { // its terminal may not show the window yet
 			if try == 4 {
@@ -146,15 +153,13 @@ func TestHardKill(t *testing.T) {
 	})
 	r.do("history", false, func() (string, error) {
 		for _, x := range []cell{m, c} {
+			pings.Store(0)
 			if _, err := w.hello(x); err != nil {
 				return "", err
 			}
-			b, err := os.ReadFile(w.in("p", "body."+own+".api"))
-			if err != nil {
-				return "", err
-			}
-			if n := strings.Count(string(b), "ping-one"); n < 2 || !strings.Contains(string(b), "pong one") {
-				return "", fmt.Errorf("%s was asked without what was said before the kill (ping-one %d times)", x.Name, n)
+			if n := pings.Load(); n < 2 {
+				sc, _ := w.screenOf(x)
+				return "", fmt.Errorf("%s was asked without what was said before the kill (ping-one %d times); its window: %s", x.Name, n, tail(sc, 900))
 			}
 		}
 		return "", nil

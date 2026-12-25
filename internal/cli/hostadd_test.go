@@ -524,3 +524,15 @@ func TestHostAddOwnBuild(t *testing.T) {
 		}
 	}
 }
+
+// cmd.exe says that a program is missing in two lines, the second of which
+// says nothing by itself.
+func TestLastLineOfAMissingProgram(t *testing.T) {
+	said := "a banner\r\n'\"C:\\x\\agentyard.exe\"' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n"
+	if got := oneLineOf(lastLine(said)); got != `'"C:\x\agentyard.exe"' is not recognized as an internal or external command, operable program or batch file.` {
+		t.Errorf("%q", got)
+	}
+	if got := lastLine("one\ntwo\n"); got != "two" {
+		t.Errorf("%q", got)
+	}
+}

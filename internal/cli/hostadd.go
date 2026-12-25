@@ -140,10 +140,11 @@ var answerTimeout = 2 * time.Minute
 
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)
-	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
-		return s[i+1:]
+	i := strings.LastIndexByte(s, '\n')
+	if i >= 0 && s[i+1:] == "operable program or batch file." { // cmd.exe's second half of "'x' is not recognized…"
+		i = strings.LastIndexByte(s[:i], '\n')
 	}
-	return s
+	return s[i+1:]
 }
 
 // runHost is `agentyard host add <name> <ssh-target>`.

@@ -160,6 +160,18 @@ func looks(r *uitest.Rig) {
 	})
 }
 
+// allKinds adds a file of each kind that has an icon, and a second tally.go.
+func allKinds(r *uitest.Rig) {
+	looks(r)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Files["web"]["pkg/tally/tally.go"] = goFile
+		m.Files["web"]["pkg/tally/tally_test.go"] = "package tally\n"
+		for _, f := range []string{"Dockerfile", ".gitignore", "go.mod", "go.sum", "app.ts", "main.js", "config.yaml", "index.html", "styles.css", "deploy.sh", "lib.rs", "logo.png", "notes.txt"} {
+			m.Files["web"][f] = "made up\n"
+		}
+	})
+}
+
 // pick chooses an item of the editor's menu.
 func pick(r *uitest.Rig, item ...string) {
 	r.T.Helper()
@@ -183,17 +195,42 @@ func textWidth(r *uitest.Rig, file string) float32 {
 // The same made-up files in light and dark (AGENTYARD_SHOTS), a merge and
 // the minimap.
 func TestLooks(t *testing.T) {
-	r := open(t, uitest.Options{Before: looks, StateDir: t.TempDir()})
+	r := open(t, uitest.Options{Before: allKinds, StateDir: t.TempDir()})
 	for r.HasText("Dismiss") || func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Dismiss"); return ok }() {
 		r.Click("Dismiss") // the toasts, which a page ends above
 		r.Settle()
 	}
-	for _, f := range []string{"tally.go", "weather.py", "TALLY.md"} {
+	for _, f := range []struct {
+		name string
+		line int
+	}{{"tally.go", 34}, {"weather.py", 22}, {"TALLY.md", 1}} {
+		f, line := f.name, f.line
 		show(r, f)
 		r.Settle()
 		r.Has("Ln 1, Col 1")
+		for range line - 1 { // into what the line above the text names
+			r.Key(0, ui.KeyDown)
+		}
+		r.Settle()
 		r.Shots("editor-" + f)
 	}
+	// Two files of one name, one of them unsaved, and the folders unfolded.
+	click(r, "pkg")
+	r.Until("pkg", func() bool { return r.HasExactText("tally") })
+	click(r, "tally")
+	r.Until("pkg/tally", func() bool { return r.HasExactText("tally_test.go") })
+	click(r, "tally.go") // the first of the two in the tree
+	r.Has("Ln 1, Col 1")
+	r.Type("// A draft.\n")
+	r.Settle()
+	r.Shots("editor-tabs")
+	r.Press(keys.GoFile)
+	r.Settle()
+	r.Type("ta")
+	r.Settle()
+	r.Shots("editor-go-to-file")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
 	show(r, "long.go")
 	pick(r, "Minimap")
 	if x, ok := r.AccessByRole(ui.RoleTextField, "long.go"); ok {
@@ -206,7 +243,10 @@ func TestLooks(t *testing.T) {
 	r.Shots("editor-minimap")
 	pick(r, "Minimap")
 	// The agent rewrites a file that has unsaved changes: the merge.
+	click(r, "pkg") // folded: the other tally.go
+	r.Settle()
 	click(r, "tally.go")
+	r.Key(ui.Cmd, ui.KeyUp)
 	r.Type("// Mine: a note on top.\n")
 	r.Settle()
 	write(r, "tally.go", strings.NewReplacer("maxWords = 4096", "maxWords = 1 << 12", "\treturn (a / b) * 100 // a percentage\n", "\treturn a / b\n",

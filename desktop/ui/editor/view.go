@@ -273,8 +273,10 @@ func (x *session) tree() {
 					ui.Icon(arrow).Style(kit.I12)
 					ui.Icon(folder).Style(kit.I14, s.TextColor(kit.Sky), s.Opacity(0.8))
 				})
-			} else {
+			} else if e.outside {
 				ui.Icon(icon.File).Style(kit.I14, s.Opacity(0.7))
+			} else {
+				kit.FileIcon(e.path) // by its name alone
 			}
 			ui.Text(e.name).Style(kit.One)
 			if e.link {
@@ -297,6 +299,20 @@ func (x *session) tree() {
 			t.Focus()
 		}
 	}
+	// A folder asked for (reveal) comes into view once it's listed.
+	turn := 0
+	ui.Watch(func() int { x.dirs.Get(); x.open.Len(); x.wanted.Get(); turn++; return turn }, func(_, _ int) {
+		p := x.want
+		if p == "" {
+			return
+		}
+		if i := ui.Untrack(func() int { return x.rowOf(p) }); i >= 0 && t.Valid() {
+			x.want = ""
+			t.ScrollTo(i, s.Center)
+		} else if x.gone(p) {
+			x.want = "" // it isn't there: the tree isn't moved for it later
+		}
+	})
 	ui.OnCleanup(func() { x.treeFocus = nil })
 }
 
@@ -342,6 +358,7 @@ func (x *session) mainView() {
 			})
 			x.menu()
 		})
+		x.crumbs()
 		ui.Column().Style(kit.Grow, kit.Wide, s.MinHeight(0)).Children(func() {
 			ui.DynamicOn(func() area {
 				if p := x.e.git.Diff(x.agent); p != "" {
@@ -454,10 +471,17 @@ func takeTheirs(bar ui.Element, h *editor.DiffHunkActions) {
 	})
 }
 
-// merge scrolls where a low window leaves it too little room to merge in.
+// mergeLeast is the least height to merge in.
+const mergeLeast = 300
+
+// merge fills the room there is, and scrolls where a low window leaves it
+// too little to merge in. What scrolls has no height of its own to fill,
+// only one to be no lower than: the room's, and the least.
 func (x *session) merge(d *doc, m *editor.DiffState) {
 	kit.Scroll(func() {
-		ui.Column().Style(kit.Wide, s.Height(s.Fill), s.MinHeight(300), s.NoShrink(true)).Children(func() { x.mergeView(d, m) })
+		ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.NoShrink(true)).Children(func() {
+			ui.Column().Style(kit.Wide, kit.Grow, s.MinHeight(mergeLeast)).Children(func() { x.mergeView(d, m) })
+		})
 	})
 }
 
@@ -567,7 +591,14 @@ func (x *session) tabs() {
 			}))
 			kit.Tip(tab, code.Short(d.path), "")
 			tab.Children(func() {
-				ui.Text(func() string { return x.tabName(d) }).Style(kit.One)
+				kit.FileIcon(d.path).Style(s.Margin(0, 2, 0, 0))
+				ui.Text(code.Name(path.Base(d.path))).Style(kit.One, s.NoShrink(true), s.MaxWidth(200))
+				// Its folder too, while another open file has its name.
+				ui.DynamicOn(func() string { return x.tabFolder(d) }, func(in string) {
+					if in != "" {
+						ui.Text(in).Style(kit.One, s.MinWidth(0), s.FontSize(11), s.Opacity(0.7))
+					}
+				})
 				ui.Show(func() bool { return d.clash.Get() != nil }, func() { ui.Icon(icon.TriangleExclamationPoint).Style(kit.I12, s.TextColor(kit.Amber)) })
 				ui.ZStack().Style(s.Size(16, 16), s.NoShrink(true)).Children(func() {
 					ui.Show(d.dirty, func() {
@@ -594,19 +625,19 @@ func (x *session) tabs() {
 	})
 }
 
-// tabName is a file's name, with its folder when another open one has the
-// same.
-func (x *session) tabName(d *doc) string {
+// tabFolder is the folder of a file to tell it by, when another open one has
+// its name: "" when none has.
+func (x *session) tabFolder(d *doc) string {
 	n := path.Base(d.path)
 	for _, o := range x.docs.Get() {
 		if o != d && path.Base(o.path) == n {
 			if in := path.Dir(d.path); in != "." {
-				return code.Name(n + " · " + in)
+				return code.Name(in)
 			}
-			return code.Name("./" + n)
+			return "./"
 		}
 	}
-	return code.Name(n)
+	return ""
 }
 
 func (x *session) menu() {
@@ -666,21 +697,31 @@ func (x *session) status() {
 				}
 			})
 			ui.Spacer()
-			ui.Show(func() bool { return d.clash.Get() == nil && !d.preview.Get() }, func() {
-				line := ui.ButtonBase().Label("Go to line").Style(s.MinWidth(0), s.Shrink(1), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
-					ui.Text(func() string {
-						p, sel := d.st.CursorPos(), d.st.Selections()
-						t := fmt.Sprintf("Ln %d, Col %d", p.Line+1, column(d.st, p))
-						if len(sel) > 1 {
-							return t + fmt.Sprintf(" · %d cursors", len(sel))
-						}
-						if n := utf8.RuneCountInString(d.st.SelectedText()); n > 0 {
-							t += fmt.Sprintf(" · %d selected", n)
-						}
-						return t
-					}).Style(kit.One)
+			// Where the caret is and how the text is written: one part of the
+			// line, which gives way where the room is short, the last two
+			// first. A merge has other things to say.
+			ui.Show(func() bool { return d.clash.Get() == nil }, func() {
+				ui.Row().Style(kit.Row, s.Gap(12), s.MinWidth(0), s.Shrink(1), s.Overflow(s.Clip)).Children(func() {
+					ui.Show(func() bool { return !d.preview.Get() }, func() {
+						line := ui.ButtonBase().Label("Go to line").Style(s.MinWidth(0), s.Shrink(1), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { x.run(editor.GoToLine) }).Children(func() {
+							ui.Text(func() string {
+								p, sel := d.st.CursorPos(), d.st.Selections()
+								t := fmt.Sprintf("Ln %d, Col %d", p.Line+1, column(d.st, p))
+								if len(sel) > 1 {
+									return t + fmt.Sprintf(" · %d cursors", len(sel))
+								}
+								if n := utf8.RuneCountInString(d.st.SelectedText()); n > 0 {
+									t += fmt.Sprintf(" · %d selected", n)
+								}
+								return t
+							}).Style(kit.One)
+						})
+						kit.Tip(line, "Go to line", x.e.key(editor.GoToLine))
+					})
+					least := s.Of(kit.One, s.MinWidth(0), s.Shrink(40))
+					kit.Tip(ui.Text(d.indent).Style(least), "What Tab indents with here, as the file's own lines do", "")
+					kit.Tip(ui.Text(func() string { d.edits.Get(); return code.LineEnds(d.st.Buffer) }).Style(least), "How the file's lines end", "")
 				})
-				kit.Tip(line, "Go to line", x.e.key(editor.GoToLine))
 			})
 			ui.Text(func() string {
 				switch {

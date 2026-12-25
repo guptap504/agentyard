@@ -7,7 +7,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
-	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/switcher"
 )
@@ -133,7 +132,7 @@ func (sh *Shell) fileGroups(q string) []kit.PickGroup {
 		if dir == "." {
 			dir = ""
 		}
-		return kit.PickItem{ID: id + p, Title: code.Name(path.Base(p)), Detail: code.Name(dir), Icon: icon.FileText, Run: func() { sh.openFile(x, p, line) }}
+		return kit.PickItem{ID: id + p, Title: code.Name(path.Base(p)), Detail: code.Name(dir), Dot: func() { kit.FileIcon(p) }, Run: func() { sh.openFile(x, p, line) }}
 	}
 	out := []kit.PickGroup{}
 	if strings.TrimSpace(q) == "" && len(x.last) > 0 {

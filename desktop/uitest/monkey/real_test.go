@@ -30,7 +30,7 @@ import (
 // It can't shrink what it finds, as an app and a daemon don't start over: it
 // says the last steps.
 
-var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|orchestrator|install|download|set it up|set up|update|log ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
+var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|orchestrator|install|download|set it up|set up|update|log ?in|sign(ing)? ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
 
 // A shell and its terminal take about 50 MB on Windows, and nobody closes
 // what the monkey opens.

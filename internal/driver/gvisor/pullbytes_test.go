@@ -2,7 +2,9 @@ package gvisor
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -58,5 +60,40 @@ func TestPullCountsBytes(t *testing.T) {
 	}
 	if b := got[len(got)-1].Bytes; b == nil || b.Done < size || got[len(got)-1].Step != progress.StepTemplateStep {
 		t.Errorf("last: %+v, want all of %d", b, size)
+	}
+}
+
+// A layer that can't be had (a refused host, a dropped connection) fails the
+// pull: a system without it must not become a template.
+func TestPullFailsWithoutALayer(t *testing.T) {
+	img, err := random.Image(10_000, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls, _ := img.Layers()
+	for i, l := range ls {
+		dg, _ := l.Digest()
+		reg := registry.New()
+		refuse := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if refuse && r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/blobs/"+dg.String()) {
+				http.Error(w, "refused", http.StatusForbidden)
+				return
+			}
+			reg.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		image := strings.TrimPrefix(srv.URL, "http://") + "/a/b:latest"
+		ref, err := name.ParseReference(image)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := remote.Write(ref, img); err != nil {
+			t.Fatal(err)
+		}
+		refuse = true
+		if err := Pull(context.Background(), image, "amd64", filepath.Join(t.TempDir(), "rootfs"), nil); err == nil || !strings.Contains(err.Error(), "unpacking") {
+			t.Errorf("a pull without layer %d of %d: %v", i+1, len(ls), err)
+		}
 	}
 }

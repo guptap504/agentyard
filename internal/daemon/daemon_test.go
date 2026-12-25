@@ -75,6 +75,53 @@ func TestInstallGuest(t *testing.T) {
 	}
 }
 
+// slowTemplates builds each template until it's let go.
+type slowTemplates struct{ done chan struct{} }
+
+func (s slowTemplates) Have(context.Context, spec.TemplatePlan) (bool, error) {
+	select {
+	case <-s.done:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func (s slowTemplates) Build(ctx context.Context, _ spec.TemplatePlan) error {
+	select {
+	case <-s.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// An open waits out the building of a template, however slow the machine:
+// its limit is for the start after it.
+func TestOpenWaitsForTheTemplate(t *testing.T) {
+	defer func(was time.Duration) { openLimit = was }(openLimit)
+	openLimit = 500 * time.Millisecond
+	root := t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  frontend: { path: "+root+" }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := slowTemplates{make(chan struct{})}
+	b, err := broker.New(broker.Config{Dir: t.TempDir(), Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: tpl, Harness: &fake.Harness{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	d := &Daemon{Broker: b, started: time.Now(), log: slog.New(slog.DiscardHandler), o: Options{Dir: t.TempDir()}}
+	time.AfterFunc(4*openLimit, func() { close(tpl.done) })
+	if r, err := d.Open(context.Background(), "frontend"); err != nil || r.SessionID == "" {
+		t.Errorf("open while its template is built for longer than the limit: %+v, %v", r, err)
+	}
+}
+
 // TestUpDown drives the lifecycle methods over fake drivers: up starts
 // only resident agents, a running agent is left alone, down stops them.
 func TestUpDown(t *testing.T) {

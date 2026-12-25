@@ -75,7 +75,7 @@ func (Adapter) Auth() harness.Auth {
 				NoReuse:        "%w; or set auth: { codex: { mode: login } } to sign in inside the agent, or an api_key",
 				NoSource:       "%w: no Codex login source configured",
 				FileHint:       " (sign in with codex on this machine once)",
-				Login:          "login mode: nothing projected; sign in once in the agent's pane (Codex shows its sign-in screen; choose the device code in a sandbox), and the login is kept in its state dir",
+				Login:          "login mode: nothing projected; sign in once in the agent's window (Codex shows its sign-in screen; choose the device code in a sandbox), and the login is kept in its state dir",
 				Notice:         "the host Codex login expires at %s and nothing has refreshed it: run codex on the host once, or set an api_key for always-on Codex agents",
 			},
 			Detail: map[string]any{"harness": Name},
@@ -171,14 +171,14 @@ func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
 	}
 	switch loginState(stateDir) {
 	case loginSandbox:
-		return harness.AuthLogin, "default: the agent's own Codex login (made in its pane) is kept"
+		return harness.AuthLogin, "default: the agent's own Codex login (made in its window) is kept"
 	case loginOurs:
 		return harness.AuthReuse, "default: reusing the host's Codex login, as at the first start (run codex on the host to keep it fresh)"
 	}
 	if in.HostLogin != nil && in.HostLogin() {
 		return harness.AuthReuse, "default: the host's Codex login is fresh, so it's reused"
 	}
-	return harness.AuthLogin, "default: no fresh host Codex login, so sign in once in the agent's pane; for always-on agents set auth: { codex: { api_key: keychain:<service> } }"
+	return harness.AuthLogin, "default: no fresh host Codex login: a start asks whether to sign in on its machine or for this agent only; for always-on agents set auth: { codex: { api_key: keychain:<service> } }"
 }
 
 type loginKind int

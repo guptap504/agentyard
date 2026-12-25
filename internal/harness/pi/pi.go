@@ -372,14 +372,14 @@ func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
 	}
 	switch authState(stateDir) {
 	case authOwn:
-		return harness.AuthLogin, "default: the agent's own pi login (made in its pane) is kept"
+		return harness.AuthLogin, "default: the agent's own pi login (made in its window) is kept"
 	case authOurs:
 		return harness.AuthReuse, "default: reusing the host's pi Anthropic login, as at the first start"
 	}
 	if in.HostLogin != nil && in.HostLogin() {
 		return harness.AuthReuse, "default: the host's pi has a fresh Anthropic login, so it's reused (pi bills a Claude subscription used this way as extra usage)"
 	}
-	return harness.AuthLogin, "default: no fresh pi login on the host, so log in once in the agent's pane (/login); or set auth: { pi: { api_key: keychain:<service> } }"
+	return harness.AuthLogin, "default: no fresh pi login on the host: a start asks whether to sign in on its machine or for this agent only; or set auth: { pi: { api_key: keychain:<service> } }"
 }
 
 type authKind int

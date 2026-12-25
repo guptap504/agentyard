@@ -1,6 +1,6 @@
 # The desktop app, on MyGo
 
-agentyard's desktop app drawn natively with [MyGo](https://github.com/egoist/mygo). It replaces `gui/` (Wails and React), which stays until this one does everything it does.
+agentyard's desktop app drawn natively with [MyGo](https://github.com/egoist/mygo). It replaces `gui/` (Wails and React), which is still in the repository and goes with the release that ships this one.
 
 - `core/`: the app without a UI: the daemon, snapshots, files, git, canvas, updates. What `gui/`'s Service did.
 - `native/`: the system (dialogs, notifications, the updater, permissions) behind an interface, with a fake.

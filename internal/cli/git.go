@@ -19,7 +19,7 @@ const gitUsage = `Usage: agentyard git review <project> [--json]  what changed i
 
 An agent writes its project's .git, so it could set a config key (core.fsmonitor,
 a filter, core.hooksPath, …) or add a hook that runs a command the next time
-you run git in that folder on your Mac. The daemon keeps an accepted snapshot of
+you run git in that folder on this machine. The daemon keeps an accepted snapshot of
 those keys and hooks, compares it after every turn and task and every minute,
 and warns in agentyard status, the log and agentyard events until you look.
 Nothing is blocked: agents may add hooks because you asked them to.

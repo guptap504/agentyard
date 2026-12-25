@@ -335,14 +335,14 @@ func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
 	}
 	switch tokenState(stateDir) {
 	case tokenVM:
-		return harness.AuthLogin, "default: the agent's own login (made in its pane) is kept"
+		return harness.AuthLogin, "default: the agent's own login (made in its window) is kept"
 	case tokenOurs:
 		return harness.AuthReuse, "default: reusing the host's agy login, as at the first start (run agy on the host to keep it fresh)"
 	}
 	if in.HostLogin != nil && in.HostLogin() {
 		return harness.AuthReuse, "default: the host's agy login is fresh, so it's reused (it lasts an hour; run agy on the host to renew it)"
 	}
-	return harness.AuthLogin, "default: no fresh host agy login, so log in once in the agent's pane; for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
+	return harness.AuthLogin, "default: no fresh host agy login: a start asks whether to sign in on its machine or for this agent only; for always-on agents set auth: { agy: { api_key: keychain:<service> } }"
 }
 
 type tokenKind int

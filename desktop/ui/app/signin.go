@@ -150,7 +150,11 @@ func (q *SignIn) watch() {
 // LookAgain looks for the login now.
 func (q *SignIn) LookAgain() { q.look(true, q.again) }
 
-func (q *SignIn) look(asked, again bool) {
+func (q *SignIn) look(asked, again bool) { q.lookOr(asked, again, func(error) {}) }
+
+// lookOr is look, where failed hears why it couldn't, unless the user asked:
+// then the dialog says so. It goes on looking.
+func (q *SignIn) lookOr(asked, again bool, failed func(error)) {
 	a, was := q.a, q.Need.Peek()
 	var n *core.SignInNeed
 	work := func() (err error) {
@@ -182,6 +186,7 @@ func (q *SignIn) look(asked, again bool) {
 	Go(a, func() (struct{}, error) { return struct{}{}, work() }, func(_ struct{}, err error) {
 		if err != nil {
 			if a.SignIn.Peek() == q {
+				failed(err)
 				q.every(q.watch)
 			}
 			return
@@ -263,7 +268,7 @@ func (q *SignIn) found(what string) {
 func (q *SignIn) Again() {
 	q.stop()
 	q.Said.Set("")
-	q.look(false, q.again)
+	q.lookOr(false, q.again, func(err error) { q.Said.Set("Couldn't look for the login again: " + err.Error()) })
 }
 
 // Failed says that the sign-in on screen ended without a login.

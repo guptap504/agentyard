@@ -125,6 +125,20 @@ func TestSignInThenStart(t *testing.T) {
 	}
 }
 
+// The choices a stopped sign-in goes back to may be old: it says when it
+// couldn't look again.
+func TestSignInStoppedUnseen(t *testing.T) {
+	r := lacking(t, nil)
+	ask(r)
+	r.Click("Sign in on this Mac")
+	r.Until("its terminal", func() bool { return len(r.Terms) > 0 })
+	r.Settle()
+	r.Daemon.Fail("SignIn", errors.New("devbox is away"))
+	r.Click("Stop signing in")
+	r.Settle()
+	r.Has(title, "Couldn't look for the login again: devbox is away")
+}
+
 func TestSignInThatFails(t *testing.T) {
 	r := lacking(t, nil)
 	ask(r)

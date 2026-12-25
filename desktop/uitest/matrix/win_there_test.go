@@ -159,7 +159,7 @@ func thereCommand(s sshSettings, command string) (*exec.Cmd, error) {
 		if err != nil {
 			return nil, err
 		}
-		f, err := os.CreateTemp(filepath.Join(s.Dir, ".tmp"), "*.sh") // its command line would be too long
+		f, err := os.CreateTemp(filepath.Dir(s.There), "*.sh") // its command line would be too long
 		if err != nil {
 			return nil, err
 		}
@@ -507,7 +507,7 @@ func (f *far) roomy() {
 // home once nothing of it runs.
 func (f *far) endThere() {
 	f.mend()
-	out, err := f.run(`for a in ~/.agentyard ~/.agentyard-*; do [ -x "$a/bin/agentyard" ] && "$a/bin/agentyard" down --home "$a"; done; true`, "")
+	out, err := f.run(`for a in ~/.agentyard ~/.agentyard-*; do [ ! -e "$a/bin/agentyard.exe" ] || AGENTYARD_HOME="$a" "$a/bin/agentyard.exe" down || exit 1; done`, "")
 	if err != nil {
 		f.w.t.Errorf("ending there: %v %s", err, out)
 	}

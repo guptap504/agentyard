@@ -224,7 +224,7 @@ func (w *world) removeMachine(name string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(said, "~/"+w.far.home) || !strings.Contains(said, "It can't be undone.") {
+	if !strings.Contains(said, w.far.shown(w.far.home)) || !strings.Contains(said, "It can't be undone.") {
 		return errors.New("the dialog doesn't say what goes: " + tail(said, 900))
 	}
 	w.picture("remove " + name)
@@ -329,6 +329,14 @@ func (w *world) reach(target string) error {
 		out, err := f.run(`bash -c 'exec 3<>/dev/tcp/127.0.0.1/`+port+`'`, "") // sh has no /dev/tcp
 		return err == nil, fmt.Sprint(out, err)
 	})
+}
+
+// shown is how the app writes a folder of the home there.
+func (f *far) shown(name string) string {
+	if f.set.There != "" {
+		return f.set.Dir + `\` + name
+	}
+	return "~/" + name
 }
 
 // named finds what this computer's folder there is called.

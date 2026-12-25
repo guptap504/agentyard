@@ -80,6 +80,9 @@ func winFar(s sshSettings, beside string, scp bool, args []string) int {
 	}
 	if s.There != "" {
 		quietly(cmd)
+		if script := cmd.Args[len(cmd.Args)-1]; strings.HasSuffix(script, ".sh") {
+			defer os.Remove(filepath.FromSlash(script))
+		}
 	}
 	cmd.Dir = s.Dir
 	in, err1 := cmd.StdinPipe()

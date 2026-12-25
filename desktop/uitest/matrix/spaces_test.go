@@ -144,7 +144,7 @@ func TestSpaces(t *testing.T) {
 		if err != nil {
 			return out, err
 		}
-		if !strings.Contains(out, "~/"+other) || strings.Contains(out, c.Name) {
+		if !strings.Contains(out, w.far.shown(other)) || strings.Contains(out, c.Name) {
 			return "", errors.New("it says: " + out)
 		}
 		if err := w.workThere(other, second); err != nil {
@@ -186,7 +186,7 @@ func TestSpaces(t *testing.T) {
 			return "", err
 		}
 		w.picture("spaces remove")
-		for _, x := range []string{"~/" + mine, c.Name + " (running)", "It can't be undone.", "project folders stay"} {
+		for _, x := range []string{w.far.shown(mine), c.Name + " (running)", "It can't be undone.", "project folders stay"} {
 			if !strings.Contains(said, x) {
 				return "", fmt.Errorf("the dialog doesn't say %q: %s", x, tail(said, 900))
 			}

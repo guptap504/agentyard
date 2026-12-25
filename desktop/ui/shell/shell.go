@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/bugs"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -43,6 +44,13 @@ type tab struct {
 func New(a *app.App) *Shell {
 	sh := &Shell{a: a, live: ui.NewSignalFunc[[]tab](nil, slices.Equal), terms: map[tab]*app.Term{}, last: map[tab]int{}}
 	sh.note.start(a)
+	app.On(a, func(e core.HostBack) {
+		for t, term := range sh.terms {
+			if strings.HasSuffix(t.agent, "@"+e.Host) {
+				term.Retry()
+			}
+		}
+	})
 	return sh
 }
 

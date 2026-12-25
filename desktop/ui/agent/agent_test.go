@@ -323,6 +323,33 @@ func TestConnectionNote(t *testing.T) {
 	r.Has("This window's connection ended.", "Open it again")
 }
 
+// Another machine is back: its terminals try at once, and no others.
+func TestHostBackRetries(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	here := r.Showing()
+	r.Go("infra@devbox")
+	r.Click("Open infra")
+	there := r.Showing()
+	up := func(on bool) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			m.Snap.Links = slices.Clone(m.Snap.Links)
+			for i := range m.Snap.Links {
+				m.Snap.Links[i].Up = on
+			}
+		})
+		r.Refresh()
+	}
+	up(false)
+	r.Settle()
+	n := there.Retries
+	up(true)
+	r.Until("a try", func() bool { return there.Retries == n+1 })
+	if here.Retries != 0 {
+		t.Errorf("%d tries of this machine's", here.Retries)
+	}
+}
+
 func TestCopyNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")

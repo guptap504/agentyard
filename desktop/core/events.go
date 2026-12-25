@@ -34,6 +34,9 @@ type (
 	// TabStateChanged: an open agent's tabs' programs, progress, bells or
 	// ports changed: read TabState again.
 	TabStateChanged struct{ Agent string }
+	// HostBack: another machine that wasn't connected is again, and the way
+	// to its terminals was looked at.
+	HostBack struct{ Host string }
 	// HostProgress is a step of AddHost for the machine Host.
 	HostProgress struct {
 		Host string
@@ -58,6 +61,7 @@ func (AgentBlocked) event()    {}
 func (TaskHeld) event()        {}
 func (WindowsChanged) event()  {}
 func (TabStateChanged) event() {}
+func (HostBack) event()        {}
 func (HostProgress) event()    {}
 func (Stopping) event()        {}
 func (UpdateChanged) event()   {}

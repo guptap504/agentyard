@@ -46,6 +46,13 @@ func procs() ([]proc, error) {
 	return out, nil
 }
 
+// older says that what started at a did so before b, or that it isn't known.
+func older(a, b string) bool {
+	x, err := strconv.ParseInt(a, 10, 64)
+	y, err2 := strconv.ParseInt(b, 10, 64)
+	return err != nil || err2 != nil || x < y
+}
+
 func become(*exec.Cmd) error { return errors.ErrUnsupported }
 
 var stopSignal = os.Kill // there's nothing gentler

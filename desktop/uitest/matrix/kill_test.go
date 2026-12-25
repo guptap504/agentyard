@@ -201,14 +201,25 @@ func (w *world) killAll() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	at, got := map[int]string{}, map[int]*os.Process{}
+	at, got, self := map[int]string{}, map[int]*os.Process{}, ""
+	for _, p := range all {
+		if p.PID == os.Getpid() {
+			self = p.Start
+		}
+	}
 	for _, p := range all {
 		if of := is[p.PID]; of != "" && of != "test" {
+			if older(p.Start, self) {
+				return 0, fmt.Errorf("nothing killed: %d is older than this test, so it's no part of it: %s", p.PID, w.safe(p.Command, 160))
+			}
 			at[p.PID] = p.Start
 			if x, err := os.FindProcess(p.PID); err == nil { // on Windows it holds the PID
 				got[p.PID] = x
 			}
 		}
+	}
+	if len(got) > 60 {
+		return 0, fmt.Errorf("nothing killed: %d processes are more than this run can have", len(got))
 	}
 	if all, err = procs(); err != nil { // the same ones still?
 		return 0, err

@@ -180,6 +180,19 @@ func (c *crawl) find(w *world, path []Step) {
 		}
 	}
 	top := v.modal()
+	if w.SystemMenu() != nil { // the last step opened it
+		if last := path[len(path)-1]; last.Do == "press" && last.X == 0 {
+			for j, item := range w.MenuPaths() {
+				last.X = float32(j + 1)
+				key := "press " + on + ": " + general(last.What+" → "+strings.Join(item, " → "))
+				if !c.seen[key] {
+					c.seen[key] = true
+					c.queue = append(c.queue, todo{key, append(slices.Clone(path[:len(path)-1]), last)})
+				}
+			}
+		}
+		w.CloseMenu()
+	}
 	for i, b := range v.boxes {
 		if b.Shown.W <= 0 || b.Shown.H <= 0 || b.Layer < top {
 			continue

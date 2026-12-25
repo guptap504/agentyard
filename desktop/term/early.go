@@ -3,6 +3,7 @@ package term
 import (
 	"bytes"
 	"io"
+	"slices"
 	"time"
 )
 
@@ -23,6 +24,7 @@ type early struct {
 	keys   [][]byte
 	since  time.Time // the first one's
 	to     *Target   // the window that they were typed for
+	asks   bool      // Target.Asks: they're an answer to nothing the user saw
 	off    bool      // nothing is kept: the window has shown, or a key says no
 	typing bool      // typeEarly hands them over; later keys queue behind
 }
@@ -50,7 +52,8 @@ func plain(p []byte) bool {
 // goesTo says which window an attach is to: another than the first one's
 // doesn't get them (none).
 func (e *early) goesTo(t Target) (none [][]byte) {
-	t.Addr = "" // another way to the same one
+	e.asks = t.Asks
+	t.Addr, t.Asks = "", false // another way to the same one
 	if e.to == nil {
 		e.to = &t
 	} else if *e.to != t {
@@ -67,10 +70,13 @@ func (e *early) drop() [][]byte {
 }
 
 // ready says, as the window first shows, whether there's something to type,
-// or what's too old for it.
+// or what's too old for it, or an answer to what nobody saw. Enters alone, as
+// of a button pressed twice, are nothing to tell of then.
 func (e *early) ready() (typing bool, old [][]byte) {
-	if !e.off && time.Since(e.since) > earlyFor {
-		old = e.drop()
+	if !e.off && (e.asks || time.Since(e.since) > earlyFor) {
+		if old = e.drop(); !slices.ContainsFunc(old, func(k []byte) bool { return string(k) != "\r" }) {
+			old = nil
+		}
 	}
 	e.off = true
 	e.typing = len(e.keys) > 0

@@ -60,6 +60,9 @@ func (c *conn) Write(p []byte) (int, error) {
 	switch {
 	case t.early.take(p, in != nil):
 		in = nil
+	case in != nil && t.goesOn() && !report(p):
+		t.lose(p)
+		in = nil
 	case in != nil:
 		is, tell = t.typedOn(p)
 	case !report(p):
@@ -205,7 +208,7 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 		first := !t.attachedOK
 		t.attachedOK = true
 		if first {
-			t.typist = inW
+			t.typist, t.liveAt = inW, time.Now()
 			t.in = func(b []byte) {
 				if _, err := inW.Write(b); err != nil {
 					t.mu.Lock()

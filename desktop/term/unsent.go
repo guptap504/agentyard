@@ -2,6 +2,7 @@ package term
 
 import (
 	"bytes"
+	"time"
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/crash"
@@ -15,6 +16,15 @@ type Unsent struct {
 	Again bool
 }
 
+var (
+	// burstGap is the pause that ends typing which began before the window
+	// showed: until then the rest of it is lost too. An Enter that came
+	// through without the arrow before it would choose something else.
+	burstGap = 700 * time.Millisecond
+	// burstMax is how long that lasts at most: a key held down has no pause.
+	burstMax = 3 * time.Second
+)
+
 // maxKept is how many writes of typed keys are kept.
 const maxKept = 1000
 
@@ -24,6 +34,7 @@ type unsent struct {
 	n     int
 	blind bool // some mean something only with the screen of then
 	told  bool // the user knows of them
+	last  time.Time
 }
 
 // lose takes p, typed and not sent. mu is held.
@@ -35,6 +46,7 @@ func (t *Terminal) lose(p []byte) {
 	case u.told:
 		*u = unsent{}
 	}
+	u.last = time.Now()
 	if u.blind = u.blind || !plain(p) || len(u.keys) >= maxKept; u.blind {
 		u.keys = nil
 	} else {
@@ -52,11 +64,25 @@ func report(p []byte) bool {
 	return bytes.HasPrefix(p, []byte("\x1b[<")) || bytes.HasPrefix(p, []byte("\x1b[M")) || string(p) == "\x1b[I" || string(p) == "\x1b[O"
 }
 
-// tellUnsent says what was lost, now that the window shows.
+// goesOn says that what's typed now, with the window on screen, goes on from
+// keys that were lost. mu is held.
+func (t *Terminal) goesOn() bool { return t.unsent.n > 0 && !t.unsent.told }
+
+// tellUnsent says what was lost, now that the window shows and the typing
+// that began before has paused.
 func (t *Terminal) tellUnsent() {
 	t.mu.Lock()
 	u := &t.unsent
-	is, tell := Unsent{Keys: u.n, Again: !u.blind}, u.n > 0 && !u.told
+	if t.closed || t.in == nil || !t.goesOn() { // away again: told once it's back
+		t.mu.Unlock()
+		return
+	}
+	if wait := min(burstGap-time.Since(u.last), burstMax-time.Since(t.liveAt)); wait > 0 {
+		t.mu.Unlock()
+		crash.AfterFunc(wait, t.tellUnsent)
+		return
+	}
+	is, tell := Unsent{Keys: u.n, Again: !u.blind}, true
 	u.told = u.told || tell
 	t.mu.Unlock()
 	if tell && t.o.OnUnsent != nil {

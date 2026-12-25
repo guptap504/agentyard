@@ -1,6 +1,7 @@
 package term
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -126,5 +127,85 @@ func TestUnsentEarlyAndEnded(t *testing.T) {
 	defer r.Terminal.mu.Unlock()
 	if r.unsent.n != 0 {
 		t.Errorf("%d keys kept for a window that's over", r.unsent.n)
+	}
+}
+
+// Down and Enter, the answer to "1. No 2. Yes": the window shows between the
+// two, and the Enter alone would have said No. What goes on from keys that
+// were lost is lost with them, and all of it is told; after a pause it's the
+// user's answer to what's on screen.
+func TestHalfAnAnswerIsNone(t *testing.T) {
+	quick(t)
+	burstGap = 150 * time.Millisecond
+	f := newFake(t)
+	f.refuse = errors.New("not yet")
+	told := make(chan Unsent, 9)
+	r := start(t, f, func(o *Options) { o.OnUnsent = func(u Unsent) { told <- u } })
+	typist := newConn(r.Terminal)
+	typist.Write([]byte("\x1b[B"))
+	f.setRefuse(nil)
+	r.live()
+	typist.Write([]byte("\x1b[I")) // the terminal's own word gets through
+	typist.Write([]byte("\r"))
+	if u := <-told; u != (Unsent{2, false}) {
+		t.Errorf("told %v", u)
+	}
+	typist.Write([]byte("\x1b[B"))
+	typist.Write([]byte("\r"))
+	if got := r.sent("\r"); got != "\x1b[I\x1b[B\r" {
+		t.Errorf("the program got %q", got)
+	}
+}
+
+// A key held down has no pause: it gets through in the end.
+func TestUnsentKeyHeldDown(t *testing.T) {
+	quick(t)
+	long := burstMax
+	defer func() { burstMax = long }()
+	burstGap, burstMax = time.Hour, 50*time.Millisecond
+	f := newFake(t)
+	f.refuse = errors.New("not yet")
+	r := start(t, f, nil)
+	typist := newConn(r.Terminal)
+	typist.Write([]byte("\x1b[B"))
+	f.setRefuse(nil)
+	r.live()
+	r.wait("a key to get through", func() bool { typist.Write([]byte("\x1b[B")); return get(f, func() int { return f.in.Len() }) > 0 })
+}
+
+// What was typed before a window that may ask something isn't typed into it:
+// "fix it" and Enter would choose what's marked. The user may still say so.
+func TestNotTypedIntoAQuestion(t *testing.T) {
+	quick(t)
+	for _, c := range []struct {
+		keys []string
+		want Unsent
+	}{{[]string{"o", "k", "\r"}, Unsent{3, true}}, {[]string{"\r", "\r"}, Unsent{}}} {
+		f := newFake(t)
+		f.refuse = errors.New("not yet")
+		told := make(chan Unsent, 9)
+		r := start(t, f, func(o *Options) {
+			o.OnUnsent = func(u Unsent) { told <- u }
+			o.Target = func(context.Context) (Target, error) { return Target{Session: "s", Window: "1", Asks: true}, nil }
+		})
+		typist := newConn(r.Terminal)
+		for _, k := range c.keys {
+			typist.Write([]byte(k))
+		}
+		f.setRefuse(nil)
+		r.live()
+		if got := r.quiet(); got != "" {
+			t.Errorf("%q: the program got %q", c.keys, got)
+		}
+		select {
+		case u := <-told:
+			if u != c.want {
+				t.Errorf("%q: told %v", c.keys, u)
+			}
+		default:
+			if c.want.Keys > 0 {
+				t.Errorf("%q: not told", c.keys)
+			}
+		}
 	}
 }

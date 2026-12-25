@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -300,6 +301,9 @@ type Attach struct {
 	Addr, SessionID, Session string
 	Own                      bool // the agent's own window
 	Version                  string
+	// Asks: its program isn't known to be past what it asks first, such as
+	// whether it trusts the folder.
+	Asks bool
 	// Typing, for the agent's own window only (else nil), is told each key
 	// you type there: it's how the daemon knows you're at it, without
 	// reading the screen. Close it with the terminal.
@@ -320,6 +324,9 @@ func (c *Core) Attach(agent, window string) (Attach, error) {
 	}
 	a := Attach{Agent: agent, Window: window, Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Own: window == t.Agent, Version: cli.Version}
 	if a.Own {
+		s := c.Snapshot()
+		x := s.Agent(agent)
+		a.Asks = x == nil || x.State != state.Idle && x.State != state.Working
 		a.Typing = rexattach.NewTyping(func(ended bool) {
 			ctx, cancel := c.call(5 * time.Second)
 			defer cancel()

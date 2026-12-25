@@ -201,8 +201,11 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 	}
 	if c.Host != "" {
 		ls, err := w.far.of(c.Name)
-		if err != nil || c.Isolation != "none" {
-			return "", errors.Join(err, errNotYet)
+		if err != nil || c.Isolation == "vm" {
+			if err == nil {
+				return w.vmRuns(c)
+			}
+			return "", err
 		}
 		for _, l := range ls {
 			if f := strings.Fields(strings.ReplaceAll(l, "WITH A KEY ", "")); len(f) > 1 && strings.Contains(strings.ToLower(strings.ReplaceAll(f[1], w.far.set.Dir, "")), c.Harness) {
@@ -231,7 +234,17 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 	return w.vmRuns(c)
 }
 
-var errNotYet = errors.New("checking a sandbox isn't written yet")
+// keyInVM names a key that's in a file or a process of an agent's VM.
+func (w *world) keyInVM(c cell) (string, error) {
+	all, err := w.inVM(c, `cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n'; find /state /home /root /run /tmp /etc -xdev -type f -size -2000k -exec cat {} + 2>/dev/null; true`)
+	if err != nil {
+		return "", err
+	}
+	if len(all) < 1000 {
+		return "", fmt.Errorf("only %d bytes read in the VM", len(all))
+	}
+	return w.hasKey(all), nil
+}
 
 // noKey looks for a raw key in what the agent's processes were given and in
 // what agentyard keeps for it. One that reuses a login with no sandbox may
@@ -244,14 +257,31 @@ func (w *world) noKey(c cell) (string, error) {
 			return "", err
 		}
 		for _, l := range ls {
-			if strings.Contains(l, "WITH A KEY") {
+			if strings.Contains(l, "WITH A KEY") && c.Isolation != "vm" {
 				files = append(files, "process "+l)
 			}
+		}
+		note := ""
+		if c.Isolation == "vm" {
+			k, err := w.keyInVM(c)
+			if err != nil {
+				return "", err
+			}
+			if k != "" {
+				files = append(files, "the VM: "+k+" in a file or a process")
+			}
+			note = ", the VM's processes and files"
 		}
 		if len(files) > 0 {
 			return "", errors.New("a key there in " + strings.Join(files, "; "))
 		}
-		return fmt.Sprintf("%d processes, its files there", len(ls)), nil
+		if c.Login == "forward" { // else the test itself put the whole login there
+			if err := w.far.noRefresh(); err != nil {
+				return "", err
+			}
+			note += "; no refresh token, and no key but the test's, in all of its home"
+		}
+		return fmt.Sprintf("%d processes, its files there", len(ls)) + note, nil
 	}
 	ps, err := w.of(c)
 	if err != nil {
@@ -259,14 +289,11 @@ func (w *world) noKey(c cell) (string, error) {
 	}
 	var bad []string
 	if c.Isolation == "vm" {
-		all, err := w.inVM(c, `cat /proc/[0-9]*/environ /proc/[0-9]*/cmdline 2>/dev/null | tr '\0' '\n'; find /state /home /root /run /tmp /etc -xdev -type f -size -2000k -exec cat {} + 2>/dev/null; true`)
+		k, err := w.keyInVM(c)
 		if err != nil {
 			return "", err
 		}
-		if len(all) < 1000 {
-			return "", fmt.Errorf("only %d bytes read in the VM", len(all))
-		}
-		if k := w.hasKey(all); k != "" {
+		if k != "" {
 			bad = append(bad, "the VM has "+k+" in a file or a process")
 		}
 	}
@@ -303,6 +330,19 @@ func (w *world) leftovers(c cell) error {
 		out, err := w.far.run("ls ~/.agentyard/agents 2>/dev/null; grep -n '^  "+c.Name+":' ~/.agentyard/mesh.yaml; true", "")
 		if err != nil || strings.Contains(out, c.Name) {
 			return fmt.Errorf("still there: %v %s", err, out)
+		}
+		x, err := w.vm(c)
+		if err != nil || x.Name == "" {
+			return err
+		}
+		if x.State == "running" {
+			return errors.New("its VM still runs there")
+		}
+		if out, err := w.far.run(farAy+" remove "+c.Name+" --purge", ""); err != nil {
+			return fmt.Errorf("--purge there: %w %s", err, out)
+		}
+		if x, err := w.vm(c); err != nil || x.Name != "" {
+			return fmt.Errorf("its VM %s is there after --purge %v", x.Name, err)
 		}
 		return nil
 	}

@@ -2,7 +2,9 @@ package matrix
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 )
 
@@ -35,3 +37,7 @@ func procs() ([]proc, error) {
 	}
 	return out, nil
 }
+
+func become(*exec.Cmd) error { return errors.ErrUnsupported }
+
+var stopSignal = os.Kill // there's nothing gentler

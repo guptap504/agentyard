@@ -22,10 +22,11 @@ import (
 // runs there has a throwaway folder for its home, so an agentyard the user
 // has there, its daemon and its agents are out of reach.
 type far struct {
-	w    *world
-	set  sshSettings
-	back *exec.Cmd                    // the way from there to the stand-in for the providers
-	seen map[string]map[string]string // an agent's processes there, by PID: when each started
+	w     *world
+	set   sshSettings
+	back  *exec.Cmd                    // the way from there to the stand-in for the providers
+	quiet func()                       // ends the measuring there
+	seen  map[string]map[string]string // an agent's processes there, by PID: when each started
 }
 
 // sshSettings are in ssh.json beside the stand-in ssh.
@@ -58,6 +59,10 @@ func confined(dir string) string {
 	}
 	return ""
 }
+
+// slice is systemd's name for all that this test runs on another machine
+// with limits, and nothing else there.
+const slice = "agentyardmatrix.slice"
 
 const farPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -108,8 +113,8 @@ func (s sshSettings) line(command string) string {
 		props += " CPUQuota=" + s.CPU
 	}
 	return code("export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\n" +
-		"systemd-run --user --scope -q --slice=agentyardmatrix.slice -- true && systemctl --user set-property --runtime agentyardmatrix.slice " + props + " || { echo 'matrix: no limits can be set here' >&2; exit 98; }\n" +
-		"exec systemd-run --user --scope -q --slice=agentyardmatrix.slice -- " + inner + "\n")
+		"systemd-run --user --scope -q --slice=" + slice + " -- true && systemctl --user set-property --runtime " + slice + " " + props + " || { echo 'matrix: no limits can be set here' >&2; exit 98; }\n" +
+		"exec systemd-run --user --scope -q --slice=" + slice + " -- " + inner + "\n")
 }
 
 // parse reads an ssh command line as agentyard writes them.
@@ -203,6 +208,10 @@ func sshStub(args []string) int {
 	if command == "" && !noCommand {
 		return no(errors.New("a login there would be in the real home"))
 	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(self), cutFile)); err == nil && os.Getenv(cutFile) == "" {
+		fmt.Fprintf(os.Stderr, "ssh: connect to host %s port 22: Network is unreachable\n", target)
+		return 255
+	}
 	var cmd *exec.Cmd
 	switch {
 	case s.SSH == "" && noCommand:
@@ -216,6 +225,10 @@ func sshStub(args []string) int {
 	}
 	if s.Agent != "" {
 		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+s.Agent)
+	}
+	// As ssh itself: with a child, whoever kills this one leaves that running.
+	if err := become(cmd); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		return no(err)
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Start(); err != nil {
@@ -283,3 +296,40 @@ func tunnel(forwards []string) error {
 	}
 	return <-bad
 }
+
+// cutFile, beside the stand-in ssh, is a network that's down: it connects
+// to nothing, but for the test itself, which has the variable of that name.
+const cutFile = "ssh.cut"
+
+// cut takes the network away: new connections fail, and the app's and the
+// daemon's are ended or, with hang, left with nothing passing. It returns how
+// many there were. The test's own stay.
+func (f *far) cut(hang bool) int {
+	w := f.w
+	w.put(w.in("b", cutFile), "")
+	g := os.Kill
+	if hang {
+		g = stopSignal
+	}
+	all, err := procs()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	theirs := map[int]bool{}
+	for _, p := range all {
+		theirs[p.PID] = p.PID == w.cmd.Process.Pid || strings.HasPrefix(p.Command, w.bin+" daemon")
+	}
+	n := 0
+	for _, p := range all {
+		if theirs[p.Parent] && strings.Contains(p.Command, " BatchMode=yes") {
+			if x, err := os.FindProcess(p.PID); err == nil && x.Signal(g) == nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// mend gives it back. What hung stays so: a connection that lost its other
+// end doesn't come back.
+func (f *far) mend() { _ = os.Remove(f.w.in("b", cutFile)) }

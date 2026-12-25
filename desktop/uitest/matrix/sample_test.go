@@ -38,6 +38,7 @@ type sampler struct {
 	done  chan struct{}
 	last  []line
 	kept  []point
+	there *os.File // the same of another machine
 }
 
 // line is a part's sums at one time; cell its agent.
@@ -130,7 +131,11 @@ func (s *sampler) mark(what string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fmt.Fprintf(s.out, "%.1f,mark,%s,,,,,,\n", time.Since(s.began).Seconds(), clean(what))
+	line := fmt.Sprintf("%.1f,mark,%s,,,,,,\n", time.Since(s.began).Seconds(), clean(what))
+	fmt.Fprint(s.out, line)
+	if s.there != nil {
+		fmt.Fprint(s.there, line)
+	}
 }
 
 // settle marks a phase, lets it be for a while and keeps its end.
@@ -223,6 +228,11 @@ func (w *world) parts() ([]line, error) {
 			name, _, _ := strings.Cut(state, string(os.PathSeparator))
 			name, _, _ = strings.Cut(name, " ")
 			is[p.PID] = "agent," + strings.Trim(name, `"'`)
+		}
+	}
+	for _, p := range all { // a harness that hides its environment (Codex on Linux) has a helper that doesn't
+		if a := is[p.PID]; strings.HasPrefix(a, "agent,") && strings.Contains(p.Command, " guest mcp") && is[p.Parent] == "" {
+			is[p.Parent] = a
 		}
 	}
 	for grew := true; grew; { // a child is its parent's, unless it's known itself

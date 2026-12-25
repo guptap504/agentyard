@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // proc is a process, with the environment it was started with.
@@ -35,6 +36,7 @@ func procs() ([]proc, error) {
 		return nil, fmt.Errorf("ps: %w", err)
 	}
 	var out []proc
+	limited := inSlice("self")
 	for l := range strings.Lines(string(b)) {
 		f := strings.Fields(l)
 		if len(f) < 8 {
@@ -42,6 +44,9 @@ func procs() ([]proc, error) {
 		}
 		var p proc
 		p.PID, _ = strconv.Atoi(f[0])
+		if limited && !inSlice(f[0]) { // somebody else's: not even its environment is read
+			continue
+		}
 		p.Parent, _ = strconv.Atoi(f[1])
 		p.Start, p.Command = strings.Join(f[2:7], " "), strings.Join(f[7:], " ")
 		p.Env = p.Command
@@ -54,3 +59,18 @@ func procs() ([]proc, error) {
 	}
 	return out, nil
 }
+
+func inSlice(pid string) bool {
+	b, _ := os.ReadFile(filepath.Join("/proc", pid, "cgroup"))
+	return strings.Contains(string(b), slice)
+}
+
+// become is cmd in place of this process.
+func become(cmd *exec.Cmd) error {
+	if cmd.Err != nil {
+		return cmd.Err
+	}
+	return syscall.Exec(cmd.Path, cmd.Args, cmd.Environ())
+}
+
+const stopSignal = syscall.SIGSTOP

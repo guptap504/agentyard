@@ -44,6 +44,7 @@ type world struct {
 	s     *sampler                  // nil: nothing is measured
 	seen  map[string]map[int]string // an agent's processes, by PID: when each started
 	far   *far                      // another machine, nil for none
+	dirs  map[string]string         // folders that aren't in dir by their name: another machine's
 }
 
 // downloads are the hosts that agentyard fetches programs from, open only
@@ -75,7 +76,12 @@ type about struct {
 	Why      string
 }
 
-func (w *world) in(p ...string) string { return filepath.Join(append([]string{w.dir}, p...)...) }
+func (w *world) in(p ...string) string {
+	if d := w.dirs[p[0]]; d != "" {
+		return filepath.Join(append([]string{d}, p[1:]...)...)
+	}
+	return filepath.Join(append([]string{w.dir}, p...)...)
+}
 
 func exe(name string) string {
 	if runtime.GOOS == "windows" {

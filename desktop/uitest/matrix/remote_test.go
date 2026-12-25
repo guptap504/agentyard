@@ -98,6 +98,11 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.far.furnish(); err != nil {
 		t.Fatal(err)
 	}
+	if at := os.Getenv("AGENTYARD_MATRIX_FAR_SEED"); at != "" {
+		if err := w.far.seed(at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.open()
 	if err := w.far.measured(); err != nil {
 		t.Fatal(err)
@@ -251,6 +256,22 @@ func (f *far) run(script, stdin string) (string, error) {
 		return out.String(), fmt.Errorf("on the machine: %w: %s", err, tail(bad.String(), 500))
 	}
 	return out.String(), nil
+}
+
+// seed unpacks an archive (.tar) in the home there: a template built on
+// another machine of its kind, say, where there's no room to build one.
+func (f *far) seed(at string) error {
+	in, err := os.Open(at)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", "umask 077; tar -x -C ~ -f -")
+	c.Stdin, c.Env = in, append(c.Env, cutFile+"=no")
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("unpacking %s there: %w: %s", at, err, tail(string(out), 300))
+	}
+	return nil
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

@@ -451,6 +451,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	}
 	p.applyConfig(hc)
+	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
 	// Under rex: vm the workload (the in-VM Rex server) runs as root, and

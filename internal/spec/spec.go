@@ -653,6 +653,35 @@ func (s *Spec) removeEgress() {
 	}
 }
 
+// notRemoved says which hosts of egress_remove a sandboxed agent can reach all
+// the same, and why: it takes hosts out of egress, not those its harness
+// (label) needs itself, nor those its SSH keys are for.
+func (s *Spec) notRemoved(label string, needs []string) []string {
+	var out []string
+	for _, h := range s.EgressRemove {
+		by := func(hosts []string) (string, bool) {
+			for _, a := range hosts {
+				if strings.EqualFold(a, h) {
+					return "", true
+				}
+				if rest, ok := strings.CutPrefix(a, "*."); ok && strings.HasSuffix(strings.ToLower(h), "."+strings.ToLower(rest)) {
+					return " (as " + a + ")", true
+				}
+			}
+			return "", false
+		}
+		const still = "egress_remove has no effect on "
+		if as, ok := by(needs); ok {
+			out = append(out, still+h+as+": "+label+" itself needs it, so the agent can still reach it")
+		} else if as, ok := by(s.SSH.Hosts); ok && s.SSH.On() {
+			out = append(out, still+h+as+": ssh gives the agent your keys for it, so it can still reach it")
+		} else if as, ok := by(s.Egress); ok {
+			out = append(out, still+h+as+": egress still allows it")
+		}
+	}
+	return out
+}
+
 func orEmpty(v []string) []string {
 	if v == nil {
 		return []string{}

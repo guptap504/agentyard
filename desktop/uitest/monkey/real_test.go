@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -165,6 +166,9 @@ func TestReal(t *testing.T) {
 			do("key "+k, key(k))
 		case n < 14:
 			k := []string{"CmdOrCtrl+K", "CmdOrCtrl+L", "CmdOrCtrl+J", "CmdOrCtrl+T", "CmdOrCtrl+F", "CmdOrCtrl+/", "CmdOrCtrl+,", "CmdOrCtrl+1", "CmdOrCtrl+2", "CmdOrCtrl+W", "CmdOrCtrl+Down", "CmdOrCtrl+Up", "CmdOrCtrl+S", "CmdOrCtrl+Z", "CmdOrCtrl+A", "CmdOrCtrl+C", "CmdOrCtrl+V"}[r.IntN(17)]
+			if runtime.GOOS != "darwin" && r.IntN(3) > 0 { // the app's own there; Ctrl alone is the terminal's and the fields'
+				k = strings.Replace(k, "CmdOrCtrl", "Ctrl+Shift", 1)
+			}
 			do("key "+k, key(k))
 		case slices.Contains(pick.Actions, "setValue") && n < 60:
 			do(fmt.Sprintf("fill %s %q", name, clip(text)), c.call("act", map[string]any{"window": 0, "id": pick.ID, "action": "setValue", "text": text}, nil))

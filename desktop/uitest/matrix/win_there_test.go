@@ -367,10 +367,10 @@ func thereEnd(s sshSettings) error {
 		err = errors.Join(err, errors.New("asked for WSL's: "+string(calls)))
 	}
 	// A harness may make itself the account's program for its links.
-	c := exec.Command("reg", "query", `HKCU\Software\Classes`, "/s", "/f", s.Dir, "/d")
+	c := exec.Command("powershell", "-NoProfile", "-Command", `foreach ($k in (Get-Item HKCU:\Software\Classes).GetSubKeyNames()) { $o = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Classes\$k\shell\open\command"); if ($o -and "$($o.GetValue(''))".Contains('`+s.Dir+`')) { $k } }; 'looked'`)
 	quietly(c)
-	if out, _ := c.Output(); strings.Contains(string(out), s.Dir) {
-		err = errors.Join(err, errors.New("left in the account's registry: "+tail(string(out), 600)))
+	if out, lerr := c.Output(); lerr != nil || strings.TrimSpace(string(out)) != "looked" {
+		err = errors.Join(err, lerr, errors.New("link handlers left in the account's registry: "+tail(string(out), 600)))
 	}
 	return err
 }

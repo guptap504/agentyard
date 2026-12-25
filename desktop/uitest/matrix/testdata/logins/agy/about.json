@@ -1,0 +1,1 @@
+{"key": "AIzaFAKEmatrixLogin0000000000000000agy", "api": "AIzaFAKEmatrixKey000000000000000000agy", "model": "", "reuse_not_on": "windows", "why": "its reused key is in the login shell, which Windows keeps in the registry", "env": {"GEMINI_API_KEY": "@KEY@"}}

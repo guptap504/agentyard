@@ -1,0 +1,433 @@
+package matrix
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/desktop/uitest/auto"
+	"github.com/guptap504/agentyard/internal/harness"
+	_ "github.com/guptap504/agentyard/internal/harness/all"
+	"github.com/guptap504/agentyard/internal/harness/mockmodel/front"
+)
+
+// world is a computer of the test's own on this one: a home, an agentyard
+// home, an app folder and a PATH with nothing of the user's in them, the
+// stand-in for every model provider, and the app.
+type world struct {
+	t     *testing.T
+	dir   string // short: agents' sockets are under it
+	bin   string // agentyard, an end-to-end build
+	app   string // the app, one too
+	front *front.Front
+	at    string      // the stand-in's address
+	pass  atomic.Bool // hosts to download from may be reached
+	about map[string]about
+	c     *auto.Client
+	cmd   *exec.Cmd
+	exit  chan error
+	far   *far // another machine, nil for none
+}
+
+// downloads are the hosts that agentyard fetches programs from, open only
+// while a harness is installed. No model is asked there.
+var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis.com", "github.com", "objects.githubusercontent.com",
+	"release-assets.githubusercontent.com", "registry.npmjs.org", "nodejs.org", "pkgs.superlogical.com", "blob.superlogical.com"}
+
+// about is what the test knows of a harness (testdata/logins/<name>).
+type about struct {
+	Key   string // its login on this computer, a fake one
+	API   string // the key of its API key mode
+	Model string // one to choose; "" to leave it at the default
+	// Asks are what it asks in its window before it's ready, and the keys
+	// that answer.
+	Asks []struct {
+		Sees string
+		Keys []string
+	}
+	// Env is what the login adds to the user's environment: a harness whose
+	// key is a variable has its login there.
+	Env map[string]string
+	// ReuseNotOn is a system whose login can't be faked in files, and Why.
+	ReuseNotOn string `json:"reuse_not_on"`
+	// Unsigned is what its window shows when it runs with no login at all.
+	Unsigned []string
+	// SilentOn is a system where it starts but can't reach the stand-in,
+	// because of the test and not agentyard.
+	SilentOn string `json:"silent_on"`
+	Why      string
+}
+
+func (w *world) in(p ...string) string { return filepath.Join(append([]string{w.dir}, p...)...) }
+
+func exe(name string) string {
+	if runtime.GOOS == "windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+// newWorld makes one in $AGENTYARD_MATRIX_DIR, where harnesses that were
+// installed by an earlier run are still there. Everything else starts anew.
+func newWorld(t *testing.T, names []string) *world {
+	t.Helper()
+	app, bin, dir := os.Getenv("AGENTYARD_MATRIX_APP"), os.Getenv("AGENTYARD_MATRIX_BIN"), os.Getenv("AGENTYARD_MATRIX_DIR")
+	if app == "" || bin == "" || dir == "" {
+		t.Skip("AGENTYARD_MATRIX_APP, _BIN and _DIR aren't set (see the package's doc comment)")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if home, _ := os.UserHomeDir(); dir == home || strings.Contains(filepath.ToSlash(dir)+"/", "/.agentyard/") {
+		t.Fatalf("%s is the user's own", dir)
+	}
+	w := &world{t: t, dir: dir, bin: bin, app: app, about: map[string]about{}}
+	if out, err := w.command(bin, "status", "--json").Output(); err == nil && strings.Contains(string(out), `"daemon_running":true`) {
+		t.Fatal("a daemon of an earlier run is still there: ", w.in("m"))
+	}
+	for _, d := range []string{"m", "a", "t", "w", "p"} {
+		if err := removeAll(w.in(d)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.RemoveAll(w.in("shots"))
+	for _, d := range []string{"h", "m", "v", "a", "t", "b", "w", "p", "shots"} {
+		if err := os.MkdirAll(w.in(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keys := map[string]string{}
+	for _, h := range harness.Names() {
+		b, err := os.ReadFile(filepath.Join("testdata", "logins", h, "about.json"))
+		if err != nil {
+			t.Fatalf("a harness without a fake login (testdata/logins/%s): %v", h, err)
+		}
+		var a about
+		if err := json.Unmarshal(b, &a); err != nil {
+			t.Fatal(err)
+		}
+		w.about[h] = a
+		keys[a.Key], keys[a.API] = h, h+".api"
+		w.put(w.in("p", "key."+h), a.API+"\n")
+	}
+	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
+	for _, h := range harness.Names() { // what somebody who has used it before has, login or not
+		base := filepath.Join("testdata", "logins", h, "base")
+		if _, err := os.Stat(base); err == nil {
+			if err := putFiles(base, w.in("h"), "", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	w.stubs()
+
+	w.front = &front.Front{Dir: w.in("p"), Keys: keys, Peers: names, Pass: func(host string) bool { return w.pass.Load() && slices.Contains(downloads, host) }}
+	if err := w.front.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go w.front.Serve(ln)
+	w.at = ln.Addr().String()
+	t.Cleanup(func() { ln.Close() })
+	w.bundle()
+	t.Cleanup(w.end)
+	return w
+}
+
+func (w *world) put(file, text string) {
+	w.t.Helper()
+	if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(text), 0o600)); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// bundle is the roots programs here trust: the system's and the stand-in's.
+func (w *world) bundle() {
+	var all []byte
+	for _, f := range []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem"} {
+		if b, err := os.ReadFile(f); err == nil {
+			all = append(b, '\n')
+			break
+		}
+	}
+	b, err := os.ReadFile(w.in("p", "ca.pem"))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	w.put(w.in("p", "roots.pem"), string(append(all, b...)))
+}
+
+// stubs fills the PATH's first folder: the programs that would reach the
+// user's own things (the Keychain, launchd, ssh) are this test binary, which
+// says no or keeps to the test's folder (TestMain); rex and smolvm are the
+// ones on this machine, which agentyard else downloads.
+func (w *world) stubs() {
+	self, err := os.Executable()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	link := func(to, name string) {
+		at := w.in("b", exe(name))
+		_ = os.Remove(at)
+		if os.Symlink(to, at) == nil {
+			return
+		}
+		if err := copyFile(to, at); err != nil { // Windows without links
+			w.t.Fatal(err)
+		}
+	}
+	for _, n := range stubbed {
+		link(self, n)
+	}
+	for _, n := range []string{"rex", "smolvm"} {
+		if p, err := exec.LookPath(n); err == nil {
+			link(p, n)
+		}
+	}
+}
+
+func copyFile(from, to string) error {
+	in, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(to, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(out, in)
+	return errors.Join(err, out.Close())
+}
+
+func removeAll(dir string) error {
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error { // some are kept read-only
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return os.RemoveAll(dir)
+}
+
+// env is all that a program here is started with.
+func (w *world) env() []string {
+	e := map[string]string{
+		"HOME": w.in("h"), "TMPDIR": w.in("t"), "USER": "matrix", "LOGNAME": "matrix", "SHELL": "/bin/sh", "TERM": "xterm-256color", "LANG": "en_US.UTF-8",
+		"PATH":           w.in("b") + string(os.PathListSeparator) + systemPath,
+		"AGENTYARD_HOME": w.in("m"), "SMOLVM_DATA_DIR": w.in("v"), "AGENTYARD_APP_DIR": w.in("a"), "AGENTYARD_BIN": w.bin,
+		"AGENTYARD_E2E_DESKTOP": "fake", "AGENTYARD_E2E_ANSWER": w.in("t", "answer"), "AGENTYARD_E2E_MEMORY": w.in("shots"),
+		"MYGO_AUTOMATION": w.in("a.sock"),
+	}
+	maps.Copy(e, w.providers())
+	systemEnv(e, w.in("h"))
+	var out []string
+	for k, v := range e {
+		if v != "" {
+			out = append(out, k+"="+v)
+		}
+	}
+	return out
+}
+
+// command runs a program in this world: fenced off, where the system can,
+// from the Keychain, the user's own files and the internet.
+func (w *world) command(name string, args ...string) *exec.Cmd {
+	argv := w.fence(append([]string{name}, args...))
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Env, c.Dir = w.env(), w.dir
+	return c
+}
+
+// ay runs an agentyard command.
+func (w *world) ay(args ...string) (string, error) {
+	c := w.command(w.bin, args...)
+	c.WaitDelay = time.Second
+	var out, bad strings.Builder
+	c.Stdout, c.Stderr = &out, &bad
+	if err := c.Start(); err != nil {
+		return "", err
+	}
+	stop := time.AfterFunc(2*time.Minute, func() { _ = c.Process.Kill() })
+	defer stop.Stop()
+	if err := c.Wait(); err != nil {
+		return out.String(), fmt.Errorf("agentyard %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(bad.String()))
+	}
+	return out.String(), nil
+}
+
+// open starts the app and waits until it answers.
+func (w *world) open() {
+	w.t.Helper()
+	log, err := os.OpenFile(w.in("a", "app.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer log.Close()
+	_ = os.Remove(w.in("a.sock"))
+	w.cmd = w.command(w.app)
+	w.cmd.Stdout, w.cmd.Stderr = log, log
+	if err := w.cmd.Start(); err != nil {
+		w.t.Fatal(err)
+	}
+	w.exit = make(chan error, 1)
+	go func(c *exec.Cmd, exit chan error) { exit <- c.Wait() }(w.cmd, w.exit)
+	for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if c, err := auto.Dial(w.in("a.sock")); err == nil {
+			w.c = c
+			if _, err := c.Tree(); err == nil {
+				return
+			}
+			c.Close()
+		}
+		if time.Now().After(end) {
+			b, _ := os.ReadFile(w.in("a", "app.log"))
+			w.t.Fatalf("the app doesn't answer:\n%s", b)
+		}
+	}
+}
+
+// end stops what the test started: the app, then the agents, the daemon and
+// its Rex server.
+func (w *world) end() {
+	if w.c != nil {
+		w.c.Close()
+	}
+	if w.cmd != nil && w.cmd.Process != nil {
+		_ = w.cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-w.exit:
+		case <-time.After(10 * time.Second):
+			_ = w.cmd.Process.Kill()
+			<-w.exit
+		}
+	}
+	if out, err := w.ay("down"); err != nil {
+		w.t.Errorf("agentyard down: %v %s", err, out)
+	}
+	if w.far != nil {
+		w.far.end()
+	}
+}
+
+// logins puts the fake logins of these harnesses in the home, and takes the
+// others' away.
+func (w *world) logins(names ...string) {
+	w.t.Helper()
+	vars := map[string]string{}
+	for k, v := range w.trust() {
+		vars[k] = v
+	}
+	for _, h := range harness.Names() {
+		there := slices.Contains(names, h)
+		if err := putLogin(w.in("h"), h, w.about[h].Key, there); err != nil {
+			w.t.Fatal(err)
+		}
+		for k, v := range w.about[h].Env {
+			if there {
+				vars[k] = strings.ReplaceAll(v, "@KEY@", w.about[h].Key)
+			}
+		}
+	}
+	for at, text := range loginShell(vars) {
+		w.put(w.in("h", at), text)
+	}
+}
+
+// trust has programs trust the stand-in, as at a company with its own
+// certificate authority.
+func (w *world) trust() map[string]string {
+	return map[string]string{"NODE_USE_ENV_PROXY": "1", "NODE_EXTRA_CA_CERTS": w.in("p", "ca.pem"), "SSL_CERT_FILE": w.in("p", "roots.pem"), "CURL_CA_BUNDLE": w.in("p", "roots.pem")}
+}
+
+// providers is what has programs meet the stand-in: agentyard's own proxy,
+// and whatever doesn't go through that, which it refuses unless it plays it.
+func (w *world) providers() map[string]string {
+	e := w.trust()
+	maps.Copy(e, map[string]string{
+		"AGENTYARD_E2E_PROVIDERS": w.at, "AGENTYARD_E2E_CA": w.in("p", "ca.pem"),
+		"HTTPS_PROXY": "http://" + w.at, "https_proxy": "http://" + w.at, "HTTP_PROXY": "http://" + w.at, "http_proxy": "http://" + w.at,
+		"NO_PROXY": "127.0.0.1,localhost,::1", "no_proxy": "127.0.0.1,localhost,::1",
+	})
+	return e
+}
+
+// loginShell is the startup files that set vars for whichever shell the
+// account has: agents get their environment from it, and Rex passes on little
+// of what it was started with.
+func loginShell(vars map[string]string) map[string]string {
+	var sh, fish strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		fmt.Fprintf(&sh, "export %s='%s'\n", k, vars[k])
+		fmt.Fprintf(&fish, "set -gx %s '%s'\n", k, vars[k])
+	}
+	return map[string]string{".profile": sh.String(), ".bash_profile": sh.String(), ".zshenv": sh.String(), ".config/fish/conf.d/matrix.fish": fish.String()}
+}
+
+func putLogin(home, h, key string, there bool) error {
+	return putFiles(filepath.Join("testdata", "logins", h, "home"), home, key, there)
+}
+
+// putFiles copies a tree into home, with key in it, or takes its files out.
+func putFiles(from, home, key string, there bool) error {
+	return filepath.WalkDir(from, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(from, p)
+		at := filepath.Join(home, rel)
+		if !there {
+			if err := os.Remove(at); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		text := strings.NewReplacer("@KEY@", key, "@EXPIRES@", strconv.FormatInt(time.Now().Add(8*time.Hour).UnixMilli(), 10)).Replace(string(b))
+		return errors.Join(os.MkdirAll(filepath.Dir(at), 0o700), os.WriteFile(at, []byte(text), 0o600))
+	})
+}
+
+// until waits for ok, or fails with what it last said.
+func (w *world) until(long time.Duration, what string, ok func() (bool, string)) error {
+	last := ""
+	for end := time.Now().Add(long); ; time.Sleep(250 * time.Millisecond) {
+		yes, now := ok()
+		if yes {
+			return nil
+		}
+		last = now
+		if os.Remove(w.in("stop")) == nil {
+			w.t.Fatal("stopped by hand, waiting for ", what)
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("%s: not after %v: %s", what, long, last)
+		}
+	}
+}
+
+var _ = context.Background

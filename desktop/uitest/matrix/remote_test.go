@@ -1,0 +1,352 @@
+package matrix
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/registry"
+)
+
+// TestRemote adds a machine by clicks and makes agents on it, of every
+// harness and login mode, with no sandbox; then removes the machine.
+//
+// $AGENTYARD_MATRIX_FAR is the machine, as ssh takes it (Linux or macOS), or
+// "stand-in", which runs the far side's commands on this computer.
+// $AGENTYARD_MATRIX_FAR_DIR is the throwaway home there: absolute, with
+// "matrix" in its name; it's deleted afterwards. _FAR_MEMORY and _FAR_CPU
+// limit all of it together (systemd's MemoryMax and CPUQuota).
+// $AGENTYARD_MATRIX_DRY=1 stops once the far side has said where it would
+// write.
+func TestRemote(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
+	}
+	const host = "far"
+	var cells []cell
+	for _, h := range harness.Names() {
+		for _, c := range []cell{{Login: "reuse"}, {Login: "api_key"}, {Login: "login"}, {Login: "forward"}} {
+			c.Name, c.Harness, c.Isolation, c.Host = fmt.Sprintf("r%02d", len(cells)+1), h, "none", host
+			cells = append(cells, c)
+		}
+	}
+	w := newWorld(t, []string{mate})
+	if err := w.reach(target); err != nil {
+		t.Fatal(err)
+	}
+	dry, err := w.far.run(`echo "home $(cd ~ && pwd -P)"; echo "account $(id -un), real home ${MATRIX_REAL:-?}"; for x in "$HOME" "$AGENTYARD_HOME" "$SMOLVM_DATA_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" ~/.agentyard/bin/agentyard; do echo "writes $x"; done; env | grep -i "agentyard\|smolvm" | sed 's/=.*//' | sort | tr '\n' ' '; uname -sm; free -m 2>/dev/null | head -2; df -h "$HOME" | tail -1`, "")
+	t.Logf("on %s, before anything is started:\n%s", target, dry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(dry) {
+		if p, ok := strings.CutPrefix(strings.TrimSpace(l), "writes "); ok && p != w.far.set.Dir && !strings.HasPrefix(p, w.far.set.Dir+"/") {
+			t.Fatalf("%s isn't in the throwaway home", p)
+		}
+	}
+	if os.Getenv("AGENTYARD_MATRIX_DRY") != "" {
+		return
+	}
+	if err := w.far.furnish(); err != nil {
+		t.Fatal(err)
+	}
+	w.open()
+	var rows []row
+	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: host}}}
+	r.do("add the machine", true, func() (string, error) { return "", w.addMachine(host, "far") })
+	if r.bad {
+		t.FailNow()
+	}
+	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
+	for _, c := range cells {
+		if len(only) > 0 && !slices.Contains(only, c.Harness) && !slices.Contains(only, c.Harness+"/"+c.kind()) {
+			continue
+		}
+		c.Model = w.about[c.Harness].Model
+		rows = append(rows, w.try(c))
+	}
+	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(host) })
+	t.Log("\n" + table(append(rows, r.row)))
+}
+
+// addMachine is "Add a machine", from the click on it to "Done".
+func (w *world) addMachine(name, target string) error {
+	const add = "Add a machine"
+	w.pass.Store(true) // it fetches Rex there
+	defer w.pass.Store(false)
+	if err := w.click(want{Role: "button", Label: "Add a machine…"}); err != nil {
+		return err
+	}
+	if err := w.fill(want{Role: "textField", Label: "SSH host"}, target); err != nil {
+		return err
+	}
+	if err := w.fill(want{Role: "textField", Label: "Name"}, name); err != nil {
+		return err
+	}
+	if err := w.click(want{Role: "button", Label: "Set it up"}); err != nil {
+		return err
+	}
+	if _, err := w.find(want{Role: "button", Label: "Done"}, 5*time.Minute); err != nil {
+		return errors.Join(err, errors.New(tail(w.texts(), 900)))
+	}
+	if err := w.click(want{Role: "button", Label: "Done"}); err != nil {
+		return err
+	}
+	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); !strings.Contains(string(b), name+":") {
+		return errors.New("mesh.yaml has no " + name)
+	}
+	_, err := w.find(want{Role: "button", Label: "Add a project on " + name}, 30*time.Second)
+	return err
+}
+
+func (w *world) removeMachine(name string) error {
+	if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
+		return err
+	}
+	if err := w.answer(0); err != nil {
+		return err
+	}
+	if err := w.click(want{Role: "button", Label: "Remove " + name}); err != nil {
+		return err
+	}
+	if err := w.gone(want{Role: "button", Label: "Add a project on " + name}, 30*time.Second); err != nil {
+		return err
+	}
+	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); strings.Contains(string(b), name+":") {
+		return errors.New("mesh.yaml still has " + name)
+	}
+	return nil
+}
+
+// reach sets the test's ssh up for the machine, and the way back from there
+// to the stand-in for the providers.
+func (w *world) reach(target string) error {
+	dir := os.Getenv("AGENTYARD_MATRIX_FAR_DIR")
+	f := &far{w: w, set: sshSettings{Target: "far", Dir: dir, Memory: os.Getenv("AGENTYARD_MATRIX_FAR_MEMORY"), CPU: os.Getenv("AGENTYARD_MATRIX_FAR_CPU")}}
+	if target == "stand-in" {
+		if dir == "" {
+			f.set.Dir = w.in("matrix-far")
+			if err := removeAll(f.set.Dir); err != nil {
+				return err
+			}
+		}
+	} else {
+		ssh, err := exec.LookPath("ssh")
+		if err != nil {
+			return err
+		}
+		f.set.SSH, f.set.Host, f.set.Agent = ssh, target, os.Getenv("SSH_AUTH_SOCK")
+	}
+	if why := confined(f.set.Dir); why != "" {
+		return fmt.Errorf("AGENTYARD_MATRIX_FAR_DIR %q can't be the home there: %s", f.set.Dir, why)
+	}
+	port := w.at[strings.LastIndex(w.at, ":")+1:]
+	e := w.providers()
+	for k, v := range e { // the same, with the far side's files
+		e[k] = strings.ReplaceAll(filepath.ToSlash(v), filepath.ToSlash(w.in("p")), f.in("p"))
+	}
+	f.set.Env = e
+	b, err := json.Marshal(f.set)
+	if err != nil {
+		return err
+	}
+	w.put(w.in("b", "ssh.json"), string(b))
+	w.far = f
+	if f.set.SSH == "" {
+		return nil
+	}
+	f.back = exec.Command(f.set.SSH, "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-R", "127.0.0.1:"+port+":127.0.0.1:"+port, "--", target)
+	f.back.Stderr = os.Stderr
+	if err := f.back.Start(); err != nil {
+		return err
+	}
+	return w.until(30*time.Second, "the way back to the stand-in", func() (bool, string) {
+		out, err := f.run(`exec 3<>/dev/tcp/127.0.0.1/`+port+` 2>/dev/null || bash -c 'exec 3<>/dev/tcp/127.0.0.1/`+port+`'`, "")
+		return err == nil, fmt.Sprint(out, err)
+	})
+}
+
+// run runs a sh script in the throwaway home there.
+func (f *far) run(script, stdin string) (string, error) {
+	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", script)
+	c.Stdin = strings.NewReader(stdin)
+	c.WaitDelay = time.Second
+	stop := time.AfterFunc(3*time.Minute, func() { _ = c.Process.Kill() })
+	defer stop.Stop()
+	var out, bad strings.Builder
+	c.Stdout, c.Stderr = &out, &bad
+	if err := c.Run(); err != nil {
+		return out.String(), fmt.Errorf("on the machine: %w: %s", err, tail(bad.String(), 500))
+	}
+	return out.String(), nil
+}
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
+// put writes a file there.
+func (f *far) put(at, text string) error {
+	_, err := f.run("mkdir -p "+quote(path.Dir(at))+" && cat > "+quote(at), text)
+	return err
+}
+
+// furnish puts there what a computer has: the stand-in's certificate, git's
+// settings, the shell's startup files, API keys and harness settings.
+func (f *far) furnish() error {
+	ca, err := os.ReadFile(f.w.in("p", "ca.pem"))
+	if err != nil {
+		return err
+	}
+	errs := []error{f.put(f.in("p", "ca.pem"), string(ca))}
+	_, err = f.run(`cat /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem 2>/dev/null > ~/p/roots.pem; cat ~/p/ca.pem >> ~/p/roots.pem`, "")
+	errs = append(errs, err, f.put(f.in(".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n"))
+	var pat strings.Builder
+	for h, a := range f.w.about {
+		errs = append(errs, f.put(f.in("p", "key."+h), a.API+"\n"))
+		pat.WriteString(a.API + "\n" + a.Key + "\n")
+	}
+	errs = append(errs, f.put(f.in("p", "patterns"), pat.String()))
+	for _, h := range harness.Names() {
+		errs = append(errs, f.files(filepath.Join("testdata", "logins", h, "base"), "", true))
+	}
+	return errors.Join(errs...)
+}
+
+// files copies a tree into the home there, with key in it, or takes it out.
+func (f *far) files(from, key string, there bool) error {
+	if _, err := os.Stat(from); err != nil {
+		return nil
+	}
+	tmp, err := os.MkdirTemp(f.w.in("t"), "far")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	if err := putFiles(from, tmp, key, true); err != nil {
+		return err
+	}
+	return filepath.WalkDir(tmp, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(tmp, p)
+		at := f.in(filepath.ToSlash(rel))
+		if !there {
+			_, err := f.run("rm -f "+quote(at), "")
+			return err
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		return f.put(at, string(b))
+	})
+}
+
+// logins has only these harnesses signed in there.
+func (f *far) logins(names ...string) error {
+	vars := map[string]string{}
+	maps.Copy(vars, f.set.Env)
+	for _, k := range []string{"AGENTYARD_E2E_PROVIDERS", "AGENTYARD_E2E_CA"} {
+		delete(vars, k)
+	}
+	var errs []error
+	for _, h := range harness.Names() {
+		there := slices.Contains(names, h)
+		a := f.w.about[h]
+		errs = append(errs, f.files(filepath.Join("testdata", "logins", h, "home"), a.Key, there))
+		for k, v := range a.Env {
+			if there {
+				vars[k] = strings.ReplaceAll(v, "@KEY@", a.Key)
+			}
+		}
+	}
+	for at, text := range loginShell(vars) {
+		errs = append(errs, f.put(f.in(at), text))
+	}
+	return errors.Join(errs...)
+}
+
+const farAy = "~/.agentyard/bin/agentyard"
+
+// card is an agent as its own machine lists it.
+func (f *far) card(name string) (registry.Card, error) {
+	out, err := f.run(farAy+" list --json", "")
+	if err != nil {
+		return registry.Card{}, err
+	}
+	return findCard(out, name)
+}
+
+// screen is an agent's window, from the Rex server there.
+func (f *far) screen(session string) (string, error) {
+	return f.run(`R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
+}
+
+// of is the agent's processes there: "pid command", a line each. Those
+// started with one of the test's keys say so.
+func (f *far) of(name string) ([]string, error) {
+	out, err := f.run(`S="AGENTYARD_STATE=$HOME/.agentyard/state/`+name+`"
+if [ -d /proc/self ]; then
+	for d in /proc/[0-9]*; do
+		tr '\0' '\n' < $d/environ 2>/dev/null | grep -qxF "$S" || continue
+		k=; tr '\0' '\n' < $d/environ 2>/dev/null | grep -qFf ~/p/patterns && k="WITH A KEY "
+		echo "${d#/proc/} $k$(tr '\0' ' ' < $d/cmdline)"
+	done
+else
+	ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do
+		k=; printf '%s' "$l" | grep -qFf ~/p/patterns && k="WITH A KEY "
+		echo "${l%% *} $k$(printf '%s' "$l" | cut -d' ' -f2-4)"
+	done
+fi`, "")
+	var ls []string
+	for l := range strings.Lines(out) {
+		if l = strings.TrimSpace(l); l != "" {
+			ls = append(ls, l)
+		}
+	}
+	return ls, err
+}
+
+// raw is the files agentyard keeps there, but for its secrets, that hold a
+// key.
+func (f *far) raw() ([]string, error) {
+	out, err := f.run(`grep -rlFf ~/p/patterns ~/.agentyard/state ~/.agentyard/agentyardd.log ~/.agentyard/mesh.yaml 2>/dev/null; true`, "")
+	return strings.Fields(out), err
+}
+
+func (f *far) project(dir, name string) error {
+	_, err := f.run(`mkdir -p `+quote(dir+"/src")+` && cd `+quote(dir)+` && echo "# `+name+`" > README.md && printf 'one\ntwo\n' > src/main.txt && echo ignored > .gitignore && echo kept > ignored && git init -q && git add . && git commit -q -m first`, "")
+	return err
+}
+
+func (f *far) contents(dir string) map[string]string {
+	out, err := f.run(`cd `+quote(dir)+` && find . -name .git -prune -o -type f -exec cksum {} + | sort; git status --porcelain; git rev-parse HEAD; git config --local --list`, "")
+	return map[string]string{"the project there": out + fmt.Sprint(err)}
+}
+
+// end stops what's there, checks that nothing of it still runs, and deletes
+// the throwaway home.
+func (f *far) end() {
+	out, err := f.run(`[ -x `+farAy+` ] && `+farAy+` down; sleep 1; for i in 1 2 3 4 5 6 7 8 9 10; do
+	n=$(ps -axww -o pid=,command= 2>/dev/null | grep -F "$HOME/" | grep -v "grep\|/bin/sh -c\|base64" || true)
+	[ -z "$n" ] && break; sleep 1; done; echo "left: $n"
+cd / && case "$HOME" in */*matrix*) chmod -R u+w "$HOME" 2>/dev/null; rm -rf "$HOME";; esac`, "")
+	if err != nil || !strings.Contains(out, "left: \n") {
+		f.w.t.Errorf("ending on the machine: %v %s", err, out)
+	}
+	if f.back != nil {
+		_ = f.back.Process.Kill()
+		_ = f.back.Wait()
+	}
+}

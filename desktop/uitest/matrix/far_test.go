@@ -1,0 +1,284 @@
+package matrix
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+// far is another machine the test uses, reached by the ssh first on the
+// PATH of the test's app and daemon (this test binary: sshStub). All that
+// runs there has a throwaway folder for its home, so an agentyard the user
+// has there, its daemon and its agents are out of reach.
+type far struct {
+	w    *world
+	set  sshSettings
+	back *exec.Cmd // the way from there to the stand-in for the providers
+}
+
+// sshSettings are in ssh.json beside the stand-in ssh.
+type sshSettings struct {
+	SSH    string            // the real one; "" runs the command on this computer
+	Target string            // the only machine it goes to, by the test's name for it
+	Host   string            // what the real ssh calls it
+	Agent  string            // the ssh agent's socket, for the real ssh alone
+	Dir    string            // the home of all that runs there
+	Env    map[string]string // more for it
+	Memory string            // systemd's MemoryMax for all of it together; "" for none
+	CPU    string            // and its CPUQuota
+}
+
+func (f *far) in(p ...string) string { return path.Join(append([]string{f.set.Dir}, p...)...) }
+
+// confined says why dir can't be the home over there, "" if it can.
+func confined(dir string) string {
+	switch {
+	case !path.IsAbs(dir) || path.Clean(dir) != dir:
+		return "it isn't a plain absolute path"
+	case strings.ContainsAny(dir, "'\"\\$` \n"):
+		return "it has characters a shell reads"
+	case strings.Count(dir, "/") < 3:
+		return "it's too near the root to be a throwaway folder"
+	case strings.Contains(dir+"/", "/.agentyard/"):
+		return "it's in an agentyard home"
+	case !strings.Contains(path.Base(dir), "matrix"):
+		return "its name doesn't say it's this test's (matrix)"
+	}
+	return ""
+}
+
+const farPath = "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+// script is what runs over there in place of command. It stops before
+// anything else unless its home really is the throwaway one.
+func (s sshSettings) script(command string) string {
+	env := map[string]string{"HOME": s.Dir, "AGENTYARD_HOME": s.Dir + "/.agentyard", "SMOLVM_DATA_DIR": s.Dir + "/.smolvm", "XDG_CONFIG_HOME": s.Dir + "/.config",
+		"XDG_DATA_HOME": s.Dir + "/.local/share", "XDG_STATE_HOME": s.Dir + "/.local/state", "XDG_CACHE_HOME": s.Dir + "/.cache", "XDG_RUNTIME_DIR": s.Dir + "/.run",
+		"TMPDIR": s.Dir + "/.tmp", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "PATH": farPath, "SHELL": "/bin/sh"}
+	for k, v := range s.Env {
+		env[k] = v
+	}
+	var b strings.Builder
+	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
+	fmt.Fprintf(&b, "umask 077\nreal=$HOME\nexport MATRIX_REAL=$HOME\nD=%s\n", q(s.Dir))
+	b.WriteString("[ \"$D\" != \"$real\" ] || { echo 'matrix: the throwaway home is the real one' >&2; exit 97; }\n")
+	b.WriteString("mkdir -p \"$D/.run\" \"$D/.tmp\" || exit 97\nunset SSH_AUTH_SOCK REX_SERVER REX_BLOCK AGENTYARD_AGENT AGENTYARD_SOCK\n")
+	keys := make([]string, 0, len(env))
+	for k := range env {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		fmt.Fprintf(&b, "export %s=%s\n", k, q(env[k]))
+	}
+	b.WriteString("cd ~ && [ \"$(pwd -P)\" = \"$(cd \"$D\" && pwd -P)\" ] && [ \"$(pwd -P)\" != \"$(cd \"$real\" 2>/dev/null && pwd -P)\" ] || { echo \"matrix: home is $(pwd -P), not the throwaway one\" >&2; exit 97; }\n")
+	fmt.Fprintf(&b, "exec /bin/sh -c %s\n", q(command))
+	return b.String()
+}
+
+// line is script for the far side's login shell, whichever that is: no
+// character in it means anything to sh, zsh or fish but what's plain.
+func (s sshSettings) line(command string) string {
+	code := func(x string) string {
+		return `/bin/sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(x)) + ` | base64 -d)"'`
+	}
+	inner := code(s.script(command))
+	if s.Memory == "" && s.CPU == "" {
+		return inner
+	}
+	// One slice for all of the test, so that its limits are for everything
+	// together. This part still has the account's own session.
+	props := "MemorySwapMax=0"
+	if s.Memory != "" {
+		props += " MemoryMax=" + s.Memory
+	}
+	if s.CPU != "" {
+		props += " CPUQuota=" + s.CPU
+	}
+	return code("export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\n" +
+		"systemd-run --user --scope -q --slice=agentyardmatrix.slice -- true && systemctl --user set-property --runtime agentyardmatrix.slice " + props + " || { echo 'matrix: no limits can be set here' >&2; exit 98; }\n" +
+		"exec systemd-run --user --scope -q --slice=agentyardmatrix.slice -- " + inner + "\n")
+}
+
+// parse reads an ssh command line as agentyard writes them.
+func parseSSH(args []string) (opts []string, target, command string, forwards []string, noCommand bool, err error) {
+	i := 0
+	for ; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(a, "-") {
+			break
+		}
+		opts = append(opts, a)
+		if a == "-N" {
+			noCommand = true
+		}
+		if len(a) == 2 && strings.Contains("bcDEeFIiJLlmOopQRSWw", a[1:]) {
+			if i++; i == len(args) {
+				return nil, "", "", nil, false, errors.New(a + " needs a value")
+			}
+			switch a {
+			case "-L":
+				forwards = append(forwards, args[i])
+			case "-R", "-D", "-W", "-J", "-w", "-S":
+				return nil, "", "", nil, false, errors.New(a + " isn't something this test's ssh does")
+			}
+			opts = append(opts, args[i])
+		} else if len(a) > 2 && a != "-o" && !strings.HasPrefix(a, "-o") && !strings.HasPrefix(a, "-v") {
+			return nil, "", "", nil, false, errors.New(a + " isn't an option this test's ssh knows")
+		}
+	}
+	if i >= len(args) {
+		return nil, "", "", nil, false, errors.New("no machine named")
+	}
+	target = args[i]
+	return opts, target, strings.Join(args[i+1:], " "), forwards, noCommand, nil
+}
+
+// inside says that a forward's far end is in the throwaway home or a port
+// of that machine's own loopback.
+func (s sshSettings) inside(forward string) bool {
+	if _, to, ok := strings.Cut(forward, ":/"); ok {
+		p := "/" + to
+		return path.Clean(p) == p && strings.HasPrefix(p, s.Dir+"/")
+	}
+	f := strings.Split(forward, ":")
+	return len(f) >= 3 && (f[len(f)-2] == "127.0.0.1" || f[len(f)-2] == "localhost")
+}
+
+// sshStub is ssh for the test's app and daemon.
+func sshStub(args []string) int {
+	no := func(err error) int { fmt.Fprintln(os.Stderr, "matrix ssh:", err); return 255 }
+	self, err := os.Executable()
+	if len(os.Args[0]) > 0 && filepath.IsAbs(os.Args[0]) {
+		self = os.Args[0]
+	} else if p, lerr := exec.LookPath(os.Args[0]); lerr == nil {
+		self, err = p, nil // the link, not what it's a link to
+	}
+	if err != nil {
+		return no(err)
+	}
+	var s sshSettings
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(self), "ssh.json"))
+	if err != nil {
+		return no(errors.New("no machine is set up for this test"))
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return no(err)
+	}
+	if len(args) == 1 && args[0] == "-V" {
+		fmt.Fprintln(os.Stderr, "OpenSSH_9.9 (the test's)")
+		return 0
+	}
+	if why := confined(s.Dir); why != "" {
+		return no(fmt.Errorf("%s can't be the home there: %s", s.Dir, why))
+	}
+	opts, target, command, forwards, noCommand, err := parseSSH(args)
+	if err != nil {
+		return no(err)
+	}
+	if _, host, ok := strings.Cut(target, "@"); target != s.Target && !(ok && host == s.Target) {
+		return no(fmt.Errorf("%s isn't the machine of this test", target))
+	}
+	for _, f := range forwards {
+		if !s.inside(f) {
+			return no(fmt.Errorf("the tunnel %s leaves the throwaway home", f))
+		}
+	}
+	if command == "" && !noCommand {
+		return no(errors.New("a login there would be in the real home"))
+	}
+	var cmd *exec.Cmd
+	switch {
+	case s.SSH == "" && noCommand:
+		return no(tunnel(forwards))
+	case s.SSH == "":
+		cmd = exec.Command("/bin/sh", "-c", s.line(command))
+	case noCommand:
+		cmd = exec.Command(s.SSH, append(opts, "--", s.Host)...)
+	default:
+		cmd = exec.Command(s.SSH, append(opts, "--", s.Host, s.line(command))...)
+	}
+	if s.Agent != "" {
+		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+s.Agent)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err := cmd.Start(); err != nil {
+		return no(err)
+	}
+	stop := make(chan os.Signal, 4)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		for g := range stop {
+			_ = cmd.Process.Signal(g)
+		}
+	}()
+	if err := cmd.Wait(); err != nil {
+		if e, ok := errors.AsType[*exec.ExitError](err); ok && e.ExitCode() >= 0 {
+			return e.ExitCode()
+		}
+		return 255
+	}
+	return 0
+}
+
+// tunnel is -N -L on this computer.
+func tunnel(forwards []string) error {
+	bad := make(chan error)
+	for _, f := range forwards {
+		var from, to string
+		if a, b, ok := strings.Cut(f, ":/"); ok {
+			from, to = a, "/"+b
+		} else {
+			p := strings.Split(f, ":")
+			from, to = strings.Join(p[:len(p)-2], ":"), strings.Join(p[len(p)-2:], ":")
+		}
+		kind := func(a string) string {
+			if strings.HasPrefix(a, "/") {
+				return "unix"
+			}
+			return "tcp"
+		}
+		if kind(from) == "tcp" && !strings.Contains(from, ":") {
+			from = "127.0.0.1:" + from
+		}
+		ln, err := net.Listen(kind(from), from)
+		if err != nil {
+			return err
+		}
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					bad <- err
+					return
+				}
+				go func() {
+					defer c.Close()
+					up, err := net.Dial(kind(to), to)
+					if err != nil {
+						return
+					}
+					defer up.Close()
+					go func() { _, _ = io.Copy(up, c); up.Close() }()
+					_, _ = io.Copy(c, up)
+				}()
+			}
+		}()
+	}
+	return <-bad
+}

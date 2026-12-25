@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -165,7 +166,7 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 		}
 		for i, a := range w.about[c.Harness].Asks {
 			if strings.Contains(s, a.Sees) && time.Since(answered[i]) > 10*time.Second {
-				if err := w.replies(c, a.Keys); err != nil {
+				if err := w.replies(c, a); err != nil {
 					return false, now + "; answering: " + err.Error()
 				}
 				answered[i] = time.Now()
@@ -185,7 +186,10 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 // only once the window shows that the one before did something. The app drops
 // what's typed before its terminal shows the window, and this test, which
 // reads the window from Rex, may see the question sooner than the app does.
-func (w *world) replies(c cell, keys []string) error {
+// That may still be drawing it, so any change isn't enough where the question
+// has its answers to choose from (ask.Chosen).
+func (w *world) replies(c cell, a ask) error {
+	keys := a.Keys
 	for i, k := range keys {
 		was, _ := w.screenOf(c)
 		for try := 0; ; try++ {
@@ -196,6 +200,9 @@ func (w *world) replies(c cell, keys []string) error {
 			for end := time.Now().Add(2 * time.Second); !moved && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 				now, _ := w.screenOf(c)
 				moved = now != was
+				if a.Chosen != "" && i == len(keys)-2 {
+					moved = regexp.MustCompile(a.Chosen).MatchString(now)
+				}
 			}
 			if moved || i == len(keys)-1 {
 				break
@@ -521,7 +528,7 @@ func (w *world) signsIn(c cell, long time.Duration) (string, error) {
 		s, _ := w.screenOf(c)
 		for _, a := range w.about[c.Harness].Asks {
 			if strings.Contains(s, a.Sees) {
-				_ = w.replies(c, a.Keys)
+				_ = w.replies(c, a)
 				return false, s
 			}
 		}

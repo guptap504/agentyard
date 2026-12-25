@@ -52,6 +52,15 @@ type world struct {
 var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis.com", "github.com", "objects.githubusercontent.com",
 	"release-assets.githubusercontent.com", "registry.npmjs.org", "nodejs.org", "pkgs.superlogical.com", "dl.superlogical.com", "blob.superlogical.com"}
 
+// ask is a question of a harness.
+type ask struct {
+	Sees string
+	Keys []string
+	// Chosen is what the window shows once all but the last key did their
+	// work, a regular expression: the answer that Enter gives.
+	Chosen string
+}
+
 // about is what the test knows of a harness (testdata/logins/<name>).
 type about struct {
 	Key   string // its login on this computer, a fake one
@@ -59,10 +68,7 @@ type about struct {
 	Model string // one to choose; "" to leave it at the default
 	// Asks are what it asks in its window before it's ready, and the keys
 	// that answer.
-	Asks []struct {
-		Sees string
-		Keys []string
-	}
+	Asks []ask
 	// Env is what the login adds to the user's environment: a harness whose
 	// key is a variable has its login there.
 	Env map[string]string

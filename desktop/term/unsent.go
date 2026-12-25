@@ -23,6 +23,10 @@ var (
 	burstGap = 700 * time.Millisecond
 	// burstMax is how long that lasts at most: a key held down has no pause.
 	burstMax = 3 * time.Second
+	// seenAfter is how long a question has to be on screen for a key to be an
+	// answer to it. Claude Code 2.1 drops an arrow in the first 0.1 to 0.2
+	// seconds of its own, in any terminal, and takes the Enter after it.
+	seenAfter = 400 * time.Millisecond
 )
 
 // maxKept is how many writes of typed keys are kept.
@@ -68,6 +72,10 @@ func report(p []byte) bool {
 // keys that were lost. mu is held.
 func (t *Terminal) goesOn() bool { return t.unsent.n > 0 && !t.unsent.told }
 
+// unseen says that the window may ask something and has only just shown. mu is
+// held.
+func (t *Terminal) unseen() bool { return t.early.asks && time.Since(t.liveAt) < seenAfter }
+
 // tellUnsent says what was lost, now that the window shows and the typing
 // that began before has paused.
 func (t *Terminal) tellUnsent() {
@@ -82,10 +90,10 @@ func (t *Terminal) tellUnsent() {
 		crash.AfterFunc(wait, t.tellUnsent)
 		return
 	}
-	is, tell := Unsent{Keys: u.n, Again: !u.blind}, true
-	u.told = u.told || tell
+	is := Unsent{Keys: u.n, Again: !u.blind}
+	u.told = true
 	t.mu.Unlock()
-	if tell && t.o.OnUnsent != nil {
+	if t.o.OnUnsent != nil {
 		t.o.OnUnsent(is)
 	}
 }

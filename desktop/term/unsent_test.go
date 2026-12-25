@@ -157,6 +157,36 @@ func TestHalfAnAnswerIsNone(t *testing.T) {
 	}
 }
 
+// The same as the window has only just shown: what's typed answers nothing
+// that the user has read. In a window that asks nothing it's typed.
+func TestTypedBeforeItsRead(t *testing.T) {
+	quick(t)
+	long := seenAfter
+	defer func() { seenAfter = long }()
+	seenAfter = time.Hour
+	for _, asks := range []bool{true, false} {
+		f := newFake(t)
+		told := make(chan Unsent, 9)
+		r := start(t, f, func(o *Options) {
+			o.OnUnsent = func(u Unsent) { told <- u }
+			o.Target = func(context.Context) (Target, error) { return Target{Session: "s", Window: "1", Asks: asks}, nil }
+		})
+		r.live()
+		typist := newConn(r.Terminal)
+		typist.Write([]byte("\x1b[B"))
+		if !asks {
+			r.sent("\x1b[B")
+			continue
+		}
+		if u := <-told; u != (Unsent{1, false}) {
+			t.Errorf("told %v", u)
+		}
+		if got := r.quiet(); got != "" {
+			t.Errorf("the program got %q", got)
+		}
+	}
+}
+
 // A key held down has no pause: it gets through in the end.
 func TestUnsentKeyHeldDown(t *testing.T) {
 	quick(t)

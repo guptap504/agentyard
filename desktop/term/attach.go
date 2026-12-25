@@ -60,7 +60,10 @@ func (c *conn) Write(p []byte) (int, error) {
 	switch {
 	case t.early.take(p, in != nil):
 		in = nil
-	case in != nil && t.goesOn() && !report(p):
+	case in != nil && (t.goesOn() || t.unseen()) && !report(p):
+		if !t.goesOn() {
+			crash.AfterFunc(burstGap, t.tellUnsent)
+		}
 		t.lose(p)
 		in = nil
 	case in != nil:

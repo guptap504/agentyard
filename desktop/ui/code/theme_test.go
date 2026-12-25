@@ -92,6 +92,33 @@ func TestThemeTellsApart(t *testing.T) {
 	}
 }
 
+// A name stands out where it's defined, by its weight and its shade; a word
+// that steers is told from one that declares, and true from a number.
+func TestThemeSetsApart(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		th := code.Theme(dark)
+		def, call := th.Tokens[code.Definition], th.Tokens[editor.TokenFunction]
+		if !def.Bold || call.Bold || def.Color == call.Color {
+			t.Errorf("dark %v: a definition (%v, bold %v) isn't set off from a call (%v, bold %v)", dark, def.Color, def.Bold, call.Color, call.Bold)
+		}
+		// The more of the two against the background: the one that stands out.
+		if contrast(def.Color, th.Background) <= contrast(call.Color, th.Background) {
+			t.Errorf("dark %v: a call stands out more than a definition", dark)
+		}
+		if th.Tokens[code.Control].Color == th.Tokens[editor.TokenKeyword].Color {
+			t.Errorf("dark %v: if and func are one colour", dark)
+		}
+		if th.Tokens[editor.TokenConstant].Color == th.Tokens[editor.TokenNumber].Color {
+			t.Errorf("dark %v: true and 1 are one colour", dark)
+		}
+		for _, k := range []editor.TokenKind{editor.TokenKeyword, editor.TokenFunction, editor.TokenType, editor.TokenConstant, editor.TokenNumber, editor.TokenString} {
+			if k != code.Control && th.Tokens[k].Color == th.Tokens[code.Control].Color || th.Tokens[k].Color == def.Color {
+				t.Errorf("dark %v: %s has a definition's colour, or a steering word's", dark, kinds[k])
+			}
+		}
+	}
+}
+
 // Code is readable on the app's background, on the line with the caret, in a
 // selection and on a changed line of a diff: 4.5:1 for all of it on the
 // first two (WCAG's AA for text), comments included.

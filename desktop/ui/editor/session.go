@@ -39,6 +39,8 @@ type session struct {
 	line                 fileLine
 	take                 bool             // the file takes the keyboard as it's made
 	roomy                *ui.Signal[bool] // the text's part is wide enough for a minimap
+	want                 string           // the folder to bring into view in the tree
+	wanted               *ui.Signal[int]  // counts the times one was asked for
 }
 
 // fileLine is a line (from 1) to go to in a file that's being opened.
@@ -76,11 +78,13 @@ type doc struct {
 	hidden  *ui.Signal[int] // characters that don't show by themselves
 	preview *ui.Signal[bool]
 
-	git   string             // git's version, as DiffBase has it
-	noGit *ui.Signal[string] // why that couldn't be read
-	looks int
-	el    ui.Element      // the editor on screen
-	copy  *recovery.Draft // of what isn't saved
+	git    string             // git's version, as DiffBase has it
+	noGit  *ui.Signal[string] // why that couldn't be read
+	looks  int
+	el     ui.Element      // the editor on screen
+	indent string          // what Tab indents with: "Spaces: 2"
+	scope  scope           // what the caret's line is in, as last asked
+	copy   *recovery.Draft // of what isn't saved
 }
 
 // clash is a change on disk to a file with changes of the user's.
@@ -94,7 +98,7 @@ type clash struct {
 func newSession(e *Editor, agent string) *session {
 	return &session{e: e, a: e.a, agent: agent, docs: ui.NewSignalFunc[[]*doc](nil, nil), active: ui.NewSignal(0), opening: ui.NewSignal(""),
 		refused: ui.NewSignal(refusal{}), dirs: ui.NewSignalFunc(map[string]dir{}, nil), open: ui.NewSet[string](), chosen: ui.NewSignal(""), side: ui.NewSignal(0),
-		roomy: ui.NewSignal(true)}
+		roomy: ui.NewSignal(true), wanted: ui.NewSignal(0)}
 }
 
 func (x *session) unsaved() []string {
@@ -403,6 +407,10 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 		copy: x.a.Recovery.Draft()}
 	d.st = code.Look(&editor.State{Buffer: b, SoftWrap: x.e.wrap.Peek(), Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input},
 		x.a.Dark.Peek())
+	// It indents as the file's own lines do, which the status bar says.
+	in := code.IndentOf(b)
+	in.Set(d.st)
+	d.indent = in.String()
 	d.marks()
 	b.OnEdit(func(_, now editor.Snapshot, changes []editor.Change) {
 		d.edits.Set(d.edits.Peek() + 1)

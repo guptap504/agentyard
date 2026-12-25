@@ -104,7 +104,7 @@ func LanguageOf(file, text string) (string, *editor.Language) {
 	}
 	k := known[ext]
 	if k[1] != "" {
-		return k[0], ours()[k[1]]
+		return k[0], refine(ours()[k[1]])
 	}
 	name := base
 	if ext != "" {
@@ -116,7 +116,7 @@ func LanguageOf(file, text string) (string, *editor.Language) {
 	case l == nil:
 		return "Plain text", nil
 	case k[0] != "":
-		return k[0], l
+		return k[0], refine(l)
 	}
-	return l.Name, l
+	return l.Name, refine(l)
 }

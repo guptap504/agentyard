@@ -8,14 +8,18 @@ import (
 
 // palette is the editor's own colours for one appearance: the hues of the
 // app's own accents (kit.Violet, Sky, Green, Amber, Red), spread so that
-// what sits side by side in code never shares one. Each is readable on the
-// app's background (4.5:1 at least, TestThemeContrast). The terminal's
-// colours are the terminal's alone.
+// what sits side by side in code never shares one. What a text is built of
+// is cool: the words that declare violet, those that steer pink, names
+// defined in a strong blue and called in a plain one, types teal. What it
+// holds is warm: strings green, numbers orange, true and nil red. Each is
+// readable on the app's background (4.5:1 at least, TestThemeContrast).
+// The terminal's colours are the terminal's alone.
 type palette struct {
-	keyword, function, typ, property, tag, meta string
-	str, escape, regexp, number, code           string
+	keyword, control, function, definition      string
+	typ, property, meta                         string
+	str, escape, regexp, number, constant, code string
 	comment, operator, punctuation              string
-	heading, link, inserted, deleted, invalid   string
+	link, inserted, deleted, invalid            string
 	brackets                                    [4]string
 	caret, find, occurrence, bracket            string
 	added, removed, modified                    string
@@ -24,20 +28,22 @@ type palette struct {
 
 var palettes = [2]palette{
 	{ // light, on #ffffff
-		keyword: "#7c3aed", function: "#1d4ed8", typ: "#0f766e", property: "#3f3f9a", tag: "#be123c", meta: "#a16207",
-		str: "#3f7a14", escape: "#b45309", regexp: "#be185d", number: "#c2410c", code: "#c2410c",
+		keyword: "#7c3aed", control: "#be185d", function: "#2563eb", definition: "#1e40af",
+		typ: "#0f766e", property: "#3f3f9a", meta: "#a16207",
+		str: "#3f7a14", escape: "#b45309", regexp: "#9f1239", number: "#c2410c", constant: "#b91c1c", code: "#c2410c",
 		comment: "#737373", operator: "#0369a1", punctuation: "#525252",
-		heading: "#1d4ed8", link: "#0f766e", inserted: "#15803d", deleted: "#be123c", invalid: "#dc2626",
+		link: "#0f766e", inserted: "#15803d", deleted: "#be123c", invalid: "#dc2626",
 		brackets: [4]string{"#a16207", "#a21caf", "#0369a1", "#15803d"},
 		caret:    "#0a0a0a", find: "#f59e0b", occurrence: "#2563eb", bracket: "#0a0a0a59",
 		added: "#16a34a", removed: "#e11d48", modified: "#2563eb",
 		errorMark: "#dc2626", warningMark: "#b45309", infoMark: "#0369a1", hintMark: "#737373",
 	},
 	{ // dark, on #0a0a0a
-		keyword: "#a78bfa", function: "#60a5fa", typ: "#2dd4bf", property: "#b8c4fd", tag: "#fb7185", meta: "#fbbf24",
-		str: "#a3d977", escape: "#fcd34d", regexp: "#f472b6", number: "#fb923c", code: "#fdba74",
+		keyword: "#a78bfa", control: "#f472b6", function: "#60a5fa", definition: "#93c5fd",
+		typ: "#2dd4bf", property: "#b8c4fd", meta: "#fbbf24",
+		str: "#a3d977", escape: "#fcd34d", regexp: "#fda4af", number: "#fb923c", constant: "#ff7b72", code: "#fdba74",
 		comment: "#8f8f8f", operator: "#7dd3fc", punctuation: "#a3a3a3",
-		heading: "#60a5fa", link: "#2dd4bf", inserted: "#4ade80", deleted: "#fb7185", invalid: "#f87171",
+		link: "#2dd4bf", inserted: "#4ade80", deleted: "#fb7185", invalid: "#f87171",
 		brackets: [4]string{"#fbbf24", "#e879f9", "#38bdf8", "#4ade80"},
 		caret:    "#fafafa", find: "#fbbf24", occurrence: "#60a5fa", bracket: "#fafafa66",
 		added: "#4ade80", removed: "#fb7185", modified: "#60a5fa",
@@ -92,23 +98,26 @@ func theme(dark bool) *editor.Theme {
 	set(p.function, editor.TokenFunction)
 	set(p.typ, editor.TokenType)
 	set(p.property, editor.TokenProperty, editor.TokenAttribute)
-	set(p.tag, editor.TokenTag)
+	// A page's tags are the words that steer it, and its headings name
+	// what's under them, as a definition does: one kind each (define.go).
+	set(p.control, Control)
+	set(p.definition, Definition)
 	set(p.meta, editor.TokenMeta)
 	set(p.str, editor.TokenString)
 	set(p.escape, editor.TokenEscape)
 	set(p.regexp, editor.TokenRegexp)
-	set(p.number, editor.TokenNumber, editor.TokenConstant)
+	set(p.number, editor.TokenNumber)
+	set(p.constant, editor.TokenConstant)
 	set(p.code, editor.TokenCode)
 	set(p.comment, editor.TokenComment)
 	set(p.operator, editor.TokenOperator)
 	set(p.punctuation, editor.TokenPunctuation)
-	set(p.heading, editor.TokenHeading)
 	set(p.link, editor.TokenLink)
 	set(p.inserted, editor.TokenInserted)
 	set(p.deleted, editor.TokenDeleted)
 	set(p.invalid, editor.TokenInvalid)
 	th.Tokens[editor.TokenComment].Italic = true
-	th.Tokens[editor.TokenHeading].Bold = true
+	th.Tokens[Definition].Bold = true
 	th.Tokens[editor.TokenStrong].Bold = true
 	th.Tokens[editor.TokenEmphasis].Italic = true
 	th.Tokens[editor.TokenLink].Underline = true

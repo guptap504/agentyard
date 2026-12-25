@@ -27,7 +27,10 @@ import (
 // "stand-in", which runs the far side's commands on this computer.
 // $AGENTYARD_MATRIX_FAR_DIR is the throwaway home there: absolute, with
 // "matrix" in its name; it's deleted afterwards. _FAR_MEMORY and _FAR_CPU
-// limit all of it together (systemd's MemoryMax and CPUQuota).
+// limit all of it together (systemd's MemoryMax and CPUQuota). _FAR_CONFIG is
+// an ssh config file to use in place of the user's; $AGENTYARD_MATRIX_PORT the
+// port of the stand-in for the providers, which that machine reaches as its
+// own 127.0.0.1 already.
 // $AGENTYARD_MATRIX_DRY=1 stops once the far side has said where it would
 // write.
 func TestRemote(t *testing.T) {
@@ -213,7 +216,7 @@ func (w *world) reach(target string) error {
 		if err != nil {
 			return err
 		}
-		f.set.SSH, f.set.Host, f.set.Agent = ssh, target, os.Getenv("SSH_AUTH_SOCK")
+		f.set.SSH, f.set.Host, f.set.Agent, f.set.Config = ssh, target, os.Getenv("SSH_AUTH_SOCK"), os.Getenv("AGENTYARD_MATRIX_FAR_CONFIG")
 	}
 	if why := confined(f.set.Dir); why != "" {
 		return fmt.Errorf("AGENTYARD_MATRIX_FAR_DIR %q can't be the home there: %s", f.set.Dir, why)
@@ -230,7 +233,7 @@ func (w *world) reach(target string) error {
 	}
 	w.put(w.in("b", "ssh.json"), string(b))
 	w.far = f
-	if f.set.SSH == "" {
+	if f.set.SSH == "" || os.Getenv("AGENTYARD_MATRIX_PORT") != "" {
 		return nil
 	}
 	f.back = exec.Command(f.set.SSH, "-N", "-T", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15", "-R", "127.0.0.1:"+port+":127.0.0.1:"+port, "--", target)
@@ -400,6 +403,9 @@ var selfName = regexp.MustCompile(`(?m)^hosts:\s*\n\s+([\w.-]+):`)
 
 // screen is an agent's window, from the Rex server there.
 func (f *far) screen(session string) (string, error) {
+	if f.win {
+		return screenAt(filepath.Join(f.set.Dir, ".agentyard"), session)
+	}
 	out, err := f.run(`R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
 	return plain(out), err
 }
@@ -504,6 +510,10 @@ func (f *far) noSlice() error {
 // end stops what's there, checks that nothing of it still runs, and deletes
 // the throwaway home.
 func (f *far) end() {
+	if f.win {
+		f.winEnd()
+		return
+	}
 	if f.quiet != nil {
 		f.quiet()
 	}

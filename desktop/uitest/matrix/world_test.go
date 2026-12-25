@@ -1,8 +1,10 @@
 package matrix
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +20,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/x509roots/fallback/bundle"
 
 	"github.com/guptap504/agentyard/desktop/uitest/auto"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -55,6 +59,15 @@ type world struct {
 var downloads = []string{"claude.ai", "downloads.claude.ai", "storage.googleapis.com", "github.com", "objects.githubusercontent.com",
 	"release-assets.githubusercontent.com", "registry.npmjs.org", "nodejs.org", "pkgs.superlogical.com", "dl.superlogical.com", "blob.superlogical.com"}
 
+// ask is a question of a harness.
+type ask struct {
+	Sees string
+	Keys []string
+	// Chosen is what the window shows once all but the last key did their
+	// work, a regular expression: the answer that Enter gives.
+	Chosen string
+}
+
 // about is what the test knows of a harness (testdata/logins/<name>).
 type about struct {
 	Socket bool   // it keeps a WebSocket to its model open
@@ -63,10 +76,7 @@ type about struct {
 	Model  string // one to choose; "" to leave it at the default
 	// Asks are what it asks in its window before it's ready, and the keys
 	// that answer.
-	Asks []struct {
-		Sees string
-		Keys []string
-	}
+	Asks []ask
 	// Env is what the login adds to the user's environment: a harness whose
 	// key is a variable has its login there.
 	Env map[string]string
@@ -145,8 +155,8 @@ func newWorld(t *testing.T, names []string) *world {
 		keys[a.Key], keys[a.API] = h, h+".api"
 		w.put(w.in("p", "key."+h), a.API+"\n")
 	}
-	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
-	for _, h := range harness.Names() { // what somebody who has used it before has, login or not
+	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tfsmonitor = false\n") // whose daemon would stay on Windows
+	for _, h := range harness.Names() {                                                                                                                // what somebody who has used it before has, login or not
 		base := filepath.Join("testdata", "logins", h, "base")
 		if _, err := os.Stat(base); err == nil && !w.real {
 			if err := putFiles(base, w.in("h"), "", true); err != nil {
@@ -163,7 +173,7 @@ func newWorld(t *testing.T, names []string) *world {
 	if err := w.front.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:"+cmp.Or(os.Getenv("AGENTYARD_MATRIX_PORT"), "0"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +201,11 @@ func (w *world) bundle() {
 			break
 		}
 	}
+	if len(all) == 0 { // Windows keeps them in no file: Mozilla's
+		for r := range bundle.Roots() {
+			all = append(all, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.Certificate})...)
+		}
+	}
 	b, err := os.ReadFile(w.in("p", "ca.pem"))
 	if err != nil {
 		w.t.Fatal(err)
@@ -210,10 +225,10 @@ func (w *world) stubs() {
 	link := func(to, name string) {
 		at := w.in("b", exe(name))
 		_ = os.Remove(at)
-		if os.Symlink(to, at) == nil {
+		if os.Symlink(to, at) == nil || os.Link(to, at) == nil { // Windows has links for few
 			return
 		}
-		if err := copyFile(to, at); err != nil { // Windows without links
+		if err := copyFile(to, at); err != nil { // another disk
 			w.t.Fatal(err)
 		}
 	}
@@ -311,6 +326,9 @@ func (w *world) open() {
 		w.t.Fatal(err)
 	}
 	defer log.Close()
+	if _, err := os.Stat(w.in("b", exe("rex"))); err != nil {
+		w.pass.Store(true) // the app fetches Rex as it starts; until start has an agent ready
+	}
 	_ = os.Remove(w.in("a.sock"))
 	w.cmd = w.command(w.app)
 	w.cmd.Stdout, w.cmd.Stderr = log, log
@@ -543,7 +561,7 @@ func (w *world) until(long time.Duration, what string, ok func() (bool, string))
 		}
 		last = now
 		if os.Remove(w.in("stop")) == nil {
-			w.t.Fatal("stopped by hand, waiting for ", what)
+			w.t.Fatalf("stopped by hand, waiting for %s: %s; the app says: %s", what, last, tail(w.texts(), 1500))
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("%s: not after %v: %s", what, long, last)

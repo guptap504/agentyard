@@ -18,6 +18,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(Run(context.Background(), os.Args[1:], Env{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv}))
 	}
+	if dir := os.Getenv("AGENTYARD_TEST_SSH"); dir != "" { // tunnel_pipe_test.go: be ssh
+		standInSSH(dir)
+		return
+	}
 	gitenv.Unset() // throwaway repos stay throwaway under a git hook or `git rebase -x`
 	// The goldens show plans as on macOS and Linux; on Windows a VM's
 	// default memory, its folders' owner and where a worker sees the

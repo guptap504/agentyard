@@ -444,3 +444,55 @@ func TestHostAddStopped(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A machine that this agentyard has no build for (a Mac, from Windows or
+// Linux) is added once the user put this version there, and only then.
+func TestHostAddOwnBuild(t *testing.T) {
+	exe, _ := os.Executable()
+	guest := filepath.Join(filepath.Dir(exe), "linux-amd64")
+	if err := os.MkdirAll(guest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(guest) })
+	if err := os.WriteFile(filepath.Join(guest, "agentyard"), []byte("linux build"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := sshRun
+	t.Cleanup(func() { sshRun = old })
+	for _, x := range []struct{ there, says string }{
+		{"", "put agentyard " + Version + " for it at ~/.agentyard/bin/agentyard"},
+		{"agentyard 0.0.1-older\n", "put agentyard " + Version},
+		{"Welcome to mini\nagentyard " + Version + "\n", ""},
+	} {
+		f := &fakeRemote{man: setup.Manifest{Sandbox: setup.SandboxNone}}
+		sshRun = func(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+			switch cmd := args[len(args)-1]; {
+			case strings.HasPrefix(cmd, "mkdir -p ~/.agentyard/bin/linux-amd64 && "):
+				b, _ := io.ReadAll(in)
+				_, err := fmt.Fprintf(out, "%x  it\n", sha256.Sum256(b))
+				return err
+			case cmd == "uname -sm": // an Intel Mac: no agentyard carries a build for that
+				_, err := io.WriteString(out, "Darwin x86_64\n")
+				return err
+			case cmd == remoteBin+" version":
+				if x.there == "" {
+					return &exitErr{}
+				}
+				_, err := io.WriteString(out, x.there)
+				return err
+			}
+			return f.run(ctx, args, in, out)
+		}
+		home := t.TempDir()
+		env := Env{Getenv: func(k string) string {
+			if k == "AGENTYARD_HOME" {
+				return home
+			}
+			return ""
+		}, UserHome: home, Stdout: io.Discard, Stderr: io.Discard}
+		_, err := addHost(context.Background(), env, hostAddRequest{Name: "mini", Target: "me@mini"}, nil)
+		if x.says == "" && err != nil || x.says != "" && (err == nil || !strings.Contains(err.Error(), x.says)) {
+			t.Errorf("with %q there: %v", x.there, err)
+		}
+	}
+}

@@ -36,7 +36,7 @@ import (
 // (spec.GitEnv), so they agree.
 var fixedOverrides = []string{
 	"core.fsmonitor=false",
-	"core.hooksPath=/dev/null", // update-ref runs reference-transaction hooks
+	"core.hooksPath=" + noHooks(), // update-ref runs reference-transaction hooks
 	"core.sshCommand=",
 	"core.pager=cat",
 	"core.editor=true",

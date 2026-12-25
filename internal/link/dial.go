@@ -165,16 +165,18 @@ func ForwardSSHArgs(h config.Host, local int, target string) ([]string, error) {
 	return append(args, "-L", fmt.Sprintf("127.0.0.1:%d:%s", local, target), "--", dest), nil
 }
 
-// PipeSSHArgs are ssh's arguments for `agentyard pipe sock` on h: one
-// connection to sock there, over ssh's stdin and stdout. Windows' ssh
-// can't forward a unix socket (TunnelSSHArgs), so the app reaches another
-// machine's Rex server this way there.
-func PipeSSHArgs(h config.Host, sock string) ([]string, error) {
+// PipeSSHArgs are ssh's arguments for `agentyard pipe sock` on h: a
+// connection to sock there, over ssh's stdin and stdout, or with shared any
+// number of them (--shared). Windows' ssh can't forward a unix socket
+// (TunnelSSHArgs), so the app reaches another machine's Rex server this way
+// there.
+func PipeSSHArgs(h config.Host, sock string, shared bool) ([]string, error) {
 	u, err := url.Parse(h.URL)
 	if err != nil || u.Scheme != "ssh" || u.Hostname() == "" {
 		return nil, fmt.Errorf("hosts.%s: %q is not an ssh:// URL", h.Name, h.URL)
 	}
 	args := []string{"-T", "-e", "none", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+		"-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3"}
 	if p := u.Port(); p != "" {
 		args = append(args, "-p", p)
@@ -189,7 +191,11 @@ func PipeSSHArgs(h config.Host, sock string) ([]string, error) {
 		bin = "agentyard"
 	}
 	w := wordFor(h)
-	return append(args, "--", target, w(bin)+" pipe "+w(sock)), nil
+	cmd := w(bin) + " pipe "
+	if shared {
+		cmd += "--shared "
+	}
+	return append(args, "--", target, cmd+w(sock)), nil
 }
 
 // RemoteCommand is what sshd runs on the host, through the user's login

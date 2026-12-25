@@ -67,6 +67,9 @@ func (w *world) inRex(session string) map[int]bool {
 	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
 	defer done()
 	r, out := w.rex(), map[int]bool{}
+	if w.far != nil && w.far.win { // its agents are all there
+		r = rexAt(filepath.Join(w.far.set.Dir, ".agentyard"))
+	}
 	id, ok, err := r.FindSession(ctx, session)
 	if err != nil || !ok {
 		return out

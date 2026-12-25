@@ -1,0 +1,130 @@
+package term
+
+import (
+	"errors"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/rexattach"
+)
+
+// What's typed as the connection drops, and while it's away, is told once the
+// window is back, never typed by itself, and typed again if the user says so.
+func TestUnsentIsTold(t *testing.T) {
+	quick(t)
+	wait := enterWait
+	defer func() { enterWait = wait }()
+	enterWait = time.Millisecond
+	for _, c := range []struct {
+		name string
+		keys []string // while it's away
+		want Unsent
+		then func(r *rig)
+		sent string // what the program gets of them, before "end"
+	}{
+		{name: "again", keys: []string{"l", "s", "\r"}, want: Unsent{4, true}, then: func(r *rig) { r.Resend(true); r.Resend(true) }, sent: "xls\r"},
+		{name: "forgotten", keys: []string{"é"}, want: Unsent{2, true}, then: func(r *rig) { r.Resend(false); r.Resend(true) }},
+		{name: "an arrow among them", keys: []string{"a", "\x1b[A", "b"}, want: Unsent{4, false}, then: func(r *rig) { r.Resend(true) }},
+		{name: "the mouse and the focus", keys: []string{"\x1b[<35;1;1M", "\x1b[I", "\x1b[O", "a"}, want: Unsent{2, true}, then: func(r *rig) { r.Resend(false) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake(t)
+			var mu sync.Mutex
+			var told []Unsent
+			r := start(t, f, func(o *Options) {
+				o.OnUnsent = func(u Unsent) { mu.Lock(); told = append(told, u); mu.Unlock() }
+			})
+			saw := func() []Unsent { mu.Lock(); defer mu.Unlock(); return slices.Clone(told) }
+			r.live()
+			typist := newConn(r.Terminal)
+			typist.Write([]byte("before"))
+			r.sent("before")
+			f.setRefuse(errors.New("away"))
+			f.opts().Unsent([]byte("x")) // under way as it dropped
+			f.drop()
+			r.wait("it to be away", func() bool { return r.State() == Retrying })
+			for _, k := range c.keys {
+				typist.Write([]byte(k))
+			}
+			if got := saw(); got != nil {
+				t.Errorf("told while it's away: %v", got)
+			}
+			f.setRefuse(nil)
+			r.live()
+			r.wait("the word", func() bool { return len(saw()) > 0 })
+			if got := r.quiet(); got != "" {
+				t.Errorf("typed by itself: %q", got)
+			}
+			c.then(r)
+			r.wait("the typing", func() bool { r.Terminal.mu.Lock(); defer r.Terminal.mu.Unlock(); return !r.early.typing })
+			typist.Write([]byte("end"))
+			if got := r.sent("end"); got != c.sent+"end" {
+				t.Errorf("the program got %q, want %q", got, c.sent+"end")
+			}
+			if got := saw(); !slices.Equal(got, []Unsent{c.want}) {
+				t.Errorf("told %v, want %v", got, c.want)
+			}
+			// It drops again with nothing typed: there's nothing to tell.
+			f.drop()
+			r.wait("it to be back", func() bool { return get(f, func() bool { return f.attaches > 2 && f.o != nil }) && r.State() == Live })
+			r.quiet()
+			if got := saw(); len(got) != 1 {
+				t.Errorf("told %v", got)
+			}
+		})
+	}
+}
+
+// Typed on, it's too late to type them again: they'd come after.
+func TestUnsentTooLate(t *testing.T) {
+	quick(t)
+	f := newFake(t)
+	told := make(chan Unsent, 9)
+	r := start(t, f, func(o *Options) { o.OnUnsent = func(u Unsent) { told <- u } })
+	r.live()
+	f.opts().Unsent([]byte("x"))
+	f.drop()
+	if u := <-told; u != (Unsent{1, true}) {
+		t.Fatalf("told %v", u)
+	}
+	typist := newConn(r.Terminal)
+	typist.Write([]byte("\x1b[I")) // nobody typed that
+	typist.Write([]byte("on"))
+	if u := <-told; u != (Unsent{1, false}) {
+		t.Errorf("then %v", u)
+	}
+	r.Resend(true)
+	typist.Write([]byte("end"))
+	if got := r.sent("end"); got != "\x1b[Ionend" {
+		t.Errorf("the program got %q", got)
+	}
+}
+
+// Keys from before the window first showed that can't be typed into it are
+// told too, and those of a window that's over aren't.
+func TestUnsentEarlyAndEnded(t *testing.T) {
+	quick(t)
+	f := newFake(t)
+	f.refuse = errors.New("not yet")
+	told := make(chan Unsent, 9)
+	r := start(t, f, func(o *Options) { o.OnUnsent = func(u Unsent) { told <- u } })
+	typist := newConn(r.Terminal)
+	typist.Write([]byte("a"))
+	typist.Write([]byte("\x1b[A"))
+	f.setRefuse(nil)
+	r.live()
+	if u := <-told; u != (Unsent{2, false}) {
+		t.Errorf("told %v", u)
+	}
+	f.opts().Unsent([]byte("exit\r"))
+	f.finish(result{res: rexattach.Result{Closed: true, Reason: "the program exited (code 0)"}})
+	r.wait("the end", func() bool { return r.State() == Ended })
+	typist.Write([]byte("a"))
+	r.Terminal.mu.Lock()
+	defer r.Terminal.mu.Unlock()
+	if r.unsent.n != 0 {
+		t.Errorf("%d keys kept for a window that's over", r.unsent.n)
+	}
+}

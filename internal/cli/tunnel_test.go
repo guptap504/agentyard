@@ -19,6 +19,9 @@ import (
 )
 
 func TestRexTunnel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forwards no sockets: tunnel_pipe_test.go")
+	}
 	home, err := shortTemp(t)
 	if err != nil {
 		t.Fatal(err)
@@ -66,14 +69,6 @@ func TestRexTunnel(t *testing.T) {
 	addr, err := tn.rexTunnel(context.Background(), env, h, "unix:///home/me/.agentyard/runtime/rex%20x.sock")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		// ssh can't forward a socket from a Windows PC: every connection
-		// is an ssh of its own (pipeTunnel).
-		if addr != "pipe://devbox" || len(runs) != 0 {
-			t.Errorf("addr %q, runs %q", addr, runs)
-		}
-		return
 	}
 	if !strings.HasPrefix(addr, "unix://") || !strings.HasSuffix(addr, "rex-devbox.sock") {
 		t.Errorf("addr %q", addr)

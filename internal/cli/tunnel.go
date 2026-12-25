@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,21 +24,90 @@ import (
 )
 
 // Another machine's terminals in the app: its agents' Rex sessions are on
-// its own Rex server, which the app reaches through one ssh -L per
-// machine, from a socket here to that server's socket there. Nothing
-// listens on a port on either side, and the user's ssh config applies.
+// its own Rex server, which the app reaches through one ssh per machine: an
+// ssh -L from a socket here to that server's socket there, or where ssh
+// can't do that, agentyard's own over its stdin and stdout (tunnel_pipe.go).
+// Nothing listens on a port on either side, and the user's ssh config applies.
 
 type tunnels struct {
-	mu sync.Mutex
-	m  map[string]*tunnel // by host
+	mu   sync.Mutex
+	m    map[string]*tunnel       // by host
+	busy map[string]chan struct{} // by host: full while its tunnel is made or ended
+	over chan struct{}            // closed by close
 }
 
 type tunnel struct {
-	local, remote string
-	cmd           *exec.Cmd
-	done          chan struct{}
-	stderr        *strings.Builder
-	made          time.Time
+	args   []string // ssh's
+	local  string
+	cmd    *exec.Cmd
+	done   chan struct{} // closed once it's of no use any more
+	stderr *strings.Builder
+	made   time.Time
+	pipe   *pipes // in place of the four above, where ssh can't forward (tunnel_pipe.go)
+}
+
+// hold waits for its turn at host's tunnel: only one makes or ends it at a
+// time, and a machine that doesn't answer keeps nobody from the others'.
+func (t *tunnels) hold(ctx context.Context, host string) (release func(), err error) {
+	t.mu.Lock()
+	if t.over == nil {
+		t.over = make(chan struct{})
+	}
+	if t.m == nil {
+		t.m, t.busy = map[string]*tunnel{}, map[string]chan struct{}{}
+	}
+	busy, over := t.busy[host], t.over
+	if busy == nil {
+		busy = make(chan struct{}, 1)
+		t.busy[host] = busy
+	}
+	t.mu.Unlock()
+	select {
+	case busy <- struct{}{}:
+		return func() { <-busy }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-over:
+		return nil, errClosing
+	}
+}
+
+var errClosing = errors.New("agentyard is closing")
+
+// kept is host's tunnel if it's one that args makes, and works as far as is
+// known; else it's ended.
+func (t *tunnels) kept(host string, args []string) *tunnel {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tn := t.m[host]
+	if tn == nil {
+		return nil
+	}
+	select {
+	case <-tn.done:
+	default:
+		if slices.Equal(tn.args, args) && (tn.pipe != nil || dialable(tn.local)) {
+			return tn
+		}
+	}
+	tn.stop()
+	delete(t.m, host)
+	return nil
+}
+
+// keep has tn as host's tunnel, unless they're closed by now.
+func (t *tunnels) keep(host string, tn *tunnel) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	select {
+	case <-t.over:
+		tn.stop()
+		return errClosing
+	default:
+	}
+	tn.made = time.Now()
+	t.m[host] = tn
+	return nil
 }
 
 // tunnelRun starts ssh (tests replace it).
@@ -55,38 +125,30 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 	if err != nil {
 		return "", err
 	}
-	if runtime.GOOS == "windows" || npipe.Is(r) {
+	release, err := t.hold(ctx, h.Name)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if !forwards || npipe.Is(r) {
 		// ssh can't forward a socket from a Windows PC, nor to a
 		// Windows machine's named pipe.
-		return t.pipeTunnel(h, r)
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.m == nil {
-		t.m = map[string]*tunnel{}
-	}
-	if tn := t.m[h.Name]; tn != nil {
-		select {
-		case <-tn.done:
-		default:
-			if tn.remote == r && dialable(tn.local) {
-				return "unix://" + tn.local, nil
-			}
-			tn.stop()
-		}
-		delete(t.m, h.Name)
+		return t.pipeTunnel(ctx, h, r)
 	}
 	local := tunnelSocket(env.dir(), h.Name)
+	args, err := link.TunnelSSHArgs(h, local, r)
+	if err != nil {
+		return "", err
+	}
+	if t.kept(h.Name, args) != nil {
+		return "unix://" + local, nil
+	}
 	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
 		return "", err
 	}
 	stopLeftover(local)
 	os.Remove(local)
-	args, err := link.TunnelSSHArgs(h, local, r)
-	if err != nil {
-		return "", err
-	}
-	tn := &tunnel{local: local, remote: r, done: make(chan struct{}), stderr: &strings.Builder{}}
+	tn := &tunnel{args: args, local: local, done: make(chan struct{}), stderr: &strings.Builder{}}
 	if tn.cmd, err = tunnelRun(ctx, args, tn.stderr); err != nil {
 		return "", fmt.Errorf("ssh to %s for its terminals: %w", h.Name, err)
 	}
@@ -107,6 +169,9 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 		case <-ctx.Done():
 			tn.stop()
 			return "", ctx.Err()
+		case <-t.over:
+			tn.stop()
+			return "", errClosing
 		case <-time.After(50 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
@@ -114,18 +179,29 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 			return "", fmt.Errorf("reaching %s's terminals over ssh: no answer in 15 s", h.Name)
 		}
 	}
-	tn.made = time.Now()
-	t.m[h.Name] = tn
-	return "unix://" + local, nil
+	return "unix://" + local, t.keep(h.Name, tn)
 }
+
+// forwards says whether ssh here forwards a unix socket: Windows' doesn't
+// (tests try its way elsewhere).
+var forwards = runtime.GOOS != "windows"
 
 // tunnelWait is how long a server beyond a tunnel may take to answer, before
 // the tunnel is made again (once). Its ssh takes up to a minute to notice
 // that the network under it went away, and connects all the same till then.
 var tunnelWait = 8 * time.Second
 
+// recheckWait is tunnelWait once the daemon's own link says that something is
+// wrong: it has waited for that machine already.
+var recheckWait = 3 * time.Second
+
 // drop ends host's tunnel, unless another one was made since at.
-func (t *tunnels) drop(host string, at time.Time) {
+func (t *tunnels) drop(ctx context.Context, host string, at time.Time) {
+	release, err := t.hold(ctx, host)
+	if err != nil {
+		return
+	}
+	defer release()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if tn := t.m[host]; tn != nil && !tn.made.After(at) {
@@ -138,6 +214,14 @@ func (t *tunnels) drop(host string, at time.Time) {
 func (t *tunnels) close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.over == nil {
+		t.over = make(chan struct{})
+	}
+	select {
+	case <-t.over:
+	default:
+		close(t.over)
+	}
 	for name, tn := range t.m {
 		tn.stop()
 		delete(t.m, name)
@@ -145,6 +229,10 @@ func (t *tunnels) close() {
 }
 
 func (tn *tunnel) stop() {
+	if tn.pipe != nil {
+		tn.pipe.close()
+		return
+	}
 	if tn.cmd != nil && tn.cmd.Process != nil {
 		tn.cmd.Process.Kill()
 	}

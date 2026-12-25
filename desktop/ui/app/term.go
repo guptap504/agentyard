@@ -37,6 +37,9 @@ type Terminal interface {
 	FindPrevious()
 	// Retry attaches again now, if it isn't attached.
 	Retry()
+	// Resend types what OnUnsent told of into the window, or with again false
+	// forgets it.
+	Resend(again bool)
 	// Close lets go of the window, which runs on.
 	Close()
 }
@@ -64,8 +67,15 @@ type TermFind struct {
 	Searching     bool // more of the history is still to be searched
 }
 
+// TermUnsent is what was typed and didn't get to the window: Keys of them, the
+// first of which may have. Again says that they can be typed again now.
+type TermUnsent struct {
+	Keys  int
+	Again bool
+}
+
 // TerminalOptions is what a terminal is made with. The functions run on the
-// main thread, but for Attach, OnTitle and OnState.
+// main thread, but for Attach, OnTitle, OnState and OnUnsent.
 type TerminalOptions struct {
 	// Attach says where the window is, before each attach. Its Typing gets
 	// what's typed until the next one, and is closed with the terminal.
@@ -77,6 +87,8 @@ type TerminalOptions struct {
 	OnTitle func(title string)
 	OnState func(TermStatus)
 	OnFind  func(TermFind)
+	// OnUnsent tells, once the window shows, that keys typed before got lost.
+	OnUnsent func(TermUnsent)
 	// OnLink gets a link and OnPath a file's path, as printed and with the
 	// program's folder ("" unknown), that was ⌘-clicked (Ctrl elsewhere).
 	OnLink func(url string)
@@ -99,11 +111,12 @@ type Term struct {
 	Found         *ui.Signal[TermFind]
 	Link          *ui.Signal[string] // the one under the pointer
 	Copies        *ui.Signal[int]    // how often a program in it wrote the clipboard
+	Unsent        *ui.Signal[TermUnsent]
 }
 
 // NewTerminal makes the terminal of an agent's window.
 func (a *App) NewTerminal(agent, window string) *Term {
-	t := &Term{Agent: agent, Window: window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal("")}
+	t := &Term{Agent: agent, Window: window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal(""), Unsent: ui.NewSignal(TermUnsent{})}
 	t.Terminal = a.opts.Terminal(TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.Attach(agent, window) },
 		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
@@ -117,13 +130,14 @@ func (a *App) NewTerminal(agent, window string) *Term {
 				}
 			})
 		},
-		OnFind:  t.Found.Set,
-		OnLink:  a.OpenLink,
-		OnPath:  func(path, dir string) { a.openPath(agent, path, dir) },
-		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnHover: t.Link.Set,
-		OnZoom:  a.ZoomTerm,
-		Menu:    func() []kit.MenuItem { return a.termMenu(agent, window) },
+		OnFind:   t.Found.Set,
+		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
+		OnLink:   a.OpenLink,
+		OnPath:   func(path, dir string) { a.openPath(agent, path, dir) },
+		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
+		OnHover:  t.Link.Set,
+		OnZoom:   a.ZoomTerm,
+		Menu:     func() []kit.MenuItem { return a.termMenu(agent, window) },
 	})
 	t.SetFront(a.Core.Front())
 	return t
@@ -132,7 +146,7 @@ func (a *App) NewTerminal(agent, window string) *Term {
 // SignInTerminal makes the terminal of a harness's sign-in. No agent has it:
 // it's in no list of windows, and what's typed there is told to nobody.
 func (a *App) SignInTerminal(run core.SignInRun) *Term {
-	t := &Term{Window: run.Window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal("")}
+	t := &Term{Window: run.Window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal(""), Unsent: ui.NewSignal(TermUnsent{})}
 	t.Terminal = a.opts.Terminal(TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.SignInAttach(run) },
 		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
@@ -146,12 +160,13 @@ func (a *App) SignInTerminal(run core.SignInRun) *Term {
 				t.Status.Set(s)
 			})
 		},
-		OnFind:  t.Found.Set,
-		OnLink:  a.OpenLink,
-		OnPath:  func(string, string) {},
-		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnHover: t.Link.Set,
-		OnZoom:  a.ZoomTerm,
+		OnFind:   t.Found.Set,
+		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
+		OnLink:   a.OpenLink,
+		OnPath:   func(string, string) {},
+		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
+		OnHover:  t.Link.Set,
+		OnZoom:   a.ZoomTerm,
 	})
 	t.SetFront(a.Core.Front())
 	return t

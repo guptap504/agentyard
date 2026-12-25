@@ -146,7 +146,7 @@ func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res
 		// Its machine opened it on its own Rex server: reach that over ssh.
 		t.host, t.remote = res.RemoteHost, res.RexServer
 		var there bool
-		if t, wins, there, err = g.through(ctx, t); !there {
+		if t, wins, there, err = g.through(ctx, t, tunnelWait); !there {
 			return Target{}, err
 		}
 	} else {
@@ -181,9 +181,10 @@ func (g *GUI) rexOn(ctx context.Context, host, remote string) (string, error) {
 }
 
 // through is t with the way to its machine's server made, unless there is one
-// that works, and its windows. there is false when that failed, with why;
-// else err is what the server said.
-func (g *GUI) through(ctx context.Context, t Target) (_ Target, wins []ui.Window, there bool, err error) {
+// that works, and its windows. One whose server says nothing within wait is
+// made again, once. there is false when that failed, with why; else err is
+// what the server said.
+func (g *GUI) through(ctx context.Context, t Target, wait time.Duration) (_ Target, wins []ui.Window, there bool, err error) {
 	for again := false; ; again = true {
 		if t.Addr, err = g.rexOn(ctx, t.host, t.remote); err != nil {
 			return t, nil, false, err
@@ -191,7 +192,7 @@ func (g *GUI) through(ctx context.Context, t Target) (_ Target, wins []ui.Window
 		at := time.Now()
 		look, cancel := ctx, context.CancelFunc(func() {})
 		if !again {
-			look, cancel = context.WithTimeout(ctx, tunnelWait)
+			look, cancel = context.WithTimeout(ctx, wait)
 		}
 		wins, err = g.windows(look, t)
 		hung := err != nil && look.Err() != nil && ctx.Err() == nil
@@ -199,7 +200,7 @@ func (g *GUI) through(ctx context.Context, t Target) (_ Target, wins []ui.Window
 		if !hung {
 			return t, wins, true, err
 		}
-		g.tunnels.drop(t.host, at)
+		g.tunnels.drop(ctx, t.host, at)
 	}
 }
 
@@ -209,11 +210,25 @@ func (g *GUI) Reach(ctx context.Context, t Target) (Target, error) {
 	if t.host == "" {
 		return t, nil
 	}
-	t, _, there, err := g.through(ctx, t)
+	t, _, there, err := g.through(ctx, t, tunnelWait)
 	if there {
 		return t, nil // what the server says of the session, attaching hears too
 	}
 	return t, err
+}
+
+// CheckWay is Reach when the machine's link has just gone down, or is back:
+// a way there that doesn't answer soon is a dead one, and ends with the
+// terminals on it, which then try again.
+func (g *GUI) CheckWay(ctx context.Context, t Target) error {
+	if t.host == "" {
+		return nil
+	}
+	_, _, there, err := g.through(ctx, t, recheckWait)
+	if there {
+		return nil
+	}
+	return err
 }
 
 // SignInTarget is where a sign-in's terminal is: here, or on the machine it

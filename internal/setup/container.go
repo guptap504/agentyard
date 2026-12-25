@@ -259,7 +259,7 @@ func findCLI(o Options) (node, cli string) {
 func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, install bool) *Container {
 	rep.Begin(StepContainer)
 	if o.GOOS == "windows" {
-		c := &Container{Why: "not supported on Windows yet", Fix: "agents here run in smolvm microVMs"}
+		c := &Container{Why: "not supported on Windows yet"}
 		rep.Skip(StepContainer, "dev containers: "+c.Why, nil)
 		return c
 	}

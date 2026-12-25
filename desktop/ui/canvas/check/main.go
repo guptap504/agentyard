@@ -443,4 +443,5 @@ func (none) Find(string)     {}
 func (none) FindNext()       {}
 func (none) FindPrevious()   {}
 func (none) Retry()          {}
+func (none) Resend(bool)     {}
 func (none) Close()          {}

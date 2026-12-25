@@ -411,6 +411,9 @@ func Run(ctx context.Context, o Options) error {
 	if o.Drivers == nil || o.CheckLogins {
 		bcfg.Login, bcfg.AtSignIn = d.Login, d.AtSignIn
 	}
+	if loginCheck != nil {
+		bcfg.LoginAgain = loginCheck.Forget
+	}
 	bcfg.HostHarness = hostdrv.Harness{
 		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},
 		Config:    &render.Renderer{Home: o.Dir}, // its credentials are filled first, by Creds

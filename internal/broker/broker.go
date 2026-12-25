@@ -107,6 +107,10 @@ type Config struct {
 	// harness's own sign-in screen.
 	Login    func(ctx context.Context, s *spec.Spec, p *spec.Plan) *signin.Need
 	AtSignIn func(ctx context.Context, s *spec.Spec, p *spec.Plan) bool
+	// LoginAgain has the plans look at this machine's logins again (nil:
+	// nothing is kept): every start does first, as the plan depends on the
+	// kind of login there is, and what it says is kept for a while.
+	LoginAgain func()
 	// VMTool gets smolvm onto this machine before an agent's first start
 	// in a microVM (setup leaves it out until one does); nil: it's there.
 	VMTool func(ctx context.Context, rep *progress.Reporter) error

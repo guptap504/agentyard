@@ -89,7 +89,9 @@ type Mesh struct {
 	// under way, by the latter; a test says how they go.
 	Needs   map[string]*signin.Need
 	SignIns map[string]*control.SignInRun
-	Seen    string // where logins are, as last written (SignInSeen)
+	// Removals is what removing each agent takes with it.
+	Removals map[string]ui.Removal
+	Seen     string // where logins are, as last written (SignInSeen)
 }
 
 var (
@@ -955,11 +957,25 @@ func (f *Fake) Unpeer(a, b string, oneWay bool) error {
 	})
 }
 
-func (f *Fake) Remove(ctx context.Context, agent string) error {
-	return f.do(ctx, "Remove", agent, func(m *Mesh) error {
+func (f *Fake) Remove(ctx context.Context, agent string, purge bool) error {
+	call := agent
+	if purge {
+		call += " purge"
+	}
+	return f.do(ctx, "Remove", call, func(m *Mesh) error {
 		m.Snap.Cards = slices.DeleteFunc(slices.Clone(m.Snap.Cards), func(c registry.Card) bool { return c.Address == agent })
 		return nil
 	})
+}
+
+// Removal isn't one of Calls: every removal asks.
+func (f *Fake) Removal(ctx context.Context, agent string) (ui.Removal, error) {
+	if err := f.begin(ctx, "Removal"); err != nil {
+		return ui.Removal{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Mesh.Removals[agent], nil
 }
 
 func (f *Fake) MacPermissions(ctx context.Context) (*macperm.Status, error) {

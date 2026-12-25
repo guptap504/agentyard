@@ -64,6 +64,7 @@ const (
 	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
 	MethodSignIn     = "signin"      // SignInParams → SignInResult (a SignInner daemon only)
 	MethodRepoAnswer = "repo_answer" // RepoAnswerParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodTerminals  = "terminals"   // TerminalsParams → wire.Terminals (a Closer daemon only)
 	MethodTabs       = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
@@ -397,6 +398,19 @@ const (
 // agents', and a linked host's (asked over the link).
 type Tabber interface {
 	Tabs(ctx context.Context, p TabsParams) (any, error)
+}
+
+// TerminalsParams asks for the terminals an agent has open besides its
+// harness's; Close also stops the agent and closes them, as its removal
+// does.
+type TerminalsParams struct {
+	Agent string `json:"agent"`
+	Close bool   `json:"close,omitempty"`
+}
+
+// Closer is a daemon that tells and closes its own agents' terminals.
+type Closer interface {
+	Terminals(ctx context.Context, p TerminalsParams) (wire.Terminals, error)
 }
 
 // Describer is a daemon that says what a machine offers agents: this one,
@@ -819,6 +833,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return tb.Tabs(ctx, p)
+	case MethodTerminals:
+		cl, ok := d.(Closer)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p TerminalsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return cl.Terminals(ctx, p)
 	case MethodCanvas:
 		return handleCanvas(ctx, d, m.DecodeParams)
 	case MethodFileList, MethodFileRead, MethodFileWrite, MethodFileStat:
@@ -1221,6 +1245,14 @@ func (c *Client) SSH(ctx context.Context, host string, hosts []string) (*sshagen
 // An older daemon says "unknown method tabs".
 func (c *Client) Tabs(ctx context.Context, p TabsParams, out any) error {
 	return c.call(ctx, MethodTabs, p, out)
+}
+
+// Terminals are what an agent has open besides its harness, closed too with
+// p.Close. An older daemon says "unknown method terminals".
+func (c *Client) Terminals(ctx context.Context, p TerminalsParams) (wire.Terminals, error) {
+	var r wire.Terminals
+	err := c.call(ctx, MethodTerminals, p, &r)
+	return r, err
 }
 
 func (c *Client) Shell(ctx context.Context, p ShellParams) (ShellResult, error) {

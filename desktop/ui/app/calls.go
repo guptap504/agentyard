@@ -104,10 +104,11 @@ func (a *App) ToastGo(t ui.Toast) {
 	a.Toast(t)
 }
 
-// waiting is what a toast's button asked for while a dialog was open.
+// waiting is what a toast's button asked for while a dialog was open, or a
+// question that came then. drop runs instead if the user closes its toast.
 type waiting struct {
-	toast string
-	run   func()
+	toast     string
+	run, drop func()
 }
 
 func (a *App) dialogOpen() bool {
@@ -121,14 +122,33 @@ func (a *App) AfterDialogs(t ui.Toast, run func()) func() {
 			run()
 			return
 		}
-		a.CloseToast(t.ID) // which may tell of its end: the next one is another
-		delete(a.seconds, t.ID)
-		w := &waiting{t.ID, run}
-		a.waiting = append(a.waiting, w)
-		a.Toast(ui.Toast{ID: t.ID, Type: t.Type, Title: t.Title, Description: "Next, once you close what's open here.", Timeout: -1, OnClose: func() {
-			a.waiting = slices.DeleteFunc(a.waiting, func(x *waiting) bool { return x == w })
-		}})
+		a.wait(t, run, func() {})
 	}
+}
+
+func (a *App) wait(t ui.Toast, run, drop func()) {
+	a.CloseToast(t.ID) // which may tell of its end: the next one is another
+	delete(a.seconds, t.ID)
+	w := &waiting{t.ID, run, drop}
+	a.waiting = append(a.waiting, w)
+	a.Toast(ui.Toast{ID: t.ID, Type: t.Type, Title: t.Title, Description: "Next, once you close what's open here.", Timeout: -1, OnClose: func() {
+		if i := slices.Index(a.waiting, w); i >= 0 {
+			a.waiting = slices.Delete(a.waiting, i, i+1)
+			drop()
+		}
+	}})
+}
+
+// question shows a dialog that a call's answer calls for, which may come when
+// the user is in another one by now: then it waits for that to close, and a
+// toast says so. It may go over the dialog it was asked for in, over (as
+// kit.TopDialog had it then), or nil. drop is for a user who doesn't want it.
+func (a *App) question(over any, id, title string, show, drop func()) {
+	if a.ctx == nil || !a.dialogOpen() || over != nil && over == kit.TopDialog() {
+		show()
+		return
+	}
+	a.wait(ui.Toast{ID: id, Type: "warning", Title: title}, show, drop)
 }
 
 // DialogsClosed does what waits for it, up to what opens the next dialog. The

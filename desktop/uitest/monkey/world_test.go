@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -22,8 +23,10 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	aui "github.com/guptap504/agentyard/internal/ui"
@@ -169,6 +172,27 @@ var meshes = map[string]func() *coretest.Mesh{
 		m.Refused = map[string]bool{"mobile": true}
 		return m
 	},
+	"signed out": func() *coretest.Mesh { // logins that are missing or refused, before a start and in one
+		m := coretest.Sample()
+		m.Needs = map[string]*signin.Need{}
+		reasons := []state.Reason{state.ReasonNoLogin, state.ReasonLoginRefused, state.ReasonSignIn, state.ReasonLoginRefused}
+		for i := range m.Snap.Cards {
+			c := &m.Snap.Cards[i]
+			m.Needs[c.Address] = need(c.Address, i)
+			if n := i % 5; n < len(reasons) {
+				c.StateReason, c.StartError = ptr(string(reasons[n])), ""
+				if c.State = state.Blocked; n < 2 {
+					c.State, c.StartError = state.Error, m.Needs[c.Address].Title()+". Looked in: "+hostile[3+i%3]
+				}
+			} else {
+				c.OwnLogin = true
+			}
+		}
+		for i, h := range []string{"claude", "codex@devbox"} {
+			m.Needs[h] = need("", i)
+		}
+		return m
+	},
 	"older daemon": func() *coretest.Mesh {
 		m := coretest.Sample()
 		m.Snap.DaemonOlder = true
@@ -215,6 +239,22 @@ var meshes = map[string]func() *coretest.Mesh{
 	},
 }
 
+// need is what's wrong with an agent's login, the ith of all kinds.
+func need(agent string, i int) *signin.Need {
+	n := &signin.Need{Agent: agent, Harness: "codex", Label: "Codex", OS: []string{"darwin", "windows", "linux"}[i%3], State: []signin.State{signin.Missing, signin.Expired, signin.Ending, signin.Refused, signin.Unusable}[i%5],
+		Detail: hostile[i%len(hostile)], Command: "codex login", AgentHow: "Sign in on the screen Codex shows in its window.",
+		Places: []harness.Place{{Kind: harness.PlaceFile, Name: "/Users/me/.codex/auth.json"}, {Kind: harness.PlaceItem, Name: hostile[(i+3)%len(hostile)], Store: "macOS Keychain"}, {Kind: harness.PlaceEnv, Name: "OPENAI_API_KEY"}}}
+	switch i % 4 {
+	case 1:
+		n.Pick = []harness.SignInPick{{ID: "a", Label: "Anthropic"}, {ID: "b", Label: hostile[(i+4)%len(hostile)]}}
+	case 2:
+		n.Command, n.Instead = "", hostile[(i+2)%len(hostile)]+" is on another machine"
+	case 3:
+		n.Command, n.NotInstalled, n.AgentHow, n.AgentWhy = "", true, "", "it can't be kept in a sandbox yet"
+	}
+	return n
+}
+
 func meshNames() []string {
 	var out []string
 	for n := range meshes {
@@ -227,8 +267,8 @@ func meshNames() []string {
 // methods are the daemon's calls that can fail or be slow.
 var methods = []string{"Snapshot", "Events", "Log", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
-	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "MacPermissions", "SSHStatus", "Machine", "Models", "ForwardLogin", "Hosts", "AddHost", "RemoveHost", "EnsureDaemon",
-	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning"}
+	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "ForwardLogin", "Hosts", "AddHost", "RemoveHost", "EnsureDaemon",
+	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}
 
 // gate holds the calls of some methods until it's told to answer them, in
 // any order.
@@ -325,7 +365,7 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		return &m.Snap.Cards[r.IntN(len(m.Snap.Cards))]
 	}
 	text := func() string { return hostile[r.IntN(len(hostile))] }
-	switch r.IntN(24) {
+	switch r.IntN(27) {
 	case 0, 1, 2, 3:
 		c := card()
 		c.State, c.StateReason, c.StartError = states[r.IntN(len(states))], nil, ""
@@ -419,6 +459,28 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		m.Lines = append(m.Lines, aui.LogLine{ID: int64(1000 + len(m.Lines)), At: time.Now(), Kind: "state", Agent: "web", Who: text(), What: text()})
 	case 23:
 		m.Snap.Warnings = []string{text()}
+	case 24: // a login goes, or comes back
+		c := card()
+		m.Needs, m.Seen = maps.Clone(m.Needs), fmt.Sprint(r.IntN(1000))
+		if m.Needs == nil {
+			m.Needs = map[string]*signin.Need{}
+		}
+		if m.Needs[c.Address] != nil {
+			delete(m.Needs, c.Address)
+		} else {
+			m.Needs[c.Address] = need(c.Address, r.IntN(60))
+		}
+	case 25: // a sign-in goes on
+		for _, x := range m.SignIns {
+			x.Exited, x.Code = r.IntN(2) == 0, r.IntN(2)
+			if x.Exited && r.IntN(2) == 0 {
+				x.Found, m.Needs = "~/.codex/auth.json", nil
+			}
+		}
+	case 26:
+		c := card()
+		c.StateReason, c.OwnLogin = ptr(string([]state.Reason{state.ReasonNoLogin, state.ReasonLoginRefused, state.ReasonSignIn}[r.IntN(3)])), r.IntN(2) == 0
+		c.State = []state.State{state.Error, state.Blocked}[r.IntN(2)]
 	}
 }
 

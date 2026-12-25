@@ -188,6 +188,7 @@ type agent struct {
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
 	upAt              time.Time             // when its harness last came up
+	closeAll          bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
 	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
 	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
 	titleState        string                // the status the harness's window title last said (Status.Title)

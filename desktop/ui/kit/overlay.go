@@ -111,7 +111,8 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 		})
 	}
 	if d.Pinned != nil {
-		d.Pinned()
+		// An error of any length leaves room for the body, and the buttons.
+		ui.ScrollView().Style(Wide, s.NoShrink(true), s.MaxHeight(170)).Children(d.Pinned)
 	}
 	if d.Footer != nil {
 		ui.Row().Style(Row, Wide, s.NoShrink(true), s.Justify(s.End), s.Gap(8), s.Padding(12, 16), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Background(AccentHalf)).Children(d.Footer)

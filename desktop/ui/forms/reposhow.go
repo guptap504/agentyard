@@ -68,7 +68,7 @@ func repoChange(c core.RepoChange) {
 			}
 			kit.Badge(tone, word)
 			if c.Why != "" {
-				ui.Text(c.Why).Style(kit.Small)
+				ui.Text(c.Why).Style(kit.Small, s.MinWidth(0))
 			}
 		})
 		old := func(label string) { repoText(label, c.Old, true) }

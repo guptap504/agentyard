@@ -53,6 +53,7 @@ func Sample() *Mesh {
 	mobile := card("mobile", "", state.Error, "iOS and Android app")
 	mobile.StateReason, mobile.StartError = ptr("start_failed"), "the folder ~/code/mobile isn't there"
 	infra := card("infra", "devbox", state.Idle, "Terraform and deploys")
+	infra.Allows = &registry.Allows{From: []string{}, To: []string{"api"}, All: true}
 	infra.ApprovalRequired, infra.Inbox = true, &registry.Inbox{AwaitingApproval: 1}
 	etl := card("etl", "devbox", state.Stopped, "")
 

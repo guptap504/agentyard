@@ -106,7 +106,7 @@ func (f *finder) bar(a *app.App, t *app.Term) {
 			in.Focus()
 			in.SetTextSelection(0, len([]rune(f.text.Peek())))
 		}
-		in.AutoFocus()
+		a.TakeFocus(in.Valid, func() bool { in.Focus(); return true }) // made again after a bug, a dialog may be over it
 		changed(f.again.Get, func(int) { focus() })
 		ui.Watch(f.text.Get, func(q, _ string) { t.Find(q) })
 		ui.Text(func() string { return count(f.text.Get(), t.Found.Get()) }).Role(ui.RoleStatus).

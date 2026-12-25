@@ -62,5 +62,32 @@ func runPeer(args []string, env Env, add bool) error {
 		return nil
 	}
 	fmt.Fprintf(env.Stdout, "updated peers in %s (%s); agentyard list shows them\n", file, strings.Join(did, ", "))
+	if add {
+		env.sayAllowThere(changes)
+	}
 	return nil
+}
+
+// sayAllowThere says what the other machines of links must have in their
+// own mesh.yaml: a task between two needs both to allow it.
+func (env Env) sayAllowThere(changes []config.PeerChange) {
+	m, err := env.loadMesh()
+	if err != nil {
+		return
+	}
+	links, hosts := map[string][][2]string{}, []string{}
+	for _, c := range changes {
+		for _, addr := range []string{c.From, c.To} {
+			if a, err := config.ParseAddress(addr); err == nil && a.Host != "" {
+				if links[a.Host] == nil {
+					hosts = append(hosts, a.Host)
+				}
+				links[a.Host] = append(links[a.Host], [2]string{c.From, c.To})
+				break
+			}
+		}
+	}
+	for _, h := range hosts {
+		fmt.Fprintf(env.Stdout, "%s must allow it too, in its own mesh.yaml:\n  %s\n", h, strings.ReplaceAll(config.AllowThere(m.SelfName(), h, links[h]...), "\n", "\n  "))
+	}
 }

@@ -180,6 +180,11 @@ func TestPeerCommands(t *testing.T) {
 	if !strings.Contains(f.out.String(), "\t~/code/infra\t-\tfrontend\n") {
 		t.Errorf("list after peer:\n%s", f.out)
 	}
+	// One across machines says what the other's mesh.yaml needs.
+	if code := f.run("peer", "frontend", "trainer@devbox"); code != 0 || !strings.Contains(f.out.String(), "devbox must allow it too, in its own mesh.yaml:\n  projects: { frontend: { host: ") ||
+		!strings.Contains(f.out.String(), ": [trainer], trainer: [frontend@") {
+		t.Errorf("peer across machines: %d %s %s", code, f.out, f.err)
+	}
 	if code := f.run("peer", "frontend", "backend", "--one-way"); code != 0 || f.out.String() != "· frontend → backend: already allowed\nnothing to change in ~/.agentyard/mesh.yaml\n" {
 		t.Errorf("peer again: %d %q", code, f.out)
 	}

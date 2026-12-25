@@ -264,7 +264,11 @@ func next(r *rand.Rand, w *world, v view) Step {
 	pickOne := func(s []string) string { return s[r.IntN(len(s))] }
 	switch n := r.IntN(100); {
 	case n < 34:
-		return v.pick(r, "press")
+		s := v.pick(r, "press")
+		if s.Do == "press" && r.IntN(2) == 0 {
+			s.X = float32(r.IntN(24)) // the item of the menu it may open
+		}
+		return s
 	case n < 36:
 		return v.pick(r, "double")
 	case n < 37:
@@ -345,9 +349,24 @@ func (w *world) do(s Step) bool {
 	if at >= 0 {
 		mid = v.boxes[at].Shown.Center()
 	}
+	if w.SystemMenu() != nil {
+		w.CloseMenu() // the system's has the pointer and the keyboard until it's gone
+	}
+	choose := func(i int) {
+		if items := w.MenuPaths(); i < len(items) {
+			if err := w.ChooseMenuItem(items[i]...); err != nil {
+				w.t.Error(err)
+			}
+		} else if w.SystemMenu() != nil {
+			w.CloseMenu()
+		}
+	}
 	switch s.Do {
 	case "press":
 		w.ClickAt(mid)
+		if s.X > 0 { // the item of the menu that opens, from 1
+			choose(int(s.X) - 1)
+		}
 	case "double":
 		w.ClickAt(mid)
 		w.PressButton(mid, 0, 2)
@@ -372,13 +391,7 @@ func (w *world) do(s Step) bool {
 		w.Scroll(mid, s.X, s.Y)
 	case "menu":
 		w.RightClickAt(mid)
-		if items := w.MenuPaths(); len(items) > 0 && int(s.X) < len(items) {
-			if err := w.ChooseMenuItem(items[int(s.X)]...); err != nil {
-				w.t.Error(err)
-			}
-		} else if w.SystemMenu() != nil {
-			w.CloseMenu()
-		}
+		choose(int(s.X))
 	case "fill":
 		w.ClickAt(mid)
 		w.Key(selectAll())
@@ -542,8 +555,15 @@ func (w *world) calm() error {
 	if w.Daemon.Called("Down") {
 		return nil // agentyard stopped, or is about to: the app quits
 	}
-	if n := v.modals(); n > 1 { // a toast's button waits
-		return fmt.Errorf("%d dialogs over each other", n)
+	// A form's button asks about a login over the form, which goes on after.
+	if n := v.modals(); n > 2 || n > 1 && w.App.SignIn.Peek() == nil { // a toast's button waits
+		var names []string
+		for _, l := range v.layers {
+			if l.Modal && l.Box >= 0 {
+				names = append(names, fmt.Sprintf("%q", v.name(l.Box)))
+			}
+		}
+		return fmt.Errorf("%d dialogs over each other: %s", n, strings.Join(names, ", "))
 	}
 	// Nothing keeps the user: Escape closes what's open, and then the
 	// palette's keys work.
@@ -553,7 +573,11 @@ func (w *world) calm() error {
 		if look(w.Tester).modal() == 0 {
 			break
 		}
-		w.Key(0, ui.KeyEscape)
+		if q := w.App.SignIn.Peek(); q != nil && q.Run.Peek() != nil && !q.Run.Peek().Exited { // Escape is its terminal's
+			w.Key(w.App.Keys.Of(keys.CloseWindow))
+		} else {
+			w.Key(0, ui.KeyEscape)
+		}
 		if err := w.settle(); err != nil {
 			return err
 		}
@@ -770,6 +794,9 @@ func monkeyRun(t *testing.T, seed uint64, steps int, limit time.Duration, seen m
 }
 
 func TestMonkey(t *testing.T) {
+	was := app.SignInEvery
+	app.SignInEvery = 5 * time.Millisecond // a run lasts a second
+	defer func() { app.SignInEvery = was }()
 	if s := *seedFlag; s != 0 {
 		monkeyRun(t, s, *stepsFlag, time.Minute, map[string]int{})
 		return

@@ -131,7 +131,7 @@ func TestUIBackendNoDaemon(t *testing.T) {
 	if slices.Contains(s.Peers["backend"], "ops") || !slices.Contains(s.Peers["ops"], "backend") {
 		t.Errorf("peers after one-way unpeer %v", s.Peers)
 	}
-	if err := b.Remove(ctx, "ops"); err != nil {
+	if err := b.Remove(ctx, "ops", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range b.Snapshot(ctx).Cards {

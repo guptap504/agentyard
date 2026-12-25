@@ -30,6 +30,8 @@ const (
 	managePlanAdd      = "plan_add"      // ui.AddRequest → ui.AddPlan, Opaque a token
 	manageAdd          = "add"           // tokenParams → nameResult
 	manageRemove       = "remove"        // agentParams → {}
+	managePurge        = "remove_purge"  // agentParams → {}: remove, and delete its sandbox and state
+	manageRemoval      = "removal"       // agentParams → ui.Removal: what those take with them
 	manageSettings     = "settings"      // agentParams → ui.Settings
 	manageSaveSettings = "save_settings" // saveParams → {}
 	manageOwnLogin     = "own_login"     // ownLoginParams → {}
@@ -136,7 +138,7 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		delete(m.plans, p.Token)
 		m.mu.Unlock()
 		return nameResult{Name: pa.plan.Name}, nil
-	case manageRemove, manageSettings:
+	case manageRemove, managePurge, manageRemoval, manageSettings:
 		var p agentParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
@@ -144,10 +146,13 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		if err := m.ownAgent(p.Agent); err != nil {
 			return nil, err
 		}
-		if method == manageSettings {
+		switch method {
+		case manageSettings:
 			return m.b.Settings(p.Agent)
+		case manageRemoval:
+			return m.b.Removal(ctx, p.Agent)
 		}
-		return struct{}{}, m.b.Remove(ctx, p.Agent)
+		return struct{}{}, m.b.Remove(ctx, p.Agent, method == managePurge)
 	case manageSaveSettings:
 		var p saveParams
 		if err := json.Unmarshal(params, &p); err != nil {

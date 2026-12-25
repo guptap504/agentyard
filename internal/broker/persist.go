@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -92,6 +93,10 @@ type agentRecord struct {
 	// Isolation is what that instance runs in: mesh.yaml may say another
 	// since, and its sandbox still has to go.
 	Isolation string `json:"isolation,omitempty"`
+	// As is what it runs as, kept while it runs: mesh.yaml may not have it
+	// by the next start of the daemon (removed, or renamed), and it runs
+	// until it's stopped all the same.
+	As *runsAs `json:"as,omitempty"`
 	// The other tabs in its session (tabs.go), and under rex: vm the agent
 	// block a VM stop cut off, closed at the next start.
 	Tabs   map[string]string `json:"tabs,omitempty"`
@@ -116,6 +121,45 @@ type agentRecord struct {
 	// have heard more than it wrote. For a harness known by its hooks alone
 	// it's written before each hook is answered (keepLast).
 	Last *state.Last `json:"last,omitempty"`
+}
+
+// runsAs is what's needed of a running agent's spec to follow and stop it,
+// never to start it again.
+type runsAs struct {
+	Name        string             `json:"name"`
+	VMPrefix    string             `json:"vm_prefix,omitempty"`
+	Kind        spec.Kind          `json:"kind"`
+	Path        string             `json:"path,omitempty"`
+	Harness     string             `json:"harness"`
+	Model       string             `json:"model,omitempty"`
+	Permissions config.Permissions `json:"permissions"`
+	Session     string             `json:"session,omitempty"`
+	Rex         string             `json:"rex,omitempty"`
+	Tabs        string             `json:"tabs,omitempty"`
+	Lifecycle   string             `json:"lifecycle,omitempty"`
+}
+
+func runsAsOf(s *spec.Spec) *runsAs {
+	return &runsAs{Name: s.Name, VMPrefix: s.VMPrefix, Kind: s.Kind, Path: s.Path, Harness: s.Harness, Model: s.Model, Permissions: s.Permissions,
+		Session: s.Session, Rex: s.Rex, Tabs: s.Tabs, Lifecycle: s.Lifecycle}
+}
+
+// restoreRemoved makes the agents that ran when the daemon ended and that
+// mesh.yaml has no more: they run until they're stopped, and their sandbox
+// goes then, as if the daemon had never restarted. Callers hold mu.
+func (b *Broker) restoreRemoved(recs map[string]agentRecord) {
+	for addr, r := range recs {
+		x := r.As
+		if x == nil || r.Block.ID == "" || r.Worker != nil || b.agents[addr] != nil {
+			continue
+		}
+		s := &spec.Spec{Name: x.Name, VMPrefix: x.VMPrefix, Kind: x.Kind, Path: x.Path, Harness: x.Harness, Model: x.Model, Permissions: x.Permissions,
+			Session: x.Session, Rex: x.Rex, Tabs: x.Tabs, Lifecycle: x.Lifecycle, Isolation: r.Isolation}
+		if s.Address() != addr {
+			continue
+		}
+		b.agents[addr] = &agent{addr: addr, spec: s, want: s, m: state.New(), tabs: map[string]string{}, removed: true}
+	}
 }
 
 // pausedRecord is what agentyard pause holds.
@@ -186,6 +230,8 @@ func (b *Broker) recordLocked(a *agent) agentRecord {
 	}
 	if a.worker != nil {
 		rec.Worker = a.worker.record()
+	} else if a.block.ID != "" {
+		rec.As = runsAsOf(a.spec)
 	}
 	if only := statusOf(a.spec).HooksOnly(); (b.closed || only) && a.block.ID != "" {
 		rec.Last = a.m.Last(only)

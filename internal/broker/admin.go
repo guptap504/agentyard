@@ -30,6 +30,8 @@ type Admin interface {
 	// AddProject adds a project and returns its address.
 	AddProject(ctx context.Context, p wire.AddProjectParams) (string, error)
 	RemoveProject(ctx context.Context, agent string, purge bool) error
+	// Terminals are those agent has open, which its removal closes.
+	Terminals(ctx context.Context, agent string) (wire.Terminals, error)
 	Settings(ctx context.Context, agent string) (json.RawMessage, error)
 	// SetSettings changes the named keys of Settings's result.
 	SetSettings(ctx context.Context, agent string, changes map[string]json.RawMessage) error
@@ -231,6 +233,16 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 				return r, err
 			}
 			did = "removed " + p.Agent + " and deleted its VM, logins and history"
+		} else if held == nil {
+			// Its removal closes its terminals, and a person's shell is theirs
+			// to close (CloseTab).
+			if t, err := b.cfg.Admin.Terminals(ctx, p.Agent); err == nil && t.Open > t.ByAgents {
+				what := "remove project " + p.Agent + ", which closes your " + openTerminals(t.Open-t.ByAgents) + " there"
+				if len(t.Programs) > 0 {
+					what += " (running " + strings.Join(t.Programs, ", ") + ")"
+				}
+				return b.holdAdmin(caller, method, raw, what, "closing terminals you opened", p.Reason, nil), nil
+			}
 		}
 		return b.adminDone(caller, "remove_project", p.Agent, p.Reason, did, b.cfg.Admin.RemoveProject(ctx, p.Agent, p.Purge), held)
 

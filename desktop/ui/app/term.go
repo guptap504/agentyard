@@ -86,7 +86,7 @@ type TerminalOptions struct {
 	// OnHover gets the link under the pointer, "" once there is none.
 	OnHover func(link string)
 	OnZoom  func(steps int)
-	// Menu is what the app adds to its context menu.
+	// Menu is what the app adds to its context menu; nil adds nothing.
 	Menu func() []kit.MenuItem
 }
 
@@ -134,7 +134,10 @@ func (a *App) SignInTerminal(run core.SignInRun) *Term {
 	t.Terminal = a.opts.Terminal(TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.SignInAttach(run) },
 		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
-		Key:     func(ui.Modifiers, ui.Key) bool { return false },
+		// Every key is the sign-in's, Esc too, but the one that leaves it.
+		Key: func(mods ui.Modifiers, key ui.Key) bool {
+			return a.Keys.ActionOf(mods, key) == keys.CloseWindow && a.Key(mods, key)
+		},
 		OnState: func(s TermStatus) { a.Post(func() { t.Status.Set(s) }) },
 		OnFind:  t.Found.Set,
 		OnLink:  a.OpenLink,

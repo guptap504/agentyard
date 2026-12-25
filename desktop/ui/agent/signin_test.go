@@ -10,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/forms"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/signin"
@@ -97,18 +98,45 @@ func TestSignInThenStart(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 	r.Has("Stop signing in")
+	// The key that closes a tab is the way out, back to the choices, wherever
+	// the keyboard is.
+	for range 3 {
+		r.Key(ui.Shift, ui.KeyTab)
+	}
+	r.Press(keys.CloseWindow)
+	r.Settle()
+	r.Has(title)
+	if !r.Terms[0].Closed {
+		t.Error("its terminal stays")
+	}
+	r.Click("Sign in on this Mac")
+	r.Until("another terminal", func() bool { return len(r.Terms) > 1 })
 	run{exited: true, found: "~/.codex/auth.json"}.set(r)
 	r.Until("billing starts", func() bool { return strings.HasSuffix(calls(r, "Open"), "Open billing") })
 	r.Settle()
 	r.Hasnt("Sign in to Codex on this Mac")
 	r.Has("Signed in to Codex on this Mac")
 	r.Shots("signin-done")
-	if got := calls(r, "SignIn"); got != "SignIn start codex; SignIn end codex" {
+	if got := calls(r, "SignIn"); got != "SignIn start codex; SignIn end codex; SignIn start codex; SignIn end codex" {
 		t.Errorf("%s", got)
 	}
-	if !r.Terms[0].Closed {
+	if !r.Terms[1].Closed {
 		t.Error("its terminal stays")
 	}
+}
+
+// The choices a stopped sign-in goes back to may be old: it says when it
+// couldn't look again.
+func TestSignInStoppedUnseen(t *testing.T) {
+	r := lacking(t, nil)
+	ask(r)
+	r.Click("Sign in on this Mac")
+	r.Until("its terminal", func() bool { return len(r.Terms) > 0 })
+	r.Settle()
+	r.Daemon.Fail("SignIn", errors.New("devbox is away"))
+	r.Click("Stop signing in")
+	r.Settle()
+	r.Has(title, "Couldn't look for the login again: devbox is away")
 }
 
 func TestSignInThatFails(t *testing.T) {
@@ -318,4 +346,31 @@ func TestResidentsAskOnce(t *testing.T) {
 	if got := calls(r, "Start", "Open"); got != "" {
 		t.Errorf("started: %s", got)
 	}
+}
+
+// A start that fails for something else says so, beside the login's note.
+func TestStartFailsBesideTheLogin(t *testing.T) {
+	r := lacking(t, nil)
+	const lacks = "No Codex login was found on this Mac. Looked in: ~/.codex/auth.json"
+	r.Daemon.SetState("billing", state.Error, string(state.ReasonNoLogin))
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Needs = nil
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "billing" {
+				c.StartError = lacks
+			}
+		}
+	})
+	r.Refresh()
+	for _, method := range []string{"RepoSpec", "Open"} {
+		r.Daemon.Fail(method, errors.New("the disk is on fire"))
+		r.Click("Start billing")
+		r.Settle()
+		r.Has("the disk is on fire")
+		r.Daemon.Fail(method, nil)
+	}
+	r.Daemon.Fail("Open", errors.New("start failed: "+lacks))
+	r.Click("Start billing")
+	r.Settle()
+	r.Hasnt("start failed: ", "disk is on fire") // the note has it
 }

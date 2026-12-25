@@ -363,3 +363,36 @@ func TestPanicsCaught(t *testing.T) {
 		t.Fatal("it goes on")
 	}
 }
+
+// TestWindowFocusTold: a program that asked hears that the window lost the
+// keyboard and has it again, once each, and nothing from a terminal that
+// hasn't the focus.
+func TestWindowFocusTold(t *testing.T) {
+	loadLib(t)
+	term, conn := pair(t, Options{NoReplies: true})
+	other := ui.NewSignal("")
+	tt := newTester(func() {
+		show(term)
+		ui.TextInput(other).Label("other")
+	}, 420, 260)
+	tt.Frame()
+	term.Feed([]byte("\x1b[?1004h"))
+	conn.take(term)
+	told := func(when, want string) {
+		t.Helper()
+		if got := conn.take(term); got != want {
+			t.Errorf("%s: it got %q, not %q", when, got, want)
+		}
+	}
+	tt.SetFocused(false)
+	told("the window behind", "\x1b[O")
+	tt.SetFocused(false)
+	told("still behind", "")
+	tt.SetFocused(true)
+	told("in front again", "\x1b[I")
+	tt.Click("other")
+	told("the focus elsewhere", "\x1b[O")
+	tt.SetFocused(false)
+	tt.SetFocused(true)
+	told("there and back without the focus", "")
+}

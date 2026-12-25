@@ -171,6 +171,8 @@ func signInTerm(a *app.App, q *app.SignIn) {
 	ui.Box().Label("Sign-in terminal").Style(kit.Wide, s.Height(380), s.Radius(8), s.BorderWidth(1), s.BorderColor(kit.Ring), s.Overflow(s.Clip)).Children(t.View)
 	ui.Watch(func() bool { return a.Dark.Get() || a.TermDark.Get() }, func(on, _ bool) { t.SetDark(on) })
 	ui.Watch(a.TermSize.Get, func(n, _ float32) { t.SetSize(n) })
+	mods, key := a.Keys.Of(keys.CloseWindow) // with the keyboard on the button, too
+	ui.Shortcut(mods, key, q.Again)
 	t.SetShown(true)
 	t.Focus()
 }

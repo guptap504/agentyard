@@ -542,7 +542,8 @@ func (w *world) calm() error {
 	if w.Daemon.Called("Down") {
 		return nil // agentyard stopped, or is about to: the app quits
 	}
-	if n := v.modals(); n > 1 { // a toast's button waits
+	// A form's button asks about a login over the form, which goes on after.
+	if n := v.modals(); n > 2 || n > 1 && w.App.SignIn.Peek() == nil { // a toast's button waits
 		return fmt.Errorf("%d dialogs over each other", n)
 	}
 	// Nothing keeps the user: Escape closes what's open, and then the
@@ -553,7 +554,11 @@ func (w *world) calm() error {
 		if look(w.Tester).modal() == 0 {
 			break
 		}
-		w.Key(0, ui.KeyEscape)
+		if q := w.App.SignIn.Peek(); q != nil && q.Run.Peek() != nil && !q.Run.Peek().Exited { // Escape is its terminal's
+			w.Key(w.App.Keys.Of(keys.CloseWindow))
+		} else {
+			w.Key(0, ui.KeyEscape)
+		}
 		if err := w.settle(); err != nil {
 			return err
 		}
@@ -770,6 +775,9 @@ func monkeyRun(t *testing.T, seed uint64, steps int, limit time.Duration, seen m
 }
 
 func TestMonkey(t *testing.T) {
+	was := app.SignInEvery
+	app.SignInEvery = 5 * time.Millisecond // a run lasts a second
+	defer func() { app.SignInEvery = was }()
 	if s := *seedFlag; s != 0 {
 		monkeyRun(t, s, *stepsFlag, time.Minute, map[string]int{})
 		return

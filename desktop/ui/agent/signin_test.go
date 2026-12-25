@@ -98,7 +98,11 @@ func TestSignInThenStart(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 	r.Has("Stop signing in")
-	// The key that closes a tab is the way out, back to the choices.
+	// The key that closes a tab is the way out, back to the choices, wherever
+	// the keyboard is.
+	for range 3 {
+		r.Key(ui.Shift, ui.KeyTab)
+	}
 	r.Press(keys.CloseWindow)
 	r.Settle()
 	r.Has(title)

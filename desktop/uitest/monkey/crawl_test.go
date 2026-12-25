@@ -237,7 +237,10 @@ func (c *crawl) find(w *world, path []Step) {
 	}
 }
 
-// tabs says what Tab doesn't bring the keyboard to.
+// tabs says what Tab doesn't bring the keyboard to: from where it is, from the
+// messages in the corner, which have keys of their own (keys.Notices), and
+// back from there, as a terminal keeps Tab. The tabs of a list and the
+// choices of a group are one stop, with the arrows between them.
 func (c *crawl) tabs(w *world) []string {
 	v := look(w.Tester)
 	top := v.modal()
@@ -247,18 +250,44 @@ func (c *crawl) tabs(w *world) []string {
 			want[b.ID] = fmt.Sprintf("%v %s", b.Role, v.key(i, screen(w, v)))
 		}
 	}
-	for range len(want)*2 + 40 {
-		boxes, _ := w.Boxes()
-		for _, b := range boxes {
-			if b.Focused {
-				delete(want, b.ID)
+	group := func(boxes []ui.TestBox, i int) int {
+		for p := i; p >= 0; p = boxes[p].Parent {
+			if r := boxes[p].Role; r == ui.RoleTabList || r == ui.RoleRadioGroup {
+				return p
 			}
 		}
-		if len(want) == 0 {
-			break
+		return -1
+	}
+	walk := func(mods ui.Modifiers) {
+		for range len(v.boxes) {
+			boxes, _ := w.Boxes()
+			at := slices.IndexFunc(boxes, func(b ui.TestBox) bool { return b.Focused })
+			if at >= 0 {
+				delete(want, boxes[at].ID)
+				if g := group(boxes, at); g >= 0 {
+					for i, b := range boxes {
+						if group(boxes, i) == g {
+							delete(want, b.ID)
+						}
+					}
+				}
+			}
+			if len(want) == 0 || at >= 0 && boxes[at].Name == "Terminal" {
+				return
+			}
+			w.Key(mods, ui.KeyTab)
+			w.Frame()
 		}
-		w.Key(0, ui.KeyTab)
-		w.Frame()
+	}
+	walk(0)
+	if top == 0 && len(want) > 0 {
+		for i := range 8 {
+			for range i/2 + 1 { // the newest message, then the one before it…
+				w.Key(w.App.Keys.Of(keys.Notices))
+				w.Frame()
+			}
+			walk([]ui.Modifiers{0, ui.Shift}[i%2])
+		}
 	}
 	return slices.Sorted(maps.Values(want))
 }
@@ -488,12 +517,20 @@ func TestCrawl(t *testing.T) {
 		t.Logf("%s: %d things done, %d not yet, %v left", name, done, len(c.queue), left)
 		list("screens", slices.Collect(maps.Keys(c.screens)))
 		list("do nothing", c.idle)
+		if len(c.quiet)+len(c.noTab) > 0 {
+			t.Fail()
+		}
 		list("fail without a word", c.quiet)
 		list("aren't reached by Tab", c.noTab)
 		list("weren't there again", gone)
 		list("were covered", slices.Collect(maps.Keys(c.covered)))
 		if *crawlLog {
 			list("reached", slices.Collect(maps.Keys(c.seen)))
+		}
+	}
+	for m := range asked {
+		if !slices.Contains(methods, m) {
+			t.Errorf("%s is called, and isn't one of methods: it never fails here", m)
 		}
 	}
 	if long > 0 {

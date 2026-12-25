@@ -39,6 +39,9 @@ type (
 	SSHStatus           = sshagent.Status
 	Toolchain           = detect.Found
 	Task                = wire.Task
+	Removal             = ui.Removal
+	Purge               = ui.Purge
+	Terminals           = wire.Terminals
 )
 
 // Log is audit entries after id (0: the latest limit), oldest first.

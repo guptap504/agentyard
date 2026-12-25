@@ -267,7 +267,7 @@ func meshNames() []string {
 // methods are the daemon's calls that can fail or be slow.
 var methods = []string{"Snapshot", "Events", "Log", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
-	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "MacPermissions", "SSHStatus", "Machine", "Models", "ForwardLogin", "Hosts", "AddHost", "RemoveHost", "EnsureDaemon",
+	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "ForwardLogin", "Hosts", "AddHost", "RemoveHost", "EnsureDaemon",
 	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}
 
 // gate holds the calls of some methods until it's told to answer them, in

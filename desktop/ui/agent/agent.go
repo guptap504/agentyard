@@ -29,11 +29,13 @@ type view struct {
 	find  finder
 	rates map[string]*progress.Rate // each download's speed, by agent and step
 	speed map[string]float64
+	// removing is the agent that's asked to be removed, nil for none.
+	removing *ui.Signal[*removal]
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{},
+	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{}, removing: ui.NewSignal[*removal](nil),
 		find: finder{open: ui.NewSignal(false), text: ui.NewSignal(""), again: ui.NewSignal(0)}}
 	return app.Feature{
 		Name:       "agent",
@@ -83,6 +85,7 @@ func New(a *app.App) app.Feature {
 			v.settings()
 			v.repoSpec()
 			v.signIn()
+			v.removeDialog()
 		},
 		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.show(a) }},
 		Start: func() {
@@ -138,34 +141,6 @@ func (v *view) restart(agent string) {
 		return
 	}
 	v.a.ConfirmNewVM(agent, x.NewVM, func() { v.a.Restart(agent) })
-}
-
-func (v *view) remove(agent string) {
-	x := v.a.PeekAgent(agent)
-	if x == nil {
-		return
-	}
-	where, folder := "mesh.yaml", ""
-	if h := app.Host(x.Card); h != "" {
-		where = h + "'s mesh.yaml (and this computer's list)"
-	}
-	if x.Path != nil && *x.Path != "" {
-		folder = " (" + *x.Path + ")"
-	}
-	action, lost := "Remove", ""
-	if names := v.a.Unsaved(agent); len(names) > 0 {
-		action = "Discard and remove"
-		lost = "Your changes to " + app.Files(names) + " aren't saved, and removing it forgets them.\n\n"
-	}
-	v.a.Confirm(app.Confirm{
-		Title: "Remove " + agent + "?",
-		Body: lost + "Its agent stops and its entry leaves " + where + ". The project folder" + folder + " stays, and so does what agentyard keeps for the agent: " +
-			"its saved state (history, logins) and its sandbox, if it has one. Adding the folder again picks them up; agentyard remove --purge deletes them.",
-		Action: action, Danger: true,
-		Run: func() {
-			v.a.Act("Removing "+agent, func() error { return v.a.Core.Remove(agent) }, func() { v.a.Discard(agent) })
-		},
-	})
 }
 
 // rate keeps a download's speed from its ticks.

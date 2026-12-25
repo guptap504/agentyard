@@ -501,7 +501,7 @@ func Run(ctx context.Context, o Options) error {
 		if o.RexServer != "" {
 			unrecorded = rexAddr // told which server to use, as older daemons likely were
 		}
-		bcfg.Servers = &broker.Servers{Own: rexAddr, Unrecorded: unrecorded, Dial: func(addr string) driver.Rex {
+		bcfg.Servers = &broker.Servers{Own: rexAddr, Named: o.RexServer != "", Unrecorded: unrecorded, Dial: func(addr string) driver.Rex {
 			if addr == "" {
 				return rex.New() // your default server: never started, only followed
 			}
@@ -1220,6 +1220,20 @@ func (d *Daemon) Shell(ctx context.Context, p control.ShellParams) (control.Shel
 	}
 	res.Window, res.WindowID, res.Block, res.Host = o.Label, o.Block.Window, o.Block.ID, o.Host
 	return res, nil
+}
+
+// Terminals are what one of this machine's agents has open besides its
+// harness; with p.Close it's stopped and they're closed. One the daemon
+// doesn't know has none.
+func (d *Daemon) Terminals(ctx context.Context, p control.TerminalsParams) (wire.Terminals, error) {
+	if !p.Close {
+		return d.Broker.Terminals(ctx, p.Agent)
+	}
+	if !d.Has(p.Agent) {
+		return wire.Terminals{}, nil
+	}
+	d.log.Info("stop requested, for its removal", "agent", p.Agent)
+	return d.Broker.StopAndClose(ctx, p.Agent)
 }
 
 // Tabs reads, opens or closes one of an agent's tabs: here, or for an

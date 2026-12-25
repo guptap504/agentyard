@@ -33,6 +33,9 @@ type Servers struct {
 	// Own is the address of Config.Rex, recorded with each block started
 	// on it.
 	Own string
+	// Named says somebody named Own (-S, $AGENTYARD_REX_SERVER), so that it
+	// may hold sessions that aren't agentyard's.
+	Named bool
 	// Unrecorded is where a block whose record names no server is: a
 	// daemon older than agentyard's own server started it on your default
 	// server (""), or on Own when the daemon is told which server to use.

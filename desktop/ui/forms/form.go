@@ -42,6 +42,7 @@ type Form struct {
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
 	Allow, Toolchains                         *ui.Signal[[]string]
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
+	more                                      *ui.Signal[bool] // a new agent's "More options" show
 	mounts                                    *ui.Signal[[]*mount]
 	servers                                   *ui.Signal[[]*server]
 	models                                    *app.Load[[]core.Choice]
@@ -68,7 +69,7 @@ func New(a *app.App) *Form {
 		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
 		Allow: list(), Toolchains: list(), layers: list(),
-		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false),
+		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false), more: ui.NewSignal(false),
 		mounts: ui.NewSignalFunc([]*mount(nil), nil), servers: ui.NewSignalFunc([]*server(nil), nil),
 		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
 		modelsOf: ui.NewSignal([2]string{}),
@@ -83,6 +84,7 @@ func New(a *app.App) *Form {
 func (f *Form) Open(agent, host string, v core.Settings) {
 	f.agent.Set(agent)
 	f.Tab.Set(TabAgent)
+	f.more.Set(false)
 	f.Machine.At(host)
 	f.from = v
 	f.Harness.Set(v.Harness)
@@ -318,6 +320,9 @@ func (f *Form) Ready() bool {
 	p := ui.Untrack(func() at { t, of, why := f.problem(); return at{t, of, why} })
 	if p.why != "" {
 		f.Tab.Set(p.tab)
+		if p.tab == TabAgent {
+			f.more.Set(true)
+		}
 		f.a.Post(func() { // once the tab shows
 			if el, ok := f.spots[p.of]; ok {
 				el.Focus(ui.FocusOptions{FocusVisible: true})
@@ -354,10 +359,14 @@ func (f *Form) BlockedNote() {
 // Options change what Tabs shows.
 type Options struct {
 	// Lead is first on the first tab: a new agent's folder and name, with
-	// Harness, which then isn't among the rest.
+	// Harness. The tab's rest is then folded under "More options".
 	Lead func()
-	// Tools is on the first tab after who the agent is.
-	Tools func()
+	// Peers and Tools are in there, before and after who the agent is, and
+	// Set says in a few words what's chosen in them.
+	Peers, Tools func()
+	Set          func() []string
+	// Asks says that Tools needs an answer.
+	Asks func() bool
 }
 
 // PickHarness is the field of which coding agent it is, for a Lead.
@@ -377,10 +386,12 @@ func (f *Form) Tabs(o Options) {
 	}
 	kit.Tabs(f.Tab, "Settings", []kit.Tab{
 		{Label: "Agent", Icon: icon.Agent, Mark: at(TabAgent, nil), View: page(func() {
-			if o.Lead != nil {
-				o.Lead()
+			if o.Lead == nil {
+				f.agentTab(o)
+				return
 			}
-			f.agentTab(o)
+			o.Lead()
+			f.moreOptions(o)
 		})},
 		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(f.IsolationAndLogin)},
 		{Label: "Access", Icon: icon.Network, Mark: at(TabAccess, nil), View: page(f.accessTab)},
@@ -499,7 +510,85 @@ func (f *Form) only(why string) func() string {
 	}
 }
 
+// moreOptions folds what a new agent has defaults for, and says in a line
+// what's set there. It opens by itself when something in it needs an answer.
+func (f *Form) moreOptions(o Options) {
+	ui.Watch(func() bool {
+		t, _, why := f.problem()
+		return why != "" && t == TabAgent || f.runsProblem() != "" || o.Asks != nil && o.Asks()
+	}, func(asks, _ bool) {
+		if asks {
+			f.more.Set(true)
+		}
+	})
+	set := func() string {
+		if f.more.Get() {
+			return ""
+		}
+		said := f.whoSet()
+		if o.Set != nil {
+			said = append(o.Set(), said...)
+		}
+		return Upper(strings.Join(append(said, f.workSet()...), " · "))
+	}
+	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
+		ui.ButtonBase().Label("More options").Expanded(f.more.Get).OnClick(func() { f.more.Set(!f.more.Peek()) }).
+			Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(6), s.Height(32), s.Radius(6), s.FontSize(14), s.FontWeight(s.Medium), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+			ui.Show(f.more.Get, func() { ui.Icon(icon.ChevronDown).Style(kit.I14, kit.Muted) }, func() { ui.Icon(icon.ChevronRight).Style(kit.I14, kit.Muted) })
+			ui.Text("More options")
+			ui.Text(set).Style(kit.Grow, s.MinWidth(0), s.MaxLines(1), s.FontWeight(s.Regular), s.FontSize(12), kit.Muted, s.MarginLeft(6)).TooltipTruncated()
+		})
+		ui.Show(f.more.Get, func() { ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() { f.agentTab(o) }) })
+	})
+}
+
+// whoSet and workSet say what's chosen under "Who it is" and "How it takes
+// work".
+func (f *Form) whoSet() []string {
+	var out []string
+	if m := strings.TrimSpace(f.Model.Get()); m != "" {
+		out = append(out, "model "+m)
+	}
+	if strings.TrimSpace(f.Description.Get()) != "" {
+		out = append(out, "a description")
+	}
+	if strings.TrimSpace(f.Instructions.Get()) != "" {
+		out = append(out, "instructions")
+	}
+	return out
+}
+
+func (f *Form) workSet() []string {
+	var out []string
+	add := func(x string) {
+		if x != "" {
+			out = append(out, x)
+		}
+	}
+	add(map[string]string{"resident": "always on", "on-demand": "on demand", "ephemeral": "a fresh VM for each task"}[f.Lifecycle.Get()])
+	if t := strings.TrimSpace(f.IdleTimeout.Get()); t != "" && f.Lifecycle.Get() != "resident" {
+		add("stops after " + t + " idle")
+	}
+	add(map[string]string{"auto": "takes tasks at once", "ask": "asks before a task", "queue": "tasks wait till you've left"}[f.Inbound.Get()])
+	add(map[string]string{"true": "you approve each task", "false": "tasks need no approval"}[f.Approval.Get()])
+	return out
+}
+
+// runsProblem is why it can't run as chosen where it's contained now.
+func (f *Form) runsProblem() string {
+	if f.Lifecycle.Get() != "ephemeral" {
+		return ""
+	}
+	if why := noWorkers(f.iso()); why != "" {
+		return "Ephemeral: " + why + ". Pick another, or a microVM."
+	}
+	return ""
+}
+
 func (f *Form) agentTab(o Options) {
+	if o.Peers != nil {
+		o.Peers()
+	}
 	kit.Section(icon.Agent, "Who it is", "", func() {
 		if o.Lead == nil {
 			f.harness()
@@ -516,12 +605,7 @@ func (f *Form) agentTab(o Options) {
 		o.Tools()
 	}
 	kit.Section(icon.Messages, "How it takes work", "", func() {
-		kit.Field{Label: "Runs", Icon: icon.Power, Error: func() string {
-			if why := noWorkers(f.iso()); why != "" && f.Lifecycle.Get() == "ephemeral" {
-				return "Ephemeral: " + why + ". Pick another, or a microVM."
-			}
-			return ""
-		}}.Show(func() {
+		kit.Field{Label: "Runs", Icon: icon.Power, Error: f.runsProblem}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
 				return pick("on demand, unless the project or your defaults say otherwise",
 					kit.Option{Value: "resident", Label: "Always on", Detail: "starts with agentyard and keeps running (lifecycle: resident)", Icon: icon.Power},

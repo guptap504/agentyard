@@ -155,6 +155,11 @@ func (w *world) form(c cell, dir string) error {
 	if err := w.fill(in("textField", "Name"), c.Name); err != nil {
 		return err
 	}
+	if len(c.Peers) > 0 || c.Model != "" || c.Runs != "" {
+		if err := w.click(in("button", "More options")); err != nil {
+			return err
+		}
+	}
 	for _, p := range c.Peers {
 		if err := w.click(want{Role: "button", Label: p, In: "Peers"}); err != nil {
 			return err

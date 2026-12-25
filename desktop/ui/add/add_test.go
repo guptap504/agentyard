@@ -42,8 +42,12 @@ func TestAddHere(t *testing.T) {
 	}
 	r.Click("Choose…")
 	r.Has("Left empty, it's my-shop, from the folder")
-	r.Until("the folder's toolchain", func() bool { return r.HasText("in go.mod") })
+	r.Until("the folder's toolchain", func() bool { return r.HasText("Go, from go.mod") })
+	r.Hasnt("Description", "How it takes work", "Runs")
 	r.Shots("add-project")
+	r.Click("More options")
+	r.Has("in go.mod")
+	r.Shots("add-project-more")
 	r.Fill("Description", "Sells things")
 	r.Click("Review")
 	r.Has("Add my-shop?", "/code/My Shop", "smolvm microVM (automatic)", "The login already on this computer", "Go 1.27", "Description", "It adds this to ~/.agentyard/mesh.yaml, then the settings under Also")
@@ -235,6 +239,7 @@ func TestAddTriedAgain(t *testing.T) {
 	r.Has("the link went down before the answer", "Its folder is all it needs")
 	r.Daemon.Fail("Add", nil)
 	r.Daemon.Fail("PlanAdd", errors.New("worked out again"))
+	r.Click("More options")
 	r.Fill("Description", "Sells things.")
 	r.Click("Add and start")
 	r.Has("worked out again")
@@ -279,7 +284,9 @@ func TestNoIsolation(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
-	r.Has("Isolation: No isolation (automatic)", "With no isolation it uses its machine's own tools")
+	r.Has("Isolation: No isolation (automatic)")
+	r.Click("More options")
+	r.Has("With no isolation it uses its machine's own tools")
 	r.Click("Change")
 	r.Has("Automatic means no isolation here", "The agent runs as you", "Unavailable: the download failed.")
 	r.Shots("add-none")
@@ -437,6 +444,7 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
+	r.Click("More options")
 	r.Fill("Description", "x")
 	r.Sys.Answer = func(q native.Question) int { return q.Cancel }
 	r.Key(0, ui.KeyEscape)
@@ -463,11 +471,49 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	}
 }
 
+// What has defaults is folded, says in a line what's set there, opens when
+// something in it needs an answer, and is folded again for the next form.
+func TestMoreOptions(t *testing.T) {
+	r := rig(t)
+	open := func() {
+		r.App.AddProject.Set(&app.AddProject{})
+		r.Settle()
+		r.Has("Folder", "Name", "Agent", "Isolation: smolvm microVM (automatic)", "More options")
+		r.Hasnt("How it takes work", "Model", "Description", "Toolchains", "Runs")
+	}
+	open()
+	r.Fill("Folder", "~/code/new")
+	r.Click("More options")
+	r.Click("web")
+	r.Fill("Model", "big-1")
+	r.Fill("Instructions", "Run make test.")
+	r.Click("Isolation & login")
+	r.Click("Agent")
+	r.Has("Instructions") // still open
+	r.Click("More options")
+	r.Has("Messages web · ", "model big-1 · instructions")
+	r.Hasnt("Instructions")
+	r.Click("More options")
+	r.Fill("Model", "big 1")
+	r.Click("More options")
+	r.Hasnt("Model")
+	r.Click("Its model ID has a space in it.")
+	r.Settle()
+	if !r.Focused("Model") {
+		t.Error("the model isn't at the keyboard")
+	}
+	r.Fill("Model", "")
+	r.App.AddProject.Set(nil)
+	r.Settle()
+	open()
+}
+
 // The model comes from the harness, asked where it runs.
 func TestModels(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Models = []uib.Choice{{ID: "big-1", Label: "Big"}} })
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
+	r.Click("More options")
 	r.Click("Ask it")
 	r.Has("1 model listed by ")
 	r.Daemon.Fail("Models", errors.New("not signed in"))

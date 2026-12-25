@@ -425,7 +425,9 @@ func (p *project) dialog() {
 		}
 		return "Its folder is all it needs: the rest has defaults, and can be changed later. Nothing in the folder changes."
 	}, Body: func() {
-		ui.Show(p.planned, func() { p.review(file) }, func() { p.form.Tabs(forms.Options{Lead: p.lead, Tools: p.tools}) })
+		ui.Show(p.planned, func() { p.review(file) }, func() {
+			p.form.Tabs(forms.Options{Lead: p.lead, Peers: p.peersField, Tools: p.tools, Set: p.chosen, Asks: func() bool { return p.found.Err.Get() != "" }})
+		})
 		p.follow()
 	}, Footer: p.footer}.Show(p.open)
 }
@@ -511,12 +513,35 @@ func (p *project) lead() {
 		})
 		p.form.PickHarness()
 		p.form.Summary()
-		ui.Show(func() bool { return p.host() == "" && len(p.others()) > 0 }, func() {
-			kit.Field{Label: "Peers", Icon: icon.Peers, Hint: "It and these may message each other, both ways. Change it later in Peers."}.Show(func() {
-				kit.PickChips(p.peers, "Peers", p.others)
-			})
+	})
+}
+
+func (p *project) peersField() {
+	ui.Show(func() bool { return p.host() == "" && len(p.others()) > 0 }, func() {
+		kit.Field{Label: "Peers", Icon: icon.Peers, Hint: "It and these may message each other, both ways. Change it later in Peers."}.Show(func() {
+			kit.PickChips(p.peers, "Peers", p.others)
 		})
 	})
+}
+
+// chosen says what's set among the peers and tools: "Go, from go.mod".
+func (p *project) chosen() []string {
+	var out []string
+	if to := p.peers.Get(); len(to) > 0 && p.host() == "" {
+		out = append(out, "messages "+strings.Join(to, ", "))
+	}
+	if forms.IsolationOf(p.form.Machine.Get(), p.form.Isolation.Get()) == "none" {
+		return out // it uses its machine's own
+	}
+	found := p.found.Value.Get()
+	for _, k := range slices.Sorted(slices.Values(p.form.Toolchains.Get())) {
+		name := forms.ToolchainNames([]string{k})
+		if from := found[k]; from != "" {
+			name += ", from " + from
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // tools are the languages its sandbox gets: ticked by what the folder has.

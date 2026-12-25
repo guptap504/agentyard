@@ -95,6 +95,11 @@ func TestDropDownStaysInWindow(t *testing.T) {
 		r.Scroll(ui.Point{X: 300, Y: 250}, 0, dy)
 		r.Settle()
 	}
+	if err := r.Focus("More options"); err != nil {
+		t.Fatal(err)
+	}
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
 	at, _ := r.AccessNamed("Runs")
 	for range 40 {
 		if at, _ = r.AccessNamed("Runs"); at.Bounds.Y > 200 && at.Bounds.Y < 350 {

@@ -57,6 +57,7 @@ func TestRealDaemon(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{})
 	wait("the form", func() bool { return r.HasText("Isolation: ") && !r.HasText("Asking") })
 	r.Fill("Folder", dir)
+	click("More options")
 	r.Fill("Description", "a throwaway")
 	click("Isolation & login")
 	click("No isolation")

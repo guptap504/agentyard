@@ -39,6 +39,7 @@ func TestListsWhatIsThere(t *testing.T) {
 	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
 	r.Settle()
 	r.Fill("Folder", "~/shop")
+	r.Click("More options")
 	r.Fill("Description", "Sells things.")
 	r.Click("Isolation & login")
 	r.Click("Login of " + forms.Here())

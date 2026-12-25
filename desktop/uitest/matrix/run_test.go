@@ -185,7 +185,7 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 
 // replies answers a question in an agent's window: key by key, and the next
 // only once the window shows that the one before did something. The app drops
-// what's typed before its terminal shows the window, and this test, which
+// what's typed before its terminal shows the window or in its first moment, and this test, which
 // reads the window from Rex, may see the question sooner than the app does.
 // That may still be drawing it, so any change isn't enough where the question
 // has its answers to choose from (ask.Chosen).
@@ -204,8 +204,11 @@ func (w *world) replies(c cell, a ask) error {
 				if a.Chosen != "" && i == len(keys)-2 {
 					moved = regexp.MustCompile(a.Chosen).MatchString(now)
 				}
+				if i == len(keys)-1 {
+					moved = !strings.Contains(now, a.Sees)
+				}
 			}
-			if moved || i == len(keys)-1 {
+			if moved {
 				break
 			}
 			if try == 4 {

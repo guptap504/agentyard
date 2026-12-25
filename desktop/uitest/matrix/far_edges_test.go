@@ -37,7 +37,11 @@ func TestRemoteEdges(t *testing.T) {
 		if err := errors.Join(w.click(button("Add a machine…")), w.fill(field("SSH host"), "far"), w.fill(field("Name"), farHost), w.click(button(setUp))); err != nil {
 			return "", err
 		}
-		time.Sleep(1500 * time.Millisecond)
+		if w.far.set.SSH != "" {
+			time.Sleep(1500 * time.Millisecond)
+		} else {
+			time.Sleep(200 * time.Millisecond) // it's all set up in a second here
+		}
 		n := w.far.cut(false)
 		if _, err := w.find(button("Try again"), 2*time.Minute); err != nil {
 			return "", errors.Join(err, errors.New(tail(w.texts(), 600)))

@@ -404,7 +404,17 @@ func hostTool() *harness.HostInstall {
 // Ensure checks the machine and installs what's missing. rep gets a line
 // per step. A machine where no sandbox can run isn't an error: the
 // manifest says why, and agents that need one say so when they start.
+//
+// One runs at a time in a home, whichever program's: the app sets a new
+// machine up as it opens, and a project added meanwhile starts a daemon,
+// which needs the same. The later one finds what the first installed, rather
+// than unpack it again over programs that run by then (Windows refuses that).
 func Ensure(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, error) {
+	done, err := alone(ctx, o.Home)
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer done()
 	return run(ctx, o, rep, true)
 }
 

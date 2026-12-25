@@ -580,6 +580,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 			startErr = "no SessionStart; its window shows: " + a.launchErr
 		}
 	}
+	if a.cutShort && st == state.Stopped && !a.stoppedByUser && !a.relaunch {
+		st, why, startErr = state.Error, state.ReasonStartFailed, cutShort
+	}
 	if st == state.Error && why == state.ReasonNone && startErr == "" {
 		startErr = a.harnessErr
 	}

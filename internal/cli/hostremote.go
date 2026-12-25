@@ -132,7 +132,10 @@ for ($n = 0; $n -lt 40 -and (Test-Path -LiteralPath $d); $n++) {
   if ($n) { Start-Sleep -Milliseconds 250 }
   try { [IO.Directory]::Delete($d, $true) } catch { }
 }
-if (Test-Path -LiteralPath $d) { [Console]::Error.WriteLine('some of its files are in use'); exit 5 }`)
+if (Test-Path -LiteralPath $d) {
+  $by = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$d\", 'OrdinalIgnoreCase') } | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', '
+  [Console]::Error.WriteLine('some of its files are in use' + $(if ($by) { " by $by" })); exit 5
+}`)
 }
 func (winRemote) sum(p string) string {
 	return powershell(`$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 -LiteralPath ` + psString(p) + `).Hash.ToLower()`)
@@ -187,14 +190,15 @@ func windowsOf(out string) (arch, home string, ok bool) {
 }
 
 // powershell is a command line that runs script in Windows PowerShell,
-// from cmd.exe or PowerShell alike: encoded, so neither quotes it.
+// from cmd.exe or PowerShell alike: encoded, so neither quotes it. Without
+// the rest it would write its progress, and errors too, as XML.
 func powershell(script string) string {
-	u := utf16.Encode([]rune(script))
+	u := utf16.Encode([]rune("$ProgressPreference='SilentlyContinue'; " + script))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
-	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
+	return "powershell -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
 }
 
 // psString is s as a PowerShell string literal.

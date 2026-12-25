@@ -109,6 +109,8 @@ func (f *far) reach(rep *progress.Reporter) error {
 				goos, arch, ok, err = "windows", a, true, nil
 				f.rem = winRemote{user: home, arch: a, dir: ownDir}
 			}
+		} else if exit := (interface{ ExitCode() int })(nil); errors.As(werr, &exit) && (exit.ExitCode() == 255 || exit.ExitCode() < 0) {
+			err = werr // ssh's own, not that Windows has no uname
 		}
 	}
 	if goos == "darwin" {

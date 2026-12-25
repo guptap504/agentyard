@@ -536,3 +536,30 @@ func TestLastLineOfAMissingProgram(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+type sshEnded int
+
+func (e sshEnded) Error() string { return "exit status 255: Network is unreachable" }
+func (e sshEnded) ExitCode() int { return int(e) }
+
+// A Windows machine that goes away between the two questions isn't said to
+// lack uname.
+func TestGoneAfterUname(t *testing.T) {
+	old := sshRun
+	t.Cleanup(func() { sshRun = old })
+	for code, want := range map[int]string{255: "unreachable", -1: "unreachable", 1: "uname"} {
+		sshRun = func(_ context.Context, args []string, _ io.Reader, _ io.Writer) error {
+			if args[len(args)-1] == "uname -sm" {
+				return errors.New("exit status 1: 'uname' is not recognized")
+			}
+			return sshEnded(code)
+		}
+		err := newFar(context.Background(), "pc", nil).reach(progress.NewReporter(nil, "pc", progress.OpSetup, nil))
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d: %v", code, err)
+		}
+	}
+	if s := script(probeWindows); !strings.HasPrefix(s, "$ProgressPreference='SilentlyContinue'") || !strings.Contains(probeWindows, "-OutputFormat Text") {
+		t.Errorf("its errors come as XML: %s %s", probeWindows, s)
+	}
+}

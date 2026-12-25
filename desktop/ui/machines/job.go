@@ -340,7 +340,7 @@ func (d *adding) form() {
 			if d.own.Get() {
 				return "Copies agentyard for that machine's system and processor to ~/.agentyard/bin, in place of the one there, and restarts it. Its agents keep running."
 			}
-			return "Makes a folder there that's yours alone (~/.agentyard-… and six letters), with an agentyard of its own. If its owner uses agentyard too, neither sees the other's agents. Removing the machine deletes that folder."
+			return "Makes a folder there that's yours alone (~/.agentyard- and six letters or digits), with an agentyard of its own. If its owner uses agentyard too, neither sees the other's agents. Removing the machine deletes that folder."
 		})
 		ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(6)).Children(func() {
 			ui.Text("•")

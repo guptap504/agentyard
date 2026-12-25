@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // proc is a process, with the environment it was started with.
@@ -63,6 +64,13 @@ func procs() ([]proc, error) {
 func inSlice(pid string) bool {
 	b, _ := os.ReadFile(filepath.Join("/proc", pid, "cgroup"))
 	return strings.Contains(string(b), slice)
+}
+
+// older says that what started at a did so before b, or that it isn't known.
+func older(a, b string) bool {
+	x, err := time.Parse(time.ANSIC, a)
+	y, err2 := time.Parse(time.ANSIC, b)
+	return err != nil || err2 != nil || x.Before(y)
 }
 
 // become is cmd in place of this process.

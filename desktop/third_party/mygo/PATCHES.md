@@ -37,6 +37,7 @@
 | A tip that moves as a view is made | A dialog whose field takes the focus moved the tooltip on screen, which was reported as a signal written while a view is made | `ui/tooltip.go` | `TestTipOfAViewMade` passes without it |
 | A dialog hidden with a tooltip up | Hiding an `Errored`'s content walked the list of layers while one that goes by the focus, a tooltip or a list, closed: a nil dereference on top of the bug that hid it | `ui/boundary.go` (`syncLayers`) | `TestBreaksWithATooltipUp` passes without it |
 | Find and go to line | The editor's two bars were drawn over each other. The one that opens closes the other | `ui/editor/find.go` | `TestFindAndGoToLine` (`desktop/uitest/monkey`) passes without it |
+| A bar of unknown length | It repainted at the display's rate, 60 or 120 times a second, for all the minutes a template builds. 30 now | `ui/widgets.go` (`ProgressBar`) | `TestUnknownProgressRate` passes without it |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 
 `agentyard_test.go`, `agentyard_linux_test.go`, `ui/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.

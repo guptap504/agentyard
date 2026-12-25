@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -780,6 +781,8 @@ func sandboxOf(ctx context.Context, o Options) (string, string, *Upgrade) {
 			Gives:   "isolation in smolvm microVMs",
 			Relogin: true,
 		}
+	case KVMRelogin:
+		return SandboxNone, "this account was added to the kvm group after it logged in, and nothing started since has it: log out of this machine everywhere, or restart it, and log in again", nil
 	default:
 		// No hardware virtualization: gVisor, if it runs (ensureGVisor).
 		return SandboxNone, "this machine has no /dev/kvm, as most cloud VMs don't", nil
@@ -792,6 +795,7 @@ type KVMAccess int
 const (
 	KVMMissing KVMAccess = iota // no /dev/kvm
 	KVMDenied                   // there, but not openable by this user
+	KVMRelogin                  // there, and openable once this user logs in anew
 	KVMOK
 )
 
@@ -804,9 +808,24 @@ func kvmAccess() KVMAccess {
 		return KVMOK
 	case errors.Is(err, os.ErrNotExist):
 		return KVMMissing
-	default:
-		return KVMDenied
 	}
+	if u, err := user.Current(); err == nil {
+		if g, err := user.LookupGroup("kvm"); err == nil {
+			member, _ := u.GroupIds()
+			has, err := os.Getgroups()
+			if err == nil && groupPending(g.Gid, member, has) {
+				return KVMRelogin
+			}
+		}
+	}
+	return KVMDenied
+}
+
+// groupPending says that the account is in the group gid (it's one of
+// member) and this process, of an older login, isn't (has).
+func groupPending(gid string, member []string, has []int) bool {
+	n, err := strconv.Atoi(gid)
+	return err == nil && slices.Contains(member, gid) && !slices.Contains(has, n)
 }
 
 // lookPathExcept is exec.LookPath with one directory left out.

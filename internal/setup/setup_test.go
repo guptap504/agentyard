@@ -595,6 +595,24 @@ func TestUsePath(t *testing.T) {
 	}
 }
 
+// Added to the group already: the administrator's command would change
+// nothing, and a new login does.
+func TestKVMNeedsANewLogin(t *testing.T) {
+	why, how, u := sandboxOf(t.Context(), Options{GOOS: "linux", GOARCH: "amd64", Username: "x", KVM: func() KVMAccess { return KVMRelogin }})
+	if why != SandboxNone || u != nil || !strings.Contains(how, "log in again") {
+		t.Errorf("%s, %q, %+v", why, how, u)
+	}
+	for _, c := range []struct {
+		member []string
+		has    []int
+		want   bool
+	}{{[]string{"1000", "993"}, []int{1000}, true}, {[]string{"1000", "993"}, []int{1000, 993}, false}, {[]string{"1000"}, []int{1000}, false}} {
+		if groupPending("993", c.member, c.has) != c.want {
+			t.Errorf("%+v", c)
+		}
+	}
+}
+
 func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
 	testpath.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))

@@ -35,6 +35,8 @@ type project struct {
 	req        core.AddRequest  // plan's
 	set        core.Settings    // the form's, as of plan
 	check      *app.Call
+	adding     *ui.Signal[bool] // check is Add's, which goes on if there's nothing to ask
+	stopped    bool             // the review came up by itself: something in it is to be answered
 	job        *job
 	run        int    // counts openings: an answer for an earlier one is late
 	shut       func() // closes the dialog without asking
@@ -45,7 +47,7 @@ func newProject(a *app.App) *project {
 	home, _ := os.UserHomeDir()
 	return &project{a: a, open: ui.NewSignal(false), form: forms.New(a), path: ui.NewSignal(""), name: ui.NewSignal(""),
 		peers: ui.NewSignalFunc([]string(nil), nil), plan: ui.NewSignalFunc(core.AddPlan{}, nil), fresh: ui.NewSignal(false),
-		found: app.NewLoad(a, func() (map[string]string, error) { return nil, nil }), check: a.NewCall(), job: newJob(), userHome: home}
+		found: app.NewLoad(a, func() (map[string]string, error) { return nil, nil }), check: a.NewCall(), adding: ui.NewSignal(false), job: newJob(), userHome: home}
 }
 
 // job is one writing of a project, which outlives the dialog it began in.
@@ -176,7 +178,7 @@ func (p *project) same(dir, host string) string {
 	return dir
 }
 
-// blocked is why Check can't go on yet, on the first tab; the form's own
+// blocked is why it can't be added yet, on the first tab; the form's own
 // problems are shown by it.
 func (p *project) blocked() string {
 	if strings.TrimSpace(p.path.Get()) == "" {
@@ -190,9 +192,17 @@ func (p *project) blocked() string {
 
 func (p *project) planned() bool { return p.plan.Get().Token != "" }
 
-func (p *project) submit() {
+// submit adds it, unless the folder asks for something the user hasn't seen:
+// then that comes up first.
+func (p *project) submit() { p.plannedFor(true) }
+
+// plannedFor works out what adding writes, and adds it or shows it.
+func (p *project) plannedFor(add bool) {
+	if p.job.busy.Peek() || p.check.Busy.Peek() {
+		return
+	}
 	if p.plan.Peek().Token != "" {
-		p.write(false)
+		p.write(p.plan.Peek(), false)
 		return
 	}
 	if ui.Untrack(p.blocked) != "" {
@@ -215,13 +225,21 @@ func (p *project) submit() {
 		r.Python = v.Python
 	}
 	run := p.run
+	p.adding.Set(add)
+	p.job.err.Set("")
 	var got core.AddPlan
 	p.check.Run(func() (err error) { got, err = p.a.Core.PlanAdd(r); return err }, func() {
-		if run == p.run {
-			p.req, p.set = r, v
-			p.plan.Set(got)
-			p.a.Fresh(p.fresh)
+		if run != p.run || !p.open.Peek() { // closed meanwhile: nothing is added
+			return
 		}
+		p.req, p.set = r, v
+		if add && !asksNew(got) && got.RepoErr == "" && (got.Repo == nil || got.Repo.TooMuch == "") {
+			p.write(got, false)
+			return
+		}
+		p.stopped = add
+		p.plan.Set(got)
+		p.a.Fresh(p.fresh)
 	})
 }
 
@@ -229,8 +247,8 @@ func (p *project) submit() {
 // closes; then a message says how it ended, and the view stays as it is.
 // allow: the user says yes to what the review showed that the folder's own
 // .agentyard.yaml asks for.
-func (p *project) write(allow bool) {
-	a, run, plan, set, j := p.a, p.run, p.plan.Peek(), p.set, p.job
+func (p *project) write(plan core.AddPlan, allow bool) {
+	a, run, set, j := p.a, p.run, p.set, p.job
 	if j.busy.Peek() {
 		return
 	}
@@ -385,6 +403,9 @@ func (p *project) dialog() {
 		return "Add a project"
 	}, DescriptionOf: func() string {
 		if p.planned() {
+			if p.stopped && asksNew(p.plan.Get()) {
+				return "Its folder asks for more than your defaults allow. Nothing is added until you answer."
+			}
 			return "Nothing in the folder changes. All of it can be changed later in the agent's settings."
 		}
 		return "Its folder is all it needs: the rest has defaults, and can be changed later. Nothing in the folder changes."
@@ -417,7 +438,7 @@ func (p *project) follow() {
 	})
 	// What a check said, or will say, is of the folder and name it was asked
 	// about.
-	ui.Watch(func() string { return p.path.Get() + "\x00" + p.name.Get() }, func(_, _ string) { p.check.Reset() })
+	ui.Watch(func() string { return p.path.Get() + "\x00" + p.name.Get() }, func(_, _ string) { p.check.Reset(); p.job.err.Set("") })
 	auto := []string(nil)
 	ui.Watch(func() string { return strings.Join(slices.Sorted(maps.Keys(p.found.Value.Get())), ",") }, func(keys, _ string) {
 		if p.touched {
@@ -666,15 +687,23 @@ func (p *project) footer() {
 					return ""
 				}).Style(kit.Grow, kit.Small)
 				if plan := p.plan.Peek(); asksNew(plan) {
-					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(false) }).Disabled(j.busy)
-					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
+					kit.Button(kit.Outline, kit.MD, nil, "Add without what it asks for", func() { p.write(plan, false) }).Disabled(j.busy)
+					kit.BusyButton(kit.Default, kit.MD, nil, "Allow, add and start", j.busy, func() { p.write(plan, true) }).Disabled(func() bool { return j.busy.Get() || p.fresh.Get() })
 				} else {
 					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
 				}
 			}, func() {
-				ui.Show(func() bool { return p.blocked() == "" }, p.form.BlockedNote, func() { ui.Box().Style(kit.Grow) })
+				ui.Show(j.busy, func() {
+					ui.Text("You can close this: it's added and started all the same.").Style(kit.Grow, kit.Small)
+				}, func() {
+					ui.Show(func() bool { return p.blocked() == "" }, p.form.BlockedNote, func() { ui.Box().Style(kit.Grow) })
+				})
 				kit.Button(kit.Ghost, kit.MD, nil, "Cancel", func() { p.open.Set(false) })
-				kit.BusyButton(kit.Default, kit.MD, nil, "Check", p.check.Busy, p.submit).Disabled(func() bool { return p.check.Busy.Get() || p.blocked() != "" || p.form.Blocked() != "" })
+				off := func() bool { return j.busy.Get() || p.check.Busy.Get() || p.blocked() != "" || p.form.Blocked() != "" }
+				kit.Tip(kit.Button(kit.Outline, kit.MD, nil, "Review", func() { p.plannedFor(false) }).Disabled(off), "See what it adds, before it does", "")
+				busy := ui.NewSignal(false)
+				ui.Watch(func() bool { return j.busy.Get() || p.check.Busy.Get() && p.adding.Get() }, func(on, _ bool) { busy.Set(on) })
+				kit.BusyButton(kit.Default, kit.MD, nil, "Add and start", busy, p.submit).Disabled(off)
 			})
 		})
 	})

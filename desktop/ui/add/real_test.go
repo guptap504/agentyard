@@ -63,7 +63,7 @@ func TestRealDaemon(t *testing.T) {
 	click("API key")
 	r.Fill("Where the API key is kept", "env:AGENTYARD_FAKE_KEY")
 	r.Shots("real-login")
-	click("Check")
+	click("Review")
 	wait("the plan", func() bool { return r.HasText("Add real-project?") })
 	r.Shots("real-review")
 	click("Add and start real-project")

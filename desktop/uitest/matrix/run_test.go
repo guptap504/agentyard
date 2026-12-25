@@ -340,7 +340,7 @@ func (w *world) try(c cell) row {
 					r.asked = err == nil
 				} else {
 					_, err := w.find(want{Role: "button", Label: "Choose how it logs in first."}, 3*time.Second)
-					n, cerr := w.find(want{Role: "button", Label: "Check", In: dialog}, time.Second)
+					n, cerr := w.find(want{Role: "button", Label: "Add and start", In: dialog}, time.Second)
 					r.asked = err == nil && cerr == nil && n.Is("disabled")
 				}
 				if t := w.texts(); !r.asked && strings.Contains(t, "not checked yet") {

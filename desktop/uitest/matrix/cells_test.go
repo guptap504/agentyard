@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // cell is one configuration of an agent, made by clicks.
@@ -215,11 +214,8 @@ func (w *world) keyFile(c cell) string {
 
 // add checks the form and presses Add.
 func (w *world) add(c cell) error {
-	if err := w.click(want{Role: "button", Label: "Check", In: dialog}); err != nil {
-		return err
-	}
-	if _, err := w.find(want{Role: "button", Label: "Back", In: dialog}, 30*time.Second); err != nil {
+	if err := w.click(want{Role: "button", Label: "Add and start", In: dialog}); err != nil {
 		return errors.Join(err, errors.New(w.said()))
 	}
-	return w.click(want{Role: "button", Label: "Add and start " + c.Name, In: dialog})
+	return nil
 }

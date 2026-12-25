@@ -95,6 +95,7 @@ type Term struct {
 	Terminal
 	Agent, Window string
 	Status        *ui.Signal[TermStatus]
+	Shown         bool // its window has been on screen, if it isn't now
 	Found         *ui.Signal[TermFind]
 	Link          *ui.Signal[string] // the one under the pointer
 	Copies        *ui.Signal[int]    // how often a program in it wrote the clipboard
@@ -109,6 +110,7 @@ func (a *App) NewTerminal(agent, window string) *Term {
 		Key: a.Key,
 		OnState: func(s TermStatus) {
 			a.Post(func() {
+				t.Shown = t.Shown || s.State == TermLive
 				t.Status.Set(s)
 				if s.State == TermEnded {
 					a.Ended(agent, window)
@@ -138,7 +140,12 @@ func (a *App) SignInTerminal(run core.SignInRun) *Term {
 		Key: func(mods ui.Modifiers, key ui.Key) bool {
 			return a.Keys.ActionOf(mods, key) == keys.CloseWindow && a.Key(mods, key)
 		},
-		OnState: func(s TermStatus) { a.Post(func() { t.Status.Set(s) }) },
+		OnState: func(s TermStatus) {
+			a.Post(func() {
+				t.Shown = t.Shown || s.State == TermLive
+				t.Status.Set(s)
+			})
+		},
 		OnFind:  t.Found.Set,
 		OnLink:  a.OpenLink,
 		OnPath:  func(string, string) {},

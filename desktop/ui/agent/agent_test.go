@@ -225,7 +225,20 @@ func TestConnectionNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")
 	x := r.Showing()
-	const lost = "Lost the connection to this window. Trying again…"
+	// Another machine's takes a while, in which what's typed is lost.
+	const slow, not, lost = "Connecting to this window…", "Can't connect to this window yet. Trying again…", "Lost the connection to this window. Trying again…"
+	r.Hasnt(slow)
+	r.Advance(time.Second)
+	r.Has(slow)
+	r.Shots("connecting")
+	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has(not)
+	r.Hasnt(slow, lost)
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	r.Settle()
+	r.Hasnt(slow, not)
 	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
 	r.Settle()
 	r.Hasnt(lost) // most are back at once
@@ -667,6 +680,7 @@ func TestTerminalOverADrop(t *testing.T) {
 		})
 		r.Refresh()
 	}
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
 	becomes(state.Unknown, state.ReasonLinkDown)
 	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
 	r.Settle()

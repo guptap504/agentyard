@@ -56,6 +56,7 @@ var (
 	gtkCheckButtonNewWithLabel      func(label *byte) ptr
 	gtkCheckButtonGetActive         func(b ptr) bool
 	gtkCheckButtonSetActive         func(b ptr, v bool)
+	gtkFileChooserDialogGetType     func() uintptr // nil where GTK has none
 )
 
 func loadDialogs() {
@@ -95,6 +96,9 @@ func loadDialogs() {
 		mustBind(t, &gtkCheckButtonNewWithLabel, "gtk_check_button_new_with_label")
 		mustBind(t, &gtkCheckButtonGetActive, "gtk_check_button_get_active")
 		mustBind(t, &gtkCheckButtonSetActive, "gtk_check_button_set_active")
+		if !bind(t, &gtkFileChooserDialogGetType, "gtk_file_chooser_dialog_get_type") {
+			gtkFileChooserDialogGetType = nil
+		}
 	})
 }
 
@@ -119,7 +123,7 @@ func (b *Backend) awaitDialog(parent ptr, start func(cancellable, data ptr), fin
 		done = true
 	})
 	start(cancellable, id)
-	b.runModalOver(parent, func() bool { return done }, func() { gCancellableCancel(cancellable) })
+	b.runModalFor(modal{func() { gCancellableCancel(cancellable) }, parent, true}, func() bool { return done })
 }
 
 // fileDialog returns a GtkFileDialog with the options shared by opening

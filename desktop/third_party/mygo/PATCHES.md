@@ -30,7 +30,8 @@
 | Tooltips under a dialog | The tooltip of what the pointer rested on came up as a palette opened over it by its keys, over the palette | `ui/tooltip.go` | `TestTooltipUnderThePalette` passes without it |
 | Find of what isn't UTF-8 | It panicked, with such text selected in a file | `ui/editor/find.go` | `TestFindWhatIsNoText` passes without it |
 | Long tooltips | One of a long text cut short (`TooltipTruncated`) ran off the window | `ui/tooltip.go` | `TestLongTooltip` passes without it |
-| Quitting under a file dialog (Linux) | SIGTERM or a quit with the folder chooser open ended in a crash: its window went first, then GTK's dialog was cancelled | `internal/linux`: `app.go` (`modal.parent`, `dismissOver`), `dialog.go`, `window.go` | `TestQuitUnderAFileDialog` passes without it |
+| Quitting under a file dialog (Linux) | SIGTERM or a quit with the folder chooser open ended in a crash: its window went first, then GTK's dialog was cancelled | `internal/linux`: `app.go` (`modal.parent`, `dismissOver`, `runModalFor`), `dialog.go`, `window.go` | `TestQuitUnderAFileDialog` passes without it |
+| The portal gone under a file dialog (Linux) | When the desktop portal, which shows GTK's file dialogs on most desktops, ended with one open, the dialog got no answer, and the app no input until it was quit | `internal/linux`: `app.go` (`portalGone`, `ownChooserShown`), `portal.go`, `dialog.go` | `TestPortalGoneUnderItsFileDialog` passes without it |
 | Lists of a control scrolled away | A drop-down's list ran past the window's edge as the control that opened it was scrolled out of view | `ui/layer.go` | `TestDropDownStaysInWindow` passes without it |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
 

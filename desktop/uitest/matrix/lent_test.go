@@ -14,7 +14,7 @@ import (
 
 // An agent on another machine that uses this computer's login ("forward").
 
-const cutOff = "Log in on that machine"
+const cutOff = "Don't"
 
 // sheet opens the machine's page.
 func (w *world) sheet(host string) error {
@@ -76,7 +76,7 @@ func (w *world) allow(host string, on bool) error {
 // lentTo is what the machine has of this computer's logins for a harness,
 // by the files' names.
 func (w *world) lentTo(c cell) (string, error) {
-	out, err := w.far.run(`cd ~/.agentyard/secrets 2>/dev/null && grep -l '"agentyard_via"' *.meta.json 2>/dev/null; true`, "")
+	out, err := w.far.run(`cd ~/@AY/secrets 2>/dev/null && grep -l '"agentyard_via"' *.meta.json 2>/dev/null; true`, "")
 	return strings.TrimSpace(out), err
 }
 
@@ -85,7 +85,7 @@ func (w *world) lentTo(c cell) (string, error) {
 // has it with this computer's login or, with no key, a while for none.
 func (w *world) says(c cell, key string) (string, error) {
 	from := w.logAt()
-	rex := `R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); r() { "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false "$@"; }; `
+	rex := `R=~/@AY/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); r() { "$R" -S "unix://$HOME/@AY/rex/_server.sock" --autostart=false "$@"; }; `
 	enter := `r send-key -s ` + quote(c.Name) + ` enter`
 	if out, err := w.far.run(rex+`r send -s `+quote(c.Name)+` ping-one && sleep 1 && `+enter, ""); err != nil {
 		return "", fmt.Errorf("typing there: %w %s", err, out)

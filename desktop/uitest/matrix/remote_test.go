@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
 )
@@ -82,7 +83,7 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.reach(target); err != nil {
 		t.Fatal(err)
 	}
-	dry, err := w.far.run(`echo "home $(cd ~ && pwd -P)"; echo "account $(id -un), real home ${MATRIX_REAL:-?}"; for x in "$HOME" "$AGENTYARD_HOME" "$SMOLVM_DATA_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" ~/.agentyard/bin/agentyard; do echo "writes $x"; done; env | grep -i "agentyard\|smolvm" | sed 's/=.*//' | sort | tr '\n' ' '; uname -sm; free -m 2>/dev/null | head -2; df -h "$HOME" | tail -1`, "")
+	dry, err := w.far.run(`echo "home $(cd ~ && pwd -P)"; echo "account $(id -un), real home ${MATRIX_REAL:-?}"; for x in "$HOME" "$AGENTYARD_HOME" "$SMOLVM_DATA_DIR" "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME" "$XDG_CACHE_HOME" "$XDG_RUNTIME_DIR" "$TMPDIR" ~/@AY/bin/agentyard; do echo "writes $x"; done; env | grep -i "agentyard\|smolvm" | sed 's/=.*//' | sort | tr '\n' ' '; uname -sm; free -m 2>/dev/null | head -2; df -h "$HOME" | tail -1`, "")
 	t.Logf("on %s, before anything is started:\n%s", target, dry)
 	if err != nil {
 		t.Fatal(err)
@@ -177,23 +178,59 @@ func (w *world) addMachine(name, target string) error {
 	return err
 }
 
-func (w *world) removeMachine(name string) error {
-	if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
-		return err
+const removingDialog = "Remove a machine"
+
+// askRemoval opens the dialog that asks before a machine is removed, and gives
+// what it says once it knows.
+func (w *world) askRemoval(name, button string) (string, error) {
+	n, err := w.find(want{Role: "button", Label: "Machines", In: "Views"}, 10*time.Second)
+	if err != nil {
+		return "", err
 	}
-	if err := w.answer(0); err != nil {
-		return err
+	if !n.Is("checked") {
+		if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
+			return "", err
+		}
 	}
 	if err := w.click(want{Role: "button", Label: "Remove " + name}); err != nil {
+		return "", err
+	}
+	err = w.until(2*time.Minute, "the dialog knowing what goes", func() (bool, string) {
+		n, err := w.find(want{Role: "button", Label: button, In: removingDialog}, time.Second)
+		return err == nil && !n.Is("disabled"), tail(w.texts(), 600)
+	})
+	return w.texts(), err
+}
+
+// removeMachine is "Remove", from the click on it to the machine gone from
+// the list, with all that's ours gone from the machine.
+func (w *world) removeMachine(name string) error {
+	said, err := w.askRemoval(name, "Delete it all")
+	if err != nil {
 		return err
 	}
-	if err := w.gone(want{Role: "button", Label: "Add a project on " + name}, 30*time.Second); err != nil {
+	if !strings.Contains(said, "~/"+w.far.home) || !strings.Contains(said, "It can't be undone.") {
+		return errors.New("the dialog doesn't say what goes: " + tail(said, 900))
+	}
+	w.picture("remove " + name)
+	if err := w.click(want{Role: "button", Label: "Delete it all", In: removingDialog}); err != nil {
 		return err
+	}
+	if err := w.gone(want{Role: "button", Label: "Add a project on " + name}, 3*time.Minute); err != nil {
+		return errors.Join(err, errors.New(tail(w.texts(), 900)))
 	}
 	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); strings.Contains(string(b), name+":") {
 		return errors.New("mesh.yaml still has " + name)
 	}
-	return nil
+	return w.nothingThere()
+}
+
+// nothingThere: neither a file nor a process of ours is on the machine.
+func (w *world) nothingThere() error {
+	return w.until(10*time.Second, "nothing of ours there", func() (bool, string) {
+		out, err := w.far.run(`ls -d ~/@AY 2>/dev/null; ps -axww -o pid=,command= | grep -F "$HOME/@AY" | grep -v "grep\|/bin/sh -c\|base64"; true`, "")
+		return err == nil && strings.TrimSpace(out) == "", fmt.Sprint(tail(out, 600), err)
+	})
 }
 
 // reach sets the test's ssh up for the machine, and the way back from there
@@ -215,6 +252,11 @@ func (w *world) reach(target string) error {
 		}
 		f.set.SSH, f.set.Host, f.set.Agent = ssh, target, os.Getenv("SSH_AUTH_SOCK")
 	}
+	id, err := config.ID(w.in("m"))
+	if err != nil {
+		return err
+	}
+	f.home = config.SpaceName(id)
 	if why := confined(f.set.Dir); why != "" {
 		return fmt.Errorf("AGENTYARD_MATRIX_FAR_DIR %q can't be the home there: %s", f.set.Dir, why)
 	}
@@ -244,8 +286,10 @@ func (w *world) reach(target string) error {
 	})
 }
 
-// run runs a sh script in the throwaway home there.
+// run runs a sh script in the throwaway home there. @AY in it is the name of
+// this computer's folder in that home.
 func (f *far) run(script, stdin string) (string, error) {
+	script = strings.ReplaceAll(script, "@AY", f.home)
 	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", script)
 	c.Stdin, c.Env = strings.NewReader(stdin), append(c.Env, cutFile+"=no")
 	c.WaitDelay = time.Second
@@ -360,7 +404,8 @@ func (f *far) logins(names ...string) error {
 	return errors.Join(errs...)
 }
 
-const farAy = "~/.agentyard/bin/agentyard"
+// farAy is our agentyard there: run puts its folder in for @AY.
+const farAy = "~/@AY/bin/agentyard"
 
 // card is an agent as its own machine lists it.
 func (f *far) card(name string) (registry.Card, error) {
@@ -374,7 +419,7 @@ func (f *far) card(name string) (registry.Card, error) {
 // allow has the machine take tasks from an agent of this computer: both ends
 // check (PLAN.md), and the app writes only its own.
 func (f *far) allow(from, to string, flags ...string) error {
-	b, err := f.run("cat ~/.agentyard/mesh.yaml", "")
+	b, err := f.run("cat ~/@AY/mesh.yaml", "")
 	if err != nil {
 		return err
 	}
@@ -384,7 +429,7 @@ func (f *far) allow(from, to string, flags ...string) error {
 	}
 	if !strings.Contains(b, "\n  "+from+":") {
 		b = strings.Replace(b, "\nprojects:\n", "\nprojects:\n  "+from+": { host: "+m[1]+" }\n", 1)
-		if err := f.put(f.in(".agentyard", "mesh.yaml"), b); err != nil {
+		if err := f.put(f.in(f.home, "mesh.yaml"), b); err != nil {
 			return err
 		}
 	}
@@ -400,7 +445,7 @@ var selfName = regexp.MustCompile(`(?m)^hosts:\s*\n\s+([\w.-]+):`)
 
 // screen is an agent's window, from the Rex server there.
 func (f *far) screen(session string) (string, error) {
-	out, err := f.run(`R=~/.agentyard/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/.agentyard/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
+	out, err := f.run(`R=~/@AY/runtime/bin/rex; [ -x "$R" ] || R=$(command -v rex); "$R" -S "unix://$HOME/@AY/rex/_server.sock" --autostart=false capture -s `+quote(session), "")
 	return plain(out), err
 }
 
@@ -428,7 +473,7 @@ func (f *far) of(name string) ([]string, error) {
 	for pid, start := range f.seen[name] {
 		had = append(had, pid+" "+start)
 	}
-	out, err := f.run(`S="AGENTYARD_STATE=$HOME/.agentyard/state/`+name+`"
+	out, err := f.run(`S="AGENTYARD_STATE=$HOME/@AY/state/`+name+`"
 start() { LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | tr -s ' ' | sed 's/^ //;s/ $//'; }
 if [ -d /proc/self ]; then
 	# With limits, all that's this test's is in its slice: nothing is read of
@@ -438,7 +483,7 @@ if [ -d /proc/self ]; then
 else
 	P=$(ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do echo "${l%% *}"; done)
 fi
-P="$P $([ -x ~/b/`+farUse+` ] && ~/b/`+farUse+` "$HOME" '`+name+`' 2>/dev/null | tr '\n' ' ')"
+P="$P $([ -x ~/b/`+farUse+` ] && ~/b/`+farUse+` "$HOME" @AY '`+name+`' 2>/dev/null | tr '\n' ' ')"
 for p in $P; do
 	case "$(ps -ww -o command= -p $p)" in *"guest mcp"*) P="$P $(ps -o ppid= -p $p)";; esac
 done
@@ -473,7 +518,7 @@ done`, strings.Join(had, "\n")+"\n")
 // raw is the files agentyard keeps there, but for its secrets, that hold a
 // key.
 func (f *far) raw() ([]string, error) {
-	out, err := f.run(`grep -rlFf ~/p/patterns ~/.agentyard/state ~/.agentyard/agentyardd.log ~/.agentyard/mesh.yaml 2>/dev/null; true`, "")
+	out, err := f.run(`grep -rlFf ~/p/patterns ~/@AY/state ~/@AY/agentyardd.log ~/@AY/mesh.yaml 2>/dev/null; true`, "")
 	return strings.Fields(out), err
 }
 
@@ -507,7 +552,7 @@ func (f *far) end() {
 	if f.quiet != nil {
 		f.quiet()
 	}
-	out, err := f.run(`[ -x `+farAy+` ] && `+farAy+` down; sleep 1; for i in 1 2 3 4 5 6 7 8 9 10; do
+	out, err := f.run(`for a in ~/.agentyard ~/.agentyard-*; do [ -x "$a/bin/agentyard" ] && AGENTYARD_HOME="$a" "$a/bin/agentyard" down; done; sleep 1; for i in 1 2 3 4 5 6 7 8 9 10; do
 	n=$(ps -axww -o pid=,command= 2>/dev/null | grep -F "$HOME/" | grep -v "grep\|/bin/sh -c\|base64" || true)
 	[ -z "$n" ] && break; sleep 1; done; echo "left: $n"
 cd / && case "$HOME" in */*matrix*) chmod -R u+w "$HOME" 2>/dev/null; rm -rf "$HOME";; esac`, "")

@@ -43,7 +43,7 @@ func (c cell) loginCard() string {
 		return "API key"
 	}
 	if c.Host != "" {
-		return "Reuse its login"
+		return "Use the login that's on " + c.Host // its owner's
 	}
 	return "Reuse this machine's login"
 }

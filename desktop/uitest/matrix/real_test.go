@@ -137,7 +137,7 @@ func (w *world) asksReally(c cell) row {
 		return time.Since(start).Round(time.Second).String(), err
 	})
 	r.do("the login only in agentyard's secrets", false, func() (string, error) {
-		out, err := w.far.run(`cd ~ && for f in ~/.agentyard/secrets/*; do
+		out, err := w.far.run(`cd ~ && for f in ~/@AY/secrets/*; do
 	case "$f" in *.json|*.header) continue;; esac
 	[ -s "$f" ] && grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
 done | sort -u; true`, "")

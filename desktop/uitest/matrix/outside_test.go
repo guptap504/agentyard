@@ -130,7 +130,7 @@ func (w *world) safe(s string, n int) string {
 // inMesh compares the agent's entry in mesh.yaml with what was chosen.
 func (w *world) inMesh(c cell, dir string) error {
 	if c.Host != "" { // its entry is on its machine
-		b, err := w.far.run("cat ~/.agentyard/mesh.yaml", "")
+		b, err := w.far.run("cat ~/@AY/mesh.yaml", "")
 		if err != nil {
 			return err
 		}
@@ -341,7 +341,7 @@ func (w *world) noKey(c cell) (string, error) {
 // state agentyard says it keeps.
 func (w *world) leftovers(c cell) error {
 	if c.Host != "" {
-		out, err := w.far.run("ls ~/.agentyard/agents 2>/dev/null; ls ~/.agentyard/secrets 2>/dev/null | grep '^"+c.Name+"[.]'; grep -n '^  "+c.Name+":' ~/.agentyard/mesh.yaml; true", "")
+		out, err := w.far.run("ls ~/@AY/agents 2>/dev/null; ls ~/@AY/secrets 2>/dev/null | grep '^"+c.Name+"[.]'; grep -n '^  "+c.Name+":' ~/@AY/mesh.yaml; true", "")
 		if err != nil || strings.Contains(out, c.Name) {
 			return fmt.Errorf("still there: %v %s", err, out)
 		}

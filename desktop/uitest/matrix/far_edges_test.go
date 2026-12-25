@@ -177,34 +177,31 @@ func TestRemoteEdges(t *testing.T) {
 		if err := w.removeMachine(farHost); err != nil {
 			return "", err
 		}
-		asked := w.asked()
 		if w.inList(c.addr()) {
 			return "", errors.New("it's still listed here")
 		}
 		if err := w.gone(want{Role: "button", Label: c.Name, In: "Agents"}, 10*time.Second); err != nil {
 			return "", err
 		}
-		if ps, err := w.far.of(c.Name); err != nil || len(ps) == 0 {
-			return "", fmt.Errorf("the dialog says that nothing changes there, and its agent is gone: %v", err)
+		if ps, err := w.far.of(c.Name); err != nil || len(ps) > 0 {
+			return "", fmt.Errorf("its agent still runs there: %v %v", ps, err)
 		}
 		b, _ := os.ReadFile(w.in("m", "mesh.yaml"))
 		if strings.Contains(string(b), c.addr()) {
 			return "", fmt.Errorf("mesh.yaml still names it:\n%s", b)
 		}
-		return "asked: " + tail(asked, 300), nil
+		return "", nil
 	})
 	e.do("the machine added again", true, func() (string, error) {
 		if err := w.addMachine(farHost, "far"); err != nil {
 			return "", err
 		}
-		if err := w.listThere(c, dir); err != nil {
+		w.pass.Store(true) // its harness went with the machine's folder
+		defer w.pass.Store(false)
+		if err := errors.Join(w.form(c, dir), w.add(c)); err != nil {
 			return "", err
 		}
-		note, err := w.ready(c, time.Minute)
-		if err != nil {
-			return note, err
-		}
-		return note, errors.Join(w.show(c.addr()), w.click(button("Open "+c.Name)))
+		return w.ready(c, 5*time.Minute)
 	})
 	e.do("hello again", false, func() (string, error) { return w.hello(c) })
 	e.do("remove", false, func() (string, error) { return "", w.remove(c, dir) })
@@ -216,13 +213,6 @@ func TestRemoteEdges(t *testing.T) {
 	})
 	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
 	t.Log("\n" + table([]row{r.row}) + "\n" + table([]row{e.row}))
-}
-
-// listThere has the form list a project that's on the machine already.
-func (w *world) listThere(c cell, dir string) error {
-	return errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Add and start", In: dialog}),
-		w.click(want{Role: "button", Label: "List " + c.addr() + " here", In: dialog}),
-		w.until(time.Minute, "its agent listed again", func() (bool, string) { return w.inList(c.addr()), "it isn't: " + w.said() }))
 }
 
 // whyNot is what the form says of each isolation the cell's machine lacks.
@@ -393,7 +383,7 @@ func TestRemoteCuts(t *testing.T) {
 			t.Error(c.Name, ": ", err)
 		}
 		err = w.until(45*time.Second, "the same here as there", func() (bool, string) {
-			b, err := w.far.run("cat ~/.agentyard/mesh.yaml", "")
+			b, err := w.far.run("cat ~/@AY/mesh.yaml", "")
 			there, here := strings.Contains(b, "\n  "+c.Name+":"), w.inList(c.addr())
 			linked := w.linkUp()
 			return err == nil && linked && there == here, fmt.Sprintf("there: %v, here: %v, linked: %v", there, here, linked)

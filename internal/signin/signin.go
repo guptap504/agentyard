@@ -145,11 +145,7 @@ func Group(ps []harness.Place, home, goos string) []string {
 			more = fmt.Sprintf(" and %d more", len(env)-3)
 			env = env[:3]
 		}
-		in := " in your login shell"
-		if goos == "windows" {
-			in = " in your environment variables"
-		}
-		out[at] = strings.Join(env, ", ") + more + in
+		out[at] = strings.Join(env, ", ") + more + " in " + harness.EnvPlace(goos)
 	}
 	return out
 }

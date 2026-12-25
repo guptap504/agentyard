@@ -741,6 +741,15 @@ func OptionalFor(optional []string, model string) bool {
 	return len(optional) > 0 && (model == "" || slices.ContainsFunc(optional, func(p string) bool { return strings.HasPrefix(model, p) }))
 }
 
+// EnvPlace is where the user's variables are on goos (HostEnv.Getenv), for
+// "X in …": Windows stores them, with no login shell to set them up.
+func EnvPlace(goos string) string {
+	if goos == "windows" {
+		return "your environment variables"
+	}
+	return "your login shell"
+}
+
 // HostEnv is the host as a HostLogin.Find reads it: the user's own
 // account, never an agent's sandbox. Nothing it returns is logged.
 type HostEnv interface {

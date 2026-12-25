@@ -71,7 +71,7 @@ func TestFindLoginEveryKindPerOS(t *testing.T) {
 		// Variables, the helper and settings' env.
 		h = fresh()
 		h.Env["ANTHROPIC_API_KEY"] = "sk-ant-api03-FAKE-env"
-		check("api key env", h, "sk-ant-api03-FAKE-env", harness.KindAPIKey, "ANTHROPIC_API_KEY in your login shell")
+		check("api key env", h, "sk-ant-api03-FAKE-env", harness.KindAPIKey, "ANTHROPIC_API_KEY in "+harness.EnvPlace(goos))
 		h.Env["ANTHROPIC_AUTH_TOKEN"] = "FAKE-bearer"
 		check("auth token wins", h, "FAKE-bearer", harness.KindBearer, "ANTHROPIC_AUTH_TOKEN")
 		h = fresh()

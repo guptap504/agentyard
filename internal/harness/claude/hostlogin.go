@@ -111,7 +111,7 @@ func (c *claudeHost) getenv(k string) (v, from string) {
 	if v, ok := c.env[k]; ok {
 		return v, "the env block of " + c.envAt[k]
 	}
-	return c.h.Getenv(k), "your login shell"
+	return c.h.Getenv(k), harness.EnvPlace(c.h.GOOS())
 }
 
 func truthy(v string) bool {

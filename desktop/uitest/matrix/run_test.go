@@ -417,7 +417,10 @@ func (w *world) try(c cell) row {
 			if err := w.link(c.addr(), mate); err != nil {
 				return "", err
 			}
-			return "the machine's own yes, which the app can't give, was written there by hand", w.far.allow(mate, c.Name)
+			if err := w.far.allow(mate, c.Name); err != nil {
+				return "", err
+			}
+			return "not allowed there at first, and it said what to write; allowed once that was written there by hand", w.linked(c.addr(), mate)
 		})
 	}
 	if slices.Contains(c.Peers, mate) || c.Host != "" {
@@ -543,14 +546,52 @@ func (w *world) inList(addr string) bool {
 	return err == nil
 }
 
+const removeDialog = "Remove an agent"
+
+// removing opens the dialog that asks before an agent is removed, waits until
+// it knows what goes with it, and gives what it says.
+func (w *world) removing(c cell) (string, error) {
+	if err := w.palette(c.addr(), "Remove "+c.addr()+" from the mesh"); err != nil {
+		return "", err
+	}
+	button := want{Role: "button", Label: "Remove", In: removeDialog}
+	if err := w.until(30*time.Second, "the dialog knowing what goes", func() (bool, string) {
+		n, err := w.find(button, time.Second)
+		return err == nil && !n.Is("disabled"), fmt.Sprint(err)
+	}); err != nil {
+		return "", err
+	}
+	nodes, err := w.c.Tree()
+	if err != nil {
+		return "", err
+	}
+	if n, ok := see(nodes, want{Role: "checkBox", Label: "Also delete…", In: removeDialog}); ok && n.Is("checked") {
+		return "", errors.New("deleting is chosen already")
+	}
+	if t := w.texts(); strings.Contains(t, "Remove "+c.addr()+"?") {
+		return t, nil
+	}
+	return "", errors.New("the dialog is of another agent")
+}
+
 // remove takes an agent out by clicks, and checks what's left.
 func (w *world) remove(c cell, dir string) error {
-	if err := w.answer(0); err != nil {
+	open := len(w.inRex(c.Name))
+	said, err := w.removing(c)
+	if err != nil {
 		return err
 	}
-	if err := w.palette(c.addr(), "Remove "+c.addr()+" from the mesh"); err != nil {
+	if tells := strings.Contains(said, "open terminal"); c.Host == "" && open > 1 && !tells {
+		return fmt.Errorf("it has %d windows, and the dialog says nothing of its terminals: %s", open, tail(said, 800))
+	}
+	if err := w.click(want{Role: "button", Label: "Remove", In: removeDialog}); err != nil {
 		return err
 	}
+	return w.removed(c, dir)
+}
+
+// removed checks that an agent is gone from everywhere.
+func (w *world) removed(c cell, dir string) error {
 	if err := w.until(time.Minute, "its entry gone", func() (bool, string) {
 		return !w.inList(c.addr()), "it's still listed; " + w.said()
 	}); err != nil {
@@ -614,9 +655,27 @@ func (w *world) link(a, b string) error {
 	if err := w.click(want{Role: "listItem", Label: b}); err != nil {
 		return err
 	}
-	an, _, _ := strings.Cut(a, "@")
-	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + " may send each other tasks"}, 15*time.Second)
+	an, host, far := strings.Cut(a, "@")
+	says := " may send each other tasks"
+	if far { // until that machine allows it too
+		says = " are linked here, but " + host + " doesn't allow it yet"
+	}
+	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + says}, 15*time.Second)
+	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Add to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
+		err = errors.New("it doesn't say what to write there: " + tail(text, 900))
+	}
 	w.clear()
+	return err
+}
+
+// linked waits until the Peers page shows that a link with another
+// machine's agent holds on both.
+func (w *world) linked(a, b string) error {
+	if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
+		return err
+	}
+	an, _, _ := strings.Cut(a, "@")
+	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + " may send each other tasks"}, 30*time.Second)
 	return err
 }
 

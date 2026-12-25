@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/ui"
 )
@@ -21,6 +22,9 @@ func (b *uiBackend) Hosts() ([]ui.Host, error) {
 	out := []ui.Host{}
 	for _, h := range m.Hosts {
 		uh := ui.Host{Name: h.Name, Target: strings.TrimPrefix(h.URL, "ssh://"), SSHArgs: h.SSHArgs, ForwardLogin: h.ForwardLogin, Agents: []string{}}
+		if h.RemoteSpaceID() != "" {
+			uh.Space = h.Home
+		}
 		for _, p := range m.Projects {
 			if p.Host == h.Name {
 				uh.Agents = append(uh.Agents, p.Address().String())
@@ -41,20 +45,51 @@ func (b *uiBackend) AddHost(ctx context.Context, req ui.HostRequest, step func(p
 			forward = h.ForwardLogin
 		}
 	}
-	if step == nil {
-		step = func(progress.Event) {}
-	}
-	rep := progress.NewReporter(progress.SinkFunc(step), req.Name, progress.OpSetup, nil)
-	res, err := addHost(ctx, b.env, hostAddRequest{Name: req.Name, Target: strings.TrimSpace(req.Target), SSHArgs: req.SSHArgs,
-		Forward: func(hostAddResult) bool { return forward }}, rep)
+	res, err := addHost(ctx, b.env, hostAddRequest{Name: req.Name, Target: strings.TrimSpace(req.Target), SSHArgs: req.SSHArgs, Space: req.Space,
+		Forward: func(hostAddResult) bool { return forward }}, stepsTo(req.Name, step))
 	if err != nil {
 		return ui.Machine{}, err
 	}
-	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.ClaudeLogin, res.Forward, b.selfCanForward(ctx)), nil
+	var space *control.SpaceInfo
+	if res.Space != "" {
+		space = &control.SpaceInfo{ID: res.Space, Others: res.Others, Owner: res.Owner}
+	}
+	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.ClaudeLogin, res.Forward, b.selfCanForward(ctx), space), nil
 }
 
-func (b *uiBackend) RemoveHost(name string) ([]string, error) {
-	return config.RemoveHost(config.MeshFile(b.env.dir()), b.env.UserHome, name)
+func stepsTo(name string, step func(progress.Event)) *progress.Reporter {
+	if step == nil {
+		step = func(progress.Event) {}
+	}
+	return progress.NewReporter(progress.SinkFunc(step), name, progress.OpSetup, nil)
+}
+
+func (b *uiBackend) RemoveHost(ctx context.Context, name string, here bool, step func(progress.Event)) ([]string, error) {
+	return b.env.removeHost(ctx, name, removeOptions{Here: here}, stepsTo(name, step))
+}
+
+func (b *uiBackend) HostRemoval(ctx context.Context, name string) (ui.HostRemoval, error) {
+	r, err := b.env.aboutRemoval(ctx, name)
+	if err != nil {
+		return ui.HostRemoval{}, err
+	}
+	a := r.About
+	out := ui.HostRemoval{Space: r.Space, Unreachable: r.Unreachable, Command: r.Command, Gone: r.Gone, Shared: cleanNames(a.Others), Logins: a.Logins, Bytes: a.Bytes, Inside: a.Inside}
+	for _, g := range a.Agents {
+		out.Agents = append(out.Agents, ui.RemovedAgent{Name: g.Name, Path: g.Path, Running: g.Running})
+	}
+	for _, x := range a.Sandboxes {
+		out.Sandboxes = append(out.Sandboxes, ui.RemovedSandbox{Agent: x.Agent, Name: x.Name, Kind: x.Kind, Bytes: x.Bytes})
+	}
+	return out, nil
+}
+
+// cleanNames are computers' names another machine told, fit to show.
+func cleanNames(in []string) (out []string) {
+	for _, n := range in {
+		out = append(out, config.CleanName(n))
+	}
+	return out
 }
 
 func (b *uiBackend) SSHTargets() []ui.SSHTarget {

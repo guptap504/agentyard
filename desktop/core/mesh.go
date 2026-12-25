@@ -30,6 +30,8 @@ type (
 	Login               = ui.Login
 	Choice              = ui.Choice
 	Host                = ui.Host
+	HostRemoval         = ui.HostRemoval
+	OtherSpace          = ui.OtherSpace
 	SSHTarget           = ui.SSHTarget
 	Dirs                = ui.Dirs
 	Dir                 = ui.Dir
@@ -201,6 +203,9 @@ func (c *Core) AllowLinks(host, self string, links [][2]string) error {
 
 // ---- machines
 
+// OwnAgentyard is ui.OwnAgentyard.
+const OwnAgentyard = ui.OwnAgentyard
+
 // Hosts are the other machines in mesh.yaml.
 func (c *Core) Hosts() ([]Host, error) { return c.b.Hosts() }
 
@@ -210,20 +215,27 @@ func (c *Core) SSHTargets() []SSHTarget { return c.b.SSHTargets() }
 // AddHost sets up another machine over ssh, as the user there, and adds it
 // to mesh.yaml (agentyard host add); again for one that's there updates it.
 // Each step goes out as HostProgress as it happens. Ending ctx stops it.
-func (c *Core) AddHost(ctx context.Context, name, target string, sshArgs []string) (Machine, error) {
+// space is where agentyard goes there (HostRequest.Space).
+func (c *Core) AddHost(ctx context.Context, name, target string, sshArgs []string, space string) (Machine, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	defer context.AfterFunc(c.ctx, cancel)() // the app closing stops it too
-	m, err := c.b.AddHost(ctx, ui.HostRequest{Name: name, Target: target, SSHArgs: sshArgs}, func(e progress.Event) {
+	m, err := c.b.AddHost(ctx, ui.HostRequest{Name: name, Target: target, SSHArgs: sshArgs, Space: space}, func(e progress.Event) {
 		c.emit(HostProgress{name, e})
 	})
 	c.forceRefresh()
 	return m, err
 }
 
-// RemoveHost takes a machine out of mesh.yaml, with what names its agents
-// here, and returns those places. Nothing changes on the machine.
-func (c *Core) RemoveHost(name string) ([]string, error) {
+// RemoveHost deletes this computer's space on a machine with all that's in
+// it, and takes the machine out of mesh.yaml; here is only the latter, for one
+// that can't be reached. Each step goes out as HostProgress.
+func (c *Core) RemoveHost(name string, here bool) ([]string, error) {
 	defer c.forceRefresh()
-	return c.b.RemoveHost(name)
+	return c.b.RemoveHost(c.ctx, name, here, func(e progress.Event) { c.emit(HostProgress{name, e}) })
+}
+
+// HostRemoval says what RemoveHost would delete. It asks the machine.
+func (c *Core) HostRemoval(ctx context.Context, name string) (HostRemoval, error) {
+	return c.b.HostRemoval(ctx, name)
 }

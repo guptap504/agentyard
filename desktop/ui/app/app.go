@@ -87,6 +87,7 @@ type App struct {
 	AddOrchestrator *ui.Signal[bool]           // add
 	AddMachine      *ui.Signal[*AddMachine]    // machines
 	HostSheet       *ui.Signal[string]         // machines: a linked machine's settings, by its name
+	RemoveMachine   *ui.Signal[string]         // machines: asks before it removes one, by its name
 	AgentSettings   *ui.Signal[*AgentSettings] // agent
 	RepoSpec        *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
 	SignIn          *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
@@ -145,6 +146,7 @@ type AddMachine struct {
 	Name, Target string
 	SSHArgs      []string
 	Update       bool
+	Space        string // with Update: another folder there to use (core.OtherSpace)
 }
 
 // AgentSettings opens an agent's settings; Port, unless 0, is added to its
@@ -208,7 +210,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
+		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false),
 		ToView: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}

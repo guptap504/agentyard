@@ -110,8 +110,8 @@ func Logins(a *app.App, at *Machine, m core.Machine) {
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() {
 				ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(0)).Children(func() { line(ic, colour, HarnessName(m, l.Harness)+": "+text) })
-				if l.Known && !l.Here && !l.Forwarding {
-					kit.Button(kit.Ghost, kit.XS, icon.Login, "Sign in…", func() { a.SignInTo(l.Harness, m.Host, at.Reload) }).Label("Sign in to " + HarnessName(m, l.Harness))
+				if on := signInAt(m); l.Known && !l.Here && !l.Forwarding && (on == m.Host || !l.CanForward) {
+					kit.Button(kit.Ghost, kit.XS, icon.Login, "Sign in…", func() { a.SignInTo(l.Harness, on, at.Reload) }).Label("Sign in to " + HarnessName(m, l.Harness))
 				}
 			})
 			if tip := strings.TrimSpace(l.Detail + "\n" + l.More); !l.Here && tip != "" { // where it looked, for each place
@@ -140,7 +140,7 @@ func Containment(a *app.App, m *Machine) {
 					CheckAgain(a)
 				} else {
 					ui.Text("On " + v.Host + ", this sets it up again:")
-					kit.CodeBox(SetupCommand(v.OS))
+					kit.CodeBox(SetupCommand(v))
 				}
 			})
 		}

@@ -176,9 +176,41 @@ type Backend interface {
 	// mesh.yaml. Again for a host that's there updates it, keeping its
 	// login forwarding. step gets each step as it happens.
 	AddHost(ctx context.Context, req HostRequest, step func(progress.Event)) (Machine, error)
-	// RemoveHost takes a host out of mesh.yaml, with what names its agents
-	// here; it returns those places. Nothing changes on the machine.
-	RemoveHost(name string) ([]string, error)
+	// RemoveHost deletes a machine's space (Host.Space) with everything in
+	// it, and takes the machine out of mesh.yaml with what names its agents
+	// here; it returns those places. A machine without a space keeps
+	// everything. here: only this computer's side, as the machine can't be
+	// reached. It can be run again after it failed. HostRemoval says what
+	// that is, before it.
+	RemoveHost(ctx context.Context, name string, here bool, step func(progress.Event)) ([]string, error)
+	HostRemoval(ctx context.Context, name string) (HostRemoval, error)
+}
+
+// HostRemoval is what removing a machine deletes on it.
+type HostRemoval struct {
+	Space string // the folder there; "": nothing is deleted there
+	// Unreachable is why the machine couldn't be asked; Command, typed
+	// there, deletes the folder.
+	Unreachable, Command string
+	Gone                 bool     // the folder isn't there any more
+	Shared               []string // other computers that use it too: it stays
+	Agents               []RemovedAgent
+	Sandboxes            []RemovedSandbox
+	Logins               []string // harnesses whose login it has a copy of
+	Bytes                int64    // of the folder
+	Inside               []string // project folders inside it: they keep it from going
+}
+
+// RemovedAgent is an agent that goes with a machine.
+type RemovedAgent struct {
+	Name, Path string
+	Running    bool
+}
+
+// RemovedSandbox is a VM, container or sandbox that does.
+type RemovedSandbox struct {
+	Agent, Name, Kind string
+	Bytes             int64
 }
 
 // Host is another machine in mesh.yaml.
@@ -190,6 +222,9 @@ type Host struct {
 	SSHArgs      []string
 	ForwardLogin bool
 	Agents       []string // the entries here that run there (name@host)
+	// Space is this computer's own folder there (~/.agentyard-…); "": its
+	// agentyard is the account's own, ~/.agentyard.
+	Space string
 }
 
 // SSHTarget is a server's name in ~/.ssh/config; nothing else in there is
@@ -218,6 +253,22 @@ type HostRequest struct {
 	Name    string
 	Target  string
 	SSHArgs []string
+	// Space is where agentyard goes there: "" a folder of this computer's
+	// own (for a machine that's there, where it is now), OwnAgentyard, or
+	// the ID of another computer's (OtherSpace).
+	Space string
+}
+
+// OwnAgentyard is HostRequest.Space for the agentyard that's on the machine
+// already: one person's two computers with the same agents.
+const OwnAgentyard = "own"
+
+// OtherSpace is another computer's folder on a machine.
+type OtherSpace struct {
+	ID     string
+	Names  []string // of the computers that use it
+	Used   time.Time
+	Linked bool // one is linked to it now
 }
 
 // Machine is what one machine offers an agent.
@@ -254,6 +305,12 @@ type Machine struct {
 	HarnessMounts []string
 	// ProjectSettings is the default harness's project settings file.
 	ProjectSettings string
+	// Space is this computer's own folder on the machine, "" with none (see
+	// Host.Space). Others are other computers' there, and Owner says that
+	// the account's owner uses agentyard too.
+	Space  string
+	Others []OtherSpace
+	Owner  bool
 }
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).
@@ -290,6 +347,10 @@ type Login struct {
 	CanForward  bool
 	ForwardFrom string
 	Optional    []string // harness.HostLogin.Optional: the models that may need none
+	// Theirs, in a space: the account there is signed in. That's its
+	// owner's login, which an agent uses only if its settings say so; Here
+	// is false.
+	Theirs bool
 }
 
 // Choice is one option of a dropdown.

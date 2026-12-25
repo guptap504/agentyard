@@ -2,10 +2,13 @@ package machines
 
 import (
 	"slices"
+	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -60,6 +63,7 @@ func (f *feature) sheet() {
 func (f *feature) machine(m *forms.Machine) {
 	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
 		m.Stale()
+		ui.Dynamic(func() { f.space(m.Get()) })
 		kit.Section(icon.Isolation, "Isolation", "What an agent there can run in, the strongest first. Each agent's settings choose one; Automatic takes the best there is.", func() {
 			ui.Dynamic(func() {
 				v := m.Get()
@@ -73,6 +77,77 @@ func (f *feature) machine(m *forms.Machine) {
 		})
 		kit.Section(icon.Credentials, "Logins", "How agents there sign in, whatever their isolation.", func() { f.logins(m) })
 	})
+}
+
+// space says where on the machine this computer's agentyard is, and under it,
+// in small print, the folders of other computers there: one of them can be the
+// user's own.
+func (f *feature) space(v core.Machine) {
+	h, ok := f.hostNamed(v.Host)
+	if v.Host == "" || !ok {
+		return
+	}
+	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+		if v.Space == "" {
+			ui.Text("It uses " + v.Host + "'s own agentyard, in ~/.agentyard: its agents are the same there and here.").Style(kit.Small)
+			return
+		}
+		t := "Everything of yours there is in " + v.Space + ", which removing the machine deletes."
+		if v.Owner {
+			t += " Its owner's own agentyard is left alone."
+		}
+		ui.Text(t).Style(kit.Small).Selectable()
+		if len(h.Agents) > 0 {
+			return // they are in the folder it has
+		}
+		for _, o := range v.Others {
+			if o.Linked {
+				continue
+			}
+			who := strings.Join(o.Names, " and ")
+			ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(4)).Children(func() {
+				ui.Text("Also there: the folder of " + who + ", last used " + used(o.Used, time.Now()) + ".").Style(kit.Small)
+				ui.ButtonBase().Label("Use the folder of "+who+" instead").Style(s.FontSize(12), kit.Muted, s.Underline(true), s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).OnClick(func() { f.use(h, o, who) }).
+					Children(func() { ui.Text("Use this one instead…") })
+			})
+		}
+	})
+}
+
+// use has this computer use another's folder on a machine, once the user said
+// that the other computer is theirs.
+func (f *feature) use(h core.Host, o core.OtherSpace, who string) {
+	f.a.Confirm(app.Confirm{Title: "Use the folder of " + who + "?", Action: "It's mine: use it",
+		Body: "This is the space of " + who + ". Use it only if that's your own other computer: its agents and settings on " + h.Name + " are then the same on both. The empty folder this computer made there is deleted.",
+		Run: func() {
+			f.a.HostSheet.Set("")
+			f.a.AddMachine.Set(&app.AddMachine{Name: h.Name, Target: h.Target, SSHArgs: h.SSHArgs, Update: true, Space: o.ID})
+		}})
+}
+
+func (f *feature) hostNamed(name string) (core.Host, bool) {
+	for _, h := range f.hosts.Value.Get() {
+		if h.Name == name {
+			return h, true
+		}
+	}
+	return core.Host{}, false
+}
+
+// used is when a folder was last used, by the day.
+func used(t, now time.Time) string {
+	y, m, d := now.Local().Date()
+	switch days := int(time.Date(y, m, d, 23, 59, 59, 0, time.Local).Sub(t.Local()).Hours() / 24); {
+	case t.IsZero():
+		return "at a time it doesn't say"
+	case days <= 0:
+		return "today"
+	case days == 1:
+		return "yesterday"
+	case days < 300:
+		return "on " + t.Local().Format("January 2")
+	}
+	return "on " + t.Local().Format("January 2, 2006")
 }
 
 func sandbox(b core.Sandbox, best bool) {
@@ -114,7 +189,7 @@ func (f *feature) logins(m *forms.Machine) {
 		switch {
 		case m.Get().Forwards:
 			return "forward"
-		case f.there[host]:
+		case f.there[host], m.Get().Space != "":
 			return "there"
 		}
 		return ""
@@ -126,7 +201,7 @@ func (f *feature) logins(m *forms.Machine) {
 			return
 		}
 		on := v == "forward"
-		if !on && was != "forward" {
+		if !on && was != "forward" { // there's nothing to turn off
 			f.there[host] = true
 			return
 		}
@@ -145,7 +220,7 @@ func (f *feature) logins(m *forms.Machine) {
 	ui.Dynamic(func() {
 		v := m.Get()
 		self := or(v.ForwardFrom, forms.Here())
-		if v.Host == "" || !v.Forwards && !slices.ContainsFunc(v.Logins, func(l core.Login) bool { return !l.Here && l.CanForward }) {
+		if v.Host == "" || v.Space == "" && !v.Forwards && !slices.ContainsFunc(v.Logins, func(l core.Login) bool { return !l.Here && l.CanForward }) {
 			return
 		}
 		ui.Show(func() bool { return choice.Get() == "" }, func() {
@@ -154,6 +229,15 @@ func (f *feature) logins(m *forms.Machine) {
 				ui.Text(host + " has no login of its own for some of these. How should its agents sign in?").Style(kit.Grow)
 			})
 		})
+		if v.Space != "" {
+			ui.RadioGroup(func() {
+				forms.RadioCard(choice, "forward", icon.Send, "Use "+self+"'s logins",
+					"Agents there use "+self+"'s, with nothing to sign in to. "+host+" keeps a copy of the access token or key while an agent there uses it, and anyone who can use that account, or has root there, could read it. Never a refresh token.", call.Busy.Get)
+				forms.RadioCard(choice, "there", icon.Login, "Don't",
+					"Nothing leaves "+self+". Each agent there signs in once in its own window. The login that's on the machine belongs to its owner: an agent uses it only if you choose that in its settings.", call.Busy.Get)
+			}).Label("How agents there log in").Style(kit.Wide, s.Gap(8))
+			return
+		}
 		ui.RadioGroup(func() {
 			forms.RadioCard(choice, "forward", icon.Send, "Use "+self+"'s logins",
 				"Where "+host+" has none of its own, agents there use "+self+"'s, with nothing to sign in to. "+host+" keeps a copy of the access token or key while an agent there uses it, and anyone with root there could read it. Never a refresh token.", call.Busy.Get)

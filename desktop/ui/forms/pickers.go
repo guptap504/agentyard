@@ -193,7 +193,7 @@ func adminStep(a *app.App, m core.Machine, b core.Sandbox) {
 			prompt = " (a Command Prompt, not as administrator)"
 		}
 		step("Then, on " + m.Host + prompt + ", set it up again and restart its daemon:")
-		kit.CodeBox(SetupCommand(m.OS))
+		kit.CodeBox(SetupCommand(m))
 	} else {
 		step("Then set " + Here() + " up again. It restarts the daemon; running agents keep going.")
 		CheckAgain(a)
@@ -202,10 +202,11 @@ func adminStep(a *app.App, m core.Machine, b core.Sandbox) {
 }
 
 // SetupCommand sets another machine up again, typed there.
-func SetupCommand(os string) string {
-	bin := "~/.agentyard/bin/agentyard"
-	if os == "windows" {
-		bin = `%USERPROFILE%\.agentyard\bin\agentyard.exe`
+func SetupCommand(m core.Machine) string {
+	dir := strings.TrimPrefix(cmpOr(m.Space, "~/.agentyard"), "~/")
+	bin := "~/" + dir + "/bin/agentyard"
+	if m.OS == "windows" {
+		bin = `%USERPROFILE%\` + dir + `\bin\agentyard.exe`
 	}
 	return bin + " setup && " + bin + " daemon restart"
 }
@@ -239,21 +240,29 @@ func CheckAgainStatus(a *app.App) {
 // place too.
 func (f *Form) login(key bool) {
 	m := f.Machine
-	// The cards: "" and reuse are one, and none is chosen while it asks.
+	// The cards: "" and reuse are one, and none is chosen while it asks. In a
+	// space (core.Machine.Space) "" is forward: the login there is its
+	// owner's, which has to be chosen.
 	choice := ui.NewSignal("")
+	usual := func() string {
+		if m.Get().Space != "" {
+			return "forward"
+		}
+		return "reuse"
+	}
 	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), m.Loaded()) }
 	ui.Watch(func() string {
 		switch v := f.Auth.Get(); {
 		case asks():
 			return ""
 		case v == "":
-			return "reuse"
+			return usual()
 		default:
 			return v
 		}
 	}, func(v, _ string) { choice.Set(v) })
 	ui.Watch(choice.Get, func(v, _ string) {
-		if v == "" || v == "reuse" && f.Auth.Peek() == "" && !ui.Untrack(asks) {
+		if v == "" || v == ui.Untrack(usual) && f.Auth.Peek() == "" && !ui.Untrack(asks) {
 			return // Default stays unset
 		}
 		f.Auth.Set(v)
@@ -265,13 +274,23 @@ func (f *Form) login(key bool) {
 				if host := m.Host(); host != "" && l.CanForward {
 					f.allow(host, cmpOr(l.ForwardFrom, Here()))
 				}
-				kit.Button(kit.Outline, kit.SM, icon.Login, "Sign in on "+Where(m.Host())+"…", func() { m.a.SignInTo(l.Harness, m.host.Peek(), m.Reload) }).Style(s.AlignSelf(s.Start))
+				on := signInAt(m.Get())
+				if on == m.Host() || !l.CanForward { // else this computer has one
+					kit.Button(kit.Outline, kit.SM, icon.Login, "Sign in on "+Where(on)+"…", func() { m.a.SignInTo(l.Harness, on, m.Reload) }).Style(s.AlignSelf(s.Start))
+				}
 			}
 		})
 		ui.Show(asks, func() {
 			ui.Row().Style(kit.Row, s.Gap(6), s.TextColor(kit.Amber)).Children(func() {
 				ui.Icon(icon.AlertTriangle).Style(kit.I16)
 				ui.Text(func() string {
+					if v := m.Get(); v.Space != "" {
+						l := LoginOf(v, f.Harness.Get())
+						if l != nil && l.CanForward {
+							return "Agents on " + v.Host + " don't use " + cmpOr(l.ForwardFrom, Here()) + "'s logins: turn that on, or choose how this agent logs in."
+						}
+						return Upper(Here()) + " has no " + HarnessName(v, f.Harness.Get()) + " login for it to use: sign in here, or choose how this agent logs in."
+					}
 					return "No login to reuse was found on " + Where(m.Host()) + ": sign in there, or choose how this agent logs in."
 				}).Style(kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))
 			})
@@ -282,7 +301,7 @@ func (f *Form) login(key bool) {
 			cards := loginCards(m.Get(), f.Harness.Get(), sandboxed.Get(), key)
 			ui.RadioGroup(func() {
 				for _, c := range cards {
-					if l := LoginOf(m.Get(), f.Harness.Get()); c.value == "forward" && l != nil && l.Forwarding && ui.Untrack(f.Auth.Get) != c.value {
+					if l := LoginOf(m.Get(), f.Harness.Get()); c.value == "forward" && m.Get().Space == "" && l != nil && l.Forwarding && ui.Untrack(f.Auth.Get) != c.value {
 						continue // the first card is that already
 					}
 					c.off = c.off && ui.Untrack(f.Auth.Get) != c.value
@@ -297,6 +316,15 @@ func (f *Form) login(key bool) {
 			ui.Show(func() bool { return f.Auth.Get() == "api_key" }, f.apiKey)
 		}
 	}, func() { f.waiting() })
+}
+
+// signInAt is where a login is made that the machine's agents use by
+// themselves: on it, or for a space on this computer.
+func signInAt(m core.Machine) string {
+	if m.Space != "" {
+		return ""
+	}
+	return m.Host
 }
 
 // allow is one step for every agent on a machine that has no login of its
@@ -350,17 +378,38 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 	} else if m.Host != "" && !l.Forwarding {
 		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on above, or for " + m.Host + " in Machines, under Isolation and login."
 	}
+	if m.Space != "" {
+		// The machine's own login is its owner's: never what an agent gets
+		// unasked.
+		forward.label, forward.badge = "Use "+from+"'s login", "default"
+		forward.detail = Where(m.Host) + " keeps a copy of the access token or key, never a refresh token, and gets a new one while " + from + " is connected."
+		reuse = card{row: true, value: "reuse", icon: icon.Repeat, label: "Use the login that's on " + m.Host,
+			detail: "It's the account's owner's: what this agent does is done and billed as them. Choose it only if they agreed, or if that's you."}
+		if l != nil && l.Known && !l.Theirs {
+			reuse.off, reuse.warning = true, "Not available: "+m.Host+" isn't signed in to "+HarnessName(m, harness)+"."
+		}
+		if l != nil && !l.CanForward && l.ForwardFrom != "" {
+			forward.warning = "Not available yet: " + from + " has no " + HarnessName(m, harness) + " login. Sign in here, above."
+		}
+	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
 		detail: "It asks you to sign in the first time; that login stays with this agent for later starts, and no other agent gets it."}
 	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."
 	}
+	instead := "Sign in on " + Where(m.Host) + ", reuse its login, or use an API key."
+	if m.Space != "" {
+		instead = "Use " + from + "'s login, or an API key."
+	}
 	if why := m.SharedLogin[HarnessOf(m, harness)]; !sandboxed && why != "" {
 		own.off = true
-		own.warning = strings.TrimSuffix(why, ".") + ". Sign in on " + Where(m.Host) + ", reuse its login, or use an API key."
+		own.warning = strings.TrimSuffix(why, ".") + ". " + instead
 	}
 	out := []card{reuse, forward, own}
+	if m.Space != "" {
+		out = []card{forward, own, reuse}
+	}
 	if key {
 		out = append(out, card{row: true, value: "api_key", icon: icon.Credentials, label: "API key",
 			detail: "Billed to an API key of its model's provider, read from where you keep it each start."})

@@ -787,6 +787,10 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		mi.Manifest = b
 	}
 	mi.Logins = d.hostLogins(ctx)
+	if d.space() {
+		home := d.Broker.Mesh().Home
+		mi.Space = &control.SpaceInfo{ID: config.SpaceID(d.o.Dir), Others: config.SeeSpaces(home, d.o.Dir, time.Now()), Owner: config.HasOwnHome(home)}
+	}
 	// For an app from before Logins.
 	if src := d.own[harness.DefaultName()]; src != nil && !d.space() {
 		if lg, err := src.Login(ctx); err == nil {

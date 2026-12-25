@@ -32,22 +32,28 @@ type feature struct {
 	hosts *app.Load[[]core.Host]
 	jobs  *ui.Signal[[]*job]
 	add   *adding
+	gone  *removals
 	there map[string]bool // machines whose agents log in there: the user's answer
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
 	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), there: map[string]bool{}}
-	f.add = newAdding(f)
+	f.add, f.gone = newAdding(f), newRemovals(f)
 	return app.Feature{
 		Name:    "machines",
 		Screens: map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}},
-		Overlay: func() { f.add.dialog(); f.sheet() },
+		Overlay: func() { f.add.dialog(); f.gone.dialog(); f.sheet() },
 		Start: func() {
 			app.On(a, func(e core.HostProgress) {
 				for _, j := range f.jobs.Peek() {
 					if j.name == e.Host && j.state.Peek() == running {
 						j.steps.Set(j.steps.Peek().With(e.Event))
+					}
+				}
+				for _, r := range f.gone.all.Peek() {
+					if r.name == e.Host && r.state.Peek() == removing {
+						r.steps.Set(r.steps.Peek().With(e.Event))
 					}
 				}
 			})
@@ -291,6 +297,10 @@ func (f *feature) host(h core.Host) {
 			forms.Fact("Login", func() {
 				ui.Dynamic(func() {
 					switch {
+					case h.Space != "" && h.ForwardLogin:
+						ui.Text("This computer's")
+					case h.Space != "":
+						ui.Text("Each agent's own: this computer's aren't used there")
 					case h.ForwardLogin:
 						ui.Text("Its own, else this computer's")
 					case !m.Loaded():
@@ -328,11 +338,17 @@ func (f *feature) host(h core.Host) {
 			}
 			kit.Button(kit.Outline, kit.XS, icon.Isolation, "Isolation and login", func() { f.a.HostSheet.Set(h.Name) }).Label("Isolation and login: " + h.Name)
 			if h.Target != "" {
-				b := kit.Button(kit.Ghost, kit.XS, icon.Update, "Update", func() { f.update(h) }).Label("Update " + h.Name)
+				b := kit.Button(kit.Ghost, kit.XS, icon.Update, "Update", func() { f.update(h) }).Label("Update " + h.Name).Disabled(func() bool { return f.gone.under(h.Name) })
 				kit.Tip(b, "Copy this build of agentyard there again and re-run its setup", "")
 			}
 			ui.Box().Style(kit.Grow)
-			kit.Button(kit.Ghost, kit.XS, icon.Trash2, "Remove", func() { f.remove(h) }).Label("Remove " + h.Name).Style(s.TextColor(kit.Red))
+			ui.Dynamic(func() {
+				word := "Remove"
+				if f.gone.under(h.Name) {
+					word = "Removing…"
+				}
+				kit.Button(kit.Ghost, kit.XS, icon.Trash2, word, func() { f.remove(h) }).Label("Remove " + h.Name).Style(s.TextColor(kit.Red)).Disabled(func() bool { return f.settingUp(h.Name) })
+			})
 		})
 	})
 }
@@ -370,6 +386,10 @@ func (f *feature) agents(h core.Host) {
 }
 
 func (f *feature) remove(h core.Host) {
+	if h.Space != "" {
+		f.a.RemoveMachine.Set(h.Name)
+		return
+	}
 	gone := ""
 	if len(h.Agents) > 0 {
 		gone = ", with " + strings.Join(h.Agents, ", ") + " and who they may message"
@@ -385,7 +405,7 @@ func (f *feature) remove(h core.Host) {
 	f.a.Confirm(app.Confirm{Title: "Remove " + h.Name + "?", Action: "Remove", Danger: true,
 		Body: "This computer stops linking to " + h.Name + ", and " + file + " forgets it" + gone + ". Nothing changes on " + h.Name + ": its agentyard, agents and files stay there." + copies + " Add it again any time.",
 		Run: func() {
-			f.a.Act("Removing "+h.Name, func() error { _, err := f.a.Core.RemoveHost(h.Name); return err }, func() {
+			f.a.Act("Removing "+h.Name, func() error { _, err := f.a.Core.RemoveHost(h.Name, false); return err }, func() {
 				delete(f.there, h.Name)
 				f.hosts.Reload()
 			})

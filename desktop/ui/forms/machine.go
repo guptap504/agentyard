@@ -236,11 +236,17 @@ func LoginSource(m core.Machine, harness, model, auth string) string {
 	}
 	switch auth {
 	case "", "reuse":
-		if l != nil && l.Forwarding {
+		if l != nil && l.Forwarding && (m.Space == "" || auth == "") {
 			return l.ForwardFrom + "'s login"
 		}
 		if l != nil && l.Known && !l.Here && mayNeedNone(l, model) {
 			return "none, for the models that need none"
+		}
+		if m.Space != "" && auth == "" {
+			return cmpOr(m.ForwardFrom, "this computer") + "'s login"
+		}
+		if m.Space != "" {
+			return "the login of " + on + "'s owner"
 		}
 		if SignsIn(m, harness, model, auth) {
 			return "none yet, you sign in to " + HarnessName(m, harness) + " as it starts"

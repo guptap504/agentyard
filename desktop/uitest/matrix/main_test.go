@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, "security: SecKeychainSearchCopyNext: The specified item could not be found in the keychain.")
 		os.Exit(44)
 	case "launchctl", "systemctl", "loginctl", "secret-tool", "scp":
+		if name == "scp" && isWindows {
+			os.Exit(sshStub(os.Args[1:]))
+		}
 		fmt.Fprintln(os.Stderr, name+": not in this test")
 		os.Exit(1)
 	}

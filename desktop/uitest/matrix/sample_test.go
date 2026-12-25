@@ -372,7 +372,11 @@ func TestResources(t *testing.T) {
 // newShell opens one more shell of an agent by its + button, until its
 // session has n windows.
 func (w *world) newShell(c cell, n int) error {
-	if err := w.click(want{Role: "button", Label: "New shell, where " + c.Name + " runs"}); err != nil {
+	label := "New shell, where " + c.Name + " runs"
+	if c.Host != "" {
+		label += " (on " + c.Host + ")"
+	}
+	if err := w.click(want{Role: "button", Label: label}); err != nil {
 		return err
 	}
 	return w.until(20*time.Second, fmt.Sprintf("%d windows", n), func() (bool, string) {

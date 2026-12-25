@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/pem"
@@ -162,7 +163,7 @@ func newWorld(t *testing.T, names []string) *world {
 	if err := w.front.Start(); err != nil {
 		t.Fatal(err)
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:"+cmp.Or(os.Getenv("AGENTYARD_MATRIX_PORT"), "0"))
 	if err != nil {
 		t.Fatal(err)
 	}

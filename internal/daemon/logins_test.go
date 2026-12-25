@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -61,5 +62,54 @@ func TestHostLoginsForEveryHarness(t *testing.T) {
 	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{})
 	if got.Here || !strings.Contains(got.Detail, "no OpenCode login") {
 		t.Errorf("opencode with none: %+v", got)
+	}
+}
+
+type countedLogin struct {
+	has   bool
+	reads int
+}
+
+func (f *countedLogin) Login(context.Context) (creds.Login, error) {
+	f.reads++
+	if !f.has {
+		return creds.Login{}, creds.ErrNoLogin
+	}
+	return creds.Login{AccessToken: "FAKE"}, nil
+}
+
+// A form said that there's no login here, and the user signed in: the next
+// one says so. One that's there isn't read for every form.
+func TestLoginSeenSoonAfterSignIn(t *testing.T) {
+	name, src := harness.DefaultName(), &countedLogin{}
+	d := &Daemon{own: map[string]creds.Source{name: src}}
+	here := func() bool {
+		t.Helper()
+		ls := d.hostLogins(t.Context())
+		if len(ls) != 1 || ls[0].Harness != name {
+			t.Fatalf("%+v", ls)
+		}
+		return ls[0].Here
+	}
+	later := func(by time.Duration) {
+		s := d.hostLogin.seen[name]
+		s.at = s.at.Add(-by)
+		d.hostLogin.seen[name] = s
+	}
+	if here() || here() || src.reads != 1 {
+		t.Errorf("none there, read %d times", src.reads)
+	}
+	src.has = true
+	later(missingFor)
+	if !here() {
+		t.Error("signed in, and it still says there's none")
+	}
+	later(missingFor)
+	if here(); src.reads != 2 {
+		t.Errorf("read %d times", src.reads)
+	}
+	later(foundFor)
+	if here(); src.reads != 3 {
+		t.Errorf("never read again: %d", src.reads)
 	}
 }

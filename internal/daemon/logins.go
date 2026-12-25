@@ -15,13 +15,27 @@ import (
 	"github.com/guptap504/agentyard/internal/signin"
 )
 
-// loginCache keeps what hostLogins found for a minute, so the forms can
-// ask on every open without reading every login (and asking a service
-// about one) each time.
+// loginCache keeps the logins that hostLogins found for a minute, so the
+// forms can ask on every open without reading every login (and asking a
+// service about one) each time. That there's none is kept only a moment: who
+// reads that in a form signs in there and opens it again.
 type loginCache struct {
 	mu   sync.Mutex
-	at   time.Time
-	list []control.HarnessLogin
+	seen map[string]seenLogin // by harness
+}
+
+type seenLogin struct {
+	at time.Time
+	l  control.HarnessLogin
+}
+
+const foundFor, missingFor = time.Minute, 3 * time.Second
+
+func (s seenLogin) old(now time.Time) bool {
+	if s.l.Here {
+		return now.Sub(s.at) >= foundFor
+	}
+	return now.Sub(s.at) >= missingFor
 }
 
 // hostLogins says, for every harness whose host login agents reuse,
@@ -31,8 +45,8 @@ type loginCache struct {
 func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 	d.hostLogin.mu.Lock()
 	defer d.hostLogin.mu.Unlock()
-	if d.hostLogin.list != nil && time.Since(d.hostLogin.at) < time.Minute {
-		return d.hostLogin.list
+	if d.hostLogin.seen == nil {
+		d.hostLogin.seen = map[string]seenLogin{}
 	}
 	out := []control.HarnessLogin{}
 	for _, a := range harness.All() {
@@ -40,11 +54,15 @@ func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 		if h == nil || src == nil {
 			continue
 		}
-		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		out = append(out, loginOf(cctx, a, h, src))
-		cancel()
+		s, ok := d.hostLogin.seen[a.Info().Name]
+		if !ok || s.old(time.Now()) {
+			cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			s = seenLogin{l: loginOf(cctx, a, h, src), at: time.Now()}
+			cancel()
+			d.hostLogin.seen[a.Info().Name] = s
+		}
+		out = append(out, s.l)
 	}
-	d.hostLogin.at, d.hostLogin.list = time.Now(), out
 	return out
 }
 

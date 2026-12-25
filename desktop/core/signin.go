@@ -81,5 +81,5 @@ func (c *Core) SignInAttach(r SignInRun) (Attach, error) {
 	if err != nil {
 		return Attach{}, err
 	}
-	return Attach{Window: r.Window, Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Version: cli.Version}, nil
+	return Attach{Window: r.Window, Addr: t.Addr, SessionID: t.SessionID, Session: t.Session, Version: cli.Version, Asks: true}, nil
 }

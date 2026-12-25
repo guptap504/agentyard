@@ -270,6 +270,18 @@ func TestOpenAndAttach(t *testing.T) {
 	if !own.Own || own.Typing == nil || sh.Own || sh.Typing != nil {
 		t.Errorf("own %+v shell %+v", own, sh)
 	}
+	if own.Asks || sh.Asks {
+		t.Error("it takes work, and its window is said to ask something")
+	}
+	r.daemon.SetState("web", state.Starting, "") // as when it shows whether it trusts the folder
+	if at, _ := r.Attach("web", o.Agent); !at.Asks {
+		t.Error("what was typed before would answer what its harness asks first")
+	} else {
+		at.Typing.Close()
+	}
+	if at, _ := r.Attach("web", "sh-web"); at.Asks {
+		t.Error("its shell asks nothing")
+	}
 	own.Typing.Close()
 	w, err := r.NewShell("web")
 	if err != nil || w.ID == "" {

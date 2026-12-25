@@ -126,14 +126,18 @@ func (w winRemote) look() string {
 }
 func (w winRemote) wipe() string {
 	// Its programs may take a moment to let go of their files. Little is
-	// left by now, and Delete goes through no junction.
+	// left by now, and Delete goes through no junction. One that still runs
+	// from the folder after 3 s is ended: a link whose connection was cut,
+	// say, which sshd hasn't noticed.
 	return powershell(w.winLook() + `if ($link) { [Console]::Error.WriteLine('it is a link'); exit 4 }
+function Its { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$d\", 'OrdinalIgnoreCase') } }
 for ($n = 0; $n -lt 40 -and (Test-Path -LiteralPath $d); $n++) {
   if ($n) { Start-Sleep -Milliseconds 250 }
+  if ($n -ge 12) { Its | Stop-Process -Force -ErrorAction SilentlyContinue }
   try { [IO.Directory]::Delete($d, $true) } catch { }
 }
 if (Test-Path -LiteralPath $d) {
-  $by = @(Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$d\", 'OrdinalIgnoreCase') } | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', '
+  $by = @(Its | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', '
   [Console]::Error.WriteLine('some of its files are in use' + $(if ($by) { " by $by" })); exit 5
 }`)
 }

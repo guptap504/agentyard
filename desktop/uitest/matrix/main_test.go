@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,6 +16,14 @@ import (
 var stubbed = []string{"security", "launchctl", "systemctl", "loginctl", "secret-tool", "ssh", "scp"}
 
 func TestMain(m *testing.M) {
+	if says, err := os.ReadFile(os.Args[0] + ".dies"); err == nil { // a harness that ends as it starts
+		if slices.Contains(os.Args[1:], "--version") {
+			fmt.Println(string(says))
+			os.Exit(0)
+		}
+		fmt.Println("it can't run here")
+		os.Exit(3)
+	}
 	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
 	case "ssh":
 		os.Exit(sshStub(os.Args[1:]))

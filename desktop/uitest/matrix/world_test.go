@@ -41,6 +41,7 @@ type world struct {
 	at    string      // the stand-in's address
 	pass  atomic.Bool // hosts to download from may be reached
 	vms   bool        // a VM was asked for
+	real  bool        // the system's own windows and notifications, not MyGo's fake desktop
 	about map[string]about
 	c     *auto.Client
 	cmd   *exec.Cmd
@@ -264,6 +265,10 @@ func (w *world) env() []string {
 		"AGENTYARD_HOME": w.in("m"), "SMOLVM_DATA_DIR": w.in("v"), "AGENTYARD_APP_DIR": w.in("a"), "AGENTYARD_BIN": w.bin,
 		"AGENTYARD_E2E_DESKTOP": "fake", "AGENTYARD_E2E_ANSWER": w.in("t", "answer"), "AGENTYARD_E2E_MEMORY": w.in("shots"),
 		"MYGO_AUTOMATION": w.in("a.sock"),
+	}
+	if w.real {
+		e["AGENTYARD_E2E_DESKTOP"], e["AGENTYARD_E2E_MEMORY"] = "", "" // which counts the fake one's dialogs
+		e["AGENTYARD_E2E_FOCUS"] = "1"
 	}
 	maps.Copy(e, w.providers())
 	systemEnv(e, w.in("h"))

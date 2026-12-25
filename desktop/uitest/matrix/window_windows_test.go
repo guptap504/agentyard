@@ -24,7 +24,7 @@ func TestRealWindow(t *testing.T) {
 		t.Skip("AGENTYARD_MATRIX_REAL isn't set: it opens windows")
 	}
 	w := newWorld(t, []string{"one"})
-	w.real = true
+	w.shown = true
 	opens := func(what string) {
 		t.Helper()
 		at := time.Now()

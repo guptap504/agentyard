@@ -287,6 +287,18 @@ func TestFindBar(t *testing.T) {
 	}
 }
 
+// A connected terminal that's shown again has nothing set as its note is
+// built: MyGo complains of that, and so does the test.
+func TestConnectedShownAgain(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	r.Showing().Options.OnState(app.TermStatus{State: app.TermLive})
+	r.Settle()
+	r.Go("web")
+	r.Go("api")
+	r.Settle()
+}
+
 func TestConnectionNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")

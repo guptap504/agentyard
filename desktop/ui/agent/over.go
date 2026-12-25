@@ -154,8 +154,11 @@ func (v *view) connection(t *app.Term) {
 				cancel = c.After(lostFor, func() { lost.Set(true) })
 			}
 		case app.TermLive:
-			lost.Set(false)
-			slow.Set(false)
+			for _, x := range []*ui.Signal[bool]{lost, slow} {
+				if x.Peek() { // the first look is as this is built, when nothing may be set
+					x.Set(false)
+				}
+			}
 		}
 	}
 	state := func() app.TermState { return t.Status.Get().State }

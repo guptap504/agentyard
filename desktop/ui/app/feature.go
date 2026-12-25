@@ -74,6 +74,7 @@ type Screen struct {
 // first shown, and stays, hidden, while other tabs show, until it's closed.
 type PaneOf struct {
 	Title string // "Canvas"
+	About string // what it's for, in a tooltip: "a whiteboard you and the agent draw on"
 	Words string // others that find it in the palette
 	Icon  *ui.SVG
 	View  func(agent string)

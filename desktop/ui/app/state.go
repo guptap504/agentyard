@@ -156,6 +156,13 @@ func (a *App) set(agent string, fn func(*Open)) {
 
 func (a *App) took(s core.Snapshot) {
 	a.Snap.Set(s)
+	if !a.Loaded.Peek() && a.View.Peek() == (View{Kind: Home}) && a.last == (View{}) {
+		// It opens on the agent it was left on.
+		if last := core.Pref(a.Core, "last-agent", ""); last != "" && s.Agent(last) != nil {
+			a.Show(View{Agent, last})
+			a.last = View{}
+		}
+	}
 	a.Loaded.Set(true)
 	for agent, o := range a.agents.Peek() {
 		if x := s.Agent(agent); o.Windows != nil && (x == nil || !x.Running) && !o.Opening {
@@ -239,6 +246,7 @@ func (a *App) ShowAgent(agent string) { a.Show(View{Agent, agent}) }
 // leave keeps the view on screen as the one to go back to: moving between
 // one agent's tabs isn't leaving it.
 func (a *App) leave(to View) {
+	core.SetPref(a.Core, "last-agent", to.Agent)
 	if v := a.View.Peek(); v != to {
 		a.last = v
 	}

@@ -62,7 +62,7 @@ func New(a *app.App) app.Feature {
 	return app.Feature{
 		Name: "canvas",
 		Panes: map[app.Pane]app.PaneOf{app.Canvas: {
-			Title: "Canvas", Words: "whiteboard draw diagram excalidraw", Icon: icon.PenTool, View: c.view,
+			Title: "Canvas", About: "a whiteboard you and the agent draw on", Words: "whiteboard draw diagram excalidraw", Icon: icon.PenTool, View: c.view,
 			Focus: func(agent string) {
 				if x := c.open[agent]; x != nil && x.web != nil {
 					x.web.Focus()

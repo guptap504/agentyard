@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -112,6 +113,20 @@ func (sh *Shell) agentHeader(addr string) {
 			kit.IconButton(kit.SM, icon.Plus, "New shell"+where, a.Keys.Label(keys.NewShell), func() { a.NewShell(addr) })
 		})
 		ui.Spacer()
+	})
+	// The panes that aren't open, in sight: a menu hides them from who
+	// doesn't know them. In a narrow window they give way to the tabs.
+	ui.Row().Style(kit.Row, s.Shrink(100), s.MinWidth(0), s.Gap(4), s.Overflow(s.Clip)).Children(func() {
+		ui.DynamicOn(func() string {
+			a.Agent(addr) // what it can have
+			return fmt.Sprint(a.Tabs(addr).Panes)
+		}, func(string) {
+			for _, p := range sh.panes(addr) {
+				if !p.open {
+					kit.IconButton(kit.SM, p.Icon, "Open the "+strings.ToLower(p.Title)+": "+p.About, "", p.toggle)
+				}
+			}
+		})
 	})
 	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
 		for _, f := range a.Features {

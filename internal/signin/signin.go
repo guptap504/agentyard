@@ -120,7 +120,7 @@ func PlaceText(p harness.Place, home string) string {
 
 // Group is the places of one kind, for a list that stays short: a harness
 // may read dozens of variables. goos is their machine's: Windows has no
-// login shell to read again, only what agentyard was started with.
+// login shell, and stores the variables itself.
 func Group(ps []harness.Place, home, goos string) []string {
 	var out, env []string
 	at := -1
@@ -147,7 +147,7 @@ func Group(ps []harness.Place, home, goos string) []string {
 		}
 		in := " in your login shell"
 		if goos == "windows" {
-			in = " in the environment agentyard was started with"
+			in = " in your environment variables"
 		}
 		out[at] = strings.Join(env, ", ") + more + in
 	}

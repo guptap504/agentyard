@@ -40,7 +40,7 @@ func TestRemoteEdges(t *testing.T) {
 		if w.far.set.SSH != "" {
 			time.Sleep(1500 * time.Millisecond)
 		} else {
-			time.Sleep(200 * time.Millisecond) // it's all set up in a second here
+			time.Sleep(500 * time.Millisecond) // it's all set up in a second here
 		}
 		n := w.far.cut(false)
 		if _, err := w.find(button("Try again"), 2*time.Minute); err != nil {
@@ -111,6 +111,7 @@ func TestRemoteEdges(t *testing.T) {
 	if err := w.far.logins(c.Harness); err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(4 * time.Second) // the form just said that there's none, and does for a moment
 	dir, had, err := w.project(c)
 	if err != nil {
 		t.Fatal(err)

@@ -134,9 +134,7 @@ func TestRemoteVM(t *testing.T) {
 	}
 	for i, h := range harness.Names() {
 		add(h, []string{"reuse", "api_key", "login"}[i%3])
-		if h == harness.DefaultName() { // the one whose login can be
-			add(h, "forward")
-		}
+		add(h, "forward")
 	}
 	w := farWorld(t, target, cells)
 	if w == nil {

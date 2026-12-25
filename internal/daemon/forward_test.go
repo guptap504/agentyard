@@ -405,3 +405,23 @@ func TestKeyKeptOnThisComputer(t *testing.T) {
 	l.reload(l.a)
 	waitUntil(t, "the key to go", 10*time.Second, func() bool { _, err := os.Stat(p); return os.IsNotExist(err) })
 }
+
+// Turned off and on again while agents run: they have it again without a
+// start, each account of it.
+func TestForwardedAgainWhileAgentsRun(t *testing.T) {
+	l := newLender(t, true)
+	for _, h := range []string{"opencode", "copilot"} {
+		if _, err := l.use(h); err != nil {
+			t.Fatal(err)
+		}
+		l.b.d.ensureRefreshFor(h, true)
+	}
+	had := len(creds.ForwardedCopies(l.homeB))
+	time.Sleep(200 * time.Millisecond)
+	l.mesh(l.homeA, "forward_login: true", "forward_login: false")
+	l.reload(l.a)
+	l.gone("turned off")
+	l.mesh(l.homeA, "forward_login: false", "forward_login: true")
+	l.reload(l.a)
+	waitUntil(t, "the copies again", 10*time.Second, func() bool { return len(creds.ForwardedCopies(l.homeB)) == had && had == 3 })
+}

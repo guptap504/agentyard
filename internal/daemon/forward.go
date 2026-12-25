@@ -40,6 +40,9 @@ type forwarding struct {
 	from  map[string]bool
 	lists map[string]listed
 	kicks map[string]chan struct{}
+	// lost are the accounts (creds.StoreFor) whose copy was deleted, by
+	// harness: an agent that runs on goes on with one that's forwarded again.
+	lost map[string][]string
 }
 
 type listed struct {
@@ -283,6 +286,30 @@ func (d *Daemon) hasForwarded(name string) bool {
 	return slices.ContainsFunc(creds.ForwardedCopies(d.o.Dir), func(c creds.ForwardedCopy) bool { return c.Harness == name })
 }
 
+// regain asks again for the accounts of a harness whose copies were deleted.
+func (d *Daemon) regain(ctx context.Context, a harness.Adapter, src creds.Source) {
+	name := a.Info().Name
+	d.fwd.mu.Lock()
+	lost := d.fwd.lost[name]
+	delete(d.fwd.lost, name)
+	d.fwd.mu.Unlock()
+	for _, acct := range lost {
+		if _, err := creds.ProjectTo(creds.WithAccount(ctx, acct), src, creds.StoreFor(d.o.Dir, a, acct)); err != nil {
+			d.log.Info("a login that was forwarded isn't there now", "harness", name, "account", acct)
+		}
+	}
+}
+
+// usesForwarded: the login a harness's agents here get is another
+// computer's, as this machine has none.
+func (d *Daemon) usesForwarded(name string) bool {
+	if d.loginCheck == nil || !d.forwards() && !d.hasForwarded(name) {
+		return false
+	}
+	m, ok := d.loginCheck.Meta(name)
+	return ok && m.Via != ""
+}
+
 // refillKeys asks again for the API keys that agents here use and another
 // computer keeps: one may have changed.
 func (d *Daemon) refillKeys(ctx context.Context) {
@@ -361,6 +388,16 @@ func (d *Daemon) usesLogin(name string) bool {
 
 func (d *Daemon) dropForwarded(drop func(creds.ForwardedCopy) bool) {
 	gone, err := creds.DropForwarded(d.o.Dir, drop)
+	d.fwd.mu.Lock()
+	for _, c := range gone {
+		if c.Account != "" {
+			if d.fwd.lost == nil {
+				d.fwd.lost = map[string][]string{}
+			}
+			d.fwd.lost[c.Harness] = append(d.fwd.lost[c.Harness], c.Account)
+		}
+	}
+	d.fwd.mu.Unlock()
 	for _, c := range gone {
 		d.log.Info("deleted a forwarded login", "harness", c.Harness, "account", c.Account, "from", c.Via)
 	}

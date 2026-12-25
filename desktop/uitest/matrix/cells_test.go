@@ -37,7 +37,7 @@ var isolations = map[string]string{"": "Automatic", "vm": "MicroVM", "gvisor": "
 func (c cell) loginCard() string {
 	switch c.Login {
 	case "forward":
-		return "Short-lived token from …"
+		return "Use …" // this computer's, which the form has chosen by itself
 	case "login":
 		return "Log in once in its window"
 	case "api_key":

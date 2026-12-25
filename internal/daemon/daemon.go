@@ -420,7 +420,7 @@ func Run(ctx context.Context, o Options) error {
 			}
 		}
 		if runtime.GOOS == "darwin" && h.Keychain.Service != "" {
-			return true
+			return !d.usesForwarded(name)
 		}
 		_, err := os.Stat(filepath.Join(o.UserHome, filepath.FromSlash(h.File)))
 		return err == nil
@@ -881,6 +881,9 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			case <-time.After(time.Minute):
 			}
 			continue
+		}
+		if woken && d.forwards() {
+			d.regain(ctx, a, r.Source)
 		}
 		now := *r
 		now.Reread = woken && d.hasForwarded(name) // it may be another one now

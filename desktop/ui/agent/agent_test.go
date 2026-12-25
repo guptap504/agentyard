@@ -147,11 +147,20 @@ func TestPendingChanges(t *testing.T) {
 	})
 	r.Refresh()
 	r.Go("api")
-	r.Has("Changed since it started:", "model, egress")
+	r.Has("Changed since it started:", "model, egress", "goes on with its conversation, and the other tabs stay open")
 	r.Shots("strip-restart")
 	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
 	r.Refresh()
 	r.Shots("strip-new-vm")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "api")
+		c.NewVM, c.Changes = "", []string{"harness claude → codex", "template 0123456789ab → 0123456789ac"}
+	})
+	r.Refresh()
+	r.Has("harness claude → codex", "starts in the other one's place, with a conversation of its own")
+	r.Hasnt("0123456789ab", "VM")
+	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
+	r.Refresh()
 	answer(r, 1)
 	r.Click("Restart with a new VM…")
 	if r.Daemon.Called("Restart api") {

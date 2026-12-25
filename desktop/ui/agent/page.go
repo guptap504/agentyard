@@ -228,17 +228,16 @@ func (v *view) strip(agent string) {
 		if x.Stale == nil || !*x.Stale || !x.Running {
 			return change{}
 		}
-		what := strings.Join(x.Changes, ", ")
-		if what == "" {
-			what = "its spec"
-		}
-		return change{what, x.NewVM, x.Harness}
+		return change{changedSpec(x.Changes), x.NewVM, x.Harness}
 	}), func(c change) {
 		if c == (change{}) {
 			return
 		}
 		tone, button := kit.Info, "Restart "+c.harness
-		then := "A restart applies it: " + c.harness + " restarts with its conversation, and the VM keeps running with its shells."
+		then := "A restart applies it: " + c.harness + " goes on with its conversation, and the other tabs stay open."
+		if strings.HasPrefix(c.what, "harness ") {
+			then = "A restart applies it: " + c.harness + " starts in the other one's place, with a conversation of its own, and the other tabs stay open."
+		}
 		if c.vm != "" {
 			tone, button = kit.Warn, "Restart with a new VM…"
 			then = "Applying it needs a new VM, because " + c.vm + ": its shells close and anything installed outside /workspace is lost."
@@ -254,6 +253,24 @@ func (v *view) strip(agent string) {
 			kit.Button(kit.Outline, kit.XS, icon.RotateCw, button, func() { v.restart(agent) })
 		})
 	})
+}
+
+// changedSpec says what a spec changed, for people: a template's hashes say
+// nothing, and something else often says why it changed.
+func changedSpec(all []string) string {
+	var out []string
+	for _, c := range all {
+		if !strings.HasPrefix(c, "template ") {
+			out = append(out, c)
+		}
+	}
+	switch {
+	case len(out) > 0:
+		return strings.Join(out, ", ")
+	case len(all) > 0:
+		return "its tools or setup"
+	}
+	return "its settings"
 }
 
 // recent is the agent's progress since its last start began.

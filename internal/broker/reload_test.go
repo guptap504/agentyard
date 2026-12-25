@@ -104,6 +104,19 @@ func TestReloadStaleAndRestart(t *testing.T) {
 	}
 }
 
+// Another harness, isolation or login is said by name.
+func TestChangesOfHow(t *testing.T) {
+	was := &specSummary{Harness: "claude", Isolation: "vm", Login: "reuse", Template: "a"}
+	now := &specSummary{Harness: "codex", Login: "api_key", Template: "b"}
+	if got := changes(was, now); !slices.Equal(got, []string{"harness claude → codex", "isolation vm → (default)", "login reuse → api_key", "template a → b"}) {
+		t.Errorf("%q", got)
+	}
+	was.Harness = "" // of an agentyard that didn't keep it
+	if got := changes(was, now); !slices.Equal(got, []string{"template a → b"}) {
+		t.Errorf("%q", got)
+	}
+}
+
 // A change only the harness needs (the model) restarts the harness alone:
 // the VM keeps running, and the agent said so before the restart.
 func TestRestartKeepsVMForHarnessChange(t *testing.T) {

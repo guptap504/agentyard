@@ -168,7 +168,9 @@ func signInChoice(q *app.SignIn) {
 // installing says how far the harness's installation is that comes before its
 // sign-in.
 func installing(a *app.App, q *app.SignIn) {
-	ui.DynamicOn(func() bool { return q.Call.Busy.Get() && !q.Began.Get().IsZero() && q.Need.Get().NotInstalled && q.Run.Get() == nil }, func(on bool) {
+	ui.DynamicOn(func() bool {
+		return q.Call.Busy.Get() && !q.Began.Get().IsZero() && q.Need.Get().NotInstalled && q.Run.Get() == nil
+	}, func(on bool) {
 		if !on {
 			return
 		}

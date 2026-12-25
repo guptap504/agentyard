@@ -83,8 +83,6 @@ func settingsChanges(old, new *spec.Spec) []string {
 	}
 	val("lifecycle", old.Lifecycle, new.Lifecycle)
 	val("inbound", old.Inbound, new.Inbound)
-	val("isolation", old.Isolation, new.Isolation)
-	val("harness", old.Harness, new.Harness)
 	if old.Approval != new.Approval {
 		val("approval_required", fmt.Sprint(old.Approval), fmt.Sprint(new.Approval))
 	}

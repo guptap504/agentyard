@@ -448,3 +448,27 @@ func TestFocusOfAWindowAway(t *testing.T) {
 	tt.Advance(time.Second)
 	at("the dialog closed", "under")
 }
+
+// A view that takes the focus as it's made moves the tip that shows, which
+// writes nothing the view would have to follow.
+func TestTipOfAViewMade(t *testing.T) {
+	on := NewSignal(false)
+	tt := NewTester(func() {
+		ButtonBase().Label("first").Tooltip("the first").AutoFocus(FocusOptions{FocusVisible: true}).Children(func() { Text("first") })
+		Show(on, func() {
+			ButtonBase().Label("second").Tooltip("the second").Children(func() { Text("second") }).Focus(FocusOptions{FocusVisible: true})
+		})
+	}, 300, 300)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the first") {
+		t.Fatalf("no tip: %q", tt.Texts())
+	}
+	on.Set(true)
+	tt.Advance(time.Second)
+	if !showsText(tt, "the second") {
+		t.Errorf("no tip of what was made: %q", tt.Texts())
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Errorf("written as the view was made: %q", w)
+	}
+}

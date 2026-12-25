@@ -87,6 +87,33 @@ func TestStartingShowsSteps(t *testing.T) {
 	r.Hasnt("Pull the base image")
 }
 
+// A template's build is a few steps in plain words, each once, and the one
+// under way says for how long it has been.
+func TestStartingShowsABuild(t *testing.T) {
+	r := uitest.New(t)
+	release := r.Daemon.Hold("Open")
+	defer release()
+	r.Daemon.SetState("billing", state.Building, "")
+	r.Refresh()
+	say := func(e progress.Event) {
+		e.Agent, e.Op, e.Time = "billing", progress.OpUp, time.Now()
+		r.Daemon.Push(e)
+	}
+	say(progress.Event{Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	say(progress.Event{Step: progress.StepTemplate, Status: progress.Start, Msg: "building the template"})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "1/6 machine create"})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.OK, Msg: "1/6 machine create", Elapsed: 30 * time.Millisecond})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "2/6 machine start (runs init)"})
+	r.App.ShowAgent("billing")
+	until(r, "2/6 install the agent and its tools")
+	if n := strings.Count(strings.Join(r.Texts(), "\n"), "1/6 make a microVM"); n != 1 {
+		t.Errorf("its first step is there %d times: %q", n, r.Texts())
+	}
+	r.Has("building the template")
+	until(r, "2 s")
+	r.Shots("page-building")
+}
+
 func TestUnreachableHost(t *testing.T) {
 	r := uitest.New(t)
 	r.Daemon.Update(func(m *coretest.Mesh) {

@@ -75,15 +75,19 @@ func (w *world) vm(c cell) (vm, error) {
 //
 // For a binding that sets a header, whatever the VM sent is replaced.
 func (w *world) secretOf(host, placeholder string) string {
-	_, rest, held := strings.Cut(placeholder, "SMOL_PLACEHOLDER_")
-	b, _ := os.ReadFile(w.in("m", "e2e-vm"))
-	if w.far != nil && w.vms {
-		if s := w.far.secretOf(rest); s != "" {
+	read := func(at string) string { b, _ := os.ReadFile(at); return string(b) }
+	if w.far != nil && w.vms { // then every VM is there
+		if s := secretIn(w.far.read("~/.agentyard/e2e-vm"), host, placeholder, func(at string) string { return w.far.read(quote(at)) }); s != "" {
 			return s
 		}
 	}
+	return secretIn(read(w.in("m", "e2e-vm")), host, placeholder, read)
+}
+
+func secretIn(notes, host, placeholder string, read func(string) string) string {
+	_, rest, held := strings.Cut(placeholder, "SMOL_PLACEHOLDER_")
 	files, secret := map[string]string{}, ""
-	for l := range strings.Lines(string(b)) {
+	for l := range strings.Lines(notes) {
 		flag, v, _ := strings.Cut(strings.TrimSpace(l), " ")
 		name, of, _ := strings.Cut(v, "=")
 		if flag == "--secret-file" {
@@ -99,10 +103,13 @@ func (w *world) secretOf(host, placeholder string) string {
 		env, to, _ := strings.Cut(of, "@")
 		hosts, _, sets := strings.Cut(to, ":set-header=")
 		if held && strings.HasPrefix(rest, up+"_") || sets && slices.Contains(strings.Split(hosts, ","), host) {
-			x, _ := os.ReadFile(files[env]) // the last one wins: the newest VM's
-			secret = strings.TrimSpace(string(x))
+			secret = files[env] // the last one wins: the newest VM's
 		}
 	}
+	if secret == "" {
+		return ""
+	}
+	secret = strings.TrimSpace(read(secret))
 	return secret[strings.LastIndex(secret, " ")+1:] // a header's file starts with "Bearer "
 }
 

@@ -306,7 +306,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			b.mu.Unlock()
 			b.publish()
 			tpl, layers := p.Template.Missing()
-			what := fmt.Sprintf("building template %s: it isn't cached (about a minute, once per toolchain)", p.Template.Hash)
+			what := fmt.Sprintf("building template %s: it isn't there yet (a few minutes, once for every agent like it)", p.Template.Hash)
 			done := "built template " + p.Template.Hash
 			if !tpl && len(layers) > 0 {
 				what = fmt.Sprintf("template %s is cached; filling %s (once each: seconds plus the download)", p.Template.Hash, strings.Join(layers, ", "))

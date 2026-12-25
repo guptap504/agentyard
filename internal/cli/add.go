@@ -319,9 +319,9 @@ func addedSummary(env Env, name, dir string, tp *toolPlan, wrote bool, peered []
 	} else if s != nil && none {
 		line("sandbox", paint("\x1b[33m", "none on this machine: the agent runs as you, with this machine's tools, and can read and change everything your account can (agentyard setup --check says why)"))
 	} else if s != nil {
-		cost := "about a minute"
+		cost := "a few minutes"
 		if wrote && tp != nil && tp.HashAfter != tp.HashBefore {
-			cost = "once, about a minute plus the toolchain downloads"
+			cost = "once, a few minutes plus the toolchain downloads"
 		}
 		missing := missingLayers(env.dir(), s)
 		if fi, err := os.Stat(s.TemplatePath(env.dir())); err == nil && fi.Size() > 0 && len(missing) == 0 {

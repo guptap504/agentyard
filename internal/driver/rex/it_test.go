@@ -863,3 +863,46 @@ func TestITTabState(t *testing.T) {
 		t.Fatalf("Process = %+v, %v", pr, err)
 	}
 }
+
+// A program that ends at once in a window that's kept: Rex sends its
+// child_exited to a stream that's open by then (Watch is back), and tells
+// its code to who asks later, as the broker does of a new session's.
+func TestITExitsAtOnce(t *testing.T) {
+	s := startServer(t)
+	ctx := t.Context()
+	keep := s.newSession(ctx, s.label, "keep", "/bin/sleep", "600")
+	for i, c := range []struct {
+		run  string
+		code int
+	}{{"exit 0", 0}, {"echo broken; exit 1", 1}, {"kill -9 $$", -1}, {"seq 5000; exit 3", 3}} {
+		label := fmt.Sprint(s.label, "-", i)
+		first, err := s.drv.NewSession(ctx, []string{"rex", "new", label, "--window", "agent", "--json", "--keep-open", "--", "/bin/sh", "-c", c.run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var evs events
+		stop, err := s.drv.Watch(ctx, keep.SessionID, evs.add)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, err := s.drv.NewWindow(ctx, []string{"rex", "window", "new", "-s", s.label, "agent", "--json", "--keep-open", "--", "/bin/sh", "-c", c.run})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ev := evs.wait(t, 5*time.Second, c.run+": child_exited", blockIs(driver.EventChildExited, next.ID)); ev.ExitCode != c.code {
+			t.Errorf("%s: child_exited with code %d, want %d", c.run, ev.ExitCode, c.code)
+		}
+		stop()
+		for _, b := range []driver.Block{first, next} {
+			if p, err := s.drv.Process(ctx, b.SessionID, b.ID); err != nil || !p.Exited || p.Code != c.code {
+				t.Errorf("%s: %+v, %v; want code %d", c.run, p, err, c.code)
+			}
+			if p, err := s.drv.Capture(ctx, b.ID); err != nil || !p.Exited || p.Code != c.code {
+				t.Errorf("%s: captured exited=%v code=%d, %v; want code %d", c.run, p.Exited, p.Code, err, c.code)
+			}
+		}
+	}
+	if p, err := s.drv.Process(ctx, keep.SessionID, keep.ID); err != nil || p.Exited {
+		t.Errorf("one that runs: %+v, %v", p, err)
+	}
+}

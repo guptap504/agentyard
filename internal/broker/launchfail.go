@@ -2,6 +2,7 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -67,32 +68,72 @@ func (b *Broker) preSession(a *agent, now time.Time) bool {
 	return false
 }
 
+// launchLookFor bounds a look at whether a launch's process has exited.
+const launchLookFor = 10 * time.Second
+
+// lookAtLaunch says whether the harness in blk has exited already. Its
+// child_exited is the broker's only once blk is a's and its session is
+// watched, and a harness that dies at once (a missing program) is dead by
+// then: its event came to nobody, and the start waited for its timeouts, half
+// a minute each. From here on the event says it, so one look is enough;
+// tries are for a Rex too busy to answer. It runs without mu.
+func (b *Broker) lookAtLaunch(a *agent, blk driver.Block, tries int) {
+	b.mu.Lock()
+	rex, over := b.rexOf(a), b.closed || a.block.ID != blk.ID
+	b.mu.Unlock()
+	if over {
+		return
+	}
+	ctx, cancel := context.WithTimeout(b.ctx, launchLookFor)
+	defer cancel()
+	p, err := rex.Process(ctx, blk.SessionID, blk.ID)
+	switch {
+	case err == nil && p.Exited:
+		b.onRexEvent(driver.Event{Kind: driver.EventChildExited, SessionID: blk.SessionID, Block: blk.ID, ExitCode: p.Code})
+	case err != nil && tries > 1 && !errors.Is(err, driver.ErrNoBlock):
+		b.clk.AfterFunc(time.Second, func() { b.lookAtLaunch(a, blk, tries-1) })
+	}
+}
+
+// noProgram says that code is a shell's, and agentyard's launcher's, for a
+// program that isn't there or can't be run: starting it again right away,
+// with another conversation, changes nothing.
+func noProgram(code int) bool { return code == 126 || code == 127 }
+
+// exitWords is how a program ended, after "exited".
+func exitWords(code int) string {
+	if code < 0 {
+		return " (killed by a signal)"
+	}
+	return fmt.Sprintf(" (code %d)", code)
+}
+
 // readLaunch reads a dead (or stuck) launch's window: the reason it shows,
-// and whether its process has exited. It runs without mu.
-func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, exited, ok bool) {
+// and whether its process has exited, with which code. It runs without mu.
+func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, exited bool, code int, ok bool) {
 	ctx, cancel := context.WithTimeout(b.ctx, launchCaptureFor)
 	defer cancel()
 	c, err := rex.Capture(ctx, blk.ID)
 	if err != nil {
-		return "", false, false
+		return "", false, 0, false
 	}
-	return launchReason(screen.Text(c.VT, 0)), c.Exited, true
+	return launchReason(screen.Text(c.VT, 0)), c.Exited, c.Code, true
 }
 
-// launchExited handles a child_exited before SessionStart: the window is
+// launchExited handles a child_exited with code before SessionStart: the window is
 // read first (without mu), then the exit is handled as usual, with the
 // reason kept. Callers hold mu; it returns with mu released.
-func (b *Broker) launchExited(a *agent) {
+func (b *Broker) launchExited(a *agent, code int) {
 	blk, rex := a.block, b.rexOf(a)
 	b.mu.Unlock()
 	go func() {
-		reason, _, _ := b.readLaunch(rex, blk)
+		reason, _, _, _ := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID { // handled meanwhile (stop, restart, Rex restart)
 			b.mu.Unlock()
 			return
 		}
-		closeIt := b.launchDied(a, reason, false)
+		closeIt := b.launchDied(a, reason, code, false)
 		b.mu.Unlock()
 		b.closeLaunch(rex, closeIt)
 		b.kick(a)
@@ -106,7 +147,7 @@ func (b *Broker) launchExited(a *agent) {
 func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint string, detail map[string]any) {
 	blk, rex := a.block, b.rexOf(a)
 	go func() {
-		reason, exited, ok := b.readLaunch(rex, blk)
+		reason, exited, code, ok := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || !ok {
 			b.mu.Unlock()
@@ -115,7 +156,7 @@ func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint stri
 		}
 		if exited || strings.Contains(reason, staleExecMark) {
 			a.ready = rep // exited reports the failure, unless the VM restart retries it
-			closeIt := b.launchDied(a, reason, !exited)
+			closeIt := b.launchDied(a, reason, code, !exited)
 			b.mu.Unlock()
 			b.closeLaunch(rex, closeIt)
 			b.kick(a)
@@ -155,14 +196,14 @@ func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
 	}
 	host := b.unisolated(a.spec)
 	go func() {
-		reason, exited, ok := b.readLaunch(rex, blk)
+		reason, exited, code, ok := b.readLaunch(rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || a.ready != rep {
 			b.mu.Unlock()
 			return
 		}
 		if ok && (exited || strings.Contains(reason, staleExecMark)) {
-			closeIt := b.launchDied(a, reason, !exited)
+			closeIt := b.launchDied(a, reason, code, !exited)
 			b.mu.Unlock()
 			b.closeLaunch(rex, closeIt)
 			b.kick(a)
@@ -186,13 +227,14 @@ func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
 // launchDied ends a launch that died before SessionStart, keeping what its
 // window showed. smolvm's broken exec restarts the VM and starts the
 // agent again, once per start. stuck is a launch whose process is still
-// there: the block it returns is closed once mu is released. Callers hold
-// mu.
-func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver.Block) {
+// there: the block it returns is closed once mu is released; else it exited
+// with code. Callers hold mu.
+func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (closeIt driver.Block) {
 	a.launchErr = reason
 	if stuck {
 		closeIt = a.block
 	} else {
+		a.launchExit = exitWords(code)
 		a.deadLaunch = a.block // kept for agentyard open to show; the next start closes it
 	}
 	if strings.Contains(reason, staleExecMark) && !a.vmReset && a.spec != nil {
@@ -211,7 +253,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 		b.exited(a)
 		return closeIt
 	}
-	if a.continued && !a.freshTried && a.spec != nil {
+	if a.continued && !a.freshTried && a.spec != nil && (stuck || !noProgram(code)) {
 		// Continuing its last conversation died at launch: that
 		// conversation can't be resumed (the harness exits at once, saying
 		// little or nothing). Start a new one instead, once per start.
@@ -226,7 +268,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 			a.rep = rep
 		}
 		a.op, a.ready = op, nil
-		why := "its harness exited at once while continuing its last conversation"
+		why := "its harness exited at once" + a.launchExit + " while continuing its last conversation"
 		if reason != "" {
 			why += " (" + reason + ")"
 		}
@@ -244,7 +286,7 @@ func (b *Broker) launchDied(a *agent, reason string, stuck bool) (closeIt driver
 	// start (the count survives the spawn's own startOK).
 	a.launchFails++
 	now := b.clk.Now()
-	msg := "the harness exited at launch"
+	msg := "the harness exited at launch" + a.launchExit
 	if reason != "" {
 		msg += ": " + reason
 	}

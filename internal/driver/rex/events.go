@@ -317,6 +317,10 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // Watch follows one session's events by ID. After the server restarts, the
 // stream is reopened on the same session ID (IDs survive a restart). It ends
 // when the session is destroyed: Rex's own stream would stay open forever.
+//
+// It returns once the server sends events: what happens from then on is told,
+// what happened before isn't. The first line says so, the stream's own
+// client_connected.
 func (d *Driver) Watch(ctx context.Context, sessionID string, fn func(driver.Event)) (func(), error) {
 	// Fail now for a session that doesn't exist.
 	if _, err := d.view(ctx, sessionID); err != nil {
@@ -325,8 +329,10 @@ func (d *Driver) Watch(ctx context.Context, sessionID string, fn func(driver.Eve
 	sctx, cancel := context.WithCancel(ctx)
 	sub := &subscription{cancel: cancel}
 	tr := &sessionTrack{exited: map[string]bool{}}
-	started := make(chan error, 1)
+	started, subscribed := make(chan error, 1), make(chan struct{})
 	go func() {
+		first := sync.OnceFunc(func() { close(subscribed) })
+		defer first()
 		for attempt := 0; ; attempt++ {
 			out, wait, err := d.run.Stream(sctx, append(d.global(), "events", "-s", sessionID, "--json"))
 			if attempt == 0 {
@@ -341,6 +347,7 @@ func (d *Driver) Watch(ctx context.Context, sessionID string, fn func(driver.Eve
 				sc := bufio.NewScanner(out)
 				sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
 				for sc.Scan() {
+					first()
 					evs, gone := d.translate(sc.Bytes(), tr)
 					if !sub.emit(fn, evs...) {
 						break
@@ -381,8 +388,15 @@ func (d *Driver) Watch(ctx context.Context, sessionID string, fn func(driver.Eve
 		cancel()
 		return nil, err
 	}
+	select {
+	case <-subscribed:
+	case <-time.After(subscribeWithin):
+	}
 	return sub.stop, nil
 }
+
+// subscribeWithin is how long Watch waits for a stream's first line.
+var subscribeWithin = 5 * time.Second
 
 // WatchServer follows server-level events: session_created,
 // session_destroyed (as EventSessionRemoved), and server restarts, which

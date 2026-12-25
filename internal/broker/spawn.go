@@ -78,7 +78,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
 	a.spawning = true
 	a.spawns++
-	a.launchErr = ""
+	a.launchErr, a.launchExit = "", ""
 	if d != nil {
 		a.inflight = d
 		d.launch = true
@@ -152,6 +152,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
 	a.block, a.badge, a.unsent, a.stoppedByUser = blk, "", false, false
 	b.byBlock[blk.ID] = a
+	b.clk.AfterFunc(0, func() { b.lookAtLaunch(a, blk, 5) })
 	b.openTabsLocked(a, s)
 	if a.ready == rep {
 		a.launched = true
@@ -713,7 +714,7 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 		case a.exiting && ev.ExitCode == 0:
 			b.userStopped(a, "exit") // /exit in the pane: SessionEnd, then exit 0
 		case b.preSession(a, now):
-			b.launchExited(a) // reads the window for why; releases mu
+			b.launchExited(a, ev.ExitCode) // reads the window for why; releases mu
 			return
 		default:
 			b.exited(a)
@@ -833,10 +834,12 @@ func (b *Broker) exited(a *agent) {
 	a.inflight, a.turn = nil, nil
 	if rep := a.ready; rep != nil && a.launched {
 		a.ready = nil
-		msg, detail := "the harness exited before it was ready", map[string]any{progress.DetailState: string(state.Stopped)}
+		msg, detail := "the harness exited"+a.launchExit+" before it was ready", map[string]any{progress.DetailState: string(state.Stopped)}
 		if a.launchErr != "" {
 			msg += "; its window shows: " + a.launchErr
 			detail["window"] = a.launchErr
+		} else if a.launchExit != "" {
+			msg += ", and its window shows nothing"
 		}
 		rep.FinalFail(progress.StepReady, msg, "agentyard open "+a.addr+" to see its window; agentyard log --agent "+a.addr, detail)
 	}

@@ -649,7 +649,9 @@ func (d *Driver) Capture(ctx context.Context, block string) (driver.Capture, err
 	}
 	rest, row, col := screen.SplitCursor(vt)
 	c := driver.Capture{VT: rest, Rows: size.Rows, CursorRow: row, CursorCol: col, Exited: proc.LastExit != nil}
-	if !c.Exited {
+	if c.Exited {
+		c.Code = proc.LastExit.Code
+	} else {
 		// After a server restart the block is a plain shell, not what was
 		// launched in it.
 		cur, err := d.serverInstance(ctx)

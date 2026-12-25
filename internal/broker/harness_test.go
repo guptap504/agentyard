@@ -82,6 +82,10 @@ type fakeClaude struct {
 	crashes int
 	crash   []string
 	hang    []string
+	// atOnce: it has died, with code, before Rex answers with its block, as
+	// a program that isn't there has.
+	atOnce bool
+	code   int
 	// stale: a launch with --continue exits at once, status 0, showing
 	// this (a conversation Claude can't resume).
 	stale []string
@@ -254,7 +258,13 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if stale {
 		crash = c.stale
 	}
+	atOnce, code := c.atOnce, c.code
 	h.mu.Unlock()
+	if crash != nil && atOnce {
+		h.rexFor(l.Block.ID).SetDialog(l.Block.ID, crash...)
+		h.rexFor(l.Block.ID).ExitWith(l.Block.ID, code)
+		return
+	}
 	if crash != nil {
 		blk := l.Block.ID
 		h.clk.AfterFunc(100*time.Millisecond, func() {

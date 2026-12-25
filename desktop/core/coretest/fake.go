@@ -76,7 +76,10 @@ type Mesh struct {
 	// folder's does, by its path.
 	Asks     map[string][]spec.RepoChange
 	PlanAsks map[string][]spec.RepoChange
-	Refused  map[string]bool
+	// PlanRepoErr is why a folder being added has a repo spec that can't be
+	// used.
+	PlanRepoErr string
+	Refused     map[string]bool
 	// Untold, unless nil, has Add as a daemon that hasn't said yet that the
 	// new agent is stopped: its state is unknown until it's opened. They're
 	// in it.
@@ -853,7 +856,7 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 		}
 	}
 	repo := &spec.RepoReview{Agent: r.Name, File: r.Path + "/.agentyard.yaml", Changes: f.PlanAsks[r.Path], TooMuch: spec.TooMuch(f.PlanAsks[r.Path])}
-	return ui.AddPlan{Repo: repo, Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
+	return ui.AddPlan{Repo: repo, RepoErr: f.PlanRepoErr, Request: r, Dir: r.Path, Name: r.Name, Found: []string{"Go 1.27"}, Egress: []string{"proxy.golang.org"},
 		YAML: "projects:\n  " + r.Name + ":\n    path: " + r.Path + "\n"}, nil
 }
 

@@ -271,6 +271,23 @@ func TestPlanAddShowsWhatTheRepoAsksFor(t *testing.T) {
 	}
 }
 
+// One that can't be used is said before the project is added, as agentyard
+// add does: its agent wouldn't start.
+func TestPlanAddShowsABrokenRepoSpec(t *testing.T) {
+	f := newFixture(t)
+	dir := filepath.Join(f.home, "code/api")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".agentyard.yaml"), []byte("egress: [a.example]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := newUIBackend(f.env).PlanAdd(t.Context(), ui.AddRequest{Path: "~/code/api", Detect: true})
+	if err != nil || !strings.Contains(p.RepoErr, "egress") {
+		t.Errorf("%q, %v", p.RepoErr, err)
+	}
+}
+
 // taskDaemon has a task whose approval approves what a repo spec asks for.
 type taskDaemon struct {
 	registry.Source

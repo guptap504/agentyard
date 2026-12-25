@@ -49,3 +49,34 @@ func TestOneWindow(t *testing.T) {
 	}
 	mygo.RunOnMain(func() { host.Window().Destroy() })
 }
+
+// A window that opens behind another app's, or that is told it's in front as
+// the screen is locked, isn't in front: what needs the user is then the
+// system's to show.
+func TestOpenedBehind(t *testing.T) {
+	apptest.Reset()
+	mygo.RunOnMain(func() {}) // nothing of another test's is on its way
+	defer shell.Unfocused()()
+	fake := coretest.Of(coretest.Sample())
+	c := core.New(core.Options{Backend: fake, Sessions: fake, System: &nativetest.Fake{}, CLIPath: "agentyard", CLIBuild: "app", Version: "1.0.0", Quit: func() {}})
+	defer c.Close()
+	host := &shell.Host{}
+	a := app.New(app.Options{Core: c, Wake: host.Wake, ToFront: host.ToFront, Quit: func() {}})
+	a.Features = features.All(a)
+	defer a.Close()
+	sh := shell.New(a)
+	defer sh.Close()
+	mygo.RunOnMain(func() { host.Ready(a, sh) })
+	defer mygo.RunOnMain(func() { host.Window().Destroy() })
+	behind := func(when string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); c.Front(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s: the app takes itself for the one in front", when)
+			}
+		}
+	}
+	behind("opened")
+	host.Window().Focus()
+	behind("told so")
+}

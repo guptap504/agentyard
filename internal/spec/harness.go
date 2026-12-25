@@ -235,13 +235,9 @@ func cleanup() []string {
 	return out
 }
 
-// forwards reports whether a harness's login can be forwarded between
-// linked machines; forwarders are those that can.
+// forwards reports whether a harness has a login that agents reuse, so that
+// another machine's can stand in for it.
 func forwards(name string) bool {
 	a, ok := harness.Get(name)
-	return ok && a.Auth().Forward
-}
-
-func forwarders() []string {
-	return harness.NamesOf(harness.Where(func(a harness.Adapter) bool { return a.Auth().Forward }))
+	return ok && a.Auth().Host != nil
 }

@@ -2,6 +2,7 @@ package creds
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -22,8 +23,12 @@ type Projector struct {
 	// Sources are the host logins, by harness, for auth reuse.
 	Sources map[string]Source
 	Run     Runner // for keychain: API key refs
-	Getenv  func(string) string
-	Now     func() time.Time // default time.Now
+	// Ask asks machine, a computer that dials this one, for the key it
+	// keeps for an agent's harness (machine: refs); ErrAway when it isn't
+	// connected.
+	Ask    func(ctx context.Context, machine, agent, harness string) ([]byte, error)
+	Getenv func(string) string
+	Now    func() time.Time // default time.Now
 }
 
 func (pr *Projector) now() time.Time {
@@ -92,18 +97,19 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 		hosts := strings.Join(c.Hosts, ", ")
 		switch {
 		case s.Auth.Mode == spec.AuthAPIKey && s.Auth.APIKey != nil:
-			key, err := pr.resolve(ctx, *s.Auth.APIKey)
-			if err != nil {
+			at := s.Auth.APIKey.OnMachine()
+			from := "from config (" + s.Auth.APIKey.String() + ")"
+			switch err := pr.FillKey(ctx, s, c.File); {
+			case at != "" && errors.Is(err, ErrAway) && isCopy(pr.Home, c.File):
+				from = "kept on " + at + " (the copy from before: it isn't connected now)"
+			case at != "" && errors.Is(err, ErrAway):
+				return fmt.Errorf("this agent's API key is kept on %s, which isn't connected now: start it once %s is back", at, at)
+			case err != nil:
 				return fmt.Errorf("auth %s: %w", s.Auth.APIKey, err)
+			case at != "":
+				from = "kept on " + at
 			}
-			if err = noteKeyCopy(pr.Home, c.File, *s.Auth.APIKey); err == nil {
-				err = atomicfile.Write(c.File, key, 0o600)
-			}
-			clear(key)
-			if err != nil {
-				return err
-			}
-			rep.OK(progress.StepCreds, fmt.Sprintf("API key from config (%s), swapped in on egress to %s", s.Auth.APIKey, hosts),
+			rep.OK(progress.StepCreds, fmt.Sprintf("API key %s, swapped in on egress to %s", from, hosts),
 				map[string]any{"kind": "api_key", "ref": s.Auth.APIKey.String(), "hosts": c.Hosts})
 		case pr.hostLogin(c) != nil:
 			if err := pr.reuse(ctx, pr.hostLogin(c), c, hosts); err != nil {
@@ -120,6 +126,33 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 		}
 	}
 	return nil
+}
+
+// FillKey writes the API key of s's agent to file, for the proxy that swaps
+// it in.
+func (pr *Projector) FillKey(ctx context.Context, s *spec.Spec, file string) error {
+	ref := *s.Auth.APIKey
+	var key []byte
+	var err error
+	if at := ref.OnMachine(); at != "" {
+		if pr.Ask == nil {
+			return errors.New("only the daemon can ask " + at + " for it")
+		}
+		key, err = pr.Ask(ctx, at, s.Name, s.Harness)
+	} else {
+		key, err = pr.Resolve(ctx, ref)
+	}
+	defer clear(key)
+	if err != nil {
+		return err
+	}
+	if err := noteKeyCopy(pr.Home, file, ref); err != nil {
+		return err
+	}
+	if err := rewriteHeader(file, string(key)); err != nil {
+		return err
+	}
+	return atomicfile.Write(file, key, 0o600)
 }
 
 // writeHeader writes a Header credential's header value (its secret as
@@ -207,9 +240,10 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	}
 	renew := t.Renew
 	switch {
-	case st.Via != "" && t.Forwarded != "":
-		msg = fmt.Sprintf(t.Forwarded, st.Via)
-		renew = fmt.Sprintf(t.RenewVia, st.Via)
+	case st.Via != "":
+		// "reusing the host …" is about a login of this machine's.
+		msg = "using " + st.Via + "'s " + strings.TrimPrefix(msg, "reusing the host ") + ", forwarded (never a refresh token)"
+		renew = "renewed from " + st.Via + " while it's connected"
 		detail["kind"], detail["via"] = "forwarded_login", st.Via
 	case st.Refreshed:
 		msg += ", just re-read from the host"
@@ -224,16 +258,16 @@ func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Creden
 	switch {
 	case st.LoginEnding && t.Ending != "":
 		rep.Info(progress.StepCreds, fmt.Sprintf(t.Ending, st.LoginEnds.Local().Format("Jan 2 15:04")), nil)
-	case st.Stale && st.Via != "" && t.StaleVia != "":
-		rep.Info(progress.StepCreds, fmt.Sprintf(t.StaleVia, st.Via), nil)
+	case (st.Stale || expired) && st.Via != "":
+		rep.Info(progress.StepCreds, NoticeVia(a, st, pr.now()), nil)
 	case st.Stale || expired:
 		rep.Info(progress.StepCreds, t.Stale, nil)
 	}
 	return nil
 }
 
-// resolve reads the secret a mesh.yaml reference names.
-func (pr *Projector) resolve(ctx context.Context, ref config.SecretRef) ([]byte, error) {
+// Resolve reads the secret a mesh.yaml reference names on this machine.
+func (pr *Projector) Resolve(ctx context.Context, ref config.SecretRef) ([]byte, error) {
 	var b []byte
 	switch ref.Scheme {
 	case "env":

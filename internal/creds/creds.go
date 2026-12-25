@@ -99,6 +99,9 @@ func ProjectTo(ctx context.Context, src Source, st Store) (Meta, error) {
 	if err := atomicfile.Write(st.Meta, append(meta, '\n'), 0o600); err != nil {
 		return Meta{}, err
 	}
+	if err := rewriteHeader(st.Token, l.AccessToken); err != nil {
+		return Meta{}, err
+	}
 	if err := atomicfile.Write(st.Token, []byte(l.AccessToken), 0o600); err != nil {
 		return Meta{}, err
 	}

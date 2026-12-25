@@ -134,6 +134,13 @@ func noteKeyCopy(home, file string, ref config.SecretRef) error {
 	})
 }
 
+// isCopy: file is a copy agentyard made.
+func isCopy(home, file string) bool {
+	list, _, err := keyList(home, nil)
+	st, serr := os.Stat(file)
+	return err == nil && serr == nil && st.Size() > 0 && slices.Contains(list, filepath.Base(file))
+}
+
 // refFile is the file a reference names, if it names one.
 func refFile(ref config.SecretRef) []string {
 	if ref.Scheme != "file" {

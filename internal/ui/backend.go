@@ -153,7 +153,7 @@ type Backend interface {
 	// use, now: its own binary with the user's own login there. Its
 	// default isn't in them.
 	Models(ctx context.Context, host, harness string) ([]Choice, error)
-	// ForwardLogin turns forwarding this machine's Claude login to a host
+	// ForwardLogin turns forwarding this machine's logins to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error
 
@@ -222,9 +222,13 @@ type Machine struct {
 	Sandboxes []Sandbox
 	Default   string
 	// Logins: per harness, whether this machine has a login agents can
-	// reuse, and whether a short-lived token can be forwarded instead.
-	Logins    []Login
-	Harnesses []Choice
+	// reuse, and whether the one of the computer you work on can stand in.
+	Logins []Login
+	// Forwards, for another machine: this computer (ForwardFrom) forwards
+	// its logins there, for the harnesses it has none of its own of.
+	Forwards    bool
+	ForwardFrom string
+	Harnesses   []Choice
 	// DefaultHarness is the harness an agent with none set gets; Runs
 	// are the isolations each harness runs in, and SandboxLogin those
 	// whose login made in a sandbox is kept.
@@ -269,12 +273,12 @@ type Login struct {
 	Harness string
 	Here    bool // this machine has a login agents reuse
 	Known   bool // Here was checked: false while the daemon that checks it isn't running
-	// Forwarding: this machine forwards its login there (a host only).
+	// Forwarding: agents there use this computer's (a host only).
 	Forwarding bool
 	Detail     string // "Keychain login, expires 02:35", or that there's none and how to get one
 	More       string // with none: where it was looked for (paths, errors)
-	// CanForward: a short-lived token can come from ForwardFrom instead
-	// (auth: forward), for a machine with no login of its own.
+	// CanForward: ForwardFrom has one that can stand in, for a machine with
+	// none of its own.
 	CanForward  bool
 	ForwardFrom string
 	Optional    []string // harness.HostLogin.Optional: the models that may need none
@@ -398,10 +402,13 @@ type Settings struct {
 	// Isolation: "" (the best this machine has) | vm | gvisor | devcontainer | none.
 	Isolation string
 	// Auth is how the harness logs in: "" (reuse this machine's login) |
-	// reuse | forward (a short-lived token from the machine you work on;
-	// never the refresh token) | login (its own, made once in its window)
+	// reuse | forward (the login of the machine you work on; never a
+	// refresh token) | login (its own, made once in its window)
 	// | api_key (APIKey: a secret reference such as keychain:name).
 	Auth, APIKey string
+	// KeyHere, for an agent on another machine: APIKey is kept on this
+	// computer, which reads it and forwards the key; else on that machine.
+	KeyHere bool `json:",omitempty"`
 
 	// Layers are the entry's tool layers (name@version), as detection
 	// wrote them; read-only here. Python is the Python environment they

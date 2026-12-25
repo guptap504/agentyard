@@ -205,6 +205,8 @@ type Settings struct {
 	// is where the key is kept, such as keychain:anthropic-key).
 	Auth   string `json:"auth"`
 	APIKey string `json:"api_key"`
+	// KeyHere: for an agent on another machine, the key is kept on this one.
+	KeyHere bool `json:"key_here,omitempty"`
 
 	// Layers are the tool layers detection wrote (read-only); Python is
 	// the Python environment they give, "" for none (uv | pyenv | conda).
@@ -264,7 +266,7 @@ type Login struct {
 	Here        bool   `json:"here"`  // the machine has a login agents reuse
 	Known       bool   `json:"known"` // Here was checked (false: no daemon runs to check it)
 	Detail      string `json:"detail"`
-	CanForward  bool   `json:"can_forward"` // a short-lived token can come from ForwardFrom
+	CanForward  bool   `json:"can_forward"` // ForwardFrom has a login that can stand in
 	ForwardFrom string `json:"forward_from"`
 	Forwarding  bool   `json:"forwarding"` // ForwardFrom forwards its login there (forward_login)
 }
@@ -328,7 +330,7 @@ func settingsOf(s ui.Settings) Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains,
+		MCP: []MCPServer{}, Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, KeyHere: s.KeyHere, Layers: s.Layers, Python: s.Python, Toolchains: s.Toolchains,
 		Mounts: []Mount{}, SSHKeys: orEmpty(s.SSHKeys), SSHHosts: orEmpty(s.SSHHosts), Warnings: orEmpty(s.Warnings)}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})
@@ -344,7 +346,7 @@ func (s Settings) tui() ui.Settings {
 		Inbound: s.Inbound, IdleTimeout: s.IdleTimeout, Approval: s.Approval, CPUs: s.CPUs, Memory: s.Memory,
 		Egress: s.Egress, Init: s.Init, Remote: s.Remote, Host: s.Host,
 		Reads: s.Reads, Ports: s.Ports, Instructions: s.Instructions, Permissions: s.Permissions, Allow: s.Allow,
-		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, Python: s.Python, Toolchains: s.Toolchains,
+		Isolation: s.Isolation, Auth: s.Auth, APIKey: s.APIKey, KeyHere: s.KeyHere, Python: s.Python, Toolchains: s.Toolchains,
 		SSHKeys: s.SSHKeys, SSHHosts: s.SSHHosts}
 	for _, m := range s.MCP {
 		out.MCP = append(out.MCP, ui.MCPServer{Name: m.Name, Command: m.Command, URL: m.URL, Env: m.Env})

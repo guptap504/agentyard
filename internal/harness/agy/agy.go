@@ -453,17 +453,41 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		c.Credentials = []harness.Credential{cr}
 		return
 	}
+	if via := forwarded(in.Auth); via != "" {
+		// agy reads it from its file store, as in a sandbox: the OS keyring
+		// is this account's.
+		c.AuthMode, c.AuthNote = harness.AuthReuse, via+"'s agy login (this account has none), swapped in by the daemon's proxy; agy holds a placeholder"
+		c.Credentials = credential(in, harness.AuthReuse)
+		c.Env = append(c.Env, fileStore)
+		return
+	}
 	c.AuthMode = harness.AuthHost
 	c.AuthNote = "this account's own agy login, read from the OS keyring in place (nothing copied); with none, agy asks you to sign in once in its window"
 	if in.Auth.Mode == harness.AuthLogin {
 		c.AuthMode, c.AuthNote = harness.AuthLogin, "agy's own login: sign in once in the agent's window"
 		// In its state dir, not the OS keyring, which every agy of this
 		// account's reads.
-		c.Env = append(c.Env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1")
+		c.Env = append(c.Env, fileStore)
 	}
 }
 
 const apiKeyVar = "GEMINI_API_KEY"
+
+// fileStore has agy keep its login in its own dir, not in the OS keyring.
+const fileStore = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1"
+
+// forwarded is the machine a reused sign-in is from, when this account has
+// none of its own ("").
+func forwarded(a harness.AuthInput) string {
+	if a.Mode != harness.AuthReuse || a.HostMeta == nil {
+		return ""
+	}
+	m, ok := a.HostMeta()
+	if !ok || m.Kind != harness.KindOAuth {
+		return ""
+	}
+	return m.Via
+}
 
 // hostKey reports whether the host agy uses an API key (what the daemon
 // last found).

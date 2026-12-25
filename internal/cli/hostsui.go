@@ -35,9 +35,10 @@ func (b *uiBackend) Hosts() ([]ui.Host, error) {
 }
 
 func (b *uiBackend) AddHost(ctx context.Context, req ui.HostRequest, step func(progress.Event)) (ui.Machine, error) {
-	// Updating a host keeps its forwarding; a new one starts without, and
-	// the app asks once it knows whether the host has a login of its own.
-	forward := false
+	// Updating a host keeps its forwarding. A new one starts with it, so that
+	// an agent there needs no login step; the app says so, with the way to
+	// turn it off.
+	forward := true
 	if m, err := config.LoadMesh(config.MeshFile(b.env.dir()), b.env.UserHome); err == nil {
 		if h := m.Host(req.Name); h != nil {
 			forward = h.ForwardLogin

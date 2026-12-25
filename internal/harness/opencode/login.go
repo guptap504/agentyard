@@ -417,10 +417,12 @@ func pickLogin(logins []harness.LoginMeta, want string) (harness.LoginMeta, bool
 		}
 		return harness.LoginMeta{}, false
 	}
-	for _, p := range Providers {
-		for _, m := range logins {
-			if m.AuthMethod == p.ID && m.Fields["unusable"] == nil {
-				return m, true
+	for _, own := range []bool{true, false} { // before a forwarded one
+		for _, p := range Providers {
+			for _, m := range logins {
+				if (m.Via == "") == own && m.AuthMethod == p.ID && m.Fields["unusable"] == nil {
+					return m, true
+				}
 			}
 		}
 	}

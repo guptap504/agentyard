@@ -263,7 +263,7 @@ func sandboxAuth(in harness.Input, c *harness.Config) {
 		cred.InVM = "a placeholder (the accessToken in .credentials.json, the apiKeyHelper's key or ANTHROPIC_AUTH_TOKEN in settings.json, or ANTHROPIC_API_KEY); the daemon's swap proxy swaps in the secret on requests to " + APIHost
 	}
 	if in.Auth.Forward {
-		c.AuthNote = "this machine's own Claude login, or when it has none, a short-lived access token forwarded by the machine you work on (forward_login there); never a refresh token"
+		c.AuthNote = "this machine's own Claude login, or when it has none, the one of the machine you work on (forward_login there); never a refresh token"
 	}
 	c.Credentials = []harness.Credential{cred}
 }
@@ -407,7 +407,7 @@ func withKeyHelper(in harness.Input, c *harness.Config) error {
 // hostKind is the kind of the login the host's Claude uses, as the daemon
 // last found it ("" when unknown: a sign-in).
 func hostKind(a harness.AuthInput) string {
-	if a.HostMeta == nil || a.Forward {
+	if a.HostMeta == nil {
 		return harness.KindOAuth
 	}
 	if m, ok := a.HostMeta(); ok {

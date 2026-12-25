@@ -148,7 +148,7 @@ Maintenance
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
   host add <name> <ssh-target>       set up another machine over ssh, as you (no root): agentyard in ~/.agentyard/bin, its setup, hosts: in mesh.yaml
-  host forward <name> on|off         let that machine's agents borrow short-lived tokens of this machine's Claude login (never the refresh token)
+  host forward <name> on|off         whether that machine's agents use this machine's logins where it has none of its own (never a refresh token)
   setup [--check]                    install Rex as you, no root (the first daemon start does it; smolvm comes with the first microVM agent)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)

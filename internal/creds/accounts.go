@@ -114,22 +114,33 @@ type Lister interface {
 // one login).
 var ErrNoAccounts = errors.New("this login source keeps one login, not one per account")
 
-// AccountsOf lists the accounts src holds (through a Fallback, the first
-// source that lists them).
+// AccountsOf lists the accounts src holds. Through a Fallback it's those of
+// every source that lists them, an account once: the first one's.
 func AccountsOf(ctx context.Context, src Source) ([]Meta, error) {
 	switch s := src.(type) {
 	case Lister:
 		return s.Accounts(ctx)
 	case Fallback:
 		var errs []error
+		var all []Meta
+		listed := false
 		for _, sub := range s {
-			m, err := AccountsOf(ctx, sub)
-			if err == nil {
-				return m, nil
+			ms, err := AccountsOf(ctx, sub)
+			if err != nil {
+				if !errors.Is(err, ErrNoAccounts) {
+					errs = append(errs, err)
+				}
+				continue
 			}
-			if !errors.Is(err, ErrNoAccounts) {
-				errs = append(errs, err)
+			listed = true
+			for _, m := range ms {
+				if !slices.ContainsFunc(all, func(o Meta) bool { return o.AuthMethod == m.AuthMethod }) {
+					all = append(all, m)
+				}
 			}
+		}
+		if listed {
+			return all, nil
 		}
 		if len(errs) == 0 {
 			return nil, ErrNoAccounts

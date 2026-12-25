@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -56,7 +57,8 @@ const (
 	MethodSteps     = "steps"      // notification, to the dialer only: one of our agents' start steps, best effort
 	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
 	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
-	MethodLogin     = "login"      // request, to the dialer only: a short-lived access token of its login (forward_login)
+	MethodLogin     = "login"      // request, to the dialer only: a login of its, or an agent's API key kept there (forward_login)
+	MethodForwards  = "forwards"   // request, from the dialer only: whether it forwards its logins here
 )
 
 // Error codes. Busy and HelloFirst are retryable: an outbox never drops a
@@ -280,18 +282,39 @@ type ControlParams struct {
 	Params json.RawMessage `json:"params,omitempty"`
 }
 
-// LoginParams asks the dialer for its harness login's access token, for
-// a host with no login of its own (hosts.<host>.forward_login there).
+// LoginParams asks the dialer for its login of a harness, for a host with
+// none of its own (hosts.<host>.forward_login there).
 type LoginParams struct {
-	Harness string `json:"harness"` // claude
+	Harness string `json:"harness"`
+	// Account is which one, for a harness that keeps one per account
+	// (harness.HostLogin.Accounts); List asks for their list instead.
+	Account string `json:"account,omitempty"`
+	List    bool   `json:"list,omitempty"`
+	// Agent asks for the API key kept there for this agent of the asking
+	// host (auth: api_key: machine:<dialer>) instead of the login.
+	Agent string `json:"agent,omitempty"`
+	// Any: the asker reads LoginResult.Meta, so it can use a login of any
+	// kind. One from before that knows a sign-in only.
+	Any bool `json:"any,omitempty"`
 }
 
-// LoginResult is an access token and when it expires: never a refresh
-// token, which stays on the machine that has the login.
+// ForwardsParams say whether the dialer forwards its logins to this host.
+// With no, the copies it has of them are deleted.
+type ForwardsParams struct {
+	On bool `json:"on"`
+}
+
+// LoginResult is an access token or key and when it expires: never a
+// refresh token, which stays on the machine that has the login (two
+// machines renewing one would sign the user out).
 type LoginResult struct {
-	AccessToken string `json:"access_token"`
-	ExpiresAt   int64  `json:"expires_at,omitempty"` // epoch ms
-	// What Claude's placeholder login on the other side needs to match.
+	AccessToken string `json:"access_token,omitempty"`
+	// Meta are the login's non-secret fields (what kind it is, its account
+	// and plan), for LoginParams.Any; Accounts the answer to List.
+	Meta      *harness.LoginMeta  `json:"meta,omitempty"`
+	Accounts  []harness.LoginMeta `json:"accounts,omitempty"`
+	ExpiresAt int64               `json:"expires_at,omitempty"` // epoch ms
+	// The same, for an asker that doesn't read Meta.
 	Scopes           []string `json:"scopes,omitempty"`
 	SubscriptionType string   `json:"subscription_type,omitempty"`
 	RateLimitTier    string   `json:"rate_limit_tier,omitempty"`

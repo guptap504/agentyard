@@ -927,6 +927,10 @@ type Status struct {
 	// ReadyByStatus: no hook fires at launch, so its first status stands
 	// for SessionStart.
 	ReadyByStatus bool
+	// QueuesFor: for this long after it's up it may take a prompt and keep it
+	// until it has loaded what it needs, with no sign of it: one that isn't
+	// confirmed by then isn't lost, and typed again would be there twice.
+	QueuesFor time.Duration
 	// BlocksAlone: it has no blocking hook, or not for every dialog, so its
 	// own status alone says blocked.
 	BlocksAlone bool

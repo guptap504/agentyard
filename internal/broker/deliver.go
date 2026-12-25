@@ -339,7 +339,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 			}
 			a.failure = "couldn't type into the pane: " + err.Error()
 		} else {
-			b.armConfirm(a, d, b.cfg.Options.ConfirmTimeout)
+			b.armConfirm(a, d, max(b.cfg.Options.ConfirmTimeout, a.upAt.Add(statusOf(sp).QueuesFor).Sub(now)))
 			b.audit(audit.Entry{Kind: "typed", Agent: a.addr, Task: d.taskID(), Trace: d.trace(), Detail: map[string]any{"kind": d.kind, "bytes": len(d.text), "attempt": d.attempts}})
 		}
 		b.mu.Unlock()

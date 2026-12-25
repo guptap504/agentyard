@@ -20,6 +20,7 @@ type files struct {
 	more  bool
 	err   string
 	last  []string // opened from here, the latest first
+	enter bool     // pressed before the list was there: the best match opens as it comes
 }
 
 // shownFiles is how many are listed: a longer list is searched further.
@@ -31,13 +32,14 @@ func (sh *Shell) goFile() {
 	turn := ui.NewSignal(0) // sh.files changed
 	changed := func() { turn.Set(turn.Peek() + 1) }
 	sh.files = &files{}
+	search := "" // as it's typed
 	read := func() {
 		agent := a.View.Peek().Agent
 		if sh.files.agent != agent {
 			sh.files = &files{agent: agent}
 		}
 		x := sh.files
-		x.err = ""
+		x.err, x.enter = "", false
 		changed()
 		type got struct {
 			all  *switcher.Files
@@ -53,6 +55,13 @@ func (sh *Shell) goFile() {
 				x.all, x.more = g.all, g.more
 			}
 			changed()
+			if name, line := switcher.Line(search); x.enter && x == sh.files && a.Files.Peek() && x.all != nil {
+				if best := x.all.Find(name, 1); len(best) > 0 {
+					a.Files.Set(false)
+					sh.openFile(x, best[0], line)
+				}
+			}
+			x.enter = false
 		})
 	}
 	ui.Watch(a.Files.Get, func(open, _ bool) {
@@ -66,8 +75,15 @@ func (sh *Shell) goFile() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Go to a file", PlaceholderOf: func() string { return "Go to a file in " + a.View.Get().Agent + "…" }, Key: sh.pickKey,
+	pick := kit.Pick{Label: "Go to a file", PlaceholderOf: func() string { return "Go to a file in " + a.View.Get().Agent + "…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
+		if x := sh.files; mods == 0 && key == ui.KeyEnter && x.all == nil && x.err == "" && search != "" {
+			x.enter = true
+			return true
+		}
+		return sh.pickKey(mods, key)
+	},
 		Groups: func(q string) []kit.PickGroup {
+			search = q
 			if n := turn.Get(); was.turn != n || was.q != q || was.out == nil {
 				was.q, was.turn, was.out = q, n, sh.fileGroups(q)
 			}

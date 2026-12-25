@@ -64,3 +64,24 @@ func TestGoToAFileThatCantBeListed(t *testing.T) {
 	r.Settle()
 	r.Has("The files couldn't be listed: devbox isn't linked")
 }
+
+// Enter before the list has come opens the best match as it does.
+func TestGoToAFileTypedAhead(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	release := r.Daemon.Hold("FileNames")
+	r.Tester.Key(r.App.Keys.Of(keys.GoFile))
+	r.Frame()
+	r.Frame()
+	r.Has("Listing the project's files…")
+	r.Tester.Type("login.css")
+	r.Frame()
+	r.Tester.Key(0, ui.KeyEnter)
+	r.Frame()
+	release()
+	r.Settle()
+	if r.App.Files.Peek() {
+		t.Error("still open")
+	}
+	r.Has("src/login/Login.css")
+}

@@ -330,7 +330,10 @@ func (w *world) try(c cell) row {
 				if err := w.form(before, dir); err != nil {
 					return "", err
 				}
-				if c.Host == "" { // its start opens the sign-in
+				if c.Host == "" { // its start opens the sign-in: the first tab sums it up
+					if err := w.click(want{Role: "tab", Label: "Agent", In: dialog}); err != nil {
+						return "", err
+					}
 					err := w.until(3*time.Second, "it says so", func() (bool, string) {
 						return strings.Contains(w.texts(), "Login: none yet, you sign in to "), ""
 					})

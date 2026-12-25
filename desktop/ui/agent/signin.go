@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -82,6 +83,7 @@ func (v *view) signIn() {
 			})
 		}),
 		Pinned: with(func(q *app.SignIn) {
+			installing(a, q)
 			ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
 				ui.Show(func() bool { return q.Said.Get() != "" || q.Call.Err.Get() != "" }, func() {
 					ui.Column().Style(kit.Wide, s.Gap(8), s.Padding(10, 16)).Children(func() {
@@ -106,16 +108,6 @@ func signInChoice(q *app.SignIn) {
 			if n.Detail != "" {
 				ui.Text(forms.Upper(kit.Visible(n.Detail))).Style(kit.Wide, s.FontSize(14)).Selectable()
 			}
-			if g := signin.Group(n.Places, "", n.OS); len(g) > 0 {
-				ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
-					ui.Text("Looked in").Style(kit.Small)
-					ui.Column().Role(ui.RoleList).Label("Looked in").Style(kit.Wide, s.Gap(2)).Children(func() {
-						for _, p := range g {
-							ui.Text(kit.Visible(p)).Role(ui.RoleListItem).Style(kit.Wide, kit.Mono, s.FontSize(12)).Selectable()
-						}
-					})
-				})
-			}
 			part := func(title, text string, more func()) {
 				kit.Card(func() {
 					ui.Column().Style(kit.Wide, s.Gap(6)).Children(func() {
@@ -130,7 +122,7 @@ func signInChoice(q *app.SignIn) {
 			if n.CanHere() {
 				text := "Every agent that reuses this login gets it. It's " + n.Label + "'s own sign-in, run as you in a terminal here; agentyard only looks whether there's a login after."
 				if n.NotInstalled {
-					text += " " + n.Label + " isn't installed there yet, so that comes first."
+					text += " " + n.Label + " isn't installed there yet, so agentyard installs it first, which takes about a minute."
 				}
 				part("Sign in on "+n.Where(), text, func() {
 					if len(n.Pick) > 0 {
@@ -159,6 +151,44 @@ func signInChoice(q *app.SignIn) {
 			case n.AgentWhy != "":
 				part("Not for this agent only", forms.Upper(n.AgentWhy)+".", nil)
 			}
+			if g := signin.Group(n.Places, "", n.OS); len(g) > 0 {
+				ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
+					ui.Text("Looked for a login in").Style(kit.Small)
+					ui.Column().Role(ui.RoleList).Label("Looked for a login in").Style(kit.Wide, s.Gap(2)).Children(func() {
+						for _, p := range g {
+							ui.Text(kit.Visible(p)).Role(ui.RoleListItem).Style(kit.Wide, kit.Mono, s.FontSize(12), kit.Muted).Selectable()
+						}
+					})
+				})
+			}
+		})
+	})
+}
+
+// installing says how far the harness's installation is that comes before its
+// sign-in.
+func installing(a *app.App, q *app.SignIn) {
+	ui.DynamicOn(func() bool { return q.Call.Busy.Get() && !q.Began.Get().IsZero() && q.Need.Get().NotInstalled && q.Run.Get() == nil }, func(on bool) {
+		if !on {
+			return
+		}
+		n, began := q.Need.Peek(), q.Began.Peek()
+		ui.Column().Style(kit.Wide, s.Gap(8), s.Padding(10, 16)).Children(func() {
+			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
+				kit.Spinner(16)
+				ui.Text("Installing " + n.Label + " on " + n.Where() + ", then its sign-in opens here…").Role(ui.RoleStatus).Style(s.FontSize(14))
+			})
+			ui.Dynamic(func() {
+				var steps forms.Steps
+				for _, e := range a.Progress.Get() {
+					if e.Agent == n.Label && e.Op == progress.OpSetup && e.Time.After(began) {
+						steps = steps.With(e)
+					}
+				}
+				if len(steps) > 0 {
+					steps.Show(true)
+				}
+			})
 		})
 	})
 }

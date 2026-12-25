@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -137,6 +138,27 @@ func TestSignInStoppedUnseen(t *testing.T) {
 	r.Click("Stop signing in")
 	r.Settle()
 	r.Has(title, "Couldn't look for the login again: devbox is away")
+}
+
+// Signing in to a harness that isn't here installs it first, which the dialog
+// says and shows: it takes a minute.
+func TestSignInInstallsFirst(t *testing.T) {
+	r := lacking(t, func(n *signin.Need) { n.NotInstalled = true })
+	ask(r)
+	r.Hasnt("Installing Codex")
+	release := r.Daemon.Hold("SignIn")
+	defer release()
+	if err := r.Tester.Click("Sign in on this Mac"); err != nil {
+		t.Fatal(err)
+	}
+	r.Frame()
+	r.Has("Installing Codex on this Mac, then its sign-in opens here…")
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "Codex", Op: progress.OpSetup, Step: "codex", Status: progress.Info, Msg: "downloading Codex 1.2.3", Bytes: &progress.Bytes{Done: 5e6, Total: 10e6}})
+	until(r, "ownloading Codex 1.2.3")
+	r.Shots("signin-installs")
+	release()
+	r.Until("its terminal", func() bool { return len(r.Terms) > 0 })
+	r.Hasnt("Installing Codex")
 }
 
 func TestSignInThatFails(t *testing.T) {

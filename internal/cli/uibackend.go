@@ -349,6 +349,33 @@ func (b *uiBackend) OwnLogin(agent, harness string) error {
 	return config.SetAuth(b.meshFile(), b.env.UserHome, agent, harness, config.HarnessAuth{Mode: spec.AuthLogin})
 }
 
+func (b *uiBackend) MoveFolder(agent, dir string) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		return fmt.Errorf("%s runs on %s: change its path: in the mesh.yaml there", name, host)
+	}
+	m, err := b.env.loadMesh()
+	if err != nil {
+		return err
+	}
+	p := m.Project(agent)
+	if p == nil {
+		return m.NoAgent(agent)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("no folder at %s", dir)
+	}
+	if err := notAboveHome(dir, b.env.UserHome, b.env.addIsolated(addRequest{Isolation: p.Overrides.Isolation.V}, m)); err != nil {
+		return err
+	}
+	for _, o := range m.Projects {
+		if o.Host == "" && o.Name != agent && config.SameFolder(o.Path, dir) {
+			return fmt.Errorf("%s is already project %s's folder, and a folder has one agent", config.AbbrevPath(dir, b.env.UserHome), o.Name)
+		}
+	}
+	at := config.AbbrevPath(dir, b.env.UserHome)
+	return config.UpdateProject(b.meshFile(), b.env.UserHome, agent, config.ProjectUpdate{Path: &at})
+}
+
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {
 	if _, err := b.env.Dial(ctx, b.env.dir()); errors.Is(err, registry.ErrNoDaemon) && daemon.AllStopped(b.env.dir()) {
 		return nil // agentyard down stopped it: no daemon starts for this

@@ -158,6 +158,9 @@ func (c *Core) Models(host, harness string) ([]Choice, error) {
 // memory.
 func (c *Core) Fallback() Machine { return cli.FallbackMachine() }
 
+// HarnessChoices are the harnesses agentyard knows, installed or not.
+func HarnessChoices() []Choice { return cli.FallbackMachine().Harnesses }
+
 // ForwardLogin lets a host with no login of its own borrow short-lived
 // access tokens of this machine's login, or stops it.
 func (c *Core) ForwardLogin(host string, on bool) error { return c.b.ForwardLogin(host, on) }

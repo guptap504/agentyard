@@ -138,6 +138,48 @@ func TestDaemonNotUp(t *testing.T) {
 	r.Has("Setting up this computer first", "downloading the VM")
 }
 
+// A project whose folder is gone is told so once, and where it is now can be
+// said there: it starts with that.
+func TestFolderGone(t *testing.T) {
+	r := uitest.New(t)
+	why := "its project folder isn't there: ~/code/billing was moved or deleted. Bring it back, or say where it is now (path: in mesh.yaml)"
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonNoFolder)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, why
+	})
+	r.Refresh()
+	r.Go("billing")
+	r.Has("billing's folder isn't there any more", "say where it is now")
+	r.Shots("folder-gone")
+	r.Hasnt(why, "mesh.yaml")
+	r.Click("Choose where it is now…") // and picks none
+	if r.Daemon.Called("MoveFolder") {
+		t.Fatal("moved to nothing")
+	}
+	r.Sys.Folder = "/Users/me/new/billing"
+	r.Click("Choose where it is now…")
+	r.Called("MoveFolder billing /Users/me/new/billing", "Open billing")
+	r.Hasnt("folder isn't there any more")
+}
+
+// An agent that ended by itself says so, and what it did is a click away.
+func TestEnded(t *testing.T) {
+	r := uitest.New(t)
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "billing", Op: progress.OpUp, Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	r.Go("billing")
+	until(r, "Since it last started")
+	r.Hasnt("ended by itself", "spec resolved")
+	r.Daemon.SetState("billing", state.Stopped, string(state.ReasonEnded))
+	r.Refresh()
+	r.Has("ended by itself", "it goes on with its conversation when you start it")
+	r.Shots("ended")
+	r.Click("Show the steps")
+	r.Has("spec resolved")
+	r.Click("Hide the steps")
+	r.Hasnt("spec resolved")
+}
+
 func TestPendingChanges(t *testing.T) {
 	r := uitest.New(t)
 	stale := true

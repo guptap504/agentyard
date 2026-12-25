@@ -56,6 +56,13 @@ func (v *view) page(agent string) {
 		busy := func() bool { p := now(); return p == starting || p == opening }
 		failed := func() bool { x := a.Agent(agent); return x != nil && x.State == state.Error }
 		steps := func() []progress.Event { return recent(a.Progress.Get(), agent) }
+		// What it did is for a start under way, or one that failed in a way
+		// nothing above explains.
+		open := ui.NewSignal(false)
+		folds := func() bool {
+			x := a.Agent(agent)
+			return !busy() && (!failed() || ofLogin(x) || reasonOf(x) == state.ReasonNoFolder)
+		}
 		kit.Scroll(func() {
 			ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40)).Children(func() {
 				ui.Column().Style(kit.Wide, s.MaxWidth(576), s.Align(s.Center)).Children(func() {
@@ -66,6 +73,8 @@ func (v *view) page(agent string) {
 					ui.Show(func() bool { return !busy() }, func() {
 						v.whyNot(agent)
 						v.loginNote(agent)
+						v.folderNote(agent)
+						v.endedNote(agent)
 						v.heldNote(agent)
 					})
 					ui.DynamicOn(now, func(p phase) {
@@ -99,8 +108,19 @@ func (v *view) page(agent string) {
 									}
 									return "Recently"
 								}).Role(ui.RoleStatus)
+								ui.Show(folds, func() {
+									word := func() string {
+										if open.Get() {
+											return "Hide the steps"
+										}
+										return "Show the steps"
+									}
+									ui.ButtonBase().Label(word).Expanded(open.Get).OnClick(func() { open.Set(!open.Peek()) }).
+										Style(s.FontSize(12), s.FontWeight(s.Regular), s.TextColor(kit.Sky), s.Radius(4), s.Hover(s.Underline(true))).
+										Children(func() { ui.Text(word) })
+								})
 							})
-							v.steps(steps, func() bool { return now() == starting })
+							ui.Show(func() bool { return open.Get() || !folds() }, func() { v.steps(steps, func() bool { return now() == starting }) })
 							ui.Show(func() bool { return now() == starting }, func() {
 								ui.Text("A first start sets the agent up once (in a sandbox, its template and tool layers: about a minute); later starts take about a second.").Style(kit.Small, s.Margin(4, 0, 0, 0))
 							})
@@ -127,7 +147,7 @@ func (v *view) who(agent string) {
 		ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return x.Name })).Role(ui.RoleHeading).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
-		return app.Subtitle(a.Snap.Get(), *x, "the harness's default model")
+		return app.Subtitle(a.Snap.Get(), *x, "its default model")
 	})).Style(kit.Wide, s.MaxLines(6), s.FontSize(14), kit.Muted, s.TextAlign(s.Center)).TooltipTruncated()
 	path := app.OfAgent(a, agent, func(x *core.Agent) string {
 		if x.Path == nil {
@@ -153,7 +173,7 @@ func (v *view) whyNot(agent string) {
 		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error, ofLogin(x): // loginNote says it
+			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder: // a note says it
 				return ""
 			case x.StartError != "":
 				return x.StartError
@@ -164,7 +184,7 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && (x.StartError == o.Error || ofLogin(x) && x.StartError != "" && strings.Contains(o.Error, x.StartError)) {
+			if x != nil && x.State == state.Error && (x.StartError == o.Error || x.StartError != "" && strings.Contains(o.Error, x.StartError)) {
 				return "" // said above
 			}
 			return o.Error
@@ -200,6 +220,64 @@ func (v *view) whyNot(agent string) {
 	})
 }
 
+// folderNote is for a project whose folder isn't where it was: the way on is
+// to say where it is now, or to take the agent out.
+func (v *view) folderNote(agent string) {
+	a := v.a
+	ui.DynamicOn(app.OfAgent(a, agent, func(x *core.Agent) bool {
+		return x.State == state.Error && reasonOf(x) == state.ReasonNoFolder
+	}), func(gone bool) {
+		x := a.PeekAgent(agent)
+		if !gone || x == nil {
+			return
+		}
+		body := "It was moved, renamed or deleted. Bring it back and start " + x.Name + " again, or say where it is now."
+		here := app.Host(x.Card) == ""
+		if !here {
+			body = "It was moved, renamed or deleted on " + app.Host(x.Card) + ". Bring it back and start " + x.Name + " again."
+		}
+		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+			kit.Note(kit.Warn, icon.TriangleAlert, x.Name+"'s folder isn't there any more", body, func() {
+				ui.Row().Style(s.Wrap(true), s.Gap(8), s.Margin(4, 0, 0, 0)).Children(func() {
+					if here {
+						kit.Button(kit.Outline, kit.XS, icon.Folder, "Choose where it is now…", func() { v.moved(agent) })
+					}
+					kit.Button(kit.Outline, kit.XS, nil, "Remove "+x.Name+"…", func() { v.remove(agent) })
+				})
+			})
+		})
+	})
+}
+
+// moved asks where the project's folder is now, and starts it there.
+func (v *view) moved(agent string) {
+	a := v.a
+	app.Go(a, func() (string, error) { return a.Sys.PickFolder("Where "+agent+"'s folder is now", "") }, func(dir string, err error) {
+		switch {
+		case err != nil:
+			a.Fail("Choosing a folder", err)
+		case dir != "":
+			a.Act("Moving "+agent, func() error { return a.Core.MoveFolder(agent, dir) }, func() { a.Open(agent) })
+		}
+	})
+}
+
+// endedNote says that nobody stopped it, which "stopped" alone doesn't.
+func (v *view) endedNote(agent string) {
+	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string {
+		if x.State != state.Stopped || reasonOf(x) != state.ReasonEnded {
+			return ""
+		}
+		return app.HarnessName(x.Harness)
+	}), func(name string) {
+		if name != "" {
+			ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+				kit.Note(kit.Info, icon.Info, name+" ended by itself", "It was quit in its window, or it crashed. Nothing in the project folder is lost, and it goes on with its conversation when you start it.")
+			})
+		}
+	})
+}
+
 // elsewhere says where an agent of another machine runs.
 func elsewhere(x *core.Agent) string {
 	h := app.Host(x.Card)
@@ -228,7 +306,7 @@ func (v *view) strip(agent string) {
 		if x.Stale == nil || !*x.Stale || !x.Running {
 			return change{}
 		}
-		return change{changedSpec(x.Changes), x.NewVM, x.Harness}
+		return change{changedSpec(x.Changes), x.NewVM, app.HarnessName(x.Harness)}
 	}), func(c change) {
 		if c == (change{}) {
 			return

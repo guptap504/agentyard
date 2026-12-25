@@ -43,8 +43,8 @@ type Card struct {
 	Description      *string     `json:"description"`
 	UpdatedAt        *time.Time  `json:"updated_at"`
 	// StateReason says why: broker_restart, signals_disagree, link_down or
-	// not_shared for unknown; start_timeout, start_failed or no_disk_space
-	// for error.
+	// not_shared for unknown; start_timeout, start_failed, no_folder or no_disk_space
+	// for error; ended for stopped, when nobody stopped it.
 	// Null otherwise, and when there's no daemon.
 	StateReason *string `json:"state_reason"`
 	// StartError is why its last start failed, in words, while it waits

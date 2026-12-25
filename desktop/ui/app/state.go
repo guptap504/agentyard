@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core"
@@ -804,6 +805,24 @@ func Groups(s core.Snapshot) []Group {
 	return out
 }
 
+// harnessNames are the harnesses' own names ("Claude Code") by the name in
+// mesh.yaml.
+var harnessNames = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	for _, h := range core.HarnessChoices() {
+		out[h.ID] = h.Label
+	}
+	return out
+})
+
+// HarnessName is a harness as people know it.
+func HarnessName(name string) string {
+	if l := harnessNames()[name]; l != "" {
+		return l
+	}
+	return name
+}
+
 // Subtitle is the line under an agent's name: its description, or for an
 // orchestrator what it coordinates, or how it runs; model stands for an
 // unset one.
@@ -820,7 +839,7 @@ func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	if x.Model != nil && *x.Model != "" {
 		model = *x.Model
 	}
-	parts := slices.DeleteFunc([]string{x.Harness, model, x.Lifecycle}, func(p string) bool { return p == "" })
+	parts := slices.DeleteFunc([]string{HarnessName(x.Harness), model}, func(p string) bool { return p == "" })
 	return strings.Join(parts, " · ")
 }
 

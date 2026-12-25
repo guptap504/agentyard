@@ -236,6 +236,29 @@ func TestSaveSettingsOverAHandEdit(t *testing.T) {
 	}
 }
 
+// A project whose folder was moved is told where it is now; what else its
+// entry has stays.
+func TestMoveFolder(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	os.WriteFile(path, []byte("version: 1\nprojects:\n  backend: { path: ~/code/gone, model: opus } # mine\n  web: { path: ~/code/web }\n"), 0o600)
+	for _, d := range []string{"code/web", "code/new"} {
+		os.MkdirAll(filepath.Join(f.home, d), 0o755)
+	}
+	for dir, want := range map[string]string{"code/web": "already project web's", "code/none": "no folder at", "..": "above the home folder"} {
+		if err := b.MoveFolder("backend", filepath.Join(f.home, dir)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", dir, err)
+		}
+	}
+	if err := b.MoveFolder("backend", filepath.Join(f.home, "code/new")); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(path); !strings.Contains(string(got), "path: ~/code/new, model: opus } # mine") {
+		t.Errorf("%s", got)
+	}
+}
+
 // Of two asks for one orchestrator the second is refused; it doesn't change
 // the first's.
 func TestAddOrchestratorTwice(t *testing.T) {

@@ -457,6 +457,17 @@ func (f *Fake) OwnLogin(agent, harness string) error {
 	})
 }
 
+func (f *Fake) MoveFolder(agent, dir string) error {
+	return f.do(context.Background(), "MoveFolder", agent+" "+dir, func(m *Mesh) error {
+		c := m.card(agent)
+		if c == nil {
+			return fmt.Errorf("no agent %q", agent)
+		}
+		c.Path, c.State, c.StateReason, c.StartError = &dir, state.Stopped, nil, ""
+		return nil
+	})
+}
+
 func (f *Fake) SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error) {
 	return cli.Target{Addr: "fake", SessionID: r.SessionID, Agent: r.Window}, f.begin(ctx, "SignInTarget")
 }

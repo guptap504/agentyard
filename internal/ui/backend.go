@@ -50,6 +50,9 @@ type Backend interface {
 	// OwnLogin has agent sign in to harness itself, in its window, from its
 	// next start: auth.<harness>.mode login in its mesh.yaml.
 	OwnLogin(agent, harness string) error
+	// MoveFolder says where agent's project folder is now, after it was moved
+	// (path: in mesh.yaml). For this machine's agents.
+	MoveFolder(agent, dir string) error
 	// Down is agentyard's whole stop (agentyard down): every local agent
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.

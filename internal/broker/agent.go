@@ -83,6 +83,9 @@ type agent struct {
 	// stoppedByUser: a person stopped it (agentyard stop, closing its window,
 	// /exit). Only Up, Restart or a new task starts it again; replies wait.
 	stoppedByUser bool
+	// ended: its harness was up and ended with nobody stopping it, and
+	// nothing starts it again by itself (state.ReasonEnded).
+	ended bool
 
 	// Progress: op is why the next spawn happens (set by Up, Restart and
 	// the recovery paths; kept across retries); rep, if set, is the

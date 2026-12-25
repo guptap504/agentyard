@@ -31,6 +31,8 @@ func TestClassify(t *testing.T) {
 		{progress.StepTemplateStep, errors.New("template abc, step 2 (machine start (runs init)): exit 1"), true, state.ReasonStartFailed},
 		{progress.StepTemplate, errors.New("template abc: init didn't finish (no /etc/agentyard-template)"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 1 (machine create): the machine database is locked"), false, ""},
+		{progress.StepTemplateStep, errors.New(`template abc, step 1 (machine create): crane manifest failed: Get "https://index.docker.io/v2/": dial tcp: lookup index.docker.io: no such host`), false, ""},
+		{progress.StepSpec, fmt.Errorf("%w: ~/x was moved", errNoFolder), true, state.ReasonNoFolder},
 		{progress.StepVM, context.DeadlineExceeded, false, ""},
 		{progress.StepVM, errors.New("smolvm machine start: the VM didn't boot within 30 s"), false, ""},
 		{progress.StepRex, errors.New("rex: connection refused"), false, ""},

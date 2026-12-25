@@ -104,7 +104,7 @@ func TestHostAgentFolderGone(t *testing.T) {
 		t.Errorf("%d launches", n)
 	}
 	live, _ := h.b.Live(t.Context())
-	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonStartFailed || !strings.Contains(l.StartError, "isn't there: bring it back") {
+	if l := live["backend"]; l.State != state.Error || l.StateReason != state.ReasonNoFolder || !strings.Contains(l.StartError, "was moved or deleted. Bring it back") {
 		t.Errorf("%+v", l)
 	}
 }

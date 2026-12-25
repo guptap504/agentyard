@@ -56,12 +56,12 @@ func (v *view) page(agent string) {
 		busy := func() bool { p := now(); return p == starting || p == opening }
 		failed := func() bool { x := a.Agent(agent); return x != nil && x.State == state.Error }
 		steps := func() []progress.Event { return recent(a.Progress.Get(), agent) }
-		// What it did is for a start under way, or one that failed in a way
-		// nothing above explains.
+		// What it did is for a start under way, or one that failed and nothing
+		// above says why.
 		open := ui.NewSignal(false)
 		folds := func() bool {
 			x := a.Agent(agent)
-			return !busy() && (!failed() || ofLogin(x) || reasonOf(x) == state.ReasonNoFolder)
+			return !busy() && (!failed() || x.StartError != "")
 		}
 		kit.Scroll(func() {
 			ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40)).Children(func() {
@@ -176,6 +176,9 @@ func (v *view) whyNot(agent string) {
 			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder: // a note says it
 				return ""
 			case x.StartError != "":
+				if rest, ok := strings.CutPrefix(x.StartError, "the harness exited at launch"); ok {
+					return app.HarnessName(x.Harness) + " ended as it started" + rest
+				}
 				return x.StartError
 			case x.StateReason != nil:
 				return strings.ReplaceAll(*x.StateReason, "_", " ")

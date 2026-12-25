@@ -22,6 +22,8 @@ func TestLaunchReason(t *testing.T) {
 		{[]string{"booting", "sh: 1: claude: not found"}, "sh: 1: claude: not found"},
 		{[]string{"a", "b", "c", "d", "e"}, "c d e"},
 		{nil, ""},
+		{[]string{"❯ No, exit", "enter to confirm · esc to cancel", "", "It didn't start because", "this folder isn't trusted."}, "It didn't start because this folder isn't trusted."},
+		{[]string{"Trust it?", "❯ No, exit", "enter to confirm · esc to cancel"}, "Trust it? ❯ No, exit"},
 	} {
 		if got := launchReason(c.lines); got != c.want {
 			t.Errorf("launchReason(%q) = %q, want %q", c.lines, got, c.want)

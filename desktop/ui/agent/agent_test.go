@@ -180,6 +180,23 @@ func TestEnded(t *testing.T) {
 	r.Hasnt("spec resolved")
 }
 
+// A harness that ended as it started is called by its name, and the steps it
+// took, which say the same, are folded away.
+func TestEndedAsItStarted(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	r.Daemon.Push(progress.Event{Time: time.Now(), Agent: "billing", Op: progress.OpUp, Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		c := card(m, "billing")
+		reason := string(state.ReasonStartFailed)
+		c.State, c.StateReason, c.StartError = state.Error, &reason, "the harness exited at launch: this folder isn't trusted."
+	})
+	r.Refresh()
+	until(r, "Show the steps")
+	r.Has("Claude Code ended as it started: this folder isn't trusted.", "Start billing")
+	r.Hasnt("spec resolved")
+}
+
 func TestPendingChanges(t *testing.T) {
 	r := uitest.New(t)
 	stale := true

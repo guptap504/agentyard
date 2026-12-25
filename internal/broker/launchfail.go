@@ -36,10 +36,18 @@ const staleExecMark = "run interactive: File exists"
 // line that mentions an error (else the last few lines), joined.
 func launchReason(lines []string) string {
 	var kept []string
+	menu := 0 // lines up to the last menu's keys
 	for _, l := range lines {
-		if l = strings.TrimSpace(l); l != "" {
+		switch l = strings.TrimSpace(l); {
+		case l == "":
+		case keyHint(l):
+			menu = len(kept)
+		default:
 			kept = append(kept, l)
 		}
+	}
+	if menu < len(kept) {
+		kept = kept[menu:] // what it said after the menu
 	}
 	from := max(0, len(kept)-3)
 	for i, l := range kept {
@@ -54,6 +62,13 @@ func launchReason(lines []string) string {
 		s = s[:maxLaunchErr] + "…"
 	}
 	return s
+}
+
+// keyHint says that a line tells what the keys of a menu do, which its
+// program's end leaves over its last words.
+func keyHint(line string) bool {
+	low := strings.ToLower(line)
+	return strings.Contains(low, "esc to ") || strings.HasPrefix(low, "enter to ") || strings.HasPrefix(low, "press enter")
 }
 
 // preSession reports whether the agent's harness was launched but hasn't

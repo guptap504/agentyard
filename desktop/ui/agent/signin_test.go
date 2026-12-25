@@ -210,7 +210,7 @@ func TestSignInForThisAgent(t *testing.T) {
 	r = lacking(t, func(n *signin.Need) { n.AgentHow, n.AgentWhy = "", "It can't be kept in a sandbox yet" })
 	ask(r)
 	r.Has("Not for this agent only", "It can't be kept in a sandbox yet.")
-	if !r.Off("Sign in for this agent only") {
+	if _, ok := r.Find("Sign in for this agent only"); ok {
 		t.Error("offered though it can't be")
 	}
 	r.Shots("signin-not-agent")

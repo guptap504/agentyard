@@ -231,9 +231,8 @@ func (v *view) signInFooter(q *app.SignIn) {
 					n := q.Need.Peek()
 					kit.Button(kit.Ghost, kit.MD, nil, "Cancel", q.Cancel)
 					look := kit.Button(kit.Ghost, kit.MD, icon.RefreshCw, "Look again", q.LookAgain).Disabled(q.Call.Busy)
-					if q.Agent != "" {
-						el := kit.Button(kit.Outline, kit.MD, nil, "Sign in for this agent only", q.ForAgent)
-						el.Disabled(func() bool { return q.Call.Busy.Get() || !n.CanAgent() })
+					if q.Agent != "" && n.CanAgent() {
+						kit.Button(kit.Outline, kit.MD, nil, "Sign in for this agent only", q.ForAgent).Disabled(q.Call.Busy)
 					}
 					if n.CanHere() {
 						kit.BusyButton(kit.Default, kit.MD, nil, "Sign in on "+n.Where(), q.Call.Busy, q.Here).AutoFocus()

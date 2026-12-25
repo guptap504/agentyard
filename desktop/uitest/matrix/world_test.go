@@ -69,6 +69,7 @@ type about struct {
 	ReuseNotOn string `json:"reuse_not_on"`
 	// Unsigned is what its window shows when it runs with no login at all.
 	Unsigned []string
+	How      string // what the app says of signing in, before the first prompt
 	// SilentOn is a system where it starts but can't reach the stand-in,
 	// because of the test and not agentyard.
 	SilentOn string `json:"silent_on"`

@@ -1,1 +1,1 @@
-{"key": "sk-ant-api03-FAKEmatrixLogin00000000000000000000000000000000pi", "api": "sk-ant-api03-FAKEmatrixKey0000000000000000000000000000000000pi", "model": "anthropic/claude-sonnet-5-5", "unsigned": ["claude-sonnet-5-5"]}
+{"key": "sk-ant-api03-FAKEmatrixLogin00000000000000000000000000000000pi", "api": "sk-ant-api03-FAKEmatrixKey0000000000000000000000000000000000pi", "model": "anthropic/claude-sonnet-5-5", "unsigned": ["claude-sonnet-5-5"], "how": "Type /login in its window"}

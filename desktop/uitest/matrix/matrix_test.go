@@ -54,7 +54,8 @@ func TestNoIsolation(t *testing.T) {
 // TestMicroVM is every harness once and every login mode once in a microVM,
 // one VM at a time. The first start of each builds its template: about 1 GB
 // under the test's folder, deleted after it. A VM's memory is
-// $AGENTYARD_MATRIX_VM_MEMORY MiB (2048).
+// $AGENTYARD_MATRIX_VM_MEMORY MiB (2048). AGENTYARD_MATRIX_ONLY="codex/reuse"
+// has a harness log in another way than by its turn.
 func TestMicroVM(t *testing.T) {
 	cells := []cell{{Login: "reuse"}, {Login: "api_key"}, {Login: "login"}, {Login: "api_key", NoLogin: true}}
 	w := newWorld(t, append([]string{mate}, names("v", len(harness.Names()))...))
@@ -67,6 +68,9 @@ func TestMicroVM(t *testing.T) {
 	var rows []row
 	for i, h := range harness.Names() {
 		c := cells[i%len(cells)]
+		if n := slices.IndexFunc(cells, func(c cell) bool { return slices.Contains(only, h+"/"+c.kind()) }); n >= 0 {
+			c = cells[n]
+		}
 		c.Name, c.Harness, c.Isolation, c.Memory, c.Peers, c.Model = names("v", i+1)[i], h, "vm", cmp.Or(os.Getenv("AGENTYARD_MATRIX_VM_MEMORY"), "2048"), []string{mate}, w.about[h].Model
 		if len(only) > 0 && !slices.Contains(only, h) && !slices.Contains(only, h+"/"+c.kind()) {
 			continue

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 )
@@ -312,6 +313,10 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		rep.Info(step, in.Label+" "+h.Version+" will be installed with "+h.Via+", into "+into, nil)
 		return nil, ErrMissing
 	}
+	// An installer that runs out of space says "Download failed", or less.
+	if _, err := (&disk.Check{Paths: []string{o.User, o.Home}, Free: o.Free}).Need(ctx, "install "+in.Label, installRoom, 0); err != nil {
+		return nil, err
+	}
 	failed := "installing " + in.Label + " failed: %w"
 	stop := watchDownload(ctx, o, rep, step, "downloading "+in.Label+" "+h.Version, h)
 	defer stop()
@@ -346,6 +351,9 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: installedByAgentyard}, nil
 }
+
+// installRoom is what a harness's download and what it unpacks to take.
+const installRoom = 700_000_000
 
 // said is a failed installer's error with its last words, which say why:
 // "exit status 1" alone helps nobody.

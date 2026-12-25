@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -122,6 +123,16 @@ func TestAgyHostScripts(t *testing.T) {
 	}
 	if strings.Contains(h.Script, "sudo") || strings.Contains(h.WinScript, "RunAs") {
 		t.Error("a host install must never need root")
+	}
+}
+
+// A disk too full for a harness is said before its installer runs into it.
+func TestNoRoomForAHarness(t *testing.T) {
+	m := agyMachine(t)
+	m.o.Free = func(string) (int64, error) { return 19_000_000, nil }
+	_, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "agy")
+	if !disk.IsNoSpace(err) || !strings.Contains(err.Error(), "19 MB free") {
+		t.Errorf("%v", err)
 	}
 }
 

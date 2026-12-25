@@ -41,7 +41,7 @@ func TestRemoval(t *testing.T) {
 	had := w.contentsOf(c, dir)
 
 	r.do("shells", true, func() (string, error) {
-		if err := w.running(m, 2, "sleep 7101"); err != nil {
+		if err := w.running(m, 2, 7101); err != nil {
 			return "", err
 		}
 		if err := w.show(c.Name); err != nil {
@@ -50,15 +50,15 @@ func TestRemoval(t *testing.T) {
 		if err := w.newShell(c, 2); err != nil { // one at its prompt
 			return "", err
 		}
-		return "", w.running(c, 3, "sleep 7102")
+		return "", w.running(c, 3, 7102)
 	})
 	r.do("cancel", false, func() (string, error) {
 		said, err := w.removing(c)
 		if err != nil {
 			return "", err
 		}
-		for _, x := range []string{"Its 2 open terminals are closed, with what runs in them: sleep.", dir, "agentyard remove --purge deletes them"} {
-			if !strings.Contains(said, x) {
+		for _, x := range []string{"Its 2 open terminals are closed, with what runs in them: " + sleeper + ".", dir, "agentyard remove --purge deletes them"} {
+			if !strings.Contains(said, x) && !(isWindows && strings.Contains(strings.ToLower(said), strings.ToLower(x))) {
 				return "", fmt.Errorf("the dialog doesn't say %q: %s", x, tail(said, 900))
 			}
 		}
@@ -83,7 +83,7 @@ func TestRemoval(t *testing.T) {
 	})
 	r.do("command line", false, func() (string, error) {
 		out, err := w.ay("remove", mate, "--purge")
-		if err != nil || !strings.Contains(out, "terminal") || !strings.Contains(out, "sleep") {
+		if err != nil || !strings.Contains(out, "terminal") || !strings.Contains(strings.ToLower(out), sleeper) {
 			return "", fmt.Errorf("%v: %s", err, out)
 		}
 		if exists(w.state(m)) {
@@ -97,8 +97,18 @@ func TestRemoval(t *testing.T) {
 	t.Log("\n" + table([]row{r.row}))
 }
 
-// running opens one more shell of an agent and types a command into it.
-func (w *world) running(c cell, n int, command string) error {
+// sleeper is a program that runs for as long as it's told. (PowerShell's
+// own sleep is no program.)
+var sleeper = map[bool]string{false: "sleep", true: "ping"}[isWindows]
+
+// running opens one more shell of an agent and has the sleeper run in it.
+func (w *world) running(c cell, n, seconds int) error {
+	command := fmt.Sprintf("sleep %d", seconds)
+	args := command
+	if isWindows {
+		args = fmt.Sprintf("-n %d 127.0.0.1", seconds)
+		command = "ping " + args
+	}
 	if err := w.show(c.Name); err != nil {
 		return err
 	}
@@ -108,7 +118,7 @@ func (w *world) running(c cell, n int, command string) error {
 	return w.until(30*time.Second, command+" running", func() (bool, string) {
 		if ps, err := procs(); err == nil {
 			for _, p := range ps {
-				if strings.TrimSpace(p.Command) == command {
+				if c := strings.TrimSpace(p.Command); c == command || isWindows && strings.HasSuffix(c, args) {
 					return true, ""
 				}
 			}

@@ -322,6 +322,8 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		if m.Host != "" {
 			forward.warning = "Not available: " + from + " has no login of this agent's to forward."
 		}
+	} else if m.Host != "" && !l.Forwarding {
+		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on for " + m.Host + " in Machines, under Isolation and login."
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
 		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}

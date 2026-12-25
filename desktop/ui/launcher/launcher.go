@@ -13,6 +13,8 @@
 package launcher
 
 import (
+	"math"
+
 	"github.com/egoist/mygo/ui"
 
 	s "github.com/egoist/mygo/style"
@@ -24,7 +26,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/switcher"
 )
 
-const width, height = 640, 420
+const width, height, least = 640, 420, 120
 
 // New is the feature.
 func New(a *app.App) app.Feature {
@@ -85,7 +87,7 @@ func (l *launcher) follow() {
 		if a.Settings.Peek() {
 			return // it shows there
 		}
-		a.Toast(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Settings.Set(true) }})
+		a.ToastGo(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Settings.Set(true) }})
 		return
 	}
 	if l.keys == "" { // let go for the recording
@@ -155,7 +157,15 @@ func (l *launcher) view() {
 	ui.Shortcut(0, ui.KeyEscape, func() { l.panel.Hide() }) // with nothing in it that has the keyboard
 	ui.Show(l.open, func() {
 		q := ui.NewSignal("")
-		ui.Column().Style(kit.Fill, s.Padding(8), s.Gap(4), s.FontSize(14)).OnKey(func(e ui.KeyEvent) bool {
+		// The panel is as high as what was found.
+		all := ui.Column()
+		at := all.Size()
+		ui.Watch(func() float32 { return at.Get().Height }, func(h, _ float32) {
+			if h > 0 {
+				a.Post(func() { l.panel.SetHeight(int(math.Ceil(float64(h)))) })
+			}
+		})
+		all.Style(kit.Wide, s.MinHeight(least), s.MaxHeight(height), s.Padding(8), s.Gap(4), s.FontSize(14)).OnKey(func(e ui.KeyEvent) bool {
 			if e.Key != ui.KeyEscape {
 				return false
 			}

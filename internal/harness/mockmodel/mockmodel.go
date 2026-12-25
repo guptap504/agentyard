@@ -207,9 +207,9 @@ type Server struct {
 	mu      sync.Mutex
 	used    []bool
 	reqs    []*Request
-	threads map[string]*conv // Anthropic: the conversation up to each answer, by its id
 	changed chan struct{}
 	conns   map[net.Conn]struct{} // hijacked WebSocket connections
+	threads map[string]*conv      // Anthropic: the conversation up to each message, for thread.continue
 }
 
 // New starts a server on 127.0.0.1 and an ephemeral port. It panics if it
@@ -507,7 +507,7 @@ type conv struct {
 	msgs   []msg
 	schema map[string]any    // a JSON schema the reply must fit, if the request asks for one
 	usage  bool              // Chat: stream_options.include_usage
-	calls  map[string]string // Anthropic: the tools' names by call
+	names  map[string]string // Anthropic: the tool of each call, by its id
 }
 
 type tool struct {
@@ -838,11 +838,7 @@ func (s *Server) serveModel(w http.ResponseWriter, r *http.Request, api string) 
 	var c *conv
 	switch api {
 	case APIAnthropic:
-		c, err = parseAnthropic(body, func(id string) *conv {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			return s.threads[id]
-		})
+		c, err = s.parseAnthropic(body)
 	case APIResponses:
 		c, _, err = parseResponses(body, nil)
 	case APIChat:

@@ -37,7 +37,7 @@ var HostTokenFile = filepath.Join(".gemini", filepath.FromSlash(Token))
 
 var keyringAccounts = []string{KeychainAccount, KeychainAccount + "-unified"}
 
-var errNotReusable = errors.New("the host agy login can't be reused")
+var errNotReusable = harness.NotReusable("the host agy login can't be reused")
 
 // FindLogin is the login the host agy would use (HostLogin.Find).
 func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
@@ -52,7 +52,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	if st.Provider == "gemini" {
 		k := strings.TrimSpace(h.Getenv("GEMINI_API_KEY"))
 		if k == "" {
-			return harness.Login{}, fmt.Errorf("%w: the host agy is set to the Gemini API (modelProvider in %s) but your login shell exports no GEMINI_API_KEY", harness.ErrNoLogin, settings)
+			return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: the host agy is set to the Gemini API (modelProvider in %s) but your login shell exports no GEMINI_API_KEY", harness.ErrNoLogin, settings), harness.EnvPlaces("GEMINI_API_KEY")...)
 		}
 		return harness.Login{AccessToken: k, LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "GEMINI_API_KEY in your login shell (modelProvider gemini in " + settings + ")", Env: "GEMINI_API_KEY"}}, nil
 	}
@@ -74,7 +74,8 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 			l.From = p
 			return l, err
 		}
-		return harness.Login{}, fmt.Errorf("%w: no %s (sign in with agy on this machine once)", harness.ErrNoLogin, filepath.Join(h.Home(), HostTokenFile))
+		p := filepath.Join(h.Home(), HostTokenFile)
+		return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: no %s (sign in with agy on this machine once)", harness.ErrNoLogin, p), harness.FilePlace(p))
 	}
 	keyring := func() (harness.Login, error) {
 		var errs []error

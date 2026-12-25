@@ -64,6 +64,7 @@ func TestPanel(t *testing.T) {
 		t.Errorf("Needs you at %v, under Running at %v", a, b)
 	}
 	(&uitest.Rig{Tester: p.Tester, T: t}).Shots("launcher")
+	full := p.p.Height
 
 	// Escape clears the search, then hides.
 	p.Type("bill")
@@ -71,7 +72,14 @@ func TestPanel(t *testing.T) {
 	if p.HasText("Needs you") || !p.HasText("billing") {
 		t.Errorf("found %q", p.Texts())
 	}
+	if h := p.p.Height; full < 300 || full > 420 || h < 100 || h > 250 {
+		t.Errorf("%d high with everything, %d with one agent", full, h)
+	}
+	(&uitest.Rig{Tester: p.Tester, T: t}).Shots("launcher-one")
 	p.key(ui.KeyEscape)
+	if p.p.Height != full {
+		t.Errorf("%d high again, was %d", p.p.Height, full)
+	}
 	if !p.p.Visible() || !p.HasText("Needs you") {
 		t.Fatal("Escape didn't just clear the search")
 	}

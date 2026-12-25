@@ -138,7 +138,7 @@ func TestOwnOnUsesFindUnlessEnvFile(t *testing.T) {
 	})
 	host := &Host{OS: "linux", HomeDir: t.TempDir()}
 	l, err := OwnOn(h, func(string) string { return "" }, nil, host).Login(context.Background())
-	if err != nil || l.AccessToken != "sk-fake-key-0123456789" || l.Kind != harness.KindAPIKey || saw != host {
+	if err != nil || l.AccessToken != "sk-fake-key-0123456789" || l.Kind != harness.KindAPIKey || saw.(*recorded).HostEnv != host {
 		t.Fatalf("login %v (%v), host %v", l, err, saw)
 	}
 	// The dev override still wins, and Find isn't asked.

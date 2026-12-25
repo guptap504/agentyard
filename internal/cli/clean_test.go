@@ -65,6 +65,9 @@ func sparse(t *testing.T, path string, n int64) {
 		t.Fatal(err)
 	}
 	defer f.Close()
+	if err := makeSparse(f); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.Truncate(n); err != nil {
 		t.Fatal(err)
 	}

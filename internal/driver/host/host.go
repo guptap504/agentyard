@@ -19,11 +19,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/proc"
-	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/swapproxy"
 )
@@ -148,21 +146,13 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 }
 
 // swapEnv is the env file's lines: the proxy, then each credential's
-// placeholder (ph is the first's). With no login to reuse or forward (and
-// none asked for by name), it's empty, and the harness asks for its own
-// login in its window.
+// placeholder (ph is the first's).
 func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines []string, ph string, err error) {
 	lines = []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if h.Creds == nil || h.Swap == nil {
 		return nil, "", errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
 	}
 	if err := h.Creds.Ensure(ctx, s, p); err != nil {
-		if errors.Is(err, creds.ErrNoLogin) && s.Auth.Mode == spec.AuthReuse && !s.Auth.Forward {
-			if a, ok := harness.Get(s.Harness); ok && a.Auth().Host != nil && a.Auth().Host.Text.NoHostLogin != "" {
-				progress.From(ctx).Warn(progress.StepCreds, fmt.Sprintf(a.Auth().Host.Text.NoHostLogin, err.Error()), map[string]any{"kind": "login"})
-				return lines, "", nil
-			}
-		}
 		return nil, "", err
 	}
 	if s.Auth.Mode == spec.AuthReuse && h.LoginUsed != nil {

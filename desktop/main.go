@@ -92,14 +92,21 @@ func run() error {
 		if e.Relaunching { // into an update
 			again = func() { mygo.App.Relaunch() }
 		}
+		how := "quit"
+		if e.Relaunching {
+			how = "quit, to start again"
+		}
 		if e.SessionEnding { // no time to ask as the system shuts down
+			log.Ended("the system shut down or logged out")
 			a.Quitting(true)
 			return
 		}
 		may := false
 		if ui.Catch(func() { may = a.MayQuit(again) }) != nil {
+			log.Ended(how)
 			a.Quitting(true) // it can't ask: the text is kept for the next start
 		} else if may {
+			log.Ended(how)
 			a.Quitting(false)
 		} else {
 			e.PreventDefault()
@@ -118,10 +125,16 @@ func run() error {
 	}
 	mygo.App.WhenReady(func() {
 		last := log.Fatal()
+		log.Began(last != "")
 		host.Ready(a, sh)
 		a.LastCrash(last)
 		a.Start()
 		c.Run()
 	})
-	return mygo.App.Run()
+	if err := mygo.App.Run(); err != nil {
+		log.Ended(err.Error())
+		return err
+	}
+	log.Ended("quit")
+	return nil
 }

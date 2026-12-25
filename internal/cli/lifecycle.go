@@ -135,7 +135,7 @@ func runUp(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 	}
-	start, err := env.askRepos(ctx, src, names)
+	start, err := env.askStarts(ctx, src, names)
 	if err != nil {
 		return err
 	}
@@ -297,7 +297,7 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	switch start, err := env.askRepo(ctx, src, agent, true); {
+	switch start, err := env.askStart(ctx, src, agent, true); {
 	case err != nil:
 		return err
 	case !start:
@@ -388,7 +388,7 @@ func runOpen(ctx context.Context, args []string, env Env) error {
 // it's stopped. When the daemon streams progress, the start's steps show
 // as they happen (r is then the renderer; nil without a stream).
 func openAgent(ctx context.Context, env Env, lc lifecycler, src registry.Source, agent string, pf progressFlags) (control.OpenResult, *progress.Renderer, error) {
-	switch start, err := env.askRepo(ctx, src, agent, false); {
+	switch start, err := env.askStart(ctx, src, agent, false); {
 	case err != nil:
 		return control.OpenResult{}, nil, err
 	case !start:
@@ -496,7 +496,7 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- wait() }()
-	deadline := time.After(20 * time.Second)
+	deadline := time.After(startWait)
 	for {
 		if _, err := dial(ctx, dir); err == nil {
 			return nil
@@ -505,7 +505,7 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 		case err := <-exited:
 			return fmt.Errorf("it exited (%v): %s", err, exitReason(daemon.LogFile(dir), from, 3))
 		case <-deadline:
-			return fmt.Errorf("no answer after 20 s: see %s", daemon.LogFile(dir))
+			return fmt.Errorf("no answer after %v: see %s", startWait, daemon.LogFile(dir))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-time.After(100 * time.Millisecond):
@@ -513,22 +513,27 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 	}
 }
 
+// startWait is how long a daemon that was started, and runs, has to answer:
+// a busy laptop took 24 s.
+var startWait = 45 * time.Second
+
 // heldEnds is how long a daemon without a socket has to end by itself.
 var heldEnds = 5 * time.Second
 
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
 
-// waitHeldDaemon waits, up to 20 s, while a daemon holds dir's lock
-// without answering; answered says it answered meanwhile.
+// waitHeldDaemon waits, up to startWait, while a daemon holds dir's lock
+// without answering (another command may have started it just now);
+// answered says it answered meanwhile.
 func waitHeldDaemon(ctx context.Context, dir string, dial func(context.Context, string) (registry.Source, error)) (answered bool, err error) {
-	deadline := time.Now().Add(20 * time.Second)
+	deadline := time.Now().Add(startWait)
 	for heldDaemon(dir) {
 		if _, err := dial(ctx, dir); err == nil {
 			return true, nil
 		}
 		if time.Now().After(deadline) {
-			return false, fmt.Errorf("a daemon holds %s but hasn't answered for 20 s: see %s", daemon.PIDFile(dir), daemon.LogFile(dir))
+			return false, fmt.Errorf("a daemon holds %s but hasn't answered for %v: see %s", daemon.PIDFile(dir), startWait, daemon.LogFile(dir))
 		}
 		select {
 		case <-ctx.Done():

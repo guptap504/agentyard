@@ -32,7 +32,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"net"
@@ -122,6 +121,11 @@ type Options struct {
 	Dir   string   // its state: ca.pem, ca.key, port, bindings.json
 	Hosts []string // every host a binding may name (the CA's constraint)
 	Log   *slog.Logger
+	// UnopenedUser is the proxy user that asks for a tunnel nothing opens
+	// or swaps in, and Unopened the only hosts it gets one to
+	// (harness.Auth.Unopened).
+	UnopenedUser string
+	Unopened     []string
 	// For tests: how to reach upstream, and which roots to trust there.
 	Dial    func(ctx context.Context, network, addr string) (net.Conn, error)
 	RootCAs *x509.CertPool
@@ -288,7 +292,8 @@ func (p *Proxy) CAFile() string { return filepath.Join(p.o.Dir, "ca.pem") }
 // BundleFile is a trust bundle for SSL_CERT_FILE and its kin, which
 // replace the roots rather than add to them: the roots the daemon itself
 // was given (its SSL_CERT_FILE, e.g. a company's), the system's, then the
-// CA (as nono builds its bundle).
+// CA (as nono builds its bundle). Where the system has no such file
+// (Windows), its roots are rootsPEM's.
 func (p *Proxy) BundleFile() (string, error) {
 	var out []byte
 	if f := os.Getenv("SSL_CERT_FILE"); f != "" {
@@ -304,7 +309,7 @@ func (p *Proxy) BundleFile() (string, error) {
 		}
 	}
 	if !found {
-		return "", errors.New("no system CA bundle found to add to")
+		out = append(out, rootsPEM()...)
 	}
 	path := filepath.Join(p.o.Dir, "bundle.pem")
 	return path, atomicfile.Write(path, append(out, p.ca.pem()...), 0o644)
@@ -583,6 +588,10 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 	if br.Buffered() > 0 {
 		raw = &bufConn{Conn: c, r: br}
 	}
+	if u := p.o.UnopenedUser; u != "" && proxyUser(req.Header.Get("Proxy-Authorization")) == u {
+		Tunnel(raw, host, port, p.o.Unopened, p.o.Dial, p.o.Log)
+		return
+	}
 	if port == "443" && p.swaps(host) {
 		fmt.Fprintf(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
 		tc := tls.Server(raw, &tls.Config{
@@ -593,11 +602,7 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 		return
 	}
 	p.o.Log.Debug("swap proxy: passed through", "host", host, "port", port)
-	dial := p.o.Dial
-	if dial == nil {
-		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
-	}
-	up, err := dial(context.Background(), "tcp", net.JoinHostPort(host, port))
+	up, err := dialer(p.o.Dial)(context.Background(), "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		p.o.Log.Info("swap proxy: couldn't connect", "host", host, "port", port, "error", err.Error())
 		fmt.Fprintf(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
@@ -605,16 +610,7 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 		return
 	}
 	fmt.Fprintf(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
-	done := make(chan struct{})
-	go func() {
-		_, _ = io.Copy(up, raw)
-		if tc, ok := up.(interface{ CloseWrite() error }); ok {
-			_ = tc.CloseWrite()
-		}
-		close(done)
-	}()
-	_, _ = io.Copy(c, up)
-	<-done
+	splice(c, raw, up)
 	c.Close()
 	up.Close()
 }

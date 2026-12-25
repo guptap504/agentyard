@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -24,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/mockmodel"
 	"github.com/guptap504/agentyard/internal/harness/opencode"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -130,13 +132,14 @@ func TestITOpencodeHost(t *testing.T) {
 	os.WriteFile(filepath.Join(ws, "opencode.json"), proj, 0o644)
 	t.Setenv("AGENTYARD_IT_OC_KEY", "fake-anthropic-key-for-the-it")
 
-	mesh, err := config.ParseMesh("mesh.yaml", []byte(fmt.Sprintf(`projects:
+	meshText := fmt.Sprintf(`projects:
   %s: { path: %s, harness: opencode, isolation: none, permissions: skip, model: anthropic/claude-sonnet-5-5, instructions: "Say IT-INSTRUCTIONS-MARKER if asked.", auth: { opencode: { api_key: "env:AGENTYARD_IT_OC_KEY" } } }
   %s: { path: %s, isolation: none, approval_required: true }
 peers:
   %s: [%s]
   %s: [%s]
-`, name, ws, lead, ws2, name, lead, lead, name)), os.Getenv("HOME"))
+`, name, ws, lead, ws2, name, lead, lead, name)
+	mesh, err := config.ParseMesh("mesh.yaml", []byte(meshText), os.Getenv("HOME"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,8 +151,9 @@ peers:
 	t.Cleanup(func() { aud.Close() })
 	rd := rex.New(rex.WithServer(rx))
 	hh := hostdrv.Harness{
-		Creds: &creds.Projector{Home: home, Getenv: os.Getenv},
-		Swap:  func(context.Context) (hostdrv.Swapper, error) { return stubSwap{home}, nil },
+		Creds:  &creds.Projector{Home: home, Getenv: os.Getenv},
+		Config: &render.Renderer{Home: home},
+		Swap:   func(context.Context) (hostdrv.Swapper, error) { return stubSwap{home}, nil },
 	}
 	b, err := broker.New(broker.Config{
 		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},
@@ -307,6 +311,49 @@ peers:
 	}
 	t.Logf("after %s open: result %.300s", hold, fmt.Sprint(r.ToolResults))
 	waitState(state.Idle, 60*time.Second)
+
+	// 5. Another model in the settings: the kept session moves to it at
+	// the next start, and a start with the same setting changes nothing.
+	parse := func(model string) *config.Mesh {
+		t.Helper()
+		m, err := config.ParseMesh("mesh.yaml", []byte(strings.Replace(meshText, "claude-sonnet-5-5", model, 1)), os.Getenv("HOME"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	b.SetMesh(parse("claude-haiku-4-5"))
+	for _, prompt := range []string{"other-model", "same-again"} {
+		if err := b.Restart(name); err != nil {
+			t.Fatal(err)
+		}
+		waitState(state.Idle, 60*time.Second)
+		time.Sleep(time.Second)
+		typeIn(prompt)
+		wctx, wcancel = context.WithTimeout(ctx, 60*time.Second)
+		r, err = mm.Wait(wctx, func(r mockmodel.Request) bool { return len(r.Tools) > 0 && strings.Contains(r.UserText, prompt) })
+		wcancel()
+		if err != nil || r.Model != "claude-haiku-4-5" {
+			t.Errorf("%s: asked model %q (%v); screen:\n%s", prompt, r.Model, err, screen())
+		}
+		waitState(state.Idle, 60*time.Second)
+	}
+
+	// Every request carries the one conversation's id, also after the
+	// restarts, and it's one OpenCode made, not one every agent shares.
+	own := regexp.MustCompile(`^ses_[0-9a-f]{12}[0-9A-Za-z]{14}$`)
+	ids := map[string]bool{}
+	for _, r := range mm.Requests() {
+		if len(r.Tools) > 0 {
+			ids[r.Header.Get("X-Opencode-Session")] = true
+		}
+	}
+	for id := range ids {
+		if len(ids) != 1 || !own.MatchString(id) {
+			t.Errorf("session ids sent: %v, not one OpenCode made", ids)
+			break
+		}
+	}
 
 	// What the model saw.
 	var sawKey, sawTools, sawBrief, sawInstr, sawReal bool

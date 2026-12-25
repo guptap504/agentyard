@@ -255,6 +255,16 @@ func (d *Driver) sessions(ctx context.Context) (sessionList, error) {
 	return l, err
 }
 
+// Labels are the labels of the server's sessions.
+func (d *Driver) Labels(ctx context.Context) ([]string, error) {
+	l, err := d.sessions(ctx)
+	var out []string
+	for _, s := range l.Sessions {
+		out = append(out, s.Label)
+	}
+	return out, err
+}
+
 // FindSession looks a session up by label. Labels aren't unique in Rex: two
 // sessions with the label are an error, since `rex window new -s <label>`
 // couldn't pick one either.
@@ -576,8 +586,15 @@ const captureTail = 512 << 10
 // lowers anything larger to it).
 const formatChunk = 983040
 
-// Capture reads the block's screen (VT, with the cursor) and whether its
-// program has exited.
+// Title reads the block's window title.
+func (d *Driver) Title(ctx context.Context, sessionID, block string) (string, error) {
+	var out struct {
+		Title string `json:"title"`
+	}
+	err := d.blockCall(ctx, sessionID, block, "title", nil, &out)
+	return out.Title, err
+}
+
 // ProgramStatus reads the block's OSC 7501 records (program_status).
 func (d *Driver) ProgramStatus(ctx context.Context, sessionID, block string) ([]driver.ProgramStatus, error) {
 	var out struct {
@@ -604,14 +621,8 @@ func (d *Driver) ProgramStatus(ctx context.Context, sessionID, block string) ([]
 	return recs, nil
 }
 
-func (d *Driver) WindowTitle(ctx context.Context, sessionID, block string) (string, error) {
-	var out struct {
-		Title string `json:"title"`
-	}
-	err := d.blockCall(ctx, sessionID, block, "title", nil, &out)
-	return out.Title, err
-}
-
+// Capture reads the block's screen (VT, with the cursor) and whether its
+// program has exited.
 func (d *Driver) Capture(ctx context.Context, block string) (driver.Capture, error) {
 	session, err := d.sessionOf(ctx, block)
 	if err != nil {
@@ -887,6 +898,9 @@ func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.P
 		return driver.Proc{}, err
 	}
 	out := driver.Proc{Exited: p.LastExit != nil}
+	if p.LastExit != nil {
+		out.Code = p.LastExit.Code
+	}
 	if c := p.Child; c != nil && c.Name != "" {
 		out.Started, out.Program = true, c.Name
 		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")

@@ -44,7 +44,9 @@ func TestAdaptersSayEverything(t *testing.T) {
 			need("Status.Text.FirstRunHint", st.Text.FirstRunHint)
 			need("Status.Text.Asks", st.Text.Asks)
 			if h := a.Auth().Host; h != nil {
-				need("Auth.Host.Text.NoHostLogin", h.Text.NoHostLogin)
+				if h.SignIn == nil || h.InAgent == nil {
+					t.Errorf("%s: no Auth.Host.SignIn or InAgent", a.Info().Name)
+				}
 			}
 		}
 		if h := a.Auth().Host; h != nil {

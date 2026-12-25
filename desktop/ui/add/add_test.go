@@ -121,6 +121,25 @@ func TestAsksForALogin(t *testing.T) {
 	}
 }
 
+// A login the chosen model may do without isn't asked for: the way to sign
+// in is there, and Check works.
+func TestOptionalLogin(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) {
+		v := m.Machines[""]
+		for i := range v.Logins {
+			v.Logins[i].Here, v.Logins[i].Detail, v.Logins[i].Optional = false, "not signed in", []string{"free/"}
+		}
+	})
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Has("Login: none, for the models that need none")
+	r.Hasnt("Choose how it logs in first.")
+	if r.Off("Check") {
+		t.Error("held up for a login it may not need")
+	}
+}
+
 // With no sandbox, the form says plainly that the agent runs as the user.
 func TestNoIsolation(t *testing.T) {
 	r := rig(t, noSandbox)

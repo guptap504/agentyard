@@ -101,6 +101,19 @@ func TestSetupProgress(t *testing.T) {
 	say(progress.Event{Time: now.Add(2 * time.Second), Status: progress.Info, Msg: "downloading smolvm", Bytes: &progress.Bytes{Done: 20e6, Total: 61e6}})
 	r.Has("Downloading smolvm", "20.0 MB of 61.0 MB · 5.0 MB/s · 8.2s left")
 	r.Shots("system-setup")
+
+	// A later start, after the daemon was killed say, has none of it.
+	starting := func(on bool) {
+		m := r.App.Snap.Peek()
+		m.DaemonStarting = on
+		r.App.Snap.Set(m)
+		r.Frame()
+	}
+	starting(false)
+	starting(true)
+	r.Hasnt("Downloading smolvm")
+	say(progress.Event{Status: progress.Start, Msg: "checking smolvm"})
+	r.Has("Setting up: Checking smolvm")
 }
 
 func TestDaemonThatDoesntStart(t *testing.T) {

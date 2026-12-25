@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/testpath"
 	"os"
@@ -82,19 +83,14 @@ func TestBindsCredentialPaths(t *testing.T) {
 	}
 }
 
-// No login here and none forwarded: Claude logs in itself, unless the spec
-// asked for a forwarded login by name.
-func TestNoLoginAnywhereFallsBackToClaudesOwn(t *testing.T) {
-	dir := t.TempDir()
+// With no login to reuse, nothing starts: it never comes up at its own
+// sign-in screen instead (the broker asks first, broker.Config.Login).
+func TestNoLoginFails(t *testing.T) {
 	h := Harness{Creds: fakeCreds{err: fmt.Errorf("%w: none forwarded", creds.ErrNoLogin)}, Swap: func(context.Context) (Swapper, error) { return &fakeSwap{}, nil }}
-	if err := h.Render(context.Background(), &spec.Spec{Harness: "claude", Auth: spec.Auth{Mode: spec.AuthReuse}}, plan(dir), true); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "env")); strings.Contains(string(b), "OAUTH") || strings.Contains(string(b), "PROXY=") {
-		t.Errorf("env file without a login: %s", b)
-	}
-	if err := h.Render(context.Background(), &spec.Spec{Auth: spec.Auth{Mode: spec.AuthReuse, Forward: true}}, plan(dir), true); err == nil {
-		t.Error("forward with nothing forwarded started anyway")
+	for _, fwd := range []bool{false, true} {
+		if err := h.Render(context.Background(), &spec.Spec{Harness: "claude", Auth: spec.Auth{Mode: spec.AuthReuse, Forward: fwd}}, plan(t.TempDir()), true); !errors.Is(err, creds.ErrNoLogin) {
+			t.Errorf("forward %v: %v", fwd, err)
+		}
 	}
 }
 

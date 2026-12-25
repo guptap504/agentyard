@@ -247,8 +247,7 @@ func (b *uiBackend) Events(ctx context.Context) (<-chan progress.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	go func() { <-ctx.Done(); st.Close() }()
-	return st.C, nil
+	return st.C, nil // it closes by itself, with ctx or as the daemon ends
 }
 
 func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {
@@ -333,6 +332,21 @@ func (b *uiBackend) RepoAnswer(ctx context.Context, agent string, allow bool, sh
 		err = errOlderRepo
 	}
 	return r, err
+}
+
+func (b *uiBackend) SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error) {
+	_, src, err := b.lc(ctx)
+	if err != nil {
+		return control.SignInResult{}, err
+	}
+	return signInOf(ctx, src, p)
+}
+
+func (b *uiBackend) OwnLogin(agent, harness string) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		return b.manage(context.Background(), host, manageOwnLogin, ownLoginParams{Agent: name, Harness: harness}, nil)
+	}
+	return config.SetAuth(b.meshFile(), b.env.UserHome, agent, harness, config.HarnessAuth{Mode: spec.AuthLogin})
 }
 
 func (b *uiBackend) Stop(ctx context.Context, agent string) error {

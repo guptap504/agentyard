@@ -33,6 +33,7 @@ import (
 	harnesses "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -100,6 +101,12 @@ type Config struct {
 	// before its start (nil: it's there): a sandboxed machine has none
 	// until an agent sets isolation: none.
 	HostTool func(ctx context.Context, harness string, rep *progress.Reporter) error
+	// Login says what's wrong with the login an agent is about to start
+	// with (nil: nothing). It's asked once, before any driver, whatever the
+	// agent's isolation. AtSignIn says whether what p starts begins at its
+	// harness's own sign-in screen.
+	Login    func(ctx context.Context, s *spec.Spec, p *spec.Plan) *signin.Need
+	AtSignIn func(ctx context.Context, s *spec.Spec, p *spec.Plan) bool
 	// VMTool gets smolvm onto this machine before an agent's first start
 	// in a microVM (setup leaves it out until one does); nil: it's there.
 	VMTool func(ctx context.Context, rep *progress.Reporter) error
@@ -170,11 +177,12 @@ type Config struct {
 
 // Broker is one host's daemon core.
 type Broker struct {
-	cfg  Config
-	clk  clock.Clock
-	ctx  context.Context             // ends at Close; driver calls use it
-	cur  atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
-	hush time.Duration               // helloWait, but in a test
+	cfg Config
+	clk clock.Clock
+	ctx context.Context // ends at Close; driver calls use it
+	// helloWait is the constant's, less in a test.
+	helloWait time.Duration
+	cur       atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
 	mu         sync.Mutex
 	cancel     context.CancelFunc
@@ -189,6 +197,7 @@ type Broker struct {
 	subs       map[int]func(string, registry.Live)
 	nSub       int
 	closed     bool
+	matching   bool // Start is matching agents to their windows: a record written now would lack its own
 	stopRex    func()
 	notice     string            // a mesh-wide notice badge (SetNotice)
 	saved      map[string]string // what the Store holds, to write only changes
@@ -239,11 +248,11 @@ func New(cfg Config) (*Broker, error) {
 	cfg.Options.defaults()
 	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
-		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel,
+		cfg: cfg, clk: cfg.Clock, ctx: ctx, cancel: cancel, helloWait: helloWait,
 		agents: map[string]*agent{}, byBlock: map[string]*agent{}, tasks: map[string]*Task{},
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
-		hush: helloWait, asks: map[string]int{}, preOK: map[string][]string{},
+		asks: map[string]int{}, preOK: map[string][]string{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -295,6 +304,8 @@ func (b *Broker) Start() error {
 	recs, err := b.load()
 	if err == nil {
 		b.restoreWorkers(recs)
+		b.takeLast(recs)
+		b.matching = true
 	}
 	b.mu.Unlock()
 	if err != nil {
@@ -339,6 +350,7 @@ func (b *Broker) Start() error {
 	b.mu.Lock()
 	b.requeue()
 	b.requeuedWorkers()
+	b.matching = false
 	b.persistLocked()
 	b.mu.Unlock()
 	b.clk.AfterFunc(b.cfg.Options.PollEvery, b.tick)
@@ -552,6 +564,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		switch {
 		case st == state.Stopped: // its harness died at launch: nothing starts it until asked
 			st, why, startErr = state.Error, state.ReasonStartFailed, "the harness exited at launch: "+a.launchErr
+			if a.loginRefused() {
+				why = state.ReasonLoginRefused
+			}
 		case st == state.Error && why == state.ReasonStartTimeout:
 			startErr = "no SessionStart; its window shows: " + a.launchErr
 		}
@@ -559,7 +574,13 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if st == state.Error && why == state.ReasonNone && startErr == "" {
 		startErr = a.harnessErr
 	}
-	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr}
+	if a.atSignIn && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {
+		st, why, startErr = state.Blocked, state.ReasonSignIn, "" // up, and waiting for the user to sign in
+	}
+	if st == state.Blocked && why == state.ReasonNone && !a.atSignIn && !a.ownLogin && a.m.OSCKind() == "auth" {
+		why = state.ReasonLoginRefused
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 		if stale {
@@ -567,7 +588,9 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 		}
 	}
 	if a.want != nil {
-		l.Held = a.want.Held
+		if l.Held = a.want.Held; len(l.Held) > 0 {
+			l.As = &registry.RunsAs{Harness: a.want.Harness, Model: a.want.Model}
+		}
 	}
 	if t := b.tasks[a.current]; t != nil && t.open() {
 		id, tr := t.ID, t.Trace
@@ -580,7 +603,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

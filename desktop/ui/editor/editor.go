@@ -234,6 +234,18 @@ type command struct {
 	cmd  editor.Command
 }
 
+// titleOf is a command's text in the menu.
+func titleOf(cmd editor.Command) string {
+	for _, g := range menu {
+		for _, it := range g.items {
+			if it.cmd == cmd {
+				return it.text
+			}
+		}
+	}
+	return "The editor"
+}
+
 // menu are the commands the file's menu lists, with their keys.
 var menu = []struct {
 	title string

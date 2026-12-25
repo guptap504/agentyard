@@ -224,7 +224,7 @@ func TestDiff(t *testing.T) {
 	r.Has("No file open")
 	r.Click("src/login/Login.tsx, added")
 	r.Has("staged change")
-	r.Click("Open")
+	r.Click("Open the file")
 	r.Has("Ln 1, Col 1")
 }
 

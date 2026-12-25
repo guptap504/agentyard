@@ -2,8 +2,10 @@ package creds
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -85,7 +87,7 @@ func (h *Host) Secret(ctx context.Context, it harness.SecretItem) ([]byte, error
 		out, err := h.run()(ctx, "security", append(args, "-w")...)
 		if err != nil {
 			clear(out)
-			return nil, fmt.Errorf("%w: Keychain item %s: %v", ErrNoLogin, name, err)
+			return nil, harness.Nowhere(fmt.Errorf("%w: Keychain item %s: %v", ErrNoLogin, name, err), itemPlace("macOS Keychain", it.Service, err, 44))
 		}
 		return trimNewline(out), nil
 	case "windows":
@@ -98,7 +100,7 @@ func (h *Host) Secret(ctx context.Context, it harness.SecretItem) ([]byte, error
 		}
 		b, err := read(it.Target)
 		if err != nil {
-			return nil, fmt.Errorf("%w: Credential Manager item %q: %v", ErrNoLogin, it.Target, err)
+			return nil, harness.Nowhere(fmt.Errorf("%w: Credential Manager item %q: %v", ErrNoLogin, it.Target, err), itemPlace("Credential Manager", it.Target, nil, 0))
 		}
 		return credBlob(b), nil
 	default:
@@ -112,10 +114,26 @@ func (h *Host) Secret(ctx context.Context, it harness.SecretItem) ([]byte, error
 			if err != nil {
 				why = err.Error()
 			}
-			return nil, fmt.Errorf("%w: Secret Service item %s: %s", ErrNoLogin, strings.Join(it.Attrs, "="), why)
+			return nil, harness.Nowhere(fmt.Errorf("%w: Secret Service item %s: %s", ErrNoLogin, strings.Join(it.Attrs, "="), why), itemPlace("Secret Service", it.Attrs[1], err, 1))
 		}
 		return trimNewline(out), nil
 	}
+}
+
+// itemPlace is an OS store's item as a place that was looked in. err is
+// its program's: one that ended with code none says there's no such item;
+// any other end is one that couldn't look (locked, refused, not
+// installed).
+func itemPlace(store, name string, err error, none int) harness.Place {
+	p := harness.Place{Kind: harness.PlaceItem, Name: name, Store: store}
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(err, exec.ErrNotFound):
+		p.Note = "couldn't be read: its program isn't installed"
+	case errors.As(err, &exit) && exit.ExitCode() != none:
+		p.Note = "couldn't be read: it's locked, or refused (" + exit.Error() + ")"
+	}
+	return p
 }
 
 // Shell runs line in the user's shell, as a harness runs a key helper:
@@ -164,8 +182,26 @@ type Found struct {
 	Find func(ctx context.Context, h harness.HostEnv) (harness.Login, error)
 }
 
+// recorded is a HostEnv that keeps which OS store item was read last.
+type recorded struct {
+	harness.HostEnv
+	item string
+}
+
+func (r *recorded) Secret(ctx context.Context, it harness.SecretItem) ([]byte, error) {
+	b, err := r.HostEnv.Secret(ctx, it)
+	if err == nil {
+		r.item = it.Service
+	}
+	return b, err
+}
+
 func (f Found) Login(ctx context.Context) (Login, error) {
-	l, err := f.Find(ctx, f.Host)
+	h := &recorded{HostEnv: f.Host}
+	l, err := f.Find(ctx, h)
+	if err == nil && f.Host.GOOS() == "darwin" && h.item != "" && strings.Contains(l.From, h.item) {
+		l.Item = h.item
+	}
 	return Login{AccessToken: l.AccessToken, Meta: l.LoginMeta}, err
 }
 

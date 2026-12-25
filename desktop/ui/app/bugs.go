@@ -157,7 +157,7 @@ func (a *App) bugToast(title, text, part string, value any, stack []byte, again 
 		a.Toast(t)
 		return
 	}
-	a.ToastAsk(t, "Try again", again)
+	a.ToastAsk(t, "Try again", a.AfterDialogs(t, again))
 }
 
 // LastCrash tells of what ended the app the last time, as the runtime wrote
@@ -258,8 +258,8 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 func (a *App) Overlay(name string, content func(), open ...Request) {
 	on := ui.NewSignal(true)
 	var tries []time.Time
-	var back []func()
-	off := false // it broke too often; what's asked of it tries again
+	var back func() // opens what was asked for last
+	off := false    // it broke too often; what's asked of it tries again
 	ui.Watch(func() bool { return slices.ContainsFunc(open, func(r Request) bool { return r.Asked() }) }, func(asked, _ bool) {
 		if asked && off {
 			off = false
@@ -280,7 +280,7 @@ func (a *App) Overlay(name string, content func(), open ...Request) {
 			}
 			for _, r := range open {
 				if fn := r.Take(); fn != nil {
-					back = append(back, fn)
+					back = fn
 				}
 			}
 			off = len(tries) >= 3 // it breaks as it's made, or opens by itself
@@ -288,8 +288,8 @@ func (a *App) Overlay(name string, content func(), open ...Request) {
 			a.bugToast(part+" hit a bug and closed", "The rest of agentyard goes on.", part, value, stack, func() {
 				off = false
 				on.Set(true)
-				for _, fn := range back {
-					fn()
+				if back != nil {
+					back()
 				}
 			})
 		})
@@ -324,7 +324,7 @@ func (a *App) Requests(feature string) []Request {
 	case "machines":
 		return []Request{Asked(a.AddMachine), Asked(a.HostSheet)}
 	case "agent":
-		return []Request{Asked(a.AgentSettings), Asked(a.RepoSpec)}
+		return []Request{Asked(a.AgentSettings), Asked(a.RepoSpec), Asked(a.SignIn)}
 	case "system":
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":

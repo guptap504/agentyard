@@ -87,22 +87,33 @@ func runUninstall(ctx context.Context, args []string, env Env) int {
 }
 
 // runningAgents are this machine's agents that run now (an agent on
-// another host isn't stopped here), sorted; none when no daemon answers.
+// another host isn't stopped here), sorted. Agents run on without a daemon
+// (one that was killed), and their stop ends them all the same: then these
+// are the ones that may run.
 func runningAgents(ctx context.Context, env Env) []string {
+	var live map[string]registry.Live
+	note := ""
 	src, err := env.Dial(ctx, env.dir())
-	if err != nil {
-		return nil
+	if err == nil {
+		live, err = src.Live(ctx)
 	}
-	live, err := src.Live(ctx)
 	if err != nil {
-		return nil
+		m, merr := env.loadMesh()
+		if merr != nil {
+			return nil
+		}
+		specs, serr := spec.ResolveAll(m)
+		if serr != nil {
+			return nil
+		}
+		live, note = env.offlineLive(ctx, specs), " (it may: agentyard's daemon isn't running to tell)"
 	}
 	var out []string
 	for a, l := range live {
 		if strings.Contains(a, "@") || l.State == state.Stopped || l.State == "" {
 			continue
 		}
-		out = append(out, a)
+		out = append(out, a+note)
 	}
 	slices.Sort(out)
 	return out

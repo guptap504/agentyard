@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"time"
 
@@ -41,6 +42,14 @@ type Backend interface {
 	// if there's anything it could approve; restart: before a restart.
 	RepoSpec(ctx context.Context, agent string, restart bool) (spec.RepoReview, error)
 	RepoAnswer(ctx context.Context, agent string, allow bool, shown []string) (spec.RepoReview, error)
+	// SignIn looks at the login an agent (or a harness by itself) would
+	// start with, and runs the harness's own sign-in on that machine in a
+	// terminal of its own (SignInTerminal shows it). An older daemon:
+	// ErrOlderSignIn.
+	SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error)
+	// OwnLogin has agent sign in to harness itself, in its window, from its
+	// next start: auth.<harness>.mode login in its mesh.yaml.
+	OwnLogin(agent, harness string) error
 	// Down is agentyard's whole stop (agentyard down): every local agent
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.
@@ -261,6 +270,7 @@ type Login struct {
 	// (auth: forward), for a machine with no login of its own.
 	CanForward  bool
 	ForwardFrom string
+	Optional    []string // harness.HostLogin.Optional: the models that may need none
 }
 
 // Choice is one option of a dropdown.
@@ -417,3 +427,6 @@ type MCPServer struct {
 	URL     string
 	Env     map[string]string
 }
+
+// ErrOlderSignIn is a daemon from before sign-ins.
+var ErrOlderSignIn = errors.New("the running daemon is older than this agentyard and can't sign in: restart it (agentyard daemon restart; agents keep running)")

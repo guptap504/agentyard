@@ -30,6 +30,11 @@ const EnvServer = "AGENTYARD_REX_SERVER"
 // (macOS permissions): never an agent's, whose names have no underscore.
 const CheckSession = "agentyard_check"
 
+// SignInSession begins the label of the session a harness's sign-in runs
+// in (…_codex): the user's own terminal, never an agent's, so no agent can
+// read it or type into it.
+const SignInSession = "agentyard_signin_"
+
 // Dir is where the home's Rex server keeps everything.
 func Dir(home string) string { return filepath.Join(home, "rex") }
 

@@ -24,9 +24,10 @@
 //     read).
 //
 // It always runs --standalone: its own in-process server, never the
-// user's shared background one. Each agent's conversation is one session
-// with a fixed id (--session ses_agentyard, which OpenCode resumes, or
-// creates with that id), so a resume is never a guess.
+// user's shared background one. A resume is --continue: the newest
+// conversation in the agent's own database, or a new one. agentyard never
+// names a session: OpenCode sends the id to the model's provider with every
+// request (x-opencode-session), so one fixed id would be every agent's.
 //
 // Logins are per provider. A sandbox (and an unisolated agent, through
 // the daemon's swap proxy) only ever holds placeholders: with an api_key,
@@ -142,11 +143,6 @@ const (
 	InstructionsFile = "config/AGENTS.md"
 )
 
-// SessionID is every agent's one conversation: each agent has its own
-// database, so the same id is never shared. OpenCode resumes it, or makes
-// a session with this id.
-const SessionID = "ses_agentyard"
-
 // Env turns off what would move OpenCode from its pin, self-update, and
 // its reading of Claude Code's files (~/.claude/CLAUDE.md and skills: one
 // harness never picks up another's). Its model list is left as the user's
@@ -217,7 +213,7 @@ func (Adapter) Info() harness.Info {
 	toks := []string{Name, "OpenCode", ".opencode", "opencode.json", "opencode.db", ConfigDirEnv, "OPENCODE_DB", "OPENCODE_CONFIG",
 		"OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_CLAUDE_CODE",
 		"OPENCODE_DISABLE_FREE_MODELS", "AGENTYARD_OPENCODE_LOGIN_FILE", "ai.opencode/sessionID", "opencode.ai", "models.opencode.ai",
-		"anomalyco", TarMount, TokenFile, KeyFile, SessionID}
+		"anomalyco", TarMount, TokenFile, KeyFile}
 	toks = append(toks, tokenEnv)
 	for _, p := range Providers {
 		if p.Env != "" && !slices.Contains(toks, p.Env) {
@@ -403,6 +399,9 @@ func planAuth(in harness.Input) authPlan {
 			pl.prov, pl.known = providerByID(m.AuthMethod)
 		} else {
 			pl.prov, pl.known = Providers[0], true
+			if none(logins, listed, lerr) {
+				pl.prov, _ = providerByID(freeProvider)
+			}
 		}
 	}
 	if !pl.known {
@@ -411,6 +410,11 @@ func planAuth(in harness.Input) authPlan {
 		return pl
 	}
 	m, ok := pickLogin(logins, pl.prov.ID)
+	if (!ok || m.Fields["unusable"] != nil) && pl.prov.ID == freeProvider && harness.OptionalFor(optional, in.Model) && listed && (lerr == nil || harness.IsMissing(lerr)) {
+		pl.mode = harness.AuthLogin
+		pl.note = "this machine's OpenCode has no " + pl.prov.Label + " login an agent can reuse: OpenCode's free models work without one; for the others sign in with opencode auth login on this machine, or inside the agent (/connect in its window)"
+		return pl
+	}
 	if listed && lerr == nil {
 		if !ok {
 			pl.warn = fmt.Sprintf("the host's OpenCode has no %s login to reuse (%s): sign in with opencode auth login on this machine, or set an api_key (or mode: login)", pl.prov.Label, haveMeta(logins))
@@ -435,6 +439,28 @@ func planAuth(in harness.Input) authPlan {
 	}
 	return pl
 }
+
+// none reports whether the host's OpenCode has no login an agent can use.
+func none(logins []harness.LoginMeta, listed bool, err error) bool {
+	_, ok := pickLogin(logins, "")
+	return listed && !ok && (err == nil || harness.IsMissing(err))
+}
+
+// OpenCode's free models are its own provider's with no input price (its
+// own rule, so its list is never agentyard's business). They need no login,
+// and their service refuses them ("Free usage limit reached") to any client
+// whose TLS isn't OpenCode's: through a proxy that opens it, always. So
+// agentyard's plugin sends them itself, from the agent's OpenCode, through
+// a tunnel nobody opens, as a signed-out OpenCode would: no credential,
+// real or placeholder. The provider's paid models keep the swap.
+const (
+	freeProvider = "opencode"
+	freeHost     = "opencode.ai"
+)
+
+// optional: which of the provider's models are free is OpenCode's to say.
+// (Go's, opencode-go/, need its plan.)
+var optional = []string{freeProvider + "/"}
 
 // TokenFile is the projected host login's token, under <home>/secrets:
 // one per provider (account), <TokenFile>.<provider>.
@@ -576,8 +602,9 @@ func ownDirs(in harness.Input, home string) error {
 // takes: it opens the TUI and submits it.
 const PromptFlag = "--prompt"
 
-// Continue resumes the agent's one session (or makes it, with that id).
-var Continue = []string{"--session", SessionID}
+// Continue resumes the agent's newest conversation (or starts one, with
+// the id OpenCode gives it).
+var Continue = []string{"--continue"}
 
 // KeepVars are what a login shell may not change for an unisolated
 // OpenCode: its homes, its pin, and the provider keys agentyard set.
@@ -593,8 +620,8 @@ func KeepVars() []string {
 }
 
 // launch is OpenCode's command line: --standalone (its own server, never
-// the user's shared one), --auto with permissions skipped, its one
-// session (a resume), and the envelope with --prompt, so it's the first
+// the user's shared one), --auto with permissions skipped, its
+// last conversation (a resume), and the envelope with --prompt, so it's the first
 // turn of the interactive session (never `opencode run`).
 func launch(in harness.Input) harness.Launch {
 	exe := "opencode"
@@ -626,7 +653,7 @@ func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) 
 	if in.Isolation == harness.IsolationNone {
 		home = host
 	}
-	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"))
+	plugin, err := Plugin(in.HookExe, joinHome(in, home, LoginRel), joinHome(in, home, "data/opencode/opencode.db"), ModelID(in.Model), in.UnopenedProxy)
 	if err != nil {
 		return nil, err
 	}
@@ -782,8 +809,8 @@ func shellWords(s string) []string {
 	return out
 }
 
-// HasConversation reports whether the agent's OpenCode database holds its
-// session (SessionID). The database may be a sandbox's, written through a
+// HasConversation reports whether the agent's OpenCode database holds a
+// session. The database may be a sandbox's, written through a
 // shared folder whose locks the host doesn't see, so it's read as it is on
 // disk; one that can't be read but is there counts.
 func (Adapter) HasConversation(stateDir, _ string) bool {
@@ -791,6 +818,6 @@ func (Adapter) HasConversation(stateDir, _ string) bool {
 	if fi, err := os.Stat(db); err != nil || fi.Size() == 0 {
 		return false
 	}
-	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM session_v2 WHERE id = ?", SessionID)
+	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM session_v2 LIMIT 1")
 	return err != nil || len(rows) > 0
 }

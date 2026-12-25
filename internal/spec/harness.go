@@ -63,6 +63,35 @@ func SwapHosts() []string {
 	return out
 }
 
+// UnopenedHosts are the hosts any harness has traffic for that must not be
+// opened (harness.Auth.Unopened).
+func UnopenedHosts() []string {
+	var out []string
+	for _, a := range harness.All() {
+		out = append(out, a.Auth().Unopened...)
+	}
+	return out
+}
+
+// UnopenedHostsOf is UnopenedHosts for one harness.
+func UnopenedHostsOf(name string) []string {
+	if a, ok := harness.Get(name); ok {
+		return a.Auth().Unopened
+	}
+	return nil
+}
+
+// unopenedProxy is where an agent under iso sends what must not be opened.
+func unopenedProxy(iso string) string {
+	switch iso {
+	case IsolationNone:
+		return ""
+	case IsolationVM: // smolvm opens TLS itself, so past it: the relay
+		return harness.GuestAnswerURL
+	}
+	return fmt.Sprintf("http://%s:x@127.0.0.1:%d", harness.UnopenedUser, ContainerProxyPort)
+}
+
 // harnessInput is what s's adapter is configured from, for an agent under
 // isolation iso (sandbox names it in sentences).
 func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
@@ -72,11 +101,12 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 		Workdir: s.Workdir(), Project: s.Path, UserHome: env.UserHome,
 		Isolation: iso, Sandbox: sandbox, OS: hostOS,
 		Version: s.Toolchain.HarnessVersion, Model: s.Model,
-		Permissions:  harness.Permissions{Mode: s.Permissions.Mode, Allow: s.Permissions.Allow},
-		Session:      s.Session,
-		Instructions: s.Instructions,
-		Agentyard:    harness.MCPServer{Name: "agentyard", Command: append([]string{guestBinary}, guestMCPArgs(s)...)},
-		HookExe:      shellQuote(guestBinary),
+		Permissions:   harness.Permissions{Mode: s.Permissions.Mode, Allow: s.Permissions.Allow},
+		Session:       s.Session,
+		Instructions:  s.Instructions,
+		Agentyard:     harness.MCPServer{Name: "agentyard", Command: append([]string{guestBinary}, guestMCPArgs(s)...)},
+		HookExe:       shellQuote(guestBinary),
+		UnopenedProxy: unopenedProxy(iso),
 		// The state dir holds a conversation: session: resume continues it.
 		HasConversation: env.HasConversation,
 		Auth: harness.AuthInput{

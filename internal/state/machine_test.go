@@ -24,6 +24,7 @@ func hk(event, input string) func(time.Time) Signal {
 func osc(s string) func(time.Time) Signal {
 	return func(t time.Time) Signal { return OSC{State: s, At: t} }
 }
+func oscAuth(t time.Time) Signal  { return OSC{State: "blocked", Kind: "auth", At: t} }
 func answered(t time.Time) Signal { return Answered{At: t} }
 func exited(t time.Time) Signal   { return ChildExited{At: t} }
 func spawned(t time.Time) Signal  { return Spawned{At: t} }
@@ -37,9 +38,6 @@ func run(steps []step) *Machine {
 	}
 	return m
 }
-
-// oscAuth is a harness's own status that asks for a sign-in.
-func oscAuth(at time.Time) Signal { return OSC{State: "blocked", Kind: "auth", At: at} }
 
 var (
 	start   = step{0, hk("SessionStart", `{"source":"startup","session_id":"s1"}`)}
@@ -141,9 +139,6 @@ func TestStateRules(t *testing.T) {
 		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
 		// Claude 2.1.351 refused with a 401: its status asks for a login 15 ms later
-		{"a refused login is the turn's failure", []step{start, {10, osc("working")}, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}}, 5000, Error},
-		{"a refused login, idle a while: sign in", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"authentication_failed"}`)}, {1015, oscAuth}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
-		{"a refused turn, idle a while: its status still says so", []step{start, prompt(15), {1000, hk("StopFailure", `{"error":"unknown"}`)}, {1015, osc("error")}, {61000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Idle},
 		{"a refused turn, a minute later: at its prompt", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 61100, Idle},
 		{"a refused turn, not yet a minute", []step{start, {5, osc("working")}, prompt(15), {1000, hk("StopFailure", `{}`)}, {1015, osc("idle")}}, 60000, Error},
 		{"only its status says error", []step{start, prompt(10), {3000, osc("error")}}, 62000, Error},
@@ -170,6 +165,14 @@ func TestStateRules(t *testing.T) {
 		{"waiting agrees with OSC done", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}, {30, osc("done")}}, 5000, Waiting},
 		{"error agrees with OSC done", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("done")}}, 5000, Error},
 		{"error agrees with OSC error", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("error")}}, 5000, Error},
+		{"a refused turn is over when the idle note comes, though its status shows it", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 60400, Idle},
+		{"and a minute on", []step{start, prompt(10), {15, osc("working")}, {20, osc("error")}, {300, hk("StopFailure", `{"error":"unknown"}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Idle},
+		{"the same with the idle note alone, adopted after it failed", []step{start, {20, restart}, {30, osc("error")}, {50000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 90000, Idle},
+		{"its next turn takes it out of the error", []step{start, prompt(10), {20, osc("error")}, {300, hk("StopFailure", `{}`)}, {60300, hk("Notification", `{"notification_type":"idle_prompt"}`)}, prompt(70000), {70010, osc("working")}, stopped(71000), {71010, osc("idle")}}, 75000, Idle},
+		{"login refused: error agrees with OSC blocked (auth)", []step{start, prompt(10), {15, osc("working")}, {20, oscAuth}, {300, hk("StopFailure", `{"error":"authentication_failed"}`)}}, 5000, Error},
+		{"login refused, a minute on", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, oscAuth}, {60000, hk("Notification", `{"notification_type":"idle_prompt"}`)}}, 65000, Blocked},
+		{"login mended", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, oscAuth}, prompt(60000), {60010, osc("working")}}, 65000, Working},
+		{"error, then a question → hold", []step{start, prompt(10), {20, hk("StopFailure", `{}`)}, {30, osc("blocked")}}, 5000, Unknown},
 		{"SessionEnd wins over OSC", []step{start, {5, osc("working")}, {10, hk("SessionEnd", `{"reason":"prompt_input_exit"}`)}}, 5000, Stopped},
 		{"OSC clear: hook alone again", []step{start, {5, osc("working")}, {10, osc("clear")}}, 5000, Idle},
 		{"OSC idle agrees at start", []step{start, {50, osc("idle")}}, 5000, Idle},

@@ -51,6 +51,7 @@ type Form struct {
 	from                                      core.Settings      // as opened, for what isn't edited here
 	was                                       core.Settings      // as opened, to know what changed
 	layers                                    *ui.Signal[[]string]
+	spots                                     map[any]ui.Element
 	loginAt                                   ui.Element // the Login part, as last built
 }
 
@@ -60,7 +61,7 @@ func New(a *app.App) *Form {
 	text := func() *ui.Signal[string] { return ui.NewSignal("") }
 	list := func() *ui.Signal[[]string] { return ui.NewSignalFunc([]string(nil), nil) }
 	return &Form{
-		a: a, Machine: NewMachine(a), Tab: ui.NewSignal(0),
+		a: a, spots: map[any]ui.Element{}, Machine: NewMachine(a), Tab: ui.NewSignal(0),
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
 		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
@@ -223,54 +224,75 @@ func (f *Form) AddPort(port int) {
 // Changed says that something differs from what was opened, in a handler.
 func (f *Form) Changed() bool { return !reflect.DeepEqual(f.Settings(), f.was) }
 
-// problem is the first thing that keeps the form from being saved, and the
-// tab it's on. It's followed.
-func (f *Form) problem() (int, string) {
+// spot has el, a control, take the keyboard when what it edits (a signal, a
+// folder, a server) keeps the form from being saved. Call it in a view.
+func (f *Form) spot(of any, el ui.Element) {
+	f.spots[of] = el
+	ui.OnCleanup(func() {
+		if f.spots[of] == el {
+			delete(f.spots, of)
+		}
+	})
+}
+
+// problem is the first thing that keeps the form from being saved, the tab
+// it's on, and what there it's about, as in spots. It's followed.
+func (f *Form) problem() (tab int, at any, why string) {
 	m := f.Machine.Get()
-	if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded()) {
-		return TabIsolation, "Choose how it logs in first."
+	if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded()) {
+		return TabIsolation, f.Auth, "Choose how it logs in first."
 	}
 	if f.keyProblem() != "" {
-		return TabIsolation, "Say where its API key is kept first."
+		return TabIsolation, f.APIKey, "Say where its API key is kept first."
 	}
 	trim := func(x *ui.Signal[string]) string { return strings.TrimSpace(x.Get()) }
 	switch {
 	case strings.ContainsAny(trim(f.Model), " \t"):
-		return TabAgent, "Its model ID has a space in it."
+		return TabAgent, f.Model, "Its model ID has a space in it."
 	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":
-		return TabAgent, "Its idle timeout isn't a duration such as 45m."
+		return TabAgent, f.IdleTimeout, "Its idle timeout isn't a duration such as 45m."
 	}
 	if f.iso() != "none" { // unused without a sandbox, and kept
 		for i, x := range f.mounts.Get() {
-			if why := f.mountProblem(i, x); why != "" {
-				return TabAccess, "One of its folders needs a look."
+			if f.mountProblem(i, x) != "" {
+				return TabAccess, x, "One of its folders needs a look."
 			}
 		}
 	}
 	for _, x := range f.servers.Get() {
-		if why := f.serverProblem(x); why != "" {
-			return TabTools, "One of its MCP servers needs a look."
+		if f.serverProblem(x) != "" {
+			return TabTools, x, "One of its MCP servers needs a look."
 		}
 	}
-	if cpusProblem(trim(f.CPUs)) != "" || memoryProblem(trim(f.Memory)) != "" {
-		return TabAdvanced, "Its CPUs or memory need a look."
+	const numbers = "Its CPUs or memory need a look."
+	if cpusProblem(trim(f.CPUs)) != "" {
+		return TabAdvanced, f.CPUs, numbers
 	}
-	return 0, ""
+	if memoryProblem(trim(f.Memory)) != "" {
+		return TabAdvanced, f.Memory, numbers
+	}
+	return 0, nil, ""
 }
 
 // Blocked is why the form can't be saved yet, or "".
-func (f *Form) Blocked() string { _, why := f.problem(); return why }
+func (f *Form) Blocked() string { _, _, why := f.problem(); return why }
 
 // Ready says, in a handler, that the form can be saved; when it can't it
-// shows the tab that needs an answer.
+// goes to what needs an answer.
 func (f *Form) Ready() bool {
 	type at struct {
 		tab int
+		of  any
 		why string
 	}
-	p := ui.Untrack(func() at { t, why := f.problem(); return at{t, why} })
+	p := ui.Untrack(func() at { t, of, why := f.problem(); return at{t, of, why} })
 	if p.why != "" {
 		f.Tab.Set(p.tab)
+		f.a.Post(func() { // once the tab shows
+			if el, ok := f.spots[p.of]; ok {
+				el.Focus(ui.FocusOptions{FocusVisible: true})
+			}
+		})
 		if p.tab == TabIsolation { // what's asked there is under the isolations, out of sight
 			ui.AfterFrame(func() {
 				if f.loginAt.Valid() {
@@ -308,10 +330,10 @@ type Options struct {
 func (f *Form) Tabs(o Options) {
 	f.Machine.Follow()
 	attention := func() bool {
-		return f.keyProblem() != "" || NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+		return f.keyProblem() != "" || NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}
 	at := func(tab int, also func() bool) func() bool {
-		return func() bool { t, why := f.problem(); return why != "" && t == tab || also != nil && also() }
+		return func() bool { t, _, why := f.problem(); return why != "" && t == tab || also != nil && also() }
 	}
 	page := func(fn func()) func() {
 		return func() { ui.Column().Style(kit.Wide, s.Gap(24)).Children(fn) }
@@ -346,7 +368,7 @@ func (f *Form) Contained(why, folder string) { f.bounds(why, folder, true) }
 func (f *Form) bounds(hint, folder string, contained bool) {
 	section(icon.Isolation, "Isolation", hint, nil, func() { f.isolation(folder, contained) })
 	f.loginAt = section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
-		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Auth.Get(), f.Machine.Loaded())
+		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}, func() { f.login(true) })
 }
 
@@ -357,7 +379,7 @@ func (f *Form) Summary() {
 		ui.Dynamic(func() {
 			if !f.Machine.Loaded() {
 				if f.Machine.Err() != "" {
-					ui.Text("What "+Where(f.Machine.Host())+" offers couldn't be read.").Style(kit.Grow, s.FontSize(12), s.TextColor(kit.Red))
+					ui.Text("What "+Where(f.Machine.Host())+" offers couldn't be read: "+f.Machine.Err()).Style(kit.Grow, s.FontSize(12), s.TextColor(kit.Red), s.MaxLines(3)).TooltipTruncated().Selectable()
 				} else {
 					ui.Column().Style(kit.Grow).Children(func() { loading(f.Machine) })
 				}
@@ -373,8 +395,8 @@ func (f *Form) Summary() {
 			if f.Isolation.Get() == "" {
 				name += " (automatic)"
 			}
-			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Auth.Get()), s.Palette.TextMuted
-			if NeedsLogin(m, f.Harness.Get(), f.Auth.Get(), true) {
+			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()), s.Palette.TextMuted
+			if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), true) {
 				login, warn = "Login: none found, choose one", kit.Amber
 			}
 			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {
@@ -484,9 +506,9 @@ func (f *Form) agentTab() {
 // typed is a field with suggestions that takes other values.
 func (f *Form) typed(v *ui.Signal[string], label string, ic *ui.SVG, empty, hint string, check func(string) string, why func() string, opts ...kit.Option) {
 	kit.Field{Label: label, Icon: ic, Hint: hint, Why: why, Error: func() string { return check(strings.TrimSpace(v.Get())) }}.Show(func() {
-		kit.Combo(v, label, empty, func() []kit.Option {
+		f.spot(v, kit.Combo(v, label, empty, func() []kit.Option {
 			return append([]kit.Option{{Label: "Default", Detail: strings.TrimPrefix(empty, "Default: "), Icon: icon.Sparkles}}, opts...)
-		})
+		}).Element)
 	})
 }
 
@@ -615,7 +637,7 @@ func (f *Form) advancedTab() {
 	})
 	ui.Show(f.hasTools.Get, func() {
 		kit.Section(icon.Layers, "Toolchains", "What its sandbox gets, on top of git, curl, make and a C compiler. Saving another choice re-plans its tool layers and setup; its template rebuilds at the next start.", func() {
-			f.ToolchainPicker("Only in a sandbox.", nil)
+			f.ToolchainPicker("Only in a sandbox.", nil, nil)
 			ui.Show(func() bool { return len(f.layers.Get()) > 0 }, func() {
 				kit.Field{Label: "Layers", Icon: icon.Layers, Hint: "Shared and read-only: filled once, used by every agent that lists them."}.Show(func() {
 					ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(4), s.Padding(4, 0, 0, 0)).Children(func() {
@@ -639,9 +661,10 @@ var toolchainDetail = map[string]string{
 
 // ToolchainPicker chooses Toolchains, and Python's environment. off says why
 // they don't apply with no isolation; found, unless nil, is what the folder's
-// files call for, by key with the file that says so. A new agent's form shows
+// files call for, by key with the file that says so, and unread why they
+// couldn't be read. A new agent's form shows
 // it with the folder.
-func (f *Form) ToolchainPicker(off string, found func() map[string]string) {
+func (f *Form) ToolchainPicker(off string, found func() map[string]string, unread func() string) {
 	kit.Field{Label: "Toolchains", Icon: icon.PackageSearch, Why: f.only(off)}.Show(func() {
 		ui.Box().Role(ui.RoleGroup).Label("Toolchains").Style(threeColumns).Children(func() {
 			for _, t := range detect.Toolchains {
@@ -653,6 +676,13 @@ func (f *Form) ToolchainPicker(off string, found func() map[string]string) {
 				})
 			}
 		})
+		if unread != nil {
+			ui.Dynamic(func() {
+				if e := unread(); e != "" {
+					ui.Text("What the folder's files call for couldn't be read, so choose here: "+e).Style(s.FontSize(12), s.TextColor(kit.Amber)).Selectable()
+				}
+			})
+		}
 	})
 	ui.Show(func() bool { return slices.Contains(f.Toolchains.Get(), "python") }, func() {
 		kit.Field{Label: "Python", Icon: icon.Boxes, Why: f.only(off), Hint: "Where its Python comes from. Changing it swaps its layers."}.Show(func() {
@@ -795,6 +825,7 @@ func (f *Form) folders() {
 						}
 						return "a folder on " + f.Machine.Host()
 					}).Style(kit.Mono, s.FontSize(12))
+					f.spot(m, in.Element)
 				})
 				ui.Show(local, func() { kit.IconButton(kit.SM, icon.FolderOpen, "Choose the folder", "", func() { choose(m) }) })
 				ui.Icon(icon.ArrowRight).Style(kit.I14, kit.Muted)
@@ -993,7 +1024,7 @@ func (f *Form) server(x *server) {
 	ui.Column().Role(ui.RoleGroup).Label("An MCP server").Style(box, s.Gap(10), s.Padding(12)).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Icon(icon.Plug).Style(kit.I16, kit.Muted)
-			ui.Column().Style(kit.Grow).Children(func() { kit.TextField(x.name, "Server name", "name, e.g. github") })
+			ui.Column().Style(kit.Grow).Children(func() { f.spot(x, kit.TextField(x.name, "Server name", "name, e.g. github").Element) })
 			kit.Segments(x.kind, "Command or URL", []kit.Option{{Value: "command", Label: "Command", Icon: icon.SquareTerminal}, {Value: "url", Label: "URL", Icon: icon.Globe}})
 			kit.IconButton(kit.SM, icon.Trash2, "Remove this server", "", func() {
 				f.servers.Set(slices.DeleteFunc(slices.Clone(f.servers.Peek()), func(y *server) bool { return y == x }))

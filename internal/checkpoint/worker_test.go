@@ -8,15 +8,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 func wgit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	out, err := cmd.CombinedOutput()
+	var errb strings.Builder
+	cmd.Stderr = &errb // apart: an older git's hints aren't what it answers
+	out, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, out)
+		t.Fatalf("git %v: %v\n%s", args, err, errb.String())
 	}
 	return strings.TrimSpace(string(out))
 }
@@ -45,7 +49,7 @@ func wcommit(t *testing.T, dir, file string) string {
 func runBundle(t *testing.T, clone, out, branch, base string) error {
 	t.Helper()
 	script := strings.NewReplacer("/workspace", filepath.ToSlash(clone), "/out", filepath.ToSlash(out)).Replace(BundleScript[2]) // sh reads \ as an escape
-	return exec.Command("sh", "-c", script, BundleScript[3], branch, base).Run()
+	return exec.Command(testpath.Sh(t), "-c", script, BundleScript[3], branch, base).Run()
 }
 
 func TestWorkerClone(t *testing.T) {

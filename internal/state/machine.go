@@ -49,15 +49,23 @@ const (
 	// (the spec, the template, free space, or agentyard up/open/restart).
 	ReasonStartFailed Reason = "start_failed"
 	ReasonNoDiskSpace Reason = "no_disk_space" // start_failed, for want of disk space
+	ReasonNoLogin     Reason = "no_login"      // start_failed, for want of a login of its harness
+	// blocked: it's up, at its harness's sign-in screen.
+	ReasonSignIn Reason = "sign_in"
+	// blocked: its harness asks to sign in though it was given a login to
+	// reuse, so its service turned that one away.
+	ReasonLoginRefused Reason = "login_refused"
 	// unknown, for an agent on another host (§7): the link to its host is
 	// down, or up but that host doesn't share the agent with this one.
 	ReasonLinkDown  Reason = "link_down"
 	ReasonNotShared Reason = "not_shared"
 )
 
-// StartFailed reports whether r is a failed start's: the agent is shown
-// as error but nothing runs it, as if stopped.
-func (r Reason) StartFailed() bool { return r == ReasonStartFailed || r == ReasonNoDiskSpace }
+// StartFailed reports whether r, of an agent in error, is a failed start's:
+// nothing runs it, as if stopped.
+func (r Reason) StartFailed() bool {
+	return r == ReasonStartFailed || r == ReasonNoDiskSpace || r == ReasonNoLogin || r == ReasonLoginRefused
+}
 
 // Signal is one input to a Machine. Every signal carries the host time it
 // was received (guest clocks drift, so the host timestamps).
@@ -158,14 +166,23 @@ type Machine struct {
 // New returns a machine in the Unknown state.
 func New() *Machine { return &Machine{} }
 
-// Last is what the harness's hooks said last: what a daemon that ends in
-// order leaves the next one.
+// Last is what the harness's hooks said last: what a daemon leaves the next
+// one.
 type Last struct {
 	State      State     `json:"state"`
 	Since      time.Time `json:"since"`
 	Event      string    `json:"event,omitempty"`
 	Background int       `json:"background,omitempty"`
 	Session    string    `json:"session,omitempty"`
+}
+
+// Same reports whether l and o say the same (nil: nothing), whatever hook
+// said it.
+func (l *Last) Same(o *Last) bool {
+	if l == nil || o == nil {
+		return l == o
+	}
+	return l.State == o.State && l.Since.Equal(o.Since) && l.Background == o.Background && l.Session == o.Session
 }
 
 // Last is the hooks' last word, nil if there's none or it needn't hold
@@ -372,9 +389,9 @@ func (m *Machine) StartLate(now time.Time) bool {
 //  5. No OSC record → the hook state alone.
 //  6. Hook and OSC agree → that state. Agreeing pairs: equal states;
 //     waiting with OSC idle or working (Claude shows "N tasks still
-//     running" as working while it waits); error with OSC idle or error;
-//     error with OSC blocked on a login (the service refused it) → error,
-//     and once the hooks say idle → blocked, until you've signed in.
+//     running" as working while it waits); error with OSC idle or error.
+//     OSC blocked for want of a login goes with error (Claude after a 401),
+//     and past the window makes idle hooks blocked.
 //  7. They disagree, but the newer of the two changed less than
 //     SettleWindow ago → the newer signal's state (turn-boundary race).
 //  8. Past the window, the OSC change is newer than the hook change, and:
@@ -442,12 +459,13 @@ func (m *Machine) combine(now time.Time) State {
 		return s
 	}
 	if o == Blocked && m.oscKind == "auth" {
-		// Claude's refused login: its turn's failure, and its status from
-		// then on. No hook says a sign-in is asked for.
-		switch h {
-		case Error:
+		// The service refused its login (Claude after a 401): its turn is
+		// over, and a minute on, as its hooks take it for idle, it still
+		// waits for you.
+		switch {
+		case h == Error:
 			return Error
-		case Idle:
+		case h == Idle && now.Sub(m.lastChange()) >= SettleWindow:
 			return Blocked
 		}
 	}
@@ -552,3 +570,6 @@ func (m *Machine) Msg() string { return m.oscMsg }
 // OSCKind is the kind of Claude's last blocked status (permission,
 // question, auth), or "".
 func (m *Machine) OSCKind() string { return m.oscKind }
+
+// Status is the harness's own last status and since when, or "".
+func (m *Machine) Status() (State, time.Time) { return m.osc, m.oscSince }

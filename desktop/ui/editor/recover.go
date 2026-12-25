@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -77,7 +78,7 @@ const (
 	differs  = "The file changed on disk since: you'll see both, and choose."
 	deleted  = "The file was deleted since: saving writes it again."
 	noAgent  = "This agent isn't in the mesh now. You can copy the text."
-	cantRead = "The file can't be opened now."
+	cantRead = "The file can't be read now: "
 	openElse = "The file is open with other changes of yours. Save or close it first."
 )
 
@@ -132,7 +133,7 @@ func (e *Editor) compare() {
 		}, func(state string, err error) {
 			if err != nil {
 				l.asked = false // away, or no text any more: Restore says
-				l.state.Set(cantRead)
+				l.state.Set(cantRead + code.Text(err.Error()))
 				return
 			}
 			l.state.Set(state)
@@ -309,7 +310,9 @@ func (e *Editor) row(l *lost) {
 				return st
 			}
 			return "Comparing with the file…"
-		}).Style(kit.Small)
+		}).Style(kit.Small).Hidden(func() bool {
+			return l.err.Get() != "" && (l.state.Get() == "" || strings.HasPrefix(l.state.Get(), cantRead))
+		}) // which says it
 		ui.DynamicOn(l.err.Get, func(err string) {
 			if err != "" {
 				ui.Text("Not restored: "+err).Role(ui.RoleAlert).Style(kit.Small, s.TextColor(kit.Red))

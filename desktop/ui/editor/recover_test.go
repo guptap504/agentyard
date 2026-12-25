@@ -288,7 +288,7 @@ func TestRestoreUnreadable(t *testing.T) {
 	r := uitest.New(t, uitest.Options{StateDir: dir, Before: func(r *uitest.Rig) {
 		r.Daemon.Fail("FileRead", errors.New("README.md is a folder"))
 	}})
-	r.Until("the offer", func() bool { return r.HasText("The file can't be opened now.") })
+	r.Until("the offer", func() bool { return r.HasText("The file can't be read now: ") })
 	r.Hasnt("Comparing with the file…")
 	r.Has("The safety copies of unsaved changes to 1 file are damaged")
 }

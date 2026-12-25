@@ -43,6 +43,7 @@ type Log struct {
 	sites  map[uint64]*site // by the stack: a panic at every frame is one line
 	seed   maphash.Seed
 	failed bool // the last wasn't written
+	ended  bool // Ended was called
 }
 
 type site struct {

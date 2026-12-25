@@ -59,6 +59,8 @@ type Card struct {
 	// Held is what its repo spec asks for that it starts (or runs) without
 	// until the user allows it, in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
+	// OwnLogin: see Live.
+	OwnLogin bool `json:"own_login,omitempty"`
 }
 
 // Inbox counts messages waiting for an agent.
@@ -93,10 +95,16 @@ type Live struct {
 	// or, for one that's up (state error, no reason), what its harness said
 	// went wrong in its last turn, such as a limit reached.
 	StartError string `json:"start_error,omitempty"`
+	// OwnLogin: it's set to reuse its machine's login, and somebody signed
+	// in inside its window, so it holds one of its own.
+	OwnLogin bool `json:"own_login,omitempty"`
 	// Changes, NewVM and Held: see Card.
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// As is set with Held: what it starts (or runs) as without that, which
+	// a reader of its repo spec can't tell.
+	As *RunsAs `json:"as,omitempty"`
 	// Remote is what an agent's own host says about it, for an agent on
 	// another host: its host resolves its spec, so it knows best.
 	Remote *RemoteInfo `json:"remote,omitempty"`
@@ -206,6 +214,9 @@ func workerCards(specs []*spec.Spec, live map[string]Live) []Card {
 				c.Harness, c.Model, c.Inbound, c.RexSession = s.Harness, ptr(s.Model), s.Inbound, s.RexSession()
 			}
 		}
+		if as := live[w.Project].As; as != nil {
+			c.Harness, c.Model = as.Harness, ptr(as.Model)
+		}
 		desc := "worker for task " + w.Task
 		if w.From != "" {
 			desc += " from " + w.From
@@ -245,6 +256,12 @@ func (c Card) Agent() AgentCard {
 	}
 }
 
+// RunsAs is an agent's harness and model ("" its harness's own default).
+type RunsAs struct {
+	Harness string `json:"harness"`
+	Model   string `json:"model,omitempty"`
+}
+
 // WithLive returns the card with the daemon's live state applied.
 func (c Card) WithLive(l Live) Card {
 	if l.State != "" {
@@ -253,7 +270,10 @@ func (c Card) WithLive(l Live) Card {
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError = l.StartError
-	c.Changes, c.NewVM, c.Held = l.Changes, l.NewVM, l.Held
+	c.Changes, c.NewVM, c.Held, c.OwnLogin = l.Changes, l.NewVM, l.Held, l.OwnLogin
+	if l.As != nil {
+		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
+	}
 	if r := l.Remote; r != nil {
 		if r.Description != "" {
 			c.Description = ptr(r.Description)

@@ -101,7 +101,7 @@ func otherLogins(ls []control.HarnessLogin) []ui.Login {
 	var out []ui.Login
 	for _, l := range ls {
 		if l.Harness != loginHarness().Info().Name {
-			out = append(out, ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More})
+			out = append(out, ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More, Optional: l.Optional})
 		}
 	}
 	return out
@@ -112,7 +112,7 @@ func otherLogins(ls []control.HarnessLogin) []ui.Login {
 func defaultLogin(ls []control.HarnessLogin) *ui.Login {
 	for _, l := range ls {
 		if l.Harness == loginHarness().Info().Name {
-			return &ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More}
+			return &ui.Login{Harness: l.Harness, Known: true, Here: l.Here, Detail: l.Detail, More: l.More, Optional: l.Optional}
 		}
 	}
 	return nil

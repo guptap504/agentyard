@@ -10,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 // pinMachine is a sandboxed machine whose sh runs a's pinned host
@@ -39,6 +40,7 @@ func pinMachine(t *testing.T, a harness.Adapter) *machine {
 // (Install.Host.SignIn). The user's own at the pin, or a patch release
 // above it on the same major.minor, is used as it is; an older patch isn't.
 func TestEnsureHostPinnedLine(t *testing.T) {
+	testpath.NeedSymlinks(t)
 	n := 0
 	for _, a := range harness.All() {
 		ins, _ := a.Install(harness.InstallInput{})

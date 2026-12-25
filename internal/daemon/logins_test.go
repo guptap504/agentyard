@@ -43,7 +43,7 @@ func TestHostLoginsForEveryHarness(t *testing.T) {
 		t.Errorf("copilot with a login: %+v", got)
 	}
 	got = loginOf(ctx, cp, cp.Auth().Host, fakeLogin{err: fmt.Errorf("%w: nothing in the Keychain", creds.ErrNoLogin)})
-	if got.Here || !strings.Contains(got.Detail, "no Copilot login") || !strings.Contains(got.Detail, "in its window") {
+	if got.Here || !strings.Contains(got.Detail, "no Copilot login") {
 		t.Errorf("copilot with none: %+v", got)
 	}
 	if got.More != "nothing in the Keychain" || strings.Contains(got.Detail, "Keychain") {

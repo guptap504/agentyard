@@ -31,7 +31,11 @@ import (
 // It can't shrink what it finds, as an app and a daemon don't start over: it
 // says the last steps.
 
-var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|orchestrator|install|download|set it up|set up|update|log ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
+var realAvoid = flag.String("avoid", `(?i)quit|stop agentyard|orchestrator|install|download|set it up|set up|update|log ?in|sign(ing)? ?in|permission|system settings|screen recording|accessibility`, "what the real app's monkey leaves alone: regular expression of labels")
+
+// A shell and its terminal take about 50 MB on Windows, and nobody closes
+// what the monkey opens.
+var realShells = flag.Int("shells", 12, "how many shells the real app's monkey may open")
 
 type node struct {
 	ID, Parent string
@@ -121,6 +125,8 @@ func TestReal(t *testing.T) {
 	}
 	r := rand.New(rand.NewPCG(seed, 9))
 	avoid := regexp.MustCompile(*realAvoid)
+	opens := regexp.MustCompile(`(?i)new shell`)
+	shells := 0
 	var log []string
 	reached := map[string]int{}
 	fail := func(err error) {
@@ -139,7 +145,7 @@ func TestReal(t *testing.T) {
 		var can []node
 		for _, n := range nodes {
 			b := n.Bounds
-			if !n.is("offscreen") && !n.is("disabled") && b.Width > 0 && b.Height > 0 && len(n.Actions) > 0 && !avoid.MatchString(n.Label) {
+			if !n.is("offscreen") && !n.is("disabled") && b.Width > 0 && b.Height > 0 && len(n.Actions) > 0 && !avoid.MatchString(n.Label) && (shells < *realShells || !opens.MatchString(n.Label)) {
 				can = append(can, n)
 			}
 		}
@@ -150,6 +156,9 @@ func TestReal(t *testing.T) {
 		if len(can) > 0 {
 			pick = can[r.IntN(len(can))]
 			reached[pick.Role+" "+general(pick.Label)]++
+			if opens.MatchString(pick.Label) {
+				shells++
+			}
 		}
 		x, y := at(pick)
 		text := words[r.IntN(len(words))]
@@ -166,6 +175,12 @@ func TestReal(t *testing.T) {
 			do("key "+k, key(k))
 		case n < 14:
 			k := []string{"CmdOrCtrl+K", "CmdOrCtrl+L", "CmdOrCtrl+J", "CmdOrCtrl+T", "CmdOrCtrl+F", "CmdOrCtrl+/", "CmdOrCtrl+,", "CmdOrCtrl+1", "CmdOrCtrl+2", "CmdOrCtrl+W", "CmdOrCtrl+Down", "CmdOrCtrl+Up", "CmdOrCtrl+S", "CmdOrCtrl+Z", "CmdOrCtrl+A", "CmdOrCtrl+C", "CmdOrCtrl+V"}[r.IntN(17)]
+			if k == "CmdOrCtrl+T" {
+				if shells >= *realShells {
+					break
+				}
+				shells++
+			}
 			if runtime.GOOS != "darwin" && r.IntN(3) > 0 { // the app's own there; Ctrl alone is the terminal's and the fields'
 				k = strings.Replace(k, "CmdOrCtrl", "Ctrl+Shift", 1)
 			}
@@ -183,6 +198,9 @@ func TestReal(t *testing.T) {
 			do("drag "+name, c.input(map[string]any{"type": "pointerDown", "x": x, "y": y}, map[string]any{"type": "pointerMove", "x": x + 40, "y": y + 9}, map[string]any{"type": "pointerUp", "x": x + float64(r.IntN(400)-200), "y": y}))
 		default:
 			do(fmt.Sprintf("type %q", clip(text)), c.input(map[string]any{"type": "text", "text": text}))
+		}
+		if step == "" {
+			continue
 		}
 		if r.IntN(3) == 0 { // else the next step comes while this one goes on
 			_ = c.call("idle", map[string]any{"window": 0, "timeout": 300}, nil)

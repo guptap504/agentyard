@@ -32,7 +32,7 @@ func TestIdleConnections(t *testing.T) {
 	}
 	defer ln.Close()
 	h := newHarness(t)
-	h.b.hush = 300 * time.Millisecond
+	h.b.helloWait = 300 * time.Millisecond
 	go h.b.serveAgent(t.Context(), "frontend", ln)
 	var cs []net.Conn
 	for i := 0; i < maxConns+20; i++ {

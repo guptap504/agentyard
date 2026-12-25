@@ -137,6 +137,28 @@ func TestPendingChanges(t *testing.T) {
 	r.Called("Restart api")
 }
 
+// A restart that's refused (a .agentyard.yaml that can't be read) says why,
+// and leaves the agent's page as it was, on the same window.
+func TestRestartRefused(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("api")
+	r.App.NewShell("api")
+	r.Settle()
+	was := r.App.PeekTabs("api")
+	last := was.Active
+	if len(was.Windows) < 2 || last == was.Windows[0].ID {
+		t.Fatalf("%d windows, on %q", len(was.Windows), last)
+	}
+	r.Daemon.Fail("Restart", errors.New("api wasn't restarted, and is as it was: .agentyard.yaml:3: did not find expected node content"))
+	r.App.Restart("api")
+	r.Settle()
+	r.Has("Restarting api", ".agentyard.yaml:3")
+	if o := r.App.PeekTabs("api"); len(o.Windows) != len(was.Windows) || o.Active != last || o.Error != "" {
+		t.Errorf("its page: %d windows, on %q (was %q), %q", len(o.Windows), o.Active, last, o.Error)
+	}
+	r.Shots("restart-refused")
+}
+
 func TestFindBar(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")
@@ -350,7 +372,7 @@ func TestSettingsAsksForLogin(t *testing.T) {
 	r.Advance(time.Second)
 	r.Has("Choose how it logs in first.")
 	r.Click("Choose how it logs in first.")
-	r.Has("No login to reuse was found on devbox: choose how this agent logs in.")
+	r.Has("No login to reuse was found on devbox: sign in there, or choose how this agent logs in.")
 	r.Shots("asks-login")
 	r.Click("API key")
 	r.Has("Say where its API key is kept first.")

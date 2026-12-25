@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testpath"
 )
 
 func needGit(t *testing.T) {
@@ -227,6 +229,7 @@ func TestExecBitFlip(t *testing.T) {
 }
 
 func TestSymlinkHook(t *testing.T) {
+	testpath.NeedSymlinks(t)
 	dir := repo(t)
 	target := filepath.Join(dir, "tools/hook.sh")
 	write(t, target, "#!/bin/sh\n", 0o755)

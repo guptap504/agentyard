@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/signin"
 )
 
 // loginCache keeps what hostLogins found for a minute, so the forms can
@@ -47,7 +49,7 @@ func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 }
 
 func loginOf(ctx context.Context, a harness.Adapter, h *harness.HostLogin, src creds.Source) control.HarnessLogin {
-	l := control.HarnessLogin{Harness: a.Info().Name}
+	l := control.HarnessLogin{Harness: a.Info().Name, Optional: h.Optional}
 	describe := func(m creds.Meta) string {
 		s := h.Text.Reusing
 		if h.Describe != nil {
@@ -87,14 +89,24 @@ func loginOf(ctx context.Context, a harness.Adapter, h *harness.HostLogin, src c
 	return l
 }
 
-// noLogin says there's no login to reuse and how the agent gets one, and
-// apart from it where it was looked for.
+// noLogin says there's no login to reuse and, apart from it, where it was
+// looked for.
 func noLogin(a harness.Adapter, err error) (detail, more string) {
 	if err != nil && err.Error() != creds.ErrNoLogin.Error() {
 		more = strings.TrimPrefix(err.Error(), creds.ErrNoLogin.Error()+": ")
 	}
-	if err != nil && !errors.Is(err, creds.ErrNoLogin) { // it may be there
+	if ps := harness.PlacesOf(err); len(ps) > 0 {
+		more = "looked in: " + strings.Join(signin.Group(ps, "", runtime.GOOS), "; ")
+	}
+	switch {
+	case errors.Is(err, harness.ErrNotReusable):
+		return "its " + a.Info().Short + " login can't be reused by agents", more
+	case err != nil && !errors.Is(err, creds.ErrNoLogin): // it may be there
 		return "its " + a.Info().Short + " login couldn't be read", more
 	}
-	return "no " + a.Info().Short + " login to reuse yet: sign in with " + a.Info().Binary + " there, or the agent signs in once in its window", more
+	detail = "no " + a.Info().Short + " login to reuse yet"
+	if t := a.Auth().Host.Text.Optional; t != "" {
+		detail += ": " + t
+	}
+	return detail, more
 }

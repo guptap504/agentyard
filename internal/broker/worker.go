@@ -560,7 +560,7 @@ func (b *Broker) workerTick() {
 		}
 		t := b.tasks[ws.task]
 		switch {
-		case t != nil && t.open() && w.startBlocked() != nil && !w.spawning:
+		case t != nil && t.open() && w.startBlocked() != nil && w.startBlocked().login == nil && !w.spawning: // one that waits for a login starts once it's there
 			b.failTask(t, "its worker can't start: "+w.startBlocked().msg)
 		case t != nil && t.open() && ws.reply != nil && landable(w, now):
 			ws.landing = true

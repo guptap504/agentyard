@@ -228,6 +228,12 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	}
 	if l.st == state.Starting && !a.lateWarned && a.m.StartLate(b.clk.Now()) && a.block.ID != "" {
 		a.lateWarned = true
+		now := b.clk.Now()
+		if st, since := a.m.Status(); st != "" && b.upByStatus(a, statusOf(a.spec), now) {
+			b.startedByStatus(a, string(st), a.m.OSCKind(), since, now)
+			b.kick(a) // its state is another now
+			return
+		}
 		b.launchLate(a, rep) // a warning: it may still come up
 		return
 	}
@@ -238,9 +244,13 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	if ok && a.lateWarned {
 		msg += " (its start was late)"
 	}
-	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && t.AuthBlocked != "" && a.m.OSCKind() == "auth" {
-		// Its own status says it's at its sign-in screen (agy's, P9).
-		msg, hint = t.AuthBlocked, fmt.Sprintf(t.AuthBlockedHint, a.addr)
+	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && (l.why == state.ReasonSignIn || l.why == state.ReasonLoginRefused || a.m.OSCKind() == "auth") {
+		// It's at its sign-in screen: as its start said (Config.AtSignIn),
+		// or its own status does (agy's, P9).
+		msg, hint = "blocked: it's at its sign-in screen", "agentyard open "+a.addr+" and sign in once"
+		if t.AuthBlocked != "" {
+			msg, hint = t.AuthBlocked, fmt.Sprintf(t.AuthBlockedHint, a.addr)
+		}
 	}
 	a.ready = nil
 	detail := map[string]any{progress.DetailState: string(l.st)}

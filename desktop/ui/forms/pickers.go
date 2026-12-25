@@ -33,6 +33,7 @@ func IsolationIcon(id string) *ui.SVG {
 // leaves out running without a sandbox.
 func (f *Form) isolation(folder string, contained bool) {
 	m := f.Machine
+	m.Stale()
 	ui.Show(m.Loaded, func() {
 		ui.Dynamic(func() {
 			v := m.Get()
@@ -82,6 +83,7 @@ func (f *Form) waiting() {
 
 func sandboxCard(b core.Sandbox, folder string) card {
 	c := card{value: b.ID, icon: IsolationIcon(b.ID), label: b.Label, detail: b.Detail, off: !b.Available, warn: !b.Isolated}
+	c.detail = Upper(c.detail)
 	if folder != "" {
 		c.detail = strings.ReplaceAll(c.detail, "its project folder", folder)
 	}
@@ -239,7 +241,7 @@ func (f *Form) login(key bool) {
 	m := f.Machine
 	// The cards: "" and reuse are one, and none is chosen while it asks.
 	choice := ui.NewSignal("")
-	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Auth.Get(), m.Loaded()) }
+	asks := func() bool { return NeedsLogin(m.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), m.Loaded()) }
 	ui.Watch(func() string {
 		switch v := f.Auth.Get(); {
 		case asks():
@@ -257,22 +259,31 @@ func (f *Form) login(key bool) {
 		f.Auth.Set(v)
 	})
 	ui.Show(m.Loaded, func() {
-		ui.Dynamic(func() { LoginStatus(m.Get(), f.Harness.Get()) })
+		ui.Dynamic(func() {
+			LoginStatus(m.Get(), f.Harness.Get())
+			if l := LoginOf(m.Get(), f.Harness.Get()); l != nil && l.Known && !l.Here && !l.Forwarding {
+				kit.Button(kit.Outline, kit.SM, icon.Login, "Sign in on "+Where(m.Host())+"…", func() { m.a.SignInTo(l.Harness, m.host.Peek(), m.Reload) }).Style(s.AlignSelf(s.Start))
+			}
+		})
 		ui.Show(asks, func() {
 			ui.Row().Style(kit.Row, s.Gap(6), s.TextColor(kit.Amber)).Children(func() {
 				ui.Icon(icon.AlertTriangle).Style(kit.I16)
 				ui.Text(func() string {
-					return "No login to reuse was found on " + Where(m.Host()) + ": choose how this agent logs in."
+					return "No login to reuse was found on " + Where(m.Host()) + ": sign in there, or choose how this agent logs in."
 				}).Style(kit.Grow, s.FontSize(14), s.FontWeight(s.Medium))
 			})
 		})
 		sandboxed := ui.NewMemo(func() bool { return IsolationOf(m.Get(), f.Isolation.Get()) != "none" })
 		ui.Dynamic(func() {
+			first := false
 			cards := loginCards(m.Get(), f.Harness.Get(), sandboxed.Get(), key)
 			ui.RadioGroup(func() {
 				for _, c := range cards {
 					c.off = c.off && ui.Untrack(f.Auth.Get) != c.value
-					c.show(choice)
+					if el := c.show(choice); !c.off && !first {
+						first = true
+						f.spot(f.Auth, el)
+					}
 				}
 			}).Label("Login").Style(kit.Wide, s.Gap(6))
 		})
@@ -297,8 +308,10 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 	if l != nil && l.Known && !l.Here {
 		if l.Forwarding {
 			reuse.detail = "The short-lived token " + l.ForwardFrom + " forwards to " + Where(m.Host) + ", as every agent there gets it."
+		} else if len(l.Optional) > 0 {
+			reuse.detail = "There's none to reuse yet, and it starts at once on a model that needs none. For any other, a start asks you to sign in there first."
 		} else {
-			reuse.badge, reuse.detail = "", "There's none to reuse yet: it would fail until you log in on that machine."
+			reuse.badge, reuse.detail = "", "There's none to reuse yet: a start asks you to sign in there first, then every agent that reuses it has it."
 		}
 	}
 	forward := card{row: true, value: "forward", icon: icon.Send, label: "Short-lived token from " + from,
@@ -311,7 +324,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 		}
 	}
 	own := card{row: true, value: "login", icon: icon.Login, label: "Log in once in its window",
-		detail: "It shows the harness's own login the first time; that login stays with the agent for later starts."}
+		detail: "It shows the harness's own login the first time; that login stays with this agent for later starts, and no other agent gets it."}
 	if sandboxed && !m.SandboxLogin[HarnessOf(m, harness)] {
 		own.off = true
 		own.warning = "Not yet in a sandbox: " + HarnessName(m, harness) + "'s own login is kept only without isolation. Reuse a login, forward one, or use an API key."
@@ -329,6 +342,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 func (f *Form) apiKey() {
 	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
 		in := kit.TextField(f.APIKey, "Where the API key is kept", "keychain:my-api-key")
+		f.spot(f.APIKey, in.Element)
 		in.Style(kit.Mono, s.FontSize(12)).Invalid(func() bool { return f.keyProblem() != "" })
 		ui.Watch(f.APIKey.Get, func(v, _ string) {
 			if RawKey(v) {
@@ -382,6 +396,8 @@ func LoginStatus(m core.Machine, harness string) {
 			kit.Note(kit.Neutral, icon.CircleHelp, "", text)
 		case l.Forwarding:
 			kit.Note(kit.Info, icon.Send, "", text)
+		case len(l.Optional) > 0:
+			kit.Note(kit.Neutral, icon.CircleHelp, "", text)
 		default:
 			kit.Note(kit.Warn, icon.AlertTriangle, "", text)
 		}
@@ -436,7 +452,7 @@ func (f *Form) model() {
 	}}.Show(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Column().Style(kit.Grow).Children(func() {
-				kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
+				f.spot(f.Model, kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
 					out := []kit.Option{{Label: "Default", Detail: name() + "'s own default", Icon: icon.Sparkles}}
 					if f.asked() {
 						for _, c := range f.models.Value.Get() {
@@ -444,7 +460,7 @@ func (f *Form) model() {
 						}
 					}
 					return out
-				})
+				}).Element)
 			})
 			ui.DynamicOn(func() string {
 				switch {

@@ -12,6 +12,7 @@
 package uitest
 
 import (
+	"cmp"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -64,6 +65,7 @@ type Options struct {
 	Empty         bool           // don't wait for the first snapshot
 	StateDir      string         // where preferences are kept; none by default
 	Version       string         // the app's, 1.0.0 by default
+	CLIPath       string         // the agentyard command: "agentyard", which isn't there, by default
 	NoWebView     bool           // the computer has none
 	// Terminal makes the terminals, unless nil, in place of the fake ones
 	// (which Terms and Showing are).
@@ -110,7 +112,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 	// Core quits from a goroutine of its own.
 	quit := func() { r.App.Post(func() { r.Quits++ }) }
 	if r.Core = o.Core; r.Core == nil {
-		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: "agentyard", CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
+		r.Core = core.New(core.Options{Backend: r.Daemon, Sessions: r.Daemon, System: r.Sys, CLIPath: cmp.Or(o.CLIPath, "agentyard"), CLIBuild: "app", Version: o.Version, StateDir: o.StateDir, Quit: quit})
 	}
 	broken := func(part string, p *ui.PanicError) { t.Errorf("%s broke: %v\n%s", part, p, p.Stack) }
 	if o.CatchBugs {

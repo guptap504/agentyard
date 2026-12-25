@@ -33,6 +33,8 @@ func (Adapter) Auth() harness.Auth {
 		SwapHosts: []string{APIHost},
 		KeyHint:   "keychain:anthropic-key",
 		Host: &harness.HostLogin{
+			SignIn:      signIn,
+			InAgent:     inAgent,
 			RefreshFor:  []string{harness.AuthReuse, harness.AuthLogin},
 			Token:       TokenFile,
 			Keychain:    harness.Keychain{Service: KeychainService},
@@ -44,19 +46,18 @@ func (Adapter) Auth() harness.Auth {
 			EnvKeys:     envKeys,
 			BackendKeys: cloudKeys,
 			Text: harness.LoginText{
-				Reusing:     "reusing the host Claude login",
-				Renew:       "renewed whenever you use claude on the host",
-				Forwarded:   "a short-lived Claude token forwarded by %s (never its refresh token)",
-				RenewVia:    "renewed from %s while it's linked",
-				Ending:      "the host login itself ends at %s: log in to claude on the host again before then",
-				StaleVia:    "it expires soon and %s has nothing newer: run claude there once",
-				Stale:       "it expires soon and nothing has refreshed it: run claude on the host once",
-				NoReuse:     "%w",
-				NoSource:    "%w: no Claude login source configured",
-				FileHint:    " (log in with claude once on this machine)",
-				NoHostLogin: "no Claude login to reuse here, and none forwarded (%s): Claude asks you to log in once in its window",
-				Notice:      "the host Claude login expires at %s and nothing has refreshed it: run claude on the host once",
-				NoticeEnds:  "the host Claude login ends at %s: log in to claude on the host again",
+				Reusing:    "reusing the host Claude login",
+				Renew:      "renewed whenever you use claude on the host",
+				Forwarded:  "a short-lived Claude token forwarded by %s (never its refresh token)",
+				RenewVia:   "renewed from %s while it's linked",
+				Ending:     "the host login itself ends at %s: log in to claude on the host again before then",
+				StaleVia:   "it expires soon and %s has nothing newer: run claude there once",
+				Stale:      "it expires soon and nothing has refreshed it: run claude on the host once",
+				NoReuse:    "%w",
+				NoSource:   "%w: no Claude login source configured",
+				FileHint:   " (log in with claude once on this machine)",
+				Notice:     "the host Claude login expires at %s and nothing has refreshed it: run claude on the host once",
+				NoticeEnds: "the host Claude login ends at %s: log in to claude on the host again",
 			},
 		},
 	}
@@ -135,19 +136,8 @@ type hookInput struct {
 	Prompt           string            `json:"prompt"`
 	ToolName         string            `json:"tool_name"`
 	Error            string            `json:"error"`
-	LastMessage      string            `json:"last_assistant_message"`
-}
-
-// failure is why a turn failed: Claude's kind of error (which is "unknown"
-// for many: a 402) and what its window says of it.
-func (in hookInput) failure() string {
-	switch {
-	case in.LastMessage == "":
-		return in.Error
-	case in.Error == "" || in.Error == "unknown":
-		return in.LastMessage
-	}
-	return in.Error + ": " + in.LastMessage
+	// LastMessage: a StopFailure's is the error as Claude shows it.
+	LastMessage string `json:"last_assistant_message"`
 }
 
 // Translate is the P3 event map for Claude Code 2.1.351 (spike P3, "Event
@@ -197,7 +187,14 @@ func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []ha
 	case "Interrupt":
 		ev.Kind = harness.Interrupted // Esc, Ctrl-C, deny and Esc at a dialog fire this, never Stop
 	case "StopFailure":
-		ev.Kind, ev.Error = harness.Error, in.failure()
+		ev.Kind, ev.Error = harness.Error, in.Error
+		switch { // "API Error: 402 …" says more than "unknown"
+		case in.LastMessage == "":
+		case in.Error == "" || in.Error == "unknown":
+			ev.Error = in.LastMessage
+		default:
+			ev.Error += ": " + in.LastMessage
+		}
 	case "PreCompact", "PostCompact":
 		ev.Kind, ev.Manual, ev.Done = harness.Compact, in.Trigger == "manual", event == "PostCompact"
 	case "SessionEnd":

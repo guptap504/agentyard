@@ -33,7 +33,7 @@ import (
 
 var tokenEnvs = []string{TokenEnv, "GH_TOKEN", "GITHUB_TOKEN"}
 
-var errNotReusable = errors.New("the host Copilot login can't be reused")
+var errNotReusable = harness.NotReusable("the host Copilot login can't be reused")
 
 const githubURL = "https://github.com"
 
@@ -74,7 +74,8 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	out, gerr := h.Shell(ctx, strings.Join(GHCommand, " "))
 	defer clear(out)
 	if gerr != nil || len(bytes.TrimSpace(out)) == 0 {
-		return harness.Login{}, errors.Join(err, fmt.Errorf("%w: no GitHub CLI login (gh auth token)", harness.ErrNoLogin))
+		return harness.Login{}, harness.Nowhere(errors.Join(err, fmt.Errorf("%w: no GitHub CLI login (gh auth token)", harness.ErrNoLogin)),
+			append(append(harness.EnvPlaces(tokenEnvs...), harness.PlacesOf(err)...), harness.CommandPlace(strings.Join(GHCommand, " ")))...)
 	}
 	l, err = tokenLogin(string(out))
 	l.From = "the GitHub CLI's login (gh auth token)"
@@ -103,18 +104,21 @@ func configOf(h harness.HostEnv) string {
 // token in the OS store or in the file.
 func stored(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	cfg := configOf(h)
+	places := []harness.Place{harness.FilePlace(cfg)}
 	b, err := h.ReadFile(cfg)
 	if err != nil {
 		if h.GOOS() == "darwin" {
 			// The Keychain item finds itself by service alone.
-			if s, err := h.Secret(ctx, harness.SecretItem{Service: KeychainService}); err == nil && len(bytes.TrimSpace(s)) > 0 {
+			s, serr := h.Secret(ctx, harness.SecretItem{Service: KeychainService})
+			places = append(places, harness.PlacesOf(serr)...)
+			if serr == nil && len(bytes.TrimSpace(s)) > 0 {
 				defer clear(s)
 				l, err := tokenLogin(string(s))
 				l.From = "the macOS Keychain (" + KeychainService + ")"
 				return l, err
 			}
 		}
-		return harness.Login{}, fmt.Errorf("%w: no %s (sign in with copilot on this machine once)", harness.ErrNoLogin, cfg)
+		return harness.Login{}, harness.Nowhere(fmt.Errorf("%w: no %s (sign in with copilot on this machine once)", harness.ErrNoLogin, cfg), places...)
 	}
 	defer clear(b)
 	var v struct {
@@ -137,7 +141,9 @@ func stored(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 			{Service: KeychainService, Account: acct, Attrs: []string{"service", KeychainService, "account", acct}, Target: KeychainService + "/" + acct},
 			{Service: KeychainService, Account: acct, Attrs: []string{"service", KeychainService, "username", acct}, Target: acct + "." + KeychainService},
 		} {
-			if s, err := h.Secret(ctx, it); err == nil && len(bytes.TrimSpace(s)) > 0 {
+			s, serr := h.Secret(ctx, it)
+			places = append(places, harness.PlacesOf(serr)...)
+			if serr == nil && len(bytes.TrimSpace(s)) > 0 {
 				defer clear(s)
 				l, err := tokenLogin(string(s))
 				l.From = "the " + storeName(h.GOOS()) + " (" + KeychainService + ", " + acct + ")"
@@ -151,6 +157,8 @@ func stored(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	l, err := ParseLogin(b)
 	if err == nil {
 		l.From = cfg
+	} else if harness.IsMissing(err) {
+		err = harness.Nowhere(err, places...)
 	}
 	return l, err
 }

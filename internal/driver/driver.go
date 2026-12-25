@@ -125,6 +125,7 @@ type Proc struct {
 	// of its own: a plain new tab or split, as Rex's "new tab" opens.
 	Shell  bool
 	Exited bool
+	Code   int // its exit code, once Exited
 }
 
 // Window is one window of a session, with its blocks.
@@ -309,9 +310,8 @@ type Rex interface {
 	// events say only what changed): how an agent adopted after a broker
 	// restart is known before its next hook.
 	ProgramStatus(ctx context.Context, sessionID, block string) ([]ProgramStatus, error)
-	// WindowTitle is the title a block's program set last (OSC 0/2), as the
-	// events that change it say it.
-	WindowTitle(ctx context.Context, sessionID, block string) (string, error)
+	// Title is the block's window title as it stands (OSC 0/2).
+	Title(ctx context.Context, sessionID, block string) (string, error)
 	View(ctx context.Context, sessionID string) (View, error)
 	// Watch follows one session's events by ID, never by label: a
 	// subscription by label stays attached to a killed session forever.

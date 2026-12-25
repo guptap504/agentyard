@@ -96,7 +96,7 @@ func (x *session) view() {
 
 func (x *session) sideView() {
 	tab := func(i int, ic *ui.SVG, label, tip string, more func()) {
-		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.MinWidth(0), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
+		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.MinWidth(0), s.NoShrink(i == 1), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
 			if x.side.Get() == i {
 				return s.Of(s.Background(kit.Accent), s.FontWeight(s.Medium))
 			}
@@ -160,7 +160,12 @@ func (x *session) entries(p string) []entry {
 		return []entry{{path: p + "/\x00empty", note: "This folder is empty."}}
 	}
 	out := make([]entry, 0, len(d.list.Entries)+1)
+	seen := map[string]bool{}
 	for _, e := range d.list.Entries {
+		if seen[e.Name] { // two that aren't UTF-8 and look the same: opening the one says so
+			continue
+		}
+		seen[e.Name] = true
 		if e.Name == "" || e.Name == "." || e.Name == ".." || strings.Contains(e.Name, "/") {
 			continue // no file's name, and as a folder inside itself the tree wouldn't end
 		}
@@ -593,7 +598,7 @@ func (x *session) menu() {
 			sub := kit.MenuItem{Text: g.title, Disabled: off}
 			for _, it := range g.items {
 				m, k := code.KeyOf(x.a.Keys, it.cmd)
-				sub.Items = append(sub.Items, kit.MenuItem{Text: it.text, Mods: m, Key: k, Disabled: off, Run: func() { x.run(it.cmd) }})
+				sub.Items = append(sub.Items, kit.MenuItem{Text: it.text, Mods: m, Key: k, Disabled: off || it.cmd == editor.Undo && !d.st.Buffer.CanUndo() || it.cmd == editor.Redo && !d.st.Buffer.CanRedo(), Run: func() { x.run(it.cmd) }})
 			}
 			items = append(items, sub)
 		}
@@ -624,6 +629,11 @@ func (x *session) status() {
 				if n > 0 {
 					kit.Tip(ui.Text("hidden characters: "+fmt.Sprint(n)).Style(s.TextColor(kit.Amber), s.NoShrink(true)),
 						"Characters that don't show by themselves, or change the direction of the text around them, are marked in red", "")
+				}
+			})
+			ui.DynamicOn(d.noGit.Get, func(why string) {
+				if why != "" {
+					kit.Tip(ui.Text("no marks of what changed").Style(kit.One, s.TextColor(kit.Amber)), "What git has of this file couldn't be read: "+why, "")
 				}
 			})
 			ui.Spacer()

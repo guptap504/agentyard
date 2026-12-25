@@ -517,9 +517,9 @@ func (r *Rex) StatusOf(block, app, state, kind, msg string) {
 	r.emit(block, driver.Event{Kind: driver.EventProgramStatus, Status: st})
 }
 
-// Title changes the block's window title (OSC 0/2), as a harness that
+// SetTitle changes the block's window title (OSC 0/2), as a harness that
 // shows its status there does.
-func (r *Rex) Title(block, title string) {
+func (r *Rex) SetTitle(block, title string) {
 	r.mu.Lock()
 	if b := r.blocks[block]; b != nil {
 		b.title = title
@@ -555,6 +555,16 @@ func (r *Rex) keepStatus(block string, st driver.ProgramStatus) {
 	}
 }
 
+// Title is the block's window title as last set.
+func (r *Rex) Title(_ context.Context, _, block string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if b := r.blocks[block]; b != nil {
+		return b.title, nil
+	}
+	return "", driver.ErrNoBlock
+}
+
 // ProgramStatus is the block's records as last written.
 func (r *Rex) ProgramStatus(_ context.Context, _, block string) ([]driver.ProgramStatus, error) {
 	r.mu.Lock()
@@ -568,17 +578,6 @@ func (r *Rex) ProgramStatus(_ context.Context, _, block string) ([]driver.Progra
 		out = append(out, st)
 	}
 	return out, nil
-}
-
-// WindowTitle is the title Title gave the block last.
-func (r *Rex) WindowTitle(_ context.Context, _, block string) (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	b := r.blocks[block]
-	if b == nil || b.closed {
-		return "", fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
-	}
-	return b.title, nil
 }
 
 // SetBox puts text in the block's input box ("" is empty) and removes any

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -33,6 +35,7 @@ type Status struct {
 	// Kind and From are what the projected login is and where on the
 	// host it was found (Meta.Kind, Meta.From).
 	Kind, From string
+	item       bool // it's in a Keychain item (Meta.Item)
 	// Account is the account this status is of, for a harness with one
 	// host login per account ("": its one login, or several accounts'
 	// combined: the earliest expiry, stale if any is).
@@ -92,9 +95,48 @@ func (r *Refresher) margin() time.Duration {
 	return 30 * time.Minute
 }
 
-// Check projects the login if nothing is projected or the projected token
-// expires within Margin. It reads the Source only then (or with Reread),
-// since a Keychain read can ask the user.
+// signedInAgain reports whether the file the projected login m came from
+// was written since it was projected, or is gone: the host harness
+// refreshed it, or the user signed in again, maybe to another account, or
+// out (which ends the old token whatever its expiry says).
+func signedInAgain(ctx context.Context, st Store, m Meta) bool {
+	if m.Via == "" && m.Item != "" {
+		at, there, err := itemWritten(ctx, m.Item)
+		ours, oerr := os.Stat(st.Token)
+		// Its time has whole seconds.
+		return err == nil && oerr == nil && (!there || !at.Before(ours.ModTime().Truncate(time.Second)))
+	}
+	if m.Via != "" || !filepath.IsAbs(m.From) {
+		return false // another machine's, or not a file: looking may ask the user
+	}
+	from, err := os.Stat(m.From)
+	if errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	ours, oerr := os.Stat(st.Token)
+	return err == nil && oerr == nil && !from.ModTime().Before(ours.ModTime())
+}
+
+// fileLoginEvery is how often a login that is a file is looked at.
+const fileLoginEvery = time.Minute
+
+// Next is when to check again after st: shortly before the token's
+// expiry, every 5 minutes while it's stale or err is a failed check's,
+// and every minute at most for a login that is a file, for a new sign-in.
+func (r *Refresher) Next(st Status, err error) time.Duration {
+	if err != nil || st.Stale || st.Expires.IsZero() {
+		return 5 * time.Minute
+	}
+	wait := max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
+	if st.Via == "" && (filepath.IsAbs(st.From) || st.item) {
+		wait = min(wait, fileLoginEvery)
+	}
+	return wait
+}
+
+// Check projects the login if nothing is projected, the projected token
+// expires within Margin, or the file it came from has changed. It reads
+// the Source only then, since a Keychain read can ask the user.
 func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if r.Accounts && r.Store == nil && r.AccountsOf != nil {
 		return r.checkAccounts(ctx)
@@ -104,23 +146,27 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From}
+	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From, item: cur.Item != ""}
 	due := !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin()
-	if due || r.Reread {
+	again := ok && signedInAgain(ctx, r.store(), cur)
+	if due || again || r.Reread {
 		l, err := r.Source.Login(ctx)
-		if err != nil && due {
+		if err != nil && !due && !errors.Is(err, ErrNoLogin) {
+			return st, nil // half written: the next look reads it
+		}
+		if err != nil && (due || again) {
 			return st, err
 		}
 		replaced := err == nil && !due && l.Expires().Sub(now) >= r.margin() && !r.projected(l)
 		// A static key (no expiry) is re-read every time: the host's
 		// current one is what's swapped in, and the place it's found may
 		// change (a key exported now, a sign-in made since).
-		if err == nil && (!ok || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From || replaced) {
+		if err == nil && (!ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From || replaced) {
 			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
 			}
-			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From}
+			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From, item: m.Item != ""}
 		}
 		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
 	}
@@ -142,22 +188,15 @@ func (r *Refresher) projected(l Login) bool {
 	return err == nil && string(b) == l.AccessToken
 }
 
-// Run checks until ctx ends: at the start, then shortly before each
-// expiry, and every 5 minutes while the token is stale or on errors.
+// Run checks until ctx ends: at the start, then as Next says.
 // onErr, if set, gets each failed check.
 func (r *Refresher) Run(ctx context.Context, onErr func(error)) {
 	for {
 		st, err := r.Check(ctx)
-		wait := 5 * time.Minute
-		switch {
-		case err != nil:
-			if onErr != nil {
-				onErr(err)
-			}
-		case !st.Stale && !st.Expires.IsZero():
-			wait = max(st.Expires.Sub(r.now())-r.margin(), time.Minute)
+		if err != nil && onErr != nil {
+			onErr(err)
 		}
-		t := time.NewTimer(wait)
+		t := time.NewTimer(r.Next(st, err))
 		select {
 		case <-ctx.Done():
 			t.Stop()

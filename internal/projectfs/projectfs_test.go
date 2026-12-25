@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -283,3 +284,50 @@ func TestWriteWhereNothingWas(t *testing.T) {
 		t.Errorf("a second one: %v", err)
 	}
 }
+
+// A name that isn't UTF-8, as the app has it from JSON, is the file's; two
+// that look the same are neither. (Only Linux keeps such names.)
+func TestNamesThatArentUTF8(t *testing.T) {
+	dir, _ := project(t)
+	names := []entryName{"a\xffb", "a\ufffdc", "x\xff\xfe", "plain"}
+	if got := shownAs(names, "a\ufffdb"); !slices.Equal(got, []string{"a\xffb"}) {
+		t.Errorf("%q", got)
+	}
+	if got := shownAs(append(names, "a\xfeb"), "a\ufffdb"); len(got) != 2 {
+		t.Errorf("%q", got)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "d\xff"), 0o755); err != nil {
+		t.Skip("this file system has no such names:", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "d\xff", "a\xffb"), []byte("hello"), 0o644); err != nil {
+		t.Skip(err)
+	}
+	f, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const shown = "d\ufffd/a\ufffdb"
+	got, err := f.Read(shown)
+	if err != nil || got.Content != "hello" || got.Path != shown {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if _, err := f.Write(shown, []byte("changed"), &got.Stat); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "d\xff", "a\xffb")); string(b) != "changed" {
+		t.Errorf("wrote %q", b)
+	}
+	if l, err := f.List("d\ufffd"); err != nil || len(l.Entries) != 1 {
+		t.Errorf("%+v, %v", l, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "d\xff", "a\xfeb"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Read(shown); err == nil || !strings.Contains(err.Error(), "2 names show as") {
+		t.Errorf("two that look the same: %v", err)
+	}
+}
+
+type entryName string
+
+func (e entryName) Name() string { return string(e) }

@@ -8,7 +8,7 @@ import (
 	"github.com/guptap504/agentyard/internal/rexhome"
 )
 
-func init() { StopOwnRex = stopOwnRex }
+func init() { StopOwnRex, RexLabels = stopOwnRex, rexLabels }
 
 // stopOwnRex stops the Rex server agentyard runs for home, whatever is in
 // it (agentyard down, Stop agentyard…, the uninstaller): every agent was
@@ -20,4 +20,9 @@ func stopOwnRex(ctx context.Context, home string) error {
 	defer cancel()
 	_, err := rex.New(rex.WithServer(rexhome.Server(home, ""))).Own(home).StopAll(ctx)
 	return err
+}
+
+// rexLabels are the labels of the sessions of the Rex server at addr.
+func rexLabels(ctx context.Context, addr string) ([]string, error) {
+	return rex.New(rex.WithServer(addr)).Labels(ctx)
 }

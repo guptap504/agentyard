@@ -911,7 +911,7 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 		}
 		args := []string{"switch", "--no-guess", "--no-overwrite-ignore", branch}
 		if create {
-			args = []string{"switch", "-c", branch}
+			args = []string{"switch", "--no-track", "-c", branch} // tracking would be written to the config, which git may only read here
 		}
 		_, err := r.git(ctx, trustedFilters(ctx), args...)
 		return err

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -56,6 +57,11 @@ func (a *App) Fail(what string, err error) {
 		}})
 }
 
+// Hint says briefly why what was just asked for did nothing.
+func (a *App) Hint(title, text string) {
+	a.Toast(ui.Toast{ID: "hint", Title: title, Description: text})
+}
+
 // Toast shows a message at the window's corner; one with the ID of another
 // takes its place. Types: "error", "warning", "success". Use it for what
 // has no place on screen, not to say that a click worked.
@@ -65,6 +71,13 @@ func (a *App) Toast(t ui.Toast) {
 	if a.ctx == nil {
 		a.toasts = append(a.toasts, t) // until there is a window
 		return
+	}
+	id, closed := t.ID, t.OnClose
+	t.OnClose = func() {
+		kit.ToastCloses(id)
+		if closed != nil {
+			closed()
+		}
 	}
 	a.ctx.AddToast(t)
 }
@@ -81,6 +94,56 @@ func cut(text string, n int) string {
 func (a *App) ToastAsk(t ui.Toast, second string, fn func()) {
 	a.seconds[t.ID] = Second{second, fn}
 	a.Toast(t)
+}
+
+// ToastGo is Toast for one whose button goes somewhere or opens something.
+// It never does so over a dialog that's open: then it waits for that to close,
+// and the toast says so.
+func (a *App) ToastGo(t ui.Toast) {
+	t.OnAction = a.AfterDialogs(t, t.OnAction)
+	a.Toast(t)
+}
+
+// waiting is what a toast's button asked for while a dialog was open.
+type waiting struct {
+	toast string
+	run   func()
+}
+
+func (a *App) dialogOpen() bool {
+	return kit.DialogOpen() || a.Palette.Peek() || a.Switcher.Peek()
+}
+
+// AfterDialogs is run for a button of t, as ToastGo has it.
+func (a *App) AfterDialogs(t ui.Toast, run func()) func() {
+	return func() {
+		if !a.dialogOpen() {
+			run()
+			return
+		}
+		a.CloseToast(t.ID) // which may tell of its end: the next one is another
+		delete(a.seconds, t.ID)
+		w := &waiting{t.ID, run}
+		a.waiting = append(a.waiting, w)
+		a.Toast(ui.Toast{ID: t.ID, Type: t.Type, Title: t.Title, Description: "Next, once you close what's open here.", Timeout: -1, OnClose: func() {
+			a.waiting = slices.DeleteFunc(a.waiting, func(x *waiting) bool { return x == w })
+		}})
+	}
+}
+
+// DialogsClosed does what waits for it, up to what opens the next dialog. The
+// shell calls it as the last one closes.
+func (a *App) DialogsClosed() {
+	if len(a.waiting) == 0 || a.dialogOpen() {
+		return
+	}
+	w := a.waiting[0]
+	a.waiting = a.waiting[1:]
+	a.CloseToast(w.toast)
+	w.run()
+	if a.ctx != nil { // the next once it shows whether that opened one
+		a.ctx.After(50*time.Millisecond, a.DialogsClosed)
+	}
 }
 
 // Second is a toast's second button.

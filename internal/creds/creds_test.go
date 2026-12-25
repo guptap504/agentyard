@@ -323,3 +323,66 @@ func TestOwnFileWithRenew(t *testing.T) {
 		t.Errorf("after a failed renew: %v %v", l, err)
 	}
 }
+
+// A login that is a file is read again once it's written anew (the user
+// signed in again, maybe to another account) or gone (signed out), however
+// long its old token still lasts; one that isn't a file never is.
+func TestRefresherSeesANewSignIn(t *testing.T) {
+	home, now := t.TempDir(), time.Now()
+	f := filepath.Join(t.TempDir(), "auth.json")
+	os.WriteFile(f, []byte("{}"), 0o600)
+	old := now.Add(-time.Hour)
+	os.Chtimes(f, old, old)
+	var l Login
+	var lerr error
+	reads := 0
+	src := sourceFunc(func(context.Context) (Login, error) { reads++; return l, lerr })
+	st := Store{Token: filepath.Join(home, "tok"), Meta: filepath.Join(home, "tok.meta.json")}
+	r := &Refresher{Source: src, Home: home, Store: &st, Now: func() time.Time { return now }}
+	exp := now.Add(9 * 24 * time.Hour).UnixMilli()
+	set := func(tok, from string, exp int64) {
+		l = Login{AccessToken: tok, Meta: Meta{ExpiresAt: exp, From: from}}
+	}
+	check := func(what, tok string, wantReads int) {
+		t.Helper()
+		reads = 0
+		s, err := r.Check(t.Context())
+		b, _ := os.ReadFile(st.Token)
+		if err != nil || string(b) != tok || reads != wantReads {
+			t.Errorf("%s: %q, %d reads, %+v, %v", what, b, reads, s, err)
+		}
+	}
+	set("first", f, exp)
+	check("first", "first", 1)
+	check("unchanged", "first", 0)
+	if d := r.Next(Status{Expires: time.UnixMilli(exp), From: f}, nil); d != time.Minute {
+		t.Errorf("a file is looked at every %s", d)
+	}
+	// Another account's, whose token ends sooner.
+	set("second", f, exp-int64(24*time.Hour/time.Millisecond))
+	later := now.Add(time.Hour)
+	os.Chtimes(f, later, later)
+	check("signed in again", "second", 1)
+	lerr = errors.New("unexpected end of JSON input")
+	check("half written", "second", 1)
+	lerr = nil
+	os.Chtimes(f, old, old)
+	check("settled", "second", 0)
+	os.Remove(f)
+	lerr = fmt.Errorf("%w: no login", ErrNoLogin)
+	if _, err := r.Check(t.Context()); !errors.Is(err, ErrNoLogin) {
+		t.Errorf("signed out: %v", err)
+	}
+	// Signed in elsewhere since (a keychain): read once, then not again.
+	lerr = nil
+	set("third", "the macOS Keychain (x)", exp)
+	check("elsewhere", "third", 1)
+	check("not a file", "third", 0)
+	if d := r.Next(Status{Expires: time.UnixMilli(exp), From: l.Meta.From}, nil); d < 24*time.Hour {
+		t.Errorf("a keychain is looked at every %s", d)
+	}
+}
+
+type sourceFunc func(context.Context) (Login, error)
+
+func (f sourceFunc) Login(ctx context.Context) (Login, error) { return f(ctx) }

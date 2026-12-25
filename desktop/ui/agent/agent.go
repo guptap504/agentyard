@@ -82,6 +82,7 @@ func New(a *app.App) app.Feature {
 			v.find.follow(a)
 			v.settings()
 			v.repoSpec()
+			v.signIn()
 		},
 		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.show(a) }},
 		Start: func() {
@@ -103,6 +104,7 @@ func (v *view) actions(agent string) []app.Command {
 	}
 	more = append(more, []app.Command{
 		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: agent}) }},
+		{ID: "signin", Title: "Sign in again…", Words: "login refused expired account " + x.Harness, Icon: icon.Login, Run: func() { a.SignInAgain(x.Harness, app.Host(x.Card), func() {}) }},
 		{ID: "remove", Title: "Remove from the mesh…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(agent) }},
 	}...)
 	if !x.Running {

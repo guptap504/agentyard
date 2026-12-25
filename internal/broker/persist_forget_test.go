@@ -52,7 +52,7 @@ func TestThousandsOfTasks(t *testing.T) {
 		h.b.persistLocked()
 		h.b.mu.Unlock()
 	}
-	if d := time.Since(start) / 100; d > 50*time.Millisecond {
+	if d := time.Since(start) / 100; d > 150*time.Millisecond { // a few ms; the race detector's 50
 		t.Errorf("%s for each", d)
 	}
 }

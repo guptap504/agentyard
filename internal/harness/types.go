@@ -250,6 +250,10 @@ type Input struct {
 	// HostBinary is the harness binary setup linked for unisolated agents
 	// ("" when there's none: the bare binary name).
 	HostBinary string
+	// UnopenedProxy is the proxy for traffic that must not be opened
+	// (Auth.Unopened). "" with no isolation: it's the launch's HTTPS_PROXY
+	// with UnopenedUser as the user, where agentyard set one.
+	UnopenedProxy string
 	// HasConversation: the state dir holds a conversation (spec's
 	// HasConversation), so session: resume continues it.
 	HasConversation bool
@@ -522,6 +526,8 @@ type LoginMeta struct {
 	// Env is the variable it came from, when the user's environment holds
 	// it (the harness then doesn't read it from a store of its own).
 	Env string `json:"agentyard_env,omitempty"`
+	// Item is the macOS Keychain item it's in, by service.
+	Item string `json:"agentyard_item,omitempty"`
 	// Fields are other non-secret fields of the login that the agent's
 	// own copy needs, as its adapter picks them (an OpenCode sign-in's
 	// method and metadata): never a token, a key or a refresh token.
@@ -593,11 +599,21 @@ type Auth struct {
 	// has a credential marked Answered, with that credential; Host is
 	// what the harness would have asked. Anything else there is refused.
 	GuestAnswers []Answer
+	// Unopened are hosts some of the harness's own traffic must reach with
+	// its TLS unopened (a service that refuses a request otherwise): it asks
+	// for that per connection (Input.UnopenedProxy), and no credential is
+	// swapped in there, so it must send none. The rest of its traffic to
+	// the same host goes the usual way.
+	Unopened []string
 	// Endpoint checks an API endpoint auth.<harness>.endpoint names (a
 	// plan's own, where the harness can't look it up itself); nil: the
 	// harness takes none.
 	Endpoint func(url string) error
 }
+
+// UnopenedUser is the user name that asks agentyard's proxy for a tunnel
+// it doesn't open (Auth.Unopened).
+const UnopenedUser = "agentyard-unopened"
 
 // GuestAnswerAddr is where a VM's relay listens, on the VM's loopback, for
 // what the daemon answers (Auth.GuestAnswers); GuestAnswerURL is its URL.
@@ -696,6 +712,33 @@ type HostLogin struct {
 	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
 	// the start's progress and status; nil: Text.Reusing. Never a secret.
 	Describe func(m LoginMeta) string
+	// SignIn is how the user makes this login with the harness's own
+	// program (nil: agentyard can't run it).
+	SignIn func(h HostEnv) SignIn
+	// InAgent is a login made in one agent's own window instead, under an
+	// isolation on a host OS.
+	InAgent func(isolation, goos string) AgentSignIn
+	// Refused reports whether text, a failed launch's window, says that the
+	// login was refused (nil: it never ends for that).
+	Refused func(text string) bool
+	// Own reports whether an agent's state dir holds a login made in its
+	// window (nil: this harness keeps none there).
+	Own func(stateDir string) bool
+	// Optional begins the names of the models that may need no login at all
+	// ("provider/"); an agent whose model isn't set then needs none either.
+	// With no login for such an agent, Configure plans AuthLogin with no
+	// credential: it starts signed out, and nothing is asked first, unless
+	// the harness (Info.ListModels) says that the model isn't one it can use
+	// as it is. nil: every model needs one.
+	Optional []string
+}
+
+// NoLogin reports whether an agent on model ("": not set) may need no login.
+func (h *HostLogin) NoLogin(model string) bool { return OptionalFor(h.Optional, model) }
+
+// OptionalFor is NoLogin, from HostLogin.Optional as another machine told it.
+func OptionalFor(optional []string, model string) bool {
+	return len(optional) > 0 && (model == "" || slices.ContainsFunc(optional, func(p string) bool { return strings.HasPrefix(model, p) }))
 }
 
 // HostEnv is the host as a HostLogin.Find reads it: the user's own
@@ -751,7 +794,10 @@ func (l Login) GoString() string { return l.String() }
 // printed as is, %s filled where it says.
 type LoginText struct {
 	Reusing string // "reusing the host … login"
-	Renew   string // how the token is renewed
+	// Optional is what works with no login (HostLogin.Optional), after
+	// "no … login to reuse yet: ".
+	Optional string
+	Renew    string // how the token is renewed
 	// Forwarded is a forwarded token's (%s the machine), RenewVia its
 	// renewal (%s the machine).
 	Forwarded, RenewVia string
@@ -767,9 +813,6 @@ type LoginText struct {
 	NoReuse string
 	// Login is an agent that logs in itself (login mode).
 	Login string
-	// NoHostLogin is an unisolated agent's with no login to reuse or
-	// forward (%s the error): it asks for its own.
-	NoHostLogin string
 	// Notice is the daemon's notice for a stale login (%s the time), and
 	// NoticeEnds for a login ending (%s the time).
 	Notice, NoticeEnds string
@@ -890,6 +933,10 @@ type Status struct {
 	Process string
 	Text    StatusText
 }
+
+// HooksOnly reports whether its hooks alone tell its state: it shows no
+// status that a daemon could read when it starts and the agent runs on.
+func (s Status) HooksOnly() bool { return s.OSCApp == "" && s.Title == nil }
 
 // StatusText is what users read about its start.
 type StatusText struct {

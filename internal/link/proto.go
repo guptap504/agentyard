@@ -157,6 +157,7 @@ type Card struct {
 	StateReason      string     `json:"state_reason,omitempty"`
 	StartError       string     `json:"start_error,omitempty"`
 	Held             []string   `json:"held,omitempty"`
+	OwnLogin         bool       `json:"own_login,omitempty"`
 	Stale            *bool      `json:"stale,omitempty"`
 	Inbox            *Inbox     `json:"inbox,omitempty"`
 	Task             *TaskRef   `json:"task,omitempty"`

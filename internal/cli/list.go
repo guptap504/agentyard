@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -175,9 +176,14 @@ func peersOf(peers map[string][]string, addr string) []string {
 // harness may be up; nothing knows its state until the daemon returns.
 const reasonDaemonDown = state.Reason("daemon_down")
 
+// RexLabels asks a Rex server for its sessions' labels: with no daemon they
+// tell which agents without a VM run.
+var RexLabels func(ctx context.Context, addr string) ([]string, error)
+
 // offlineLive is live state without a daemon, from one `smolvm machine
 // ls`: a local agent with no VM, or a stopped one, is stopped; one whose VM
-// runs, or that has no VM of its own while Rex runs, is unknown (daemon_down). Without smolvm, every agent is unknown.
+// runs, or that has no VM of its own and has a session in Rex, is unknown
+// (daemon_down). Without smolvm, every agent is unknown.
 func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]registry.Live {
 	out := map[string]registry.Live{}
 	for _, s := range specs {
@@ -211,6 +217,12 @@ func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]r
 		conn.Close()
 		rexUp = true
 	}
+	inRex := func(s *spec.Spec) bool { return rexUp }
+	if rexUp && RexLabels != nil {
+		if labels, err := RexLabels(ctx, env.rexAddr()); err == nil {
+			inRex = func(s *spec.Spec) bool { return slices.Contains(labels, s.RexSession()) }
+		} // else any of them may run
+	}
 	noVM := func(s *spec.Spec) bool {
 		if s.Isolation != "" {
 			return s.Isolation != spec.IsolationVM
@@ -226,7 +238,7 @@ func (env Env) offlineLive(ctx context.Context, specs []*spec.Spec) map[string]r
 		if !ok {
 			m, ok = byName[s.VMName()]
 		}
-		if ok && m.Running || !ok && rexUp && noVM(s) {
+		if ok && m.Running || !ok && noVM(s) && inRex(s) {
 			out[s.Address()] = registry.Live{State: state.Unknown, StateReason: reasonDaemonDown}
 		} else {
 			out[s.Address()] = registry.Live{State: state.Stopped}

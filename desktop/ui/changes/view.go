@@ -511,7 +511,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 	line := s.Of(s.Padding(6, 12), small, kit.Muted)
 	ui.Column().Style(kit.Fill).Role(ui.RoleGroup).Label("Diff of " + code.Name(sel.Path)).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(4), s.Padding(0, 4, 0, 12), small, s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
-			kit.Tip(ui.Text(code.Name(sel.Path)).Style(kit.One, kit.Mono), code.Short(sel.Path), "")
+			kit.Tip(ui.Text(code.Name(sel.Path)).Style(kit.One, kit.Mono, s.Shrink(0.2)), code.Short(sel.Path), "") // the last to go
 			ui.Text(func() string {
 				switch f := file(); {
 				case sel.Staged:
@@ -558,7 +558,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 				return [2]bool{f != nil, f == nil || f.Work != "D" && !(sel.Staged && f.Index == "D")}
 			}, func(x [2]bool) {
 				if x[1] {
-					kit.Button(kit.Ghost, kit.XS, icon.FileText, "Open", func() { open(sel.Path) })
+					kit.IconButton(kit.XS, icon.FileText, "Open the file", "", func() { open(sel.Path) }) // as in the list
 				}
 				if !x[0] {
 					return

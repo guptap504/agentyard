@@ -35,6 +35,9 @@ func TestSpaces(t *testing.T) {
 	c.Model = w.about[own].Model
 	their, second := c, c
 	their.Name, second.Name = "olga", "second"
+	if iso := os.Getenv("AGENTYARD_MATRIX_SPACE_ISOLATION"); iso != "" { // ours in a sandbox: vm
+		c.Isolation, c.Memory, w.vms = iso, "1024", iso == "vm"
+	}
 	mine := w.far.home
 	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
 	w.logins(own)
@@ -91,7 +94,21 @@ func TestSpaces(t *testing.T) {
 		if err := w.standsIn(c); err != nil {
 			return "", err
 		}
-		return "", w.start(c)
+		if !c.boxed() {
+			return "", w.start(c)
+		}
+		w.logins(c.Harness)
+		dir, _, err := w.project(c)
+		if err == nil {
+			err = w.form(c, dir)
+		}
+		if err == nil {
+			err = w.add(c)
+		}
+		if err == nil {
+			_, err = w.ready(c, 25*time.Minute) // its template is built
+		}
+		return "", err
 	}
 	r.do("an agent", true, func() (string, error) { return start(c) })
 	r.do("hello", false, func() (string, error) {
@@ -170,6 +187,9 @@ func TestSpaces(t *testing.T) {
 			if !strings.Contains(said, x) {
 				return "", fmt.Errorf("the dialog doesn't say %q: %s", x, tail(said, 900))
 			}
+		}
+		if c.Isolation == "vm" && !strings.Contains(said, "Sandboxes") {
+			return "", errors.New("the dialog doesn't say that a VM goes: " + tail(said, 900))
 		}
 		for _, x := range []string{other, second.Name, their.Name} {
 			if strings.Contains(said, x) {

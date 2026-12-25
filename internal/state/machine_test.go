@@ -161,6 +161,12 @@ func TestStateRules(t *testing.T) {
 		{"OSC lags a prompt: then OSC blocked", []step{start, {5, osc("working")}, prompt(10), {20, hk("PermissionRequest", `{}`)}, {6000, osc("blocked")}}, 6300, Blocked},
 		{"approval: OSC working while hook blocked", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, osc("working")}}, 3300, Working},
 		{"hook newer than OSC disagreeing → hold", []step{start, {10, osc("idle")}, prompt(20)}, 400, Unknown},
+		// Claude 2.1.351's "Make auto mode your default permission mode?", as
+		// it came: 350 ms after SessionStart, with no hook.
+		{"a question at its first start", []step{start, {350, osc("blocked")}}, 700, Blocked},
+		{"a question at its first start, answered", []step{start, {350, osc("blocked")}, {9000, osc("idle")}}, 9300, Idle},
+		{"a question at its prompt, after a turn", []step{start, prompt(10), {20, osc("working")}, {500, hk("Stop", `{}`)}, {505, osc("idle")}, {9000, osc("blocked")}}, 9300, Blocked},
+		{"a prompt's status left over after its denial → hold", []step{start, prompt(10), {20, hk("PermissionRequest", `{}`)}, {25, osc("blocked")}, {3000, hk("Stop", `{}`)}}, 3300, Unknown},
 		{"OSC blocked, hook working → hold", []step{start, {5, osc("working")}, prompt(10), {3000, osc("blocked")}}, 3300, Unknown},
 		{"waiting agrees with OSC working", []step{start, {5, osc("working")}, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}}, 5000, Waiting},
 		{"waiting agrees with OSC done", []step{start, prompt(10), {20, hk("Stop", `{"background_tasks":[{}]}`)}, {30, osc("done")}}, 5000, Waiting},

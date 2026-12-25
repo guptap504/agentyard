@@ -415,7 +415,9 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     or the hooks say blocked while the status still says working, as
 //     Claude's does for about 6 s after a prompt opens → blocked; or the
 //     status says error, the newest word there is → error (Copilot's turn
-//     that its service refused fires no hook that ends it).
+//     that its service refused fires no hook that ends it;
+//     or the hooks say idle and the status says blocked → blocked (a question
+//     the harness asks of its own accord, after its SessionStart too).
 //     Also → error: the turn's last word is a failed model request and
 //     the status went idle (Codex fires no hook when it gives a turn up).
 //     The other way round, idle hooks after a status that says error: the
@@ -503,6 +505,8 @@ func (m *Machine) combine(now time.Time) State {
 			return Error
 		case h == Idle && o == Working:
 			return Working // no hook tells of it: a shell command typed at its prompt, a compaction
+		case h == Idle && o == Blocked:
+			return Blocked // nor of this: a question of its own at its prompt, as Claude's "Make auto mode your default permission mode?" at its first start
 		}
 	}
 	if h == Idle && o == Error && !oscNewer {

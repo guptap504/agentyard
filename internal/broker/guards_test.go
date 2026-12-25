@@ -101,6 +101,50 @@ func TestGuardSignalsDisagree(t *testing.T) {
 	}
 }
 
+// Claude's question at its first start ("Make auto mode your default
+// permission mode?") comes some 350 ms after its SessionStart with no hook,
+// and only its status says so: it needs you, once, and a task sent just
+// before it or during it waits until you've answered.
+func TestQuestionAtFirstStart(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("frontend")
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	for h.state("backend") != state.Idle {
+		h.advance(50 * time.Millisecond)
+	}
+	sendNoWait(h, "frontend", "backend", "sent before it")
+	h.advance(350 * time.Millisecond)
+	h.rex.Status(h.claude("backend").block, "blocked", "question")
+	sendNoWait(h, "frontend", "backend", "sent during it")
+	for range 30 {
+		h.advance(2 * time.Second)
+		live, _ := h.b.Live(context.Background())
+		if l := live["backend"]; l.State != state.Blocked {
+			t.Fatalf("backend = %s (%s)", l.State, l.StateReason)
+		}
+		if p := h.pastes("backend"); len(p) != 0 {
+			t.Fatalf("typed into the question: %q", p)
+		}
+	}
+	h.rex.Status(h.claude("backend").block, "idle", "")
+	h.advance(3 * time.Second)
+	if p := h.pastes("backend"); len(p) != 1 || !strings.Contains(p[0], "sent before it") {
+		t.Fatalf("after the answer: %q", p)
+	}
+	blocks := 0
+	for _, e := range log.takeAll("backend") {
+		if strings.HasPrefix(e.Msg, "blocked") {
+			blocks++
+		}
+	}
+	if blocks != 1 {
+		t.Errorf("blocked %d times in Activity, want 1", blocks)
+	}
+}
+
 // A permission prompt is blocked from its PermissionRequest on, though
 // Claude's own status still says working for about 6 s: no "unknown" in
 // between (which showed as blocked, unknown, blocked again, and notified

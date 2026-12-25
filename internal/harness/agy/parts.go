@@ -76,7 +76,7 @@ func (Adapter) Auth() harness.Auth {
 				NoReuse:        "%w; or set auth: { agy: { mode: login } } to log in inside the agent, or an api_key",
 				NoSource:       "%w: no agy source configured",
 				KeychainHint:   " (log in with agy on the host)",
-				Login:          "login mode: nothing projected; log in once in the agent's pane (agy shows its sign-in screen), and the login is kept in its state dir",
+				Login:          "login mode: nothing projected; log in once in the agent's window (agy shows its sign-in screen), and the login is kept in its state dir",
 				Notice:         "the host agy login expires at %s and nothing has refreshed it: run agy on the host once, or set an api_key for always-on agy agents",
 			},
 			Detail: map[string]any{"harness": Name},

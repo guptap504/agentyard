@@ -23,7 +23,7 @@ type sheller interface {
 // the session's active one (agentyard attach and the app show it).
 func runShell(ctx context.Context, args []string, env Env) error {
 	fs := newFlagSet("shell", "shell [--host] [--no-focus] [--json] [-q] [-v] [--color auto|always|never] <project> [-- cmd…]", env)
-	host := fs.Bool("host", false, "a Mac shell in the project folder, not one in its VM")
+	host := fs.Bool("host", false, "a shell on this machine in the project folder, not one in its VM")
 	noFocus := fs.Bool("no-focus", false, "keep the session's active window")
 	var pf progressFlags
 	pf.register(fs)

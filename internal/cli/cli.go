@@ -104,7 +104,7 @@ Start here
   open <project>                     its agent started if stopped, in its session (agentyard attach or the app shows it)
   attach <project> [--window W]      the agent's window in this terminal (kitty, Ghostty…), like tmux attach; ctrl-\ detaches;
                                      ctrl-] then n/p window, j/k agent, c new shell, g go to (--shell starts in a new shell)
-  shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a Mac shell
+  shell <project> [--host] [-- cmd]  a new window in the session: a shell (or cmd) in its VM; --host: a shell on this machine
   list [flags]                       one line per agent, for pipes (agentyard list -h)
   status [--json]                    the daemon, each agent's state and inbox, tasks and traces
   send <agent> <message> [--wait S]  give an agent a task, as Messages does; --wait waits for its reply
@@ -128,7 +128,7 @@ Tasks
   approve <task> / deny <task>       let a task through to an approval_required agent, or refuse it
   approve <project>                  see what its .agentyard.yaml asks for, and allow it or not
   rollback <agent> <task> [--yes]    show what undoing a task would remove; --yes restores the checkpoint
-  git review|accept <project>        what the agent changed in .git that could run a command on your Mac; accept it
+  git review|accept <project>        what the agent changed in .git that could run a command on this machine; accept it
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
   a2a status / a2a token             the A2A HTTP endpoint for outside agents and tools (a2a: in mesh.yaml)
   mcp                                an MCP server on stdio, for outside programs to manage agentyard as you
@@ -154,8 +154,8 @@ Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
 
 Every tab in a project's session runs in its VM: agentyard shell, the spec's
-windows:, and a plain tab you open in Rex.app (it becomes a VM shell). Mac
-shells: agentyard shell --host, host: true windows, or tabs: host in mesh.yaml.
+windows:, and a plain tab you open in Rex.app (it becomes a VM shell).
+Shells on this machine: agentyard shell --host, host: true windows, or tabs: host in mesh.yaml.
 
 up, open, shell, restart, build and events show progress step by step: coloured on a
 terminal (--color auto|always|never, NO_COLOR), plain in a pipe, --json for

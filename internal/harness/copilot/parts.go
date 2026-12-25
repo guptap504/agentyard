@@ -125,7 +125,7 @@ func (Adapter) Auth() harness.Auth {
 				NoSource:     "%w: no Copilot login source configured",
 				KeychainHint: " (sign in with copilot on the host, or gh auth login)",
 				FileHint:     " (sign in with copilot on the host, or gh auth login)",
-				Login:        "login mode: nothing projected; sign in once in the agent's pane (/login, the device flow), and the login is kept in its state dir",
+				Login:        "login mode: nothing projected; sign in once in the agent's window (/login, the device flow), and the login is kept in its state dir",
 				Notice:       "the host Copilot login was not found at %s",
 			},
 			Detail: map[string]any{"harness": Name},
@@ -142,12 +142,12 @@ func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
 		return in.Mode, ""
 	}
 	if ownLogin(stateDir) {
-		return harness.AuthLogin, "default: the agent's own Copilot login (made in its pane) is kept"
+		return harness.AuthLogin, "default: the agent's own Copilot login (made in its window) is kept"
 	}
 	if in.HostLogin == nil || in.HostLogin() {
 		return harness.AuthReuse, ""
 	}
-	return harness.AuthLogin, "default: no host Copilot login, so sign in once in the agent's pane; for always-on agents set auth: { copilot: { api_key: keychain:<service> } }"
+	return harness.AuthLogin, "default: no host Copilot login: a start asks whether to sign in on its machine or for this agent only; for always-on agents set auth: { copilot: { api_key: keychain:<service> } }"
 }
 
 // ParseLogin reads a Copilot login: a bare token (the Keychain item's

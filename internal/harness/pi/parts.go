@@ -79,7 +79,7 @@ func (Adapter) Auth() harness.Auth {
 				NoReuse:  "%w; or set auth: { pi: { mode: login } } to log in inside the agent, or an api_key",
 				NoSource: "%w: no pi login source configured",
 				FileHint: " (log in with pi on the host: pi auth login anthropic)",
-				Login:    "login mode: nothing projected; log in once in the agent's pane (/login in pi), and the login is kept in its state dir",
+				Login:    "login mode: nothing projected; log in once in the agent's window (/login in pi), and the login is kept in its state dir",
 				Notice:   "the host pi Anthropic login expires at %s and couldn't be renewed: run pi on the host once, or set an api_key",
 			},
 			Detail: map[string]any{"harness": Name},

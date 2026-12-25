@@ -163,7 +163,7 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	case s.Auth.Mode == spec.AuthAPIKey:
 		auth = "api_key " + s.Auth.APIKey.String()
 	case s.Auth.Mode == spec.AuthLogin:
-		auth = "login: log in once in the agent's pane; the login is kept in its state dir"
+		auth = "login: log in once in the agent's window; the login is kept in its state dir"
 	}
 	if p := o.Plan; p != nil && p.AuthNote != "" {
 		auth = p.AuthMode + " (" + p.AuthNote + ")"

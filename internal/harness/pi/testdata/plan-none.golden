@@ -159,7 +159,7 @@
   },
   "default": {
     "auth_mode": "login",
-    "auth_note": "default: no fresh pi login on the host, so log in once in the agent's pane (/login); or set auth: { pi: { api_key: keychain:\u003cservice\u003e } }",
+    "auth_note": "default: no fresh pi login on the host: a start asks whether to sign in on its machine or for this agent only; or set auth: { pi: { api_key: keychain:\u003cservice\u003e } }",
     "credentials": [],
     "files": [
       {

@@ -135,7 +135,8 @@ func TestStateRules(t *testing.T) {
 		{"no OSC: hook alone", []step{start, prompt(10)}, 5000, Working},
 		{"agree working", []step{start, {10, osc("working")}, prompt(15)}, 5000, Working},
 		{"OSC first within window", []step{start, {10, osc("working")}}, 15, Working},
-		{"OSC working without a hook, past window", []step{start, {10, osc("working")}}, 300, Unknown},
+		{"OSC working without a hook, past window (a command typed with !)", []step{start, {10, osc("working")}}, 300, Working},
+		{"and idle again after it", []step{start, {10, osc("working")}, {5000, osc("idle")}}, 6000, Idle},
 		{"Stop before OSC done, within window", []step{start, {10, osc("working")}, prompt(15), stopped(1000)}, 1005, Idle},
 		{"Stop then OSC done", []step{start, {10, osc("working")}, prompt(15), stopped(1000), {1010, osc("done")}}, 5000, Idle},
 		// Claude 2.1.351 refused with a 401: its status asks for a login 15 ms later

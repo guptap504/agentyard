@@ -501,6 +501,8 @@ func (m *Machine) combine(now time.Time) State {
 			return Working
 		case o == Error:
 			return Error
+		case h == Idle && o == Working:
+			return Working // no hook tells of it: a shell command typed at its prompt, a compaction
 		}
 	}
 	if h == Idle && o == Error && !oscNewer {

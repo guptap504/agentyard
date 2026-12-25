@@ -408,3 +408,43 @@ func TestOnPanicDialog(t *testing.T) {
 		})
 	}
 }
+
+// A dialog that opens while the window hasn't the keyboard has it as the
+// window does again, and what had it before the dialog has it after.
+func TestFocusOfAWindowAway(t *testing.T) {
+	open := NewSignal(false)
+	tt := NewTester(func() {
+		ButtonBase().Label("under").AutoFocus().Children(func() { Text("under") })
+		DialogBase(open, func(back, panel Element) {
+			ButtonBase().Label("over").AutoFocus().Children(func() { Text("over") })
+		})
+	}, 300, 300)
+	has := func() string {
+		boxes, _ := tt.Boxes()
+		for _, b := range boxes {
+			if b.Focused {
+				return b.Name
+			}
+		}
+		return ""
+	}
+	at := func(when, want string) {
+		t.Helper()
+		if got := has(); got != want {
+			t.Errorf("%s: the keyboard is on %q, not %q", when, got, want)
+		}
+	}
+	tt.Frame()
+	at("at first", "under")
+	tt.SetFocused(false)
+	open.Set(true)
+	tt.Frame()
+	tt.SetFocused(true)
+	at("in the dialog", "over")
+	tt.SetFocused(false)
+	tt.SetFocused(true)
+	at("there and back", "over")
+	open.Set(false)
+	tt.Advance(time.Second)
+	at("the dialog closed", "under")
+}

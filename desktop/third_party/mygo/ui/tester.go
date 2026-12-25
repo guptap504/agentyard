@@ -35,8 +35,6 @@ type Tester struct {
 	// held are the modifier keys held for the pointer's events
 	// (HoldModifiers).
 	held Modifiers
-	// blurred had the focus as the window lost it (SetFocused).
-	blurred nodeID
 	// ptr and pressure are the pointer's device and its pressure
 	// (UsePointer).
 	ptr      PointerType
@@ -1130,25 +1128,17 @@ func (t *Tester) Image() *image.RGBA {
 }
 
 // SetFocused gives the window the keyboard or takes it away, as when the
-// user switches to another window: the element with the focus loses it,
-// and has it again as the window does, and the modifiers HoldModifiers
-// holds go up.
+// user switches to another window: the element with the focus keeps it, as
+// in a real window, and what's typed goes nowhere meanwhile; the modifiers
+// HoldModifiers holds go up. (agentyard)
 func (t *Tester) SetFocused(on bool) {
-	e := t.e
+	kind := platform.SurfaceBlur
 	if on {
-		e.event(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
+		kind = platform.SurfaceFocus
 	} else {
-		e.event(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
-	}
-	if !on {
 		t.held = 0 // let go of elsewhere
 	}
-	if !on && e.focused != 0 {
-		t.blurred = e.focused
-		e.setFocus(0, false)
-	} else if on && t.blurred != 0 && e.n(t.blurred).flags&flagRemoved == 0 {
-		e.setFocus(t.blurred, e.focusVisible)
-		t.blurred = 0
-	}
+	t.e.event(platform.SurfaceEvent{Kind: kind})
+	t.e.setActive(on)
 	t.Frame()
 }

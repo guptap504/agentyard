@@ -285,7 +285,7 @@ func fromEnd(e *engine, id nodeID) bool {
 // ProgressBar returns a bar showing value, from 0 to 1; a negative value
 // shows activity of unknown length, a segment sliding across, which moves
 // only while the bar shows and costs only its painting: the window paints
-// it again at the display's rate without running a binding or laying
+// it again 30 times a second without running a binding or laying
 // anything out. It fills from its start, the right right to left, or
 // from its end with Reverse in its style. It fills in its TextColor, the
 // accent's unless the app gives it one, as a quota bar in a product's own
@@ -299,7 +299,9 @@ func ProgressBar[V FloatValue](value V) Element {
 	var v float64
 	el.Draw(func(p *Painter, r Rect) {
 		if v < 0 {
-			p.AnimationFrame()
+			// Not at the display's rate: one shows for as long as minutes,
+			// and a segment this slow looks as smooth (agentyard).
+			p.AnimationFrameRate(30)
 			phase := float32(p.Now().UnixMilli()%1400) / 1400
 			w := r.W * 0.3
 			x := r.X - w + (r.W+w)*phase

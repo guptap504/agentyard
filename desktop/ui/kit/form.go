@@ -206,7 +206,7 @@ func Combo(v *ui.Signal[string], label, placeholder string, opts func() []Option
 
 // Checkbox is a box to tick with a text, and a line under it unless "".
 func Checkbox(v *ui.Signal[bool], label, detail string) ui.Element {
-	return ui.CheckboxBase(v).Label(label).Style(Row, s.Align(s.Start), s.Gap(8), s.Radius(4)).Children(func() {
+	return ui.CheckboxBase(v).Label(label).Description(detail).Style(Row, s.Align(s.Start), s.Gap(8), s.Radius(4)).Children(func() {
 		ui.Row().Style(Row, s.Justify(s.Center), s.Size(16, 16), s.Margin(2, 0, 0, 0), s.Radius(4), s.NoShrink(true), s.BorderWidth(1), s.Dynamic(func() s.Attr {
 			if v.Get() {
 				return s.Of(s.Background(Primary), s.BorderColor(Primary), s.TextColor(PrimaryText))
@@ -219,7 +219,7 @@ func Checkbox(v *ui.Signal[bool], label, detail string) ui.Element {
 
 // Switch turns something on or off at once, with its text on the left.
 func Switch(v *ui.Signal[bool], label, detail string) ui.Element {
-	return ui.SwitchBase(v).Label(label).Style(Row, Wide, s.Align(s.Start), s.Gap(16), s.Radius(6)).Children(func() {
+	return ui.SwitchBase(v).Label(label).Description(detail).Style(Row, Wide, s.Align(s.Start), s.Gap(16), s.Radius(6)).Children(func() {
 		labels(label, detail)
 		ui.Row().Style(s.Size(32, 18), s.Margin(1, 0, 0, 0), s.Radius(9), s.NoShrink(true), s.Padding(1), s.Dynamic(func() s.Attr {
 			if v.Get() {

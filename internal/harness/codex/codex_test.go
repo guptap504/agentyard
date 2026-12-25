@@ -111,6 +111,10 @@ screen_reader_detection_done = true
 [projects."/elsewhere"]
 trust_level = "untrusted"
 
+[notice.model_migrations]
+"gpt-5.5" = "gpt-7"
+"gpt-6-sol" = "gpt-7"
+
 [mcp_servers.mine]
 command = "x"
 `), 0o600)
@@ -129,6 +133,11 @@ command = "x"
 	pr := c["projects"].(map[string]any)
 	if pr["/elsewhere"] == nil || pr["/workspace"].(map[string]any)["trust_level"] != "trusted" {
 		t.Errorf("projects %v", pr)
+	}
+	// Its offers of a newer model, before a first task: known to have been
+	// made, and one it made since and was answered stays so.
+	if seen := c["notice"].(map[string]any)["model_migrations"].(map[string]any); seen["gpt-5.6-sol"] != "gpt-6-sol" || seen["gpt-5.5"] != "gpt-7" || seen["gpt-6-sol"] != "gpt-7" {
+		t.Errorf("model offers %v", seen)
 	}
 	srv := c["mcp_servers"].(map[string]any)
 	if srv["mine"] != nil || srv["agentyard"] == nil {

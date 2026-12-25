@@ -237,6 +237,28 @@ func TestLoginSaidOnItsPage(t *testing.T) {
 	r.Shots("signin-strip")
 }
 
+// One whose harness has no sign-in screen says how all the same, before
+// anything is asked of it, until it's done.
+func TestNotSignedInYet(t *testing.T) {
+	r := lacking(t, nil)
+	how := func(text string) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			for i := range m.Snap.Cards {
+				if m.Snap.Cards[i].Address == "api" {
+					m.Snap.Cards[i].State, m.Snap.Cards[i].StateReason, m.Snap.Cards[i].SignIn = state.Idle, nil, text
+				}
+			}
+		})
+		r.Refresh()
+	}
+	how("Type /login in its window and choose the provider.")
+	r.Go("api")
+	r.Has("api isn't signed in yet: do that before you ask it anything.", "Type /login in its window and choose the provider.")
+	r.Shots("signin-first")
+	how("")
+	r.Hasnt("isn't signed in yet")
+}
+
 func TestOwnLoginIsAskedOnce(t *testing.T) {
 	r := lacking(t, nil)
 	own := func(on bool) {

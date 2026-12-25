@@ -319,3 +319,30 @@ func TestResidentsAskOnce(t *testing.T) {
 		t.Errorf("started: %s", got)
 	}
 }
+
+// A start that fails for something else says so, beside the login's note.
+func TestStartFailsBesideTheLogin(t *testing.T) {
+	r := lacking(t, nil)
+	const lacks = "No Codex login was found on this Mac. Looked in: ~/.codex/auth.json"
+	r.Daemon.SetState("billing", state.Error, string(state.ReasonNoLogin))
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Needs = nil
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "billing" {
+				c.StartError = lacks
+			}
+		}
+	})
+	r.Refresh()
+	for _, method := range []string{"RepoSpec", "Open"} {
+		r.Daemon.Fail(method, errors.New("the disk is on fire"))
+		r.Click("Start billing")
+		r.Settle()
+		r.Has("the disk is on fire")
+		r.Daemon.Fail(method, nil)
+	}
+	r.Daemon.Fail("Open", errors.New("start failed: "+lacks))
+	r.Click("Start billing")
+	r.Settle()
+	r.Hasnt("start failed: ", "disk is on fire") // the note has it
+}

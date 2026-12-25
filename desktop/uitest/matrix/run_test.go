@@ -330,6 +330,9 @@ func (w *world) try(c cell) row {
 		defer w.pass.Store(false)
 	}
 	addr := c.addr()
+	if c.Host != "" && c.Login == "reuse" && len(about.Env) > 0 {
+		time.Sleep(62 * time.Second) // a daemon reads the login shell's variables once a minute
+	}
 	if c.Login == "forward" {
 		r.do("nothing to sign in to", true, func() (string, error) { return "", w.standsIn(c) })
 	}

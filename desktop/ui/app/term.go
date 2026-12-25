@@ -86,7 +86,7 @@ type TerminalOptions struct {
 	// OnHover gets the link under the pointer, "" once there is none.
 	OnHover func(link string)
 	OnZoom  func(steps int)
-	// Menu is what the app adds to its context menu.
+	// Menu is what the app adds to its context menu; nil adds nothing.
 	Menu func() []kit.MenuItem
 }
 

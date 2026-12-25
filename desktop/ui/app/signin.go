@@ -286,12 +286,31 @@ func (q *SignIn) stop() {
 	if q.Run.Peek() == nil {
 		return
 	}
+	q.close()
+	q.Run.Set(nil)
+	q.drop()
+}
+
+// close lets go of the sign-in's terminal.
+func (q *SignIn) close() {
 	if q.Term != nil {
 		q.Term.Close()
 		q.Term = nil
 	}
-	q.Run.Set(nil)
-	q.drop()
+}
+
+// askedSignIn is SignIn's Request. A sign-in under way ends with the dialog
+// that shows it, which opens again at the choices.
+func (a *App) askedSignIn() Request {
+	return Request{func() bool { return a.SignIn.Get() != nil }, func() func() {
+		q := a.SignIn.Peek()
+		if q == nil {
+			return nil
+		}
+		q.stop()
+		a.SignIn.Set(nil)
+		return func() { a.showSignIn(q) }
+	}}
 }
 
 func (q *SignIn) drop() {

@@ -241,6 +241,9 @@ func (a *App) Start() {
 
 // Close stops following core.
 func (a *App) Close() {
+	if q := a.SignIn.Peek(); q != nil {
+		q.close() // the daemon ends a sign-in that nobody follows
+	}
 	for _, off := range a.offs {
 		off()
 	}

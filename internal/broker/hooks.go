@@ -55,7 +55,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	}
 	var res wire.HookResult
 	var source, reason string
-	audited := p.Replayed
+	audited, was := p.Replayed, a.m.Last()
 	for _, e := range evs {
 		a.m.Apply(state.Event{Event: e, At: at})
 		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)
@@ -115,7 +115,9 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	if audited {
 		b.audit(audit.Entry{At: at, Kind: "hook", Agent: addr, Detail: map[string]any{"event": p.Event, "replayed": p.Replayed, "source": source, "reason": reason, "tty": p.TTY}})
 	}
+	written := b.keepLast(a, was)
 	b.mu.Unlock()
+	written()
 	b.kick(a)
 	return res, nil
 }

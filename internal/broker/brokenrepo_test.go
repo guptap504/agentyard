@@ -4,10 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 const (
@@ -114,5 +116,51 @@ func TestBrokenAsItWasAdded(t *testing.T) {
 	h.b.Refresh()
 	if r := h.review("docs"); len(r.Asks()) != 1 || !r.Refused {
 		t.Errorf("an older yes won over a no: %+v", r)
+	}
+}
+
+// A restart with a .agentyard.yaml that can't be read stops nothing: not the
+// agent that runs, nor one that starts, and mended it restarts.
+func TestRestartWithABrokenRepoSpec(t *testing.T) {
+	h := newHarness(t, withStore())
+	be := h.up("backend")
+	block := be.block
+	refused := func(when string) {
+		t.Helper()
+		err := h.b.Restart("backend")
+		if err == nil || !strings.Contains(err.Error(), ".agentyard.yaml") || !strings.Contains(err.Error(), "as it was") {
+			t.Errorf("%s: %v", when, err)
+		}
+	}
+	h.plantSpec("backend", brokenSpec)
+	refused("running")
+	h.advance(5 * time.Second)
+	if h.state("backend") != state.Idle || be.block != block || slices.Contains(h.rex.Closes(), block) {
+		t.Errorf("the running agent: %s, block %s, was %s", h.state("backend"), be.block, block)
+	}
+	h.plantSpec("backend", "agent: {}\n")
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(5 * time.Second)
+	if h.state("backend") != state.Idle || be.block == block {
+		t.Errorf("mended: %s, block %s, was %s", h.state("backend"), be.block, block)
+	}
+
+	fe := h.claude("frontend")
+	if err := h.b.Up("frontend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(100 * time.Millisecond) // it has read its spec
+	if h.state("frontend") != state.Starting {
+		t.Fatalf("frontend is %s", h.state("frontend"))
+	}
+	h.plantSpec("frontend", brokenSpec)
+	if err := h.b.Restart("frontend"); err == nil {
+		t.Error("a starting agent's restart went on")
+	}
+	h.advance(5 * time.Second)
+	if h.state("frontend") != state.Idle || fe.launches != 1 {
+		t.Errorf("the starting agent: %s, launched %d times", h.state("frontend"), fe.launches)
 	}
 }

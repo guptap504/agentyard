@@ -27,6 +27,8 @@ import (
 type Store interface {
 	Put(key string, value []byte)
 	Load(prefix string) (map[string][]byte, error)
+	// Flush returns once what was Put is written, or can't be for now.
+	Flush()
 }
 
 // Keys.
@@ -105,9 +107,11 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
-	// Last is what its hooks said last, written by Close alone and taken out
-	// as the next daemon starts: one that was killed leaves none, as it may
-	// have heard more than it wrote.
+	// Last is what its hooks said last, taken out as the next daemon starts
+	// (takeLast).
+	// Close alone writes it: a daemon that was killed leaves none, as it may
+	// have heard more than it wrote. For a harness known by its hooks alone
+	// it's written before each hook is answered (keepLast).
 	Last *state.Last `json:"last,omitempty"`
 }
 
@@ -138,47 +142,77 @@ func (r taskRecord) task() *Task {
 	}
 }
 
+// putLocked writes v under key, unless that's what is there. Callers hold mu.
+func (b *Broker) putLocked(key string, v any) {
+	raw, err := json.Marshal(v)
+	if err != nil || b.saved[key] == string(raw) {
+		return
+	}
+	b.saved[key] = string(raw)
+	b.cfg.Store.Put(key, raw)
+}
+
 // persistLocked writes whatever changed since the last call to the Store.
 // Marshalling happens here, under the lock; the Store queues the writes.
 // Callers hold mu.
 func (b *Broker) persistLocked() {
-	if b.cfg.Store == nil {
+	if b.cfg.Store == nil || b.matching {
 		return
 	}
-	put := func(key string, v any) {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			return
-		}
-		if b.saved[key] == string(raw) {
-			return
-		}
-		b.saved[key] = string(raw)
-		b.cfg.Store.Put(key, raw)
-	}
 	// Counters first: an id is never reused, even if the task's row is lost.
-	put(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
-	put(keyPaused, pausedRecord{All: b.pausedAll, Traces: b.pausedList()})
+	b.putLocked(keyCounters, countersRecord{Task: b.nTask, Trace: b.nTrace})
+	b.putLocked(keyPaused, pausedRecord{All: b.pausedAll, Traces: b.pausedList()})
 	for _, t := range b.tasks {
 		if r := t.record(); b.savedTasks[t.ID] != r { // most haven't changed, of what may be thousands
 			b.savedTasks[t.ID] = r
-			put(keyTask+t.ID, r)
+			b.putLocked(keyTask+t.ID, r)
 		}
 	}
 	for _, a := range b.agents {
-		rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
-			ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
-		if a.cutOff.ID != "" {
-			cut := a.cutOff
-			rec.CutOff = &cut
+		b.putLocked(keyAgent+a.addr, b.recordLocked(a))
+	}
+}
+
+// recordLocked is a's record as it stands. Callers hold mu.
+func (b *Broker) recordLocked(a *agent) agentRecord {
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
+	if a.cutOff.ID != "" {
+		cut := a.cutOff
+		rec.CutOff = &cut
+	}
+	if a.worker != nil {
+		rec.Worker = a.worker.record()
+	}
+	if (b.closed || statusOf(a.spec).HooksOnly()) && a.block.ID != "" {
+		rec.Last = a.m.Last()
+	}
+	return rec
+}
+
+// flushWait bounds how long a hook's answer waits for the database: the
+// guest gives a hook up after 400 ms (guest.DefaultHookLimits).
+const flushWait = 200 * time.Millisecond
+
+// keepLast has what a's hooks say now written before the hook that said it
+// is answered, for a harness that nothing else tells of (HooksOnly). A
+// daemon that's killed then leaves the next one the truth: each hook was
+// either written here, or not answered, and waits in the agent's spool
+// (noHookMissed). was is the machine's Last before the hook. It returns what
+// to call without the lock. Callers hold mu.
+func (b *Broker) keepLast(a *agent, was *state.Last) (written func()) {
+	now := a.m.Last()
+	if b.cfg.Store == nil || !statusOf(a.spec).HooksOnly() || now.Same(was) {
+		return func() {}
+	}
+	b.putLocked(keyAgent+a.addr, b.recordLocked(a))
+	return func() {
+		done := make(chan struct{})
+		go func() { b.cfg.Store.Flush(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(flushWait): // the disk is full, or the database held
 		}
-		if a.worker != nil {
-			rec.Worker = a.worker.record()
-		}
-		if b.closed && a.block.ID != "" {
-			rec.Last = a.m.Last()
-		}
-		put(keyAgent+a.addr, rec)
 	}
 }
 
@@ -238,16 +272,24 @@ func (b *Broker) load() (map[string]agentRecord, error) {
 				return nil, fmt.Errorf("%s: %w", k, err)
 			}
 			recs[strings.TrimPrefix(k, keyAgent)] = r
-			if r.Last != nil { // it holds for this start only
-				r.Last = nil
-				if raw, err := json.Marshal(r); err == nil {
-					b.saved[k] = string(raw)
-					b.cfg.Store.Put(k, raw)
-				}
-			}
 		}
 	}
 	return recs, nil
+}
+
+// takeLast takes the agents' last states out of the store: they hold for
+// this start only, as this daemon may be killed having heard more. Not
+// where each hook is written as it comes (keepLast): what's there is true
+// until the next, so a daemon killed as it starts leaves it to the one
+// after. Callers hold mu.
+func (b *Broker) takeLast(recs map[string]agentRecord) {
+	for addr, r := range recs {
+		if a := b.agents[addr]; r.Last == nil || a != nil && statusOf(a.spec).HooksOnly() {
+			continue
+		}
+		r.Last = nil // in the store; recs keeps it
+		b.putLocked(keyAgent+addr, r)
+	}
 }
 
 // noHookMissed reports whether the agent's hooks all reached a daemon: one

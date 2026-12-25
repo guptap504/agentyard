@@ -71,6 +71,11 @@ func (d *daemon) again() {
 func (d *daemon) foot() {
 	a := d.a
 	snap := a.Snap.Get
+	ui.Watch(func() bool { return snap().DaemonStarting }, func(on, _ bool) {
+		if !on {
+			d.setup.Set(setup{}) // the next start's steps are its own
+		}
+	})
 	box := func(when func() bool, tone kit.Tone, title string, body func()) {
 		ui.Show(when, func() {
 			ui.Column().Style(kit.Wide, s.Padding(0, 4, 4, 4)).Children(func() { kit.Note(tone, nil, title, "", body) })

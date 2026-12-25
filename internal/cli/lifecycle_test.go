@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/buildid"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
@@ -543,5 +545,51 @@ func TestRemoveStopsItOnceItsOut(t *testing.T) {
 	defer d.mu.Unlock()
 	if !slices.Contains(d.calls, "stop backend") {
 		t.Errorf("the daemon was asked for %q", d.calls)
+	}
+}
+
+// A daemon that's slow to answer (24 s, on a busy laptop) is waited for, by
+// the command that started it and by one that comes meanwhile; one that
+// never answers is given up on, saying where to look.
+func TestStartDaemonWaitsForASlowOne(t *testing.T) {
+	was := heldDaemon
+	t.Cleanup(func() { heldDaemon = was })
+	for _, c := range []struct {
+		name    string
+		held    bool // another command started it
+		answers time.Duration
+		err     string
+	}{
+		{"started here", false, 24 * time.Second, ""},
+		{"started by another command", true, 24 * time.Second, ""},
+		{"started here, never answers", false, time.Hour, "no answer after 45s: see "},
+		{"another's, never answers", true, time.Hour, "hasn't answered for 45s: see "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				began, spawned := time.Now(), 0
+				heldDaemon = func(string) bool { return c.held }
+				end := make(chan struct{})
+				defer close(end)
+				spawn := func(string, []string) (func() error, error) {
+					spawned++
+					return func() error { <-end; return nil }, nil
+				}
+				dial := func(context.Context, string) (registry.Source, error) {
+					if time.Since(began) < c.answers {
+						return nil, errors.New("no socket yet")
+					}
+					return nil, nil
+				}
+				err := startDaemon(t.Context(), dir, "", spawn, dial)
+				if c.err == "" && err != nil || c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)) {
+					t.Errorf("after %v: %v, want %q", time.Since(began), err, c.err)
+				}
+				if want := map[bool]int{false: 1, true: 0}[c.held]; spawned != want {
+					t.Errorf("started %d daemons, want %d", spawned, want)
+				}
+			})
+		})
 	}
 }

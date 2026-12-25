@@ -233,19 +233,22 @@ func (d *Daemon) hostBinary(name string) (string, error) {
 }
 
 // CommandLine is argv as the user would type it in their shell here.
-func CommandLine(argv []string) string {
+func CommandLine(argv []string) string { return commandLine(runtime.GOOS, argv) }
+
+func commandLine(goos string, argv []string) string {
+	win := goos == "windows"
 	out := make([]string, len(argv))
 	for i, s := range argv {
 		out[i] = s
 		if s != "" && !strings.ContainsFunc(s, func(r rune) bool {
-			return !(r == '/' || r == '\\' && runtime.GOOS == "windows" || r == ':' || r == '.' || r == '-' || r == '_' || r == '=' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+			return !(r == '/' || r == '\\' && win || r == ':' || r == '.' || r == '-' || r == '_' || r == '=' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
 		}) {
 			continue
 		}
-		if runtime.GOOS == "windows" {
-			out[i] = `"` + s + `"`
+		if win { // PowerShell: within single quotes nothing is special, not even $
+			out[i] = "'" + psQuotes.Replace(s) + "'"
 			if i == 0 {
-				out[i] = "& " + out[i] // PowerShell runs a quoted path only so
+				out[i] = "& " + out[i] // a quoted path is run only so
 			}
 			continue
 		}
@@ -253,6 +256,10 @@ func CommandLine(argv []string) string {
 	}
 	return strings.Join(out, " ")
 }
+
+// psQuotes doubles what ends a single-quoted string in PowerShell, which
+// takes the typographic ones for it too.
+var psQuotes = strings.NewReplacer("'", "''", "\u2018", "\u2018\u2018", "\u2019", "\u2019\u2019", "\u201a", "\u201a\u201a", "\u201b", "\u201b\u201b")
 
 // AtSignIn is broker.Config.AtSignIn: p's harness begins at its own
 // sign-in screen, as it logs in itself and hasn't yet.

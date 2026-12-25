@@ -247,8 +247,7 @@ func (b *uiBackend) Events(ctx context.Context) (<-chan progress.Event, error) {
 	if err != nil {
 		return nil, err
 	}
-	go func() { <-ctx.Done(); st.Close() }()
-	return st.C, nil
+	return st.C, nil // it closes by itself, with ctx or as the daemon ends
 }
 
 func (b *uiBackend) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {

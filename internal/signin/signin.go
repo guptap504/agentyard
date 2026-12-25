@@ -119,8 +119,9 @@ func PlaceText(p harness.Place, home string) string {
 }
 
 // Group is the places of one kind, for a list that stays short: a harness
-// may read dozens of variables.
-func Group(ps []harness.Place, home string) []string {
+// may read dozens of variables. goos is their machine's: Windows has no
+// login shell to read again, only what agentyard was started with.
+func Group(ps []harness.Place, home, goos string) []string {
 	var out, env []string
 	at := -1
 	for _, p := range ps {
@@ -132,7 +133,11 @@ func Group(ps []harness.Place, home string) []string {
 			at = len(out)
 			out = append(out, "")
 		}
-		env = append(env, "$"+p.Name)
+		if goos == "windows" {
+			env = append(env, p.Name)
+		} else {
+			env = append(env, "$"+p.Name)
+		}
 	}
 	if at >= 0 {
 		more := ""
@@ -140,7 +145,11 @@ func Group(ps []harness.Place, home string) []string {
 			more = fmt.Sprintf(" and %d more", len(env)-3)
 			env = env[:3]
 		}
-		out[at] = strings.Join(env, ", ") + more + " in your login shell"
+		in := " in your login shell"
+		if goos == "windows" {
+			in = " in the environment agentyard was started with"
+		}
+		out[at] = strings.Join(env, ", ") + more + in
 	}
 	return out
 }
@@ -151,7 +160,7 @@ func (n *Need) Text(home string) string {
 	if n.Detail != "" {
 		s += " (" + n.Detail + ")"
 	}
-	if g := Group(n.Places, home); len(g) > 0 {
+	if g := Group(n.Places, home, n.OS); len(g) > 0 {
 		s += ". Looked in: " + strings.Join(g, "; ")
 	}
 	return s

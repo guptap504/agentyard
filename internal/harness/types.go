@@ -934,6 +934,10 @@ type Status struct {
 	Text    StatusText
 }
 
+// HooksOnly reports whether its hooks alone tell its state: it shows no
+// status that a daemon could read when it starts and the agent runs on.
+func (s Status) HooksOnly() bool { return s.OSCApp == "" && s.Title == nil }
+
 // StatusText is what users read about its start.
 type StatusText struct {
 	WaitingFor string // "its SessionStart hook"

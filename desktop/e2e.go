@@ -5,6 +5,9 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +23,9 @@ import (
 // On a virtual display AGENTYARD_E2E_FOCUS=1 has it behave as the app does,
 // with the launcher's shortcut.
 func init() {
+	if dir := os.Getenv("AGENTYARD_E2E_MEMORY"); dir != "" {
+		go memory(dir)
+	}
 	if os.Getenv("AGENTYARD_E2E_FOCUS") != "" {
 		return
 	}
@@ -53,6 +59,7 @@ func answers(file string) {
 		if told == len(all) {
 			continue
 		}
+		told = min(told, len(all)) // fewer: memory had them forgotten
 		if f, err := os.OpenFile(file+".log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 			for _, d := range all[told:] {
 				if m := d.Message; m != nil {
@@ -62,5 +69,38 @@ func answers(file string) {
 			f.Close()
 		}
 		told = len(all)
+	}
+}
+
+// memory writes to dir/memory.txt, each minute, what the app holds on the Go
+// heap (after a collection), and profiles of the heap and of the goroutines
+// every ten. A file dir/reset has the fake desktop forget the dialogs it
+// keeps for tests, so that the next line shows what they took.
+func memory(dir string) {
+	began := time.Now()
+	for n := 0; ; n++ {
+		note := ""
+		if os.Remove(filepath.Join(dir, "reset")) == nil {
+			note = fmt.Sprintf(" (%d dialogs forgotten)", len(apptest.Dialogs()))
+			apptest.Reset()
+		}
+		runtime.GC()
+		runtime.GC() // the first one's finalizers let go of more
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		if f, err := os.OpenFile(filepath.Join(dir, "memory.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintf(f, "%6.1f min: live %.1f MB in %d objects, heap held %.1f MB, returned %.1f MB, stacks %.1f MB, %d goroutines, %d dialogs kept%s\n", time.Since(began).Minutes(),
+				float64(m.HeapAlloc)/(1<<20), m.HeapObjects, float64(m.HeapSys-m.HeapReleased)/(1<<20), float64(m.HeapReleased)/(1<<20), float64(m.StackSys)/(1<<20), runtime.NumGoroutine(), len(apptest.Dialogs()), note)
+			f.Close()
+		}
+		if n%10 == 0 {
+			for name, how := range map[string]int{"heap": 0, "goroutine": 1} { // 1: as text
+				if f, err := os.Create(filepath.Join(dir, fmt.Sprintf("%s-%d.pprof", name, n))); err == nil {
+					_ = pprof.Lookup(name).WriteTo(f, how)
+					f.Close()
+				}
+			}
+		}
+		time.Sleep(time.Minute)
 	}
 }

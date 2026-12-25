@@ -653,3 +653,25 @@ func TestRefusedLoginIsAskedAbout(t *testing.T) {
 		t.Fatalf("refused: %+v", n)
 	}
 }
+
+// The command to copy is one the user's shell runs, wherever the program is:
+// on Windows an account's folder may have a $, a space or a quote.
+func TestSignInCommandLine(t *testing.T) {
+	for _, c := range []struct {
+		goos string
+		argv []string
+		want string
+	}{
+		{"windows", []string{`C:\Users\ann\.local\bin\tool.exe`, "auth", "login"}, `C:\Users\ann\.local\bin\tool.exe auth login`},
+		{"windows", []string{`C:\Users\Ann B\tool.exe`, "login"}, `& 'C:\Users\Ann B\tool.exe' login`},
+		{"windows", []string{`C:\Users\$ann` + "`n" + `\tool.exe`, "a b"}, `& 'C:\Users\$ann` + "`n" + `\tool.exe' 'a b'`},
+		{"windows", []string{`C:\Users\O'Neil\tool.exe`}, `& 'C:\Users\O''Neil\tool.exe'`},
+		{"windows", []string{"C:\\Users\\O\u2019Neil\\tool.exe"}, "& 'C:\\Users\\O\u2019\u2019Neil\\tool.exe'"},
+		{"darwin", []string{"/Users/O'Neil/tool", "login"}, `'/Users/O'\''Neil/tool' login`},
+		{"linux", []string{"/usr/bin/tool", "login", ""}, `/usr/bin/tool login ''`},
+	} {
+		if got := commandLine(c.goos, c.argv); got != c.want {
+			t.Errorf("%s %q: %s, want %s", c.goos, c.argv, got, c.want)
+		}
+	}
+}

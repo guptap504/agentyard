@@ -157,6 +157,8 @@ func (v *view) whyNot(agent string) {
 			switch {
 			case x.State != state.Error, ofLogin(x): // loginNote says it
 				return ""
+			case x.StartError != "" && strings.Contains(a.Tabs(agent).Error, x.StartError):
+				return "" // said below, with what to do about it
 			case x.StartError != "":
 				return x.StartError
 			case x.StateReason != nil:
@@ -166,8 +168,8 @@ func (v *view) whyNot(agent string) {
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && (x.StartError == o.Error || ofLogin(x) && x.StartError != "" && strings.Contains(o.Error, x.StartError)) {
-				return "" // said above
+			if x != nil && x.State == state.Error && ofLogin(x) && x.StartError != "" && strings.Contains(o.Error, x.StartError) {
+				return "" // loginNote says it
 			}
 			return o.Error
 		})

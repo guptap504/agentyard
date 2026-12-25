@@ -384,6 +384,14 @@ func TestRemoteCuts(t *testing.T) {
 		time.Sleep(3 * time.Second)
 		said := tail(w.said(), 300)
 		w.far.mend()
+		err = w.until(45*time.Second, "the link back", func() (bool, string) { return w.linkUp(), "it's down" })
+		if w.has(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}) { // it says to try again
+			said += " | again, as the form says"
+			err = errors.Join(err, w.click(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}))
+		}
+		if err != nil {
+			t.Error(c.Name, ": ", err)
+		}
 		err = w.until(45*time.Second, "the same here as there", func() (bool, string) {
 			b, err := w.far.run("cat ~/.agentyard/mesh.yaml", "")
 			there, here := strings.Contains(b, "\n  "+c.Name+":"), w.inList(c.addr())

@@ -488,9 +488,12 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			rep.Info(progress.StepRex, "started the Rex server: none was running", nil)
 		}
 	}
-	_, exists, err := rex.FindSession(ctx, p.Rex.Session)
+	session, exists, err := rex.FindSession(ctx, p.Rex.Session)
 	if err != nil {
 		return
+	}
+	if exists {
+		b.closeDead(ctx, rex, session, p.Rex.Window, "")
 	}
 	// Starting from here: on a warm VM the harness's SessionStart (with
 	// its tty) can arrive before the launch command returns.

@@ -501,10 +501,7 @@ func sandboxRex(s *Spec, p *Plan, hc harness.Config, cenv map[string]string, exe
 	}
 	launch := sandboxLaunch(vars, ContainerEnvFile, hc.Launch.Argv)
 	argv := exec(launch)
-	session, window := s.RexSession(), "agent"
-	if s.Kind == KindOrchestrator {
-		window = s.Name
-	}
+	session, window := s.RexSession(), s.RexWindow()
 	p.Rex = RexPlan{
 		Session:    session,
 		Window:     window,

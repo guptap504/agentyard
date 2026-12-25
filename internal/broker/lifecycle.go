@@ -56,6 +56,7 @@ func (b *Broker) stopIf(addr, how string, ok func(*agent) bool) error {
 	}
 	snap, keep := b.snapLocked(a) // its tabs as they are, to reopen at its next start
 	b.userStopped(a, how)         // first, so the close's block_closed is no longer the agent's
+	a.deadLaunch = driver.Block{} // seen: finishStop closes it
 	vm := vmName(a.spec)
 	rex := b.rexOf(a)
 	b.mu.Unlock()
@@ -202,11 +203,11 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]string) bool {
 	b.mu.Lock()
 	a := b.agents[addr]
-	if a == nil || session == "" {
+	if a == nil {
 		b.mu.Unlock()
 		return false
 	}
-	label := a.spec.RexSession()
+	label, window, keep, inVM := a.spec.RexSession(), a.spec.RexWindow(), a.deadLaunch.ID, a.vmRex != nil
 	// A start may have begun since: its window is in this session.
 	busy := a.spawning || (a.block.ID != "" && a.block.SessionID == session)
 	rex := b.rexOf(a)
@@ -214,6 +215,13 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 	if busy {
 		return false
 	}
+	if session == "" && !inVM { // its start failed, under an earlier daemon
+		session, _, _ = rex.FindSession(b.ctx, label)
+	}
+	if session == "" {
+		return false
+	}
+	b.closeDead(b.ctx, rex, session, window, keep)
 	n, werr := rex.Windows(b.ctx, session)
 	switch {
 	case errors.Is(werr, driver.ErrNoBlock): // gone already

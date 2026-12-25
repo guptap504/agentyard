@@ -1061,7 +1061,7 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 			return out, err
 		}
 		for n, v := range res.Agents {
-			out[n+"@"+host] = v
+			out[n+"@"+host] = namedHere(v, n, host)
 		}
 	}
 	if len(agents) > 0 && len(here) == 0 {
@@ -1080,7 +1080,8 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 			return out, err
 		}
 		if st := d.stateOf(ctx, a); st != state.Stopped {
-			out[a] = "already " + string(st)
+			live, _ := d.Live(ctx)
+			out[a] = alreadyUp(a, st, live[a])
 			continue
 		}
 		if err := d.Broker.Up(a); err != nil {
@@ -1090,6 +1091,41 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 		out[a] = "starting"
 	}
 	return out, nil
+}
+
+// alreadyUp is what up answers for an agent that runs: its state, and for
+// one that takes no task as it is, why and what to do.
+func alreadyUp(agent string, st state.State, l registry.Live) string {
+	msg := "already " + string(st)
+	why := strings.TrimRight(l.StartError, ". ")
+	switch {
+	case st == state.Error && l.StateReason == state.ReasonStartTimeout:
+		msg += ": its harness is running, but hasn't said that it's ready"
+		if why != "" {
+			msg += "; its window shows: " + why
+		}
+		return msg + ". agentyard open " + agent + " shows it; agentyard restart " + agent + " starts it again"
+	case st == state.Error:
+		msg += ": its last turn failed"
+		if why != "" {
+			msg += ": " + why
+		}
+		return msg + ". It takes tasks again a minute after that; agentyard open " + agent + " shows it"
+	case st == state.Blocked && (l.StateReason == state.ReasonSignIn || l.StateReason == state.ReasonLoginRefused):
+		return msg + ": it waits for you to sign in: agentyard open " + agent
+	case st == state.Blocked:
+		return msg + ": it waits for your answer: agentyard open " + agent
+	}
+	return msg
+}
+
+// namedHere is alreadyUp's answer from the agent's own machine, with the
+// agent named in its commands as it is on this one.
+func namedHere(msg, agent, host string) string {
+	for _, cmd := range []string{"open", "restart"} {
+		msg = strings.ReplaceAll(msg, "agentyard "+cmd+" "+agent, "agentyard "+cmd+" "+agent+"@"+host)
+	}
+	return msg
 }
 
 // Down stops every local agent (removed ones still running too), then the

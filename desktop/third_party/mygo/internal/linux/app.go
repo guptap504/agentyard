@@ -208,7 +208,8 @@ func (b *Backend) Quit() {
 // modal is a dialog the app waits on (runModal), which Quit dismisses.
 type modal struct {
 	dismiss func()
-	parent  ptr // the window it is over, whose end dismisses it too, or 0
+	parent  ptr  // the window it is over, whose end dismisses it too, or 0
+	files   bool // a file dialog, which the desktop portal may show
 }
 
 // dismissOver dismisses what the app waits on over the window win, about to
@@ -221,15 +222,44 @@ func (b *Backend) dismissOver(win ptr) {
 	}
 }
 
+// portalGone dismisses the file dialogs the desktop portal shows, as it
+// left the bus: they get no answer any more, and GTK would hold the
+// windows' input for one until the app ends (agentyard).
+func (b *Backend) portalGone() {
+	for _, m := range b.modals {
+		if m.files && !ownChooserShown() {
+			m.dismiss()
+		}
+	}
+}
+
+// ownChooserShown reports whether a file dialog shows in this process, as
+// GTK's does where it asks no portal, or whether that can't be told.
+func ownChooserShown() bool {
+	if gtkFileChooserDialogGetType == nil {
+		return true
+	}
+	items, release := listModel(gtkWindowGetToplevels())
+	defer release()
+	for _, w := range items {
+		if gTypeCheckInstanceIsA(w, gtkFileChooserDialogGetType()) && gtkWidgetGetVisible(w) {
+			return true
+		}
+	}
+	return false
+}
+
 // runModal runs the main loop until done reports that a dialog was
 // answered: GTK 4's dialogs answer asynchronously, and the platform's
 // dialogs return their answer. Quit calls dismiss, which must answer the
 // dialog.
-func (b *Backend) runModal(done func() bool, dismiss func()) { b.runModalOver(0, done, dismiss) }
+func (b *Backend) runModal(done func() bool, dismiss func()) {
+	b.runModalFor(modal{dismiss: dismiss}, done)
+}
 
-// runModalOver is runModal for a dialog of the window parent.
-func (b *Backend) runModalOver(parent ptr, done func() bool, dismiss func()) {
-	b.modals = append(b.modals, modal{dismiss, parent})
+// runModalFor is runModal for m.
+func (b *Backend) runModalFor(m modal, done func() bool) {
+	b.modals = append(b.modals, m)
 	defer func() { b.modals = b.modals[:len(b.modals)-1] }()
 	for !done() {
 		gMainContextIteration(0, true)

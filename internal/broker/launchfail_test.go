@@ -236,3 +236,61 @@ func TestKeepOpen(t *testing.T) {
 		t.Errorf("not rex: %q", other)
 	}
 }
+
+// A dead launch's window is closed by the next start, or a stop, also when
+// the daemon that knew of it is gone: each counts towards the windows a Rex
+// session may have. A tab beside it stays, even an exited one.
+func TestDeadLaunchWindowsDontPileUp(t *testing.T) {
+	h := newHarness(t, withStore())
+	c := h.claude("backend")
+	crash := func(n int) {
+		h.mu.Lock()
+		c.crashes, c.crash = n, []string{"sh: 1: claude: not found"}
+		h.mu.Unlock()
+	}
+	session := func() string {
+		id, _, _ := h.rex.FindSession(t.Context(), "backend")
+		return id
+	}
+	windows := func() (out []string) {
+		wins, _ := h.rex.Layout(t.Context(), session())
+		for _, w := range wins {
+			out = append(out, w.Label)
+		}
+		return out
+	}
+	crash(100)
+	dies := func() {
+		t.Helper()
+		n := h.claude("backend").launches
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+		eventually(t, "error", func() bool {
+			h.advance(200 * time.Millisecond)
+			return h.claude("backend").launches > n && h.live("backend")["state"] == "error"
+		})
+		h.advance(time.Second)
+		// The last one's stays: agentyard open shows why it died.
+		if got := windows(); !slices.Equal(got, []string{"agent"}) {
+			t.Errorf("after a dead launch: windows %q", got)
+		}
+	}
+	for range 3 {
+		dies()
+		h.restartBroker()
+		h.advance(time.Second)
+	}
+	dies()
+	tab, err := h.rex.NewWindow(t.Context(), []string{"rex", "window", "new", "-s", "backend", "notes", "--keep-open", "--", "true"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.rex.ExitWith(tab.ID, 0)
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	if got := windows(); !slices.Equal(got, []string{"notes"}) {
+		t.Errorf("stopped: windows %q", got)
+	}
+}

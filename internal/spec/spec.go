@@ -235,6 +235,17 @@ func (s *Spec) RexSession() string {
 	return s.Name
 }
 
+// RexWindow is the label of the agent's own window in it.
+func (s *Spec) RexWindow() string {
+	switch {
+	case s.Kind == KindOrchestrator:
+		return s.Name
+	case s.Worker():
+		return s.Task // one window per worker in the project's session
+	}
+	return "agent"
+}
+
 // DefaultRexVersion is the Rex a rex: vm template pins when the host's
 // version can't be read.
 const DefaultRexVersion = "1.0.1"

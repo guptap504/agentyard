@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -376,5 +377,27 @@ func TestReloadMeshGone(t *testing.T) {
 	d.ReloadConfig()
 	if len(d.Broker.Mesh().Projects) != 0 {
 		t.Error("removed for good: backend is still in the mesh")
+	}
+}
+
+// up on an agent that runs, but takes no task, says why and what to do.
+func TestAlreadyUp(t *testing.T) {
+	for _, c := range []struct {
+		l    registry.Live
+		want string
+	}{
+		{registry.Live{State: state.Idle}, "already idle"},
+		{registry.Live{State: state.Error, StartError: "402 Payment Required."}, "already error: its last turn failed: 402 Payment Required. It takes tasks again a minute after that; agentyard open web shows it"},
+		{registry.Live{State: state.Error}, "already error: its last turn failed. It takes tasks again a minute after that; agentyard open web shows it"},
+		{registry.Live{State: state.Error, StateReason: state.ReasonStartTimeout, StartError: "Pick a theme"}, "already error: its harness is running, but hasn't said that it's ready; its window shows: Pick a theme. agentyard open web shows it; agentyard restart web starts it again"},
+		{registry.Live{State: state.Blocked, StateReason: state.ReasonSignIn}, "already blocked: it waits for you to sign in: agentyard open web"},
+		{registry.Live{State: state.Blocked}, "already blocked: it waits for your answer: agentyard open web"},
+	} {
+		if got := alreadyUp("web", c.l.State, c.l); got != c.want {
+			t.Errorf("%+v:\n got %q\nwant %q", c.l, got, c.want)
+		}
+	}
+	if got := namedHere("already blocked: it waits for your answer: agentyard open web", "web", "far"); !strings.HasSuffix(got, "agentyard open web@far") {
+		t.Errorf("on another machine: %q", got)
 	}
 }

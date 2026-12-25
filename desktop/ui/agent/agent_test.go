@@ -222,8 +222,9 @@ func TestFolderGone(t *testing.T) {
 	r.Go("billing")
 	r.Has("billing's folder isn't there any more", "say where it is now")
 	r.Shots("folder-gone")
-	r.Hasnt(why, "mesh.yaml")
-	r.Click("Choose where it is now…") // and picks none
+	r.Hasnt(why, "mesh.yaml", "Start billing")
+	r.Key(0, ui.KeyEnter) // the main button is "Choose where it is now…"; and picks none
+	r.Settle()
 	if r.Daemon.Called("MoveFolder") {
 		t.Fatal("moved to nothing")
 	}
@@ -231,6 +232,21 @@ func TestFolderGone(t *testing.T) {
 	r.Click("Choose where it is now…")
 	r.Called("MoveFolder billing /Users/me/new/billing", "Open billing")
 	r.Hasnt("folder isn't there any more")
+}
+
+// It was brought back: there's nothing to choose, and Start is there again.
+func TestFolderBack(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("etl@devbox")
+	r.Has("Start etl")
+	r.Daemon.SetState("etl@devbox", state.Error, string(state.ReasonNoFolder))
+	r.Refresh()
+	r.Has("moved, renamed or deleted on devbox", "Remove etl…")
+	r.Hasnt("Start etl", "Choose where it is now…") // on another machine there's no picking one
+	r.Daemon.SetState("etl@devbox", state.Stopped, "")
+	r.Refresh()
+	r.Has("Start etl")
+	r.Hasnt("moved, renamed or deleted")
 }
 
 // An agent that ended by itself says so, and what it did is a click away.

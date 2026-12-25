@@ -3,6 +3,7 @@ package broker
 import (
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,6 +35,9 @@ var spawnBackoff = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minut
 // looks at the free space again.
 const spaceEvery = 15 * time.Second
 
+// folderEvery is the same for a project folder that's gone.
+const folderEvery = 3 * time.Second
+
 // startFail is why the agent's last start failed. Guarded by Broker.mu.
 type startFail struct {
 	msg       string
@@ -52,6 +56,7 @@ type startFail struct {
 	room     func() bool        // free space is back
 	memory   func() bool        // so is memory
 	freed    func() bool        // a same-named VM that wasn't ours is gone (D2)
+	folder   func() bool        // the project's folder is back
 	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
 	need     *signin.Need       // … and what's wrong
 	checked  time.Time
@@ -206,6 +211,10 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		f.short = "out of disk space"
 	case f.reason == state.ReasonNoFolder:
 		f.hint, f.short = "", err.Error()
+		if s != nil {
+			dir := s.Path
+			f.folder = func() bool { fi, err := os.Stat(dir); return err == nil && fi.IsDir() }
+		}
 	case f.permanent && step == progress.StepSpec:
 		f.short = "its spec doesn't resolve (agentyard spec " + a.addr + ")"
 	case f.permanent:
@@ -301,6 +310,11 @@ func (b *Broker) mayStart(a *agent, now time.Time) bool {
 			why = "there's enough memory now"
 		case f.freed != nil && f.freed():
 			why = "the VM in its way is gone"
+		}
+	}
+	if why == "" && f.folder != nil && now.Sub(f.checked) >= folderEvery {
+		if f.checked = now; f.folder() {
+			why = "its project folder is back"
 		}
 	}
 	if why == "" {

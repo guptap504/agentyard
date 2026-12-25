@@ -81,15 +81,24 @@ func (v *view) page(agent string) {
 						v.endedNote(agent)
 						v.heldNote(agent)
 					})
-					ui.DynamicOn(now, func(p phase) {
+					gone := app.OfAgent(a, agent, folderGone)
+					ui.DynamicOn(func() main { return main{now(), gone()} }, func(is main) {
+						p := is.phase
 						if p == starting || p == opening {
 							return
 						}
-						word := "Start "
+						word, ic, do := "Start ", icon.Play, func() { a.Open(agent) }
 						if p == away {
 							word = "Open "
 						}
-						start := kit.KeyButton(kit.Default, kit.MD, icon.Play, word+nameOf(a.PeekAgent(agent), agent), "↵", func() { a.Open(agent) })
+						word += nameOf(a.PeekAgent(agent), agent)
+						if is.gone { // it can't start, and does by itself once the folder is back
+							if app.Host(a.PeekAgent(agent).Card) != "" {
+								return
+							}
+							word, ic, do = "Choose where it is now…", icon.Folder, func() { v.moved(agent) }
+						}
+						start := kit.KeyButton(kit.Default, kit.MD, ic, word, "↵", do)
 						a.TakeFocus(start.Valid, func() bool { start.Focus(); return true })
 						where := app.OfAgent(a, agent, elsewhere)
 						ui.Show(func() bool { return where() != "" }, func() {
@@ -235,30 +244,32 @@ func (v *view) whyNot(agent string) {
 	})
 }
 
+// main is what the page's main button is for.
+type main struct {
+	phase
+	gone bool // the project's folder is
+}
+
+func folderGone(x *core.Agent) bool {
+	return x.State == state.Error && reasonOf(x) == state.ReasonNoFolder
+}
+
 // folderNote is for a project whose folder isn't where it was: the way on is
 // to say where it is now, or to take the agent out.
 func (v *view) folderNote(agent string) {
 	a := v.a
-	ui.DynamicOn(app.OfAgent(a, agent, func(x *core.Agent) bool {
-		return x.State == state.Error && reasonOf(x) == state.ReasonNoFolder
-	}), func(gone bool) {
+	ui.DynamicOn(app.OfAgent(a, agent, folderGone), func(gone bool) {
 		x := a.PeekAgent(agent)
 		if !gone || x == nil {
 			return
 		}
-		body := "It was moved, renamed or deleted. Bring it back and start " + x.Name + " again, or say where it is now."
-		here := app.Host(x.Card) == ""
-		if !here {
-			body = "It was moved, renamed or deleted on " + app.Host(x.Card) + ". Bring it back and start " + x.Name + " again."
+		body := "It was moved, renamed or deleted. Bring it back and " + x.Name + " starts by itself, or say where it is now."
+		if h := app.Host(x.Card); h != "" {
+			body = "It was moved, renamed or deleted on " + h + ". Bring it back there and " + x.Name + " starts by itself."
 		}
 		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
 			kit.Note(kit.Warn, icon.TriangleAlert, x.Name+"'s folder isn't there any more", body, func() {
-				ui.Row().Style(s.Wrap(true), s.Gap(8), s.Margin(4, 0, 0, 0)).Children(func() {
-					if here {
-						kit.Button(kit.Outline, kit.XS, icon.Folder, "Choose where it is now…", func() { v.moved(agent) })
-					}
-					kit.Button(kit.Outline, kit.XS, nil, "Remove "+x.Name+"…", func() { v.remove(agent) })
-				})
+				kit.Button(kit.Outline, kit.XS, nil, "Remove "+x.Name+"…", func() { v.remove(agent) }).Style(s.AlignSelf(s.Start), s.Margin(4, 0, 0, 0))
 			})
 		})
 	})

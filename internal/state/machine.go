@@ -544,6 +544,9 @@ func agree(h, o State) (State, bool) {
 	return "", false
 }
 
+// Changed is when what its signals say last changed.
+func (m *Machine) Changed() time.Time { return m.lastChange() }
+
 // lastChange is when the hook or OSC class last changed.
 func (m *Machine) lastChange() time.Time {
 	if m.oscSince.After(m.hookSince) {

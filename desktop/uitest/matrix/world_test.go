@@ -78,6 +78,8 @@ type about struct {
 	// Asks are what it asks in its window before it's ready, and the keys
 	// that answer.
 	Asks []ask
+	// Menus are commands that open a menu in its window.
+	Menus []string
 	// Env is what the login adds to the user's environment: a harness whose
 	// key is a variable has its login there.
 	Env map[string]string

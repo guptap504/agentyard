@@ -72,6 +72,25 @@ func TestScreenModes(t *testing.T) {
 	if m.alt {
 		t.Fatal("h then l: want main")
 	}
+	for in, want := range map[string]bool{
+		"\x1b[?1049l\x1b[?47h": true, "\x1b[?1047h": true, "\x1b[?47h\x1b[?47l": false,
+		"\x1b[?": false, "\x1b[?1049": false, "\x1b[?25h\x1b[?2026l\x1b[?10490h": false, "\x1b[?\x1b[?1049h": true,
+	} {
+		m = screenModes{}
+		if m.see([]byte(in)); m.alt != want {
+			t.Errorf("%q: alt %v", in, m.alt)
+		}
+	}
+}
+
+// Every output there is passes here.
+func BenchmarkScreenModes(b *testing.B) {
+	d := bytes.Repeat([]byte("\x1b[32mGet:\x1b[0m http://deb.debian.org/debian trixie/main arm64 libsomething\r\n"), 400)
+	b.SetBytes(int64(len(d)))
+	var m screenModes
+	for b.Loop() {
+		m.see(d)
+	}
 }
 
 func TestDetachKey(t *testing.T) {

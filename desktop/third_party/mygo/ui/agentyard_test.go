@@ -509,3 +509,26 @@ func TestBreaksWithATooltipUp(t *testing.T) {
 		t.Errorf("mended: %q", tt.Texts())
 	}
 }
+
+// A bar of unknown length shows for minutes: it paints 30 times a second,
+// not at the display's rate, and never stops.
+func TestUnknownProgressRate(t *testing.T) {
+	for _, hz := range []float32{60, 120} {
+		tt := NewTester(func() { ProgressBar(-1.0) }, 300, 100)
+		tt.h.hz = hz
+		tt.Advance(time.Second)
+		start, n := tt.Now(), 0
+		for tt.Now().Sub(start) < 10*time.Second {
+			at, ok := tt.due()
+			if !ok {
+				t.Fatalf("%v Hz: the bar stopped after %d frames", hz, n)
+			}
+			tt.frameAt(at)
+			n++
+		}
+		// (The tester draws as the timer fires, half a refresh early.)
+		if n < 250 || n > 420 || tt.h.frameRate != 30 {
+			t.Errorf("%v Hz: %d frames in 10 s, and the display told %v a second; want 30 a second", hz, n, tt.h.frameRate)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -395,4 +396,95 @@ func TestWindowFocusTold(t *testing.T) {
 	tt.SetFocused(false)
 	tt.SetFocused(true)
 	told("there and back without the focus", "")
+}
+
+// A program's output is read once for a frame however many pieces it comes
+// in, and the frame shows the last of it. With no frame coming, as in a
+// window out of sight, it's still read now and then.
+func TestOneRefreshAFrame(t *testing.T) {
+	loadLib(t)
+	term, _ := pair(t, Options{})
+	tt := newTester(func() { show(term) }, 600, 300)
+	tt.Frame()
+	tt.Frame()
+	shows := func() string { return fmt.Sprint(term.v.lines[0].key) }
+	// A piece alone, as a key's echo, is read at once.
+	n := term.v.refreshed
+	was := shows()
+	term.Feed([]byte("\r1"))
+	tt.Between(0)
+	if term.v.refreshed != n+1 || shows() == was {
+		t.Errorf("a piece alone: %d refreshes, want 1 at once", term.v.refreshed-n)
+	}
+	for i := range 500 {
+		term.Feed(fmt.Appendf(nil, "\r%d ", i))
+		tt.Between(0)
+	}
+	was = shows()
+	tt.Frame()
+	if n = term.v.refreshed - n; n > 2 {
+		t.Errorf("501 pieces before a frame: %d refreshes, want 2", n)
+	}
+	if shows() == was {
+		t.Error("the frame doesn't show what came before it")
+	}
+	was = shows()
+	tt.Frame()
+	if shows() != was {
+		t.Error("a frame late")
+	}
+	// No frame comes.
+	was = shows()
+	term.Feed([]byte("\rfirst"))
+	tt.Between(0)
+	term.Feed([]byte("\rthen "))
+	tt.Between(0)
+	n = term.v.refreshed
+	tt.Between(lateRefresh)
+	if term.v.refreshed == n || shows() == was {
+		t.Error("never read without a frame")
+	}
+}
+
+// The view of a terminal at rest reads nothing, and shows all there is in
+// the first frame after it.
+func TestRest(t *testing.T) {
+	loadLib(t)
+	term, _ := pair(t, Options{})
+	hidden := ui.NewSignal(false)
+	tt := newTester(func() {
+		ui.Column().Style(fill).Hidden(hidden.Get).Children(func() { show(term) })
+	}, 600, 300)
+	term.Feed([]byte("before"))
+	tt.Frame()
+	before := tt.Image()
+	term.Rest(true)
+	hidden.Set(true)
+	tt.Frame()
+	n := term.v.refreshed
+	for i := range 100 {
+		term.Feed(fmt.Appendf(nil, "\r\nline %d", i))
+		tt.Advance(20 * time.Millisecond)
+	}
+	if got := term.v.refreshed - n; got != 0 {
+		t.Errorf("%d refreshes at rest", got)
+	}
+	if !strings.Contains(term.Text(), "line 99") {
+		t.Error("it took no output at rest")
+	}
+	hidden.Set(false)
+	term.Rest(false)
+	tt.Tester.Frame()
+	first := tt.Image()
+	tt.Frame()
+	if !slices.Equal(first.Pix, tt.Image().Pix) || slices.Equal(first.Pix, before.Pix) {
+		t.Error("the first frame shown isn't up to date")
+	}
+	// Closed at rest, its view lets go of it.
+	term.Rest(true)
+	term.Close()
+	tt.Frame()
+	if len(term.v.lines) != 0 {
+		t.Error("a terminal closed at rest still shows")
+	}
 }

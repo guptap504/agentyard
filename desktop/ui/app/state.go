@@ -202,8 +202,12 @@ func (a *App) openRunning(x *core.Agent) {
 const maxProgress = 600
 
 // step keeps a step of the daemon's: a download's tick takes the place of
-// the one before.
+// the one before. A template's build says thousands of lines, which no view
+// shows: they'd take the places of its steps.
 func (a *App) step(e progress.Event) {
+	if e.Verbose() {
+		return
+	}
 	all := slices.Clone(a.Progress.Peek())
 	replaced := false
 	if e.Tick() {

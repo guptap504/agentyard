@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -521,5 +522,29 @@ func TestFindAndGoToLine(t *testing.T) {
 	clean(t, r, "finding again")
 	if k := keyboard(r); strings.Contains(k, "Go to line") || !strings.Contains(k, "Find") {
 		t.Errorf("finding again, the keyboard is on %s", k)
+	}
+}
+
+// Why a change matters stays in its dialog, however long its words are.
+func TestLongReasonOfAChange(t *testing.T) {
+	for _, widens := range []bool{true, false} {
+		for _, size := range [][2]float32{{2560, 1440}, {900, 460}} {
+			t.Run(fmt.Sprintf("%v, widens %v", size, widens), func(t *testing.T) {
+				r := rig(t, size[0], size[1], func(m *coretest.Mesh) {
+					m.Asks = map[string][]spec.RepoChange{"billing": {
+						{Key: "egress", Name: "Host it may reach", New: "db.example.com", Widens: true, Why: "it can send anything there"},
+						{Key: "model", Name: strings.Repeat("W", 300), Old: strings.Repeat("W", 300), New: strings.Repeat("M", 300), Widens: widens, Why: strings.Repeat("W", 300)},
+					}}
+				})
+				r.App.Open("billing")
+				r.Settle()
+				r.Has("Start billing with what it asks for?")
+				for range 6 { // all of it
+					clean(t, r, "scrolled")
+					at, _ := r.Find("Cancel")
+					r.Scroll(ui.Point{X: size[0] / 2, Y: at.Y - 100}, 0, 200)
+				}
+			})
+		}
 	}
 }

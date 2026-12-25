@@ -261,6 +261,14 @@ func runOne(ctx context.Context, cmd string, args []string, env Env) error {
 		return usagef("usage: agentyard %s <project>", cmd)
 	}
 	if err := env.checkAgents(args[0]); err != nil {
+		// One that mesh.yaml has no more runs until it's stopped, which only
+		// the daemon that runs knows of.
+		if d, derr := env.Dial(ctx, env.dir()); derr == nil {
+			if lc, ok := d.(lifecycler); ok && lc.Stop(ctx, args[0]) == nil {
+				fmt.Fprintf(env.Stdout, "%s: stopped (mesh.yaml has it no more, so it isn't started again)\n", args[0])
+				return nil
+			}
+		}
 		return err
 	}
 	lc, _, err := env.daemon(ctx)

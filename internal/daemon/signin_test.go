@@ -451,6 +451,23 @@ func TestOwnLoginInItsWindow(t *testing.T) {
 	soon(t, "unsaid", func() bool { return !h.live("one").OwnLogin })
 }
 
+// An agent that's to have a login of its own and has none says how to make
+// it, also when its harness shows no sign-in screen, and until it's made.
+func TestSaysHowToSignInFirst(t *testing.T) {
+	h := newSignHome(t, "projects:\n  one: { path: $U/one, harness: pi, auth: { pi: { mode: login } } }\n")
+	h.d.Up(context.Background(), []string{"one"})
+	soon(t, "said", func() bool { return strings.Contains(h.live("one").SignIn, "/login") })
+	s, _ := h.d.specOf("one")
+	a, _ := harness.Get("pi")
+	dir := filepath.Join(s.StateDir(h.home), "pi")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "auth.json"), []byte(`{"anthropic":{"type":"oauth","access":"x","refresh":"y","expires":1}}`), 0o600)
+	if !a.Auth().Host.Own(s.StateDir(h.home)) {
+		t.Fatal("no place of its login was found")
+	}
+	soon(t, "unsaid", func() bool { return h.live("one").SignIn == "" })
+}
+
 // TestLoginNeedEverywhere: the same check and question for every harness,
 // isolation level and mode.
 func TestLoginNeedEverywhere(t *testing.T) {

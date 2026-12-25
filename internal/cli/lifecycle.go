@@ -11,7 +11,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -517,8 +516,17 @@ func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile 
 // a busy laptop took 24 s.
 var startWait = 45 * time.Second
 
-// heldEnds is how long a daemon without a socket has to end by itself.
+// heldEnds is how long a daemon that holds the lock without a socket has to
+// answer (it's starting) or to be gone (it's ending).
 var heldEnds = 5 * time.Second
+
+// daemonEnds is how long a daemon that's asked to end has for it: it writes
+// what it has and closes its files.
+var daemonEnds = 10 * time.Second
+
+// stuckEnds is daemonEnds for one that has just left a question unanswered
+// for as long as the client waits: it may still end, but hardly will.
+var stuckEnds = 2 * time.Second
 
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
@@ -621,8 +629,8 @@ func runDiscard(ctx context.Context, args []string, env Env) error {
 	return nil
 }
 
-// runDaemonRestart is `agentyard daemon restart`: stop the daemon with
-// SIGTERM, which leaves the agents running (the next daemon adopts them),
+// runDaemonRestart is `agentyard daemon restart`: have the daemon end,
+// which leaves the agents running (the next daemon adopts them),
 // and start this binary's in its place, e.g. after an upgrade, when the
 // running one is an older build.
 func runDaemonRestart(ctx context.Context, args []string, env Env) error {
@@ -672,11 +680,19 @@ func runDaemonRestart(ctx context.Context, args []string, env Env) error {
 	return nil
 }
 
-// restartDaemon stops the running daemon (SIGTERM: agents keep running)
-// and starts this binary's. It returns the old daemon's pid (0: none ran).
-func (env Env) restartDaemon(ctx context.Context) (int, error) {
-	pid := 0
-	if src, err := env.Dial(ctx, env.dir()); err == nil {
+// stopDaemon ends the running daemon, not its agents, and returns its pid (0:
+// none ran).
+func (env Env) stopDaemon(ctx context.Context) (int, error) {
+	src, err := env.Dial(ctx, env.dir())
+	for end := time.Now().Add(heldEnds); err != nil && heldDaemon(env.dir()) && time.Now().Before(end); src, err = env.Dial(ctx, env.dir()) {
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	pid, within := 0, daemonEnds
+	if err == nil {
 		stuck := false
 		if st, ok := src.(statuser); ok {
 			s, err := st.Status(ctx)
@@ -684,60 +700,63 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 				pid = s.Daemon.PID
 			}
 		}
+		if stuck {
+			within = stuckEnds
+		}
 		if stuck && !heldDaemon(env.dir()) { // its pid file may be of another process by now
 			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it (lsof with that path names it) or remove that file, then try again", control.SocketPath(env.dir()))
 		}
-		if pid == 0 { // an older daemon without details: its pid file
-			b, _ := os.ReadFile(filepath.Join(env.dir(), "agentyardd.pid"))
-			pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	} else if src = nil; !heldDaemon(env.dir()) {
+		return 0, nil
+	}
+	if pid == 0 { // it doesn't say: its pid file
+		b, _ := os.ReadFile(daemon.PIDFile(env.dir()))
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+	}
+	if pid <= 0 {
+		return 0, errors.New("a daemon runs, but its pid is unknown: stop it with agentyard down")
+	}
+	if _, err := env.endDaemon(ctx, src, pid, within); err != nil {
+		return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
+	}
+	return pid, nil
+}
+
+// endDaemon has the daemon with this pid end: it's asked on its control
+// socket (src; nil: it has none), the same on every OS and by the user's
+// programs alone, and killed only if it still runs after within. A
+// kill loses what it hadn't written yet; killed says it came to that.
+func (env Env) endDaemon(ctx context.Context, src registry.Source, pid int, within time.Duration) (killed bool, err error) {
+	if lc, ok := src.(lifecycler); ok {
+		wctx, cancel := context.WithTimeout(ctx, within)
+		defer cancel()
+		// It may be gone before its answer is read; one that can't answer
+		// has the time all the same.
+		_ = lc.Shutdown(wctx)
+		if waitExited(wctx, pid) {
+			return false, nil
 		}
-		if pid <= 0 {
-			return 0, errors.New("a daemon answers, but its pid is unknown: stop it with agentyard down")
-		}
-		if err := terminate(pid); err != nil {
-			return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
-		}
-		deadline := time.Now().Add(20 * time.Second)
-		giveUp := time.Now().Add(5 * time.Second) // on a stuck one's ending by itself
-		for {
-			if _, err := env.Dial(ctx, env.dir()); errors.Is(err, registry.ErrNoDaemon) {
-				break
-			}
-			if stuck && time.Now().After(giveUp) {
-				if p, err := os.FindProcess(pid); err == nil {
-					p.Kill()
-				}
-				stuck = false
-			}
-			if time.Now().After(deadline) {
-				return 0, fmt.Errorf("the daemon (pid %d) is still answering 20 s after SIGTERM: see %s", pid, daemon.LogFile(env.dir()))
-			}
-			select {
-			case <-ctx.Done():
-				return 0, ctx.Err()
-			case <-time.After(100 * time.Millisecond):
-			}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
 	}
-	if pid == 0 && heldDaemon(env.dir()) { // it runs, and its socket is gone
-		b, _ := os.ReadFile(daemon.PIDFile(env.dir()))
-		if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid > 0 {
-			if err := terminate(pid); err != nil {
-				return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
-			}
-			// One that hangs in its start doesn't end by itself.
-			for end := time.Now().Add(heldEnds); heldDaemon(env.dir()); time.Sleep(50 * time.Millisecond) {
-				if ctx.Err() != nil {
-					return 0, ctx.Err()
-				}
-				if time.Now().After(end) {
-					if p, err := os.FindProcess(pid); err == nil {
-						p.Kill()
-					}
-					break
-				}
-			}
-		}
+	if err := killProcess(pid); err != nil && processAlive(pid) {
+		return true, err
+	}
+	wctx, cancel := context.WithTimeout(ctx, exitWait)
+	defer cancel()
+	if !waitExited(wctx, pid) {
+		return true, fmt.Errorf("it still runs %v after it was killed", exitWait)
+	}
+	return true, nil
+}
+
+// restartDaemon ends the running daemon (agents keep running) and starts
+// this binary's. It returns the old daemon's pid (0: none ran).
+func (env Env) restartDaemon(ctx context.Context) (int, error) {
+	pid, err := env.stopDaemon(ctx)
+	if err != nil {
+		return 0, err
 	}
 	if env.StartDaemon == nil {
 		return pid, errors.New("this agentyard can't start a daemon")

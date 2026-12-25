@@ -55,7 +55,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	}
 	var res wire.HookResult
 	var source, reason string
-	audited, was := p.Replayed, a.m.Last()
+	audited, was := p.Replayed, a.m.Last(statusOf(a.spec).HooksOnly())
 	for _, e := range evs {
 		a.m.Apply(state.Event{Event: e, At: at})
 		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)

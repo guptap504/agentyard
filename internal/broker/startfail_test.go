@@ -246,9 +246,15 @@ func TestStartFailStop(t *testing.T) {
 // made from isn't the one its spec comes to now (its git objects, a
 // program installed on the way): that looped four times a second.
 func TestWaitsForLoginOnce(t *testing.T) {
-	var asked atomic.Int64
+	var asked, looked atomic.Int64
 	var there atomic.Bool
 	h := newHarness(t, func(_ *harness, c *Config) {
+		// Before the plan it's asked about, or that has the login of before.
+		c.LoginAgain = func() {
+			if looked.Add(1) != asked.Load()+1 {
+				t.Error("the logins weren't looked at anew, once, before the plan")
+			}
+		}
 		c.Login = func(context.Context, *spec.Spec, *spec.Plan) *signin.Need {
 			if asked.Add(1); there.Load() {
 				return nil
@@ -271,8 +277,8 @@ func TestWaitsForLoginOnce(t *testing.T) {
 		h.advance(250 * time.Millisecond)
 		time.Sleep(2 * time.Millisecond)
 	}
-	if n := asked.Load(); n != 1 {
-		t.Errorf("tried %d times", n)
+	if n := asked.Load(); n != 1 || looked.Load() != n {
+		t.Errorf("tried %d times, looked for the login %d times", n, looked.Load())
 	}
 	if w := h.b.WaitingLogin(); len(w) != 1 || w[0].Agent != "backend" {
 		t.Fatalf("waiting: %+v", w)

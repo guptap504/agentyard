@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -493,21 +492,14 @@ func TestRestartStuckNotADaemon(t *testing.T) {
 	}
 }
 
-// A daemon that hangs in its start (it holds the lock, has no socket and
-// doesn't mind a SIGTERM) is ended by a restart.
+// A daemon that hangs in its start (it holds the lock and has no socket, so
+// it can't be asked to end) is killed by a restart.
 func TestRestartHeldInItsStart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("no SIGTERM")
-	}
-	cmd := exec.Command("/bin/sh", "-c", "trap '' TERM; echo ready; while :; do sleep 0.05; done")
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	cmd := exec.Command(os.Args[0], "-test.run=TestHangsHelper")
+	cmd.Env = append(os.Environ(), "AGENTYARD_TEST_HANG=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	out.Read(make([]byte, 6))
 	var gone atomic.Bool
 	go func() { cmd.Wait(); gone.Store(true) }()
 	was, ends := heldDaemon, heldEnds
@@ -525,6 +517,33 @@ func TestRestartHeldInItsStart(t *testing.T) {
 	if !gone.Load() {
 		cmd.Process.Kill()
 		t.Error("it still runs")
+	}
+}
+
+// TestHangsHelper is a process that doesn't end by itself.
+func TestHangsHelper(t *testing.T) {
+	if os.Getenv("AGENTYARD_TEST_HANG") != "" {
+		time.Sleep(time.Minute)
+	}
+}
+
+// One that was only starting, and comes to answer, is asked.
+func TestRestartWaitsForOneThatStarts(t *testing.T) {
+	d := &fakeUninstallDaemon{pid: 99, ends: true}
+	env, _, killed := uninstallEnv(t, d)
+	aliveUntilKilled(t, d, killed)
+	was, dial, n := heldDaemon, env.Dial, 0
+	heldDaemon = func(string) bool { return !d.gone() }
+	defer func() { heldDaemon = was }()
+	env.Dial = func(ctx context.Context, dir string) (registry.Source, error) {
+		if n++; n < 4 {
+			return nil, registry.ErrNoDaemon
+		}
+		return dial(ctx, dir)
+	}
+	env.StartDaemon = func(context.Context, string, string) error { return nil }
+	if pid, err := env.restartDaemon(context.Background()); err != nil || pid != 99 || d.asked != 1 || len(*killed) > 0 {
+		t.Errorf("pid %d, %v; asked %d times, killed %v", pid, err, d.asked, *killed)
 	}
 }
 

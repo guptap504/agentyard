@@ -211,11 +211,14 @@ func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOpti
 		case pid <= 0:
 			errs = append(errs, errors.New("the daemon didn't stop, and its pid is unknown"))
 		default:
-			if err := killProcess(pid); err != nil {
+			// The agents' stop didn't end, or the daemon's own.
+			switch killed, err := env.endDaemon(ctx, src, pid, daemonEnds); {
+			case err != nil:
 				errs = append(errs, fmt.Errorf("ending the daemon (pid %d): %w", pid, err))
-			} else {
+			case killed:
 				sayf("ended the daemon (pid %d): it didn't stop in %s", pid, o.Timeout)
-				waitAllExited(ctx, []int{pid})
+			default:
+				say("daemon: stopped")
 			}
 		}
 	}

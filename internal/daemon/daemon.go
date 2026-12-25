@@ -73,8 +73,8 @@ type Options struct {
 	Getenv    func(string) string
 	// UserEnv is the user's environment as harness logins are found in
 	// it (a key their login shell exports); nil: their login shell's, read
-	// at most once a minute, for the real daemon (o.Drivers nil), else
-	// Getenv.
+	// at most once a minute, for the real daemon (o.Drivers nil; on Windows
+	// what's stored for new programs, creds.NewProgramEnv), else Getenv.
 	UserEnv func(string) string
 	Log     io.Writer
 	// LogTTY says Log is a terminal (`agentyard daemon` in the
@@ -289,10 +289,17 @@ func Run(ctx context.Context, o Options) error {
 	// that dials this one and allows it (hosts.<this>.forward_login there).
 	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
 	userEnv := o.UserEnv
+	agentEnv := userEnv // what an unisolated agent gets of it
 	if userEnv == nil {
 		userEnv = o.Getenv
 		if o.Drivers == nil {
 			userEnv = creds.LoginShellEnv(func(ctx context.Context) (map[string]string, error) { return loginShellEnv(ctx, o.UserHome) }, time.Minute)
+			if creds.StoredVariable != nil {
+				agentEnv, userEnv = o.Getenv, creds.NewProgramEnv(o.Getenv, creds.StoredVariable) // no login shell: it gets this process's
+			}
+		}
+		if agentEnv == nil {
+			agentEnv = userEnv
 		}
 	}
 	if o.Run == nil {
@@ -386,7 +393,7 @@ func Run(ctx context.Context, o Options) error {
 		// never reaches an unisolated agent as it is (its launch keeps
 		// those variables): the daemon reuses it through the swap proxy.
 		for _, k := range h.BackendKeys {
-			if v := userEnv(k); v != "" && v != "0" && v != "false" {
+			if v := agentEnv(k); v != "" && v != "0" && v != "false" {
 				return true // a backend it signs in to itself (a cloud provider)
 			}
 		}
@@ -403,6 +410,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	if o.Drivers == nil || o.CheckLogins {
 		bcfg.Login, bcfg.AtSignIn = d.Login, d.AtSignIn
+	}
+	if loginCheck != nil {
+		bcfg.LoginAgain = loginCheck.Forget
 	}
 	bcfg.HostHarness = hostdrv.Harness{
 		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs},

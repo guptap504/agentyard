@@ -251,7 +251,7 @@ func fromEnv(h harness.HostEnv, id string) (harness.Login, error) {
 		if v == "" {
 			continue
 		}
-		m := harness.LoginMeta{Kind: harness.KindAPIKey, From: k + " in your login shell", Env: k, AuthMethod: id}
+		m := harness.LoginMeta{Kind: harness.KindAPIKey, From: k + " in " + harness.EnvPlace(h.GOOS()), Env: k, AuthMethod: id}
 		switch {
 		case k == "ANTHROPIC_AUTH_TOKEN":
 			m.Kind = harness.KindBearer

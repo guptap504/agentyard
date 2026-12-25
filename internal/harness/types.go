@@ -741,6 +741,15 @@ func OptionalFor(optional []string, model string) bool {
 	return len(optional) > 0 && (model == "" || slices.ContainsFunc(optional, func(p string) bool { return strings.HasPrefix(model, p) }))
 }
 
+// EnvPlace is where the user's variables are on goos (HostEnv.Getenv), for
+// "X in …": Windows stores them, with no login shell to set them up.
+func EnvPlace(goos string) string {
+	if goos == "windows" {
+		return "your environment variables"
+	}
+	return "your login shell"
+}
+
 // HostEnv is the host as a HostLogin.Find reads it: the user's own
 // account, never an agent's sandbox. Nothing it returns is logged.
 type HostEnv interface {
@@ -748,8 +757,9 @@ type HostEnv interface {
 	GOOS() string
 	// Home is the user's home directory.
 	Home() string
-	// Getenv is a variable of the user's login shell environment (the
-	// daemon's own where there's no login shell to read: Windows).
+	// Getenv is a variable of the user's environment as it is now: their
+	// login shell's, or on Windows, which has none, what a new program
+	// would get.
 	Getenv(key string) string
 	// ReadFile reads a file: an absolute path, or one under Home
 	// (slash-separated). A missing file is an fs.ErrNotExist error.

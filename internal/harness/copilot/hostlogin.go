@@ -50,7 +50,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 	for _, k := range tokenEnvs {
 		if v := strings.TrimSpace(h.Getenv(k)); v != "" {
 			l, err := tokenLogin(v)
-			l.From, l.Env = k+" in your login shell", k
+			l.From, l.Env = k+" in "+harness.EnvPlace(h.GOOS()), k
 			return l, err
 		}
 	}

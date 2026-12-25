@@ -34,6 +34,7 @@ type agent struct {
 	// whether applying it takes a new VM (newVM).
 	wantVM    wanted
 	spawned   *specSummary // what it was started from, to say what changed
+	ranIn     string       // the isolation of its last start ("" if not known): its spec may ask for another by now
 	createdAs string       // the agentyard.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.

@@ -236,7 +236,9 @@ func TestPendingChanges(t *testing.T) {
 	r.Refresh()
 	r.Has("harness claude → codex", "starts in the other one's place, with a conversation of its own")
 	r.Hasnt("0123456789ab", "VM")
-	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").Changes = []string{"isolation (default) → none", "model haiku → sonnet"} })
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		card(m, "api").Changes = []string{"isolation (default) → none", "model haiku → sonnet"}
+	})
 	r.Refresh()
 	r.Has("moves there with a new conversation")
 	r.Daemon.Update(func(m *coretest.Mesh) {

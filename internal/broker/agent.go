@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/clock"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -231,7 +232,7 @@ func (a *agent) setWant(s *spec.Spec, w wanted) {
 // ("" if its VM can stay: only the harness restarts). It's only known for
 // an agent this daemon (or one that recorded it) started.
 func (a *agent) newVM() string {
-	if a.wantVM.template == "" || a.spawned == nil {
+	if a.wantVM.template == "" || a.spawned == nil || a.ranIn == config.IsolationNone { // there's none to replace
 		return ""
 	}
 	if a.createdAs == "" {

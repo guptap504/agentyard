@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -77,9 +78,8 @@ func (s sshSettings) script(command string) string {
 	env := map[string]string{"HOME": s.Dir, "AGENTYARD_HOME": s.Dir + "/.agentyard", "SMOLVM_DATA_DIR": s.Dir + "/.smolvm", "XDG_CONFIG_HOME": s.Dir + "/.config",
 		"XDG_DATA_HOME": s.Dir + "/.local/share", "XDG_STATE_HOME": s.Dir + "/.local/state", "XDG_CACHE_HOME": s.Dir + "/.cache", "XDG_RUNTIME_DIR": s.Dir + "/.run",
 		"TMPDIR": s.Dir + "/.tmp", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/dev/null", "PATH": farPath, "SHELL": "/bin/sh"}
-	for k, v := range s.Env {
-		env[k] = v
-	}
+	maps.Copy(env, noContainers)
+	maps.Copy(env, s.Env)
 	var b strings.Builder
 	q := func(v string) string { return "'" + strings.ReplaceAll(v, "'", `'\''`) + "'" }
 	fmt.Fprintf(&b, "umask 077\nreal=$HOME\nexport MATRIX_REAL=$HOME\nD=%s\n", q(s.Dir))

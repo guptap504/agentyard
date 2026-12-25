@@ -363,7 +363,7 @@ func (w *world) try(c cell) row {
 	}
 	r.do("mesh.yaml", false, func() (string, error) { return "", w.inMesh(c, dir) })
 	if c.Login == "login" {
-		r.do("start", true, func() (string, error) { return w.signsIn(c) })
+		r.do("start", true, func() (string, error) { return w.signsIn(c, first) })
 	} else {
 		r.do("start", true, func() (string, error) { return w.ready(c, first) })
 	}
@@ -487,16 +487,16 @@ func (w *world) cantLogin(c cell) string {
 // back waits for an agent that was started again.
 func (w *world) back(c cell) (string, error) {
 	if c.Login == "login" {
-		return w.signsIn(c)
+		return w.signsIn(c, 3*time.Minute)
 	}
 	return w.ready(c, 2*time.Minute)
 }
 
 // signsIn waits for an agent that logs in by itself: its harness runs, shows
 // something, and has not taken the login this computer has.
-func (w *world) signsIn(c cell) (string, error) {
+func (w *world) signsIn(c cell, long time.Duration) (string, error) {
 	from, seen := w.logAt(), ""
-	err := w.until(3*time.Minute, "its own sign-in", func() (bool, string) {
+	err := w.until(long, "its own sign-in", func() (bool, string) {
 		ps, err := w.pids(c, "")
 		if err != nil || len(ps) == 0 {
 			card, _ := w.card(c.addr())
@@ -565,7 +565,12 @@ func (w *world) remove(c cell, dir string) error {
 	if err := w.noProcess(c, dir); err != nil {
 		return err
 	}
-	return w.leftovers(c)
+	return w.until(10*time.Second, "nothing left of it", func() (bool, string) { // a start under way is cancelled first
+		if err := w.leftovers(c); err != nil {
+			return false, err.Error()
+		}
+		return true, ""
+	})
 }
 
 const mate = "mate"

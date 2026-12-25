@@ -70,10 +70,10 @@ type Front struct {
 	Dir string
 	// Keys are the logins' fake keys, with a name each.
 	Keys map[string]string
-	// Placeholder, if set, is the secret that a VM's placeholder stands for,
-	// "" if it knows of none: smolvm swaps it only on a VM's direct way to a
-	// provider, not on its way here.
-	Placeholder func(string) string
+	// Placeholder, if set, is the secret that smolvm would send to host in
+	// place of a VM's placeholder, "" if it knows of none: smolvm does so only
+	// on a VM's direct way to a provider, not on its way here.
+	Placeholder func(host, placeholder string) string
 	// Peers are the agents that "ask-<peer>" sends a task to.
 	Peers []string
 	// Pass, when set, is which hosts the proxy tunnels to, played or not.
@@ -303,7 +303,7 @@ func (f *Front) key(r *http.Request) string {
 			return n
 		}
 		if f.Placeholder != nil {
-			if n, ok := f.Keys[f.Placeholder(v)]; ok {
+			if n, ok := f.Keys[f.Placeholder(r.Host, v)]; ok {
 				return n
 			}
 		}

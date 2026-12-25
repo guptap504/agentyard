@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -292,5 +293,90 @@ func TestDeadLaunchWindowsDontPileUp(t *testing.T) {
 	}
 	if got := windows(); !slices.Equal(got, []string{"notes"}) {
 		t.Errorf("stopped: windows %q", got)
+	}
+}
+
+// A harness that is dead before Rex answers with its window's block: its
+// child_exited comes before anyone could know whose it is. It's said within
+// a second or so all the same, in a new session and in one that's watched
+// already, and one that can't be run at all isn't started twice.
+func TestLaunchDeadAtOnce(t *testing.T) {
+	long := make([]string, 500)
+	for i := range long {
+		long[i] = fmt.Sprint("line ", i)
+	}
+	for _, c := range []struct {
+		name     string
+		code     int
+		says     []string
+		launches int // of the second start, which continues
+		want     string
+	}{
+		{"code 0 saying nothing", 0, []string{""}, 2, "(code 0)"},
+		{"code 1", 1, []string{"broken here"}, 2, "(code 1)"},
+		{"a signal", -1, []string{"Segmentation fault"}, 2, "(killed by a signal)"},
+		{"more than the window holds", 3, long, 2, "line 499"},
+		{"a missing program", 127, []string{"agentyard guest launch: exec: claude: not found"}, 1, "(code 127)"},
+		{"no permission to run it", 126, []string{"sh: 1: claude: Permission denied"}, 1, "(code 126)"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log eventLog
+			h := newHarness(t, withEvents(&log))
+			cl := h.claude("backend")
+			h.mu.Lock()
+			cl.crashes, cl.crash, cl.atOnce, cl.code = 100, c.says, true, c.code
+			h.mu.Unlock()
+			for i, launches := range []int{1, c.launches} {
+				n := h.claude("backend").launches
+				from := h.clk.Now()
+				if err := h.b.Up("backend"); err != nil {
+					t.Fatal(err)
+				}
+				var fail *progress.Event
+				eventually(t, "the start's failure", func() bool {
+					h.advance(100 * time.Millisecond)
+					for _, e := range log.take("backend") {
+						if e.Final() && e.Status == progress.Fail {
+							fail = &e
+						}
+					}
+					return fail != nil
+				})
+				if took := h.clk.Now().Sub(from); took > 5*time.Second {
+					t.Errorf("start %d: said after %s", i+1, took)
+				}
+				if !strings.Contains(fail.Msg, c.want) {
+					t.Errorf("start %d: %q, want %q in it", i+1, fail.Msg, c.want)
+				}
+				if st := h.state("backend"); st != state.Error {
+					t.Errorf("start %d: it's %s afterwards", i+1, st)
+				}
+				if got := h.claude("backend").launches - n; i > 0 && got != launches {
+					t.Errorf("start %d launched it %d times, want %d", i+1, got, launches)
+				}
+				h.b.mu.Lock() // the next start continues, as one with a conversation does
+				h.b.agents["backend"].fresh = false
+				h.b.mu.Unlock()
+			}
+		})
+	}
+}
+
+// A harness that takes long to come up isn't dead.
+func TestSlowLaunchIsLeftAlone(t *testing.T) {
+	h := newHarness(t)
+	h.claude("backend").late = 25 * time.Second
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	for range 240 {
+		h.advance(100 * time.Millisecond)
+		if st := h.state("backend"); st == state.Error || st == state.Stopped && h.claude("backend").launches > 0 {
+			t.Fatalf("it's %s while it starts", st)
+		}
+	}
+	eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+	if n := h.claude("backend").launches; n != 1 {
+		t.Errorf("launched %d times", n)
 	}
 }

@@ -39,6 +39,7 @@ type sshSettings struct {
 	SSH    string            // the real one; "" runs the command on this computer
 	Target string            // the only machine it goes to, by the test's name for it
 	Host   string            // what the real ssh calls it
+	There  string            // on a Windows machine, this test's program there, which takes the commands
 	Config string            // the real ssh's config file; "" for the user's
 	Agent  string            // the ssh agent's socket, for the real ssh alone
 	Dir    string            // the home of all that runs there
@@ -47,7 +48,45 @@ type sshSettings struct {
 	CPU    string            // and its CPUQuota
 }
 
-func (f *far) in(p ...string) string { return path.Join(append([]string{f.set.Dir}, p...)...) }
+func (f *far) in(p ...string) string {
+	return path.Join(append([]string{filepath.ToSlash(strings.ReplaceAll(f.set.Dir, `\`, "/"))}, p...)...)
+}
+
+// typed is a path there as its user types it.
+func (f *far) typed(at string) string {
+	if f.set.There != "" {
+		return strings.ReplaceAll(at, "/", `\`)
+	}
+	return at
+}
+
+func (s sshSettings) confined() string {
+	if s.There != "" {
+		return s.confinedWin()
+	}
+	return confined(s.Dir)
+}
+
+// scpAsSSH is an scp command line as ssh's that writes the file there, and
+// the file.
+func scpAsSSH(s sshSettings, args []string) ([]string, string, error) {
+	if len(args) < 3 || args[len(args)-3] != "--" {
+		return nil, "", errors.New("not an scp command of agentyard's")
+	}
+	host, to, ok := strings.Cut(args[len(args)-1], ":")
+	if !ok || !filepath.IsLocal(to) || strings.ContainsAny(to, `\:`) {
+		return nil, "", errors.New("that isn't in the throwaway home")
+	}
+	var opts []string
+	for _, a := range args[:len(args)-3] {
+		if a == "-P" {
+			a = "-p"
+		}
+		opts = append(opts, a)
+	}
+	at := quote(to)
+	return append(append(opts, "-T", "--", host), inSh+b64("mkdir -p \"$(dirname "+at+")\" && cat > "+at)), args[len(args)-2], nil
+}
 
 // confined says why dir can't be the home over there, "" if it can.
 func confined(dir string) string {
@@ -101,6 +140,9 @@ func (s sshSettings) script(command string) string {
 // line is script for the far side's login shell, whichever that is: no
 // character in it means anything to sh, zsh or fish but what's plain.
 func (s sshSettings) line(command string) string {
+	if s.There != "" {
+		return s.thereLine(command)
+	}
 	code := func(x string) string {
 		return `/bin/sh -c 'eval "$(echo ` + base64.StdEncoding.EncodeToString([]byte(x)) + ` | base64 -d)"'`
 	}
@@ -192,6 +234,12 @@ func sshStub(args []string) int {
 	if err != nil {
 		return no(err)
 	}
+	if isWindows && len(args) == 1 && args[0] == "setup" {
+		if err := setThere(self); err != nil {
+			return no(err)
+		}
+		return 0
+	}
 	var s sshSettings
 	b, err := os.ReadFile(filepath.Join(filepath.Dir(self), "ssh.json"))
 	if err != nil {
@@ -207,8 +255,23 @@ func sshStub(args []string) int {
 		fmt.Fprintln(os.Stderr, "OpenSSH_9.9 (the test's)")
 		return 0
 	}
-	if why := confined(s.Dir); why != "" {
+	scp := filepath.Base(self) == "scp"
+	if scp && s.There == "" {
+		return no(errors.New("scp isn't in this test"))
+	}
+	if why := s.confined(); why != "" {
 		return no(fmt.Errorf("%s can't be the home there: %s", s.Dir, why))
+	}
+	file := os.Stdin
+	if scp { // … -- file far:path, which goes as a command's input
+		var to string
+		if args, to, err = scpAsSSH(s, args); err != nil {
+			return no(err)
+		}
+		if file, err = os.Open(to); err != nil {
+			return no(err)
+		}
+		defer file.Close()
 	}
 	opts, target, command, forwards, noCommand, err := parseSSH(args)
 	if err != nil {
@@ -244,10 +307,11 @@ func sshStub(args []string) int {
 		cmd.Env = append(os.Environ(), "SSH_AUTH_SOCK="+s.Agent)
 	}
 	// As ssh itself: with a child, whoever kills this one leaves that running.
-	if err := become(cmd); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+	if scp { // whose input is a file
+	} else if err := become(cmd); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 		return no(err)
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = file, os.Stdout, os.Stderr
 	if isWindows { // through this one: ssh ends when whoever started it kills this
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = struct{ io.Reader }{os.Stdin}, struct{ io.Writer }{os.Stdout}, struct{ io.Writer }{os.Stderr}
 		cmd.WaitDelay = time.Second // its input may stay open

@@ -214,6 +214,11 @@ func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, no
 	if st.State != "clear" && (hs.ReadyByStatus && a.m.Starting() || b.upByStatus(a, hs, now)) {
 		b.startedByStatus(a, st.State, st.Kind, now, now)
 	}
+	if was, _ := a.m.Status(); st.State != "blocked" {
+		a.menu = false
+	} else if was != state.Blocked { // not a question of its own, whose window you've typed nothing in since it's idle
+		a.menu = a.m.State(now) == state.Idle && a.lastKey.After(a.m.Changed()) && now.Sub(a.lastKey) < b.cfg.Options.TypingQuiet
+	}
 	a.m.Apply(state.OSC{State: st.State, Kind: st.Kind, Msg: st.Msg, At: now, BlocksAlone: hs.BlocksAlone})
 }
 

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/driver/rex"
 )
 
 // state is the folder agentyard keeps for an agent; its harness's processes
@@ -64,12 +66,16 @@ func (w *world) of(c cell) ([]proc, error) {
 // inRex is the PIDs of the programs in an agent's windows, none if it has no
 // session.
 func (w *world) inRex(session string) map[int]bool {
+	if w.far != nil && w.far.win { // its agents are all there
+		return rexPids(rexAt(filepath.Join(w.far.set.Dir, w.far.home)), session)
+	}
+	return rexPids(w.rex(), session)
+}
+
+func rexPids(r *rex.Driver, session string) map[int]bool {
 	ctx, done := context.WithTimeout(context.Background(), 20*time.Second)
 	defer done()
-	r, out := w.rex(), map[int]bool{}
-	if w.far != nil && w.far.win { // its agents are all there
-		r = rexAt(filepath.Join(w.far.set.Dir, w.far.home))
-	}
+	out := map[int]bool{}
 	id, ok, err := r.FindSession(ctx, session)
 	if err != nil || !ok {
 		return out

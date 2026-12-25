@@ -107,6 +107,10 @@ func (w *world) asks(t *testing.T, c cell) row {
 			return r.row
 		}
 		r.do("asks nothing", false, func() (string, error) { return w.hello(c) })
+		if len(w.about[c.Harness].Menus) > 0 {
+			r.do("link", false, func() (string, error) { return "", errors.Join(w.link(c.addr(), mate), w.far.allow(mate, c.Name)) })
+		}
+		w.ownMenus(r, c)
 		return r.row
 	}
 	// needs: it does all the while, in the list and in the app's own count.
@@ -184,7 +188,81 @@ func (w *world) asks(t *testing.T, c cell) row {
 		})
 	})
 	r.do("hello", false, func() (string, error) { return w.hello(c) })
+	w.ownMenus(r, c)
 	return r.row
+}
+
+func (w *world) ownMenus(r *ran, c cell) {
+	for _, m := range w.about[c.Harness].Menus {
+		r.do(m, false, func() (string, error) { return w.ownMenu(c, m) })
+	}
+}
+
+// ownMenu opens a menu of its harness in the agent's window, by its command:
+// that's no news, and the user isn't told of it. A task sent meanwhile waits
+// for it to close where its status tells of it, and then it needs the user.
+func (w *world) ownMenu(c cell, command string) (string, error) {
+	before, _ := w.screenOf(c)
+	if err := w.types(c.addr(), command); err != nil {
+		return "", err
+	}
+	time.Sleep(500 * time.Millisecond) // for its list of commands
+	if err := w.types(c.addr(), "", "Enter"); err != nil {
+		return "", err
+	}
+	quiet := func(long time.Duration) error {
+		for end := time.Now().Add(long); time.Now().Before(end); time.Sleep(150 * time.Millisecond) {
+			card, err := w.card(c.addr())
+			if err != nil {
+				return err
+			}
+			if card.State != state.Idle {
+				return fmt.Errorf("%s (%s) in a menu you opened", card.State, reason(card))
+			}
+			if t := w.texts(); strings.Contains(t, "needs you") || strings.Contains(t, "need you") {
+				return errors.New("the app says that somebody needs you: " + tail(t, 500))
+			}
+		}
+		return nil
+	}
+	if err := quiet(8 * time.Second); err != nil {
+		w.picture("menu-" + c.Name)
+		return "", err
+	}
+	menu, _ := w.screenOf(c)
+	if menu == before {
+		return "", errors.New("no menu: " + tail(menu, 400))
+	}
+	w.picture("menu-" + c.Name)
+	from := w.logAt()
+	if err := w.types(mate, "ask-"+c.addr(), "Enter"); err != nil {
+		return "", err
+	}
+	done := func() bool { return strings.Contains(w.log(from), `\"status\":\"completed\"`) }
+	failed := func() bool { return strings.Contains(w.log(from), `\"status\":\"failed\"`) }
+	if err := w.until(30*time.Second, "it needs you once a task waits, or the task done", func() (bool, string) {
+		card, err := w.card(c.addr())
+		return done() || failed() || err == nil && card.State == state.Blocked, string(card.State)
+	}); err != nil {
+		return "", err
+	}
+	if done() { // its status says idle in there, so it got the task
+		return "read as idle, and took the task: " + tail(menu, 150), nil
+	}
+	if failed() { // the same, and typing it there did nothing: the sender is told
+		return "read as idle, and the task couldn't be delivered: " + tail(menu, 150), w.types(c.addr(), "", "Escape")
+	}
+	time.Sleep(5 * time.Second)
+	if now, _ := w.screenOf(c); now != menu {
+		return "", errors.New("something was typed into the menu: " + tail(now, 500))
+	}
+	if err := w.types(c.addr(), "", "Escape"); err != nil {
+		return "", err
+	}
+	return "held the task: " + tail(menu, 150), w.until(time.Minute, "the task done", func() (bool, string) {
+		s, _ := w.screenOf(c)
+		return done(), tail(s, 400)
+	})
 }
 
 func reason(c registry.Card) state.Reason {

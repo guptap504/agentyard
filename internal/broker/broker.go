@@ -607,7 +607,11 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if st == state.Blocked && why == state.ReasonNone && !a.atSignIn && !a.ownLogin && a.m.OSCKind() == "auth" {
 		why = state.ReasonLoginRefused
 	}
-	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
+	in := a.inbox()
+	if a.menu && st == state.Blocked && why == state.ReasonNone && in.Total() == 0 {
+		st = state.Idle // in a menu of yours, which is no news until a task waits for it to close
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: in, StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
 	if st != state.Stopped {
 		l.SignIn, l.LoginEnded = a.signIn, a.loginEnded
 	}

@@ -112,6 +112,7 @@ func TestQuestionAtFirstStart(t *testing.T) {
 	if err := h.b.Up("backend"); err != nil {
 		t.Fatal(err)
 	}
+	h.keys("backend", "\r") // your answer to an earlier question (the folder's trust), just now
 	for h.state("backend") != state.Idle {
 		h.advance(50 * time.Millisecond)
 	}
@@ -142,6 +143,62 @@ func TestQuestionAtFirstStart(t *testing.T) {
 	}
 	if blocks != 1 {
 		t.Errorf("blocked %d times in Activity, want 1", blocks)
+	}
+}
+
+// A menu you open yourself (/model) while it's idle is blocked to its status
+// too: no news to you, until a task waits for you to close it. Nothing is
+// typed into it.
+func TestMenuOfYourOwn(t *testing.T) {
+	var log eventLog
+	h := newHarness(t, withEvents(&log))
+	h.up("frontend")
+	h.up("backend")
+	blk := h.claude("backend").block
+	log.takeAll("backend")
+	live := func() registry.Live {
+		l, _ := h.b.Live(context.Background())
+		return l["backend"]
+	}
+	h.keys("backend", "/model\r")
+	h.advance(300 * time.Millisecond)
+	h.rex.Status(blk, "blocked", "question")
+	for range 20 {
+		h.advance(time.Second)
+		if l := live(); l.State != state.Idle {
+			t.Fatalf("backend = %s (%s) in a menu you opened", l.State, l.StateReason)
+		}
+	}
+	for _, e := range log.takeAll("backend") {
+		if strings.HasPrefix(e.Msg, "blocked") {
+			t.Errorf("Activity: %s", e.Msg)
+		}
+	}
+	sendNoWait(h, "frontend", "backend", "do it")
+	for range 10 {
+		h.advance(2 * time.Second)
+		if l := live(); l.State != state.Blocked || l.Inbox.AwaitingAccept != 0 {
+			t.Fatalf("backend = %s, %+v with a task waiting for the menu to close", l.State, l.Inbox)
+		}
+		if p := h.pastes("backend"); len(p) != 0 {
+			t.Fatalf("typed into the menu: %q", p)
+		}
+	}
+	h.keys("backend", "\x1b")
+	h.rex.Status(blk, "idle", "")
+	h.advance(10 * time.Second)
+	if p := h.pastes("backend"); len(p) != 1 {
+		t.Fatalf("after the menu closed: %q", p)
+	}
+	// One of its own later needs you, though you were in its window before.
+	h.advance(time.Minute)
+	h.hookAt("backend", "Stop", nil)
+	h.rex.Status(blk, "done", "")
+	h.advance(10 * time.Second)
+	h.rex.Status(blk, "blocked", "question")
+	h.advance(time.Second)
+	if l := live(); l.State != state.Blocked {
+		t.Fatalf("backend = %s at a question of its own", l.State)
 	}
 }
 

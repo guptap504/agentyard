@@ -73,6 +73,9 @@ type agent struct {
 	// input box, which a delivery mustn't type into.
 	lastKey time.Time
 	unsent  bool
+	// menu: what its status says it's blocked on is one you opened (/model),
+	// while it was idle.
+	menu    bool
 	badge   string // the badge last written (an OSC 7501 sequence); "" = none
 	failure string // a delivery failure to badge until the next success
 	tty     string // the harness's pty, from its SessionStart hook; "" until then (cleared at every spawn)

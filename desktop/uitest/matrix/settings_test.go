@@ -222,12 +222,11 @@ func (w *world) again(c cell, dir string, long time.Duration) error {
 	}
 	_ = os.WriteFile(w.in("t", "answer"), []byte("0"), 0o600) // "Restart with a new VM?", if it asks
 	defer os.Remove(w.in("t", "answer"))
-	title := "Restart " + c.addr()
-	if err := w.show(c.Name); err != nil {
-		return err
-	}
-	if err := w.palettePick(title); err != nil {
-		return err
+	if err := w.palette(c.addr(), "Restart "+c.addr()); err != nil {
+		w.clear()
+		if err2 := w.palette(c.addr(), "Restart with a new VM "+c.addr()); err2 != nil {
+			return errors.Join(err, err2)
+		}
 	}
 	if err := w.until(long, "another process", func() (bool, string) {
 		now, err := w.pids(c, dir)

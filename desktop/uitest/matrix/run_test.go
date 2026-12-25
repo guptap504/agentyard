@@ -247,7 +247,8 @@ func (w *world) hello(c cell) (string, error) {
 			note = "Enter had to be pressed twice"
 			_ = w.types(c.addr(), "", "Enter")
 		}
-		return strings.Contains(s, "pong one"), tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
+		// A restarted one shows its old answers too, so it must have asked.
+		return strings.Contains(s, "pong one") && w.askedModel(from, "ping-one") != "", tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
 	})
 	return note, err
 }

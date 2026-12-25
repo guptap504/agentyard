@@ -330,11 +330,11 @@ func TestPendingChanges(t *testing.T) {
 	stale := true
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		c := card(m, "api")
-		c.Stale, c.Changes = &stale, []string{"model", "egress"}
+		c.Stale, c.Changes = &stale, []string{"model", "egress +a.example"}
 	})
 	r.Refresh()
 	r.Go("api")
-	r.Has("Changed since it started:", "model, egress", "goes on with its conversation, and the other tabs stay open")
+	r.Has("Changed since it started:", "model, network access to a.example", "goes on with its conversation, and the other tabs stay open")
 	r.Shots("strip-restart")
 	r.Daemon.Update(func(m *coretest.Mesh) { card(m, "api").NewVM = "its ports changed" })
 	r.Refresh()

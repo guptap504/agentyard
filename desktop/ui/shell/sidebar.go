@@ -140,7 +140,7 @@ func (sh *Shell) group(host string) {
 				}
 			})
 			if host == "" {
-				sh.small(icon.Lead, "Add an orchestrator: an agent that coordinates and manages your projects", "", func() { a.AddOrchestrator.Set(true) })
+				sh.small(icon.Lead, "Add an orchestrator: an agent that plans across your projects and hands their agents the work", "", func() { a.AddOrchestrator.Set(true) })
 				sh.small(icon.Plus, "Add a project", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
 			} else {
 				sh.small(icon.Settings2, host+": isolation and login", "", func() { a.HostSheet.Set(host) })

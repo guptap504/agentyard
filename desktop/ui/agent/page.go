@@ -402,7 +402,7 @@ func changedSpec(all []string) string {
 	var out []string
 	for _, c := range all {
 		if !strings.HasPrefix(c, "template ") {
-			out = append(out, c)
+			out = append(out, forms.ChangeWords(c))
 		}
 	}
 	switch {

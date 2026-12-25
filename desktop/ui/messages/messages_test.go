@@ -197,6 +197,9 @@ func TestTraces(t *testing.T) {
 	if r.Daemon.Called("Kill tr-4") {
 		t.Error("killed it though the user said no")
 	}
+	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "every task that came of it") {
+		t.Errorf("asked %+v", q)
+	}
 	r.Sys.Answer = func(native.Question) int { return 0 }
 	r.Click("Kill trace")
 	r.Called("Kill tr-4")

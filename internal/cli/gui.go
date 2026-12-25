@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/daemon"
@@ -138,21 +139,22 @@ func (g *GUI) OpenRunning(ctx context.Context, agent string) (Target, error) {
 }
 
 func (g *GUI) opened(ctx context.Context, src registry.Source, agent string, res control.OpenResult) (Target, error) {
-	addr := res.RexServer
+	t := Target{Addr: res.RexServer, SessionID: res.SessionID, Session: res.Session, Started: res.Started}
+	var wins []ui.Window
+	var err error
 	if res.RemoteHost != "" {
 		// Its machine opened it on its own Rex server: reach that over ssh.
-		var err error
-		if addr, err = g.rexOn(ctx, res.RemoteHost, res.RexServer); err != nil {
+		t.host, t.remote = res.RemoteHost, res.RexServer
+		var there bool
+		if t, wins, there, err = g.through(ctx, t); !there {
 			return Target{}, err
 		}
-	} else if addr == "" { // an older daemon: its own server
-		addr = g.b.env.daemonRex(ctx, src)
+	} else {
+		if t.Addr == "" { // an older daemon: its own server
+			t.Addr = g.b.env.daemonRex(ctx, src)
+		}
+		wins, err = g.windows(ctx, t)
 	}
-	t := Target{Addr: addr, SessionID: res.SessionID, Session: res.Session, Started: res.Started}
-	if res.RemoteHost != "" {
-		t.host, t.remote = res.RemoteHost, res.RexServer
-	}
-	wins, err := g.windows(ctx, t)
 	if err != nil {
 		return t, err
 	}
@@ -178,15 +180,38 @@ func (g *GUI) rexOn(ctx context.Context, host, remote string) (string, error) {
 	return g.tunnels.rexTunnel(ctx, g.b.env, *h, remote)
 }
 
+// through is t with the way to its machine's server made, unless there is one
+// that works, and its windows. there is false when that failed, with why;
+// else err is what the server said.
+func (g *GUI) through(ctx context.Context, t Target) (_ Target, wins []ui.Window, there bool, err error) {
+	for again := false; ; again = true {
+		if t.Addr, err = g.rexOn(ctx, t.host, t.remote); err != nil {
+			return t, nil, false, err
+		}
+		at := time.Now()
+		look, cancel := ctx, context.CancelFunc(func() {})
+		if !again {
+			look, cancel = context.WithTimeout(ctx, tunnelWait)
+		}
+		wins, err = g.windows(look, t)
+		hung := err != nil && look.Err() != nil && ctx.Err() == nil
+		cancel()
+		if !hung {
+			return t, wins, true, err
+		}
+		g.tunnels.drop(t.host, at)
+	}
+}
+
 // Reach is t with a server that can be reached: the way to another machine's
 // ends with the connection, and is made again.
 func (g *GUI) Reach(ctx context.Context, t Target) (Target, error) {
 	if t.host == "" {
 		return t, nil
 	}
-	addr, err := g.rexOn(ctx, t.host, t.remote)
-	if err == nil {
-		t.Addr = addr
+	t, _, there, err := g.through(ctx, t)
+	if there {
+		return t, nil // what the server says of the session, attaching hears too
 	}
 	return t, err
 }

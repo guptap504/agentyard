@@ -114,7 +114,8 @@ func (s sshSettings) line(command string) string {
 	}
 	return code("export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$(id -u)}\n" +
 		"systemd-run --user --scope -q --slice=" + slice + " -- true && systemctl --user set-property --runtime " + slice + " " + props + " || { echo 'matrix: no limits can be set here' >&2; exit 98; }\n" +
-		"exec systemd-run --user --scope -q --slice=" + slice + " -- " + inner + "\n")
+		// As in a login: one process that runs out of memory doesn't end the rest.
+		"exec systemd-run --user --scope -q -p OOMPolicy=continue --slice=" + slice + " -- " + inner + "\n")
 }
 
 // parse reads an ssh command line as agentyard writes them.

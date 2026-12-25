@@ -15,17 +15,25 @@ import (
 
 const farUse = "matrix-use"
 
-// useThere is that program: args are the home there. It ends with its input.
+// useThere is that program: args are the home there, then an agent whose
+// programs Rex knows are to be listed by PID; else it samples, and ends with
+// its input.
 func useThere(args []string) int {
-	if len(args) != 1 || confined(args[0]) != "" {
+	if len(args) == 0 || confined(args[0]) != "" {
 		return 2
+	}
+	home := args[0]
+	w := &world{dir: home, bin: home + "/.agentyard/bin/agentyard", dirs: map[string]string{"h": home, "m": home + "/.agentyard", "v": home + "/.smolvm", "a": home + "/.tmp"}}
+	if len(args) > 1 {
+		for pid := range w.inRex(args[1]) {
+			fmt.Println(pid)
+		}
+		return 0
 	}
 	go func() {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}()
-	home := args[0]
-	w := &world{dir: home, bin: home + "/.agentyard/bin/agentyard", dirs: map[string]string{"h": home, "m": home + "/.agentyard", "v": home + "/.smolvm", "a": home + "/.tmp"}}
 	s := &sampler{w: w, out: os.Stdout, began: time.Now()}
 	for i := 0; ; i++ {
 		s.once(i%15 == 0)

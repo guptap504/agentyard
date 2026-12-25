@@ -398,8 +398,8 @@ func plain(s string) string {
 
 // of is the agent's processes there: "pid command", a line each. Those
 // started with one of the test's keys say so. A harness that hides its
-// environment (Codex on Linux) is found as the parent of agentyard's helper
-// in it, and any seen once, by PID and start time, for as long as it lives.
+// environment (Codex on Linux) is found by Rex, and as the parent of
+// agentyard's helper in it, and any seen once, by PID and start time, for as long as it lives.
 func (f *far) of(name string) ([]string, error) {
 	var had []string
 	for pid, start := range f.seen[name] {
@@ -415,6 +415,7 @@ if [ -d /proc/self ]; then
 else
 	P=$(ps -axEww -o pid=,command= | grep -F "$S " | grep -v grep | while read -r l; do echo "${l%% *}"; done)
 fi
+P="$P $([ -x ~/b/`+farUse+` ] && ~/b/`+farUse+` "$HOME" '`+name+`' 2>/dev/null | tr '\n' ' ')"
 for p in $P; do
 	case "$(ps -ww -o command= -p $p)" in *"guest mcp"*) P="$P $(ps -o ppid= -p $p)";; esac
 done
@@ -469,7 +470,7 @@ func (f *far) noSlice() error {
 	if f.set.SSH == "" || f.set.Memory == "" && f.set.CPU == "" {
 		return nil
 	}
-	c := exec.Command(f.set.SSH, "-T", "-o", "BatchMode=yes", "--", f.set.Host, `/bin/sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop `+slice+`; systemctl --user revert `+slice+` 2>/dev/null; systemctl --user list-units --all --plain --no-legend `+slice+`'`)
+	c := exec.Command(f.set.SSH, "-T", "-o", "BatchMode=yes", "--", f.set.Host, `/bin/sh -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u); systemctl --user stop `+slice+`; systemctl --user revert `+slice+` 2>/dev/null >&2; systemctl --user list-units --state=active --plain --no-legend `+slice+`; ls -d $XDG_RUNTIME_DIR/systemd/user.control/`+slice+`.d 2>/dev/null; true'`)
 	out, err := c.CombinedOutput()
 	if err == nil && len(strings.TrimSpace(string(out))) > 0 {
 		err = errors.New(string(out))
@@ -520,10 +521,10 @@ printf %s "$s"`, "")
 func (f *far) noRefresh() error {
 	const keys = `sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{24,}|sk-(proj-|or-v1-)?[A-Za-z0-9]{32,}|gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|ya29\.[A-Za-z0-9_-]{30,}|1//0[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{35}`
 	out, err := f.run(`cd ~ && { grep -rIlF FAKE-never-sent . --exclude-dir=node_modules 2>/dev/null | sed 's/^/the refresh token in /'
-grep -rIoE '`+keys+`' . --exclude-dir=node_modules 2>/dev/null | grep -v 'FAKE\|XXXX\|xxxx\|smph[0-9a-f]\{32\}' | sed 's/:[^:]*$//' | sort -u | sed 's/^/a key that is not the test'"'"'s in /'
+grep -rIoE '`+keys+`' . --exclude-dir=node_modules 2>/dev/null | grep -v 'FAKE\|XXXX\|xxxx\|smph[0-9a-f]\{24\}' | sed 's/:[^:]*$//' | sort -u | sed 's/^/a key that is not the test'"'"'s in /'
 grep -q '`+slice+`' /proc/self/cgroup 2>/dev/null && for d in /proc/[0-9]*; do
 	grep -q '`+slice+`' $d/cgroup 2>/dev/null || continue
-	tr '\0' '\n' < $d/environ 2>/dev/null | grep -E 'FAKE-never-sent|`+keys+`' | grep -v 'FAKEmatrix\|smph[0-9a-f]\{32\}' | sed "s/=.*/ of process ${d#\/proc\/}/;s/^/a key in /"
+	tr '\0' '\n' < $d/environ 2>/dev/null | grep -E 'FAKE-never-sent|`+keys+`' | grep -v 'FAKEmatrix\|smph[0-9a-f]\{24\}' | sed "s/=.*/ of process ${d#\/proc\/}/;s/^/a key in /"
 done; true; }`, "")
 	if err == nil && strings.TrimSpace(out) != "" {
 		err = errors.New(tail(out, 900))

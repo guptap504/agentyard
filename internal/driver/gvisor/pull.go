@@ -69,6 +69,11 @@ func Pull(ctx context.Context, image, arch, dir string, log func(string)) error 
 	rc := mutate.Extract(img)
 	defer rc.Close()
 	n, skipped, err := extract(ctx, tar.NewReader(rc), root)
+	if err == nil {
+		// A layer that couldn't be had ends the archive like any other end;
+		// its error comes after it.
+		_, err = io.Copy(io.Discard, rc)
+	}
 	if err != nil {
 		return fmt.Errorf("unpacking %s: %w", image, err)
 	}

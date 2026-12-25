@@ -789,6 +789,11 @@ func (r *Repo) Discard(ctx context.Context, paths []string) error {
 		if err := r.refuseFiltered(ctx, tracked); err != nil {
 			return err
 		}
+		if p, err := r.lfsMissing(ctx, "", tracked); err != nil {
+			return err
+		} else if p != "" {
+			return fmt.Errorf("%s is in Git LFS, and what was in it isn't on this machine, so nothing was discarded: git lfs pull in a terminal there gets it", p)
+		}
 		remove := func(p string) error {
 			delete(untracked, p)
 			if err := root.Remove(filepath.FromSlash(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -908,6 +913,11 @@ func (r *Repo) Switch(ctx context.Context, branch string, create bool) error {
 			if err := r.keepUnknown(ctx, "HEAD", "refs/heads/"+branch); err != nil {
 				return err
 			}
+			if p, err := r.lfsMissing(ctx, "HEAD..refs/heads/"+branch, nil); err != nil {
+				return err
+			} else if p != "" {
+				return fmt.Errorf("%s is in Git LFS, and what's in it on %s isn't on this machine: git switch %s in a terminal there gets it", p, branch, branch)
+			}
 		}
 		args := []string{"switch", "--no-guess", "--no-overwrite-ignore", branch}
 		if create {
@@ -975,6 +985,7 @@ func (r *Repo) Pull(ctx context.Context) error {
 			return err
 		}
 		branch, _ := r.git(ctx, nil, "symbolic-ref", "-q", "--short", "HEAD")
+		login := yourLogin(ctx)
 		if merge, _ := r.git(ctx, nil, "config", "--get", "branch."+branch+".merge"); merge != "" {
 			// See first what comes: git pull has no --no-overwrite-ignore.
 			if _, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "fetch", "--quiet"); err != nil {
@@ -987,8 +998,17 @@ func (r *Repo) Pull(ctx context.Context) error {
 			if err := r.keepUnknown(ctx, "", up); err != nil {
 				return err
 			}
+			if p, err := r.lfsMissing(ctx, "HEAD..."+up, nil); err != nil {
+				return err
+			} else if p != "" {
+				server, local, err := r.lfsServer(ctx, branch, up)
+				if err != nil {
+					return fmt.Errorf("%s is in Git LFS, %w: git pull in a terminal there gets it", p, err)
+				}
+				login = append(login, gitsafe.LFS(ctx, server, local)...)
+			}
 		}
-		_, err := r.gitOut(ctx, yourLogin(ctx), []string{gitsafe.Sync}, "pull", "--quiet", "--no-edit")
+		_, err := r.gitOut(ctx, login, []string{gitsafe.Sync}, "pull", "--quiet", "--no-edit")
 		return err
 	})
 }

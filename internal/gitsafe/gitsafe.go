@@ -59,6 +59,25 @@ var fixedOverrides = []string{
 	"sequence.editor=true",
 	"core.checkStat=minimal",
 	"core.trustctime=false",
+	"lfs.standalonetransferagent=agentyard",
+	"lfs.customtransfer.agentyard.path=/dev/null",
+}
+
+// LFS is the extra for a caller whose git may get files in Git LFS, from
+// server alone, which is a folder here if local says so. By fixedOverrides they
+// come from a program that isn't one: your LFS writes what's here already,
+// and fails for the rest. The server it would ask is the repo's to name
+// (.lfsconfig, the remote's URL), and it goes there for any file that's
+// written: discarding a change, or switching a branch, sent what the agent
+// likes to any address, with it your login there if ~/.netrc or a credential
+// helper has one, or took a file out of another repo here (file:).
+func LFS(ctx context.Context, server string, local bool) []string {
+	agent := ""
+	if local {
+		agent = "lfs-standalone-file" // LFS's own
+	}
+	args := append([]string{"-c", "lfs.standalonetransferagent=" + agent}, Trusted(ctx, `^lfs\.standalonetransferagent$`)...)
+	return append(args, "-c", "lfs.url="+server)
 }
 
 // Key is a git config key, split: Name and Section lower-case, Sub as it's
@@ -154,6 +173,10 @@ func off(es []entry) ([]string, error) {
 	}
 	seen := map[string]bool{}
 	for _, e := range es {
+		// Programs your Git LFS runs, which no -c turns off.
+		if e.Section == "lfs" && !e.mine() && slices.Contains([]string{"clean", "smudge", "path", "standalonetransferagent"}, e.Name) {
+			return nil, fmt.Errorf("the repo's config names a command for Git LFS (%s), so agentyard runs no git here: take it out of the config", e.Full)
+		}
 		for _, kv := range e.off() {
 			// -c ends the key at the first =, and a name that isn't UTF-8
 			// doesn't reach git unchanged everywhere.

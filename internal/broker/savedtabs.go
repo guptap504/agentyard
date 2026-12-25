@@ -16,10 +16,12 @@ package broker
 // Windows are named by Rex's IDs, never by label: two tabs may share one.
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -72,7 +74,22 @@ type tabsSnap struct {
 	sid, own, server    string
 	kinds, opened, cmds map[string]string
 	host, inVM          bool // unisolated; its session is on its VM's own Rex server
+	read                map[string]tabRead
+	changes             map[string]int
 }
+
+// tabRead is a tab's folder and program as read last, which takes Rex three
+// processes: a session of many tabs isn't read whole for each program that
+// starts in one of them.
+type tabRead struct {
+	at                       time.Time
+	changes                  int // agent.tabChanges then
+	reported, local, command string
+}
+
+// tabReadFor is how long it's taken as it was: a shell's cd may be told of
+// by nobody.
+const tabReadFor = time.Minute
 
 // snapLocked takes it; ok is false if the agent has no session to read.
 // Callers hold mu.
@@ -81,7 +98,8 @@ func (b *Broker) snapLocked(a *agent) (tabsSnap, bool) {
 		return tabsSnap{}, false
 	}
 	return tabsSnap{rex: b.rexOf(a), sid: a.block.SessionID, own: a.block.ID, server: b.serverOfLocked(a),
-		kinds: clonedMap(a.tabs), opened: clonedMap(a.opened), cmds: clonedMap(a.tabCmd), host: b.unisolated(a.spec), inVM: a.spec != nil && a.spec.RexInVM()}, true
+		kinds: clonedMap(a.tabs), opened: clonedMap(a.opened), cmds: clonedMap(a.tabCmd), host: b.unisolated(a.spec), inVM: a.spec != nil && a.spec.RexInVM(),
+		read: a.tabRead, changes: maps.Clone(a.tabChanges)}, true
 }
 
 // captureTabs records the agent's tabs while its harness runs, so tabs
@@ -89,23 +107,38 @@ func (b *Broker) snapLocked(a *agent) (tabsSnap, bool) {
 // as closed. Called without the lock.
 func (b *Broker) captureTabs(a *agent) {
 	b.mu.Lock()
-	sn, ok := b.snapLocked(a)
-	if ok && a.spawning {
-		ok = false
-	}
-	b.mu.Unlock()
-	if !ok {
+	if a.saving {
+		a.saveAgain = true
+		b.mu.Unlock()
 		return
 	}
+	sn, ok := b.snapLocked(a)
+	if !ok || a.spawning {
+		b.mu.Unlock()
+		return
+	}
+	a.saving = true
+	b.mu.Unlock()
+	defer func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		again := a.saveAgain
+		a.saving, a.saveAgain = false, false
+		if again && !b.closed {
+			b.captureSoon(a)
+		}
+	}()
 	if p, err := sn.rex.Process(b.ctx, sn.sid, sn.own); err != nil || p.Exited {
 		return
 	}
-	out := b.readTabs(sn)
+	out, read := b.readTabs(sn)
 	if out == nil {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	a.tabRead = read
+	maps.DeleteFunc(a.tabChanges, func(blk string, _ int) bool { _, open := read[blk]; return !open })
 	if a.removed || a.block.ID != sn.own || a.restoring > 0 {
 		return // it stopped, restarted or is being restored meanwhile
 	}
@@ -122,7 +155,19 @@ var saveTabsSettle = time.Second
 // own). Callers hold mu.
 func (b *Broker) saveTabsSoon(session, block string) {
 	a := b.agentOfSession(session)
-	if a == nil || block == "" || block == a.block.ID || a.saveCue != nil {
+	if a == nil || block == "" || block == a.block.ID {
+		return
+	}
+	if a.tabChanges == nil {
+		a.tabChanges = map[string]int{}
+	}
+	a.tabChanges[block]++
+	b.captureSoon(a)
+}
+
+// captureSoon is captureTabs once for a burst of changes. Callers hold mu.
+func (b *Broker) captureSoon(a *agent) {
+	if a.saveCue != nil {
 		return
 	}
 	a.saveCue = b.clk.AfterFunc(saveTabsSettle, func() {
@@ -139,7 +184,8 @@ func (b *Broker) saveTabsSoon(session, block string) {
 // keepTabs records the tabs of an agent being stopped now (sn taken
 // before the stop), which are still open. Called without the lock.
 func (b *Broker) keepTabs(a *agent, sn tabsSnap) {
-	out := b.readTabs(sn)
+	sn.read = nil // all of it, as it is now
+	out, _ := b.readTabs(sn)
 	if out == nil {
 		return
 	}
@@ -151,15 +197,16 @@ func (b *Broker) keepTabs(a *agent, sn tabsSnap) {
 	}
 }
 
-// readTabs reads the session's tabs (nil if it can't). Called without the
-// lock.
-func (b *Broker) readTabs(sn tabsSnap) *savedTabs {
+// readTabs reads the session's tabs (nil if it can't), and says what it read
+// of each block or knew (sn.read). Called without the lock.
+func (b *Broker) readTabs(sn tabsSnap) (*savedTabs, map[string]tabRead) {
 	rex, sid, own := sn.rex, sn.sid, sn.own
 	kinds, opened, cmds, host, server := sn.kinds, sn.opened, sn.cmds, sn.host, sn.server
 	wins, err := rex.Layout(b.ctx, sid)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
+	now, seen := b.clk.Now(), map[string]tabRead{}
 	v, _ := rex.View(b.ctx, sid)
 	out := &savedTabs{Session: sid, Server: server, Tabs: []savedTab{}}
 	for _, w := range wins {
@@ -182,28 +229,39 @@ func (b *Broker) readTabs(sn tabsSnap) *savedTabs {
 		case t.Kind == "" && !host:
 			t.Kind = tabHost // not replaced, not opened by agentyard: a tab of this machine's
 		}
-		reported, local, err := rex.Dir(b.ctx, sid, blk)
-		if errors.Is(err, driver.ErrNoBlock) {
-			continue // closed meanwhile
-		}
-		switch {
-		case sn.inVM:
-			t.Dir = firstOf(reported, local) // its server runs in the VM: both are the VM's
-		case t.Kind == tabVM:
-			t.Dir = reported // only the shell in the sandbox can say
-		default:
-			t.Dir = firstOf(local, reported)
-		}
-		if t.Command == "" && t.Kind != tabVM {
-			// What runs in front of its shell (the shell itself is the
-			// block's own program: a wrapper's exec, so not a command).
-			if p, err := rex.Process(b.ctx, sid, blk); err == nil && p.Started && !p.ForegroundSelf && !isShell(p.Foreground) {
-				t.Command = p.Foreground
+		is, known := sn.read[blk]
+		if !known || is.changes != sn.changes[blk] || now.Sub(is.at) > tabReadFor {
+			is = tabRead{at: now, changes: sn.changes[blk]}
+			var err error
+			if is.reported, is.local, err = rex.Dir(b.ctx, sid, blk); errors.Is(err, driver.ErrNoBlock) {
+				continue // closed meanwhile
+			}
+			if t.Command == "" && t.Kind != tabVM {
+				// What runs in front of its shell (the shell itself is the
+				// block's own program: a wrapper's exec, so not a command).
+				p, perr := rex.Process(b.ctx, sid, blk)
+				if perr == nil && p.Started && !p.ForegroundSelf && !isShell(p.Foreground) {
+					is.command = p.Foreground
+				}
+				err = cmp.Or(err, perr)
+			}
+			if err != nil {
+				is.at = time.Time{} // read it again
 			}
 		}
+		seen[blk] = is
+		switch {
+		case sn.inVM:
+			t.Dir = firstOf(is.reported, is.local) // its server runs in the VM: both are the VM's
+		case t.Kind == tabVM:
+			t.Dir = is.reported // only the shell in the sandbox can say
+		default:
+			t.Dir = firstOf(is.local, is.reported)
+		}
+		t.Command = firstOf(t.Command, is.command)
 		out.Tabs = append(out.Tabs, t)
 	}
-	return out
+	return out, seen
 }
 
 // reopenTabs reopens the tabs the agent's last run had that its session

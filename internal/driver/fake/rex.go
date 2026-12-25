@@ -87,6 +87,7 @@ type fakeBlock struct {
 	writes      []string
 	output      []string                        // what Text reads (SetOutput); nil: the screen Capture draws
 	status      map[string]driver.ProgramStatus // OSC 7501 records by app
+	dirs        int                             // Dir calls so far
 	title       string
 	ports       []driver.ListenPort // what its programs listen on (Listen)
 	foreground  string              // the program in front (Foreground); "" its own
@@ -371,7 +372,15 @@ func (r *Rex) Dir(_ context.Context, _, block string) (string, string, error) {
 	if b == nil || b.closed {
 		return "", "", fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
 	}
+	b.dirs++
 	return b.dir, b.local, nil
+}
+
+// DirReads is how often Dir was asked of the block.
+func (r *Rex) DirReads(block string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.blocks[block].dirs
 }
 
 // SetDir sets where a block's program is: the directory it reported

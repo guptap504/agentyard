@@ -248,3 +248,48 @@ func TestPSNoteShell(t *testing.T) {
 		t.Errorf("script %q, want %q", got, want)
 	}
 }
+
+// Programs that come and go in one tab have that tab read again, not every
+// tab of the session: each read is a few processes of Rex's. What the tabs
+// were is right all the same, a cd nobody told of included.
+func TestOnlyTheChangedTabIsRead(t *testing.T) {
+	h := newHarness(t, withStore(), withHost())
+	h.up("backend")
+	var tabs []string
+	for range 10 {
+		o, err := h.b.OpenWindow("backend", WindowSpec{Label: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.rex.SetDir(o.Block.ID, "", "/a")
+		tabs = append(tabs, o.Block.ID)
+	}
+	h.advance(3 * time.Second)
+	reads := func() (n int) {
+		for _, blk := range tabs {
+			n += h.rex.DirReads(blk)
+		}
+		return n
+	}
+	before := reads()
+	h.rex.SetDir(tabs[1], "", "/quiet")
+	for i := range 20 {
+		h.rex.SetDir(tabs[0], "", "/b")
+		h.rex.Foreground(tabs[0], []string{"make", ""}[i%2])
+		h.advance(1100 * time.Millisecond)
+	}
+	if n := reads() - before; n > 60 { // all ten each time would be 200
+		t.Errorf("%d reads for 20 changes in one tab", n)
+	}
+	h.advance(tabReadFor)
+	h.rex.Foreground(tabs[0], "make")
+	h.advance(2 * time.Second)
+	h.b.mu.Lock()
+	saved := h.b.agents["backend"].saved.Tabs
+	h.b.mu.Unlock()
+	for i, want := range []string{"/b", "/quiet", "/a"} {
+		if got := saved[i+1]; got.Dir != want || (i == 0) != (got.Command == "make") {
+			t.Errorf("tab %d: %+v", i, got)
+		}
+	}
+}

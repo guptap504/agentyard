@@ -115,8 +115,11 @@ func (sh *Shell) agentHeader(addr string) {
 		ui.Spacer()
 	})
 	// The panes that aren't open, in sight: a menu hides them from who
-	// doesn't know them. In a narrow window they give way to the tabs.
-	ui.Row().Style(kit.Row, s.Shrink(100), s.MinWidth(0), s.Gap(4), s.Overflow(s.Clip)).Children(func() {
+	// doesn't know them. In a narrow window they give way to the tabs, each
+	// whole: one without room wraps to a line that doesn't show, the first
+	// too, after an empty box.
+	ui.Row().Style(kit.Row, s.Shrink(100), s.MinWidth(0), s.Height(28), s.Wrap(true), s.AlignContent(s.Start), s.Gap(4), s.Overflow(s.Clip)).Children(func() {
+		ui.Box().Style(s.Width(0), s.Height(28))
 		ui.DynamicOn(func() string {
 			a.Agent(addr) // what it can have
 			return fmt.Sprint(a.Tabs(addr).Panes)

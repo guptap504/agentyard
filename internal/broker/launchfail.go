@@ -262,3 +262,23 @@ func (b *Broker) closeLaunch(rex driver.Rex, blk driver.Block) {
 	}
 	_ = rex.CloseBlock(b.ctx, blk.SessionID, blk.ID)
 }
+
+// closeDead closes the windows named window that dead launches left in the
+// session. A launch's window is kept to show why it died (keepOpen), and
+// the daemon that knew of it may be gone: each took one of the 64 windows a
+// session has room for, until no start could open its own. The window of
+// block keep stays: agentyard open shows it.
+func (b *Broker) closeDead(ctx context.Context, rex driver.Rex, session, window, keep string) {
+	wins, err := rex.Layout(ctx, session)
+	if err != nil {
+		return
+	}
+	for _, w := range wins {
+		if w.Label != window || len(w.Blocks) != 1 || w.Blocks[0] == keep { // split: somebody uses it
+			continue
+		}
+		if c, err := rex.Capture(ctx, w.Blocks[0]); err == nil && c.Exited {
+			_ = rex.CloseBlock(ctx, session, w.Blocks[0])
+		}
+	}
+}

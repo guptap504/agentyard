@@ -597,13 +597,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if s.RexInVM() {
 		exec = hargv
 	}
-	window := "agent"
-	switch {
-	case s.Kind == KindOrchestrator:
-		window = s.Name
-	case s.Worker():
-		window = s.Task // one window per worker in the project's session
-	}
+	window := s.RexWindow()
 	session := s.RexSession()
 	p.Rex = RexPlan{
 		Server:     rexServer(s, env),

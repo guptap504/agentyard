@@ -330,9 +330,16 @@ func (w *world) try(c cell) row {
 				if err := w.form(before, dir); err != nil {
 					return "", err
 				}
-				_, err := w.find(want{Role: "button", Label: "Choose how it logs in first."}, 3*time.Second)
-				n, cerr := w.find(want{Role: "button", Label: "Check", In: dialog}, time.Second)
-				r.asked = err == nil && cerr == nil && n.Is("disabled")
+				if c.Host == "" { // its start opens the sign-in
+					err := w.until(3*time.Second, "it says so", func() (bool, string) {
+						return strings.Contains(w.texts(), "Login: none yet, you sign in to "), ""
+					})
+					r.asked = err == nil
+				} else {
+					_, err := w.find(want{Role: "button", Label: "Choose how it logs in first."}, 3*time.Second)
+					n, cerr := w.find(want{Role: "button", Label: "Check", In: dialog}, time.Second)
+					r.asked = err == nil && cerr == nil && n.Is("disabled")
+				}
 				if t := w.texts(); !r.asked && strings.Contains(t, "not checked yet") {
 					_, t, _ = strings.Cut(t, "not checked yet") // it says that it doesn't know
 					r.asked, r.unknown = true, "the form says: not checked yet"+strings.SplitN(t, "\n", 2)[0]
@@ -356,7 +363,7 @@ func (w *world) try(c cell) row {
 	if c.NoLogin {
 		r.do("the form asks", false, func() (string, error) {
 			if !r.asked {
-				return "", errors.New("Check could be pressed with no login chosen, and nothing asked for one")
+				return "", errors.New("the form didn't say that there's no login")
 			}
 			return r.unknown, nil
 		})

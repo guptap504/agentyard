@@ -26,6 +26,9 @@ func New(a *app.App) app.Feature {
 					p.reset(to.Host)
 				}
 				p.open.Set(to != nil)
+				if to != nil && to.Pick && to.Host == "" {
+					p.pick()
+				}
 			})
 			ui.Watch(p.open.Get, func(on, was bool) {
 				if was && !on && a.AddProject.Peek() != nil {

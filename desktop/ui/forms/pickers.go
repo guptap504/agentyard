@@ -43,7 +43,7 @@ func (f *Form) isolation(folder string, contained bool) {
 			}
 			ui.RadioGroup(func() {
 				card{icon: icon.Wand2, label: "Automatic", badge: IsolationName(v, v.Default),
-					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your mesh defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
+					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your own defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
 				for _, b := range v.Sandboxes {
 					if contained && !b.Isolated {
 						continue
@@ -424,7 +424,7 @@ func (f *Form) harness() {
 	}}.Show(func() {
 		kit.Select(f.Harness, "Agent", func() []kit.Option {
 			m := f.Machine.Get()
-			out := []kit.Option{{Label: "Default", Detail: "the project's or mesh's choice, else " + HarnessName(m, ""), Icon: icon.Sparkles}}
+			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless the project or your defaults say otherwise", Icon: icon.Sparkles}}
 			for _, h := range m.Harnesses {
 				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
 				if !h.Available && h.ID != f.Harness.Get() {

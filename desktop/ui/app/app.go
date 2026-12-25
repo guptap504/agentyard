@@ -134,7 +134,10 @@ type App struct {
 }
 
 // AddProject opens the add dialog on a machine ("" this one).
-type AddProject struct{ Host string }
+type AddProject struct {
+	Host string
+	Pick bool // with the system's folder picker over it, here
+}
 
 // AddMachine opens the add-a-machine dialog with what to fill in. Update:
 // set up again a machine that's there.

@@ -2,6 +2,7 @@ package add_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -126,23 +127,33 @@ func TestProblems(t *testing.T) {
 	r.Has("~/code/new isn't a folder", "Add a project")
 }
 
-// A machine with no login asks how the agent logs in; none is guessed.
-func TestAsksForALogin(t *testing.T) {
-	r := rig(t, func(m *coretest.Mesh) {
+// noLogins leaves this computer with those harnesses' logins alone.
+func noLogins(but ...string) func(m *coretest.Mesh) {
+	return func(m *coretest.Mesh) {
 		v := m.Machines[""]
 		for i := range v.Logins {
-			v.Logins[i].Here, v.Logins[i].Detail = false, "not signed in"
+			if !slices.Contains(but, v.Logins[i].Harness) {
+				v.Logins[i].Here, v.Logins[i].Detail = false, "not signed in"
+			}
 		}
-	})
+	}
+}
+
+// With no login on this computer a project can be added at once: its start
+// opens the sign-in. The form says so, and another way can be chosen.
+func TestNoLoginYet(t *testing.T) {
+	r := rig(t, noLogins())
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
-	r.Has("Login: none found, choose one", "Choose how it logs in first.")
-	if !r.Off("Check") {
-		t.Error("Check with no login")
+	r.Has("Login: none yet, you sign in to Claude Code as it starts")
+	r.Hasnt("Choose how it logs in first.", "choose one")
+	if r.Off("Check") {
+		t.Error("held up for a login that its start asks for")
 	}
-	r.Click("Choose how it logs in first.")
-	r.Has("No login to reuse was found on ")
+	r.Click("Change")
+	r.Hasnt("No login to reuse was found on ")
+	r.Has("a start asks you to sign in there first")
 	r.Shots("add-login")
 	r.Click("API key")
 	r.Has("Say where its API key is kept first.", "Say where the key is kept")
@@ -157,6 +168,46 @@ func TestAsksForALogin(t *testing.T) {
 	r.Click("Add and start new")
 	if v := settings(r, "new"); v.Auth != "api_key" || v.APIKey != "env:FAKE_KEY" {
 		t.Errorf("settings %+v", v)
+	}
+}
+
+// The form starts with a harness this computer is signed in to when the
+// default one has no login here. The user's own choice stays, and closing
+// the form then asks nothing.
+func TestSuggestsASignedInHarness(t *testing.T) {
+	r := rig(t, noLogins("codex"), func(m *coretest.Mesh) { m.Snap.Links[0].Up = true })
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Has("Codex CLI", "Login: the login already on this computer")
+	r.Click("devbox") // none of this computer's logins are there
+	r.Hasnt("Codex CLI")
+	r.Click("This computer")
+	r.Click("Cancel")
+	r.Hasnt("Its folder is all it needs", "Discard")
+
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Check")
+	r.Click("Add and start new")
+	if v := settings(r, "new"); v.Harness != "codex" {
+		t.Errorf("harness %q", v.Harness)
+	}
+
+	r = rig(t) // signed in to the default one, too
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Has("unless the project or your defaults say otherwise")
+}
+
+// "Choose a folder…" is the system's picker at once, with the form under it.
+func TestChooseAFolderPicks(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards, m.Snap.Links = nil, nil })
+	r.Sys.Folder = "/code/shop"
+	r.Click("Choose a folder…")
+	r.Has("Add a project", "Left empty, it's shop, from the folder")
+	if r.Off("Check") {
+		t.Error("there's something left to say")
 	}
 }
 
@@ -411,17 +462,13 @@ func TestCheckErrorIsOfItsFolder(t *testing.T) {
 // What the button asks for is under the isolations: it's brought into sight,
 // on that tab already too.
 func TestAskedForInSight(t *testing.T) {
-	m := coretest.Sample()
-	for i := range m.Machines[""].Logins {
-		m.Machines[""].Logins[i].Here = false
-	}
-	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1000, Height: 560})
-	r.App.AddProject.Set(&app.AddProject{})
+	r := uitest.New(t, uitest.Options{Mesh: coretest.Sample(), Width: 1000, Height: 560})
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
 	r.Settle()
 	r.Fill("Folder", "~/code/new")
 	for range 2 {
 		r.Click("Choose how it logs in first.")
-		if login, check := find(t, r, "Reuse this machine's login"), find(t, r, "Check"); login.Y+login.H > check.Y {
+		if login, check := find(t, r, "Reuse its login"), find(t, r, "Check"); login.Y+login.H > check.Y {
 			t.Errorf("what it asks for, at %v, is under the foot at %v", login.Y, check.Y)
 		}
 	}

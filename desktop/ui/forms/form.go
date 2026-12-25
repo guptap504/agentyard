@@ -128,6 +128,32 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.was = f.Settings()
 }
 
+// Suggest chooses the harness that a new agent's form starts with, which
+// doesn't count as a change of the user's.
+func (f *Form) Suggest(harness string) {
+	f.Harness.Set(harness)
+	f.was.Harness = harness
+}
+
+// SignedIn is the harness to suggest for a new agent on a machine: "" (the
+// default) when that has a login there or none has. first are those to look
+// at before the machine's own order: the ones its other agents run.
+func SignedIn(m core.Machine, first ...string) string {
+	usable := func(h string) bool { l := LoginOf(m, h); return l != nil && (l.Here || l.Forwarding) }
+	if l := LoginOf(m, ""); l == nil || !l.Known || usable("") {
+		return ""
+	}
+	for _, c := range m.Harnesses {
+		first = append(first, c.ID)
+	}
+	for _, h := range first {
+		if usable(h) {
+			return h
+		}
+	}
+	return ""
+}
+
 // Move takes a new agent's form to another machine, and drops what belonged
 // to the last one: its folders, keys and projects.
 func (f *Form) Move(host string) {
@@ -323,8 +349,15 @@ func (f *Form) BlockedNote() {
 
 // Options change what Tabs shows.
 type Options struct {
-	Lead func() // first on the first tab: a new agent's folder and name
+	// Lead is first on the first tab: a new agent's folder and name, with
+	// Harness, which then isn't among the rest.
+	Lead func()
+	// Tools is on the first tab after who the agent is.
+	Tools func()
 }
+
+// PickHarness is the field of which coding agent it is, for a Lead.
+func (f *Form) PickHarness() { f.harness() }
 
 // Tabs shows every setting. Call it once, in a view.
 func (f *Form) Tabs(o Options) {
@@ -343,7 +376,7 @@ func (f *Form) Tabs(o Options) {
 			if o.Lead != nil {
 				o.Lead()
 			}
-			f.agentTab()
+			f.agentTab(o)
 		})},
 		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(f.IsolationAndLogin)},
 		{Label: "Access", Icon: icon.Network, Mark: at(TabAccess, nil), View: page(f.accessTab)},
@@ -398,6 +431,8 @@ func (f *Form) Summary() {
 			login, warn := "Login: "+LoginSource(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()), s.Palette.TextMuted
 			if NeedsLogin(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get(), true) {
 				login, warn = "Login: none found, choose one", kit.Amber
+			} else if SignsIn(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()) {
+				warn = kit.Sky
 			}
 			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {
 				line(IsolationIcon(iso), colour, "Isolation: "+name)
@@ -460,16 +495,22 @@ func (f *Form) only(why string) func() string {
 	}
 }
 
-func (f *Form) agentTab() {
+func (f *Form) agentTab(o Options) {
 	kit.Section(icon.Agent, "Who it is", "", func() {
-		f.Who()
+		if o.Lead == nil {
+			f.harness()
+		}
+		f.model()
 		kit.Field{Label: "Description", Icon: icon.FileText, Hint: "Shown to other agents in their peer list, so they know what to ask it."}.Show(func() {
 			kit.TextField(f.Description, "Description", "what this project is")
 		})
-		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra system-prompt text for its work in the mesh. The repo's own instructions are still read as usual."}.Show(func() {
+		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra text for its system prompt. The repo's own instructions are still read as usual."}.Show(func() {
 			kit.TextArea(f.Instructions, "Instructions", "e.g. Run make test before you reply.", 3)
 		})
 	})
+	if o.Tools != nil {
+		o.Tools()
+	}
 	kit.Section(icon.Messages, "How it takes work", "", func() {
 		kit.Field{Label: "Runs", Icon: icon.Power, Error: func() string {
 			if why := noWorkers(f.iso()); why != "" && f.Lifecycle.Get() == "ephemeral" {
@@ -478,7 +519,7 @@ func (f *Form) agentTab() {
 			return ""
 		}}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
-				return pick("the project's or mesh's setting, else on demand",
+				return pick("on demand, unless the project or your defaults say otherwise",
 					kit.Option{Value: "resident", Label: "Resident", Detail: "starts with agentyard and keeps running", Icon: icon.Power},
 					kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap},
 					kit.Option{Value: "ephemeral", Label: "Ephemeral", Detail: "a fresh VM and clone for each task, thrown away after (VM only)", Icon: icon.Worker, Disabled: noWorkers(f.iso())},
@@ -486,17 +527,17 @@ func (f *Form) agentTab() {
 			})
 		})
 		ui.Show(func() bool { return f.Lifecycle.Get() != "resident" }, func() {
-			f.typed(f.IdleTimeout, "Idle timeout", icon.Timer, "Default: the mesh's setting, else it isn't stopped", "Stop it after this long with nothing to do. Type another, e.g. 90m.", durationProblem, nil,
+			f.typed(f.IdleTimeout, "Idle timeout", icon.Timer, "Default: it isn't stopped, unless your defaults say when", "Stop it after this long with nothing to do. Type another, e.g. 90m.", durationProblem, nil,
 				kit.Option{Value: "15m", Label: "15 minutes"}, kit.Option{Value: "30m", Label: "30 minutes"}, kit.Option{Value: "1h", Label: "1 hour"}, kit.Option{Value: "4h", Label: "4 hours"})
 		})
 		kit.Field{Label: "New tasks", Icon: icon.Task}.Show(func() {
-			kit.Select(f.Inbound, "New tasks", pick("the mesh's setting, else automatic",
+			kit.Select(f.Inbound, "New tasks", pick("automatic, unless your defaults say otherwise",
 				kit.Option{Value: "auto", Label: "Automatic", Detail: "tasks are typed in, unless you're using its window", Icon: icon.Send},
 				kit.Option{Value: "ask", Label: "Ask me", Detail: "while you're at its window, a task waits for you to accept it", Icon: icon.Hand},
 				kit.Option{Value: "queue", Label: "Queue", Detail: "tasks wait until you've left its window", Icon: icon.ListOrdered}))
 		})
 		kit.Field{Label: "Approval", Icon: icon.Approval}.Show(func() {
-			kit.Select(f.Approval, "Approval", pick("the mesh's setting, else no approval",
+			kit.Select(f.Approval, "Approval", pick("no approval, unless your defaults say otherwise",
 				kit.Option{Value: "false", Label: "No approval", Detail: "tasks sent to it go straight in", Icon: icon.Zap},
 				kit.Option{Value: "true", Label: "Approve each task", Detail: "every task sent to it waits for you in Messages", Icon: icon.Approval}))
 		})

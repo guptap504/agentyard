@@ -28,7 +28,8 @@ type project struct {
 	path, name *ui.Signal[string]
 	peers      *ui.Signal[[]string]
 	found      *app.Load[map[string]string]
-	touched    bool // the toolchains are the user's own, no longer the folder's
+	suggested  string // the harness the form chose by itself
+	touched    bool   // the toolchains are the user's own, no longer the folder's
 	plan       *ui.Signal[core.AddPlan]
 	fresh      *ui.Signal[bool] // plan came on screen this moment
 	req        core.AddRequest  // plan's
@@ -61,7 +62,7 @@ func (p *project) reset(host string) {
 	p.path.Set("")
 	p.name.Set("")
 	p.peers.Set(nil)
-	p.touched = false
+	p.touched, p.suggested = false, ""
 	p.plan.Set(core.AddPlan{})
 	p.check.Reset()
 	p.job = newJob() // one still adding goes on by itself
@@ -90,6 +91,10 @@ func (p *project) move(host string) {
 	if ui.Untrack(p.form.Machine.Host) == host {
 		return
 	}
+	if p.suggested != "" && p.form.Harness.Peek() == p.suggested { // of this computer's logins
+		p.form.Suggest("")
+	}
+	p.suggested = ""
 	p.form.Move(host)
 	p.form.Isolation.Set("")
 	p.path.Set("")
@@ -379,9 +384,12 @@ func (p *project) dialog() {
 		}
 		return "Add a project"
 	}, DescriptionOf: func() string {
-		return "Nothing in the folder changes; the entry goes in " + file() + ". \"Default\" leaves a setting out, so the project's .agentyard.yaml or your mesh defaults apply."
+		if p.planned() {
+			return "Nothing in the folder changes. All of it can be changed later in the agent's settings."
+		}
+		return "Its folder is all it needs: the rest has defaults, and can be changed later. Nothing in the folder changes."
 	}, Body: func() {
-		ui.Show(p.planned, func() { p.review(file) }, func() { p.form.Tabs(forms.Options{Lead: p.lead}) })
+		ui.Show(p.planned, func() { p.review(file) }, func() { p.form.Tabs(forms.Options{Lead: p.lead, Tools: p.tools}) })
 		p.follow()
 	}, Footer: p.footer}.Show(p.open)
 }
@@ -389,6 +397,7 @@ func (p *project) dialog() {
 // follow keeps the toolchains ticked at what the folder has, until they're
 // chosen by hand.
 func (p *project) follow() {
+	p.suggest()
 	last := p.path.Peek()
 	timer := (*time.Timer)(nil)
 	ui.OnCleanup(func() {
@@ -464,13 +473,43 @@ func (p *project) lead() {
 				return "the folder's name"
 			})
 		})
+		p.form.PickHarness()
 		p.form.Summary()
 		ui.Show(func() bool { return p.host() == "" && len(p.others()) > 0 }, func() {
 			kit.Field{Label: "Peers", Icon: icon.Peers, Hint: "It and these may message each other, both ways. Change it later in Peers."}.Show(func() {
 				kit.PickChips(p.peers, "Peers", p.others)
 			})
 		})
-		p.form.ToolchainPicker("With no isolation it uses its machine's own tools: there's no template to give them to.", p.found.Value.Get, p.found.Err.Get)
+	})
+}
+
+// tools are the languages its sandbox gets: ticked by what the folder has.
+func (p *project) tools() {
+	kit.Section(icon.PackageSearch, "Tools in its sandbox", "Ticked by what the folder's files call for.", func() {
+		p.form.ToolchainPicker("With no isolation it uses its machine's own tools.", p.found.Value.Get, p.found.Err.Get)
+	})
+}
+
+// suggest has the form start with a harness this computer is signed in to,
+// when the default one has no login here and it hasn't been chosen.
+func (p *project) suggest() {
+	ui.Watch(func() string {
+		m := p.form.Machine.Get()
+		if !p.form.Machine.Loaded() || m.Host != "" {
+			return ""
+		}
+		var run []string
+		for _, x := range app.Listed(p.a.Snap.Get()) {
+			if app.Host(x.Card) == "" {
+				run = append(run, x.Harness)
+			}
+		}
+		return forms.SignedIn(m, run...)
+	}, func(h, _ string) {
+		if h != "" && p.form.Harness.Peek() == "" && ui.Untrack(p.host) == "" {
+			p.suggested = h
+			p.form.Suggest(h)
+		}
 	})
 }
 

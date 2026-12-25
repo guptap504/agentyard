@@ -58,17 +58,21 @@ func vmToStandIn(args []string, at, ca string) []string {
 	if len(args) < 2 || args[0] != "machine" || args[1] != "create" || !slices.Contains(args, "--allow-host") {
 		return args
 	}
+	note := func(flag, v string) {
+		if f, err := os.OpenFile(filepath.Join(os.Getenv("AGENTYARD_HOME"), "e2e-vm"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+			fmt.Fprintln(f, flag, v)
+			f.Close()
+		}
+	}
 	var out []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
-		case "--allow-host":
+		case "--allow-host": // noted, as it was asked for
+			note(args[i], args[i+1])
 			i++
 			continue
 		case "--credential", "--secret-file": // which file a placeholder stands for: paths, no secret
-			if f, err := os.OpenFile(filepath.Join(os.Getenv("AGENTYARD_HOME"), "e2e-credentials"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
-				fmt.Fprintln(f, args[i], args[i+1])
-				f.Close()
-			}
+			note(args[i], args[i+1])
 		}
 		out = append(out, args[i])
 	}

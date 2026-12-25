@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -290,7 +291,7 @@ func (w *world) disk() map[string]int64 {
 
 // TestResources measures what agentyard uses as agents come and go, all by
 // clicks. AGENTYARD_MATRIX_RES is the folder for its CSV. It adds no more
-// agents once the computer is short of memory.
+// agents once fewer than AGENTYARD_MATRIX_KEEP_FREE MB (3072) can be had.
 func TestResources(t *testing.T) {
 	if os.Getenv("AGENTYARD_MATRIX_RES") == "" {
 		t.Skip("AGENTYARD_MATRIX_RES isn't set")
@@ -300,10 +301,14 @@ func TestResources(t *testing.T) {
 	w.open()
 	s := w.s
 	rest := time.Minute
+	keep := 3072 // MB
+	if n, err := strconv.Atoi(os.Getenv("AGENTYARD_MATRIX_KEEP_FREE")); err == nil {
+		keep = n
+	}
 	s.settle("idle", rest)
 	var on []cell
 	for i, n := range many {
-		if free := freeMemory(); free >= 0 && free < 3<<10 {
+		if free := freeMemory(); free >= 0 && free < keep {
 			t.Logf("only %d MB of memory free: no more agents than %d", free, i)
 			break
 		}

@@ -46,13 +46,32 @@ func usesOf(pids []int) (map[int]use, error) {
 	return out, nil
 }
 
+// freeMemory is what the computer has available, or less if this container
+// (its cgroup, version 2) may take less.
 func freeMemory() int {
+	free := -1
 	b, _ := os.ReadFile("/proc/meminfo")
 	for l := range strings.Lines(string(b)) {
 		if f := strings.Fields(l); len(f) > 1 && f[0] == "MemAvailable:" {
 			kb, _ := strconv.Atoi(f[1])
-			return kb >> 10
+			free = kb >> 10
 		}
 	}
-	return -1
+	const at = "/sys/fs/cgroup/"
+	b, _ = os.ReadFile(at + "memory.max")
+	limit, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil { // none: "max", or not a cgroup of its own
+		return free
+	}
+	b, _ = os.ReadFile(at + "memory.stat")
+	for l := range strings.Lines(string(b)) { // what can't be dropped, as the file cache can
+		if f := strings.Fields(l); len(f) == 2 && (f[0] == "anon" || f[0] == "kernel" || f[0] == "shmem") {
+			n, _ := strconv.Atoi(f[1])
+			limit -= n
+		}
+	}
+	if left := max(0, limit>>20); free < 0 || left < free {
+		free = left
+	}
+	return free
 }

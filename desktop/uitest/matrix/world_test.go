@@ -368,6 +368,15 @@ func (w *world) stopAll() error {
 // there after the app stopped agentyard: a daemon, Rex, an agent, a VM or an
 // ssh tunnel.
 func (w *world) nothingRuns() {
+	sep := string(os.PathSeparator)
+	ours := func(c string) bool { // not another folder whose name starts like these
+		for _, d := range []string{w.in("m"), w.in("v")} {
+			if strings.Contains(c+" ", d+sep) || strings.Contains(c+" ", d+" ") {
+				return true
+			}
+		}
+		return false
+	}
 	err := w.until(15*time.Second, "nothing of agentyard's left running", func() (bool, string) {
 		all, err := procs()
 		if err != nil {
@@ -375,7 +384,7 @@ func (w *world) nothingRuns() {
 		}
 		var left []string
 		for _, p := range all {
-			if p.PID != os.Getpid() && p.Parent != os.Getpid() && (strings.Contains(p.Command, w.in("m")) || strings.Contains(p.Command, w.in("v"))) {
+			if p.PID != os.Getpid() && p.Parent != os.Getpid() && ours(p.Command) {
 				left = append(left, fmt.Sprintf("%d %s", p.PID, w.safe(p.Command, 160)))
 			}
 		}

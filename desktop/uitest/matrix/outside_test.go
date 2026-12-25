@@ -275,6 +275,9 @@ func (w *world) noKey(c cell) (string, error) {
 		if p.Hidden {
 			hidden = append(hidden, strconv.Itoa(p.PID))
 		}
+		if c.Isolation == "vm" { // on this side of the VM: what the user exported is theirs, and the agent can't see it
+			continue
+		}
 		if k := w.hasKey(p.Env); k != "" {
 			bad = append(bad, fmt.Sprintf("process %d was started with %s", p.PID, k))
 		}

@@ -35,7 +35,8 @@ import (
 // (NewGUI). Its env writes nowhere: what the commands would print, the
 // app says itself.
 type uiBackend struct {
-	env Env
+	env     Env
+	removed func(host string) // unless nil, is told of a machine that's removed
 
 	logMu   sync.Mutex // apart from mu: a query can wait for the database
 	db      *audit.Log

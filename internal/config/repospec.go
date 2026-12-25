@@ -51,9 +51,9 @@ var repoSections = map[string]string{
 // repoHints explain keys that look reasonable in a repo but belong in the
 // personal mesh config.
 var repoHints = map[string]string{
-	"peers":    "peers come only from ~/.agentyard/mesh.yaml, so a cloned repo can't grant itself access",
-	"auth":     "auth comes only from ~/.agentyard/mesh.yaml, so a cloned repo can't choose credentials",
-	"projects": "projects are registered in ~/.agentyard/mesh.yaml (agentyard add <path>)",
+	"peers":    "peers come only from your own mesh.yaml, so a cloned repo can't grant itself access",
+	"auth":     "auth comes only from your own mesh.yaml, so a cloned repo can't choose credentials",
+	"projects": "projects are registered in your own mesh.yaml (agentyard add <path>)",
 }
 
 // ParseRepoSpec parses the text of a .agentyard.yaml.
@@ -81,7 +81,7 @@ func ParseRepoSpec(file string, data []byte) (*RepoSpec, error) {
 	})
 	if rs.Layer.Reads.Set {
 		if len(rs.Layer.Reads.V) > 0 {
-			d.warnf(nil, "access.reads is ignored: read-only mounts of other projects come only from ~/.agentyard/mesh.yaml (projects.<name>.reads), so a repo can't grant itself access")
+			d.warnf(nil, "access.reads is ignored: read-only mounts of other projects come only from your own mesh.yaml (projects.<name>.reads), so a repo can't grant itself access")
 		}
 		rs.Layer.Reads = Opt[[]string]{}
 	}
@@ -107,9 +107,9 @@ func (d *decoder) section(n *yaml.Node, name, sec string, l *Layer) {
 		case f != nil && f.section == sec:
 			f.parse(d, v, name+"."+key, l)
 		case f != nil && f.section == entryOnly:
-			d.unknownKey(k, name, allowed, key+" is personal policy: set it in your ~/.agentyard/mesh.yaml entry for the project, not in the repo")
+			d.unknownKey(k, name, allowed, key+" is personal policy: set it in your own mesh.yaml's entry for the project, not in the repo")
 		case f != nil && f.section == meshOnly:
-			d.unknownKey(k, name, allowed, key+" is personal policy: set it in ~/.agentyard/mesh.yaml (defaults or the project's entry), not in the repo")
+			d.unknownKey(k, name, allowed, key+" is personal policy: set it in your own mesh.yaml (defaults or the project's entry), not in the repo")
 		case f != nil:
 			section := f.section
 			if section == secTop {

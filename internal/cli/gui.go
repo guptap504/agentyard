@@ -31,7 +31,13 @@ func NewGUI(env Env, build string) *GUI {
 	if build != "" {
 		b.build = build
 	}
-	return &GUI{b: b}
+	g := &GUI{b: b}
+	b.removed = func(host string) {
+		ctx, cancel := context.WithTimeout(context.Background(), tunnelWait)
+		defer cancel()
+		g.tunnels.drop(ctx, host, time.Now())
+	}
+	return g
 }
 
 // SetupNeeded reports whether the first daemon start will set this

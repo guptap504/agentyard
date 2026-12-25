@@ -234,7 +234,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		}
 		for _, o := range res.Others {
 			fmt.Fprintf(env.Stdout, "Also there: %s, the folder of %s. If that's your own other computer, agentyard host add %s %s --space %s uses it instead.\n",
-				config.SpaceName(o.ID), strings.Join(o.Names, ", "), res.Name, pos[1], o.ID)
+				"~/"+config.SpaceName(o.ID), strings.Join(o.Names, ", "), res.Name, pos[1], o.ID)
 		}
 		switch {
 		case res.Forward && res.Space != "":

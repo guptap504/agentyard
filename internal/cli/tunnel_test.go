@@ -15,6 +15,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
 )
 
@@ -219,5 +220,46 @@ func TestReachAfterADrop(t *testing.T) {
 	here := Target{Addr: "unix:///here"}
 	if now, err := g.Reach(ctx, here); err != nil || now.Addr != here.Addr || runs != 4 {
 		t.Errorf("an agent of this machine: %+v, %v, %d ssh runs", now, err, runs)
+	}
+}
+
+// A machine that's removed leaves no ssh to it behind in the app.
+func TestRemovedHostsTunnelEnds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows forwards no sockets: tunnel_pipe_test.go")
+	}
+	home, err := shortTemp(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := testEnv(t, home, t.TempDir(), nil)
+	if err := config.SetHost(config.MeshFile(home), env.UserHome, config.Host{Name: "devbox", URL: "ssh://me@devbox", Home: "~/.agentyard-abc123"}); err != nil {
+		t.Fatal(err)
+	}
+	old := tunnelRun
+	t.Cleanup(func() { tunnelRun = old })
+	tunnelRun = func(_ context.Context, args []string, _ *strings.Builder) (*exec.Cmd, error) {
+		local, _, _ := strings.Cut(args[slices.Index(args, "-L")+1], ":")
+		ln, err := net.Listen("unix", local)
+		if err != nil {
+			return nil, err
+		}
+		t.Cleanup(func() { ln.Close() })
+		cmd := exec.Command("sleep", "30")
+		return cmd, cmd.Start()
+	}
+	g := NewGUI(env, "")
+	t.Cleanup(g.Close)
+	if _, err := g.tunnels.rexTunnel(context.Background(), env, config.Host{Name: "devbox", URL: "ssh://me@devbox"}, "unix:///home/me/r.sock"); err != nil {
+		t.Fatal(err)
+	}
+	tn := g.tunnels.m["devbox"]
+	if _, err := g.Backend().RemoveHost(context.Background(), "devbox", true, func(progress.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-tn.done:
+	case <-time.After(5 * time.Second):
+		t.Error("its ssh still runs")
 	}
 }

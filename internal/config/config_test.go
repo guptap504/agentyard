@@ -191,8 +191,8 @@ func TestRepoSpecErrors(t *testing.T) {
 	cases := []struct {
 		name, yaml, want string
 	}{
-		{"peers refused", "peers:\n  backend: [infra]\n", `.agentyard.yaml:1:1: spec: unknown key "peers": peers come only from ~/.agentyard/mesh.yaml, so a cloned repo can't grant itself access`},
-		{"auth refused", "auth: { claude: { api_key: env:K } }\n", `spec: unknown key "auth": auth comes only from ~/.agentyard/mesh.yaml`},
+		{"peers refused", "peers:\n  backend: [infra]\n", `.agentyard.yaml:1:1: spec: unknown key "peers": peers come only from your own mesh.yaml, so a cloned repo can't grant itself access`},
+		{"auth refused", "auth: { claude: { api_key: env:K } }\n", `spec: unknown key "auth": auth comes only from your own mesh.yaml`},
 		{"policy key in agent", "agent:\n  inbound: auto\n", `.agentyard.yaml:2:3: agent: unknown key "inbound": inbound is personal policy`},
 		{"key in wrong section", "agent:\n  image: x\n", `agent: unknown key "image": image belongs under toolchain:, not agent:`},
 		{"windows in a section", "access:\n  windows: {}\n", `access: unknown key "windows": windows is a top-level key`},
@@ -202,7 +202,7 @@ func TestRepoSpecErrors(t *testing.T) {
 		{"session enum", "agent: { session: forever }\n", `agent.session: "forever" is not one of resume, fresh`},
 		{"init not a list", "toolchain: { init: apk add go }\n", `toolchain.init: expected a list, got a scalar`},
 		{"cpus moved to resources", "toolchain: { cpus: 2 }\n", `toolchain: unknown key "cpus": cpus belongs under resources:, not toolchain:`},
-		{"egress_remove refused", "access: { egress_remove: [github.com] }\n", `access: unknown key "egress_remove": egress_remove is personal policy: set it in your ~/.agentyard/mesh.yaml entry`},
+		{"egress_remove refused", "access: { egress_remove: [github.com] }\n", `access: unknown key "egress_remove": egress_remove is personal policy: set it in your own mesh.yaml's entry`},
 		{"mcp unknown key", "agent:\n  mcp:\n    pg: { cmd: [x] }\n", `.agentyard.yaml:3:11: agent.mcp.pg: unknown key "cmd"`},
 		{"mcp bad url", "agent:\n  mcp:\n    x: { url: ftp://x }\n", `agent.mcp.x.url: "ftp://x" is not an http(s) URL`},
 		{"window shape", "windows:\n  nvim: nvim\n", `windows.nvim: expected a command list like [nvim, .], {} for a shell, or { host: true, cmd: [...] }`},

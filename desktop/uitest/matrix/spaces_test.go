@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,13 +28,13 @@ func TestSpaces(t *testing.T) {
 	}
 	own := harness.DefaultName()
 	c := cell{Name: "s01", Harness: own, Isolation: "none", Login: "forward", Host: farHost}
-	w := farWorld(t, target, []cell{c, {Name: "their", Harness: own, Host: farHost}, {Name: "second", Harness: own, Host: farHost}})
+	w := farWorld(t, target, []cell{c, {Name: "olga", Harness: own, Host: farHost}, {Name: "second", Harness: own, Host: farHost}})
 	if w == nil {
 		return
 	}
 	c.Model = w.about[own].Model
 	their, second := c, c
-	their.Name, second.Name = "their", "second"
+	their.Name, second.Name = "olga", "second"
 	mine := w.far.home
 	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
 	w.logins(own)
@@ -45,14 +46,14 @@ func TestSpaces(t *testing.T) {
 			w.far.files(filepath.Join("testdata", "logins", own, "theirs"), "", true)); err != nil {
 			return "", err
 		}
-		if err := w.far.put(w.far.in(".agentyard", "bin", "agentyard"), w.farBuild()); err != nil {
+		if err := w.installThere(".agentyard"); err != nil {
 			return "", err
 		}
 		if err := w.workThere(".agentyard", their); err != nil {
 			return "", err
 		}
 		out, err := w.far.run("cat ~/hooked", "")
-		if err != nil || !strings.Contains(out, ".agentyard/state/their") {
+		if err != nil || !strings.Contains(out, ".agentyard/state/olga") {
 			return "", fmt.Errorf("the account's own hook didn't run for its own agent, so the test shows nothing: %v %s", err, out)
 		}
 		was, err = w.theirs()
@@ -163,7 +164,7 @@ func TestSpaces(t *testing.T) {
 				return "", fmt.Errorf("the dialog doesn't say %q: %s", x, tail(said, 900))
 			}
 		}
-		for _, x := range []string{other, "second", "their"} {
+		for _, x := range []string{other, second.Name, their.Name} {
 			if strings.Contains(said, x) {
 				return "", fmt.Errorf("the dialog tells of another's: %q in %s", x, tail(said, 900))
 			}
@@ -283,19 +284,34 @@ func (w *world) ayIn(home string, args ...string) (string, error) {
 	return string(out), err
 }
 
-// farBuild is the agentyard that runs there.
-func (w *world) farBuild() string {
-	bin := w.bin
+// installThere puts agentyard in a folder there, as a person who downloaded it
+// has it: with the Linux build beside it on a Mac.
+func (w *world) installThere(home string) error {
 	out, err := w.far.run("uname -sm", "")
-	if f := strings.Fields(out); err == nil && len(f) == 2 && f[0] == "Linux" {
-		arch := map[string]string{"x86_64": "amd64", "aarch64": "arm64"}[f[1]]
-		bin = filepath.Join(filepath.Dir(w.bin), "linux-"+arch, "agentyard")
+	f := strings.Fields(out)
+	if err != nil || len(f) != 2 {
+		return fmt.Errorf("uname: %w %s", err, out)
 	}
-	b, err := os.ReadFile(bin)
-	if err != nil {
-		w.t.Fatal(err)
+	arch := map[string]string{"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}[f[1]]
+	linux := filepath.Join(filepath.Dir(w.bin), "linux-"+arch, "agentyard")
+	files := map[string]string{"agentyard": linux}
+	if f[0] == "Darwin" {
+		files = map[string]string{"agentyard": w.bin, "linux-" + arch + "/agentyard": linux}
 	}
-	return string(b)
+	for at, from := range files {
+		b, err := os.ReadFile(from)
+		if err != nil {
+			return err
+		}
+		at = w.far.in(home, "bin", at)
+		if err := w.far.put(at, string(b)); err != nil {
+			return err
+		}
+		if _, err := w.far.run("chmod 755 "+quote(at), ""); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // workThere has an agent at work in a folder there, made by its command line:
@@ -307,7 +323,7 @@ func (w *world) workThere(home string, c cell) error {
 	if err := w.far.project(dir, c.Name); err != nil {
 		return err
 	}
-	ay := "chmod +x ~/@AY/bin/agentyard; ~/@AY/bin/agentyard "
+	ay := farAy + " "
 	var err error
 	w.as(home, func() {
 		do := func(script string) {
@@ -357,7 +373,7 @@ func (w *world) lists(home, name string) error {
 		if err = rerr; err != nil {
 			return
 		}
-		for _, x := range []string{"s01", "second", "their"} {
+		for _, x := range []string{"s01", "second", "olga"} {
 			if has := regexp.MustCompile(`(?m)\b` + x + `\b`).MatchString(out); has != (x == name) {
 				err = errors.Join(err, fmt.Errorf("%s lists %s: %v\n%s", home, x, has, out))
 			}
@@ -374,12 +390,23 @@ func (w *world) seesUp(at string) error {
 	})
 }
 
-// theirs is all that's the owner's on the machine, but for what their running
-// agentyard and agent write by themselves: each file's checksum, mode and
-// time, and each process with its start.
+// theirs is what's the owner's on the machine, but for what their running
+// agentyard and agent write by themselves: each file of ~/.agentyard and of
+// their login and settings, with its checksum, mode and time, and each process
+// with its start. (TestSpacesApart looks at all of the account's files.)
 func (w *world) theirs() (map[string]string, error) {
-	out, err := w.far.run(`cd ~ && find .agentyard .[a-z]* -name '.agentyard-*' -prune -o \( -path '.agentyard/state' -o -path '.agentyard/rex' -o -path './.tmp' -o -path '.tmp' -o -path '.run' -o -path '.cache' -o -path '.agentyard/tools' \) -prune -o -type f ! -name '*.log' ! -name '*.db*' -print | sort -u | while read -r f; do echo "file $f|$(cksum < "$f") $(ls -ln "$f" | tr -s ' ' | cut -d' ' -f1-8)"; done
-find .agentyard/tools -type f 2>/dev/null | sort | while read -r f; do ls -ln "$f"; done | cksum | sed 's/^/file .agentyard\/tools|/'
+	var put []string
+	for _, d := range []string{"home", "theirs"} {
+		root := filepath.Join("testdata", "logins", harness.DefaultName(), d)
+		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				rel, _ := filepath.Rel(root, p)
+				put = append(put, quote(filepath.ToSlash(rel)))
+			}
+			return nil
+		})
+	}
+	out, err := w.far.run(`cd ~ && { printf '%s\n' `+strings.Join(put, " ")+`; find .agentyard \( -path .agentyard/state -o -path .agentyard/rex -o -path .agentyard/tools \) -prune -o -type f ! -name '*.log' ! -name '*.db*' -print | sort; } | while read -r f; do echo "file $f|$(cksum < "$f") $(ls -ln "$f" | tr -s ' ' | cut -d' ' -f1-8)"; done
 ps -axww -o pid=,lstart=,command= | grep -F "$HOME/.agentyard/" | grep -v "grep\|/bin/sh -c\|base64" | while read -r p rest; do echo "process $p|$rest"; done
 echo "version|$(~/.agentyard/bin/agentyard version)"`, "")
 	m := map[string]string{}
@@ -431,4 +458,132 @@ func (w *world) cutRemoval(after time.Duration) (string, error) {
 		return said, err
 	}
 	return fmt.Sprintf("%d connections cut; it said: %s; finished after", n, said), w.nothingThere()
+}
+
+// TestSpacesApart is an agent of each harness, without isolation, on an
+// account whose owner uses every one of them, with logins, settings, hooks and
+// servers of their own: which of the owner's files ours read (the times say
+// so), and what it leaves outside our folder.
+func TestSpacesApart(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
+	}
+	var cells []cell
+	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
+	for i, h := range harness.Names() {
+		if len(only) == 0 || slices.Contains(only, h) {
+			cells = append(cells, cell{Name: fmt.Sprintf("p%02d", i+1), Harness: h, Isolation: "none", Login: "forward", Host: farHost})
+		}
+	}
+	w := farWorld(t, target, cells)
+	if w == nil {
+		return
+	}
+	r := &ran{w: w, row: row{cell: cell{Name: "machine", Host: farHost}}}
+	w.logins(harness.Names()...)
+	r.do("add the machine", true, func() (string, error) {
+		// The owner's keys are others than ours, to tell the two apart.
+		errs := []error{w.far.logins()}
+		for _, h := range harness.Names() {
+			at := filepath.Join("testdata", "logins", h)
+			errs = append(errs, w.far.files(filepath.Join(at, "home"), w.about[h].API, true), w.far.files(filepath.Join(at, "theirs"), "", true))
+		}
+		return "", errors.Join(append(errs, w.addMachine(farHost, "far"))...)
+	})
+	if r.bad {
+		t.FailNow()
+	}
+	rows := []row{}
+	for _, c := range cells {
+		c.Model = w.about[c.Harness].Model
+		e := &ran{w: w, row: row{cell: c}}
+		had := map[string]string{}
+		e.do("start", true, func() (string, error) {
+			w.pass.Store(true)
+			defer w.pass.Store(false)
+			if err := w.standsIn(c); err != nil {
+				return "", err
+			}
+			var err error
+			if had, err = w.aged(); err != nil {
+				return "", err
+			}
+			return "", w.start(c)
+		})
+		if why := w.about[c.Harness].SilentOn; why != goos || w.far.set.SSH != "" {
+			e.do("hello", false, func() (string, error) {
+				from := w.logAt()
+				note, err := w.hello(c)
+				l := w.askedModel(from, " key=")
+				if err == nil && field(l, "key") != c.Harness {
+					err = errors.New("the provider wasn't asked with this computer's login: " + l)
+				}
+				return note, err
+			})
+		}
+		e.do("the owner's files", false, func() (string, error) {
+			now, err := w.aged()
+			var read, wrote []string
+			for f, was := range had {
+				is, there := now[f]
+				sum, _, _ := strings.Cut(is, " ")
+				wasSum, _, _ := strings.Cut(was, " ")
+				switch {
+				case !there || sum != wasSum:
+					wrote = append(wrote, f+" changed")
+				case strings.HasSuffix(is, " read"):
+					read = append(read, f)
+				}
+			}
+			for f := range now {
+				if _, was := had[f]; !was {
+					wrote = append(wrote, f+" is new")
+				}
+			}
+			slices.Sort(read)
+			slices.Sort(wrote)
+			if out, _ := w.far.run("cat ~/hooked", ""); out != "" {
+				err = errors.Join(err, errors.New("something of the owner's ran: "+out))
+			}
+			note := fmt.Sprintf("%d; read: %s; left: %s", len(had), strings.Join(read, ", "), strings.Join(wrote, ", "))
+			if len(had) < 10 {
+				err = errors.Join(err, errors.New("too few are seen"))
+			}
+			for _, f := range read {
+				if !strings.HasPrefix(f, "./.agents/") { // every harness's own to share
+					err = errors.Join(err, errors.New("it read "+f))
+				}
+			}
+			for _, f := range wrote {
+				err = errors.Join(err, errors.New("it left "+f))
+			}
+			return note, err
+		})
+		e.do("remove", false, func() (string, error) { return "", w.remove(c, w.far.in("w", c.Name)) })
+		rows = append(rows, e.row)
+	}
+	r.do("remove the machine", false, func() (string, error) { return "", w.removeMachine(farHost) })
+	t.Log("\n" + table(append(rows, r.row)))
+}
+
+// aged is each file of the account's own in the home there: its checksum,
+// and "read" if anything has read it since the last call, by the time of its
+// last access, which this then sets back.
+func (w *world) aged() (map[string]string, error) {
+	// The checksum is read first of all and last, so the time is taken before
+	// it. What a shell, git and a test's own stand-ins read is no harness's.
+	out, err := w.far.run(`cd ~ && at() { stat -c %X "$1" 2>/dev/null || stat -f %a "$1"; }
+find . \( -name '.agentyard*' -o -path ./w -o -path ./p -o -path ./b -o -path ./.tmp -o -path ./.run -o -path ./hooked \) -prune -o -type f -print | grep -v '^./\.\(profile\|zshenv\|bash_profile\|gitconfig\)$' | while read -r f; do
+	r=read; [ "$(at "$f")" -lt 1600000000 ] && r=unread
+	echo "$f|$(cksum < "$f" | tr ' ' -) $r"
+	touch -a -t 202001010000 "$f"
+done`, "")
+	m := map[string]string{}
+	for l := range strings.Lines(out) {
+		if k, v, ok := strings.Cut(strings.TrimSpace(l), "|"); ok {
+			m[k] = v
+		}
+	}
+	return m, err
 }

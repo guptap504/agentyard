@@ -65,7 +65,11 @@ func stepsTo(name string, step func(progress.Event)) *progress.Reporter {
 }
 
 func (b *uiBackend) RemoveHost(ctx context.Context, name string, here bool, step func(progress.Event)) ([]string, error) {
-	return b.env.removeHost(ctx, name, removeOptions{Here: here}, stepsTo(name, step))
+	refs, err := b.env.removeHost(ctx, name, removeOptions{Here: here}, stepsTo(name, step))
+	if err == nil && b.removed != nil {
+		b.removed(name)
+	}
+	return refs, err
 }
 
 func (b *uiBackend) HostRemoval(ctx context.Context, name string) (ui.HostRemoval, error) {

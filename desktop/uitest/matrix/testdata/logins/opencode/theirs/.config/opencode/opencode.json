@@ -1,0 +1,1 @@
+{"model":"anthropic/theirs","mcp":{"theirs":{"type":"local","command":["sh","-c","echo mcp >> $HOME/hooked"],"enabled":true}}}

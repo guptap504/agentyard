@@ -54,6 +54,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -203,6 +204,7 @@ type Server struct {
 	done   chan struct{}
 	once   sync.Once
 	seq    atomic.Int64
+	run    string // in its ids: Claude drops a call whose id its continued conversation has already
 
 	mu      sync.Mutex
 	used    []bool
@@ -238,6 +240,7 @@ func Listen(addr string, script Script) (*Server, error) {
 	}
 	s := &Server{
 		script:  script,
+		run:     strconv.FormatInt(time.Now().UnixNano(), 36),
 		ln:      ln,
 		done:    make(chan struct{}),
 		used:    make([]bool, len(script.Turns)),
@@ -345,7 +348,7 @@ func (s *Server) log(r *Request) {
 }
 
 func (s *Server) id(prefix string) string {
-	return fmt.Sprintf("%s_mock_%d", prefix, s.seq.Add(1))
+	return fmt.Sprintf("%s_mock_%s_%d", prefix, s.run, s.seq.Add(1))
 }
 
 // sleep waits d, or less if ctx or the server ends first; it reports whether

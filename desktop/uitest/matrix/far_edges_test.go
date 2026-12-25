@@ -332,6 +332,17 @@ func (w *world) taskCut(c cell, hang bool) (string, error) {
 	if err == nil && asked > 1 {
 		err = fmt.Errorf("the agent was asked %d times", asked)
 	}
+	if err == nil { // and its reply reached the one who asked
+		err = w.until(20*time.Second, "the reply at the mate's model", func() (bool, string) {
+			for l := range strings.Lines(w.log(from)) {
+				if strings.Contains(l, " MODEL ") && strings.Contains(l, ` result="{\"task_id\":\"`+id+`\",\"status\":\"completed\"`) {
+					return true, ""
+				}
+			}
+			screen, _ := w.screenOf(cell{Name: mate})
+			return false, tail(screen, 500)
+		})
+	}
 	return fmt.Sprintf("%s was %s; %d connections cut; %s without them, completed after", id, was, n, or(during, "unknown")), err
 }
 

@@ -40,6 +40,11 @@ func attachTerminal(o app.TerminalOptions, attach func(context.Context, rexattac
 				o.OnState(app.TermStatus{State: states[s], Why: why})
 			}
 		},
+		OnUnsent: func(u term.Unsent) {
+			if o.OnUnsent != nil {
+				o.OnUnsent(app.TermUnsent(u))
+			}
+		},
 		OnFind: func(f term.Find) {
 			if o.OnFind != nil {
 				o.OnFind(app.TermFind(f))
@@ -127,4 +132,5 @@ func (t *noTerminal) Find(string)     {}
 func (t *noTerminal) FindNext()       {}
 func (t *noTerminal) FindPrevious()   {}
 func (t *noTerminal) Retry()          {}
+func (t *noTerminal) Resend(bool)     {}
 func (t *noTerminal) Close()          {}

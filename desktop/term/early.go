@@ -18,7 +18,7 @@ var (
 // early is what the user typed before the terminal first showed its window,
 // which takes a moment, on another machine a few: text, Enter and Backspace.
 // Any other key's meaning depends on what's on the screen, so with one of
-// those nothing is kept. Guarded by Terminal.mu.
+// those nothing is kept, only said (unsent). Guarded by Terminal.mu.
 type early struct {
 	keys   [][]byte
 	since  time.Time // the first one's
@@ -33,9 +33,8 @@ func (e *early) take(p []byte, live bool) bool {
 	case e.typing:
 	case live || e.off:
 		return false
-	case !plain(p) || len(e.keys) > 1000:
-		e.keys, e.off = nil, true
-		return true
+	case !plain(p) || len(e.keys) > maxKept:
+		return false
 	case len(e.keys) == 0:
 		e.since = time.Now()
 	}
@@ -49,24 +48,33 @@ func plain(p []byte) bool {
 }
 
 // goesTo says which window an attach is to: another than the first one's
-// doesn't get them.
-func (e *early) goesTo(t Target) {
+// doesn't get them (none).
+func (e *early) goesTo(t Target) (none [][]byte) {
 	t.Addr = "" // another way to the same one
 	if e.to == nil {
 		e.to = &t
 	} else if *e.to != t {
-		e.keys, e.off = nil, true
+		return e.drop()
 	}
+	return nil
 }
 
-// ready says, as the window first shows, whether there's something to type.
-func (e *early) ready() bool {
+// drop keeps nothing from now on, and gives what it had.
+func (e *early) drop() [][]byte {
+	k := e.keys
+	e.keys, e.off = nil, true
+	return k
+}
+
+// ready says, as the window first shows, whether there's something to type,
+// or what's too old for it.
+func (e *early) ready() (typing bool, old [][]byte) {
 	if !e.off && time.Since(e.since) > earlyFor {
-		e.keys = nil
+		old = e.drop()
 	}
 	e.off = true
 	e.typing = len(e.keys) > 0
-	return e.typing
+	return e.typing, old
 }
 
 // typeEarly types them, in order, then those typed meanwhile.
@@ -87,6 +95,9 @@ func (t *Terminal) typeEarly(in io.Writer) {
 		}
 		if _, err := in.Write(k); err != nil { // the window is gone again
 			t.mu.Lock()
+			for _, k := range append([][]byte{k}, t.early.keys...) {
+				t.lose(k)
+			}
 			t.early.keys, t.early.typing = nil, false
 			t.mu.Unlock()
 			return

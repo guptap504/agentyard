@@ -342,6 +342,7 @@ type Term struct {
 	Shown   bool     // it's the tab on screen
 	Finds   []string // what was searched, and "next", "previous"
 	Retries int
+	Resends []bool // what was said of keys that got lost
 	Closed  bool
 	el      ui.Element
 }
@@ -383,6 +384,7 @@ func (t *Term) Find(q string)        { t.Finds = append(t.Finds, q) }
 func (t *Term) FindNext()            { t.Finds = append(t.Finds, "next") }
 func (t *Term) FindPrevious()        { t.Finds = append(t.Finds, "previous") }
 func (t *Term) Retry()               { t.Retries++ }
+func (t *Term) Resend(again bool)    { t.Resends = append(t.Resends, again) }
 func (t *Term) Close()               { t.Closed = true }
 
 // Got says whether the program in the terminal got a key.

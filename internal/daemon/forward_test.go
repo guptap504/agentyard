@@ -390,6 +390,11 @@ func TestForwardedLoginSignedOut(t *testing.T) {
 		notice, bad := said()
 		return strings.Contains(notice, "forwarded by a") && bad == ""
 	})
+	time.Sleep(3 * time.Second)
+	plans := &creds.HostLoginCheck{Sources: l.b.d.srcs, Home: l.homeB}
+	if m, ok := plans.Meta("codex"); !ok || m.Via != "a" {
+		t.Errorf("a plan has another login once it has ended: %+v %v", m, ok)
+	}
 	tok := l.codex(time.Now().Add(8 * time.Hour))
 	l.b.d.lookAtForwarded() // else within a minute
 	a, _ := harness.Get("codex")

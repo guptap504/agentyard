@@ -246,7 +246,11 @@ func TestRemoteLoginEnds(t *testing.T) {
 			return "", err
 		}
 		s, _ := w.far.screen(c.Name)
-		return look(name) + "\nits window: " + tail(s, 600), nil
+		said := look(name)
+		if name != "away" && !strings.Contains(said, c.Name+" uses this Mac's login, and that has ended.") && !strings.Contains(said, c.Name+" uses this computer's login, and that has ended.") {
+			return "", errors.New("the agent's page doesn't say so: " + said)
+		}
+		return said + "\nits window: " + tail(s, 600), nil
 	}
 	goesOn := func() (string, error) {
 		if err := w.until(2*time.Minute, "a login there that's good", func() (bool, string) {

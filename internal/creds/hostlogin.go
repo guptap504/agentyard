@@ -121,7 +121,9 @@ func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
 	r.Now = c.Now
 	_, err := r.Check(context.Background())
 	m, ok, rerr := ReadMetaAt(StoreOf(c.Home, a))
-	ok = ok && err == nil && rerr == nil
+	// One forwarded from another computer that's signed out is still what
+	// agents here have, until that computer has a new one.
+	ok = ok && rerr == nil && (err == nil || m.Via != "")
 	if c.metas == nil {
 		c.metas = map[string]metaAt{}
 	}

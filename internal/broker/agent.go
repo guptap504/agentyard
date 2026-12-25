@@ -103,6 +103,7 @@ type agent struct {
 	atSignIn   bool       // what was started begins at its harness's sign-in screen (Config.AtSignIn)
 	ownLogin   bool       // registry.Live.OwnLogin (SetOwnLogin)
 	signIn     string     // registry.Live.SignIn (SetOwnLogin)
+	loginEnded string     // registry.Live.LoginEnded (SetLoginEnded)
 	startFail  *startFail // why the last start failed (startfail.go); nil after a success
 	pumping    bool
 	again      bool

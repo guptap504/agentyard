@@ -603,7 +603,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	}
 	l := registry.Live{State: st, StateReason: why, Inbox: a.inbox(), StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
 	if st != state.Stopped {
-		l.SignIn = a.signIn
+		l.SignIn, l.LoginEnded = a.signIn, a.loginEnded
 	}
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
@@ -627,7 +627,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

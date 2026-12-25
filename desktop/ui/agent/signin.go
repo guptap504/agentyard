@@ -273,11 +273,12 @@ func (v *view) loginStrip(agent string) {
 	}
 	type what struct {
 		asks, refused, own bool
-		signIn             string
+		signIn, ended      string
 	}
 	is := app.OfAgent(a, agent, func(x *core.Agent) what {
 		return what{x.Running && reasonOf(x) == state.ReasonSignIn, x.Running && reasonOf(x) == state.ReasonLoginRefused, x.Running && x.OwnLogin,
-			map[bool]string{true: x.SignIn}[x.State != state.Building && x.State != state.Starting]} // it has no window till then
+			map[bool]string{true: x.SignIn}[x.State != state.Building && x.State != state.Starting], // it has no window till then
+			map[bool]string{true: x.LoginEnded}[x.Running]}
 	})
 	ui.Watch(func() bool { return is().own }, func(own, _ bool) {
 		if !own && a.PeekAgent(agent) != nil && a.PeekAgent(agent).Running {
@@ -305,6 +306,24 @@ func (v *view) loginStrip(agent string) {
 					}
 					ui.Text("That login is for this agent alone: no other agent gets it.").Style(s.Opacity(0.8))
 				})
+			})
+		case w.ended != "":
+			whose := w.ended
+			here := false
+			for _, l := range a.Snap.Peek().Links {
+				here = here || l.Self == w.ended
+			}
+			if here {
+				whose = forms.Here()
+			}
+			kit.Strip(kit.Warn, func() {
+				ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
+					ui.Text(x.Name+" uses "+whose+"'s login, and that has ended.").Style(s.FontWeight(s.Medium), kit.Wide)
+					ui.Text("Sign in again on " + whose + ", not in the window below. " + x.Name + " has the new login within a minute; then ask it again.").Style(s.Opacity(0.8))
+				})
+				if here {
+					kit.Button(kit.Outline, kit.XS, nil, "Sign in again…", func() { a.SignInAgain(x.Harness, "", func() {}) })
+				}
 			})
 		case w.refused:
 			kit.Strip(kit.Warn, func() {

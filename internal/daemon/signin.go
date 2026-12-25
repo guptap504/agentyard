@@ -547,6 +547,9 @@ func (d *Daemon) followSignIn(ctx context.Context, a harness.Adapter, rd opener,
 			found := d.foundText(ctx, a)
 			d.loginChanged()
 			d.log.Info("signed in to "+labelOf(a)+" on this computer", "harness", name)
+			if mgr := d.links.Load(); mgr != nil {
+				go mgr.ForwardsChanged() // agents on other machines may wait for it
+			}
 			if !run.stays && !gone && !p.Exited {
 				// It says so itself, and ends: a moment to be read.
 				for i := 0; i < 6 && !p.Exited && err == nil; i++ {

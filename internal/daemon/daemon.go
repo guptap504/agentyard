@@ -933,6 +933,11 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 			d.lastErr = ""
 		}
 		d.mu.Unlock()
+		ended := ""
+		if st.Via != "" && a.Auth().Host.Accounts == nil && !st.Expires.IsZero() && !st.Expires.After(time.Now()) {
+			ended = st.Via
+		}
+		d.Broker.SetLoginEnded(name, ended)
 		if changed {
 			if notice != "" {
 				d.log.Warn("notice: " + notice)

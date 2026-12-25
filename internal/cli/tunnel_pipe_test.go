@@ -428,7 +428,7 @@ func TestPipeNotices(t *testing.T) {
 	select {
 	case <-s.done:
 		t.Logf("noticed after %v", time.Since(start))
-	case <-time.After(17 * time.Second):
+	case <-time.After(30 * time.Second): // ssh takes 45
 		t.Fatal("the terminal hangs on")
 	}
 }

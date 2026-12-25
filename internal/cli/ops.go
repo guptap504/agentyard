@@ -430,7 +430,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 		if have, _ := os.Stat(p.Template.Path); have != nil && have.Size() > 0 {
 			rep.Start(progress.StepTemplate, fmt.Sprintf("template %s is cached; filling layers %s (once each: seconds plus the download)", h, strings.Join(missing, ", ")), detail)
 		} else {
-			rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (about a minute)", h, or(s.Toolchain.Image, "the default image")), detail)
+			rep.Start(progress.StepTemplate, fmt.Sprintf("building template %s from %s (a few minutes)", h, or(s.Toolchain.Image, "the default image")), detail)
 		}
 		if err := b.Build(progress.With(ctx, rep), p.Template); err != nil {
 			step := rep.Current()

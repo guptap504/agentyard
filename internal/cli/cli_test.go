@@ -332,7 +332,7 @@ func TestAddRemove(t *testing.T) {
 		"  agent     claude, the harness's default model, permissions skip, lifecycle on-demand\n" +
 		"  toolchain none detected: the template has git, curl, ripgrep, jq, vim, make, a C compiler and python3 (add toolchain init for more)\n" +
 		"  git       not a git repository: checkpoints, rollback and land need git (run git init in it to enable them)\n" +
-		"  template  f353c3eb5ebf isn't built yet: the first start builds it (about a minute), or run agentyard build my-docs now\n" +
+		"  template  f353c3eb5ebf isn't built yet: the first start builds it (a few minutes), or run agentyard build my-docs now\n" +
 		"next: agentyard open my-docs\n"; f.out.String() != want || !strings.Contains(f.err.String(), "access.reads is ignored") {
 		t.Errorf("add output %q, stderr %q", f.out, f.err)
 	}
@@ -435,7 +435,7 @@ func TestAddNoSpec(t *testing.T) {
 		t.Fatal(f.err)
 	}
 	out := f.out.String()
-	for _, want := range []string{"added tools (~/code/tools)\n", "  spec      none (no .agentyard.yaml in the folder): your mesh defaults apply\n", "  agent     claude, ", "isn't built yet: the first start builds it (about a minute)", "next: agentyard open tools\n"} {
+	for _, want := range []string{"added tools (~/code/tools)\n", "  spec      none (no .agentyard.yaml in the folder): your mesh defaults apply\n", "  agent     claude, ", "isn't built yet: the first start builds it (a few minutes)", "next: agentyard open tools\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("add output lacks %q:\n%s", want, out)
 		}

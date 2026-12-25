@@ -247,6 +247,12 @@ func (w *world) hello(c cell) (string, error) {
 			note = "Enter had to be pressed twice"
 			_ = w.types(c.addr(), "", "Enter")
 		}
+		// The app drops what's typed before its terminal shows the window,
+		// which it says when that takes long: a person types it again.
+		if note == "" && time.Since(start) > 8*time.Second && !strings.Contains(s, "ping-one") {
+			note = "typed again: its window wasn't on screen yet"
+			_ = w.types(c.addr(), "ping-one", "Enter")
+		}
 		// A restarted one shows its old answers too, so it must have asked.
 		return strings.Contains(s, "pong one") && w.askedModel(from, " key=") != "", tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
 	})

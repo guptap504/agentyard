@@ -87,6 +87,33 @@ func TestStartingShowsSteps(t *testing.T) {
 	r.Hasnt("Pull the base image")
 }
 
+// A template's build is a few steps in plain words, each once, and the one
+// under way says for how long it has been.
+func TestStartingShowsABuild(t *testing.T) {
+	r := uitest.New(t)
+	release := r.Daemon.Hold("Open")
+	defer release()
+	r.Daemon.SetState("billing", state.Building, "")
+	r.Refresh()
+	say := func(e progress.Event) {
+		e.Agent, e.Op, e.Time = "billing", progress.OpUp, time.Now()
+		r.Daemon.Push(e)
+	}
+	say(progress.Event{Step: progress.StepSpec, Status: progress.OK, Msg: "spec resolved"})
+	say(progress.Event{Step: progress.StepTemplate, Status: progress.Start, Msg: "building the template"})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "1/6 machine create"})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.OK, Msg: "1/6 machine create", Elapsed: 30 * time.Millisecond})
+	say(progress.Event{Step: progress.StepTemplateStep, Status: progress.Start, Msg: "2/6 machine start (runs init)"})
+	r.App.ShowAgent("billing")
+	until(r, "2/6 install the agent and its tools")
+	if n := strings.Count(strings.Join(r.Texts(), "\n"), "1/6 make a microVM"); n != 1 {
+		t.Errorf("its first step is there %d times: %q", n, r.Texts())
+	}
+	r.Has("building the template")
+	until(r, "2 s")
+	r.Shots("page-building")
+}
+
 func TestUnreachableHost(t *testing.T) {
 	r := uitest.New(t)
 	r.Daemon.Update(func(m *coretest.Mesh) {
@@ -198,7 +225,20 @@ func TestConnectionNote(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")
 	x := r.Showing()
-	const lost = "Lost the connection to this window. Trying again…"
+	// Another machine's takes a while, in which what's typed is lost.
+	const slow, not, lost = "Connecting to this window…", "Can't connect to this window yet. Trying again…", "Lost the connection to this window. Trying again…"
+	r.Hasnt(slow)
+	r.Advance(time.Second)
+	r.Has(slow)
+	r.Shots("connecting")
+	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Has(not)
+	r.Hasnt(slow, lost)
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
+	r.Settle()
+	r.Hasnt(slow, not)
 	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
 	r.Settle()
 	r.Hasnt(lost) // most are back at once
@@ -594,6 +634,34 @@ func TestSettingsTabsStay(t *testing.T) {
 
 // The link to another machine drops: its agent's terminal stays, says so and
 // comes back by itself. It's let go once the agent is known to have stopped.
+// An open that failed because the machine wasn't connected is made again when
+// it is: its page doesn't go on saying that the link is down.
+func TestOpenOverADrop(t *testing.T) {
+	r := uitest.New(t)
+	infra := func(s state.State, why state.Reason) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c, reason := card(m, "infra@devbox"), string(why)
+			if c.State, c.StateReason = s, nil; why != "" {
+				c.StateReason = &reason
+			}
+		})
+		r.Refresh()
+	}
+	r.Go("infra@devbox")
+	for _, m := range []string{"Open", "OpenRunning"} {
+		r.Daemon.Fail(m, errors.New("devbox: the link to devbox is down"))
+	}
+	r.Click("Open infra")
+	until(r, "the link to devbox is down")
+	infra(state.Unknown, state.ReasonLinkDown)
+	r.Has("the link to devbox is down")
+	r.Daemon.Fail("Open", nil)
+	r.Daemon.Fail("OpenRunning", nil)
+	infra(state.Idle, "")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	r.Hasnt("the link to devbox is down")
+}
+
 func TestTerminalOverADrop(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("infra@devbox")
@@ -612,6 +680,7 @@ func TestTerminalOverADrop(t *testing.T) {
 		})
 		r.Refresh()
 	}
+	x.Options.OnState(app.TermStatus{State: app.TermLive})
 	becomes(state.Unknown, state.ReasonLinkDown)
 	x.Options.OnState(app.TermStatus{State: app.TermRetrying, Why: "connection refused"})
 	r.Settle()

@@ -1,5 +1,5 @@
 backend  ✓ spec      claude, the harness's default model, permissions skip, template 125317d7b5f0
-backend  → template  building template 125317d7b5f0: it isn't cached (about a minute, once per toolchain)
+backend  → template  building template 125317d7b5f0: it isn't there yet (a few minutes, once for every agent like it)
 backend      → 1/3 machine create
 backend      ✓ 1/3 machine create
 backend      → 2/3 machine start (runs init)

@@ -98,6 +98,11 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if err := w.far.furnish(); err != nil {
 		t.Fatal(err)
 	}
+	if at := os.Getenv("AGENTYARD_MATRIX_FAR_SEED"); at != "" {
+		if err := w.far.seed(at); err != nil {
+			t.Fatal(err)
+		}
+	}
 	w.open()
 	if err := w.far.measured(); err != nil {
 		t.Fatal(err)
@@ -251,6 +256,22 @@ func (f *far) run(script, stdin string) (string, error) {
 		return out.String(), fmt.Errorf("on the machine: %w: %s", err, tail(bad.String(), 500))
 	}
 	return out.String(), nil
+}
+
+// seed unpacks an archive (.tar) in the home there: a template built on
+// another machine of its kind, say, where there's no room to build one.
+func (f *far) seed(at string) error {
+	in, err := os.Open(at)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	c := f.w.command(f.w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", "umask 077; tar -x -C ~ -f -")
+	c.Stdin, c.Env = in, append(c.Env, cutFile+"=no")
+	if out, err := c.CombinedOutput(); err != nil {
+		return fmt.Errorf("unpacking %s there: %w: %s", at, err, tail(string(out), 300))
+	}
+	return nil
 }
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
@@ -501,18 +522,10 @@ cd / && case "$HOME" in */*matrix*) chmod -R u+w "$HOME" 2>/dev/null; rm -rf "$H
 	}
 }
 
-// secretOf is world.secretOf for a VM there.
-func (f *far) secretOf(rest string) string {
-	out, _ := f.run(`while read -r flag v; do
-	name=${v%%=*}; of=${v#*=}
-	[ "$flag" = --secret-file ] && { eval "f_$(printf %s "$name" | tr -c 'A-Za-z0-9' _)=\$of"; continue; }
-	[ "$flag" = --credential ] || continue
-	up=$(printf %s "$name" | tr a-z A-Z | tr -c 'A-Z0-9' _); of=${of%%@*}
-	case "`+rest+`" in "$up"_*) eval "at=\$f_$(printf %s "$of" | tr -c 'A-Za-z0-9' _)"; s=$(cat "$at");; esac
-done < ~/.agentyard/e2e-vm 2>/dev/null
-printf %s "$s"`, "")
-	out = strings.TrimSpace(out)
-	return out[strings.LastIndex(out, " ")+1:]
+// read is a file there ("" for none), at as sh takes it.
+func (f *far) read(at string) string {
+	out, _ := f.run("cat "+at+" 2>/dev/null", "")
+	return out
 }
 
 // noRefresh looks through all of the home there and the environment of the

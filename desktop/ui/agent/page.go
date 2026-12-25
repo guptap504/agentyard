@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -102,7 +103,7 @@ func (v *view) page(agent string) {
 							})
 							v.steps(steps, func() bool { return now() == starting })
 							ui.Show(func() bool { return now() == starting }, func() {
-								ui.Text("A first start sets the agent up once (in a sandbox, its template and tool layers: about a minute); later starts take about a second.").Style(kit.Small, s.Margin(4, 0, 0, 0))
+								ui.Text("A first start sets the agent up once. In a sandbox that takes a few minutes, on a small server up to ten; later starts take about a second. It goes on when you leave this page.").Style(kit.Small, s.Margin(4, 0, 0, 0))
 							})
 						})
 					})
@@ -278,11 +279,14 @@ type line struct {
 	bar bool // it's under way and counts no bytes
 }
 
-// lines leaves out the downloads whose step ended.
+// lines leaves out what a later line stands for: a step's start and its
+// downloads, once it ended.
 func lines(all []progress.Event, live bool) []line {
 	var out []line
 	for i, e := range all {
-		if e.Tick() && slices.ContainsFunc(all[i+1:], func(l progress.Event) bool { return l.Step == e.Step && !l.Tick() }) {
+		if (e.Tick() || e.Status == progress.Start) && slices.ContainsFunc(all[i+1:], func(l progress.Event) bool {
+			return l.Step == e.Step && !l.Tick() && (e.Tick() || l.Status == progress.OK || l.Status == progress.Fail)
+		}) {
 			continue
 		}
 		out = append(out, line{Event: e, at: i})
@@ -326,7 +330,10 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 			ui.Column().Role(ui.RoleListItem).Style(kit.Wide, s.Gap(4)).Children(func() {
 				ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(8), kit.Mono).Children(func() {
 					ui.Text(mark).Style(s.Width(12), s.NoShrink(true), s.TextAlign(s.Center), look)
-					ui.Text(kit.Calm(l.Msg)).Style(kit.Grow, words).Selectable()
+					ui.Text(kit.Calm(plain(l.Event))).Style(kit.Grow, words).Selectable()
+					if l.bar {
+						v.clock(l.Event)
+					}
 					if l.Elapsed > 0 {
 						ui.Text(took(l.Elapsed)).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 					}
@@ -337,6 +344,50 @@ func (v *view) steps(all func() []progress.Event, live func() bool) {
 			})
 		})
 	})
+}
+
+// plain says a template's build step in words for the user: the command it
+// runs is what the log has.
+func plain(e progress.Event) string {
+	if e.Step != progress.StepTemplateStep {
+		return e.Msg
+	}
+	msg := e.Msg
+	for _, w := range [][2]string{
+		{"machine create", "make a microVM"}, {"machine start (runs init)", "install the agent and its tools"}, {"machine stop", "stop it"},
+		{"machine update", "write its settings"}, {"pack create", "save it for every later start"}, {"machine delete", "clean up"},
+	} {
+		if at, ok := strings.CutSuffix(msg, w[0]); ok {
+			return at + w[1]
+		}
+	}
+	return msg
+}
+
+// clock counts how long the step under way takes.
+func (v *view) clock(e progress.Event) {
+	since, ok := v.began[e.Agent+"\x00"+e.Step+"\x00"+e.Msg]
+	if !ok {
+		since = time.Now()
+	}
+	text, open := ui.NewSignal(""), true
+	ui.OnCleanup(func() { open = false })
+	var tick func()
+	tick = func() {
+		if !open {
+			return
+		}
+		if d := time.Since(since); d >= 2*time.Second {
+			t := strconv.Itoa(int(d.Seconds())) + " s"
+			if d >= time.Minute {
+				t = took(d)
+			}
+			text.Set(t)
+		}
+		time.AfterFunc(time.Second, func() { v.a.Post(tick) })
+	}
+	tick()
+	ui.Text(text.Get).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 }
 
 func (v *view) download(first progress.Event, now func() progress.Event) {

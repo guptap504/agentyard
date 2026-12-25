@@ -24,6 +24,9 @@ type Need struct {
 	// Forward: the agent takes a login forwarded by the machine the user
 	// works on too, so one made there does.
 	Forward bool `json:"forward,omitempty"`
+	// On names the machine whose login it is, where that's never the one the
+	// agent runs on: in a space (config.Space), the computer that dials it.
+	On string `json:"on,omitempty"`
 	// Detail is what's wrong with the login that's there: when it ended,
 	// or why it can't be reused.
 	Detail string          `json:"detail,omitempty"`
@@ -69,6 +72,9 @@ func Computer(goos string) string {
 
 // Where names the machine the login is reused on.
 func (n *Need) Where() string {
+	if n.On != "" {
+		return n.On
+	}
 	if n.Host != "" {
 		return n.Host
 	}

@@ -24,7 +24,7 @@ func (w *world) smolvm(args ...string) (string, error) { return w.smolvmOf(cell{
 // smolvmOf is smolvm on the machine the cell is on.
 func (w *world) smolvmOf(c cell, args ...string) (string, error) {
 	if c.Host != "" {
-		script := "exec ~/.agentyard/runtime/bin/smolvm"
+		script := `[ -d ~/@AY/vm ] && export SMOLVM_DATA_DIR=~/@AY/vm; exec ~/@AY/runtime/bin/smolvm`
 		for _, a := range args {
 			script += " " + quote(a)
 		}
@@ -77,7 +77,7 @@ func (w *world) vm(c cell) (vm, error) {
 func (w *world) secretOf(host, placeholder string) string {
 	read := func(at string) string { b, _ := os.ReadFile(at); return string(b) }
 	if w.far != nil && w.vms { // then every VM is there
-		if s := secretIn(w.far.read("~/.agentyard/e2e-vm"), host, placeholder, func(at string) string { return w.far.read(quote(at)) }); s != "" {
+		if s := secretIn(w.far.read("~/@AY/e2e-vm"), host, placeholder, func(at string) string { return w.far.read(quote(at)) }); s != "" {
 			return s
 		}
 	}

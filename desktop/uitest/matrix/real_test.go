@@ -122,25 +122,31 @@ func (w *world) asksReally(c cell) row {
 	r.do("a real answer", false, func() (string, error) {
 		had, _ := w.screenOf(c)
 		answered := func(s string) bool { return strings.Count(s, "42") > strings.Count(had, "42") }
-		if err := w.types(c.addr(), "Reply with only the number that is 19 plus 23.", "Enter"); err != nil {
+		const question = "Reply with only the number that is 19 plus 23."
+		if err := w.types(c.addr(), question, "Enter"); err != nil {
 			return "", err
 		}
 		start, again := time.Now(), false
 		err := w.until(2*time.Minute, "the answer", func() (bool, string) {
 			s, err := w.screenOf(c)
-			if !again && time.Since(start) > 20*time.Second && !answered(s) {
+			if !again && err == nil && time.Since(start) > 20*time.Second && !answered(s) {
 				again = true
-				_ = w.types(c.addr(), "", "Enter")
+				text := "" // it's in its box, and wants Enter once more
+				if strings.Count(s, "19 plus 23") == strings.Count(had, "19 plus 23") {
+					text = question // it was dropped: the window wasn't on screen yet
+				}
+				_ = w.types(c.addr(), text, "Enter")
 			}
 			return err == nil && answered(s), tail(s, 700)
 		})
 		return time.Since(start).Round(time.Second).String(), err
 	})
 	r.do("the login only in agentyard's secrets", false, func() (string, error) {
-		out, err := w.far.run(`cd ~ && for f in ~/.agentyard/secrets/*; do
+		out, err := w.far.run(`cd ~ && for f in ~/@AY/secrets/*; do
 	case "$f" in *.json|*.header) continue;; esac
-	[ -s "$f" ] && grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
-done | sort -u; true`, "")
+	[ -s "$f" ] || continue
+	grep -rlF -f "$f" . --exclude-dir=node_modules --exclude-dir=secrets --exclude=patterns 2>/dev/null
+done | sort -u; [ -n "$(ls ~/@AY/secrets/*.meta.json 2>/dev/null)" ] || echo "none of the secrets: there are none"; true`, "")
 		if err == nil && strings.TrimSpace(out) != "" {
 			err = errors.New("it's in " + out)
 		}

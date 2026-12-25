@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -59,10 +60,59 @@ func setHost(path, home string, h Host) error {
 	return replaceMesh(path, was, out)
 }
 
+// AllowHost lets the computer with id, which calls itself name, link to
+// this machine, and returns the name it's known by here: another one if a
+// different computer has that already. known: it says it was called name
+// here before, so an entry from before ids is its own.
+func AllowHost(path, home, name, id string, known bool) (string, error) {
+	if err := ValidName(name); err != nil {
+		return "", err
+	}
+	as := name
+	err := lockedEdit(path, func() error {
+		data, _, err := readMesh(path)
+		if err != nil {
+			return err
+		}
+		m, err := ParseMeshAt(path, data, home)
+		if err != nil {
+			return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, AbbrevPath(path, home))
+		}
+		if id != "" {
+			for _, h := range m.Hosts {
+				if h.ID == id {
+					as = h.Name
+					return nil // it's known already
+				}
+			}
+			free := func(n string) bool {
+				h := m.Host(n)
+				return h == nil && m.Project(n) == nil && m.Orchestrator(n) == nil || h != nil && h.ID == "" && known && n == name
+			}
+			for i := 2; !free(as); i++ {
+				tail := "-" + strconv.Itoa(i)
+				as = strings.TrimRight(name[:min(len(name), 40-len(tail))], "-") + tail
+			}
+		}
+		h := Host{Name: as}
+		if was := m.Host(as); was != nil {
+			h = *was
+		}
+		if id != "" {
+			h.ID = id
+		}
+		if was := m.Host(as); was != nil && was.ID == h.ID {
+			return nil
+		}
+		return setHost(path, home, h)
+	})
+	return as, err
+}
+
 // hostLine is "<name>: { url: …, agentyard: … }\n", or "<name>: {}\n" for
 // a host that dials in and is never dialled.
 func hostLine(h Host) (string, error) {
-	if h.URL == "" && h.Agentyard == "" && h.Home == "" && len(h.SSHArgs) == 0 && !h.NoAutostart && !h.ForwardLogin {
+	if h.URL == "" && h.Agentyard == "" && h.Home == "" && len(h.SSHArgs) == 0 && !h.NoAutostart && !h.ForwardLogin && h.ID == "" && h.As == "" {
 		return h.Name + ": {}\n", nil
 	}
 	var parts []string
@@ -101,6 +151,14 @@ func hostLine(h Host) (string, error) {
 	}
 	if h.ForwardLogin {
 		parts = append(parts, "forward_login: true")
+	}
+	if h.As != "" {
+		if err := add("as", h.As); err != nil {
+			return "", err
+		}
+	}
+	if h.ID != "" { // quoted: 123456 and 12e456 are ids too
+		parts = append(parts, "id: "+strconv.Quote(h.ID))
 	}
 	return h.Name + ": { " + strings.Join(parts, ", ") + " }\n", nil
 }

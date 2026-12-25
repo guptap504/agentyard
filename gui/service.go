@@ -975,9 +975,20 @@ func (s *Service) AddHost(ctx context.Context, name, target string, sshArgs []st
 }
 
 // RemoveHost takes a machine out of mesh.yaml, with what names its agents
-// here, and returns those places. Nothing changes on the machine.
-func (s *Service) RemoveHost(name string) ([]string, error) {
-	refs, err := s.b.RemoveHost(name)
+// here, and returns those places. Nothing changes on the machine: one with a
+// space of ours, which would go with it, isn't removed here, as this app's
+// question doesn't say so.
+func (s *Service) RemoveHost(ctx context.Context, name string) ([]string, error) {
+	hosts, err := s.b.Hosts()
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range hosts {
+		if h.Name == name && h.Space != "" {
+			return nil, fmt.Errorf("everything of yours on %s goes with it: remove it with agentyard host remove %s, which says what that is", name, name)
+		}
+	}
+	refs, err := s.b.RemoveHost(ctx, name, false, nil)
 	s.forceRefresh()
 	return nonNil(refs), err
 }

@@ -35,7 +35,8 @@ import (
 // (NewGUI). Its env writes nowhere: what the commands would print, the
 // app says itself.
 type uiBackend struct {
-	env Env
+	env     Env
+	removed func(host string) // unless nil, is told of a machine that's removed
 
 	logMu   sync.Mutex // apart from mu: a query can wait for the database
 	db      *audit.Log
@@ -637,7 +638,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 			return ui.Settings{Remote: true, Host: host}, nil // the sheet says it runs elsewhere
 		}
 		s.Remote, s.Host = false, host
-		b.keyHere(&s, name)
+		b.keyHere(&s, host, name)
 		return s, nil
 	}
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
@@ -695,9 +696,9 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 
 // keyHere turns an agent's API key that its machine has from this one into
 // where it's kept here.
-func (b *uiBackend) keyHere(s *ui.Settings, name string) {
+func (b *uiBackend) keyHere(s *ui.Settings, host, name string) {
 	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
-	if err != nil || s.APIKey != config.RefMachine+":"+m.SelfName() {
+	if err != nil || s.APIKey != config.RefMachine+":"+m.NameOn(host) {
 		return
 	}
 	s.KeyHere, s.APIKey = true, ""
@@ -715,7 +716,7 @@ func (b *uiBackend) saveOn(host, name string, s ui.Settings) error {
 	if err != nil {
 		return err
 	}
-	at := config.RefMachine + ":" + m.SelfName()
+	at := config.RefMachine + ":" + m.NameOn(host)
 	kept := config.SecretRef{}
 	if s.Auth == config.AuthModes[0] && s.KeyHere {
 		ha, err := harnessAuth(s.Auth, s.APIKey)

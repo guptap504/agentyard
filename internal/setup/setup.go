@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // the host harness's adapter
 	"github.com/guptap504/agentyard/internal/proc"
@@ -219,6 +220,7 @@ func (o *Options) fill() {
 				defer cancel()
 			}
 			cmd := proc.CommandContext(ctx, name, args...)
+			cmd.Env = homeEnv(ctx)
 			cmd.WaitDelay = time.Second
 			return cmd.Output()
 		}
@@ -250,6 +252,9 @@ func (o *Options) fill() {
 		goos := o.GOOS
 		o.LookPath = func(name string) (string, error) { return lookPathExcept(exe(goos, name), bin) }
 	}
+	if config.SpaceID(o.Home) != "" {
+		o.apart()
+	}
 	if o.Apps == nil {
 		o.Apps = []string{"/Applications", filepath.Join(o.User, "Applications")}
 	}
@@ -259,6 +264,59 @@ func (o *Options) fill() {
 	if o.RexAssets == nil {
 		o.RexAssets = rexAssets
 	}
+}
+
+// apart has setup find and install everything in o.Home, a space
+// (config.Space): the programs the account has are its owner's, who may
+// update or remove them, and nothing is put in the account's own folders.
+func (o *Options) apart() {
+	o.Apps = []string{Dir(o.Home)}
+	find := o.LookPath
+	o.LookPath = func(name string) (string, error) {
+		if name == "smolvm" || name == "rex" || slices.ContainsFunc(harness.All(), func(a harness.Adapter) bool { return a.Info().Binary == name }) {
+			return "", fmt.Errorf("%s: %w: this agentyard uses its own", name, exec.ErrNotFound)
+		}
+		return find(name)
+	}
+}
+
+// tools is the home folder harnesses are installed under for unisolated
+// agents.
+func (o *Options) tools() string { return config.ToolsHome(o.Home, o.User) }
+
+type homeKey struct{}
+
+// atHome runs harnesses and their installers with o.tools() as their home
+// folder (Run), where it isn't the user's.
+func (o *Options) atHome(ctx context.Context) context.Context {
+	if o.tools() == o.User {
+		return ctx
+	}
+	return context.WithValue(ctx, homeKey{}, o.tools())
+}
+
+// homeEnv is the environment for a program run with ctx (atHome); nil:
+// this process's.
+func homeEnv(ctx context.Context) []string {
+	home, _ := ctx.Value(homeKey{}).(string)
+	if home == "" {
+		return nil
+	}
+	_ = os.MkdirAll(home, 0o700)
+	drop := []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_BIN_HOME"}
+	add := []string{"HOME=" + home}
+	if runtime.GOOS == "windows" {
+		drop = []string{"HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA"}
+		add = append(add, "USERPROFILE="+home, "APPDATA="+filepath.Join(home, "AppData", "Roaming"), "LOCALAPPDATA="+filepath.Join(home, "AppData", "Local"))
+	}
+	for _, a := range harness.All() {
+		drop = append(drop, a.Info().HomeVars...)
+	}
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.ContainsFunc(drop, func(d string) bool { return d == k || runtime.GOOS == "windows" && strings.EqualFold(d, k) })
+	})
+	return append(env, add...)
 }
 
 func (o *Options) platform() string { return o.GOOS + "/" + o.GOARCH }
@@ -583,7 +641,7 @@ func hasOwn(o Options, binary, local string) bool {
 	if err != nil {
 		return false
 	}
-	ours, _ := filepath.EvalSymlinks(filepath.Join(o.User, local))
+	ours, _ := filepath.EvalSymlinks(filepath.Join(o.tools(), local))
 	return ours == "" || !strings.HasPrefix(r, ours+string(filepath.Separator))
 }
 

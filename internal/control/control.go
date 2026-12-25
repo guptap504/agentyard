@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/gitguard"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -459,6 +460,15 @@ type MachineInfo struct {
 	// SSH is the machine's SSH agent and keys, asked for with
 	// MachineParams.SSH.
 	SSH *sshagent.Status `json:"ssh,omitempty"`
+	// Space is set for a machine whose agentyard is a space (config.Space).
+	Space *SpaceInfo `json:"space,omitempty"`
+}
+
+// SpaceInfo is a space, and what else is on its account.
+type SpaceInfo struct {
+	ID     string             `json:"id"`
+	Others []config.SpaceSeen `json:"others,omitempty"`
+	Owner  bool               `json:"owner,omitempty"` // the account's owner has an agentyard there
 }
 
 // HarnessLogin is whether a machine has a harness's own login that its

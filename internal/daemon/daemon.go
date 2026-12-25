@@ -225,6 +225,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	lg := logx.New(o.Log, logx.Options{TTY: o.LogTTY, Color: o.LogColor, Level: logx.ParseLevel(o.Getenv(logx.EnvLevel))})
 	hub := &progress.Hub{Log: lg}
+	if err := config.SpaceOpen(o.Dir); err != nil {
+		return fmt.Errorf("%s: %w", o.Dir, err)
+	}
 	if err := os.MkdirAll(o.Dir, 0o700); err != nil {
 		return err
 	}
@@ -353,11 +356,7 @@ func Run(ctx context.Context, o Options) error {
 		sup.App = macApp
 	}
 	d = &Daemon{keyCopies: make(chan struct{}, 1), unused: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
-	for _, a := range harness.All() {
-		if name := a.Info().Name; own[name] != nil {
-			srcs[name] = creds.Fallback{own[name], d.forwarded(a)}
-		}
-	}
+	maps.Copy(srcs, creds.SourcesIn(o.Dir, own, func(a harness.Adapter) creds.Source { return d.forwarded(a) }))
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs, Ask: d.askKey}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
@@ -403,8 +402,8 @@ func Run(ctx context.Context, o Options) error {
 	// reused or forwarded one goes in through the swap proxy.
 	bcfg.OwnLogin = func(name string) bool {
 		a, ok := harness.Get(name)
-		if !ok || a.Auth().Host == nil {
-			return false
+		if !ok || a.Auth().Host == nil || config.SpaceID(o.Dir) != "" {
+			return false // in a space the account's own is its owner's
 		}
 		h := a.Auth().Host
 		// A credential the user's login shell exports for the harness
@@ -586,8 +585,8 @@ func Run(ctx context.Context, o Options) error {
 
 	d.mu.Lock()
 	d.startRefresh = func(name string) {
-		if a, ok := harness.Get(name); ok && srcs[name] != nil {
-			go d.refresh(ctx, creds.RefresherFor(a, srcs[name], o.Dir), a)
+		if a, ok := creds.AdapterOf(name); ok && srcs[name] != nil {
+			go d.refresh(ctx, creds.RefresherNamed(name, srcs[name], o.Dir), a, name)
 		}
 	}
 	d.mu.Unlock()
@@ -608,6 +607,9 @@ func Run(ctx context.Context, o Options) error {
 		for _, a := range harness.All() {
 			if a.Auth().Host != nil && creds.HoldsLogin(ids, o.Dir, a) {
 				d.ensureRefreshFor(a.Info().Name, true) // a forwarded or reused login, kept fresh for them
+			}
+			if of := creds.OfMachine(a.Info().Name); a.Auth().Host != nil && creds.HoldsNamed(ids, o.Dir, of) {
+				d.ensureRefreshFor(of, true)
 			}
 		}
 	}
@@ -658,7 +660,7 @@ func (d *Daemon) ensureLogins(specs []*spec.Spec) {
 func (d *Daemon) ensureRefreshFor(name string, host bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	a, ok := harness.Get(name)
+	a, ok := creds.AdapterOf(name)
 	if !ok || d.refreshing[name] || d.startRefresh == nil || (d.unisolated && !host && harness.Runs(a, spec.IsolationNone)) {
 		return
 	}
@@ -860,11 +862,11 @@ func needsLogin(specs []*spec.Spec, home string) []string {
 	var out []string
 	for _, s := range specs {
 		a, ok := harness.Get(s.Harness)
-		if !s.Local() || !ok || a.Auth().Host == nil || slices.Contains(out, s.Harness) {
+		if !s.Local() || !ok || a.Auth().Host == nil || slices.Contains(out, s.LoginName()) {
 			continue
 		}
 		if slices.Contains(a.Auth().Host.RefreshFor, s.EffectiveAuth(home, nil)) {
-			out = append(out, s.Harness)
+			out = append(out, s.LoginName())
 		}
 	}
 	return out
@@ -873,8 +875,8 @@ func needsLogin(specs []*spec.Spec, home string) []string {
 // refresh keeps harness's projected token fresh (§6) and, when nothing
 // has refreshed the host login, asks the user to run the host harness
 // once (§11 decision 6). It never refreshes the host login itself.
-func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter) {
-	name := a.Info().Name
+// name is the login's among srcs.
+func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter, name string) {
 	woken := false
 	for {
 		if !d.usesLogin(name) { // its forwarded copy went with its last agent
@@ -914,8 +916,10 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 		d.notices[name] = notice
 		var all []string
 		for _, h := range harness.Names() {
-			if n := d.notices[h]; n != "" {
-				all = append(all, n)
+			for _, h := range []string{h, creds.OfMachine(h)} {
+				if n := d.notices[h]; n != "" {
+					all = append(all, n)
+				}
 			}
 		}
 		d.notice = strings.Join(all, "; ")
@@ -1506,7 +1510,7 @@ func ServeAnswers(p *swapproxy.Proxy, home string, client *http.Client) error {
 			login = filepath.Base(creds.StoreOf(home, a).Token)
 		}
 		takes := func(id string) bool {
-			return (login != "" && id == login) || (auth.KeyFile != "" && strings.HasSuffix(id, auth.KeyFile))
+			return (login != "" && (id == login || id == creds.MachineID(login))) || (auth.KeyFile != "" && strings.HasSuffix(id, auth.KeyFile))
 		}
 		for _, ans := range auth.Answers {
 			serve := ans.Serve

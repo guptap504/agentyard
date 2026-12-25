@@ -524,3 +524,20 @@ func TestUnisolatedDirs(t *testing.T) {
 		t.Errorf("the user's dirs: %v", err)
 	}
 }
+
+// On an account that isn't the user's own, its owner's config (~/.config) isn't
+// read either; on the user's own it is, as their OpenCode does.
+func TestApartReadsNoConfigOfTheOwner(t *testing.T) {
+	for _, apart := range []bool{true, false} {
+		in := input(t, harness.IsolationNone)
+		in.Apart = apart
+		c, err := Adapter{}.Configure(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		own := slices.ContainsFunc(c.Env, func(e string) bool { return strings.HasPrefix(e, "XDG_CONFIG_HOME="+in.StateDir) })
+		if own != apart || slices.Contains(c.Launch.Keep, "XDG_CONFIG_HOME") != apart {
+			t.Errorf("apart %v: %q, keeps %q", apart, c.Env, c.Launch.Keep)
+		}
+	}
+}

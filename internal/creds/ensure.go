@@ -111,7 +111,7 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			}
 			rep.OK(progress.StepCreds, fmt.Sprintf("API key %s, swapped in on egress to %s", from, hosts),
 				map[string]any{"kind": "api_key", "ref": s.Auth.APIKey.String(), "hosts": c.Hosts})
-		case pr.hostLogin(c) != nil:
+		case pr.hostLogin(c) != "":
 			if err := pr.reuse(ctx, pr.hostLogin(c), c, hosts); err != nil {
 				return err
 			}
@@ -184,34 +184,41 @@ func loginText(name string) string {
 	return ""
 }
 
-// hostLogin is the harness whose projected login file c binds (its
-// account's, for a harness with one per account; nil: none).
-func (pr *Projector) hostLogin(c spec.Credential) harness.Adapter {
+// hostLogin is the source (by its name in Sources) whose projected login
+// file c binds (its account's, for a harness with one per account; "": none).
+func (pr *Projector) hostLogin(c spec.Credential) string {
 	if c.Account != "" && !ValidAccount(c.Account) {
-		return nil
+		return ""
 	}
 	for _, a := range harness.All() {
-		if a.Auth().Host != nil && c.File == StoreFor(pr.Home, a, c.Account).Token {
-			return a
+		if a.Auth().Host == nil {
+			continue
+		}
+		for _, name := range []string{a.Info().Name, OfMachine(a.Info().Name)} {
+			if acct, ok := accountOf(StoreNamed(pr.Home, name), c.File); ok && acct == c.Account {
+				return name
+			}
 		}
 	}
-	return nil
+	return ""
 }
 
 // reuse projects a harness's host login for credential c, and says which
 // login the agent gets and how long it lasts.
-func (pr *Projector) reuse(ctx context.Context, a harness.Adapter, c spec.Credential, hosts string) error {
+func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential, hosts string) error {
+	a, _ := AdapterOf(name)
 	rep := progress.From(ctx)
 	h := a.Auth().Host
 	t := h.Text
-	src := pr.Sources[a.Info().Name]
+	src := pr.Sources[name]
 	if src == nil {
 		return fmt.Errorf(t.NoSource, ErrNoLogin)
 	}
-	r := RefresherFor(a, src, pr.Home)
+	r := RefresherNamed(name, src, pr.Home)
 	r.Now, r.Reread = pr.Now, true
 	if c.Account != "" {
-		st := StoreFor(pr.Home, a, c.Account)
+		st := StoreAt(c.File, c.Account)
+		st.Harness = a.Info().Name
 		r.Store, r.Accounts = &st, false
 		ctx = WithAccount(ctx, c.Account)
 	}

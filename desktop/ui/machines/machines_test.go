@@ -247,6 +247,25 @@ func TestSheet(t *testing.T) {
 	r.App.HostSheet.Set("devbox")
 	r.Settle()
 	r.Has("devbox isn't linked", "Ask again")
+
+	// It's linked a moment later: nothing to press.
+	link := func(up bool) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			for i := range m.Snap.Links {
+				if m.Snap.Links[i].Host == "devbox" {
+					m.Snap.Links[i].Up = up
+				}
+			}
+		})
+		r.Refresh()
+		r.Settle()
+	}
+	link(false)
+	r.Daemon.Fail("Machine", nil)
+	r.Has("Ask again")
+	link(true)
+	r.Hasnt("Ask again")
+	r.Has("its default")
 }
 
 // The guide to a permission starts on the user's click, and only then.

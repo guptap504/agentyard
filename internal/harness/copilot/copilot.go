@@ -45,6 +45,7 @@
 package copilot
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -255,6 +256,7 @@ func (Adapter) Info() harness.Info {
 			Allow:   "the default, with each allow-list entry as --allow-tool (Copilot's rule syntax, such as shell(git:*))",
 			Skip:    "--yolo: it asks for nothing",
 		},
+		HomeVars: []string{ConfigEnv, CacheEnv},
 		Tokens: []string{Name, ".copilot", "copilot-cli", ConfigEnv, CacheEnv, TokenEnv, vmTokenEnv, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
 			"COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", EnvLoginFile, APIIndividual, apiBusiness, apiEnterprise, apiGeneric,
 			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl", GHHostEnv, GHHost, APIURLEnv},
@@ -273,9 +275,9 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	c := harness.Config{Home: harness.Home{Host: cfg, Guest: home}, Env: append([]string{HarnessEnv}, Env...)}
 	if none {
 		c.Env = append(c.Env, ConfigEnv+"="+cfg)
-		if in.UserHome != "" {
+		if home := cmp.Or(in.ToolsHome, in.UserHome); home != "" {
 			// Where setup unpacked its package: the user's own cache stays theirs.
-			c.Env = append(c.Env, CacheEnv+"="+filepath.Join(in.UserHome, HostCache))
+			c.Env = append(c.Env, CacheEnv+"="+filepath.Join(home, HostCache))
 		}
 	} else {
 		c.Home.Env = ConfigEnv + "=" + home

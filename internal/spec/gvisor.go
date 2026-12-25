@@ -143,7 +143,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.applyConfig(hc)
+	p.applyConfig(s, env.Dir, hc)
 	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
 
 	// 3. The sandbox: config.json (the OCI bundle) and relay.json.

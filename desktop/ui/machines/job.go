@@ -31,6 +31,7 @@ const (
 type job struct {
 	name, target string
 	args         []string
+	space        string // core.HostRequest.Space
 	update       bool
 	state        *ui.Signal[state]
 	steps        *ui.Signal[forms.Steps]
@@ -71,13 +72,18 @@ func (f *feature) jobOf(name string) *job {
 	return nil
 }
 
+// settingUp: a job of the machine's runs.
+func (f *feature) settingUp(name string) bool {
+	return slices.ContainsFunc(f.jobs.Get(), func(j *job) bool { return j.name == name && j.state.Get() == running })
+}
+
 func (f *feature) drop(j *job) {
 	f.jobs.Set(slices.DeleteFunc(slices.Clone(f.jobs.Peek()), func(x *job) bool { return x == j }))
 }
 
 // run sets a machine up. One under way for it goes on instead: a machine has
 // one job.
-func (f *feature) run(name, target string, args []string, update bool) *job {
+func (f *feature) run(name, target string, args []string, space string, update bool) *job {
 	old := f.jobOf(name)
 	if old != nil {
 		if old.state.Peek() == running {
@@ -86,10 +92,10 @@ func (f *feature) run(name, target string, args []string, update bool) *job {
 		f.drop(old)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j := &job{name: name, target: target, args: args, update: update, state: ui.NewSignal(running), steps: ui.NewSignalFunc(forms.Steps(nil), nil),
+	j := &job{name: name, target: target, args: args, space: space, update: update, state: ui.NewSignal(running), steps: ui.NewSignalFunc(forms.Steps(nil), nil),
 		err: ui.NewSignal(""), machine: forms.NewMachine(f.a), began: time.Now(), cancel: cancel}
 	f.jobs.Set(append(slices.Clone(f.jobs.Peek()), j))
-	app.Go(f.a, func() (core.Machine, error) { return f.a.Core.AddHost(ctx, name, target, args) }, func(m core.Machine, err error) {
+	app.Go(f.a, func() (core.Machine, error) { return f.a.Core.AddHost(ctx, name, target, args, space) }, func(m core.Machine, err error) {
 		cut := ctx.Err() != nil
 		cancel()
 		f.hosts.Reload()
@@ -165,12 +171,13 @@ type adding struct {
 	open              *ui.Signal[bool]
 	job               *ui.Signal[*job] // the one shown; nil the form
 	target, name, key *ui.Signal[string]
-	args              []string // of the request, when no key file is given
+	args              []string         // of the request, when no key file is given
+	own               *ui.Signal[bool] // use the agentyard that's there already
 	known             *app.Load[[]core.SSHTarget]
 }
 
 func newAdding(f *feature) *adding {
-	return &adding{f: f, open: ui.NewSignal(false), job: ui.NewSignal[*job](nil), target: ui.NewSignal(""), name: ui.NewSignal(""), key: ui.NewSignal(""),
+	return &adding{f: f, open: ui.NewSignal(false), job: ui.NewSignal[*job](nil), target: ui.NewSignal(""), name: ui.NewSignal(""), key: ui.NewSignal(""), own: ui.NewSignal(false),
 		known: app.NewLoad(f.a, func() ([]core.SSHTarget, error) { return f.a.Core.SSHTargets(), nil })}
 }
 
@@ -181,7 +188,7 @@ func (d *adding) asked(q *app.AddMachine) {
 		return
 	}
 	if q.Update && q.Name != "" && q.Target != "" {
-		d.job.Set(d.f.run(q.Name, q.Target, q.SSHArgs, true))
+		d.job.Set(d.f.run(q.Name, q.Target, q.SSHArgs, q.Space, true))
 		return
 	}
 	d.job.Set(nil)
@@ -189,6 +196,7 @@ func (d *adding) asked(q *app.AddMachine) {
 	d.name.Set(q.Name)
 	d.key.Set("")
 	d.args = q.SSHArgs
+	d.own.Set(false)
 	d.known.Reload()
 	d.f.hosts.Reload()
 }
@@ -251,7 +259,11 @@ func (d *adding) submit() {
 	if k := strings.TrimSpace(d.key.Peek()); k != "" {
 		args = []string{"-i", k}
 	}
-	d.job.Set(d.f.run(ui.Untrack(d.wanted), target, args, false))
+	space := ""
+	if d.own.Peek() {
+		space = core.OwnAgentyard
+	}
+	d.job.Set(d.f.run(ui.Untrack(d.wanted), target, args, space, false))
 }
 
 func (d *adding) dialog() {
@@ -322,9 +334,19 @@ func (d *adding) form() {
 	kit.Field{Label: "Key file", Icon: icon.Credentials, Hint: "Only if ssh doesn't find the key by itself. Where the file is, not what's in it."}.Show(func() {
 		kit.TextField(d.key, "Key file", "optional: ~/.ssh/id_ed25519").OnSubmit(d.submit).Style(kit.Mono)
 	})
+	kit.Checkbox(d.own, "Use the agentyard that's already on that machine", "Only for your own other computer: its agents then show on both. Leave it off on a machine that's someone else's or shared.")
 	kit.Note(kit.Info, icon.Info, "What it does there, as you", "", func() {
+		where := ui.NewMemo(func() string {
+			if d.own.Get() {
+				return "Copies agentyard for that machine's system and processor to ~/.agentyard/bin, in place of the one there, and restarts it. Its agents keep running."
+			}
+			return "Makes a folder there that's yours alone (~/.agentyard- and six letters or digits), with an agentyard of its own. If its owner uses agentyard too, neither sees the other's agents. Removing the machine deletes that folder."
+		})
+		ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(6)).Children(func() {
+			ui.Text("•")
+			ui.Text(where.Get).Style(kit.Grow)
+		})
 		for _, t := range []string{
-			"Copies agentyard for that machine's system and processor to ~/.agentyard/bin.",
 			"Sets up isolation under your home there: a smolvm microVM, else gVisor. If it can have neither, its agents run without isolation, and it says so. A few minutes the first time.",
 			"Adds each machine to the other's mesh.yaml, so they link over ssh. Nothing listens on a port.",
 			"If isolation there needs an administrator (the kvm group, say), it shows the command and runs nothing.",
@@ -436,6 +458,7 @@ func (d *adding) footer() {
 					d.target.Set(j.target)
 					d.name.Set(j.name)
 					d.args = j.args
+					d.own.Set(j.space == core.OwnAgentyard)
 					d.known.Reload()
 					d.f.drop(j)
 					d.job.Set(nil)
@@ -443,7 +466,7 @@ func (d *adding) footer() {
 				ui.Box().Style(kit.Grow)
 			}
 			kit.Button(kit.Ghost, kit.MD, nil, "Close", shut).Label("Close the setup")
-			kit.Button(kit.Default, kit.MD, nil, "Try again", func() { d.job.Set(d.f.run(j.name, j.target, j.args, j.update)) })
+			kit.Button(kit.Default, kit.MD, nil, "Try again", func() { d.job.Set(d.f.run(j.name, j.target, j.args, j.space, j.update)) })
 		case done:
 			if !j.update {
 				kit.LongButton(kit.Outline, kit.MD, icon.AddProject, "Add a project on "+j.name, func() {

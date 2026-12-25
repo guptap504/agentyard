@@ -73,6 +73,7 @@ func TestSSHStaysInItsHome(t *testing.T) {
 	// As a machine is added: the program piped to the tilde path, then run.
 	do("ours\n", `mkdir -p ~/.agentyard/bin && cat > ~/.agentyard/bin/agentyard.new && mv ~/.agentyard/bin/agentyard.new ~/.agentyard/bin/agentyard`)
 	do("", `sh -c 'echo "projects: {}" > "$HOME/.agentyard/mesh.yaml"'`)
+	do("ours\n", `mkdir -p ~/.agentyard-abc123/bin && cat > ~/.agentyard-abc123/bin/agentyard`)
 	do("", `echo x > "$(mktemp)"; echo y > "${XDG_DATA_HOME:-$HOME/.local/share}.txt" 2>/dev/null || mkdir -p ~/.local`)
 	do("", `(sleep 0; echo "$HOME" > ~/later) & wait`)
 	if out, err := ssh("", "box", "exit 7"); err == nil || err.(*exec.ExitError).ExitCode() != 7 {
@@ -90,7 +91,7 @@ func TestSSHStaysInItsHome(t *testing.T) {
 			t.Errorf("%s isn't refused: %v %s", name, err, out)
 		}
 	}
-	for _, bad := range []string{real, "/", "/root/matrix/..", filepath.Join(real, ".agentyard", "matrix"), "matrix", "/home/x/y"} {
+	for _, bad := range []string{real, "/", "/root/matrix/..", filepath.Join(real, ".agentyard", "matrix"), filepath.Join(real, ".agentyard-abc123", "matrix"), "matrix", "/home/x/y"} {
 		settings(sshSettings{Target: "box", Dir: bad})
 		if out, err := ssh("", "box", "touch ~/reached"); err == nil {
 			t.Errorf("home %s isn't refused: %s", bad, out)

@@ -78,7 +78,10 @@ func TestMachinesFromTheApp(t *testing.T) {
 	if err != nil || len(hs) != 1 || hs[0].Target != "me@devbox" || !hs[0].ForwardLogin || strings.Join(hs[0].Agents, ",") != "trainer@devbox" {
 		t.Fatalf("hosts %+v %v", hs, err)
 	}
-	refs, err := b.RemoveHost("devbox")
+	if !strings.HasPrefix(hs[0].Space, "~/.agentyard-") || m.Space != hs[0].Space {
+		t.Errorf("its folder there: %q, and %q", hs[0].Space, m.Space)
+	}
+	refs, err := b.RemoveHost(context.Background(), "devbox", true, nil)
 	if err != nil || strings.Join(refs, ",") != "projects.trainer,peers.a" {
 		t.Fatalf("remove: %q %v", refs, err)
 	}

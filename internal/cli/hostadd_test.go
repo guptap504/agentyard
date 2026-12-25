@@ -26,6 +26,8 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 )
 
+const remoteBin = "~/.agentyard/bin/agentyard"
+
 // fakeRemote plays a Linux machine of this CPU type over ssh.
 type fakeRemote struct {
 	bin  []byte   // what was copied there
@@ -33,11 +35,18 @@ type fakeRemote struct {
 	man  setup.Manifest
 	// allowed is the name host allow was run with there.
 	allowed   string
-	restarted bool // daemon restart --if-older ran there
+	restarted bool   // daemon restart --if-older ran there
+	home      string // the folder agentyard is in there
 }
+
+var spaceIn = regexp.MustCompile(`\.agentyard-[a-z0-9]{6}`)
 
 func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	cmd := args[len(args)-1]
+	if s := spaceIn.FindString(cmd); s != "" {
+		f.home = "~/" + s
+		cmd = strings.ReplaceAll(cmd, s, ".agentyard")
+	}
 	f.cmds = append(f.cmds, cmd)
 	sum := func() string { s := sha256.Sum256(f.bin); return hex.EncodeToString(s[:]) + "  " + remoteBin + "\n" }
 	switch {
@@ -60,7 +69,12 @@ func (f *fakeRemote) run(_ context.Context, args []string, stdin io.Reader, stdo
 	case strings.HasPrefix(cmd, "cat ~/.agentyard/runtime/manifest.json"):
 		json.NewEncoder(stdout).Encode(f.man)
 	case strings.HasPrefix(cmd, remoteBin+" host allow "):
-		f.allowed = strings.TrimPrefix(cmd, remoteBin+" host allow ")
+		f.allowed, _, _ = strings.Cut(strings.TrimPrefix(cmd, remoteBin+" host allow "), " ")
+		json.NewEncoder(stdout).Encode(hostAllowed{As: f.allowed})
+	case strings.HasPrefix(cmd, remoteBin+" space join "):
+		json.NewEncoder(stdout).Encode(spaceJoined{New: true})
+	case strings.HasPrefix(cmd, "sh -c ") && strings.Contains(cmd, "echo rest"):
+		io.WriteString(stdout, map[bool]string{true: "none", false: "there"}[f.bin == nil]+"\n")
 	case strings.HasPrefix(cmd, "test -f"):
 		return &exitErr{}
 	case cmd == remoteBin+" daemon restart --if-older":
@@ -125,18 +139,18 @@ func TestHostAdd(t *testing.T) {
 			t.Errorf("event for %q", e.Agent)
 		}
 	}
-	if got := strings.Join(steps, ", "); got != "ssh start, ssh ok, copy start, copy ok, platform ok, sandbox warn, daemon start, daemon ok, mesh ok" {
+	if got := strings.Join(steps, ", "); got != "ssh start, ssh ok, copy start, copy ok, space ok, platform ok, sandbox warn, daemon start, daemon ok, mesh ok" {
 		t.Errorf("steps: %s", got)
 	}
 	m, err := config.LoadMesh(config.MeshFile(home), env.UserHome)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := m.Host("devbox"); h == nil || h.URL != "ssh://me@devbox" || h.Agentyard != remoteBin {
+	if h := m.Host("devbox"); h == nil || h.URL != "ssh://me@devbox" || h.RemoteSpaceID() == "" || h.Home != f.home || h.Agentyard != f.home+"/bin/agentyard" {
 		t.Errorf("host %+v", h)
 	}
-	if h := m.Host("devbox"); h != nil && h.ForwardLogin {
-		t.Error("forward_login without a yes")
+	if h := m.Host("devbox"); h != nil && !h.ForwardLogin {
+		t.Error("its agents have no login: the machine's own isn't theirs")
 	}
 	// Again, with ssh args and a yes to forwarding: the same build isn't
 	// copied twice, and the entry is replaced.
@@ -220,6 +234,7 @@ func (f *fakeWindows) run(_ context.Context, args []string, stdin io.Reader, std
 	}
 	sum := func(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) + "\n" }
 	bin := `C:\Users\Ada Lovelace\.agentyard\bin\agentyard.exe`
+	cmd, ps = spaceIn.ReplaceAllString(cmd, ".agentyard"), spaceIn.ReplaceAllString(ps, ".agentyard")
 	switch {
 	case cmd == "uname -sm":
 		return &exitErr{} // 'uname' is not recognized as an internal or external command
@@ -245,6 +260,10 @@ func (f *fakeWindows) run(_ context.Context, args []string, stdin io.Reader, std
 			return &exitErr{}
 		}
 		json.NewEncoder(stdout).Encode(setup.Manifest{Sandbox: setup.SandboxSmolvm})
+	case strings.Contains(ps, "'rest'"):
+		io.WriteString(stdout, map[bool]string{true: "none", false: "there"}[f.files[bin] == nil]+"\r\n")
+	case strings.HasPrefix(cmd, `"`+bin+`" space join `):
+		json.NewEncoder(stdout).Encode(spaceJoined{New: true})
 	case strings.Contains(ps, "Test-Path"):
 		return &exitErr{} // no Claude login there
 	case cmd == `"`+bin+`" setup --json`:
@@ -253,6 +272,7 @@ func (f *fakeWindows) run(_ context.Context, args []string, stdin io.Reader, std
 	case cmd == `"`+bin+`" daemon restart --if-older`:
 		io.WriteString(stdout, "started the daemon\n")
 	case strings.HasPrefix(cmd, `"`+bin+`" host allow `):
+		json.NewEncoder(stdout).Encode(hostAllowed{As: "mac"})
 	default:
 		return fmt.Errorf("unexpected command %q (%q)", cmd, ps)
 	}
@@ -282,7 +302,7 @@ func TestHostAddWindows(t *testing.T) {
 			t.Errorf("scp to %q", dst)
 		}
 		b, err := os.ReadFile(src)
-		f.files[`C:\Users\Ada Lovelace\`+strings.ReplaceAll(path, "/", `\`)] = b
+		f.files[spaceIn.ReplaceAllString(`C:\Users\Ada Lovelace\`+strings.ReplaceAll(path, "/", `\`), ".agentyard")] = b
 		f.scps++
 		return err
 	}
@@ -320,10 +340,13 @@ func TestHostAddWindows(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := m.Host("pc")
+	if h != nil {
+		bin = strings.Replace(bin, ".agentyard", config.SpaceName(h.RemoteSpaceID()), 1)
+	}
 	if h == nil || h.Agentyard != bin {
 		t.Fatalf("host %+v", h)
 	}
-	if got := link.RemoteCommand(*h); got != `"`+bin+`" link --stdio --autostart` {
+	if got := link.RemoteCommand(*h); got != `"`+bin+`" link --stdio --autostart --home "`+h.Home+`"` {
 		t.Errorf("link command %q", got)
 	}
 	// Again: nothing copied twice.
@@ -460,13 +483,13 @@ func TestHostAddOwnBuild(t *testing.T) {
 	old := sshRun
 	t.Cleanup(func() { sshRun = old })
 	for _, x := range []struct{ there, says string }{
-		{"", "put agentyard " + Version + " for it at ~/.agentyard/bin/agentyard"},
+		{"", "put agentyard " + Version + " for it at HOME/bin/agentyard"},
 		{"agentyard 0.0.1-older\n", "put agentyard " + Version},
 		{"Welcome to mini\nagentyard " + Version + "\n", ""},
 	} {
 		f := &fakeRemote{man: setup.Manifest{Sandbox: setup.SandboxNone}}
 		sshRun = func(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-			switch cmd := args[len(args)-1]; {
+			switch cmd := spaceIn.ReplaceAllString(args[len(args)-1], ".agentyard"); {
 			case strings.HasPrefix(cmd, "mkdir -p ~/.agentyard/bin/linux-amd64 && "):
 				b, _ := io.ReadAll(in)
 				_, err := fmt.Fprintf(out, "%x  it\n", sha256.Sum256(b))
@@ -490,7 +513,12 @@ func TestHostAddOwnBuild(t *testing.T) {
 			}
 			return ""
 		}, UserHome: home, Stdout: io.Discard, Stderr: io.Discard}
-		_, err := addHost(context.Background(), env, hostAddRequest{Name: "mini", Target: "me@mini"}, nil)
+		id, err := config.ID(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		x.says = strings.Replace(x.says, "HOME", "~/"+config.SpaceName(id), 1)
+		_, err = addHost(context.Background(), env, hostAddRequest{Name: "mini", Target: "me@mini"}, nil)
 		if x.says == "" && err != nil || x.says != "" && (err == nil || !strings.Contains(err.Error(), x.says)) {
 			t.Errorf("with %q there: %v", x.there, err)
 		}

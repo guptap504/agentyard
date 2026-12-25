@@ -1,11 +1,34 @@
 package claude
 
-import "github.com/guptap504/agentyard/internal/harness"
+import (
+	"path/filepath"
+
+	"github.com/guptap504/agentyard/internal/harness"
+)
 
 // signIn is `claude auth login`: it opens the browser, or takes the code
 // its page shows.
 func signIn(harness.HostEnv) harness.SignIn {
 	return harness.SignIn{Args: []string{"auth", "login"}, Then: "Finish in the browser it opens. If none opens, visit the address it shows and paste the code here."}
+}
+
+// inApart: with a config folder of the agent's own it signs in for that
+// agent alone.
+func inApart(string) harness.AgentSignIn {
+	return harness.AgentSignIn{How: "Type /login in its window and follow it."}
+}
+
+// outside: on macOS Claude keeps a sign-in in the login Keychain, under a
+// name with a hash of its config folder.
+func outside(stateDir, goos string) [][]string {
+	if goos != "darwin" {
+		return nil
+	}
+	var out [][]string
+	for _, s := range []string{KeychainService, "Claude Code"} {
+		out = append(out, []string{"/usr/bin/security", "delete-generic-password", "-s", s + configSuffix(filepath.Join(stateDir, "claude"))})
+	}
+	return out
 }
 
 // inAgent: with no isolation Claude runs on the account's own login and

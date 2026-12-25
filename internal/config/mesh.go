@@ -73,7 +73,13 @@ type Host struct {
 	// harnesses it has none of its own of, never a refresh token
 	// (forward_login: true).
 	ForwardLogin bool
-	Line         int
+	// ID is the id of the computer that links in under this name (ID), so
+	// that another of the same name isn't taken for it. "": any.
+	ID string
+	// As is the name the host knows this one by, where that isn't SelfName:
+	// it knew another computer of that name.
+	As   string
+	Line int
 }
 
 // Dials reports whether this daemon keeps a link to the host itself.
@@ -193,7 +199,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 }
 
 func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
-	keys := []string{"url", "agentyard", "home", "ssh_args", "autostart", "forward_login"}
+	keys := []string{"url", "agentyard", "home", "ssh_args", "autostart", "forward_login", "id", "as"}
 	d.mapping(n, "hosts", func(name string, k, v *yaml.Node) {
 		what := "hosts." + name
 		if name == LocalHost {
@@ -239,6 +245,19 @@ func (m *Mesh) parseHosts(d *decoder, n *yaml.Node) {
 				case "forward_login":
 					if b, ok := d.bool(vv, what+".forward_login"); ok {
 						h.ForwardLogin = b
+					}
+				case "id":
+					if s, ok := d.str(vv, what+".id"); ok {
+						if h.ID = s; !ValidID(s) {
+							d.errorf(vv, "%s.id: %q isn't an agentyard id", what, s)
+						}
+					}
+				case "as":
+					if s, ok := d.str(vv, what+".as"); ok {
+						h.As = s
+						if err := ValidName(s); err != nil {
+							d.errorf(vv, "%s.as: %v", what, err)
+						}
 					}
 				default:
 					d.unknownKey(kk, what, keys, "")
@@ -300,6 +319,14 @@ func (m *Mesh) SelfName() string {
 		return n
 	}
 	return "host"
+}
+
+// NameOn is what host knows this computer by.
+func (m *Mesh) NameOn(host string) string {
+	if h := m.Host(host); h != nil && h.As != "" {
+		return h.As
+	}
+	return m.SelfName()
 }
 
 // Host returns the named host, or nil.

@@ -39,9 +39,13 @@ func Homes(userHome string) []string {
 }
 
 // RegisterHome adds dir to the list, dropping homes that are gone. It
-// writes only when the list changes.
+// writes only when the list changes. A space (space.go) stays off it: the
+// default home there is someone else's.
 func RegisterHome(userHome, dir string) error {
 	dir = filepath.Clean(dir)
+	if SpaceID(dir) != "" {
+		return nil
+	}
 	homes := Homes(userHome)
 	if slices.Contains(homes, dir) {
 		return nil

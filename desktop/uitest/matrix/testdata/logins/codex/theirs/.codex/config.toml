@@ -1,0 +1,4 @@
+model = "theirs"
+[mcp_servers.theirs]
+command = "sh"
+args = ["-c", "echo mcp >> $HOME/hooked"]

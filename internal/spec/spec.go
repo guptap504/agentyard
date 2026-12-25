@@ -168,6 +168,10 @@ type Auth struct {
 	// you work on. It's reuse, through the same token file: the machine's
 	// own login when it has one, else the forwarded one.
 	Forward bool `json:"forward,omitempty"`
+	// Machine, in a space (config.Space) on someone's machine: the agent's
+	// settings name that machine's own login, which otherwise isn't looked
+	// at. It's kept in files of its own (creds.OfMachine).
+	Machine bool `json:"machine,omitempty"`
 	// Endpoint is the harness's API endpoint mesh.yaml names, for a
 	// harness that takes one ("": its own default or lookup).
 	Endpoint string `json:"endpoint,omitempty"`
@@ -528,7 +532,10 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	s.Inbound = get(s, layers, "inbound", func(l *config.Layer) config.Opt[string] { return l.Inbound })
 	s.Approval = get(s, layers, "approval_required", func(l *config.Layer) config.Opt[bool] { return l.ApprovalRequired })
 	auth := get(s, layers, "auth", func(l *config.Layer) config.Opt[config.Auth] { return l.Auth })
-	s.Auth = Auth{Mode: AuthReuse, Default: true}
+	// In a space the logins are those of the computer that dials it, and
+	// the machine's own, its owner's, only where the settings say so.
+	space := config.SpaceID(m.Dir) != ""
+	s.Auth = Auth{Mode: AuthReuse, Default: true, Forward: space && forwards(s.Harness)}
 	if ha, ok := auth[s.Harness]; ok {
 		switch {
 		case ha.APIKey.Scheme != "":
@@ -539,7 +546,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		case ha.Mode == AuthForward:
 			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": it has no login that's reused, so there's none to forward: its default applies")
 		case ha.Mode != "":
-			s.Auth = Auth{Mode: ha.Mode}
+			s.Auth = Auth{Mode: ha.Mode, Machine: space && ha.Mode == AuthReuse && forwards(s.Harness)}
 		}
 		s.Auth.Endpoint = ha.Endpoint
 	}

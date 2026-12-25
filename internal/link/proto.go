@@ -90,6 +90,9 @@ type Hello struct {
 	Incarnation string `json:"incarnation"`
 	Name        string `json:"name"`         // the dialer's name in the mesh (its self:)
 	As          string `json:"as,omitempty"` // what the dialer calls the dialee (diagnostic)
+	// Computer is the dialer's id (config.ID), which tells it from another
+	// computer of the same name; HostID is its database's.
+	Computer string `json:"computer,omitempty"`
 	Build
 }
 

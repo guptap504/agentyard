@@ -319,15 +319,7 @@ func (f *Form) Ready() bool {
 	}
 	p := ui.Untrack(func() at { t, of, why := f.problem(); return at{t, of, why} })
 	if p.why != "" {
-		f.Tab.Set(p.tab)
-		if p.tab == TabAgent {
-			f.more.Set(true)
-		}
-		f.a.Post(func() { // once the tab shows
-			if el, ok := f.spots[p.of]; ok {
-				el.Focus(ui.FocusOptions{FocusVisible: true})
-			}
-		})
+		f.goTo(p.tab, p.of)
 		if p.tab == TabIsolation { // what's asked there is under the isolations, out of sight
 			ui.AfterFrame(func() {
 				if f.loginAt.Valid() {
@@ -337,6 +329,19 @@ func (f *Form) Ready() bool {
 		}
 	}
 	return p.why == ""
+}
+
+// goTo shows a tab and has what edits of (see spot) take the keyboard.
+func (f *Form) goTo(tab int, of any) {
+	f.Tab.Set(tab)
+	if tab == TabAgent {
+		f.more.Set(true)
+	}
+	f.a.Post(func() { // once the tab shows
+		if el, ok := f.spots[of]; ok {
+			el.Focus(ui.FocusOptions{FocusVisible: true})
+		}
+	})
 }
 
 // BlockedNote says in a footer why the form can't be saved; a click shows
@@ -452,6 +457,12 @@ func (f *Form) Summary() {
 			ui.Column().Style(kit.Grow, s.Gap(4)).Children(func() {
 				line(IsolationIcon(iso), colour, "Isolation: "+name)
 				line(icon.Credentials, warn, login)
+				if FreeModel(m, f.Harness.Get(), f.Model.Get(), f.Auth.Get()) {
+					ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(6)).Children(func() {
+						line(icon.Brain, kit.Amber, "No model chosen: "+HarnessName(m, f.Harness.Get())+" may take a free one, which doesn't use this login.")
+						kit.Button(kit.Outline, kit.XS, nil, "Choose a model", func() { f.goTo(TabAgent, f.Model) })
+					})
+				}
 			})
 		})
 		kit.Button(kit.Outline, kit.SM, nil, "Change", func() { f.Tab.Set(TabIsolation) })

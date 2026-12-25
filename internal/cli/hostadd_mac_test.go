@@ -24,6 +24,10 @@ func TestHostAddMac(t *testing.T) {
 	t.Cleanup(func() { sshRun = old })
 	sshRun = func(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 		line := args[len(args)-1]
+		if strings.HasPrefix(line, remoteBin+" host allow") {
+			io.WriteString(out, `{"as":"mac"}`+"\n")
+			return nil
+		}
 		if strings.HasPrefix(line, remoteBin) {
 			os.MkdirAll(filepath.Join(there, ".agentyard/runtime"), 0o755)
 			return os.WriteFile(filepath.Join(there, ".agentyard/runtime/manifest.json"), []byte(`{"sandbox":"none"}`), 0o600)
@@ -39,7 +43,7 @@ func TestHostAddMac(t *testing.T) {
 		}
 		return ""
 	}, UserHome: home, Stdout: io.Discard, Stderr: io.Discard}
-	res, err := addHost(context.Background(), env, hostAddRequest{Name: "mini", Target: "me@mini"}, nil)
+	res, err := addHost(context.Background(), env, hostAddRequest{Name: "mini", Target: "me@mini", Space: ownAgentyard}, nil)
 	if err != nil || res.OS != "darwin" || res.Manifest.Sandbox != setup.SandboxNone {
 		t.Fatalf("%+v, %v", res, err)
 	}

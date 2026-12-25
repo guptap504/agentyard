@@ -297,7 +297,11 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	}
 	switch in.Isolation {
 	case harness.IsolationNone:
-		hostAuth(in, &c)
+		if in.Apart {
+			apartAuth(in, &c)
+		} else {
+			hostAuth(in, &c)
+		}
 	default:
 		c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
 		c.Credentials = credential(in, c.AuthMode)
@@ -469,6 +473,19 @@ func hostAuth(in harness.Input, c *harness.Config) {
 		// account's reads.
 		c.Env = append(c.Env, fileStore)
 	}
+}
+
+// apartAuth is how an unisolated agy logs in on an account that isn't the
+// user's own (harness.Input.Apart): as in a sandbox, from a login file in
+// its own folder. Never the OS keyring, where that account's login is, and
+// where a sign-in in the window would stay behind.
+func apartAuth(in harness.Input, c *harness.Config) {
+	if in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "" || in.Auth.Mode == harness.AuthReuse && hostKey(in.Auth) {
+		hostAuth(in, c)
+	} else if c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir); c.AuthMode == harness.AuthReuse {
+		c.Credentials = credential(in, harness.AuthReuse)
+	}
+	c.Env = append(c.Env, fileStore)
 }
 
 const apiKeyVar = "GEMINI_API_KEY"

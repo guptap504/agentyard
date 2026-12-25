@@ -9,6 +9,9 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // serviceEnv runs agentyard service against a temp HOME, with launchctl,
@@ -151,5 +154,63 @@ func TestServicePath(t *testing.T) {
 	got := servicePath(session+":"+tools+":/usr/bin", "/opt/sm/bin/agentyard")
 	if want := "/opt/sm/bin:" + tools + ":/usr/bin:/bin:/usr/sbin:/sbin"; got != want {
 		t.Errorf("servicePath = %q, want %q", got, want)
+	}
+}
+
+// The service of a space (config.Space) is beside the account's own: another
+// name, another file, and removing it leaves the other.
+func TestServiceOfASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agentyard service runs the daemon under launchd or systemd, macOS and Linux only")
+	}
+	for goos, x := range map[string]struct{ dir, own, space string }{
+		"darwin": {"Library/LaunchAgents", "dev.agentyard.daemon.plist", "dev.agentyard.daemon.abc123.plist"},
+		"linux":  {".config/systemd/user", "agentyard.service", "agentyard-abc123.service"},
+	} {
+		t.Run(goos, func(t *testing.T) {
+			env, ran, out := serviceEnv(t, goos)
+			own := env.Getenv
+			space := env
+			dir := filepath.Join(env.UserHome, config.SpaceName("abc123"))
+			if _, err := config.JoinSpace(dir, "me0001", "mine", time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			space.Getenv = func(k string) string {
+				if k == "AGENTYARD_HOME" {
+					return dir
+				}
+				return own(k)
+			}
+			do := func(e Env, what string) {
+				t.Helper()
+				if code := Run(context.Background(), []string{"service", what}, e); code != 0 {
+					t.Fatalf("%s: %d %s", what, code, out)
+				}
+			}
+			at := func(name string) string { return filepath.Join(env.UserHome, filepath.FromSlash(x.dir), name) }
+			do(env, "install")
+			before, err := os.ReadFile(at(x.own))
+			if err != nil {
+				t.Fatal(err)
+			}
+			do(space, "install")
+			b, err := os.ReadFile(at(x.space))
+			if err != nil || !strings.Contains(string(b), dir) {
+				t.Fatalf("%v:\n%s", err, b)
+			}
+			*ran = nil
+			do(space, "uninstall")
+			for _, l := range *ran {
+				if !strings.Contains(l, "abc123") && !strings.HasSuffix(l, "daemon-reload") {
+					t.Errorf("it ran %s", l)
+				}
+			}
+			if _, err := os.Stat(at(x.space)); !os.IsNotExist(err) {
+				t.Errorf("still there: %v", err)
+			}
+			if after, err := os.ReadFile(at(x.own)); err != nil || !bytes.Equal(before, after) {
+				t.Errorf("the owner's changed: %v", err)
+			}
+		})
 	}
 }

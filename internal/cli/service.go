@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/proc"
 )
@@ -42,6 +43,22 @@ const (
 	launchdLabel = "dev.agentyard.daemon"
 	systemdUnit  = "agentyard.service"
 )
+
+// label and unit name the service: a space's (config.Space) has its id, as
+// the account's own agentyard may have one too.
+func (s serviceSpec) label() string {
+	if id := config.SpaceID(s.Dir); id != "" {
+		return launchdLabel + "." + id
+	}
+	return launchdLabel
+}
+
+func (s serviceSpec) unitName() string {
+	if id := config.SpaceID(s.Dir); id != "" {
+		return "agentyard-" + id + ".service"
+	}
+	return systemdUnit
+}
 
 // serviceSpec is what the unit runs.
 type serviceSpec struct {
@@ -96,13 +113,13 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 	}
 	switch serviceOS {
 	case "darwin":
-		s.Path = filepath.Join(env.UserHome, "Library", "LaunchAgents", launchdLabel+".plist")
+		s.Path = filepath.Join(env.UserHome, "Library", "LaunchAgents", s.label()+".plist")
 	case "linux":
 		cfg := env.Getenv("XDG_CONFIG_HOME")
 		if cfg == "" {
 			cfg = filepath.Join(env.UserHome, ".config")
 		}
-		s.Path = filepath.Join(cfg, "systemd", "user", systemdUnit)
+		s.Path = filepath.Join(cfg, "systemd", "user", s.unitName())
 	default:
 		return s, fmt.Errorf("agentyard service supports macOS (launchd) and Linux (systemd --user), not %s", serviceOS)
 	}
@@ -164,7 +181,7 @@ func (s serviceSpec) plist() string {
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>` + launchdLabel + `</string>
+	<string>` + s.label() + `</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>` + esc(s.Exe) + `</string>
@@ -203,21 +220,21 @@ func (s serviceSpec) installCmds() [][]string {
 	if serviceOS == "darwin" {
 		dom := "gui/" + strconv.Itoa(serviceUID())
 		return [][]string{
-			{"launchctl", "bootout", dom + "/" + launchdLabel}, // an older one: errors when none (ignored)
+			{"launchctl", "bootout", dom + "/" + s.label()}, // an older one: errors when none (ignored)
 			{"launchctl", "bootstrap", dom, s.Path},
 		}
 	}
 	return [][]string{
 		{"systemctl", "--user", "daemon-reload"},
-		{"systemctl", "--user", "enable", "--now", systemdUnit},
+		{"systemctl", "--user", "enable", "--now", s.unitName()},
 	}
 }
 
 func (s serviceSpec) uninstallCmds() [][]string {
 	if serviceOS == "darwin" {
-		return [][]string{{"launchctl", "bootout", "gui/" + strconv.Itoa(serviceUID()) + "/" + launchdLabel}}
+		return [][]string{{"launchctl", "bootout", "gui/" + strconv.Itoa(serviceUID()) + "/" + s.label()}}
 	}
-	return [][]string{{"systemctl", "--user", "disable", "--now", systemdUnit}}
+	return [][]string{{"systemctl", "--user", "disable", "--now", s.unitName()}}
 }
 
 func serviceInstall(ctx context.Context, env Env, s serviceSpec, dry bool) error {
@@ -282,7 +299,7 @@ func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
 	}
 	var state string
 	if serviceOS == "darwin" {
-		out, err := serviceRun(ctx, "launchctl", "print", "gui/"+strconv.Itoa(serviceUID())+"/"+launchdLabel)
+		out, err := serviceRun(ctx, "launchctl", "print", "gui/"+strconv.Itoa(serviceUID())+"/"+s.label())
 		state = "not loaded"
 		if err == nil {
 			state = "loaded"
@@ -293,8 +310,8 @@ func serviceStatus(ctx context.Context, env Env, s serviceSpec) error {
 			}
 		}
 	} else {
-		out, _ := serviceRun(ctx, "systemctl", "--user", "is-active", systemdUnit)
-		en, _ := serviceRun(ctx, "systemctl", "--user", "is-enabled", systemdUnit)
+		out, _ := serviceRun(ctx, "systemctl", "--user", "is-active", s.unitName())
+		en, _ := serviceRun(ctx, "systemctl", "--user", "is-enabled", s.unitName())
 		state = strings.TrimSpace(string(out)) + ", " + strings.TrimSpace(string(en))
 	}
 	fmt.Fprintf(env.Stdout, "service: installed (%s)\nstate:   %s\nlog:     %s\n", s.Path, state, s.LogFile)

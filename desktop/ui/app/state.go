@@ -57,6 +57,8 @@ type Open struct {
 	asking  bool          // whether it may start is being asked (Ask)
 	Error   string        // why opening it failed
 	lost    bool          // Error is of when its machine wasn't connected
+	cut     bool          // its machine wasn't connected for a moment while it was being opened
+	again   int           // times it was opened again by itself since the user did
 	State   wire.TabState // its tabs' programs, progress, bells and ports
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
@@ -174,15 +176,13 @@ func (a *App) took(s core.Snapshot) {
 		// An open that failed for want of the connection isn't said to have
 		// once it's back, and is made again for the user who waits for it.
 		switch x := s.Agent(agent); {
-		case x == nil || o.Error == "" || o.Opening || o.asking:
-		case x.Away && !o.lost:
+		case x == nil || !x.Away:
+		case o.Opening && !o.cut:
+			a.set(agent, func(o *Open) { o.cut = true })
+		case o.Error != "" && !o.Opening && !o.asking && !o.lost:
 			a.set(agent, func(o *Open) { o.lost = true })
-		case !x.Away && o.lost:
-			a.set(agent, func(o *Open) { o.Error, o.lost = "", false })
-			if x.Running && a.View.Peek() == (View{Agent, agent}) {
-				a.openRun(agent, "")
-			}
 		}
+		a.regain(agent)
 	}
 	// The agent on screen was removed: home. (Not while the mesh can't be
 	// read, when no agent is listed.)
@@ -197,6 +197,26 @@ func (a *App) took(s core.Snapshot) {
 		return
 	}
 	a.openRunning(x)
+}
+
+// regain opens an agent again whose opening failed for want of the connection
+// to its machine, once that's back.
+func (a *App) regain(agent string) {
+	x, o := a.PeekAgent(agent), a.PeekTabs(agent)
+	if x == nil || x.Away || !o.lost || o.Opening || o.asking {
+		return
+	}
+	a.set(agent, func(o *Open) { o.Error, o.lost = "", false })
+	if x.Running && a.View.Peek() == (View{Agent, agent}) {
+		a.openRun(agent, "")
+	}
+}
+
+// ofLink says that an error is of the link to another machine, as the daemon
+// words it.
+func ofLink(err error) bool {
+	_, rest, ok := strings.Cut(err.Error(), "the link to ")
+	return ok && (strings.Contains(rest, " is down") || strings.Contains(rest, " went down"))
 }
 
 // openRunning opens the session of a local agent on screen that runs. (One
@@ -348,6 +368,7 @@ func (a *App) open(agent, window string) {
 	if o.asking || o.restarting {
 		return
 	}
+	a.set(agent, func(o *Open) { o.again = 0 })
 	// Only what the daemon last said has it running, and of a new agent it
 	// may have said nothing yet: should it not run, it's started.
 	if x := a.PeekAgent(agent); o.Opening || x != nil && x.Running {
@@ -399,7 +420,7 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 	if a.PeekTabs(agent).Opening {
 		return
 	}
-	a.set(agent, func(o *Open) { o.Opening, o.Error, o.lost = true, "", false })
+	a.set(agent, func(o *Open) { o.Opening, o.Error, o.lost, o.cut = true, "", false, false })
 	Go(a, func() (core.Opened, error) { return open(agent) }, func(t core.Opened, err error) {
 		start := a.PeekTabs(agent).start
 		a.set(agent, func(o *Open) {
@@ -409,8 +430,14 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			}
 			if err != nil {
 				o.Error = err.Error()
+				// The connection can be back before this answer is here, or
+				// break and return with no news of either.
+				if (o.cut || ofLink(err)) && o.again < 3 {
+					o.lost, o.again = true, o.again+1
+				}
 				return
 			}
+			o.again = 0
 			o.Windows = t.Windows
 			has := func(id string) bool {
 				return slices.ContainsFunc(t.Windows, func(w core.Window) bool { return w.ID == id })
@@ -425,6 +452,9 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 				o.Active = t.Windows[0].ID
 			}
 		})
+		if a.PeekTabs(agent).lost {
+			a.after(time.Second, func() { a.regain(agent) })
+		}
 		if err == nil {
 			a.readTabs(agent)
 		} else if !errors.Is(err, core.ErrNotRunning) {

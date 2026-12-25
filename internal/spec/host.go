@@ -100,7 +100,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		Isolation: IsolationNone,
 		Instance:  InstancePlan{Name: HostMachine},
 	}
-	p.applyConfig(hc)
+	p.applyConfig(s, env.Dir, hc)
 	if len(p.Credentials) > 0 {
 		p.HostEnv = filepath.Join(state, "host", "env")
 	}
@@ -121,7 +121,18 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	if hostOS != "windows" {
 		login = filepath.Join(state, LoginEnvReport)
 	}
-	launch := launchArgs(vars, p.HostEnv, s.Path, login, hc.Launch.Keep, hc.Launch.Argv)
+	keep := hc.Launch.Keep
+	if in.Apart {
+		// What the account's shell sets up for its own harness: a login, a
+		// backend, a config home.
+		keep = slices.Clone(keep)
+		for _, v := range AccountVars(a) {
+			if !slices.Contains(keep, v) {
+				keep = append(keep, v)
+			}
+		}
+	}
+	launch := launchArgs(vars, p.HostEnv, s.Path, login, keep, hc.Launch.Argv)
 	session, window := s.RexSession(), "agent"
 	newArgs, winArgs := []string{"rex", "new", session, "--window", window, "--json"}, []string{"rex", "window", "new", "-s", session, window, "--json"}
 	if login != "" {
@@ -140,6 +151,16 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		p.Rex.Note = noContinueYet(hc.Launch, "you have no conversation in "+s.Path)
 	}
 	return p, nil
+}
+
+// AccountVars are the variables an account sets up for its own copy of a
+// harness: its credentials, its backend and its config home.
+func AccountVars(a harness.Adapter) []string {
+	out := slices.Clone(a.Info().HomeVars)
+	if h := a.Auth().Host; h != nil {
+		out = append(append(out, h.EnvKeys...), h.BackendKeys...)
+	}
+	return out
 }
 
 // HostExec runs argv in dir on the host (no argv: the account's login

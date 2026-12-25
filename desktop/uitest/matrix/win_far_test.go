@@ -147,6 +147,9 @@ func (w *world) winReach() {
 	}
 	w.mendWin()
 	w.far = &far{w: w, win: true, seen: map[string]map[string]string{}, set: sshSettings{Target: "far", Dir: dir, Env: w.providers()}}
+	if err := w.far.named(); err != nil {
+		w.t.Fatal(err)
+	}
 	b, err := json.Marshal(w.far.set)
 	if err != nil {
 		w.t.Fatal(err)
@@ -190,7 +193,7 @@ func (w *world) mendWin() {
 // winEnd ends the agentyard there.
 func (f *far) winEnd() {
 	f.w.mendWin()
-	bin := filepath.Join(f.set.Dir, ".agentyard", "bin", "agentyard.exe")
+	bin := filepath.Join(f.set.Dir, f.home, "bin", "agentyard.exe")
 	if exists(bin) {
 		c := exec.Command(bin, "down")
 		c.Env, c.Dir, c.WaitDelay = winFarEnv(f.set), f.set.Dir, time.Second

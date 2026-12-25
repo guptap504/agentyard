@@ -123,6 +123,9 @@ type Inputs struct {
 	// NoSmolvm: setup installed no smolvm here (a machine without a
 	// hypervisor), so there are no VMs to list.
 	NoSmolvm bool
+	// All: the home is being removed, so an ephemeral worker's sandbox goes
+	// too.
+	All bool
 	// RexAddr is the Rex server agentyard uses now (rexhome.Server): its
 	// saved sessions are always kept. Alive says whether a pid runs (nil:
 	// every pid is taken as running, so no Rex state is removed).
@@ -453,7 +456,7 @@ func (p *Plan) planVMs(ctx context.Context, machines []smolvm.MachineInfo, ag ag
 				it.Why = "left behind by a build that didn't finish"
 				p.Remove = append(p.Remove, it)
 			}
-		case m.Labels[spec.LabelRole] == spec.RoleWorker && m.Labels[spec.LabelTask] != "":
+		case m.Labels[spec.LabelRole] == spec.RoleWorker && m.Labels[spec.LabelTask] != "" && !p.in.All:
 			// An ephemeral worker's: the daemon removes it with its task,
 			// or at its next start; agentyard discard removes a kept one.
 			addr := spec.WorkerAddress(agent, m.Labels[spec.LabelTask])

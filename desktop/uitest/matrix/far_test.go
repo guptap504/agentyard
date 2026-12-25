@@ -27,6 +27,7 @@ type far struct {
 	w     *world
 	win   bool // a Windows machine: this computer, in a home of its own (winReach)
 	set   sshSettings
+	home  string                       // the folder there that's this computer's (~/.agentyard-<id>)
 	back  *exec.Cmd                    // the way from there to the stand-in for the providers
 	quiet func()                       // ends the measuring there
 	seen  map[string]map[string]string // an agent's processes there, by PID: when each started
@@ -56,7 +57,7 @@ func confined(dir string) string {
 		return "it has characters a shell reads"
 	case strings.Count(dir, "/") < 3:
 		return "it's too near the root to be a throwaway folder"
-	case strings.Contains(dir+"/", "/.agentyard/"):
+	case strings.Contains(dir+"/", "/.agentyard/"), strings.Contains(dir, "/.agentyard-"):
 		return "it's in an agentyard home"
 	case !strings.Contains(path.Base(dir), "matrix"):
 		return "its name doesn't say it's this test's (matrix)"
@@ -341,7 +342,7 @@ func (f *far) cut(hang bool) int {
 	theirs := map[int]bool{w.cmd.Process.Pid: true, daemon: daemon > 0}
 	n := 0
 	for _, p := range all {
-		if theirs[p.Parent] && (strings.Contains(p.Command, " BatchMode=yes") || f.set.SSH == "" && (strings.Contains(p.Command, "base64 -d") || strings.Contains(p.Command, f.set.Dir+"/.agentyard/bin/"))) {
+		if theirs[p.Parent] && (strings.Contains(p.Command, " BatchMode=yes") || f.set.SSH == "" && (strings.Contains(p.Command, "base64 -d") || strings.Contains(p.Command, f.set.Dir+"/"+f.home+"/bin/"))) {
 			if x, err := os.FindProcess(p.PID); err == nil && x.Signal(g) == nil {
 				n++
 			}

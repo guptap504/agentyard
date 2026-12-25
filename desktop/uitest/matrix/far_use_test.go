@@ -2,12 +2,15 @@ package matrix
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // What agentyard uses on the other machine: this test, built for it, runs
@@ -15,17 +18,18 @@ import (
 
 const farUse = "matrix-use"
 
-// useThere is that program: args are the home there, then an agent whose
+// useThere is that program: args are the home there and the agentyard folder
+// in it, then an agent whose
 // programs Rex knows are to be listed by PID; else it samples, and ends with
 // its input.
 func useThere(args []string) int {
-	if len(args) == 0 || confined(args[0]) != "" {
+	if len(args) < 2 || confined(args[0]) != "" || filepath.Base(args[1]) != args[1] {
 		return 2
 	}
-	home := args[0]
-	w := &world{dir: home, bin: home + "/.agentyard/bin/agentyard", dirs: map[string]string{"h": home, "m": home + "/.agentyard", "v": home + "/.smolvm", "a": home + "/.tmp"}}
-	if len(args) > 1 {
-		for pid := range w.inRex(args[1]) {
+	home, ay := args[0], args[0]+"/"+args[1]
+	w := &world{dir: home, bin: ay + "/bin/agentyard", dirs: map[string]string{"h": home, "m": ay, "v": cmp.Or(config.SpaceVMs(ay), home+"/.smolvm"), "a": home + "/.tmp"}}
+	if len(args) > 2 {
+		for pid := range w.inRex(args[2]) {
 			fmt.Println(pid)
 		}
 		return 0
@@ -71,7 +75,7 @@ func (f *far) measured() error {
 		return err
 	}
 	fmt.Fprintln(out, sampleHead)
-	c := w.command(w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", "chmod 700 "+quote(at)+" && exec "+quote(at)+" "+quote(f.set.Dir))
+	c := w.command(w.in("b", exe("ssh")), "-T", "-o", "BatchMode=yes", "--", "far", "chmod 700 "+quote(at)+" && exec "+quote(at)+" "+quote(f.set.Dir)+" "+f.home)
 	c.Env = append(c.Env, cutFile+"=no")
 	in, err := c.StdinPipe()
 	if err != nil {

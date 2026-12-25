@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -167,7 +168,11 @@ func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install b
 		bin, where = filepath.Join(dir, "rex.exe"), dir
 	default:
 		dir := filepath.Join(Dir(o.Home), "rex-"+RexVersion)
-		if err := unpackRexDeb(file, dir, filepath.Join(o.User, ".terminfo")); err != nil {
+		terminfo := filepath.Join(o.User, ".terminfo")
+		if config.SpaceID(o.Home) != "" {
+			terminfo = config.SpaceTerminfo(o.Home) // $TERMINFO_DIRS names it (config.EnterSpace)
+		}
+		if err := unpackRexDeb(file, dir, terminfo); err != nil {
 			return nil, fmt.Errorf("unpacking %s: %w", filepath.Base(a.URL), err)
 		}
 		bin, where = filepath.Join(dir, "rex"), dir
@@ -254,6 +259,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		return nil, fmt.Errorf("%s has no host install", in.Label)
 	}
 	rep.Begin(step)
+	ctx = o.atHome(ctx)
 	version := func(path string) string {
 		out, err := o.Run(ctx, path, "--version")
 		if err != nil {
@@ -279,8 +285,8 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	if p, err := o.LookPath(in.Binary); err == nil {
 		candidates = append(candidates, p)
 	}
-	local := filepath.Join(o.User, h.Local, exe(o.GOOS, in.Binary))
-	into := "~/" + filepath.ToSlash(h.Local)
+	local := filepath.Join(o.tools(), h.Local, exe(o.GOOS, in.Binary))
+	into := config.AbbrevPath(filepath.Join(o.tools(), h.Local), o.User)
 	candidates = append(candidates, local)
 	for _, p := range candidates {
 		target, err := filepath.EvalSymlinks(p)
@@ -345,7 +351,9 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		return nil, err
 	}
 	signIn := h.SignIn
-	if signIn == "" {
+	if config.SpaceID(o.Home) != "" {
+		signIn = "for agents here only, with settings and history of their own"
+	} else if signIn == "" {
 		signIn = "log in once in an agent's window (" + in.Binary + " asks)"
 	}
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
@@ -460,7 +468,7 @@ func watchDownload(ctx context.Context, o Options, rep *progress.Reporter, step,
 	if h.Download == "" || rep == nil {
 		return func() {}
 	}
-	glob := filepath.Join(o.User, h.Download)
+	glob := filepath.Join(o.tools(), h.Download)
 	var total int64
 	if h.Package != nil {
 		if u := h.Package(o.platform()); u != "" {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -103,7 +104,7 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 			acct, reuses = c.Account, true
 		}
 	}
-	src, probe := d.srcs[s.Harness], false
+	src, probe := d.srcs[s.LoginName()], false
 	switch {
 	case p.AuthMode == spec.AuthLogin && s.Auth.Mode == spec.AuthReuse && h.NoLogin(s.Model):
 		// It starts signed out, on a model that needs no login, or one that
@@ -131,12 +132,40 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 		return nil, err
 	}
 	n.Agent, n.Forward = s.Address(), s.Auth.Forward
+	if d.space() && !s.Auth.Machine {
+		d.lent(a, n)
+	}
 	if h.InAgent != nil {
-		in := h.InAgent(isolationOf(p), runtime.GOOS)
+		in := d.inAgent(h, isolationOf(p))
 		n.AgentHow, n.AgentWhy = in.How, in.Why
 	}
 	return n, nil
 }
+
+// lent is a need in a space of a login of the computer that dials it: it's
+// that one that has none, or doesn't lend it, never this machine.
+func (d *Daemon) lent(a harness.Adapter, n *signin.Need) {
+	from, on := d.lender()
+	n.Forward, n.On, n.Places = true, from, nil
+	n.Argv, n.Command, n.Pick, n.Then, n.NotInstalled = nil, "", nil, "", false
+	n.Instead = "sign in with " + a.Info().Binary + " on " + from + ", or choose this machine's own login in the agent's settings"
+	if !on {
+		n.Detail = from + " doesn't let agents here use its logins"
+		n.Instead = "turn on its logins for this machine in Machines on " + from + ", or choose another login in the agent's settings"
+	}
+}
+
+// inAgent is how a sign-in in an agent's own window goes here.
+func (d *Daemon) inAgent(h *harness.HostLogin, isolation string) harness.AgentSignIn {
+	if isolation == spec.IsolationNone && h.InApart != nil && d.space() {
+		return h.InApart(runtime.GOOS)
+	}
+	return h.InAgent(isolation, runtime.GOOS)
+}
+
+// space: this daemon is a space's (config.Space), on an account that's
+// someone else's or shared.
+func (d *Daemon) space() bool { return config.SpaceID(d.o.Dir) != "" }
 
 // needsLogin reports whether a's harness, asked for the models it can use
 // as it's signed in here, leaves out model. One that isn't installed here,
@@ -211,6 +240,10 @@ func (d *Daemon) sought(name string, ps []harness.Place) {
 // remote: they're at another one.
 func (d *Daemon) howTo(a harness.Adapter, n *signin.Need, remote bool) {
 	h := a.Auth().Host
+	if d.space() { // agentyard makes no login in its owner's account
+		n.Instead = "sign in with " + a.Info().Binary + " on " + n.Where() + " yourself, as its owner does"
+		return
+	}
 	if h.SignIn == nil {
 		n.Instead = "sign in with " + a.Info().Binary + " on " + n.Where()
 		return
@@ -326,6 +359,9 @@ func (d *Daemon) SignIn(ctx context.Context, p control.SignInParams) (control.Si
 					r.Need = own
 					return r, nil
 				}
+				if r.Need.On != "" {
+					r.Need.Detail = "it's there now: " + host + " asks for it again by itself"
+				}
 			}
 		}
 		r.Need.Host = host
@@ -365,10 +401,14 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 			r.Need = d.harnessNeed(ctx, a, p.Remote)
 			if r.Need == nil && p.Again {
 				r.Need = &signin.Need{Harness: name, Label: labelOf(a), State: signin.Refused, OS: runtime.GOOS}
-				if d.own[name] != nil {
+				if d.space() {
+					d.lent(a, r.Need)
+				} else if d.own[name] != nil {
 					r.Need.Detail = d.foundText(ctx, a)
 				}
-				d.howTo(a, r.Need, p.Remote)
+				if !d.space() {
+					d.howTo(a, r.Need, p.Remote)
+				}
 			}
 		}
 		d.signins.mu.Lock()
@@ -412,8 +452,16 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 
 // harnessNeed is needOf for a harness by itself, as the machines page and
 // the add form ask. One with a login per provider needs one of any.
-func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool) *signin.Need {
+func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool) (n *signin.Need) {
 	src := d.own[a.Info().Name]
+	if d.space() {
+		src = d.srcs[a.Info().Name]
+		defer func() {
+			if n != nil {
+				d.lent(a, n)
+			}
+		}()
+	}
 	if src == nil {
 		return nil
 	}
@@ -432,7 +480,7 @@ func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool
 		}
 		return nil
 	}
-	n, _ := d.needOf(ctx, a, src, false, 0, remote)
+	n, _ = d.needOf(ctx, a, src, false, 0, remote)
 	return n
 }
 
@@ -452,6 +500,9 @@ func (d *Daemon) startSignIn(ctx context.Context, a harness.Adapter, p control.S
 		return nil, errors.New("this daemon has no terminal to sign in from")
 	}
 	name, h := a.Info().Name, a.Auth().Host
+	if d.space() {
+		return nil, errors.New("this machine's own logins are its owner's: sign in on your own computer, whose logins your agents here use, or in the agent's own window")
+	}
 	if h.SignIn == nil {
 		return nil, fmt.Errorf("agentyard can't run %s's sign-in: sign in with %s on %s", labelOf(a), a.Info().Binary, signin.Computer(runtime.GOOS))
 	}
@@ -807,7 +858,7 @@ func (d *Daemon) ownLogins() {
 			case s.Auth.Mode == spec.AuthReuse:
 				on = own
 			case s.Auth.Mode == spec.AuthLogin && !own && h.InAgent != nil && !h.NoLogin(s.Model):
-				how = h.InAgent(d.Broker.IsolationOf(s), runtime.GOOS).How
+				how = d.inAgent(h, d.Broker.IsolationOf(s)).How
 			}
 		}
 		d.Broker.SetOwnLogin(s.Address(), on, how)

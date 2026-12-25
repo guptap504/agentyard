@@ -45,7 +45,11 @@ func (b *Broker) foreignVM(m driver.Machine) *foreignVMError {
 			return nil
 		}
 		home := "agentyard.home=" + h
-		for _, d := range config.Homes(b.cfg.UserHome) {
+		var homes []string
+		if config.SpaceID(b.cfg.Dir) == "" { // a space reads nothing of the default home
+			homes = config.Homes(b.cfg.UserHome)
+		}
+		for _, d := range homes {
 			if spec.HomeID(d) == h {
 				home = config.AbbrevPath(d, b.cfg.UserHome)
 			}

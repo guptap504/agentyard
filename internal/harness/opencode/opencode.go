@@ -233,7 +233,8 @@ func (Adapter) Info() harness.Info {
 			Allow:   "default's rules, then the allow list as allow rules (action or action(resource)), which win",
 			Skip:    "--auto: it asks for nothing that isn't explicitly denied",
 		},
-		Tokens: toks,
+		HomeVars: []string{ConfigDirEnv, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"},
+		Tokens:   toks,
 	}
 }
 
@@ -320,6 +321,9 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		// and logins): for the OpenCode process alone.
 		c.Env = append(c.Env, ConfigDirEnv+"="+cfgDir, "XDG_DATA_HOME="+joinHome(in, home, "data"), "XDG_STATE_HOME="+joinHome(in, home, "state"),
 			"XDG_CACHE_HOME="+joinHome(in, home, "cache"))
+		if in.Apart { // else the user's own config is read too, before the agent's
+			c.Env = append(c.Env, "XDG_CONFIG_HOME="+joinHome(in, home, "global"))
+		}
 	}
 	if in.Isolation == harness.IsolationNone {
 		if err := ownDirs(in, hostHome); err != nil {
@@ -638,6 +642,9 @@ func launch(in harness.Input) harness.Launch {
 	l := harness.Launch{Argv: append(argv, PromptFlag, harness.Envelope), Continue: Continue, PromptFlag: PromptFlag}
 	if in.Isolation == harness.IsolationNone {
 		l.Keep = KeepVars()
+		if in.Apart {
+			l.Keep = append(l.Keep, "XDG_CONFIG_HOME")
+		}
 	}
 	return l
 }

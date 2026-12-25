@@ -253,7 +253,8 @@ func (Adapter) Info() harness.Info {
 			Allow:   "the default, except the tools the allow list names, which run without asking",
 			Skip:    "no questions: pi runs every tool",
 		},
-		Tokens: toks,
+		HomeVars: []string{HomeEnv},
+		Tokens:   toks,
 	}
 }
 

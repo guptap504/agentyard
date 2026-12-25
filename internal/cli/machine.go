@@ -191,11 +191,16 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if len(mi.Manifest) > 0 {
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
-	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx))
+	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx), mi.Space)
 	if l := defaultLogin(mi.Logins); l != nil {
 		m.Logins[0] = *l
 	}
 	m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+	if mi.Space != nil {
+		for i := range m.Logins {
+			m.Logins[i].Theirs, m.Logins[i].Here = m.Logins[i].Here, false
+		}
+	}
 	for i := range m.Logins {
 		standIn(&m.Logins[i], host, m.ForwardFrom, mi)
 	}
@@ -221,6 +226,11 @@ func standIn(l *ui.Login, host, self string, mi control.MachineInfo) {
 	a, ok := harness.Get(l.Harness)
 	switch {
 	case !ok:
+	case mi.Space != nil && (ours < 0 || !mi.Forwardable[ours].Here):
+		l.Detail = "no " + a.Info().Short + " login on " + self + " to use there yet"
+		if t := a.Auth().Host.Text.Optional; t != "" {
+			l.Detail += ": " + t
+		}
 	case ours < 0 || !mi.Forwardable[ours].Here:
 		l.Detail = "no " + a.Info().Short + " login there or on " + self + " yet"
 		if t := a.Auth().Host.Text.Optional; t != "" {
@@ -231,6 +241,8 @@ func standIn(l *ui.Login, host, self string, mi control.MachineInfo) {
 	case mi.ForwardLogin:
 		l.CanForward, l.Forwarding = true, true
 		l.Detail = "uses " + self + "'s login: " + strings.TrimPrefix(mi.Forwardable[ours].Detail, "reused: ")
+	case mi.Space != nil:
+		l.CanForward, l.Detail = true, "none: "+self+" has one, which agents there don't use yet"
 	default:
 		l.CanForward, l.Detail = true, "no login of its own yet; "+self+" has one"
 	}
@@ -239,15 +251,31 @@ func standIn(l *ui.Login, host, self string, mi control.MachineInfo) {
 // remoteMachineOf is what another machine offers, from its setup manifest
 // and whether it has a login of the default harness (or gets self's
 // forwarded, which needs one on self: selfLogin).
-func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool) ui.Machine {
+func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin, forwarding, selfLogin bool, space *control.SpaceInfo) ui.Machine {
 	def := loginHarness().Info()
 	l := ui.Login{Harness: def.Name, Known: true, Here: hasLogin, Detail: "its own " + def.Short + " login, reused"}
 	if !hasLogin {
 		l.Detail = ""
 	}
-	standIn(&l, host, self, control.MachineInfo{ForwardLogin: forwarding, AnyLogin: true, Forwardable: []control.HarnessLogin{{Harness: def.Name, Here: selfLogin, Detail: def.Short}}})
+	standIn(&l, host, self, control.MachineInfo{Space: space, ForwardLogin: forwarding, AnyLogin: true, Forwardable: []control.HarnessLogin{{Harness: def.Name, Here: selfLogin, Detail: def.Short}}})
 	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or agentyard host add "+host+")")
 	m.Host, m.Forwards, m.ForwardFrom = host, forwarding, self
+	if space != nil {
+		for _, a := range harness.All() { // a login made in an agent's window there
+			if h := a.Auth().Host; h != nil && h.InApart != nil {
+				delete(m.SharedLogin, a.Info().Name)
+				if why := h.InApart(goos).Why; why != "" {
+					m.SharedLogin[a.Info().Name] = why
+				}
+			}
+		}
+		m.Space, m.Owner = "~/"+config.SpaceName(space.ID), space.Owner
+		for _, o := range space.Others {
+			if !o.Leaving && config.ValidID(o.ID) {
+				m.Others = append(m.Others, ui.OtherSpace{ID: o.ID, Names: cleanNames(o.Names), Used: o.Used, Linked: o.Linked})
+			}
+		}
+	}
 	if man.Sandbox == setup.SandboxNone {
 		for i := range m.Sandboxes {
 			if m.Sandboxes[i].ID == config.IsolationNone {

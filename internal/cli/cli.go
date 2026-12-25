@@ -147,7 +147,8 @@ Maintenance
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
-  host add <name> <ssh-target>       set up another machine over ssh, as you (no root): agentyard in ~/.agentyard/bin, its setup, hosts: in mesh.yaml
+  host add <name> <ssh-target>       set up another machine over ssh, as you (no root), in a folder of yours alone there (~/.agentyard-…), beside its owner's own agentyard
+  host remove <name> [--yes]         stop and delete all of yours on that machine, after saying what that is; project folders stay
   host forward <name> on|off         whether that machine's agents use this machine's logins where it has none of its own (never a refresh token)
   setup [--check]                    install Rex as you, no root (the first daemon start does it; smolvm comes with the first microVM agent)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
@@ -285,6 +286,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runSetup(ctx, rest, env)
 	case "host":
 		err = runHost(ctx, rest, env)
+	case "space": // a space's own side of host add and host remove (space.go)
+		err = runSpace(ctx, rest, env)
 	case "service":
 		err = runService(ctx, rest, env)
 	default:

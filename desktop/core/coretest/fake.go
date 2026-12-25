@@ -51,24 +51,25 @@ type Fake struct {
 
 // Mesh is what the fake holds.
 type Mesh struct {
-	Snap        ui.Snapshot
-	Windows     map[string][]ui.Window
-	Tabs        map[string]wire.TabState
-	Files       map[string]map[string]string // agent → path → text
-	Git         map[string]control.GitStatus
-	GitDid      []control.GitDoParams // the writes asked for
-	Canvas      map[string]control.CanvasScene
-	Settings    map[string]ui.Settings
-	Machines    map[string]ui.Machine // "" is this one
-	Hosts       []ui.Host
-	Targets     []ui.SSHTarget
-	Lines       []ui.LogLine
-	Mac         *macperm.Status
-	SSH         sshagent.Status
-	SetupNeeded bool
-	Models      []ui.Choice
-	Folders     map[string]ui.Dirs // by path
-	HostSteps   []progress.Event   // what AddHost reports, before it waits where Hold says
+	Snap         ui.Snapshot
+	Windows      map[string][]ui.Window
+	Tabs         map[string]wire.TabState
+	Files        map[string]map[string]string // agent → path → text
+	Git          map[string]control.GitStatus
+	GitDid       []control.GitDoParams // the writes asked for
+	Canvas       map[string]control.CanvasScene
+	Settings     map[string]ui.Settings
+	Machines     map[string]ui.Machine // "" is this one
+	Hosts        []ui.Host
+	HostRemovals map[string]ui.HostRemoval // what removing a machine would delete
+	Targets      []ui.SSHTarget
+	Lines        []ui.LogLine
+	Mac          *macperm.Status
+	SSH          sshagent.Status
+	SetupNeeded  bool
+	Models       []ui.Choice
+	Folders      map[string]ui.Dirs // by path
+	HostSteps    []progress.Event   // what AddHost reports, before it waits where Hold says
 	// Recheck, unless nil, is what setting this machine up again changes,
 	// and says.
 	Recheck func(m *Mesh) string
@@ -1095,17 +1096,49 @@ func (f *Fake) AddHost(ctx context.Context, r ui.HostRequest, step func(progress
 	}
 	var out ui.Machine
 	err := f.do(ctx, "AddHost", r.Name, func(m *Mesh) error {
-		m.Hosts = append(slices.Clone(m.Hosts), ui.Host{Name: r.Name, Target: r.Target, SSHArgs: r.SSHArgs})
+		m.Hosts = append(slices.Clone(m.Hosts), ui.Host{Name: r.Name, Target: r.Target, SSHArgs: r.SSHArgs, Space: spaceOf(r), ForwardLogin: spaceOf(r) != ""})
 		out = m.Machines[""]
-		out.Host = r.Name
+		out.Host, out.Space = r.Name, spaceOf(r)
+		if out.Space != "" {
+			out.Forwards, out.ForwardFrom, out.Logins = true, "studio", slices.Clone(out.Logins)
+			for i := range out.Logins {
+				l := &out.Logins[i]
+				l.Theirs, l.Here, l.CanForward, l.Forwarding, l.ForwardFrom = l.Here, false, l.Here, l.Here, "studio"
+			}
+		}
 		m.Machines[r.Name] = out
 		return nil
 	})
 	return out, err
 }
 
-func (f *Fake) RemoveHost(name string) ([]string, error) {
-	return nil, f.do(context.Background(), "RemoveHost", name, func(m *Mesh) error {
+// spaceOf is the folder a new machine gets.
+func spaceOf(r ui.HostRequest) string {
+	switch r.Space {
+	case ui.OwnAgentyard:
+		return ""
+	case "":
+		return "~/.agentyard-k3x9qa"
+	}
+	return "~/.agentyard-" + r.Space
+}
+
+func (f *Fake) HostRemoval(ctx context.Context, name string) (ui.HostRemoval, error) {
+	if err := f.begin(ctx, "HostRemoval"); err != nil {
+		return ui.HostRemoval{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.Mesh.HostRemovals[name], nil
+}
+
+func (f *Fake) RemoveHost(ctx context.Context, name string, here bool, step func(progress.Event)) ([]string, error) {
+	what := name
+	if here {
+		what += " here"
+	}
+	step(progress.Event{Time: time.Now(), Agent: name, Op: progress.OpSetup, Step: "stop", Status: progress.Start, Msg: "stopping its agents and its daemon"})
+	return nil, f.do(ctx, "RemoveHost", what, func(m *Mesh) error {
 		m.Hosts = slices.DeleteFunc(slices.Clone(m.Hosts), func(h ui.Host) bool { return h.Name == name })
 		return nil
 	})

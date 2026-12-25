@@ -116,9 +116,9 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	if !login {
 		for _, f := range p.Render {
 			content := f.Content
-			if f.Merge == harness.MergeTop {
+			if f.Merge == harness.MergeTop || f.Merge == harness.MergeDeep {
 				var err error
-				if content, err = mergeTop(f.Path, content); err != nil {
+				if content, err = mergeInto(f.Path, content, f.Merge == harness.MergeDeep); err != nil {
 					return err
 				}
 			}
@@ -156,7 +156,7 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 		return nil, "", err
 	}
 	if s.Auth.Mode == spec.AuthReuse && h.LoginUsed != nil {
-		h.LoginUsed(s.Harness)
+		h.LoginUsed(s.LoginName())
 	}
 	px, err := h.Swap(ctx)
 	if err != nil {
@@ -198,10 +198,11 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 	return lines, ph, nil
 }
 
-// mergeTop is content's top-level keys over those of the JSON object at
+// mergeInto is content's top-level keys over those of the JSON object at
 // path (the harness's own state, which it writes back), the rest kept. A
-// file that's missing or isn't a JSON object is replaced.
-func mergeTop(path, content string) (string, error) {
+// file that's missing or isn't a JSON object is replaced. deep: objects in
+// both are merged likewise.
+func mergeInto(path, content string, deep bool) (string, error) {
 	var ours map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(content), &ours); err != nil {
 		return "", fmt.Errorf("planned %s isn't a JSON object: %v", filepath.Base(path), err)
@@ -214,11 +215,22 @@ func mergeTop(path, content string) (string, error) {
 			cur = map[string]json.RawMessage{}
 		}
 	}
-	for k, v := range ours {
-		cur[k] = v
-	}
+	mergeKeys(cur, ours, deep)
 	out, err := json.MarshalIndent(cur, "", "  ")
 	return string(out) + "\n", err
+}
+
+func mergeKeys(cur, ours map[string]json.RawMessage, deep bool) {
+	for k, v := range ours {
+		var a, b map[string]json.RawMessage
+		if deep && json.Unmarshal(cur[k], &a) == nil && json.Unmarshal(v, &b) == nil && a != nil && b != nil {
+			mergeKeys(a, b, true)
+			if m, err := json.Marshal(a); err == nil {
+				v = m
+			}
+		}
+		cur[k] = v
+	}
 }
 
 // stripLineComments drops whole lines that are // comments (the header a

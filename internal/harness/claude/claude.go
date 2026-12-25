@@ -21,8 +21,10 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -119,6 +121,7 @@ func (Adapter) Info() harness.Info {
 			Allow:   "the default mode, with the allow list as permissions.allow: those run without asking",
 			Skip:    "bypassPermissions: it asks for nothing",
 		},
+		HomeVars: []string{ConfigEnv, "CLAUDE_CODE_FORCE_WINDOWS_CREDMAN"},
 		Tokens: []string{Name, "claude-code", "claudecode/toolUseId", ConfigEnv, apiKeyEnv, tokenEnv, oauthEnv, authTok, "ANTHROPIC_BASE_URL",
 			APIHost, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
 			".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KeyFile, TokenFile},
@@ -172,6 +175,9 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 // --- Configure ---
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
+	if in.Isolation == harness.IsolationNone && in.Apart {
+		return a.apart(in)
+	}
 	if in.Isolation == harness.IsolationNone {
 		return a.host(in)
 	}
@@ -318,6 +324,74 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	return c, withKeyHelper(in, &c)
 }
 
+// apart is the config of an unisolated Claude on an account that isn't the
+// user's own: a config dir of the agent's, as in a sandbox. So the
+// account's login, settings, hooks, MCP servers, instructions and history
+// in ~/.claude and ~/.claude.json aren't read, and nothing is left there.
+func (a Adapter) apart(in harness.Input) (harness.Config, error) {
+	dir := filepath.Join(in.StateDir, "claude")
+	in.Workdir = in.Project
+	settings, err := settingsWith(in, in.HookExe, nil, map[string]any{
+		"claudeMdExcludes": ownersMemory(in),
+		// It would put an app that opens links in the account's ~/Applications.
+		"disableDeepLinkRegistration": "disable",
+	})
+	if err != nil {
+		return harness.Config{}, err
+	}
+	seed, err := claudeSeed(in)
+	if err != nil {
+		return harness.Config{}, err
+	}
+	c := harness.Config{
+		Home:        harness.Home{Host: dir, Guest: dir},
+		Env:         append(slices.Clone(Env), ConfigEnv+"="+dir),
+		AuthMode:    in.Auth.Mode,
+		Credentials: []harness.Credential{},
+		Files: []harness.File{
+			{Rel: SettingsFile, Purpose: "agentyard hooks (" + fmt.Sprint(len(Hooks)) + " events) and permission mode " + permissionMode(in.Permissions) + ", in the agent's own config folder: this account's ~/.claude isn't used", Content: settings, Merge: harness.MergeTop},
+			{Rel: ClaudeJSON, Purpose: "merged into the existing file: onboarding done, " + in.Workdir + " trusted, MCP servers", Content: seed, Merge: harness.MergeDeep},
+		},
+	}
+	if in.Instructions != "" {
+		c.Files = append(c.Files, harness.File{Rel: InstructionsFile, Purpose: "the spec's instructions (the repo's own CLAUDE.md is still read)", Content: InstructionsHeader + in.Instructions, Merge: harness.MergeReplace})
+	}
+	for i := range c.Files {
+		c.Files[i].Path = filepath.Join(dir, c.Files[i].Rel)
+	}
+	exe := Name
+	if in.HostBinary != "" {
+		exe = in.HostBinary
+	}
+	c.Continues = in.Session == "resume" && hasConversation(dir, in.Project)
+	c.Launch = launch(in, exe, c.Continues)
+	c.Launch.Keep = AuthVars
+	hostAuth(in, &c)
+	return c, withKeyHelper(in, &c)
+}
+
+// ownersMemory are the instructions of the account's owner. Claude reads those
+// of every folder above the project as the project's, and for one below the
+// home folder ~/.claude is such a one.
+func ownersMemory(in harness.Input) []string {
+	homes := []string{in.UserHome}
+	if real, err := filepath.EvalSymlinks(in.UserHome); err == nil && real != in.UserHome {
+		homes = append(homes, real)
+	}
+	out := []string{}
+	for _, h := range homes {
+		if h == "" {
+			continue
+		}
+		h = filepath.ToSlash(h)
+		out = append(out, h+"/.claude/CLAUDE.md", h+"/.claude/rules/**")
+		if in.Project != in.UserHome {
+			out = append(out, h+"/CLAUDE.md", h+"/CLAUDE.local.md")
+		}
+	}
+	return out
+}
+
 // hostAuth decides how an unisolated Claude logs in. With a login of its
 // own the account's Claude uses it. Otherwise (or when the spec says
 // forward, or names an API key) Claude holds a placeholder, and the swap
@@ -449,8 +523,8 @@ func permissionMode(p harness.Permissions) string {
 }
 
 // settingsWith renders the settings with hooks that run exe's guest hook,
-// and env (nil: none).
-func settingsWith(in harness.Input, exe string, env map[string]string) (string, error) {
+// env (nil: none) and more settings.
+func settingsWith(in harness.Input, exe string, env map[string]string, more ...map[string]any) (string, error) {
 	hooks := map[string]any{}
 	for _, ev := range Hooks {
 		hooks[ev] = []any{map[string]any{"hooks": []any{map[string]any{
@@ -461,6 +535,9 @@ func settingsWith(in harness.Input, exe string, env map[string]string) (string, 
 	settings := map[string]any{"hooks": hooks, "permissions": perms}
 	if env != nil {
 		settings["env"] = env
+	}
+	for _, m := range more {
+		maps.Copy(settings, m)
 	}
 	switch in.Permissions.Mode {
 	case harness.PermSkip:

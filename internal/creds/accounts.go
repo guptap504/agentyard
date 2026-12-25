@@ -79,7 +79,15 @@ func globEscape(p string) string {
 // HoldsLogin reports whether one of ids (swap proxy bindings, named
 // after their files) holds a's projected host login, of any account.
 func HoldsLogin(ids []string, home string, a harness.Adapter) bool {
-	base := filepath.Base(StoreOf(home, a).Token)
+	return holds(ids, filepath.Base(StoreOf(home, a).Token))
+}
+
+// HoldsNamed is HoldsLogin by a source's name (OfMachine).
+func HoldsNamed(ids []string, home, name string) bool {
+	return holds(ids, filepath.Base(StoreNamed(home, name).Token))
+}
+
+func holds(ids []string, base string) bool {
 	for _, id := range ids {
 		if id == base || strings.HasPrefix(id, base+".") && ValidAccount(strings.TrimPrefix(id, base+".")) {
 			return true
@@ -236,9 +244,9 @@ func Reused(home string, a harness.Adapter, now time.Time) []string {
 			return line
 		}
 	}
-	stores := []Store{StoreOf(home, a)}
+	stores := []Store{StoreOf(home, a), StoreNamed(home, OfMachine(a.Info().Name))}
 	if h.ReadAccount != nil {
-		stores = accountStores(stores[0])
+		stores = append(accountStores(stores[0]), accountStores(stores[1])...)
 	}
 	var out []string
 	for _, st := range stores {

@@ -481,6 +481,9 @@ func (env Env) checkAgents(names ...string) error {
 // background, in its own session, logging to $AGENTYARD_HOME/agentyardd.log.
 // It returns once the control socket answers.
 func startDaemon(ctx context.Context, dir, rexServer string, spawn func(logFile string, args []string) (wait func() error, err error), dial func(context.Context, string) (registry.Source, error)) error {
+	if err := config.SpaceOpen(dir); err != nil { // else a program that outlives it makes it again
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}

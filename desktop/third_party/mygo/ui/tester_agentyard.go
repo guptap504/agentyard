@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"time"
 
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
@@ -176,4 +177,16 @@ func (t *Tester) MenuPaths() [][]string {
 		walk(t.h.menu, nil)
 	}
 	return out
+}
+
+// Between moves the clock on by d, and runs what was posted and the timers
+// due with no frame, as a window does between two, or out of sight
+// (agentyard).
+func (t *Tester) Between(d time.Duration) {
+	for _, fn := range t.h.takePosted() {
+		t.e.handle(fn)
+	}
+	t.now = t.now.Add(d)
+	t.h.clock = t.now
+	t.e.runTimers(t.now)
 }

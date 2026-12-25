@@ -56,14 +56,42 @@ func View(t *Terminal) ui.Element {
 	// A post to the old window can run after the move, or never run if
 	// that window closes.
 	var queued atomic.Bool
-	refresh := func() {
+	now := func() {
 		queued.Store(false)
 		if v.root == root {
 			v.refresh()
 		}
 	}
+	// One refresh a frame: what comes after it, before the frame, is in
+	// the refresh the frame starts with. A frame can be long in coming, of
+	// a window out of sight: then lateRefresh is (agentyard).
+	fresh := false
+	next := ui.OnFrame(func(ui.Frame) bool {
+		fresh = false
+		now()
+		return false
+	})
+	next.Stop()
+	ui.AfterFrame(func() { fresh = false })
+	refresh := func() {
+		if !fresh || v.root != root {
+			now()
+			fresh = true
+			return
+		}
+		next.Start()
+		if v.lateTimer == nil {
+			v.lateTimer = c.After(lateRefresh, func() {
+				v.lateTimer = nil
+				if next.Running() {
+					next.Stop()
+					now()
+				}
+			})
+		}
+	}
 	draw := func() {
-		if queued.CompareAndSwap(false, true) {
+		if !t.resting.Load() && queued.CompareAndSwap(false, true) {
 			c.Post(refresh)
 		}
 	}
@@ -138,6 +166,10 @@ func View(t *Terminal) ui.Element {
 	v.invalidate()
 	return root
 }
+
+// lateRefresh is how long output waits for a frame at most before the view
+// takes it without one, for what a program copies or asks (agentyard).
+const lateRefresh = 250 * time.Millisecond
 
 // cover is the style of the rows and the overlay: each covers the view,
 // and paints only its part.
@@ -374,6 +406,10 @@ type view struct {
 	// The timers the view waits on: the cursor's blink, a synchronized
 	// update's second, the autoscroll's tick and the search's next step.
 	blinkTimer, holdTimer, tickTimer, searchTimer func()
+	// lateTimer refreshes when no frame comes, and refreshed counts the
+	// refreshes, for tests (agentyard).
+	lateTimer func()
+	refreshed int
 	// selecting tells that the primary button selects; reporting that a
 	// press went to the program, which gets the release too.
 	selecting, reporting bool
@@ -483,7 +519,7 @@ func (v *view) resetPointer() {
 
 // stopTimers stops what the view waits on.
 func (v *view) stopTimers() {
-	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer, &v.animTimer} {
+	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer, &v.animTimer, &v.lateTimer} {
 		if *stop != nil {
 			(*stop)()
 			*stop = nil
@@ -582,9 +618,10 @@ func (v *view) grid(r ui.Rect) (ox, oy, cw, ch, base float32) {
 // again.
 func (v *view) refresh() {
 	t := v.t
-	if v.c == nil || !v.root.Valid() {
+	if v.c == nil || !v.root.Valid() || t.resting.Load() {
 		return
 	}
+	v.refreshed++
 	c := v.c
 	v.lang = c.Locale()
 	now := c.Now()

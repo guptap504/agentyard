@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -91,24 +92,150 @@ func (w *world) cantIsolateFor(h, id string) string {
 	return ""
 }
 
-// inSandbox runs a sh script as root in an agent's gVisor sandbox.
-func (w *world) inSandbox(c cell, script string) (string, error) {
-	root := w.in("m", "runtime", "gvisor")
-	bins, _ := filepath.Glob(filepath.Join(root, "*", "runsc"))
-	boxes, _ := filepath.Glob(filepath.Join(root, "sandboxes", "*-"+c.Name+"-*"))
-	if len(bins) != 1 || len(boxes) != 1 {
-		return "", fmt.Errorf("%d runsc and %d sandboxes of %s in %s", len(bins), len(boxes), c.Name, root)
+// TestGVisorSettings moves one agent by clicks from no isolation into a gVisor
+// sandbox with a port of its own, and out again (and into a microVM, with
+// AGENTYARD_MATRIX_VM=1): what it ran in before must not run on.
+func TestGVisorSettings(t *testing.T) {
+	if goos != "linux" {
+		t.Skip("gVisor runs only on Linux")
 	}
-	x := w.command(bins[0], "--root", filepath.Join(root, "state"), "--rootless", "--network=none", "exec", filepath.Base(boxes[0]), "/bin/sh", "-c", script)
+	w := newWorld(t, []string{"s1"})
+	w.vms = os.Getenv("AGENTYARD_MATRIX_VM") != ""
+	w.open()
+	own := harness.DefaultName()
+	c := cell{Name: "s1", Harness: own, Isolation: "none", Login: "api_key", Model: w.about[own].Model}
+	if err := w.start(c); err != nil {
+		w.picture(c.Name)
+		t.Fatal(err)
+	}
+	if why := w.cantIsolate("gvisor"); why != "" {
+		t.Skip("this machine can't run it: ", why)
+	}
+	dir := w.in("w", c.Name)
+	r := &ran{w: w, row: row{cell: c}}
+	r.row.Name = "moves"
+	move := func(to string, more func(in string) error) error {
+		next := c
+		next.Isolation, next.Memory = to, ""
+		if to == "vm" {
+			next.Memory = "2048"
+		}
+		if err := w.changes(next, func(in string) error {
+			if err := w.isolationAndLogin(next, in); err != nil {
+				return err
+			}
+			if more != nil {
+				if err := more(in); err != nil {
+					return err
+				}
+			}
+			if next.Memory == "" {
+				return nil
+			}
+			if err := w.click(want{Role: "tab", Label: "Advanced", In: in}); err != nil {
+				return err
+			}
+			return w.fill(want{Role: "comboBox", Label: "Memory", In: in}, next.Memory)
+		}); err != nil {
+			return err
+		}
+		c = next
+		long := 5 * time.Minute
+		if c.boxed() {
+			long = 25 * time.Minute
+			w.pass.Store(true)
+			defer w.pass.Store(false)
+		}
+		return w.again(c, dir, long)
+	}
+	gone := func() error {
+		if x, err := w.sandbox(c.Name); err != nil || x == "running" {
+			return fmt.Errorf("the gVisor sandbox it had is %q %v", x, err)
+		}
+		return nil
+	}
+	r.do("into gVisor, with a port", true, func() (string, error) {
+		if err := move("gvisor", func(in string) error {
+			if err := w.click(want{Role: "tab", Label: "Access", In: in}); err != nil {
+				return err
+			}
+			if err := w.click(want{Role: "textField", Label: "Ports", In: in}); err != nil {
+				return err
+			}
+			if err := w.c.Input(map[string]any{"type": "text", "text": "18080:8080"}); err != nil {
+				return err
+			}
+			return w.c.Key("Enter")
+		}); err != nil {
+			return "", err
+		}
+		return "port 18080 answers from the sandbox", w.port(c, 18080, 8080, true)
+	})
+	r.do("out of it", false, func() (string, error) {
+		if err := errors.Join(move("none", nil), gone()); err != nil {
+			return "", err
+		}
+		return "", w.port(c, 18080, 8080, false)
+	})
+	if w.vms {
+		r.do("into it again", true, func() (string, error) { return "", move("gvisor", nil) })
+		r.do("into a VM", false, func() (string, error) { return "", errors.Join(move("vm", nil), gone()) })
+		r.do("back into gVisor", false, func() (string, error) {
+			if err := move("gvisor", nil); err != nil {
+				return "", err
+			}
+			if x, err := w.vm(c); err != nil || x.State == "running" {
+				return "", fmt.Errorf("the VM it had, %s, is %s %v", x.Name, x.State, err)
+			}
+			return "", nil
+		})
+	}
+	t.Log("\n" + table([]row{r.row}))
+}
+
+// runsc runs gVisor's runsc on the test's own sandboxes.
+func (w *world) runsc(args ...string) (string, error) {
+	bins, _ := filepath.Glob(w.in("m", "runtime", "gvisor", "*", "runsc"))
+	if len(bins) != 1 {
+		return "", fmt.Errorf("%d runsc", len(bins))
+	}
+	x := w.command(bins[0], append([]string{"--root", w.in("m", "runtime", "gvisor", "state"), "--rootless", "--network=none"}, args...)...)
 	x.WaitDelay = time.Second
 	stop := time.AfterFunc(time.Minute, func() { _ = x.Process.Kill() })
 	defer stop.Stop()
 	var out, bad strings.Builder
 	x.Stdout, x.Stderr = &out, &bad
 	if err := x.Run(); err != nil {
-		return out.String(), fmt.Errorf("runsc exec: %w: %s", err, tail(bad.String(), 400))
+		return out.String(), fmt.Errorf("runsc %s: %w: %s", args[0], err, tail(bad.String(), 400))
 	}
 	return out.String(), nil
+}
+
+// sandbox is the state of an agent's gVisor sandbox, "" if it has none.
+func (w *world) sandbox(name string) (string, error) {
+	out, err := w.runsc("list", "--format=json")
+	if err != nil {
+		return "", err
+	}
+	var all []struct{ ID, Status string }
+	if err := json.Unmarshal([]byte(out), &all); err != nil {
+		return "", fmt.Errorf("%w: %s", err, tail(out, 300))
+	}
+	for _, x := range all {
+		if strings.Contains(x.ID, "-"+name+"-") {
+			return x.Status, nil
+		}
+	}
+	return "", nil
+}
+
+// inSandbox runs a sh script as root in an agent's gVisor sandbox.
+func (w *world) inSandbox(c cell, script string) (string, error) {
+	boxes, _ := filepath.Glob(w.in("m", "runtime", "gvisor", "sandboxes", "*-"+c.Name+"-*"))
+	if len(boxes) != 1 {
+		return "", fmt.Errorf("%s has %d sandboxes", c.Name, len(boxes))
+	}
+	return w.runsc("exec", filepath.Base(boxes[0]), "/bin/sh", "-c", script)
 }
 
 // sandboxRuns checks that the harness runs in gVisor's kernel, with no

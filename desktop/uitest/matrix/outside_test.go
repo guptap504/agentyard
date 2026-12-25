@@ -328,6 +328,11 @@ func (w *world) leftovers(c cell) error {
 			left = append(left, fmt.Sprintf("its VM %s after --purge %v", x.Name, err))
 		}
 	}
+	if c.Isolation == "gvisor" {
+		if x, err := w.sandbox(c.Name); err != nil || x == "running" {
+			left = append(left, fmt.Sprintf("its sandbox is %q %v", x, err))
+		}
+	}
 	if _, err := w.screen(c.Name); err == nil {
 		left = append(left, "its Rex session")
 	}

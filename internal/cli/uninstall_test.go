@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -34,6 +35,7 @@ type fakeUninstallDaemon struct {
 	onDown  func() // after down has answered
 	asked   int    // times it was asked to end (shutdown)
 	ends    bool   // and it does
+	hangs   bool   // it answers nothing
 }
 
 func (f *fakeUninstallDaemon) Live(context.Context) (map[string]registry.Live, error) {
@@ -64,6 +66,9 @@ func (f *fakeUninstallDaemon) Shutdown(context.Context) error {
 }
 
 func (f *fakeUninstallDaemon) Status(context.Context) (control.Status, error) {
+	if f.hangs {
+		return control.Status{}, control.ErrStuck
+	}
 	return control.Status{Daemon: &control.DaemonInfo{PID: f.pid}}, nil
 }
 
@@ -244,6 +249,26 @@ func TestRestartAsksTheDaemonToEnd(t *testing.T) {
 		if slices.Contains(*killed, 99) == ends {
 			t.Errorf("ends %v: killed %v", ends, *killed)
 		}
+	}
+}
+
+// One that has left the CLI without an answer for seconds is asked too, and
+// not waited for as long.
+func TestRestartOfOneThatHangs(t *testing.T) {
+	d := &fakeUninstallDaemon{pid: 99, hangs: true}
+	env, _, killed := uninstallEnv(t, d)
+	aliveUntilKilled(t, d, killed)
+	was, held := stuckEnds, heldDaemon
+	daemonEnds, stuckEnds, heldDaemon = time.Minute, 100*time.Millisecond, func(string) bool { return true }
+	defer func() { stuckEnds, heldDaemon = was, held }()
+	os.WriteFile(daemon.PIDFile(env.dir()), []byte("99"), 0o600)
+	env.StartDaemon = func(context.Context, string, string) error { return nil }
+	start := time.Now()
+	if pid, err := env.restartDaemon(context.Background()); err != nil || pid != 99 || d.asked != 1 || !slices.Contains(*killed, 99) {
+		t.Errorf("pid %d, %v; asked %d times, killed %v", pid, err, d.asked, *killed)
+	}
+	if time.Since(start) > 10*time.Second {
+		t.Error("it was waited for as if it answered")
 	}
 }
 

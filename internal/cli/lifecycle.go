@@ -524,6 +524,10 @@ var heldEnds = 5 * time.Second
 // what it has and closes its files.
 var daemonEnds = 10 * time.Second
 
+// stuckEnds is daemonEnds for one that has just left a question unanswered
+// for as long as the client waits: it may still end, but hardly will.
+var stuckEnds = 2 * time.Second
+
 // heldDaemon is daemon.Held: the tests replace it.
 var heldDaemon = daemon.Held
 
@@ -687,7 +691,7 @@ func (env Env) stopDaemon(ctx context.Context) (int, error) {
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
-	pid := 0
+	pid, within := 0, daemonEnds
 	if err == nil {
 		stuck := false
 		if st, ok := src.(statuser); ok {
@@ -695,6 +699,9 @@ func (env Env) stopDaemon(ctx context.Context) (int, error) {
 			if stuck = errors.Is(err, control.ErrStuck) || errors.Is(err, control.ErrStranger) || errors.Is(err, io.EOF); err == nil && s.Daemon != nil {
 				pid = s.Daemon.PID
 			}
+		}
+		if stuck {
+			within = stuckEnds
 		}
 		if stuck && !heldDaemon(env.dir()) { // its pid file may be of another process by now
 			return 0, fmt.Errorf("something that isn't an agentyard daemon has %s: end it (lsof with that path names it) or remove that file, then try again", control.SocketPath(env.dir()))
@@ -709,7 +716,7 @@ func (env Env) stopDaemon(ctx context.Context) (int, error) {
 	if pid <= 0 {
 		return 0, errors.New("a daemon runs, but its pid is unknown: stop it with agentyard down")
 	}
-	if _, err := env.endDaemon(ctx, src, pid); err != nil {
+	if _, err := env.endDaemon(ctx, src, pid, within); err != nil {
 		return 0, fmt.Errorf("stopping the daemon (pid %d): %w", pid, err)
 	}
 	return pid, nil
@@ -717,11 +724,11 @@ func (env Env) stopDaemon(ctx context.Context) (int, error) {
 
 // endDaemon has the daemon with this pid end: it's asked on its control
 // socket (src; nil: it has none), the same on every OS and by the user's
-// programs alone, and killed only if it still runs after daemonEnds. A
+// programs alone, and killed only if it still runs after within. A
 // kill loses what it hadn't written yet; killed says it came to that.
-func (env Env) endDaemon(ctx context.Context, src registry.Source, pid int) (killed bool, err error) {
+func (env Env) endDaemon(ctx context.Context, src registry.Source, pid int, within time.Duration) (killed bool, err error) {
 	if lc, ok := src.(lifecycler); ok {
-		wctx, cancel := context.WithTimeout(ctx, daemonEnds)
+		wctx, cancel := context.WithTimeout(ctx, within)
 		defer cancel()
 		// It may be gone before its answer is read; one that can't answer
 		// has the time all the same.

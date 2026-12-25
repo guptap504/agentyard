@@ -3,6 +3,7 @@ package matrix
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/x509roots/fallback/bundle"
 
 	"github.com/guptap504/agentyard/desktop/uitest/auto"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -144,8 +147,8 @@ func newWorld(t *testing.T, names []string) *world {
 		keys[a.Key], keys[a.API] = h, h+".api"
 		w.put(w.in("p", "key."+h), a.API+"\n")
 	}
-	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n")
-	for _, h := range harness.Names() { // what somebody who has used it before has, login or not
+	w.put(w.in("h", ".gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[core]\n\tfsmonitor = false\n") // whose daemon would stay on Windows
+	for _, h := range harness.Names() {                                                                                                                // what somebody who has used it before has, login or not
 		base := filepath.Join("testdata", "logins", h, "base")
 		if _, err := os.Stat(base); err == nil {
 			if err := putFiles(base, w.in("h"), "", true); err != nil {
@@ -185,6 +188,11 @@ func (w *world) bundle() {
 		if b, err := os.ReadFile(f); err == nil {
 			all = append(b, '\n')
 			break
+		}
+	}
+	if len(all) == 0 { // Windows keeps them in no file: Mozilla's
+		for r := range bundle.Roots() {
+			all = append(all, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r.Certificate})...)
 		}
 	}
 	b, err := os.ReadFile(w.in("p", "ca.pem"))
@@ -301,6 +309,9 @@ func (w *world) open() {
 		w.t.Fatal(err)
 	}
 	defer log.Close()
+	if _, err := os.Stat(w.in("b", exe("rex"))); err != nil {
+		w.pass.Store(true) // the app fetches Rex as it starts; until start has an agent ready
+	}
 	_ = os.Remove(w.in("a.sock"))
 	w.cmd = w.command(w.app)
 	w.cmd.Stdout, w.cmd.Stderr = log, log
@@ -499,7 +510,7 @@ func (w *world) until(long time.Duration, what string, ok func() (bool, string))
 		}
 		last = now
 		if os.Remove(w.in("stop")) == nil {
-			w.t.Fatal("stopped by hand, waiting for ", what)
+			w.t.Fatalf("stopped by hand, waiting for %s: %s; the app says: %s", what, last, tail(w.texts(), 1500))
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("%s: not after %v: %s", what, long, last)

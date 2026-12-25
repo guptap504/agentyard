@@ -150,6 +150,7 @@ func (w *world) lent(talk func(string, func() (string, error)), c cell) {
 		}); err != nil {
 			return "", err
 		}
+		time.Sleep(3 * time.Second) // an open WebSocket ends within two
 		_, err = w.says(c, "")
 		return "had " + strings.ReplaceAll(had, "\n", ", "), err
 	})

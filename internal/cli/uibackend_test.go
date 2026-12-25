@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/ui"
 )
@@ -307,5 +310,49 @@ func TestAddFolderGone(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(b.meshFile()); string(after) != string(before) {
 		t.Error("mesh.yaml changed")
+	}
+}
+
+// A stream of events that the daemon's end ended is let go of then: the app
+// opens one for every daemon that comes, for as long as it runs.
+func TestEventsLeaveNothing(t *testing.T) {
+	f := newFixture(t)
+	dir, err := os.MkdirTemp("", "smev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
+	b := newUIBackend(f.env)
+	ctx, quit := context.WithCancel(context.Background()) // the app's
+	defer quit()
+	before := runtime.NumGoroutine()
+	const daemons = 20
+	for range daemons {
+		ln, err := net.Listen("unix", control.SocketPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sctx, stop := context.WithCancel(context.Background())
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			control.Serve(sctx, ln, &eventDaemon{lifeDaemon: &lifeDaemon{fakeDaemon: fakeDaemon{}}, hub: &progress.Hub{}})
+		}()
+		c, err := b.Events(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		for range c {
+		}
+		<-served
+	}
+	for i := 0; runtime.NumGoroutine() >= before+daemons; i++ {
+		if i == 100 {
+			buf := make([]byte, 4<<10)
+			t.Fatalf("%d goroutines before, %d after %d daemons:\n%s", before, runtime.NumGoroutine(), daemons, buf[:runtime.Stack(buf, true)])
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/setup"
 )
 
 // What's true outside the app: agentyard's own commands, its files, the
@@ -91,8 +92,8 @@ func (w *world) mesh() (*config.Mesh, error) {
 
 func (w *world) rex() *rex.Driver {
 	o := []rex.Option{rex.WithServer(rexhome.Addr(w.in("m"))), rex.WithAutostart(false)}
-	if own := w.in("m", "runtime", "bin", exe("rex")); exists(own) { // agentyard's, on a computer that had none
-		o = append(o, rex.WithBinary(own))
+	if m, ok := setup.Load(w.in("m")); ok && m.Rex != nil { // agentyard's, on a computer that had none
+		o = append(o, rex.WithBinary(m.Rex.Path))
 	}
 	return rex.New(o...)
 }

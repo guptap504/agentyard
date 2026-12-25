@@ -159,7 +159,10 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 		if card.State == "idle" {
 			return true, ""
 		}
-		s, _ := w.screenOf(c)
+		s, err := w.screenOf(c)
+		if err != nil {
+			s = "not to be read: " + err.Error()
+		}
 		if card.State == "error" && card.StartError != "" {
 			failed = fmt.Errorf("%s; its window: %s", now, tail(s, 400))
 			return true, ""

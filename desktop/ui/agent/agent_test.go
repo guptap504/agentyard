@@ -2,6 +2,7 @@ package agent_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -498,4 +499,46 @@ func TestSettingsFolders(t *testing.T) {
 			t.Errorf("saved %+v", got)
 		}
 	})
+}
+
+// A settings tab is made when it's chosen, and once: neither the daemon's
+// news nor what's typed in it makes it anew, which would lose the caret and
+// the scroll. (MyGo's developer note that kit/form.go "made its elements anew
+// 3 times in a row" is about tabs chosen within 250 ms of each other.)
+func TestSettingsTabsStay(t *testing.T) {
+	r := uitest.New(t)
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	remade := func(from int) (n int) {
+		for _, x := range r.Remakes()[from:] {
+			if x.Remade() && x.Made > 30 { // an empty page's worth
+				n += x.Runs
+				t.Logf("%s made %d nodes anew (%s)", x.At, x.Made, x.Cause)
+			}
+		}
+		return n
+	}
+	for i, tab := range []string{"Agent", "Isolation & login", "Access", "Tools & MCP", "Advanced"} {
+		from := len(r.Remakes())
+		r.Click(tab)
+		if n := remade(from); n != min(i, 1) {
+			t.Errorf("choosing %s made its contents %d times", tab, n)
+		}
+		from = len(r.Remakes())
+		for i := range 8 {
+			r.Daemon.Update(func(m *coretest.Mesh) {
+				st := m.Settings["web"]
+				st.Warnings = []string{fmt.Sprint("news ", i)}
+				m.Settings["web"] = st
+				card(m, "web").NewVM = fmt.Sprint("news ", i)
+			})
+			r.Refresh()
+			r.Key(0, ui.KeyTab)
+			r.Type("x")
+			r.Settle()
+		}
+		if n := remade(from); n != 0 {
+			t.Errorf("%s was made anew %d times by news and typing", tab, n)
+		}
+	}
 }

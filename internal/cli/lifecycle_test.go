@@ -470,6 +470,32 @@ func TestStartDaemonWaitsForAHeldDaemon(t *testing.T) {
 	}
 }
 
+// Two that start a daemon at the same moment (the app as it opens, and the
+// project added in it) both find none: the one whose daemon finds the lock
+// taken waits for the other's, which is as good.
+func TestStartDaemonLosesToAnother(t *testing.T) {
+	was := heldDaemon
+	t.Cleanup(func() { heldDaemon = was })
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		began, spawned := time.Now(), 0
+		heldDaemon = func(string) bool { return spawned > 0 } // the other's, just after this one looked
+		spawn := func(string, []string) (func() error, error) {
+			spawned++
+			return func() error { return errors.New("exit status 1") }, nil
+		}
+		dial := func(context.Context, string) (registry.Source, error) {
+			if time.Since(began) < 3*time.Second {
+				return nil, registry.ErrNoDaemon
+			}
+			return nil, nil
+		}
+		if err := startDaemon(t.Context(), dir, "", spawn, dial); err != nil || spawned != 1 {
+			t.Errorf("err %v, spawned %d", err, spawned)
+		}
+	})
+}
+
 type stuckSource struct {
 	registry.Source
 	err error

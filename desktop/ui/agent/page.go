@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -74,6 +76,7 @@ func (v *view) page(agent string) {
 						v.whyNot(agent)
 						v.loginNote(agent)
 						v.folderNote(agent)
+						v.roomNote(agent)
 						v.endedNote(agent)
 						v.heldNote(agent)
 					})
@@ -173,7 +176,7 @@ func (v *view) whyNot(agent string) {
 		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder: // a note says it
+			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder, noRoom(x) != nil: // a note says it
 				return ""
 			case x.StartError != "":
 				if rest, ok := strings.CutPrefix(x.StartError, "the harness exited at launch"); ok {
@@ -248,6 +251,38 @@ func (v *view) folderNote(agent string) {
 					kit.Button(kit.Outline, kit.XS, nil, "Remove "+x.Name+"…", func() { v.remove(agent) })
 				})
 			})
+		})
+	})
+}
+
+var roomWords = regexp.MustCompile(`([\d.]+ [KMG]?B) free on the volume of .+?, needs about ([\d.]+ [KMG]?B)(?:.*agentyard clean frees ([\d.]+ [KMG]?B))?`)
+
+// noRoom is what a start had, needed and could get by cleaning up ("" if
+// nothing), when it's the disk that's too full for it.
+func noRoom(x *core.Agent) []string {
+	if x.State != state.Error || reasonOf(x) != state.ReasonNoDiskSpace {
+		return nil
+	}
+	if m := roomWords.FindStringSubmatch(x.StartError); m != nil {
+		return m[1:]
+	}
+	return nil
+}
+
+// roomNote says that the disk is too full, without the paths and hashes.
+func (v *view) roomNote(agent string) {
+	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) string { return strings.Join(noRoom(x), "\x00") }), func(is string) {
+		x := v.a.PeekAgent(agent)
+		if is == "" || x == nil {
+			return
+		}
+		m := strings.Split(is, "\x00")
+		body := m[0] + " is free and " + x.Name + " needs about " + m[1] + " to start. Make room, then start it again."
+		if m[2] != "" {
+			body += " agentyard itself has " + m[2] + " that nothing uses: agentyard clean, in a terminal, shows and removes it."
+		}
+		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
+			kit.Note(kit.Warn, icon.TriangleAlert, "Not enough disk space on "+forms.Where(app.Host(x.Card)), body)
 		})
 	})
 }

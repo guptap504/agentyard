@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -178,6 +179,30 @@ func TestEnded(t *testing.T) {
 	r.Has("spec resolved")
 	r.Click("Hide the steps")
 	r.Hasnt("spec resolved")
+}
+
+// A full disk is said with what's free and needed, not with paths.
+func TestDiskFull(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("billing")
+	fail := func(why string) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c := card(m, "billing")
+			reason := string(state.ReasonNoDiskSpace)
+			c.State, c.StateReason, c.StartError = state.Error, &reason, why
+		})
+		r.Refresh()
+	}
+	of := &disk.ErrNoSpace{What: "build template 0123", Path: "/Users/me/.agentyard", Free: 8e8, Need: 3e9}
+	fail("template 0123: " + of.Error())
+	r.Has("Not enough disk space on this Mac", "0.8 GB is free and billing needs about 3.0 GB to start.")
+	r.Hasnt("/Users/me/.agentyard", "agentyard clean")
+	r.Shots("disk-full")
+	of.Frees = 2e9
+	fail("template 0123: " + of.Error())
+	r.Has("agentyard itself has 2.0 GB that nothing uses")
+	fail("No space left on device (os error 28)") // a program's
+	r.Has("No space left on device")
 }
 
 // The page tells one failure, the last; a command to type isn't for it.

@@ -179,6 +179,7 @@ type Daemon struct {
 	lastErr      string
 	swap         *swapproxy.Proxy
 	macApp       string                  // the app macOS judges agents by (macperm.App at start)
+	keyCopies    chan struct{}           // keepKeyCopies is to look
 	own          map[string]creds.Source // per harness: this machine's own login, which Login forwards (never a forwarded one)
 	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
 	hostEnv      *creds.Host
@@ -350,7 +351,7 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d = &Daemon{keyCopies: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
 	// The one writer of every harness's config (its adapter merges).
 	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
@@ -559,6 +560,8 @@ func Run(ctx context.Context, o Options) error {
 	defer b.Close()
 	stopLog := b.Subscribe(d.logChange)
 	defer stopLog()
+	defer b.Subscribe(func(string, registry.Live) { d.lookAtKeyCopies() })()
+	go d.keepKeyCopies(ctx)
 
 	sock := control.SocketPath(o.Dir)
 	ln, err := lasting.Unix(sock) // ours: we hold the pid lock

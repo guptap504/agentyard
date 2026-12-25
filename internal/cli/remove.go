@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/daemon"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -113,6 +114,11 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 			return err
 		}
 	}
+	// While mesh.yaml still says which key files are the user's own.
+	keys := creds.KeyFiles(localSpecs(m))
+	if err := creds.ListKeyCopies(env.dir(), keys); err != nil {
+		return err
+	}
 	var refs []string
 	if orch {
 		err = config.RemoveOrchestrator(config.MeshFile(env.dir()), env.UserHome, name)
@@ -136,6 +142,17 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 		err = fmt.Errorf("%s is removed, but not all of what agentyard keeps of it is deleted: %s. agentyard remove %s --purge tries again", name, strings.Join(kept, "; "), name)
 	}
 	return err
+}
+
+// localSpecs are this machine's agents' specs, as far as they resolve.
+func localSpecs(m *config.Mesh) []*spec.Spec {
+	var out []*spec.Spec
+	for _, n := range m.Names() {
+		if s, err := spec.Resolve(m, n); err == nil && s.Local() {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // terminaler is a daemon that tells and closes an agent's terminals.
@@ -380,10 +397,19 @@ func (env Env) purgeOf(ctx context.Context, name string) (*ui.Purge, error) {
 // removeLeftovers deletes (purge) or lists what a removed agent leaves:
 // its VM, its state dir and its template if nothing else uses it. any says
 // whether there was something, kept what of the agent's alone a purge left.
+// agentyard's copy of its API key goes either way: adding it again makes a
+// new one from where the key is kept.
 func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge bool) (any bool, kept []string, err error) {
 	m, err := env.loadMesh()
 	if err != nil {
 		return false, nil, err
+	}
+	keys, err := creds.DropKeyCopies(env.dir(), creds.KeyFiles(localSpecs(m)), func(c creds.KeyCopy) bool { return c.Agent == name })
+	if err != nil {
+		return false, nil, fmt.Errorf("agentyard's copy of its API key: %w", err)
+	}
+	for _, c := range keys {
+		fmt.Fprintf(env.Stdout, "deleted agentyard's copy of its API key (%s)\n", filepath.Base(c.File))
 	}
 	p, err := clean.Make(ctx, env.cleanInputs(m, false))
 	if err != nil {
@@ -391,7 +417,7 @@ func (env Env) removeLeftovers(ctx context.Context, name, hash string, purge boo
 	}
 	mine := env.leftoverOf(name, hash)
 	q := p.Only(mine)
-	any = len(q.Remove) > 0
+	any = len(q.Remove)+len(keys) > 0
 	var stay []string
 	for i, l := range [][]disk.Item{p.Kept, p.NotOurs} {
 		for _, it := range l {

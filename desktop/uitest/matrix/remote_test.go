@@ -60,7 +60,8 @@ func (w *world) remote(cells []cell) {
 	}
 	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))
 	for _, c := range cells {
-		if len(only) > 0 && !slices.Contains(only, c.Harness) && !slices.Contains(only, c.Harness+"/"+c.kind()) {
+		if len(only) > 0 && !slices.Contains(only, c.Harness) && !slices.Contains(only, c.Harness+"/"+c.kind()) ||
+			slices.Contains(strings.Fields(os.Getenv("AGENTYARD_MATRIX_SKIP")), c.Login) {
 			continue
 		}
 		c.Model = w.about[c.Harness].Model

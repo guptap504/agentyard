@@ -341,7 +341,7 @@ func (w *world) noKey(c cell) (string, error) {
 // state agentyard says it keeps.
 func (w *world) leftovers(c cell) error {
 	if c.Host != "" {
-		out, err := w.far.run("ls ~/.agentyard/agents 2>/dev/null; grep -n '^  "+c.Name+":' ~/.agentyard/mesh.yaml; true", "")
+		out, err := w.far.run("ls ~/.agentyard/agents 2>/dev/null; ls ~/.agentyard/secrets 2>/dev/null | grep '^"+c.Name+"[.]'; grep -n '^  "+c.Name+":' ~/.agentyard/mesh.yaml; true", "")
 		if err != nil || strings.Contains(out, c.Name) {
 			return fmt.Errorf("still there: %v %s", err, out)
 		}
@@ -366,6 +366,8 @@ func (w *world) leftovers(c cell) error {
 			left = append(left, "agents/"+f)
 		}
 	}
+	keys, _ := filepath.Glob(w.in("m", "secrets", c.Name+".*")) // its API key, copied
+	left = append(left, keys...)
 	// The dialog says that the sandbox is kept: stopped, until it's purged.
 	if x, err := w.vm(c); err != nil {
 		left = append(left, err.Error())

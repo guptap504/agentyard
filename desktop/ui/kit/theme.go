@@ -144,8 +144,8 @@ var (
 // Square is size wide and high.
 func Square(size float32) s.Attr { return s.Of(s.Width(size), s.Height(size)) }
 
-// TermColors are a terminal's: term/theme.json and theme-light.json, which
-// the editor's syntax colours come from too.
+// TermColors are a terminal's: term/theme.json and theme-light.json. The
+// editor has colours of its own (package code).
 type TermColors struct {
 	Background, Foreground, Cursor, CursorText, Selection s.Color
 	ANSI                                                  [16]s.Color

@@ -390,13 +390,33 @@ func (x *session) file(d *doc, preview bool) {
 		x.preview(d)
 		return
 	}
-	el := editor.View(d.st).Style(kit.Grow, kit.Wide, s.MinHeight(0))
-	d.el = el
-	if x.take {
-		x.take = false
-		el.Focus()
-	}
+	// How wide the text's part is, as it's laid out: a narrow one has no
+	// room to give a minimap.
+	ui.Box().Style(kit.Wide, s.Height(0), s.NoShrink(true)).Role(ui.RoleNone).Placer(ruler{x.roomy})
+	ui.Row().Style(s.Align(s.Stretch), kit.Grow, kit.Wide, s.MinHeight(0)).Children(func() {
+		el := editor.View(d.st).Style(kit.Grow, s.Height(s.Fill), s.MinHeight(0))
+		d.el = el
+		if x.take {
+			x.take = false
+			el.Focus()
+		}
+		// Made only while it shows: off, it costs nothing.
+		ui.Show(func() bool { return x.e.minimap.Get() && x.roomy.Get() }, func() {
+			editor.Minimap(d.st).Style(s.Width(minimapWidth), s.Height(s.Fill), s.NoShrink(true))
+		})
+	})
 }
+
+const (
+	minimapWidth = 86  // MyGo's own
+	minimapLeast = 560 // a text's part narrower than this has no minimap
+)
+
+// ruler says whether an element is wide enough for a minimap beside the text.
+type ruler struct{ roomy *ui.Signal[bool] }
+
+func (ruler) ContentSize() (float32, float32) { return 0, 0 }
+func (r ruler) Place(w, _ float32)            { r.roomy.Set(w >= minimapLeast) }
 
 // maxPreview is the longest text shown as a page.
 const maxPreview = 1 << 20
@@ -610,7 +630,8 @@ func (x *session) menu() {
 			}
 			items = append(items, sub)
 		}
-		items = append(items, kit.MenuItem{}, kit.MenuItem{Text: "Wrap long lines", Checked: x.e.wrap.Peek(), Run: func() { x.e.setWrap(!x.e.wrap.Peek()) }})
+		items = append(items, kit.MenuItem{}, kit.MenuItem{Text: "Wrap long lines", Checked: x.e.wrap.Peek(), Run: func() { x.e.setWrap(!x.e.wrap.Peek()) }},
+			kit.MenuItem{Text: "Minimap", Checked: x.e.minimap.Peek(), Run: func() { x.e.setMinimap(!x.e.minimap.Peek()) }})
 		if !off && d.markdown() && d.clash.Peek() == nil {
 			items = append(items, kit.MenuItem{Text: "Preview the Markdown", Checked: d.preview.Peek(), Run: x.togglePreview})
 		}

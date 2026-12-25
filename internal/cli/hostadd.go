@@ -381,7 +381,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 				return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
 			}
 		}
-		if err := run(rem.write(c[1]), stdin, &got); err != nil {
+		if err := run(rem.write(c[1], want), stdin, &got); err != nil {
 			rep.Fail(stepCopy, "", err, "", nil)
 			return res, fmt.Errorf("copying agentyard to %s: %w", req.Name, err)
 		}

@@ -292,10 +292,10 @@ func TestStopWaiting(t *testing.T) {
 	}
 	r.Frame()
 	r.Frame()
-	if err := r.Tester.Click("Stop waiting"); err != nil {
-		t.Fatal(err)
-	}
-	r.Until("the end", func() bool { return r.HasText("Not everything stopped: you stopped waiting") })
+	r.Until("the end", func() bool {
+		_ = r.Tester.Click("Stop waiting") // again, on a slow machine: the first may come before the stop has begun
+		return r.HasText("Not everything stopped: you stopped waiting")
+	})
 	r.App.StopAgentyard.Set(false)
 	r.Settle()
 	if r.App.StopAgentyard.Peek() || r.Quits != 0 {

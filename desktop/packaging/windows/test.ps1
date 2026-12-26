@@ -16,6 +16,13 @@
 # temporary folder. It stops what it started, and nothing else.
 param([Parameter(Mandatory)][string]$Setup, [string]$Old, [string]$Updates, [string]$Agent)
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell begins the input of a program it starts with a byte
+# order mark where the console's encoding is UTF-8, as on GitHub's runners,
+# and the helper below reads JSON. The same encoding, without the mark.
+if ([Console]::InputEncoding.GetPreamble().Length) {
+  [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
+  if ([Console]::InputEncoding.GetPreamble().Length) { throw 'the console still begins input with a byte order mark' }
+}
 $Setup = (Resolve-Path $Setup).Path
 if ($Old) { $Old = (Resolve-Path $Old).Path }
 if ($Updates) { $Updates = (Resolve-Path $Updates).Path }

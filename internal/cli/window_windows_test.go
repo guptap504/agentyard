@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
@@ -60,10 +61,7 @@ func rawProgram(args []string) int {
 		if err := windows.ReadConsole(in, &units[0], uint32(len(units)), &n, nil); err != nil {
 			return 1
 		}
-		s := windows.UTF16ToString(append(units[:n:n], 0))
-		if n > 0 && units[0] == 0 {
-			s = "\x00" + s
-		}
+		s := string(utf16.Decode(units[:n])) // NULs too, wherever they are
 		got = append(got, s...)
 		fmt.Fprintf(log, "read %q\n", s)
 		if bytes.Contains(got, []byte("~end")) {

@@ -195,7 +195,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 	m.parseA2A(d, sections["a2a"])
 	for _, p := range m.Projects {
 		if m.Host(p.Name) != nil {
-			d.warnf(nil, "projects.%s has a machine's name (hosts.%s): addresses like %s@%s mix the two up, so rename one", p.Name, p.Name, p.Name, p.Name)
+			d.warnf(nil, "projects.%s has a machine's name (hosts.%s): addresses like %s@%s mix the two up, so rename one", p.Key, p.Name, p.Name, p.Name)
 		}
 	}
 	if err := d.err(); err != nil {

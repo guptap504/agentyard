@@ -1,6 +1,9 @@
 package config
 
 import (
+	"fmt"
+	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -415,8 +418,14 @@ func TestEditsKeepNamesakesApart(t *testing.T) {
 		// Neither a name that's only on other machines, nor one that isn't there.
 		path := writeMesh(t, threeWebs)
 		before := readFile(t, path)
-		for _, addr := range []string{"api", "web@nowhere", "lead@orb", "nope"} {
-			if _, err := RemoveProject(path, home, addr); err == nil || !strings.Contains(err.Error(), "no agent") {
+		for addr, want := range map[string]string{
+			"api":         `no agent "api": api is on host orb, so write api@orb`,
+			"web@nowhere": `no agent "web@nowhere": web is here and on orb and wtt, so write web, web@orb or web@wtt`,
+			"lead@orb":    `no agent "lead@orb" (agents: `,
+			"nope":        `no agent "nope" (agents: `,
+			"Not A Name":  `no agent "Not A Name" (agents: `,
+		} {
+			if _, err := RemoveProject(path, home, addr); err == nil || !strings.HasPrefix(err.Error(), want) {
 				t.Errorf("%s: %v", addr, err)
 			}
 		}
@@ -633,5 +642,244 @@ func TestNewNames(t *testing.T) {
 	m, err = LoadMesh(path, home)
 	if err != nil || len(m.Projects) != 4 || len(m.Orchestrators) != 1 {
 		t.Errorf("after it all: %v, %d projects", err, len(m.Projects))
+	}
+}
+
+// Edits in any order, on files written every way, keep each address's entry
+// its own: after every edit the file still reads, lists exactly the agents
+// it should with the settings they were given and the links between them,
+// keeps its comments, and an edit that's refused changes nothing. (Line ends
+// aren't looked at: an edited line of a CRLF file is written with LF, as it
+// was before names could repeat.)
+func TestRandomEditsKeepNamesakesApart(t *testing.T) {
+	// What the editors won't write as text (a new entry in a list on one
+	// line, an anchored entry) they refuse, and say to edit by hand.
+	byHand := func(err error) bool { return strings.Contains(err.Error(), "by hand") }
+	home := testkit.Abs("/home/me")
+	bases := map[string]string{
+		"block":   "# keep me 1\nversion: 1\nhosts:\n  orb: { url: ssh://orb } # keep me 2\n  wtt: { url: ssh://wtt }\nprojects:\n  # keep me 3\n  web: { path: ~/web } # keep me 4\n  api:\n    host: orb # keep me 5\npeers:\n  web: [api@orb] # keep me 6\n",
+		"flow":    "version: 1\nhosts: { orb: { url: ssh://orb }, wtt: { url: ssh://wtt } }\nprojects: { web: { path: ~/web }, api: { host: orb } } # keep me 1\npeers: { web: [api@orb] }\n",
+		"none":    "version: 1 # keep me 1\nhosts:\n  orb: { url: ssh://orb }\n  wtt: { url: ssh://wtt }\n",
+		"empty":   "version: 1\nhosts:\n  orb: { url: ssh://orb }\n  wtt: { url: ssh://wtt }\n# keep me 1\nprojects: {}\npeers: {}\n",
+		"anchors": "version: 1\nhosts:\n  orb: &orb { url: ssh://orb }\n  wtt: { url: ssh://wtt }\nprojects:\n  web: &web { path: ~/web } # keep me 1\n  \"api\": { host: orb }\n  db@wtt: {} # keep me 2\n",
+		"pairs":   "version: 1\nhosts:\n  orb: { url: ssh://orb }\n  wtt: { url: ssh://wtt }\nprojects:\n  web@orb: {}\n  web: { path: ~/web }\n  web@wtt: { host: wtt } # keep me 1\n  db: { host: wtt }\n  db@orb: {}\npeers:\n  web@orb: [web, web@wtt]\n  web: [web@orb]\n",
+	}
+	bases["crlf"] = strings.ReplaceAll(bases["block"], "\n", "\r\n")
+	bases["crlf pairs"] = strings.ReplaceAll(bases["pairs"], "\n", "\r\n")
+	names, hosts := []string{"web", "api", "db"}, []string{"", "orb", "wtt"}
+	type model struct {
+		mark  map[string]string          // address → the setting it was last given ("" none)
+		peers map[string]map[string]bool // from → to
+	}
+	read := func(t *testing.T, path string) (model, map[string]string) {
+		t.Helper()
+		m, err := LoadMesh(path, home)
+		if err != nil {
+			t.Fatalf("it doesn't read any more: %v\n%s", err, readFile(t, path))
+		}
+		got, keys := model{map[string]string{}, map[string]map[string]bool{}}, map[string]string{}
+		for _, p := range m.Projects {
+			a := p.Address().String()
+			if _, twice := got.mark[a]; twice {
+				t.Fatalf("%s is listed twice\n%s", a, readFile(t, path))
+			}
+			got.mark[a], keys[a] = p.Overrides.Description.V+p.Overrides.Auth.V["claude"].APIKey.Name, p.Key
+			if p.Host == "" && p.Key != p.Name {
+				t.Fatalf("this machine's %s has the key %s", p.Name, p.Key)
+			}
+		}
+		for from, to := range m.Peers {
+			for _, x := range to {
+				if got.peers[from] == nil {
+					got.peers[from] = map[string]bool{}
+				}
+				got.peers[from][x] = true
+			}
+		}
+		return got, keys
+	}
+	same := func(a, b model) bool {
+		if !maps.Equal(a.mark, b.mark) || len(a.peers) != len(b.peers) {
+			return false
+		}
+		for from, to := range a.peers {
+			if !maps.Equal(to, b.peers[from]) {
+				return false
+			}
+		}
+		return true
+	}
+	for name, base := range bases {
+		for seed := range 12 {
+			t.Run(fmt.Sprintf("%s %d", name, seed), func(t *testing.T) {
+				rnd := rand.New(rand.NewPCG(uint64(seed), 7))
+				path := filepath.Join(t.TempDir(), "mesh.yaml")
+				if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want, _ := read(t, path)
+				comments := strings.Count(base, "# keep me")
+				var did []string
+				for step := range 40 {
+					addr := Address{Name: names[rnd.IntN(len(names))], Host: hosts[rnd.IntN(len(hosts))]}
+					other := Address{Name: names[rnd.IntN(len(names))], Host: hosts[rnd.IntN(len(hosts))]}
+					a, b := addr.String(), other.String()
+					_, has := want.mark[a]
+					_, hasOther := want.mark[b]
+					before := readFile(t, path)
+					_, keysBefore := read(t, path)
+					var err error
+					must := "" // "ok", "fail", or "" where either is right
+					next := model{maps.Clone(want.mark), map[string]map[string]bool{}}
+					for from, to := range want.peers {
+						next.peers[from] = maps.Clone(to)
+					}
+					what := ""
+					switch op := rnd.IntN(7); op {
+					case 0: // add
+						if addr.Host == "" {
+							what = "add " + a
+							err = AddProject(path, home, addr.Name, filepath.Join(home, addr.Name))
+						} else {
+							what = "list " + a
+							err = AddRemoteProject(path, home, addr.Name, addr.Host)
+						}
+						if must = "ok"; has && addr.Host == "" {
+							must = "fail"
+						}
+						if !has {
+							next.mark[a] = ""
+						}
+					case 1: // remove
+						what = "remove " + a
+						_, err = RemoveProject(path, home, a)
+						if must = "fail"; has {
+							must = "ok"
+						}
+						delete(next.mark, a)
+						delete(next.peers, a)
+						for from, to := range next.peers {
+							if delete(to, a); len(to) == 0 {
+								delete(next.peers, from)
+							}
+						}
+					case 2: // a setting of its own
+						mark := fmt.Sprintf("M%d", step)
+						if addr.Host == "" {
+							what = "describe " + a
+							err = UpdateProject(path, home, a, ProjectUpdate{Description: &mark})
+						} else {
+							what = "key for " + a
+							err = SetKeptKey(path, home, a, "claude", SecretRef{Scheme: "env", Name: mark})
+						}
+						if must = "fail"; has {
+							must = "ok"
+						}
+						next.mark[a] = mark
+					case 3, 4: // link
+						one := op == 4
+						what = fmt.Sprintf("peer %s %s (one way: %v)", a, b, one)
+						_, err = Peer(path, home, a, b, one)
+						if has && hasOther && a != b {
+							must = "ok"
+						} else {
+							must = "fail"
+						}
+						for _, l := range [][2]string{{a, b}, {b, a}} {
+							if l[0] == b && one {
+								continue
+							}
+							if next.peers[l[0]] == nil {
+								next.peers[l[0]] = map[string]bool{}
+							}
+							next.peers[l[0]][l[1]] = true
+						}
+					case 5: // unlink
+						what = "unpeer " + a + " " + b
+						_, err = Unpeer(path, home, a, b, false)
+						for _, l := range [][2]string{{a, b}, {b, a}} {
+							if delete(next.peers[l[0]], l[1]); len(next.peers[l[0]]) == 0 {
+								delete(next.peers, l[0])
+							}
+						}
+					case 6: // a machine goes, and comes back
+						if addr.Host == "" {
+							continue
+						}
+						what = "remove host " + addr.Host
+						_, err = RemoveHost(path, home, addr.Host)
+						must = "ok"
+						for x := range next.mark {
+							if strings.HasSuffix(x, "@"+addr.Host) {
+								delete(next.mark, x)
+							}
+						}
+						for from, to := range next.peers {
+							for x := range to {
+								if strings.HasSuffix(x, "@"+addr.Host) {
+									delete(to, x)
+								}
+							}
+							if strings.HasSuffix(from, "@"+addr.Host) || len(to) == 0 {
+								delete(next.peers, from)
+							}
+						}
+						if err == nil {
+							if err := SetHost(path, home, Host{Name: addr.Host, URL: "ssh://" + addr.Host}); err != nil && byHand(err) {
+								return // a file on one line takes no new machine: that's the end of this one
+							} else if err != nil {
+								t.Fatalf("%s back: %v", addr.Host, err)
+							}
+						}
+					}
+					did = append(did, what)
+					fail := func(format string, args ...any) {
+						t.Helper()
+						t.Fatalf("after %q: %s\nbefore:\n%s\nnow:\n%s", did, fmt.Sprintf(format, args...), before, readFile(t, path))
+					}
+					switch {
+					case err != nil && must == "ok" && !byHand(err):
+						fail("refused: %v", err)
+					case err == nil && must == "fail":
+						fail("it wasn't refused")
+					case err != nil:
+						if readFile(t, path) != before {
+							fail("refused (%v), and the file changed", err)
+						}
+						continue
+					}
+					want = next
+					got, keys := read(t, path)
+					if !same(got, want) {
+						fail("it lists %v with links %v, and should %v with %v", got.mark, got.peers, want.mark, want.peers)
+					}
+					now := readFile(t, path)
+					// (A first agent added to "projects: {} # …" takes that line's
+					// comment with it: so it did before names could repeat.)
+					if n := strings.Count(now, "# keep me"); n < comments && !strings.HasPrefix(what, "remove") && !strings.Contains(before, "projects: {} #") {
+						fail("%d of %d comments are left", n, comments)
+					} else {
+						comments = n
+					}
+					// No entry but the one edited changes its key, except the
+					// one a new agent of this machine takes the bare key from.
+					for x, k := range keys {
+						if was, ok := keysBefore[x]; ok && was != k && !(strings.HasPrefix(what, "add ") && was == addr.Name && k == x) {
+							fail("%s's key went from %s to %s", x, was, k)
+						}
+					}
+					// Another machine's is written the old way while the key is free.
+					if strings.HasPrefix(what, "list ") && !has {
+						taken := false
+						for x, k := range keysBefore {
+							taken = taken || k == addr.Name && x != a
+						}
+						if k := keys[a]; !taken && k != addr.Name || taken && k != a {
+							fail("%s got the key %s (the bare key taken: %v)", a, k, taken)
+						}
+					}
+				}
+			})
+		}
 	}
 }

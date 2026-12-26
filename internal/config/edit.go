@@ -372,6 +372,9 @@ func RemoveProject(path, home, addr string) ([]string, error) {
 			if at.Host == "" && m.Orchestrator(at.Name) != nil {
 				return fmt.Errorf("%s is an orchestrator, not a project: edit %s to remove it", addr, m.File)
 			}
+			if where, write := m.Meant(at.Name); where != "" { // it's on another machine than the one written
+				return fmt.Errorf("no agent %q: %s is %s, so write %s", addr, at.Name, where, write)
+			}
 			return m.NoAgent(addr)
 		}
 		addr := p.Address().String()

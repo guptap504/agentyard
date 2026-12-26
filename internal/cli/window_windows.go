@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -144,27 +145,47 @@ type inputRecord struct {
 // readConsole copies what is typed into the console in to w, until either
 // ends. It reads the console's events, not its text: only they tell of a
 // new size.
-func readConsole(in windows.Handle, w interface{ Write([]byte) (int, error) }, resized func()) {
+func readConsole(in windows.Handle, w io.Writer, resized func()) {
 	recs := make([]inputRecord, 1024)
-	var units []uint16
-	var text []byte
-	for {
-		if n := len(units); n > 0 && units[n-1] == 0x1b {
-			// Escape, or a sequence whose rest is on its way: argv's console
-			// takes what comes in one piece as one.
+	passKeys(w, func(soon bool) ([]inputRecord, bool) {
+		if soon {
 			if ev, _ := windows.WaitForSingleObject(in, 10); ev != windows.WAIT_OBJECT_0 {
-				if _, err := w.Write([]byte{0x1b}); err != nil {
-					return
-				}
-				units = units[:0]
+				return nil, true
 			}
 		}
 		var n uint32
 		if r, _, _ := readConsoleInput.Call(uintptr(in), uintptr(unsafe.Pointer(&recs[0])), uintptr(len(recs)), uintptr(unsafe.Pointer(&n))); r == 0 {
+			return nil, false
+		}
+		return recs[:n], true
+	}, resized)
+}
+
+// passKeys writes the characters of the events read gives to w, until either
+// ends: each of them, in their order, whatever the pieces they come in.
+//
+// An ESC that ends a piece waits for the next one: it is Escape, or a
+// sequence whose rest is on its way, and argv's console takes what comes in
+// one piece as one. read is then asked for what comes soon only, and gives
+// no events when nothing does: it was Escape.
+func passKeys(w io.Writer, read func(soon bool) (recs []inputRecord, ok bool), resized func()) {
+	var units []uint16
+	var text []byte
+	for {
+		esc := len(units) > 0 && units[len(units)-1] == 0x1b
+		recs, ok := read(esc)
+		if !ok {
 			return
 		}
+		if esc && len(recs) == 0 {
+			if _, err := w.Write([]byte{0x1b}); err != nil {
+				return
+			}
+			units = units[:0]
+			continue
+		}
 		size := false
-		for _, r := range recs[:n] {
+		for _, r := range recs {
 			switch {
 			case r.kind == windows.WINDOW_BUFFER_SIZE_EVENT:
 				size = true

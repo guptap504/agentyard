@@ -7,11 +7,13 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
@@ -203,6 +205,107 @@ func TestWindowKeys(t *testing.T) {
 		}
 	})
 }
+
+// Every character typed is passed on, in its order, whatever the pieces the
+// console gives it in; an ESC with what follows it soon in one piece, and by
+// itself when nothing does.
+func TestPassKeys(t *testing.T) {
+	down := func(s string) (recs []inputRecord) {
+		for _, u := range utf16.Encode([]rune(s)) {
+			recs = append(recs, inputRecord{kind: windows.KEY_EVENT, down: 1, char: u})
+		}
+		return recs
+	}
+	// pass gives passKeys the pieces: after a piece that ends in ESC, the
+	// next comes soon or doesn't, as soon says of it.
+	pass := func(pieces [][]inputRecord, soon func(next int) bool) (writes []string, sizes int) {
+		next, waited := 0, false
+		passKeys(writerFunc(func(b []byte) (int, error) { writes = append(writes, string(b)); return len(b), nil }),
+			func(wait bool) ([]inputRecord, bool) {
+				if wait && !waited && (next == len(pieces) || !soon(next)) {
+					waited = true
+					return nil, true
+				}
+				waited = false
+				if next == len(pieces) {
+					return nil, false
+				}
+				next++
+				return pieces[next-1], true
+			}, func() { sizes++ })
+		return writes, sizes
+	}
+	always, never := func(int) bool { return true }, func(int) bool { return false }
+	const esc, paste = "\x1b", "\x1b[200~pasted\r\ntwo\x1b[201~"
+
+	for _, c := range []struct {
+		name   string
+		pieces []string
+		soon   func(int) bool
+		want   []string
+	}{
+		{"Escape and a paste in one piece", []string{esc + paste}, never, []string{esc + paste}},
+		{"Escape, and a paste at once", []string{esc, paste}, always, []string{esc + paste}},
+		{"Escape, and a paste later", []string{esc, paste}, never, []string{esc, paste}},
+		{"Escape", []string{"a" + esc}, never, []string{"a", esc}},
+		{"a sequence in two pieces", []string{"a\x1b", "[A"}, always, []string{"a", "\x1b[A"}},
+	} {
+		var pieces [][]inputRecord
+		for _, p := range c.pieces {
+			pieces = append(pieces, down(p))
+		}
+		if got, _ := pass(pieces, c.soon); !slices.Equal(got, c.want) {
+			t.Errorf("%s: wrote %q, want %q", c.name, got, c.want)
+		}
+	}
+
+	// What isn't typed: releases, keys with no character, a new size, which
+	// is told. And what is: the release of Alt after a character's number,
+	// a NUL, a key held down.
+	recs := []inputRecord{
+		{kind: windows.KEY_EVENT, down: 1, key: windows.VK_SHIFT},
+		{kind: windows.KEY_EVENT, down: 1, key: 'A', char: 'A'},
+		{kind: windows.KEY_EVENT, down: 0, key: 'A', char: 'A'},
+		{kind: windows.WINDOW_BUFFER_SIZE_EVENT},
+		{kind: windows.KEY_EVENT, down: 0, key: windows.VK_MENU, char: 0xe9},
+		{kind: windows.KEY_EVENT, down: 1},
+		{kind: windows.KEY_EVENT, down: 1, char: 'x', repeat: 3},
+	}
+	if got, sizes := pass([][]inputRecord{recs}, never); !slices.Equal(got, []string{"A\u00e9\x00xxx"}) || sizes != 1 {
+		t.Errorf("wrote %q and told of %d new sizes", got, sizes)
+	}
+
+	// All of it cut in two at every place, and in single characters, with
+	// the rest of an ESC coming soon or not: the same characters, and never
+	// half of one.
+	all := "abc é日😀\x03\x1b[A\x1bOP\x1bx\x1b" + paste + "\x1b[<0;10;5M\x1b[I\x1b[97;5u\x1b_Gi=32;OK\x1b\\" + esc
+	units := down(all)
+	check := func(what string, pieces [][]inputRecord, soon func(int) bool) {
+		writes, _ := pass(pieces, soon)
+		for _, w := range writes {
+			if strings.ContainsRune(w, utf8.RuneError) {
+				t.Errorf("%s: wrote half a character, %q", what, w)
+			}
+		}
+		if got := strings.Join(writes, ""); got != all {
+			t.Errorf("%s: wrote %q, want %q", what, got, all)
+		}
+	}
+	var single [][]inputRecord
+	for i := range units {
+		single = append(single, units[i:i+1])
+	}
+	for name, soon := range map[string]func(int) bool{"soon": always, "later": never, "every other": func(n int) bool { return n%2 == 0 }} {
+		for cut := range len(units) + 1 {
+			check(fmt.Sprintf("cut at %d, the rest %s", cut, name), [][]inputRecord{units[:cut], units[cut:]}, soon)
+		}
+		check("in single characters, the rest "+name, single, soon)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(b []byte) (int, error) { return f(b) }
 
 // Ctrl+C and Ctrl+Break are the program's, and the window outlives them.
 func TestWindowCtrlC(t *testing.T) {

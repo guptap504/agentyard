@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // A machine without room for the build's VM: it says so with the numbers
@@ -15,11 +15,11 @@ import (
 func TestBuildWithoutTheMemory(t *testing.T) {
 	const mb = 1 << 20
 	tp, vm := plan(t), &fakeVM{}
-	room, ok := memory.Room{Free: 700 * mb, Total: 3794 * mb}, true
-	b := &Builder{VM: vm, Memory: func() (memory.Room, bool) { return room, ok }}
+	room, ok := sys.Memory{Free: 700 * mb, Total: 3794 * mb}, true
+	b := &Builder{VM: vm, Memory: func() (sys.Memory, bool) { return room, ok }}
 	ctx := context.Background()
 	err := b.Build(ctx, tp)
-	if no, is := errors.AsType[*memory.ErrNoRoom](err); !is || no.Need != 1024*mb {
+	if no, is := errors.AsType[*sys.ErrNoMemory](err); !is || no.Need != 1024*mb {
 		t.Fatalf("built with 700 MB: %v", err)
 	}
 	for _, says := range []string{"1024 MB", "700 MB free of 3794 MB"} {

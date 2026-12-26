@@ -21,7 +21,6 @@ import (
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -67,8 +66,8 @@ type Builder struct {
 	// first smolvm call: too little room fails it with a *disk.ErrNoSpace.
 	Disk *disk.Check
 	// Memory, if set, is what a build in a VM may still take: less than the
-	// VM has fails it, before its first smolvm call, with a *memory.ErrNoRoom.
-	Memory func() (memory.Room, bool)
+	// VM has fails it, before its first smolvm call, with a *sys.ErrNoMemory.
+	Memory func() (sys.Memory, bool)
 
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
@@ -196,7 +195,7 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 
 // room checks that what fits in memory.
 func (b *Builder) room(what string) error {
-	return memory.Need(b.Memory, what, spec.MinBuildMemory<<20)
+	return sys.NeedMemory(b.Memory, what, spec.MinBuildMemory<<20)
 }
 
 // buildImage builds a dev container template: t.Build makes the image,

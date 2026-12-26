@@ -46,7 +46,6 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/relay"
@@ -376,7 +375,7 @@ func Run(ctx context.Context, o Options) error {
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		// Each running VM gets a ports relay (what listens in it, and
 		// forwards into it).
-		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx, Answers: answers}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check, Memory: memory.Now},
+		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx, Answers: answers}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check, Memory: sys.MemoryNow},
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,

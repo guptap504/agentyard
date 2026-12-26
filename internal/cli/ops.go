@@ -21,13 +21,13 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/driver/gvisor"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/plaintext"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/template"
 )
 
@@ -349,7 +349,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	vmb := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m), Memory: memory.Now}
+	vmb := &template.Builder{VM: smolvm.New(env.dir()), Disk: env.diskCheck(m), Memory: sys.MemoryNow}
 	var ctrb *template.Builder  // isolation: devcontainer's, made when one needs it
 	done := map[string]string{} // hash and layers → the agent they were built for
 	for _, s := range specs {
@@ -436,7 +436,7 @@ func runBuild(ctx context.Context, args []string, env Env) error {
 			if ns, ok := errors.AsType[*disk.ErrNoSpace](err); ok {
 				hint = ns.Hint()
 			}
-			if nm, ok := errors.AsType[*memory.ErrNoRoom](err); ok {
+			if nm, ok := errors.AsType[*sys.ErrNoMemory](err); ok {
 				hint = nm.Hint()
 			}
 			rep.Fail(step, "build failed: "+err.Error(), err, hint, nil)

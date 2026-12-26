@@ -1,4 +1,4 @@
-package memory
+package sys
 
 import (
 	"unsafe"
@@ -8,8 +8,8 @@ import (
 
 var procGlobalMemoryStatusEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
-// now is what can still be committed: memory and the page file.
-func now() (Room, bool) {
+// memoryNow is what can still be committed: memory and the page file.
+func memoryNow() (Memory, bool) {
 	var s struct { // MEMORYSTATUSEX
 		length, load                               uint32
 		totalPhys, availPhys, totalPage, availPage uint64
@@ -17,7 +17,7 @@ func now() (Room, bool) {
 	}
 	s.length = uint32(unsafe.Sizeof(s))
 	if r, _, _ := procGlobalMemoryStatusEx.Call(uintptr(unsafe.Pointer(&s))); r == 0 {
-		return Room{}, false
+		return Memory{}, false
 	}
-	return Room{Free: int64(s.availPage), Total: int64(s.totalPage)}, true
+	return Memory{Free: int64(s.availPage), Total: int64(s.totalPage)}, true
 }

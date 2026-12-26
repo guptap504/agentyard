@@ -1,4 +1,4 @@
-package memory
+package sys
 
 import (
 	"os"
@@ -7,16 +7,16 @@ import (
 	"strings"
 )
 
-// at reads /proc and the cgroup v2 tree at the given places.
-func at(proc, cgroups string) (Room, bool) {
-	info := numbers(filepath.Join(proc, "meminfo"))
+// memoryAt reads /proc and the cgroup v2 tree at the given places.
+func memoryAt(proc, cgroups string) (Memory, bool) {
+	info := memNumbers(filepath.Join(proc, "meminfo"))
 	total, ok1 := info["MemTotal:"]
 	avail, ok2 := info["MemAvailable:"]
 	if !ok1 || !ok2 {
-		return Room{}, false
+		return Memory{}, false
 	}
 	swap := info["SwapFree:"] << 10
-	r := Room{Free: avail<<10 + swap, Total: total<<10 + info["SwapTotal:"]<<10}
+	r := Memory{Free: avail<<10 + swap, Total: total<<10 + info["SwapTotal:"]<<10}
 	// Each limit from its own cgroup up to the root holds for all below it.
 	b, _ := os.ReadFile(filepath.Join(proc, "self", "cgroup"))
 	for l := range strings.Lines(string(b)) {
@@ -26,19 +26,19 @@ func at(proc, cgroups string) (Room, bool) {
 		}
 		for ; at != "." && at != ""; at = filepath.Dir(at) {
 			dir := filepath.Join(cgroups, at)
-			limit, ok := number(filepath.Join(dir, "memory.max"))
-			used, ok2 := number(filepath.Join(dir, "memory.current"))
+			limit, ok := memNumber(filepath.Join(dir, "memory.max"))
+			used, ok2 := memNumber(filepath.Join(dir, "memory.current"))
 			if !ok || !ok2 {
 				continue // "max", or no memory controller
 			}
-			left := limit - used + reclaimable(numbers(filepath.Join(dir, "memory.stat")))
+			left := limit - used + reclaimable(memNumbers(filepath.Join(dir, "memory.stat")))
 			more := swap
-			if limit, ok := number(filepath.Join(dir, "memory.swap.max")); ok {
-				used, _ := number(filepath.Join(dir, "memory.swap.current"))
+			if limit, ok := memNumber(filepath.Join(dir, "memory.swap.max")); ok {
+				used, _ := memNumber(filepath.Join(dir, "memory.swap.current"))
 				more = min(swap, max(0, limit-used))
 			}
 			if left+more < r.Free {
-				r = Room{Free: left + more, Total: limit, Limited: true}
+				r = Memory{Free: left + more, Total: limit, Limited: true}
 			}
 		}
 	}
@@ -53,7 +53,7 @@ func reclaimable(stat map[string]int64) int64 {
 	return max(0, stat["active_file"]+stat["inactive_file"]-stat["file_mapped"]) + stat["slab_reclaimable"]
 }
 
-func number(file string) (int64, bool) {
+func memNumber(file string) (int64, bool) {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		return 0, false
@@ -62,8 +62,8 @@ func number(file string) (int64, bool) {
 	return n, err == nil
 }
 
-// numbers are a file's lines of a name and a number.
-func numbers(file string) map[string]int64 {
+// memNumbers are a file's lines of a name and a number.
+func memNumbers(file string) map[string]int64 {
 	b, _ := os.ReadFile(file)
 	m := map[string]int64{}
 	for l := range strings.Lines(string(b)) {

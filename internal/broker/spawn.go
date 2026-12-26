@@ -14,7 +14,6 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -316,7 +315,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			tdetail["layers_missing"] = layers
 			rep.Start(progress.StepTemplate, what, tdetail)
 			if err = tpls.Build(ctx, p.Template); err != nil {
-				if _, ok := errors.AsType[*memory.ErrNoRoom](err); !ok { // which has nothing to do with this one
+				if _, ok := errors.AsType[*sys.ErrNoMemory](err); !ok { // which has nothing to do with this one
 					err = fmt.Errorf("template %s: %w", p.Template.Hash, err)
 				}
 				return

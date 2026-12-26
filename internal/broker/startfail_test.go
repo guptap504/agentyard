@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/disk"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -27,7 +27,7 @@ func TestClassify(t *testing.T) {
 		reason    state.Reason
 	}{
 		{progress.StepVM, ns, true, state.ReasonNoDiskSpace},
-		{progress.StepTemplate, &memory.ErrNoRoom{What: "building the agent's template", Need: 1 << 30}, true, state.ReasonStartFailed},
+		{progress.StepTemplate, &sys.ErrNoMemory{What: "building the agent's template", Need: 1 << 30}, true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 4 (pack create): smolvm pack create: No space left on device (os error 28)"), true, state.ReasonNoDiskSpace},
 		{progress.StepSpec, errors.New("backend/.agentyard.yaml:3:1: unknown key"), true, state.ReasonStartFailed},
 		{progress.StepTemplateStep, errors.New("template abc, step 2 (machine start (runs init)): exit 1"), true, state.ReasonStartFailed},
@@ -158,7 +158,7 @@ func TestStartFailNoMemory(t *testing.T) {
 	h.tpl.Forget(s.TemplateHash())
 	var free atomic.Int64
 	free.Store(700 << 20)
-	h.tpl.Fail = memory.Need(func() (memory.Room, bool) { return memory.Room{Free: free.Load(), Total: 3794 << 20}, true }, "building the agent's template", 1<<30)
+	h.tpl.Fail = sys.NeedMemory(func() (sys.Memory, bool) { return sys.Memory{Free: free.Load(), Total: 3794 << 20}, true }, "building the agent's template", 1<<30)
 	h.b.Up("backend")
 	h.advance(5 * time.Second)
 	live, _ := h.b.Live(context.Background())

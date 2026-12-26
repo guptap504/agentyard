@@ -12,4 +12,6 @@
 //     PipePath, IsPipe).
 //   - console_windows.go: a Windows pseudo-console for a program
 //     (StartConsole).
+//   - memory.go: the memory programs can still have (MemoryNow,
+//     NeedMemory).
 package sys

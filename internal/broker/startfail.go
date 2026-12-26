@@ -11,11 +11,11 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/disk"
-	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Failed starts (D3). A failure that trying again can't fix (no disk
@@ -116,7 +116,7 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if errors.Is(err, spec.ErrNeedsSandbox) || errors.Is(err, spec.ErrTooManyFolders) {
 		return true, state.ReasonStartFailed // its spec or this machine must change first
 	}
-	if _, ok := errors.AsType[*memory.ErrNoRoom](err); ok {
+	if _, ok := errors.AsType[*sys.ErrNoMemory](err); ok {
 		return true, state.ReasonStartFailed // until there's room
 	}
 	if _, ok := errors.AsType[*foreignVMError](err); ok {
@@ -172,7 +172,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	}
 	f.hint = failHint(s, step, a.addr, err)
 	var ns *disk.ErrNoSpace
-	var nm *memory.ErrNoRoom
+	var nm *sys.ErrNoMemory
 	var fe *foreignVMError
 	var nl *signin.Error
 	detail := map[string]any{}

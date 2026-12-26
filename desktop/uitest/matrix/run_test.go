@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/config"
 )
 
 // row is what became of a cell: a word for each thing checked.
@@ -96,17 +98,26 @@ func (w *world) palettePick(title string) error {
 	return w.click(want{Role: "listItem", Label: title})
 }
 
-// show puts an agent's page on screen, by its line in the sidebar.
-func (w *world) show(name string) error {
-	name, _, _ = strings.Cut(name, "@") // its line is under its machine's name
-	if w.has(want{Role: "heading", Label: name}) {
+// show puts an agent's page on screen, by its line in the sidebar: the one
+// at that address, since another machine may have an agent of the same name.
+func (w *world) show(addr string) error {
+	if w.has(want{Role: "heading", Label: addr}) { // the page is headed with the address
 		return nil
 	}
-	if err := w.click(want{Role: "button", Label: name, In: "Agents"}); err != nil {
+	if err := w.click(sideLine(addr)); err != nil {
 		return err
 	}
-	_, err := w.find(want{Role: "heading", Label: name}, 10*time.Second)
+	_, err := w.find(want{Role: "heading", Label: addr}, 10*time.Second)
 	return err
+}
+
+// sideLine is an agent's line in the sidebar: its name, under its machine's.
+func sideLine(addr string) want {
+	name, host, far := strings.Cut(addr, "@")
+	if !far {
+		host = "This computer"
+	}
+	return want{Role: "button", Label: name, In: host}
 }
 
 // types clicks an agent's terminal and types there.
@@ -444,8 +455,8 @@ func (w *world) try(c cell) row {
 			if err := w.link(c.addr(), mate); err != nil {
 				return "", err
 			}
-			both := c.Name + " and " + mate + " may send each other tasks"
-			one := mate + " may send " + c.Name + " tasks; " + c.Host + " doesn't allow the other way yet"
+			both := c.addr() + " and " + mate + " may send each other tasks"
+			one := mate + " may send " + c.addr() + " tasks; " + c.Host + " doesn't allow the other way yet"
 			if err := errors.Join(w.far.allow(mate, c.Name, "--one-way"), w.linked(one)); err != nil {
 				return "", err
 			}
@@ -644,10 +655,13 @@ func (w *world) removed(c cell, dir string) error {
 	}); err != nil {
 		return err
 	}
-	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); strings.Contains(string(b), c.Name+":") {
+	// Its own entry, not a namesake's on another machine.
+	if m, err := w.mesh(); err != nil {
+		return err
+	} else if m.ProjectAt(config.Address{Name: c.Name, Host: c.Host}) != nil || c.Host == "" && m.Orchestrator(c.Name) != nil {
 		return errors.New("mesh.yaml still has it")
 	}
-	if err := w.gone(want{Role: "button", Label: c.Name, In: "Agents"}, 10*time.Second); err != nil {
+	if err := w.gone(sideLine(c.addr()), 10*time.Second); err != nil {
 		return err
 	}
 	if err := w.noProcess(c, dir); err != nil {
@@ -674,13 +688,16 @@ func (w *world) link(a, b string) error {
 	if err := w.click(want{Role: "listItem", Label: b}); err != nil {
 		return err
 	}
-	an, host, far := strings.Cut(a, "@")
+	_, host, far := strings.Cut(a, "@")
 	says := " may send each other tasks"
 	if far { // until that machine allows it too
 		says = " are linked here, but " + host + " doesn't allow it yet"
 	}
-	_, err := w.find(want{Role: "menuButton", Label: an + " and " + b + says}, 15*time.Second)
-	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Allowing it writes this to its mesh.yaml, there") || !strings.Contains(text, "projects: { "+b+": { host: ")) {
+	// The link is said by address: two machines may each have an agent of a name.
+	_, err := w.find(want{Role: "menuButton", Label: a + " and " + b + says}, 15*time.Second)
+	// b is listed there as "b: { host: … }", or as "b@…: {}" beside that machine's own b.
+	if text := w.texts(); err == nil && far && (!strings.Contains(text, "Allowing it writes this to its mesh.yaml, there") ||
+		!strings.Contains(text, "projects: { "+b+": { host: ") && !strings.Contains(text, "projects: { "+b+"@")) {
 		err = errors.New("it doesn't say what to write there: " + tail(text, 900))
 	}
 	w.clear()

@@ -185,7 +185,7 @@ func TestRemoteEdges(t *testing.T) {
 		if w.inList(c.addr()) {
 			return "", errors.New("it's still listed here")
 		}
-		if err := w.gone(want{Role: "button", Label: c.Name, In: "Agents"}, 10*time.Second); err != nil {
+		if err := w.gone(sideLine(c.addr()), 10*time.Second); err != nil {
 			return "", err
 		}
 		if ps, err := w.far.of(c.Name); err != nil || len(ps) > 0 {

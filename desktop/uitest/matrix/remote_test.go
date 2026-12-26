@@ -501,8 +501,14 @@ func (f *far) allow(from, to string, flags ...string) error {
 	if m == nil {
 		return errors.New("its mesh.yaml doesn't name this computer:\n" + b)
 	}
-	if !strings.Contains(b, "\n  "+from+":") {
-		b = strings.Replace(b, "\nprojects:\n", "\nprojects:\n  "+from+": { host: "+m[1]+" }\n", 1)
+	// Listed there as "from: { host: mac }", or as "from@mac: {}" where the
+	// machine has an agent called from itself.
+	if !strings.Contains(b, "\n  "+from+"@"+m[1]+":") && !strings.Contains(b, "\n  "+from+": { host: "+m[1]+" }") {
+		entry := from + ": { host: " + m[1] + " }"
+		if strings.Contains(b, "\n  "+from+":") {
+			entry = from + "@" + m[1] + ": {}"
+		}
+		b = strings.Replace(b, "\nprojects:\n", "\nprojects:\n  "+entry+"\n", 1)
 		if err := f.put(f.in(f.home, "mesh.yaml"), b); err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 package monkey
 
 import (
+	"fmt"
 	"runtime"
 	"testing"
 	"time"
@@ -85,5 +86,44 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		if old.Value() != nil {
 			t.Errorf("after %s, the window that closed is still held", name)
 		}
+	}
+}
+
+// A project is watched while its editor is on screen, and no longer: each
+// watch is a goroutine here and, in the app, the system's watch of every
+// folder of the project, which an app that's open for days mustn't pile up.
+func TestFolderWatchIsLetGo(t *testing.T) {
+	r := uitest.New(t)
+	watching := func(want int, when string) {
+		t.Helper()
+		r.Until(fmt.Sprintf("%d watches %s", want, when), func() bool { return r.Sys.Watching() == want })
+	}
+	watching(0, "before an editor shows")
+	for range 30 {
+		r.App.ShowPane("web", app.Editor)
+		r.Settle()
+		watching(1, "with web's editor on screen")
+		r.App.ShowPane("api", app.Editor)
+		r.Settle()
+		watching(1, "with api's on screen instead")
+		r.Press(keys.ViewMessages)
+		r.Settle()
+		watching(0, "on another page")
+		r.App.ShowAgent("web")
+		r.Settle()
+		watching(1, "back on the agent, whose tab is the editor")
+		// The window closes, and the app goes on without one.
+		r.Tester.Close()
+		watching(0, "with no window")
+		r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
+		r.SetTitleBar(uitest.MacBar)
+		r.Settle()
+		watching(1, "in the window made again")
+		r.App.ShowTab("web", app.Tab{}) // its terminal
+		r.Settle()
+		watching(0, "on its terminal")
+	}
+	if n := len(r.Sys.Watched()); n < 90 {
+		t.Fatalf("only %d watches were asked for", n)
 	}
 }

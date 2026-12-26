@@ -105,8 +105,9 @@ func TestSoak(t *testing.T) {
 		// user would, and what the one that quit kept is let go of.
 		if w.Quits > 0 {
 			_ = guard(w.end)
+			w, last = nil, nil
 			mb, _ := heap()
-			fmt.Printf("%s  the app quit %d steps after it opened, opened again with %.1f MB of heap\n", time.Now().Format("15:04:05"), steps-opened, mb)
+			fmt.Printf("%s  the app quit %d steps after it opened: %.1f MB of heap without it, and it's opened again\n", time.Now().Format("15:04:05"), steps-opened, mb)
 			w, opened = open(s, sub(t.TempDir())), steps
 			_ = guard(w.settle)
 		}

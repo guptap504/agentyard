@@ -175,6 +175,14 @@ func (f *Fake) WatchFolder(ctx context.Context, dir string, changed func()) erro
 func (f *Fake) FolderChanged()    { f.folder.call() }
 func (f *Fake) Watched() []string { return slices.Clone(locked(f, &f.watched)) }
 
+// Watching is how many watches are up now: one that was asked for and ended
+// isn't counted.
+func (f *Fake) Watching() int {
+	f.folder.mu.Lock()
+	defer f.folder.mu.Unlock()
+	return len(f.folder.fns)
+}
+
 func (f *Fake) GuidePermission(ctx context.Context, p native.Permission, app, name string) (bool, error) {
 	if f.Guide != nil {
 		return f.Guide(ctx, p, app, name)

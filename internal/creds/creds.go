@@ -114,7 +114,7 @@ func ReadMetaAt(st Store) (m Meta, ok bool, err error) {
 	if _, err := os.Stat(st.Token); errors.Is(err, os.ErrNotExist) {
 		return Meta{}, false, nil
 	}
-	b, err := os.ReadFile(st.Meta)
+	b, err := atomicfile.Read(st.Meta)
 	if errors.Is(err, os.ErrNotExist) {
 		return Meta{}, true, nil
 	}

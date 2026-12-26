@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -195,7 +196,7 @@ func (l *lender) use(name string) (map[string]string, error) {
 		if _, err := r.Check(creds.WithAccount(l.ctx, acct)); err != nil {
 			return nil, err
 		}
-		b, err := os.ReadFile(st.Token)
+		b, err := atomicfile.Read(st.Token)
 		if err != nil {
 			return nil, err
 		}

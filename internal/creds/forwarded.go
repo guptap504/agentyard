@@ -55,7 +55,7 @@ func (f Forwarded) copy(st Store) (Login, bool) {
 	if err != nil || !ok || m.Via == "" {
 		return Login{}, false
 	}
-	b, err := os.ReadFile(st.Token)
+	b, err := atomicfile.Read(st.Token)
 	defer clear(b)
 	return Login{AccessToken: string(b), Meta: m}, err == nil && len(b) > 0
 }

@@ -51,3 +51,21 @@ func TestWriteSaysAFileIsInUse(t *testing.T) {
 		t.Errorf("left %v", l)
 	}
 }
+
+// A file that another program has to itself for a moment is still read.
+func TestReadWaitsForAFileInUse(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	os.WriteFile(p, []byte("kept"), 0o644)
+	name, _ := windows.UTF16PtrFromString(p)
+	h, err := windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(p); !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("a plain read of a file in use: %v", err)
+	}
+	time.AfterFunc(200*time.Millisecond, func() { windows.CloseHandle(h) })
+	if b, err := Read(p); err != nil || string(b) != "kept" {
+		t.Fatalf("%q %v", b, err)
+	}
+}

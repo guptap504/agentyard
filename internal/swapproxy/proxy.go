@@ -443,7 +443,7 @@ func (p *Proxy) ServeAnswer(host, at string, takes func(id string) bool, serve f
 			if !slices.Contains(ids, b.ID) || !takes(b.ID) {
 				continue
 			}
-			secret, err := os.ReadFile(b.File)
+			secret, err := atomicfile.Read(b.File)
 			if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 				clear(secret)
 				p.o.Log.Warn("credential swap: no secret to answer with", "binding", b.ID, "host", host)
@@ -679,7 +679,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agentyard: that credential isn't for "+where, http.StatusForbidden)
 			return
 		}
-		secret, err := os.ReadFile(b.File)
+		secret, err := atomicfile.Read(b.File)
 		if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 			clear(secret)
 			p.o.Log.Warn("credential swap: no secret to swap in", "binding", b.ID, "host", host)

@@ -130,7 +130,7 @@ func (sh *Shell) window() {
 
 	for _, f := range a.Features {
 		if f.Overlay != nil {
-			a.Overlay(f.Name, f.Overlay, a.Requests(f.Name)...)
+			a.Overlay(f.Name, f.Overlay, append(a.Requests(f.Name), f.Asks...)...)
 		}
 	}
 	a.Overlay("palette", sh.palette, app.Asked(a.Palette))

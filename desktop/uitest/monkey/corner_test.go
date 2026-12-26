@@ -215,6 +215,40 @@ func TestBrokenDialogWaits(t *testing.T) {
 	r.Has("Another computer for agents")
 }
 
+// The question before an agent is removed is asked by a signal of the
+// agent's own, not one of the App's: a dialog that broke left it asked for,
+// and the window made again (or the agent's next dialog) showed it over
+// whichever dialog was open by then.
+func TestBrokenRemoveIsntAskedStill(t *testing.T) {
+	r, bug := breaking(t, "agent")
+	bug.Set(true)
+	r.Choose("docs", "Remove from agentyard…")
+	r.Settle()
+	bug.Set(false)
+	r.Settle()
+	r.Has("hit a bug and closed")
+	r.Hasnt("Remove docs?")
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
+	r.Tester.Close() // as on macOS, where the app outlives its window
+	r.Tester = ui.NewTester(r.Shell.View, 1600, 900)
+	r.Settle()
+	r.Hasnt("Remove docs?")
+	if n := look(r.Tester).modals(); n != 1 {
+		t.Fatalf("%d dialogs in the window made again", n)
+	}
+	r.Has("Another computer for agents")
+	// Its toast went with the window; asked again, it's there, alone.
+	r.App.AddMachine.Set(nil)
+	r.Settle()
+	r.Choose("docs", "Remove from agentyard…")
+	r.Settle()
+	r.Has("Remove docs?")
+	if n := look(r.Tester).modals(); n != 1 {
+		t.Errorf("%d dialogs", n)
+	}
+}
+
 // Two dialogs that broke one after the other: Try again opens the last.
 func TestTwoBrokenDialogs(t *testing.T) {
 	r, bug := breaking(t, "add")

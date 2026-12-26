@@ -40,6 +40,7 @@ func New(a *app.App) app.Feature {
 		find: finder{open: ui.NewSignal(false), text: ui.NewSignal(""), again: ui.NewSignal(0)}}
 	return app.Feature{
 		Name:       "agent",
+		Asks:       []app.Request{app.Asked(v.removing)},
 		AgentPage:  v.page,
 		AgentStrip: v.strip,
 		AgentTools: v.ports,

@@ -37,6 +37,11 @@ type Feature struct {
 	// Overlay makes its dialogs and sheets, once per window; each opens
 	// itself on a request signal (App.AddProject and so on).
 	Overlay func()
+	// Asks are what else its dialogs open on: signals of its own, which
+	// outlive the window as the App's requests do. A dialog that breaks
+	// closes them with those (App.Overlay); one left out stays asked for,
+	// and its dialog comes back over whichever is open next.
+	Asks []Request
 
 	// Commands are its commands in the palette now; it runs each time the
 	// palette opens or an agent changes.

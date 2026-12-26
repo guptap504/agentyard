@@ -449,7 +449,29 @@ func TestKeyKeptOnThisComputer(t *testing.T) {
 	waitUntil(t, "the changed key", 10*time.Second, has("sk-fake-newer"))
 	l.mesh(l.homeA, "forward_login: true", "forward_login: false")
 	l.reload(l.a)
-	waitUntil(t, "the key to go", 10*time.Second, func() bool { _, err := os.Stat(p); return os.IsNotExist(err) })
+	gone := func() bool { _, err := os.Stat(p); return os.IsNotExist(err) }
+	waitUntil(t, "the key to go", 10*time.Second, gone)
+
+	// One asked for while a still lent it, which lands once it doesn't.
+	l.mesh(l.homeA, "forward_login: false", "forward_login: true")
+	l.reload(l.a)
+	late := &creds.Projector{Home: l.homeB, Ask: func(ctx context.Context, machine, agent, harness string) ([]byte, error) {
+		var key []byte
+		waitUntil(t, "a to lend again", 10*time.Second, func() bool {
+			var err error
+			key, err = l.b.d.askKey(ctx, machine, agent, harness)
+			return err == nil
+		})
+		l.mesh(l.homeA, "forward_login: true", "forward_login: false")
+		l.reload(l.a)
+		waitUntil(t, "b to know", 10*time.Second, func() bool { return l.b.d.lendsNoMore("a") })
+		time.Sleep(200 * time.Millisecond) // it has deleted what there was
+		return key, nil
+	}}
+	if err := late.FillKey(l.ctx, s, p); err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "the late key to go", 10*time.Second, gone)
 }
 
 // Turned off and on again while agents run: they have it again without a

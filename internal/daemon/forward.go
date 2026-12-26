@@ -205,7 +205,39 @@ func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
 // askKey asks machine for the API key it keeps for an agent here.
 func (d *Daemon) askKey(ctx context.Context, machine, agent, harness string) ([]byte, error) {
 	r, _, err := d.askLogin(ctx, machine, link.LoginParams{Harness: harness, Agent: agent})
+	if err == nil {
+		// It may stop lending them before this one lands, after what was
+		// here was deleted.
+		time.AfterFunc(lateLogin, func() { d.dropKeysOf(machine) })
+	}
 	return []byte(r.AccessToken), err
+}
+
+// lendsNoMore reports whether machine said that it doesn't forward its
+// logins here.
+func (d *Daemon) lendsNoMore(machine string) bool {
+	d.fwd.mu.Lock()
+	defer d.fwd.mu.Unlock()
+	on, said := d.fwd.from[machine]
+	return said && !on
+}
+
+// dropKeysOf deletes the API keys that machine keeps for agents here, if it
+// doesn't lend them any more.
+func (d *Daemon) dropKeysOf(machine string) {
+	if d.ctx.Err() != nil || !d.lendsNoMore(machine) {
+		return
+	}
+	gone, err := creds.DropKeyCopies(d.o.Dir, creds.KeyFiles(d.local()), func(c creds.KeyCopy) bool {
+		s, _ := d.Broker.Spec(c.Agent)
+		return s != nil && s.Auth.APIKey != nil && s.Auth.APIKey.OnMachine() == machine && creds.OwnKeyCopy(c, s)
+	})
+	if err != nil { // a file in use, on Windows
+		time.AfterFunc(lateLogin, func() { d.dropKeysOf(machine) })
+	}
+	if len(gone) > 0 || err != nil {
+		d.log.Info(machine+" no longer forwards its logins here: deleted the API keys from it", "keys", len(gone), "error", fmt.Sprint(err))
+	}
 }
 
 func (d *Daemon) askLogin(ctx context.Context, only string, p link.LoginParams) (link.LoginResult, string, error) {
@@ -235,13 +267,7 @@ func (l *linkLocal) Forwarding(host string, on bool) {
 	d.fwd.mu.Unlock()
 	if !on {
 		d.dropForwarded(func(c creds.ForwardedCopy) bool { return c.Via == host })
-		gone, err := creds.DropKeyCopies(d.o.Dir, creds.KeyFiles(d.local()), func(c creds.KeyCopy) bool {
-			s, _ := d.Broker.Spec(c.Agent)
-			return s != nil && s.Auth.APIKey != nil && s.Auth.APIKey.OnMachine() == host && creds.OwnKeyCopy(c, s)
-		})
-		if len(gone) > 0 || err != nil {
-			d.log.Info(host+" no longer forwards its logins here: deleted the API keys from it", "keys", len(gone), "error", fmt.Sprint(err))
-		}
+		d.dropKeysOf(host)
 	}
 	go func() { // it may ask over this very link
 		d.lookAtForwarded()
@@ -364,8 +390,9 @@ func (d *Daemon) refillKeys(ctx context.Context) {
 	}
 }
 
-// lateLogin is how long after a login was handed over (forwarded's Ask) it
-// has landed here for certain: what was asked for only writes it to a file.
+// lateLogin is how long after a login was handed over (forwarded's Ask, or
+// askKey) it has landed here for certain: what was asked for only writes it
+// to a file.
 const lateLogin = 3 * time.Second
 
 // keepForwarded refills the keys now and then, and deletes the logins from

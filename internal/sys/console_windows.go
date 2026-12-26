@@ -1,4 +1,15 @@
-package conpty
+// Pseudo-consoles: StartConsole runs a program in a Windows pseudo-console
+// of its own (nothing here on other systems, which have pseudo-terminals).
+//
+// A pseudo-console isn't a pipe: a conhost process reads what the program
+// writes, and writes what a terminal should read. Which conhost matters.
+// The one in Windows (up to 11 24H2 at least) keeps a screen of its own and
+// draws that for the terminal: images, which it doesn't know, are lost.
+// OpenConsole, Microsoft's newer build of it, which Rex ships beside
+// rex.exe and runs its own windows in, passes on what the program wrote.
+// StartConsole takes either.
+
+package sys
 
 import (
 	"encoding/binary"
@@ -13,8 +24,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Console is a program in a pseudo-console. Read gives its output, to
@@ -24,19 +33,19 @@ type Console struct {
 	process windows.Handle
 
 	mu   sync.Mutex
-	host host // nil once closed
+	host consoleHost // nil once closed
 }
 
-// host is what keeps a pseudo-console.
-type host interface {
+// consoleHost is what keeps a pseudo-console.
+type consoleHost interface {
 	handle() windows.Handle // the HPCON
 	resize(windows.Coord) error
 	close()
 }
 
-// Start runs argv in a new pseudo-console of cols by rows. openConsole is
+// StartConsole runs argv in a new pseudo-console of cols by rows. openConsole is
 // the OpenConsole.exe that hosts it; "" is Windows' own.
-func Start(openConsole string, argv []string, cols, rows int) (*Console, error) {
+func StartConsole(openConsole string, argv []string, cols, rows int) (*Console, error) {
 	path, err := exec.LookPath(argv[0])
 	if err != nil {
 		return nil, err
@@ -145,22 +154,22 @@ func coord(cols, rows int) windows.Coord {
 	return windows.Coord{X: int16(max(1, min(cols, 0x7fff))), Y: int16(max(1, min(rows, 0x7fff)))}
 }
 
-// system is a pseudo-console of Windows' own.
-type system windows.Handle
+// systemConsole is a pseudo-console of Windows' own.
+type systemConsole windows.Handle
 
-func startSystem(size windows.Coord, in, out *os.File) (host, error) {
+func startSystem(size windows.Coord, in, out *os.File) (consoleHost, error) {
 	var h windows.Handle
 	if err := windows.CreatePseudoConsole(size, windows.Handle(in.Fd()), windows.Handle(out.Fd()), 0, &h); err != nil {
 		return nil, fmt.Errorf("CreatePseudoConsole: %w", err)
 	}
-	return system(h), nil
+	return systemConsole(h), nil
 }
 
-func (s system) handle() windows.Handle { return windows.Handle(s) }
-func (s system) resize(c windows.Coord) error {
+func (s systemConsole) handle() windows.Handle { return windows.Handle(s) }
+func (s systemConsole) resize(c windows.Coord) error {
 	return windows.ResizePseudoConsole(windows.Handle(s), c)
 }
-func (s system) close() { windows.ClosePseudoConsole(windows.Handle(s)) }
+func (s systemConsole) close() { windows.ClosePseudoConsole(windows.Handle(s)) }
 
 // openConsole is a pseudo-console hosted by an OpenConsole.exe. It is what
 // Windows' CreatePseudoConsole makes, and an HPCON points at: Microsoft's
@@ -172,7 +181,7 @@ type openConsole struct {
 	process   windows.Handle
 }
 
-func startOpenConsole(exe string, size windows.Coord, in, out *os.File) (_ host, err error) {
+func startOpenConsole(exe string, size windows.Coord, in, out *os.File) (_ consoleHost, err error) {
 	// The console's own end of the console driver, then a client's.
 	server, err := openDevice(0, `\Device\ConDrv\Server`, windows.GENERIC_ALL, true, 0)
 	if err != nil {
@@ -197,7 +206,7 @@ func startOpenConsole(exe string, size windows.Coord, in, out *os.File) (_ host,
 	if err := windows.SetHandleInformation(signal, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
 		return nil, err
 	}
-	cmd := sys.Command(exe)
+	cmd := Command(exe)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CmdLine: fmt.Sprintf(`%s --headless --width %d --height %d --signal 0x%x --server 0x%x`,
@@ -264,16 +273,16 @@ func openDevice(dir windows.Handle, name string, access uint32, inherit bool, op
 
 var errNoOpenConsole = errors.New("no OpenConsole.exe")
 
-// BesideRex finds the OpenConsole.exe Rex runs its windows in: beside the
+// OpenConsoleBesideRex finds the OpenConsole.exe Rex runs its windows in: beside the
 // program that started this one (Rex starts a window's program itself),
 // else beside the rex on the PATH.
-func BesideRex() (string, error) {
+func OpenConsoleBesideRex() (string, error) {
 	var dirs []string
-	if p, err := imagePath(uint32(os.Getppid())); err == nil && strings.EqualFold(base(p), "rex.exe") {
+	if p, err := imagePath(uint32(os.Getppid())); err == nil && strings.EqualFold(exeBase(p), "rex.exe") {
 		dirs = append(dirs, p[:len(p)-len("rex.exe")])
 	}
 	if p, err := exec.LookPath("rex.exe"); err == nil {
-		dirs = append(dirs, p[:len(p)-len(base(p))])
+		dirs = append(dirs, p[:len(p)-len(exeBase(p))])
 	}
 	for _, d := range dirs {
 		if fi, err := os.Stat(d + "OpenConsole.exe"); err == nil && fi.Mode().IsRegular() {
@@ -283,7 +292,7 @@ func BesideRex() (string, error) {
 	return "", errNoOpenConsole
 }
 
-func base(p string) string { return p[strings.LastIndexAny(p, `\/`)+1:] }
+func exeBase(p string) string { return p[strings.LastIndexAny(p, `\/`)+1:] }
 
 func imagePath(pid uint32) (string, error) {
 	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)

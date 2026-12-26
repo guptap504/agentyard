@@ -15,7 +15,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
 
-	"github.com/guptap504/agentyard/internal/conpty"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // rawProgram is a program in a sandbox's terminal, as smolvm's exec hands
@@ -91,7 +91,7 @@ func probeOutput() func(string) {
 // put it there, and guest window finds the same for its program:
 // Windows' own, and OpenConsole.exe where there's a Rex on the PATH.
 func eachHost(t *testing.T, f func(t *testing.T, host string)) {
-	oc, err := conpty.BesideRex()
+	oc, err := sys.OpenConsoleBesideRex()
 	t.Run("system", func(t *testing.T) {
 		t.Setenv("PATH", os.Getenv("SystemRoot")+`\System32`)
 		f(t, "")

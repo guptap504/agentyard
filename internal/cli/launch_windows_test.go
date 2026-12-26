@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/guptap504/agentyard/internal/conpty"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 const launchHelper = "AGENTYARD_TEST_LAUNCH_HELPER"
@@ -135,7 +135,7 @@ func helperExe(t *testing.T) (exe, run string) {
 
 // console is a process in a pseudo-console (no window), as Rex runs a tab.
 type console struct {
-	*conpty.Console
+	*sys.Console
 	done chan struct{} // closed once it exited, with code
 	code int
 
@@ -144,10 +144,10 @@ type console struct {
 }
 
 // startConsole runs argv in a pseudo-console of 120 by 30 (host: as
-// conpty.Start's).
+// sys.StartConsole's).
 func startConsole(t *testing.T, host string, argv ...string) *console {
 	t.Helper()
-	con, err := conpty.Start(host, argv, 120, 30)
+	con, err := sys.StartConsole(host, argv, 120, 30)
 	if err != nil {
 		t.Fatal(err)
 	}

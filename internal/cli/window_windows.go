@@ -14,7 +14,7 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/term"
 
-	"github.com/guptap504/agentyard/internal/conpty"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // ctrlBreak is Ctrl+Break pressed and let go, as a terminal in win32 input
@@ -43,10 +43,10 @@ func filterWindow(in, out *os.File, argv []string) (int, error) {
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGTERM)
 
-	host, _ := conpty.BesideRex()
-	con, err := conpty.Start(host, argv, cols, rows)
+	host, _ := sys.OpenConsoleBesideRex()
+	con, err := sys.StartConsole(host, argv, cols, rows)
 	if err != nil && host != "" {
-		con, err = conpty.Start("", argv, cols, rows)
+		con, err = sys.StartConsole("", argv, cols, rows)
 	}
 	if err != nil {
 		return windowFailed, err

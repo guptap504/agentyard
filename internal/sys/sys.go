@@ -10,4 +10,6 @@
 //     and read past the moment they are replaced (ReadAtomic).
 //   - npipe.go: Windows named pipes, where Rex listens there (DialPipe,
 //     PipePath, IsPipe).
+//   - console_windows.go: a Windows pseudo-console for a program
+//     (StartConsole).
 package sys

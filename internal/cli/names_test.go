@@ -370,3 +370,47 @@ func TestRemoveANamesake(t *testing.T) {
 		}
 	})
 }
+
+// Adding a machine lists every agent it has, whatever this computer and
+// the other machines call theirs; an update lists those an agentyard before
+// 0.9.1 left off for their name, and leaves off what was taken off.
+func TestListsAMachinesNamesakes(t *testing.T) {
+	home, user := t.TempDir(), t.TempDir()
+	meshFile := config.MeshFile(home)
+	os.WriteFile(meshFile, []byte("version: 1\nhosts:\n  orb: { url: ssh://orb }\nprojects:\n  web: { path: ~/web }\n  api: { host: orb }\n  docs: { path: ~/docs }\n"), 0o600)
+	list := func(t *testing.T, agents []string, first bool) (listed, unlisted []string) {
+		t.Helper()
+		listed, unlisted, err := listAgentsOf(meshFile, user, "devbox", agents, first)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return listed, unlisted
+	}
+	if err := config.SetHost(meshFile, user, config.Host{Name: "devbox", URL: "ssh://devbox"}); err != nil {
+		t.Fatal(err)
+	}
+	listed, unlisted := list(t, []string{"web", "api", "etl", "orb"}, true)
+	if !slices.Equal(listed, []string{"web", "api", "etl"}) || len(unlisted) != 1 || !strings.HasPrefix(unlisted[0], "orb@devbox (orb is a machine's name") {
+		t.Errorf("listed %v, not %v", listed, unlisted)
+	}
+	m, err := config.LoadMesh(meshFile, user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, key := range map[string]string{"web@devbox": "web@devbox", "api@devbox": "api@devbox", "etl@devbox": "etl", "api@orb": "api", "web": "web"} {
+		a, _ := config.ParseAddress(addr)
+		if p := m.ProjectAt(a); p == nil || p.Key != key {
+			t.Errorf("%s: %+v", addr, p)
+		}
+	}
+	// Taken off this list, and the machine updated: it stays off, unless
+	// its name is one that an older agentyard wouldn't list.
+	for _, addr := range []string{"etl@devbox", "web@devbox"} {
+		if _, err := config.RemoveProject(meshFile, user, addr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if listed, _ := list(t, []string{"web", "api", "etl", "new"}, false); !slices.Equal(listed, []string{"web"}) {
+		t.Errorf("an update listed %v", listed)
+	}
+}

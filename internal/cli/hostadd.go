@@ -289,6 +289,31 @@ type hostAddResult struct {
 	Listed []string
 }
 
+// listAgentsOf lists here the agents that the machine host has: all of
+// them when it's first added (or moved to another folder there). On an
+// update, only those whose name another agent here has: an agentyard
+// before 0.9.1 left those off, and one that was taken off this list on
+// purpose (remove --here) otherwise stays off. unlisted are those that
+// can't be listed, each with why.
+func listAgentsOf(meshFile, userHome, host string, agents []string, first bool) (listed, unlisted []string, err error) {
+	m, err := config.LoadMesh(meshFile, userHome)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, a := range agents {
+		at := config.Address{Name: a, Host: host}
+		if m.ProjectAt(at) != nil || !first && !m.NameUsed(a) {
+			continue
+		}
+		if err := config.AddRemoteProject(meshFile, userHome, a, host); err != nil {
+			unlisted = append(unlisted, at.String()+" ("+firstLine(err.Error())+")")
+			continue
+		}
+		listed = append(listed, a)
+	}
+	return listed, unlisted, nil
+}
+
 // addHost sets up another machine for agentyard over ssh, as its user and
 // never as root: it copies this agentyard (the build for that machine's
 // OS and CPU) into a folder there, runs agentyard setup there, and
@@ -461,16 +486,18 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 		rep.Fail(stepMesh, "", err, "", nil)
 		return res, err
 	}
-	if was == nil || moves {
-		for _, a := range ok.Agents {
-			if config.AddRemoteProject(meshFile, env.UserHome, a, req.Name) == nil { // not one whose name is taken here
-				res.Listed = append(res.Listed, a)
-			}
-		}
+	listed, unlisted, err := listAgentsOf(meshFile, env.UserHome, req.Name, ok.Agents, was == nil || moves)
+	if err != nil {
+		rep.Fail(stepMesh, "", err, "", nil)
+		return res, err
 	}
+	res.Listed = listed
 	msg := "added hosts." + req.Name + " to " + config.AbbrevPath(meshFile, env.UserHome) + ", and " + ok.As + " to " + req.Name + "'s: the daemon links to it"
 	if len(res.Listed) > 0 {
 		msg += ". Its agents are listed here: " + strings.Join(res.Listed, ", ")
+	}
+	if len(unlisted) > 0 {
+		msg += ". Not listed here: " + strings.Join(unlisted, "; ")
 	}
 	rep.OK(stepMesh, msg, nil)
 	env.forgetLeft(req.Target, res.Space)

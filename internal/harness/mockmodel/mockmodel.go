@@ -45,7 +45,9 @@ import (
 	"compress/gzip"
 	"compress/zlib"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,7 +56,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -240,7 +241,7 @@ func Listen(addr string, script Script) (*Server, error) {
 	}
 	s := &Server{
 		script:  script,
-		run:     strconv.FormatInt(time.Now().UnixNano(), 36),
+		run:     runID(),
 		ln:      ln,
 		done:    make(chan struct{}),
 		used:    make([]bool, len(script.Turns)),
@@ -345,6 +346,14 @@ func (s *Server) log(r *Request) {
 	close(s.changed)
 	s.changed = make(chan struct{})
 	s.mu.Unlock()
+}
+
+// runID is a server's part of its ids. Not the time: Windows' clock stands
+// still for up to 16 ms, and two servers started in that time had the same.
+func runID() string {
+	var b [6]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
 }
 
 func (s *Server) id(prefix string) string {

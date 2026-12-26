@@ -1,4 +1,4 @@
-package logx
+package daemon
 
 import (
 	"bytes"
@@ -22,7 +22,7 @@ func event() progress.Event {
 // fields as attributes.
 func TestJSON(t *testing.T) {
 	var buf bytes.Buffer
-	l := New(&buf, Options{})
+	l := newLogger(&buf, logOptions{})
 	l.Info("running", "pid", 42)
 	progress.LogEvent(l, event())
 	l.Debug("hidden")
@@ -43,7 +43,7 @@ func TestJSON(t *testing.T) {
 // A terminal gets readable lines, coloured unless asked not to.
 func TestText(t *testing.T) {
 	var buf bytes.Buffer
-	l := New(&buf, Options{TTY: true})
+	l := newLogger(&buf, logOptions{TTY: true})
 	progress.LogEvent(l, event())
 	l.With("agent", "tessera").Warn("notice: run claude", "until", "15:04")
 	ts := t0.Local().Format("15:04:05.000")
@@ -58,7 +58,7 @@ func TestText(t *testing.T) {
 		t.Error("colour without Color")
 	}
 	buf.Reset()
-	l = New(&buf, Options{TTY: true, Color: true, Level: slog.LevelDebug})
+	l = newLogger(&buf, logOptions{TTY: true, Color: true, Level: slog.LevelDebug})
 	progress.LogEvent(l, event())
 	if !strings.Contains(buf.String(), "\x1b[32m✓\x1b[0m \x1b[1mtessera\x1b[0m \x1b[36mvm\x1b[0m") {
 		t.Errorf("coloured: %q", buf.String())
@@ -66,7 +66,7 @@ func TestText(t *testing.T) {
 }
 
 func TestParseLevel(t *testing.T) {
-	if ParseLevel("debug") != slog.LevelDebug || ParseLevel("") != slog.LevelInfo || ParseLevel("nonsense") != slog.LevelInfo || ParseLevel("WARN") != slog.LevelWarn {
+	if parseLogLevel("debug") != slog.LevelDebug || parseLogLevel("") != slog.LevelInfo || parseLogLevel("nonsense") != slog.LevelInfo || parseLogLevel("WARN") != slog.LevelWarn {
 		t.Error("ParseLevel")
 	}
 }

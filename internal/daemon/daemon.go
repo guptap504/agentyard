@@ -44,7 +44,6 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/listen"
-	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -222,7 +221,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.RexServer == "" {
 		o.RexServer = o.Getenv(EnvRexServer)
 	}
-	lg := logx.New(o.Log, logx.Options{TTY: o.LogTTY, Color: o.LogColor, Level: logx.ParseLevel(o.Getenv(logx.EnvLevel))})
+	lg := newLogger(o.Log, logOptions{TTY: o.LogTTY, Color: o.LogColor, Level: parseLogLevel(o.Getenv(EnvLogLevel))})
 	hub := &progress.Hub{Log: lg}
 	if err := config.SpaceOpen(o.Dir); err != nil {
 		return fmt.Errorf("%s: %w", o.Dir, err)

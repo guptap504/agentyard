@@ -1,8 +1,9 @@
-// Package logx makes the daemon's structured logger (log/slog): JSON Lines
-// when the log is a file (agentyardd.log, for jq and tools), and readable
-// text, coloured unless NO_COLOR, when `agentyard daemon` runs on a
-// terminal.
-package logx
+// The log: newLogger makes the daemon's structured logger (log/slog): JSON
+// Lines when the log is a file (agentyardd.log, for jq and tools), and
+// readable text, coloured unless NO_COLOR, when `agentyard daemon` runs on
+// a terminal.
+
+package daemon
 
 import (
 	"context"
@@ -16,18 +17,18 @@ import (
 	"time"
 )
 
-// EnvLevel sets the level: debug, info (default), warn or error.
-const EnvLevel = "AGENTYARD_LOG_LEVEL"
+// EnvLogLevel sets the level: debug, info (default), warn or error.
+const EnvLogLevel = "AGENTYARD_LOG_LEVEL"
 
-// Options say how to log.
-type Options struct {
+// logOptions say how to log.
+type logOptions struct {
 	TTY   bool // text for people instead of JSON
 	Color bool // ANSI colour (TTY only)
 	Level slog.Level
 }
 
-// ParseLevel reads a level name; "" and unknown names are info.
-func ParseLevel(s string) slog.Level {
+// parseLogLevel reads a level name; "" and unknown names are info.
+func parseLogLevel(s string) slog.Level {
 	var l slog.Level
 	if err := l.UnmarshalText([]byte(strings.TrimSpace(s))); err != nil {
 		return slog.LevelInfo
@@ -35,8 +36,8 @@ func ParseLevel(s string) slog.Level {
 	return l
 }
 
-// New returns a logger writing to w.
-func New(w io.Writer, o Options) *slog.Logger {
+// newLogger returns a logger writing to w.
+func newLogger(w io.Writer, o logOptions) *slog.Logger {
 	if !o.TTY {
 		return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: o.Level}))
 	}
@@ -70,20 +71,20 @@ func (h *textHandler) WithGroup(name string) slog.Handler {
 }
 
 const (
-	reset  = "\x1b[0m"
-	bold   = "\x1b[1m"
-	dim    = "\x1b[2m"
-	red    = "\x1b[31m"
-	green  = "\x1b[32m"
-	yellow = "\x1b[33m"
-	cyan   = "\x1b[36m"
+	ansiReset  = "\x1b[0m"
+	ansiBold   = "\x1b[1m"
+	ansiDim    = "\x1b[2m"
+	ansiRed    = "\x1b[31m"
+	ansiGreen  = "\x1b[32m"
+	ansiYellow = "\x1b[33m"
+	ansiCyan   = "\x1b[36m"
 )
 
 func (h *textHandler) paint(style, s string) string {
 	if !h.color || s == "" || style == "" {
 		return s
 	}
-	return style + s + reset
+	return style + s + ansiReset
 }
 
 func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
@@ -98,33 +99,33 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 		return "", false
 	}
 	var b strings.Builder
-	b.WriteString(h.paint(dim, r.Time.Local().Format("15:04:05.000")) + " ")
+	b.WriteString(h.paint(ansiDim, r.Time.Local().Format("15:04:05.000")) + " ")
 	agent, hasAgent := get("agent")
 	step, hasStep := get("step")
 	status, hasStatus := get("status")
 	used := map[string]bool{}
 	if hasAgent && hasStep && hasStatus {
-		mark, style := "·", dim
+		mark, style := "·", ansiDim
 		switch status {
 		case "start":
-			mark, style = "→", cyan
+			mark, style = "→", ansiCyan
 		case "ok":
-			mark, style = "✓", green
+			mark, style = "✓", ansiGreen
 		case "fail":
-			mark, style = "✗", red
+			mark, style = "✗", ansiRed
 		case "skip":
 			mark = "–"
 		}
-		b.WriteString(h.paint(style, mark) + " " + h.paint(bold, agent) + " " + h.paint(cyan, step) + "  ")
+		b.WriteString(h.paint(style, mark) + " " + h.paint(ansiBold, agent) + " " + h.paint(ansiCyan, step) + "  ")
 		msg := r.Message
 		if status == "fail" {
-			msg = h.paint(red, msg)
+			msg = h.paint(ansiRed, msg)
 		}
 		b.WriteString(msg)
 		if ms, ok := get("elapsed_ms"); ok {
 			var n int64
 			fmt.Sscan(ms, &n)
-			b.WriteString("  " + h.paint(dim, dur(time.Duration(n)*time.Millisecond)))
+			b.WriteString("  " + h.paint(ansiDim, logDur(time.Duration(n)*time.Millisecond)))
 		}
 		for _, k := range []string{"agent", "step", "status", "elapsed_ms", "op"} {
 			used[k] = true
@@ -134,15 +135,15 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 		style := ""
 		switch {
 		case r.Level >= slog.LevelError:
-			style = red
+			style = ansiRed
 		case r.Level >= slog.LevelWarn:
-			style = yellow
+			style = ansiYellow
 		case r.Level < slog.LevelInfo:
-			style = dim
+			style = ansiDim
 		}
 		b.WriteString(h.paint(style, fmt.Sprintf("%-5s", lv)) + " ")
 		if hasAgent {
-			b.WriteString(h.paint(bold, agent) + ": ")
+			b.WriteString(h.paint(ansiBold, agent) + ": ")
 			used["agent"] = true
 		}
 		b.WriteString(r.Message)
@@ -152,10 +153,10 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 		if used[a.Key] {
 			continue
 		}
-		rest = append(rest, a.Key+"="+value(a.Value))
+		rest = append(rest, a.Key+"="+logValue(a.Value))
 	}
 	if len(rest) > 0 {
-		b.WriteString("  " + h.paint(dim, strings.Join(rest, " ")))
+		b.WriteString("  " + h.paint(ansiDim, strings.Join(rest, " ")))
 	}
 	b.WriteString("\n")
 	h.mu.Lock()
@@ -164,7 +165,7 @@ func (h *textHandler) Handle(_ context.Context, r slog.Record) error {
 	return err
 }
 
-func value(v slog.Value) string {
+func logValue(v slog.Value) string {
 	v = v.Resolve()
 	switch v.Kind() {
 	case slog.KindString:
@@ -181,7 +182,7 @@ func value(v slog.Value) string {
 	return v.String()
 }
 
-func dur(d time.Duration) string {
+func logDur(d time.Duration) string {
 	if d < time.Minute {
 		return fmt.Sprintf("%.1fs", d.Seconds())
 	}

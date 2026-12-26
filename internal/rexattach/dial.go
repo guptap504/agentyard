@@ -25,9 +25,6 @@ func RegisterDialer(name string, dial DialFunc) string {
 	return addr
 }
 
-// UnregisterDialer takes back an address RegisterDialer gave.
-func UnregisterDialer(addr string) { dialers.Delete(addr) }
-
 func dialerOf(addr string) (DialFunc, bool) {
 	if !strings.HasPrefix(addr, pipeScheme) {
 		return nil, false

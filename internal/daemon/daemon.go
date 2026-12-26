@@ -1521,16 +1521,3 @@ func ServeAnswers(p *swapproxy.Proxy, home string, client *http.Client) error {
 	}
 	return nil
 }
-
-func fileExists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
-}
-
-// short is a harness's short label ("Claude"), or its name.
-func short(name string) string {
-	if a, ok := harness.Get(name); ok {
-		return a.Info().Short
-	}
-	return name
-}

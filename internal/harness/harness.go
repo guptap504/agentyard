@@ -149,15 +149,6 @@ func Shorts() []string {
 	return out
 }
 
-// NamesOf are the names of as.
-func NamesOf(as []Adapter) []string {
-	out := make([]string, len(as))
-	for i, a := range as {
-		out[i] = a.Info().Name
-	}
-	return out
-}
-
 // Runs reports whether a runs under isolation.
 func Runs(a Adapter, isolation string) bool { return slices.Contains(a.Info().Isolations, isolation) }
 

@@ -213,12 +213,9 @@ func (w *world) isolationAndLogin(c cell, dialog string) error {
 	return nil
 }
 
-func (w *world) keyFile(c cell) string {
-	if c.Host != "" && !w.far.win {
-		return w.far.typed(w.far.in("p", "key."+c.Harness))
-	}
-	return w.in("p", "key."+c.Harness)
-}
+// keyFile is on this computer for an agent on another machine too: the form
+// offers to keep its key here first.
+func (w *world) keyFile(c cell) string { return w.in("p", "key."+c.Harness) }
 
 // add checks the form and presses Add.
 func (w *world) add(c cell) error {

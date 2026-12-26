@@ -308,8 +308,6 @@ func (env Env) liveOf(ctx context.Context, addr string) (*registry.Live, error) 
 	return &l, nil
 }
 
-func short(sha string) string { return sha[:min(len(sha), 12)] }
-
 // runBuild is `agentyard build [project]`: build missing templates ahead of
 // the next spawn. It builds in this process (no daemon needed) and shows
 // the same progress events a spawn's build does.

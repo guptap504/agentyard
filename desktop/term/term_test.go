@@ -3,7 +3,6 @@ package term
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -784,23 +783,6 @@ func TestCloseAnytime(t *testing.T) {
 		case <-tm.Done():
 		case <-time.After(5 * time.Second):
 			t.Fatal("not done")
-		}
-	}
-}
-
-// The colors are the web terminal's, while gui/ has one.
-func TestThemesAreTheWebs(t *testing.T) {
-	for ours, theirs := range map[string]string{"theme-dark.json": "theme.json", "theme-light.json": "theme-light.json"} {
-		b, err := os.ReadFile("../../gui/frontend/src/term/" + theirs)
-		if err != nil {
-			t.Skip("no gui/")
-		}
-		a, _ := os.ReadFile(ours)
-		var x, y map[string]string
-		json.Unmarshal(a, &x)
-		json.Unmarshal(b, &y)
-		if fmt.Sprint(x) != fmt.Sprint(y) {
-			t.Errorf("%s is not %s", ours, theirs)
 		}
 	}
 }

@@ -15,7 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
-// GUI is what the desktop app (gui/) drives: the ui.Backend, plus what its terminals need: where an agent's windows are,
+// GUI is what the desktop app (desktop/) drives: the ui.Backend, plus what its terminals need: where an agent's windows are,
 // and new shells.
 type GUI struct {
 	b       *uiBackend

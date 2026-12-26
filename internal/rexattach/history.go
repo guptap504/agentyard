@@ -8,7 +8,7 @@ import (
 )
 
 // History is how many lines of scrollback an attach paints by default:
-// as many as the app's terminal keeps (gui/frontend/src/term/widget.ts).
+// the app's terminal keeps as many (desktop/term's scrollback).
 const History = 10000
 
 // maxReply is the most a format or blob_read reply carries (960 KiB):

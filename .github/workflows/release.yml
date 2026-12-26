@@ -94,8 +94,9 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  # On a throwaway runner: the setup installs over the last Wails version
-  # with a program of it running, again over itself, and uninstalls whole.
+  # On a throwaway runner: the setup installs over 0.8.5 (the last version of
+  # the app before this one) with a program of it running, again over itself,
+  # and uninstalls whole.
   windows:
     name: Windows setup
     needs: build

@@ -43,9 +43,11 @@ type fakeLocal struct {
 	canceled  map[string]bool // the sender's id → cancelled before it ended
 	kills     []string
 	progress  []ProgressParams
-	steps     []string // host: agent step status
-	noLogin   bool     // Login refuses, and Forwards says no
-	told      []string // host: what it said of its logins (Forwarding)
+	steps     []string      // host: agent step status
+	noLogin   bool          // Login refuses, and Forwards says no
+	slowYes   time.Duration // Forwards takes this long to say yes
+	asked     int           // how often Forwards was called
+	told      []string      // host: what it said of its logins (Forwarding)
 	cards     []Card
 	owner     map[string]bool // the last Cards call's owner, by host
 	peerCards map[string][]Card
@@ -90,8 +92,13 @@ func (f *fakeLocal) Task(host string, p TaskParams) (TaskAck, error) {
 
 func (f *fakeLocal) Forwards(string) bool {
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	return !f.noLogin
+	on, slow := !f.noLogin, f.slowYes
+	f.asked++
+	f.mu.Unlock()
+	if on {
+		time.Sleep(slow)
+	}
+	return on
 }
 
 func (f *fakeLocal) Forwarding(host string, on bool) {
@@ -934,6 +941,23 @@ func TestLoginForwardedOnlyByTheDialer(t *testing.T) {
 	if _, _, err := p.b.Login(ctx, "", lp); err == nil || errors.Is(err, ErrAway) || !strings.Contains(err.Error(), "doesn't forward") {
 		t.Errorf("refused: %v", err)
 	}
+	// Changed again while the last change is still being said: the last one
+	// said is what holds.
+	set := func(no bool) {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		p.la.noLogin, p.la.slowYes, p.la.asked = no, 200*time.Millisecond, 0
+		go p.a.ForwardsChanged()
+	}
+	set(false)
+	waitUntil(t, 5*time.Second, "a to be asked", func() bool {
+		p.la.mu.Lock()
+		defer p.la.mu.Unlock()
+		return p.la.asked > 0
+	})
+	set(true)
+	told("a true", "a false", "a true", "a false")
+
 	p.la.mu.Lock()
 	told2 := slices.Clone(p.la.told)
 	p.la.mu.Unlock()

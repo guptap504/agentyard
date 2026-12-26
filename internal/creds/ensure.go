@@ -146,13 +146,15 @@ func (pr *Projector) FillKey(ctx context.Context, s *spec.Spec, file string) err
 	if err != nil {
 		return err
 	}
-	if err := noteKeyCopy(pr.Home, file, ref); err != nil {
-		return err
-	}
-	if err := rewriteHeader(file, string(key)); err != nil {
-		return err
-	}
-	return sys.WriteAtomic(file, key, 0o600)
+	return aloneWithKeys(pr.Home, func() error {
+		if err := noteKeyCopy(pr.Home, file, ref); err != nil {
+			return err
+		}
+		if err := rewriteHeader(file, string(key)); err != nil {
+			return err
+		}
+		return sys.WriteAtomic(file, key, 0o600)
+	})
 }
 
 // writeHeader writes a Header credential's header value (its secret as

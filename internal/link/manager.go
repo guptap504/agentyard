@@ -243,7 +243,7 @@ func (m *Manager) sync(ctx context.Context) {
 			if s := p.cur; s != nil {
 				go func() {
 					if s.dialed { // what it has of our logins goes with it
-						s.tellForwards(false)
+						s.tellForwards(func() bool { return false })
 					}
 					s.close(fmt.Errorf("%s was removed from hosts:", name))
 				}()
@@ -639,7 +639,7 @@ func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b
 		}
 		m.o.Local.LinkChanged(p.name, true)
 		if s.dialed {
-			s.tellForwards(m.o.Local.Forwards(p.name))
+			s.tellForwards(func() bool { return m.o.Local.Forwards(p.name) })
 		}
 		m.sendSnapshot(p, s)
 	}()
@@ -1413,15 +1413,20 @@ func (m *Manager) ForwardsChanged() {
 	}
 	m.mu.Unlock()
 	for name, s := range to {
-		go s.tellForwards(m.o.Local.Forwards(name))
+		go s.tellForwards(func() bool { return m.o.Local.Forwards(name) })
 	}
 }
 
 // tellForwards tells the host at the other end whether we forward our logins
 // to it, and waits a moment for it to have acted on it. One from before
-// this doesn't know the question, and keeps what it has.
-func (s *session) tellForwards(on bool) {
+// this doesn't know the question, and keeps what it has. It says one at a
+// time, and what holds as it says it: said at once, as a link comes up and
+// the setting changes, the older answer could arrive last, and stay.
+func (s *session) tellForwards(on func() bool) {
+	s.telling.Lock()
+	defer s.telling.Unlock()
+	now := on()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	_, _ = s.call(ctx, MethodForwards, ForwardsParams{On: on})
+	_, _ = s.call(ctx, MethodForwards, ForwardsParams{On: now})
 }

@@ -50,6 +50,8 @@ type session struct {
 	pending map[string]func(*wire.Message, error)
 	nextID  int64
 
+	telling sync.Mutex // tellForwards
+
 	q         chan *wire.Message
 	work      chan *wire.Message // requests and notifications for the worker, in order
 	done      chan struct{}

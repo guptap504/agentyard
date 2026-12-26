@@ -83,8 +83,10 @@ func keyList(home string, own []string) (list []string, there bool, err error) {
 	return list, false, nil
 }
 
-// editKeyList changes the list, alone in doing so.
-func editKeyList(home string, own []string, edit func([]string) []string) error {
+// aloneWithKeys runs fn while nobody else changes the list or the copies: a
+// copy is made or deleted together with its line in the list, or one made as
+// it's deleted would be off the list, and so pass for the user's own.
+func aloneWithKeys(home string, fn func() error) error {
 	dir := filepath.Join(home, "secrets")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -98,6 +100,11 @@ func editKeyList(home string, own []string, edit func([]string) []string) error 
 		return err
 	}
 	defer sys.Unlock(f)
+	return fn()
+}
+
+// editKeyList changes the list, in aloneWithKeys.
+func editKeyList(home string, own []string, edit func([]string) []string) error {
 	list, there, err := keyList(home, own)
 	if err != nil {
 		return err
@@ -111,11 +118,11 @@ func editKeyList(home string, own []string, edit func([]string) []string) error 
 	if err != nil {
 		return err
 	}
-	return sys.WriteAtomic(filepath.Join(dir, keyCopies), append(b, '\n'), 0o600)
+	return sys.WriteAtomic(filepath.Join(home, "secrets", keyCopies), append(b, '\n'), 0o600)
 }
 
 // noteKeyCopy writes down, before the copy is made, that file is one; or,
-// when the key is kept in that very file, that it isn't.
+// when the key is kept in that very file, that it isn't. In aloneWithKeys.
 func noteKeyCopy(home, file string, ref config.SecretRef) error {
 	name := filepath.Base(file)
 	users := isOneOf(file, refFile(ref))
@@ -202,26 +209,31 @@ func DropKeyCopies(home string, own []string, drop func(KeyCopy) bool) ([]KeyCop
 	if err != nil {
 		return nil, err
 	}
+	// drop may take a while (it looks at what runs), so it's asked before.
+	all = slices.DeleteFunc(all, func(c KeyCopy) bool { return !drop(c) })
+	if len(all) == 0 {
+		return nil, nil
+	}
 	var gone []KeyCopy
-	var errs []error
-	for _, c := range all {
-		if !drop(c) {
-			continue
+	err = aloneWithKeys(home, func() error {
+		var errs []error
+		for _, c := range all {
+			if err := os.Remove(c.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+				continue
+			}
+			gone = append(gone, c)
 		}
-		if err := os.Remove(c.File); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
-			continue
+		if len(gone) > 0 {
+			errs = append(errs, editKeyList(home, own, func(l []string) []string {
+				return slices.DeleteFunc(l, func(x string) bool {
+					return slices.ContainsFunc(gone, func(c KeyCopy) bool { return filepath.Base(c.File) == x })
+				})
+			}))
 		}
-		gone = append(gone, c)
-	}
-	if len(gone) > 0 {
-		errs = append(errs, editKeyList(home, own, func(l []string) []string {
-			return slices.DeleteFunc(l, func(x string) bool {
-				return slices.ContainsFunc(gone, func(c KeyCopy) bool { return filepath.Base(c.File) == x })
-			})
-		}))
-	}
-	return gone, errors.Join(errs...)
+		return errors.Join(errs...)
+	})
+	return gone, err
 }
 
 // OwnKeyCopy reports whether c is what s's current settings have it use.
@@ -237,5 +249,7 @@ func ListKeyCopies(home string, own []string) error {
 	if _, err := os.Stat(filepath.Join(home, "secrets")); err != nil {
 		return nil
 	}
-	return editKeyList(home, own, func(l []string) []string { return l })
+	return aloneWithKeys(home, func() error {
+		return editKeyList(home, own, func(l []string) []string { return l })
+	})
 }

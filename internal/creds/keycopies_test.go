@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -80,6 +81,34 @@ func TestKeyCopies(t *testing.T) {
 	for _, at := range []string{mine, self, outside, in("a2a-token")} {
 		if b, err := os.ReadFile(at); err != nil || string(b) == "" {
 			t.Errorf("the user's own %s: %v", at, err)
+		}
+	}
+}
+
+// A copy that's made as copies are deleted is one that's listed, or none: off
+// the list it would pass for the user's own, and never be deleted.
+func TestKeyCopyMadeWhileDropped(t *testing.T) {
+	home := t.TempDir()
+	at := filepath.Join(home, "secrets", "web"+harness.Default().Auth().KeyFile)
+	s := &spec.Spec{Name: "web", Harness: harness.DefaultName(), Auth: spec.Auth{Mode: spec.AuthAPIKey,
+		APIKey: &config.SecretRef{Scheme: "file", Name: putKey(t, filepath.Join(home, "key"))}}}
+	for i := range 60 {
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() {
+				if err := (&Projector{Home: home}).FillKey(context.Background(), s, at); err != nil {
+					t.Error(err)
+				}
+			})
+			wg.Go(func() {
+				if _, err := DropKeyCopies(home, nil, func(KeyCopy) bool { return true }); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+		if _, err := os.Stat(at); err == nil && !isCopy(home, at) {
+			t.Fatalf("round %d: a copy that isn't listed", i)
 		}
 	}
 }

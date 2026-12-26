@@ -203,6 +203,33 @@ func (w *world) settle() error {
 	return nil
 }
 
+// helper says that a goroutine is one of MyGo's that draw on several cores:
+// they're the program's, started the first time a frame needs that many and
+// kept from then on (raster.hire), whichever app drew it.
+func helper(stack string) bool { return strings.Contains(stack, "internal/raster.help") }
+
+// all are the stacks of every goroutine.
+func all() []string {
+	b := make([]byte, 1<<20)
+	for {
+		if n := runtime.Stack(b, true); n < len(b) {
+			return strings.Split(string(b[:n]), "\n\n")
+		}
+		b = make([]byte, 2*len(b))
+	}
+}
+
+// goroutines is how many there are, but for MyGo's helpers.
+func goroutines() int { return len(slices.DeleteFunc(all(), helper)) }
+
+// leftover are the goroutines but the test's own and MyGo's helpers, whatever
+// they're in: one left by an app may be in no code of ours.
+func leftover() string {
+	return strings.Join(slices.DeleteFunc(all(), func(g string) bool {
+		return helper(g) || strings.Contains(g, "monkey.play") || strings.Contains(g, "testing.(*T).Run") || strings.Contains(g, "testing.tRunner")
+	}), "\n\n")
+}
+
 // stacks are the app's goroutines.
 func stacks() string {
 	b := make([]byte, 1<<20)
@@ -612,6 +639,22 @@ func (w *world) calm() error {
 	if terms > 8 {
 		return fmt.Errorf("%d terminals are kept", terms)
 	}
+	// The keyboard stays where it's put: frames alone don't move it, as a
+	// function that runs after each of them would (ui.AfterFrame in a
+	// handler).
+	for _, name := range []string{"Hide the sidebar", "Show the sidebar"} {
+		if w.Focus(name) != nil {
+			continue
+		}
+		for range 3 {
+			w.Frame()
+		}
+		if !w.Focused(name) {
+			return fmt.Errorf("the keyboard, given to %q, is taken from it as frames go by: it's at %s", name, keyboard(w.Rig))
+		}
+		w.App.ToView()
+		break
+	}
 	w.answer.Store(9)
 	return w.steady()
 }
@@ -653,7 +696,7 @@ func guard(fn func() error) (err error) {
 // play starts an app, does the steps, and gives those done and what went
 // wrong. more, unless nil, makes further ones.
 func play(s Start, dir string, steps []Step, more func(w *world, i int) (Step, bool)) (done []Step, err error) {
-	before := runtime.NumGoroutine()
+	before := goroutines()
 	var w *world
 	// What never comes back can't be shrunk or gone on from.
 	at := Step{Do: "open"}
@@ -700,9 +743,9 @@ func play(s Start, dir string, steps []Step, more func(w *world, i int) (Step, b
 		err = e
 	}
 	if err == nil {
-		for end := time.Now().Add(5 * time.Second); runtime.NumGoroutine() > before; time.Sleep(time.Millisecond) {
+		for end := time.Now().Add(5 * time.Second); goroutines() > before; time.Sleep(time.Millisecond) {
 			if time.Now().After(end) {
-				return done, fmt.Errorf("%d goroutines are left of an app that closed\n%s", runtime.NumGoroutine()-before, stacks())
+				return done, fmt.Errorf("%d goroutines are left of an app that closed\n%s", goroutines()-before, leftover())
 			}
 		}
 	}

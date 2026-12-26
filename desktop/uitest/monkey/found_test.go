@@ -611,3 +611,20 @@ func TestTabsScrollAwayFromTheOneShown(t *testing.T) {
 		t.Errorf("the tabs are at %v after scrolling to their start: they went back to the one shown", at)
 	}
 }
+
+// MyGo's helpers that draw on several cores are the program's: started the
+// first time a frame needs them, by whichever app draws it, and kept. They
+// aren't left by an app that closed.
+func TestDrawingHelpersArentTheApps(t *testing.T) {
+	s := Start{Seed: 1, Mesh: "sample", Mac: true, Width: 2560, Height: 1440}
+	_, err := play(s, t.TempDir(), nil, func(w *world, i int) (Step, bool) {
+		if i > 0 {
+			return Step{}, false
+		}
+		w.Image() // a large picture is drawn by all of them
+		return Step{Do: "calm"}, true
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}

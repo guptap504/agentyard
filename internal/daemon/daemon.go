@@ -41,7 +41,6 @@ import (
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/flock"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
@@ -57,6 +56,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/template"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -776,10 +776,10 @@ func Held(dir string) bool {
 		return false
 	}
 	defer f.Close()
-	if flock.TryLock(f) != nil {
+	if sys.TryLock(f) != nil {
 		return true
 	}
-	_ = flock.Unlock(f)
+	_ = sys.Unlock(f)
 	return false
 }
 
@@ -789,7 +789,7 @@ func lockPID(dir string) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := flock.TryLock(f); err != nil {
+	if err := sys.TryLock(f); err != nil {
 		b, _ := os.ReadFile(PIDFile(dir))
 		f.Close()
 		return nil, fmt.Errorf("an agentyard daemon is already running for %s (pid %s)", dir, string(b))

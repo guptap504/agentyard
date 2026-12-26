@@ -12,9 +12,9 @@ import (
 
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/flock"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // An agent with an API key has a copy of it in the secrets folder
@@ -96,14 +96,14 @@ func editKeyList(home string, own []string, edit func([]string) []string) error 
 	}
 	defer f.Close()
 	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if err = flock.TryLock(f); err == nil {
+		if err = sys.TryLock(f); err == nil {
 			break
 		}
 		if time.Now().After(end) {
 			return err
 		}
 	}
-	defer flock.Unlock(f)
+	defer sys.Unlock(f)
 	list, there, err := keyList(home, own)
 	if err != nil {
 		return err

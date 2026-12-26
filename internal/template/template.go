@@ -21,11 +21,11 @@ import (
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/flock"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/memory"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Marker is the file init.sh writes once the toolchain is installed.
@@ -274,14 +274,14 @@ func TryLock(templates, hash string) (unlock func(), ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := flock.TryLock(f); err != nil {
+	if err := sys.TryLock(f); err != nil {
 		f.Close()
-		if errors.Is(err, flock.ErrBusy) {
+		if errors.Is(err, sys.ErrLocked) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	return func() { flock.Unlock(f); f.Close() }, true, nil
+	return func() { sys.Unlock(f); f.Close() }, true, nil
 }
 
 // Building reports whether a build of hash holds its lock now.
@@ -444,14 +444,14 @@ func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (fu
 		return nil, err
 	}
 	for told := false; ; told = true {
-		err = flock.TryLock(f)
+		err = sys.TryLock(f)
 		if err == nil {
 			break
 		}
 		if !told {
 			waiting()
 		}
-		if !errors.Is(err, flock.ErrBusy) {
+		if !errors.Is(err, sys.ErrLocked) {
 			f.Close()
 			m.Unlock()
 			return nil, err
@@ -465,7 +465,7 @@ func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (fu
 		}
 	}
 	return func() {
-		flock.Unlock(f)
+		sys.Unlock(f)
 		f.Close()
 		m.Unlock()
 	}, nil

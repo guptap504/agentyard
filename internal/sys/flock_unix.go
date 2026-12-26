@@ -1,6 +1,6 @@
 //go:build unix
 
-package flock
+package sys
 
 import (
 	"errors"
@@ -13,7 +13,7 @@ import (
 func TryLock(f *os.File) error {
 	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		return ErrBusy
+		return ErrLocked
 	}
 	return err
 }

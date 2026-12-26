@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Every edit of mesh.yaml reads it, works out the new text and replaces
@@ -101,10 +101,10 @@ func lockMeshFile(path string) (func(), error) {
 		return func() {}, nil // a folder that can't be written: the write says so better
 	}
 	for end := time.Now().Add(lockWait); ; time.Sleep(10 * time.Millisecond) {
-		switch err := flock.TryLock(f); {
+		switch err := sys.TryLock(f); {
 		case err == nil:
-			return func() { _ = flock.Unlock(f); f.Close() }, nil
-		case !errors.Is(err, flock.ErrBusy):
+			return func() { _ = sys.Unlock(f); f.Close() }, nil
+		case !errors.Is(err, sys.ErrLocked):
 			return func() { f.Close() }, nil // no locks on this file system
 		case time.Now().After(end):
 			f.Close()

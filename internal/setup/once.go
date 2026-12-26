@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // installs holds a one-place channel per home and program being installed.
@@ -38,10 +38,10 @@ func alone(ctx context.Context, home string) (done func(), err error) {
 		return nil, err
 	}
 	for {
-		switch err := flock.TryLock(f); {
+		switch err := sys.TryLock(f); {
 		case err == nil:
-			return func() { _ = flock.Unlock(f); f.Close() }, nil
-		case !errors.Is(err, flock.ErrBusy):
+			return func() { _ = sys.Unlock(f); f.Close() }, nil
+		case !errors.Is(err, sys.ErrLocked):
 			f.Close()
 			return nil, err
 		}

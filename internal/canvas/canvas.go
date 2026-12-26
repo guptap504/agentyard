@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/atomicfile"
-	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // File is the scene's file name in the agent's state dir.
@@ -284,7 +284,7 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 	}
 	defer lf.Close()
 	for {
-		if err = flock.TryLock(lf); err == nil {
+		if err = sys.TryLock(lf); err == nil {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -292,7 +292,7 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	defer flock.Unlock(lf)
+	defer sys.Unlock(lf)
 	s, err := read(root)
 	if errors.Is(err, ErrBroken) {
 		// Nobody can draw on it again: put it aside, whole, so that what's

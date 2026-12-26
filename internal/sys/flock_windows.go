@@ -1,4 +1,4 @@
-package flock
+package sys
 
 import (
 	"errors"
@@ -17,7 +17,7 @@ func lockAt() *windows.Overlapped { return &windows.Overlapped{OffsetHigh: 0x7ff
 func TryLock(f *os.File) error {
 	err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, lockAt())
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
-		return ErrBusy
+		return ErrLocked
 	}
 	return err
 }

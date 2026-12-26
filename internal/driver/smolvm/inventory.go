@@ -1,7 +1,7 @@
 package smolvm
 
 import (
-	"github.com/guptap504/agentyard/internal/flock"
+	"github.com/guptap504/agentyard/internal/sys"
 
 	"context"
 	"crypto/sha256"
@@ -168,14 +168,14 @@ func LockSeeds(cache string) (unlock func(), ok bool, err error) {
 	if err != nil {
 		return nil, false, err
 	}
-	if err := flock.TryLock(f); err != nil {
+	if err := sys.TryLock(f); err != nil {
 		f.Close()
-		if errors.Is(err, flock.ErrBusy) {
+		if errors.Is(err, sys.ErrLocked) {
 			return nil, false, nil
 		}
 		return nil, false, err
 	}
-	return func() { flock.Unlock(f); f.Close() }, true, nil
+	return func() { sys.Unlock(f); f.Close() }, true, nil
 }
 
 // DigestKey is the name of the file in .digests where smolvm caches the

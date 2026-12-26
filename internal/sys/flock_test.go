@@ -1,4 +1,4 @@
-package flock
+package sys
 
 import (
 	"errors"
@@ -23,7 +23,7 @@ func TestTryLock(t *testing.T) {
 	if err := TryLock(a); err != nil {
 		t.Fatalf("first lock: %v", err)
 	}
-	if err := TryLock(b); !errors.Is(err, ErrBusy) {
+	if err := TryLock(b); !errors.Is(err, ErrLocked) {
 		t.Fatalf("second lock while held = %v, want ErrBusy", err)
 	}
 	if err := Unlock(a); err != nil {

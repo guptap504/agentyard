@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -166,7 +167,7 @@ func (s *Spec) InitScript() (string, error) {
 	if len(s.Toolchain.MCPPackages) > 0 {
 		args := make([]string, len(s.Toolchain.MCPPackages))
 		for i, p := range s.Toolchain.MCPPackages {
-			args[i] = shellQuote(p)
+			args[i] = harness.ShellQuote(p)
 		}
 		fmt.Fprintf(&b, "npm install -g %s\n", strings.Join(args, " "))
 	}
@@ -241,10 +242,10 @@ func RexLayerScript(version string) (string, error) {
 	var b strings.Builder
 	b.WriteString("# Rex server layer (rex: vm): Rex " + version + " for linux/arm64, sha-pinned.\n")
 	fmt.Fprintf(&b, "deb=%s/%s\n", RexDebMount, name)
-	fmt.Fprintf(&b, "if [ ! -f \"$deb\" ]; then deb=/tmp/%s; curl -fsSL -o \"$deb\" %s; fi\n", name, shellQuote(RexDebURL(version)))
+	fmt.Fprintf(&b, "if [ ! -f \"$deb\" ]; then deb=/tmp/%s; curl -fsSL -o \"$deb\" %s; fi\n", name, harness.ShellQuote(RexDebURL(version)))
 	fmt.Fprintf(&b, "echo \"%s  $deb\" | sha256sum -c -\n", sha)
 	b.WriteString("dpkg -i \"$deb\" >/dev/null\nrm -f /tmp/" + name + "\n")
-	fmt.Fprintf(&b, "rex version | grep -F %s\n", shellQuote("rex "+version))
+	fmt.Fprintf(&b, "rex version | grep -F %s\n", harness.ShellQuote("rex "+version))
 	b.WriteString("install -d -m 0700 /root/.local /root/.local/state /root/.local/state/rex\n")
 	b.WriteString("cat > " + AgentLogin + " <<'AGENTYARD_EOF'\n" + agentLoginScript + "AGENTYARD_EOF\n")
 	b.WriteString("chmod 0755 " + AgentLogin + "\n")

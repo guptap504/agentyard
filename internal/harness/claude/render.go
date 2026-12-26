@@ -171,7 +171,7 @@ func writeKeyLogin(d harness.Dir, ph, kind string) error {
 		if ph == "" {
 			return errors.New("no credential placeholder to render")
 		}
-		cur["apiKeyHelper"] = "echo " + shellQuote(ph) + helperMark
+		cur["apiKeyHelper"] = "echo " + harness.ShellQuote(ph) + helperMark
 		changed = true
 	case harness.KindBearer:
 		if ph == "" {

@@ -46,7 +46,6 @@ package copilot
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -471,11 +470,11 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 			purpose += ", copilotUrl " + DefaultEndpoint + " (an individual plan's; name a business or enterprise one with auth: { copilot: { endpoint: … } })"
 		}
 	}
-	settings, err := marshal(st)
+	settings, err := harness.IndentJSON(st)
 	if err != nil {
 		return nil, err
 	}
-	config, err := marshal(map[string]any{"trustedFolders": []string{in.Workdir}})
+	config, err := harness.IndentJSON(map[string]any{"trustedFolders": []string{in.Workdir}})
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +521,7 @@ func hooksJSON(exe string) (string, error) {
 		h := map[string]any{"type": "command", "bash": cmd, "powershell": powershell(cmd), "timeoutSec": 10}
 		hooks[ev] = []any{h}
 	}
-	return marshal(map[string]any{"version": 1, "hooks": hooks})
+	return harness.IndentJSON(map[string]any{"version": 1, "hooks": hooks})
 }
 
 // powershell is a command line for PowerShell, which runs a quoted
@@ -555,19 +554,7 @@ func mcpJSON(in harness.Input) (string, error) {
 			servers[m.Name] = srv
 		}
 	}
-	return marshal(map[string]any{"mcpServers": servers})
-}
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return harness.IndentJSON(map[string]any{"mcpServers": servers})
 }
 
 func knownVersions() []string {

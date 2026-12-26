@@ -267,13 +267,13 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		OverrideCommand:     true, ShutdownAction: "none",
 		ContainerEnv: cenv, RunArgs: run,
 	}
-	relayJSON, err := marshal(relay)
+	relayJSON, err := harness.IndentJSON(relay)
 	if err != nil {
 		return nil, err
 	}
 	// agentyard.create hashes everything the container is made with, so a
 	// change to any of it recreates the container at the next start.
-	pre, err := marshal(dc)
+	pre, err := harness.IndentJSON(dc)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 		dc.RunArgs = append(dc.RunArgs, "--label", k+"="+labels[k])
 	}
 	dc.RunArgs = append(dc.RunArgs, "--label", LabelHome+"="+HomeID(env.Dir))
-	dcJSON, err := marshal(dc)
+	dcJSON, err := harness.IndentJSON(dc)
 	if err != nil {
 		return nil, err
 	}
@@ -301,7 +301,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 				sh.Dirs = append(sh.Dirs, SharedDir{b[0], b[2] != "ro"})
 			}
 		}
-		shJSON, err := marshal(sh)
+		shJSON, err := harness.IndentJSON(sh)
 		if err != nil {
 			return nil, err
 		}

@@ -32,7 +32,6 @@
 package codex
 
 import (
-	"encoding/json"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -251,7 +250,7 @@ tar -xzf "/tmp/$f" -C /opt/codex --exclude=codex-resources/voice
 rm -f "/tmp/$f"
 ln -sf /opt/codex/bin/codex /usr/local/bin/codex
 `)
-	fmt.Fprintf(&b, "su - agent -c 'codex --version' | grep -F %s\n", shellQuote(version))
+	fmt.Fprintf(&b, "su - agent -c 'codex --version' | grep -F %s\n", harness.ShellQuote(version))
 	// What a run leaves in a home (its own clean-up, so other harnesses'
 	// templates don't change).
 	b.WriteString("rm -rf /home/agent/.codex /root/.codex\n")
@@ -263,14 +262,14 @@ ln -sf /opt/codex/bin/codex /usr/local/bin/codex
 func layerFill(version, arch string) string {
 	sel, err := linuxCase(version, `"$ARCH"`)
 	if err != nil {
-		return "echo " + shellQuote(err.Error()) + " >&2; exit 1"
+		return "echo " + harness.ShellQuote(err.Error()) + " >&2; exit 1"
 	}
 	_ = arch // the case reads $ARCH
 	return sel + `curl -fsSL -o "/tmp/$f" "$u"
 echo "$sha  /tmp/$f" | sha256sum -c -
 tar -xzf "/tmp/$f" -C "$L" --exclude=codex-resources/voice
 rm -f "/tmp/$f"
-"$L/bin/codex" --version | grep -F ` + shellQuote(version)
+"$L/bin/codex" --version | grep -F ` + harness.ShellQuote(version)
 }
 
 func knownVersions() []string {
@@ -494,18 +493,6 @@ func launch(in harness.Input, cont bool) harness.Launch {
 		l.Keep = AuthVars
 	}
 	return l
-}
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // homeFile is the path of a file in the Codex home as Codex sees it

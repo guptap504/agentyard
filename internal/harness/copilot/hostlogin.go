@@ -55,7 +55,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 		}
 	}
 	if p := h.Getenv("GITHUB_ASKPASS"); p != "" {
-		q := shellQuote(p)
+		q := harness.ShellQuote(p)
 		if h.GOOS() == "windows" {
 			q = `"` + p + `"`
 		}

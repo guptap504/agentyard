@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
 )
 
@@ -175,7 +176,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
-	relayJSON, err := marshal(relay)
+	relayJSON, err := harness.IndentJSON(relay)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +341,7 @@ func (b Bundle) JSON() (string, error) {
 		"annotations": b.Annotations,
 		"linux":       map[string]any{"namespaces": ns},
 	}
-	return marshal(cfg)
+	return harness.IndentJSON(cfg)
 }
 
 // GVisorCreate is a plan's create step, for the driver: the bundle dir.

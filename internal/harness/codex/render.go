@@ -79,7 +79,7 @@ func hooksJSON(exe string) (string, error) {
 	for _, ev := range HookEvents {
 		hooks[ev] = []any{map[string]any{"hooks": []any{handler(exe, ev)}}}
 	}
-	return marshal(map[string]any{"hooks": hooks})
+	return harness.IndentJSON(map[string]any{"hooks": hooks})
 }
 
 // trust is config.toml's hooks.state: each of agentyard's hooks trusted

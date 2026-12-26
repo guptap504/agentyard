@@ -106,7 +106,7 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 		Session:       s.Session,
 		Instructions:  s.Instructions,
 		Agentyard:     harness.MCPServer{Name: "agentyard", Command: append([]string{guestBinary}, guestMCPArgs(s)...)},
-		HookExe:       shellQuote(guestBinary),
+		HookExe:       harness.ShellQuote(guestBinary),
 		UnopenedProxy: unopenedProxy(iso),
 		Apart:         iso == IsolationNone && config.SpaceID(env.Dir) != "",
 		ToolsHome:     config.ToolsHome(env.Dir, env.UserHome),

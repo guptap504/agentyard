@@ -39,7 +39,6 @@
 package opencode
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -273,7 +272,7 @@ func TemplateScript(version string) (string, error) {
 	for _, arch := range arches {
 		art, _ := Build(version, "linux/"+arch)
 		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, shellQuote(art.URL), art.SHA256)
+		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, harness.ShellQuote(art.URL), art.SHA256)
 	}
 	b.WriteString("*) echo \"agentyard has no pinned OpenCode " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
 	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
@@ -283,7 +282,7 @@ func TemplateScript(version string) (string, error) {
 	b.WriteString("cat > /usr/local/bin/opencode <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\n" +
 		"OPENCODE_DISABLE_AUTOUPDATE=1 exec /opt/opencode/opencode \"$@\"\nAGENTYARD_EOF\n")
 	b.WriteString("chmod 755 /usr/local/bin/opencode\n")
-	fmt.Fprintf(&b, "su - agent -c 'opencode --version' | grep -F %s\n", shellQuote("v"+version))
+	fmt.Fprintf(&b, "su - agent -c 'opencode --version' | grep -F %s\n", harness.ShellQuote("v"+version))
 	// A shell that runs opencode by hand uses the agent's own data too.
 	for _, d := range []struct{ local, state string }{{"share", "data"}, {"state", "state"}} {
 		fmt.Fprintf(&b, "mkdir -p /home/agent/.local/%s && rm -rf /home/agent/.local/%s/opencode && ln -s %s/%s/opencode /home/agent/.local/%s/opencode\n",
@@ -651,7 +650,7 @@ func launch(in harness.Input) harness.Launch {
 // render is the files the adapter renders into the OpenCode home (host
 // is its path on the host).
 func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) {
-	cfg, err := marshal(config(in))
+	cfg, err := harness.IndentJSON(config(in))
 	if err != nil {
 		return nil, err
 	}
@@ -768,18 +767,6 @@ func servers(in harness.Input) map[string]any {
 		}
 	}
 	return out
-}
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // shellWords splits a command line agentyard wrote (bare words, and words

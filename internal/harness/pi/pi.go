@@ -295,7 +295,7 @@ func LayerScript(version string) (string, error) {
 	for _, arch := range arches {
 		art, _ := Build(version, "linux/"+arch)
 		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, shellQuote(art.URL), art.SHA256)
+		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, harness.ShellQuote(art.URL), art.SHA256)
 	}
 	b.WriteString("*) echo \"agentyard has no pinned pi " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
 	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
@@ -307,7 +307,7 @@ func LayerScript(version string) (string, error) {
 	// pi finds files with fd (Debian names it fdfind, which pi takes) and
 	// would download it from github.com otherwise.
 	b.WriteString("if command -v apt-get >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then apt-get install -yqq --no-install-recommends fd-find >/dev/null; fi\n")
-	fmt.Fprintf(&b, "su - agent -c 'pi --version' | grep -Fx %s\n", shellQuote(version))
+	fmt.Fprintf(&b, "su - agent -c 'pi --version' | grep -Fx %s\n", harness.ShellQuote(version))
 	// Whatever a first run left in a home (agents' pi uses /state/pi).
 	b.WriteString("rm -rf /home/agent/.pi /root/.pi\n")
 	return b.String(), nil
@@ -617,7 +617,7 @@ func render(in harness.Input, cfg, mode string) ([]harness.File, error) {
 		settings["defaultProjectTrust"] = "always"
 		purpose += ", the workspace trusted"
 	}
-	st, err := marshal(settings)
+	st, err := harness.IndentJSON(settings)
 	if err != nil {
 		return nil, err
 	}
@@ -693,7 +693,7 @@ func authJSON(in harness.Input, mode string) (string, bool) {
 	default:
 		return "", false
 	}
-	s, err := marshal(map[string]any{id: map[string]any{"type": "api_key", "key": key}})
+	s, err := harness.IndentJSON(map[string]any{id: map[string]any{"type": "api_key", "key": key}})
 	return s, err == nil
 }
 
@@ -721,19 +721,7 @@ func mcpJSON(in harness.Input) (string, error) {
 			servers[m.Name] = srv
 		}
 	}
-	return marshal(map[string]any{"mcpServers": servers})
-}
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return harness.IndentJSON(map[string]any{"mcpServers": servers})
 }
 
 func cmpOr(a, b string) string {

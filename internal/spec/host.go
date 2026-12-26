@@ -335,11 +335,11 @@ func EndHarness() []string {
 // (the short 8.3 name drops the spaces).
 func hookExe(exe string) string {
 	if hostOS != "windows" {
-		return shellQuote(exe)
+		return harness.ShellQuote(exe)
 	}
 	p := strings.ReplaceAll(shortPath(exe), `\`, "/")
 	if strings.ContainsAny(p, " '\"&;|()$`") {
-		return shellQuote(p) // Git Bash's way; PowerShell would need & first
+		return harness.ShellQuote(p) // Git Bash's way; PowerShell would need & first
 	}
 	return p
 }

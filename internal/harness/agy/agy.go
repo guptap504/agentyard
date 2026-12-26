@@ -32,7 +32,6 @@ package agy
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -256,7 +255,7 @@ func LayerScript(version string) (string, error) {
 	b.WriteString("case \"$(uname -m)\" in\n")
 	for _, arch := range arches {
 		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, TarballName(arch), shellQuote(TarballURL(version, arch)), Tarball(version, arch))
+		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, TarballName(arch), harness.ShellQuote(TarballURL(version, arch)), Tarball(version, arch))
 	}
 	b.WriteString("*) echo \"agentyard has no pinned agy " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
 	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
@@ -265,7 +264,7 @@ func LayerScript(version string) (string, error) {
 	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f \"/tmp/$f\"\nchmod 755 /opt/agy/antigravity\n")
 	b.WriteString("cat > /usr/local/bin/agy <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nAGENTYARD_EOF\n")
 	b.WriteString("chmod 755 /usr/local/bin/agy\n")
-	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", shellQuote(plain))
+	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", harness.ShellQuote(plain))
 	// agentyard points agy at its home with this hidden flag: a build
 	// whose agy lacks it fails here, saying so, not at the first start.
 	b.WriteString("su - agent -c 'agy --gemini_dir=/tmp/agentyard-agy-probe --version' >/dev/null 2>&1 || { echo \"agy " + version + " doesn't take --gemini_dir, which agentyard needs\" >&2; exit 1; }\n")
@@ -575,15 +574,15 @@ func render(in harness.Input, cfg, home, mode string) ([]harness.File, error) {
 		settings["permissions"] = map[string]any{"allow": in.Permissions.Allow}
 		purpose += ", permissions.allow from the spec"
 	}
-	st, err := marshal(settings)
+	st, err := harness.IndentJSON(settings)
 	if err != nil {
 		return nil, err
 	}
-	sess, err := marshal(sessionSettings(in, mode))
+	sess, err := harness.IndentJSON(sessionSettings(in, mode))
 	if err != nil {
 		return nil, err
 	}
-	onb, err := marshal(map[string]any{"consumerOnboardingComplete": true, "enterpriseOnboardingComplete": false, "onboardingComplete": true})
+	onb, err := harness.IndentJSON(map[string]any{"consumerOnboardingComplete": true, "enterpriseOnboardingComplete": false, "onboardingComplete": true})
 	if err != nil {
 		return nil, err
 	}
@@ -625,7 +624,7 @@ func hooksJSON(exe string) (string, error) {
 			ours[ev] = []any{h}
 		}
 	}
-	return marshal(map[string]any{"agentyard": ours})
+	return harness.IndentJSON(map[string]any{"agentyard": ours})
 }
 
 func mcpJSON(in harness.Input) (string, error) {
@@ -659,7 +658,7 @@ func mcpJSON(in harness.Input) (string, error) {
 			servers[m.Name] = srv
 		}
 	}
-	return marshal(map[string]any{"mcpServers": servers})
+	return harness.IndentJSON(map[string]any{"mcpServers": servers})
 }
 
 // PromptFlag, right before the envelope, is the flag the first prompt
@@ -702,18 +701,6 @@ func launch(in harness.Input, home string, cont bool) harness.Launch {
 		l.Keep = AuthVars
 	}
 	return l
-}
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // KeyFile is the suffix of an agent's API key file in the secrets folder.

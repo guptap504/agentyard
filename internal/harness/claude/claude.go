@@ -133,12 +133,12 @@ func (Adapter) Info() harness.Info {
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
 	v := in.Version
 	var b strings.Builder
-	fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", shellQuote(v))
+	fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", harness.ShellQuote(v))
 	b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
 	if v != "" && v != "latest" && v != "stable" {
 		// A pinned version that didn't install fails the build here, not
 		// at the first spawn.
-		fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", shellQuote(v))
+		fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", harness.ShellQuote(v))
 	}
 	return harness.Install{
 		Template: b.String(),
@@ -286,7 +286,7 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	if err != nil {
 		return harness.Config{}, err
 	}
-	mcp, err := marshal(map[string]any{"mcpServers": servers(in)})
+	mcp, err := harness.IndentJSON(map[string]any{"mcpServers": servers(in)})
 	if err != nil {
 		return harness.Config{}, err
 	}
@@ -467,7 +467,7 @@ func withKeyHelper(in harness.Input, c *harness.Config) error {
 			return err
 		}
 		v["apiKeyHelper"] = keyHelper(in.OS)
-		s, err := marshal(v)
+		s, err := harness.IndentJSON(v)
 		if err != nil {
 			return err
 		}
@@ -557,7 +557,7 @@ func settingsWith(in harness.Input, exe string, env map[string]string, more ...m
 	default:
 		perms["allow"] = messageTools(in.Agentyard.Name)
 	}
-	return marshal(settings)
+	return harness.IndentJSON(settings)
 }
 
 // messageTools are agentyard's a2a tools as Claude's permission rules name
@@ -590,7 +590,7 @@ func claudeSeed(in harness.Input) (string, error) {
 	if in.Auth.Mode == harness.AuthAPIKey {
 		seed["customApiKeyResponses"] = map[string]any{"approved": []string{"<last 20 characters of the placeholder, filled in at create>"}}
 	}
-	return marshal(seed)
+	return harness.IndentJSON(seed)
 }
 
 // servers is the agent's MCP servers: agentyard's own and the spec's.
@@ -637,18 +637,6 @@ func hasConversation(cfg, workdir string) bool {
 
 // NonAlnum is what Claude turns into "-" in a project dir name.
 var NonAlnum = regexp.MustCompile(`[^A-Za-z0-9]`)
-
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
 
 // KeyFile is the suffix of an agent's API key file in the secrets folder.
 const KeyFile = ".anthropic-api-key"

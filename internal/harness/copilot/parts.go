@@ -53,7 +53,7 @@ func LayerScript(version string) (string, error) {
 		fmt.Fprintf(&b, "%s) f=%s sha=%s ;;\n", m, tarball(arch), Pins[version]["linux/"+arch])
 	}
 	b.WriteString("*) echo \"agentyard has no pinned Copilot CLI " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
-	fmt.Fprintf(&b, "curl -fsSL -o \"/tmp/$f\" %s\"$f\"\n", shellQuote(releases+version+"/"))
+	fmt.Fprintf(&b, "curl -fsSL -o \"/tmp/$f\" %s\"$f\"\n", harness.ShellQuote(releases+version+"/"))
 	b.WriteString("echo \"$sha  /tmp/$f\" | sha256sum -c -\n")
 	fmt.Fprintf(&b, "mkdir -p %s %s\ntar -xzf \"/tmp/$f\" -C %s\nrm -f \"/tmp/$f\"\nchmod 755 %s/copilot\n", guestBin, GuestCache, guestBin, guestBin)
 	fmt.Fprintf(&b, "cat > /usr/local/bin/copilot <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update; its package is unpacked in the image.\n"+
@@ -62,7 +62,7 @@ func LayerScript(version string) (string, error) {
 	fmt.Fprintf(&b, "chown -R agent:agent %s\n", GuestCache)
 	// The first run of a version unpacks its package into the cache: once,
 	// here, as the agent, with a throwaway home.
-	fmt.Fprintf(&b, "su - agent -c 'COPILOT_HOME=/tmp/agentyard-copilot-probe copilot --version' | grep -F %s\n", shellQuote(version))
+	fmt.Fprintf(&b, "su - agent -c 'COPILOT_HOME=/tmp/agentyard-copilot-probe copilot --version' | grep -F %s\n", harness.ShellQuote(version))
 	b.WriteString("rm -rf /tmp/agentyard-copilot-probe\n")
 	return b.String(), nil
 }

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -652,11 +651,6 @@ func guestMCPArgs(s *Spec) []string {
 	return []string{"guest", "mcp"}
 }
 
-func marshal(v any) (string, error) {
-	b, err := json.MarshalIndent(v, "", "  ")
-	return string(b) + "\n", err
-}
-
 func dedupe(list []string) []string {
 	var out []string
 	for _, s := range list {
@@ -671,16 +665,9 @@ func dedupe(list []string) []string {
 func ShellJoin(argv []string) string {
 	out := make([]string, len(argv))
 	for i, a := range argv {
-		out[i] = shellQuote(a)
+		out[i] = harness.ShellQuote(a)
 	}
 	return strings.Join(out, " ")
-}
-
-func shellQuote(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_@%+=:,./-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // RexWorkload is a rex: vm instance's workload: the in-VM Rex server, which

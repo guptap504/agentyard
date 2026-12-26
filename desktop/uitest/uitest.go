@@ -403,6 +403,7 @@ type Web struct {
 	Focuses int
 	Closed  bool
 	view    ui.TestWebView
+	el      ui.Element
 }
 
 // Sent is a message the app sent a page.
@@ -412,11 +413,20 @@ type Sent struct {
 }
 
 func (w *Web) View() {
-	ui.WebView(&w.view).Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
+	w.el = ui.WebView(&w.view).Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
 }
-func (w *Web) Focus()                      { w.Focuses++ }
+
+// Focus gives the page the keyboard, and its element the focus with it, as
+// a real page's does: without that the focus stayed on what was clicked to
+// open the page.
+func (w *Web) Focus() {
+	w.Focuses++
+	w.el.Focus()
+}
 func (w *Web) Send(name string, value any) { w.Sent = append(w.Sent, Sent{name, value}) }
-func (w *Web) Close()                      { w.Closed = true }
+
+// Close lets go of the page's view, and with it of the window it was in.
+func (w *Web) Close() { w.Closed, w.el = true, ui.Element{} }
 
 // Post asks the app something as the page, and gives its answer.
 func (w *Web) Post(path, body string) (status int, answer string) {

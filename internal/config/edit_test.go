@@ -66,8 +66,8 @@ func TestAddProjectRefusals(t *testing.T) {
 	os.WriteFile(path, mustRead(t, "testdata/mesh.yaml"), 0o600)
 	before := mustRead(t, path)
 	for _, tc := range []struct{ name, dir, want string }{
-		{"backend", testkit.Abs("/x"), "backend is already in the mesh"},
-		{"lead", testkit.Abs("/x"), "lead is already in the mesh"},
+		{"backend", testkit.Abs("/x"), "backend is already an agent on this machine"},
+		{"lead", testkit.Abs("/x"), "lead is already an agent on this machine"},
 		{"other", testkit.Abs("/home/me/code/frontend"), "~/code/frontend is already registered as frontend"},
 		{"Bad Name", testkit.Abs("/x"), "not a valid name"},
 	} {

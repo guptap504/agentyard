@@ -178,7 +178,7 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 	}
 	check := func(m *Mesh) error {
 		if m.agentNamed(name) { // on this machine: another's may have the name
-			return fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
+			return fmt.Errorf("%s is already an agent on this machine (pick another name with --name)", name)
 		}
 		if why := m.HostNameTaken(name); why != "" {
 			return errors.New(why)

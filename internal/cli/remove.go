@@ -25,7 +25,8 @@ import (
 
 // runRemove is `agentyard remove <project> [--purge] [--here]`: stop the
 // agent if it runs, close its terminals, and take the project out of
-// mesh.yaml, as the app's Remove does; another machine's there and here.
+// mesh.yaml, as the app's Remove does; another machine's (name@machine, or
+// its name when no other agent has it) there and here.
 // --purge also deletes its VM, its state dir (logins, history) and its
 // template if no other agent uses it; otherwise remove says what's left.
 func runRemove(ctx context.Context, args []string, env Env) error {
@@ -37,7 +38,7 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("remove takes one project name")
+		return usagef("remove takes one project: its name, or name@machine for another machine's")
 	}
 	name := pos[0]
 	m, err := env.loadMesh()

@@ -163,7 +163,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 		return addPlan{}, err
 	}
 	if m.Project(name) != nil || m.Orchestrator(name) != nil {
-		return addPlan{}, fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
+		return addPlan{}, fmt.Errorf("%s is already an agent on this machine (pick another name with --name)", name)
 	}
 	if why := m.HostNameTaken(name); why != "" {
 		return addPlan{}, errors.New(why)

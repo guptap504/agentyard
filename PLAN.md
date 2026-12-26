@@ -478,6 +478,7 @@ Rules:
 The pattern is one daemon per machine, local sockets only, and SSH as the only transport.
 
 - In mesh config, a project can be `host: devbox`. Its address is then `trainer@devbox`, and a bare name means local.
+- An agent's name is unique on its machine, not across machines: this computer and devbox can each have a `web`. The second one of a name is written with its address as the key, `web@devbox: {}`, which means the same as `web: { host: devbox }`. A machine's name can't be any agent's.
 - The local daemon runs `ssh devbox agentyard link --stdio`, which carries framed JSON-RPC and reconnects with a queue. Your SSH keys and config apply, and no ports are opened.
 - Each daemon enforces ACLs for its own agents, and both ends check `peers`. Trace and hop data travel with messages.
 - Remote agents' Rex sessions live on the remote Rex server and appear in your Rex sidebar (`rex -S devbox`). Delivery there uses `rex -S devbox send …`, issued by the remote daemon itself.
@@ -663,8 +664,8 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **Loopback numbers:** connect and hello take 72 ms, a ping round trip 63 µs at p50, and 1000 pipelined acks 14 ms.
 - **Built (Phase 4):**
   - **Routing:**
-    - **Names:** a bare name is always local, and a remote agent is written `name@host`. A bare name that only exists elsewhere gets a hint.
-    - **Both ends check:** the receiver needs `hosts: { a: {} }`, `x: { host: a }` and `peers: { x@a: [y] }`. Approval and `land` belong to the owner.
+    - **Names:** a bare name is always local, and a remote agent is written `name@host`. A bare name that only exists elsewhere gets a hint. A name is unique on its machine and may repeat on another (0.9.1): every lookup goes by address, a command that takes a name someone typed uses the only agent of that name and never guesses between two, and the link is unchanged, since the names it carries are the far machine's own.
+    - **Both ends check:** the receiver needs `hosts: { a: {} }`, `x: { host: a }` (or `x@a: {}` where it has an `x` of its own) and `peers: { x@a: [y] }`. Approval and `land` belong to the owner.
     - **Guardrails across hosts:** hop and the trace's task count travel with the task, and each side uses the larger count.
   - **Ids:** traces are `tr-N` here and `tr-N@a` when made on host a. Each host gives a remote task its own id and keeps `their_task`.
   - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped. Each card says whom its host lets the agent exchange tasks with, so Peers (and `agentyard list --json`, `allows`) shows a link the other side doesn't allow yet as such, with the lines its mesh.yaml needs, and as not known while the host can't say.

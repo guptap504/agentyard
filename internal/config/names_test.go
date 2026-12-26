@@ -278,7 +278,7 @@ func TestAddHereWhatAnotherMachineHas(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, m.Projects)
 		}
 		// A second time it's this machine's name that's taken.
-		if err := AddProject(path, home, "web", testkit.Abs("/elsewhere")); err == nil || !strings.Contains(err.Error(), "web is already in the mesh") {
+		if err := AddProject(path, home, "web", testkit.Abs("/elsewhere")); err == nil || !strings.Contains(err.Error(), "web is already an agent on this machine") {
 			t.Errorf("%s: twice: %v", tc.name, err)
 		}
 	}
@@ -509,7 +509,7 @@ func TestEditsKeepNamesakesApart(t *testing.T) {
 			t.Errorf("coordinates = %v", m.Orchestrator("lead").Coordinates)
 		}
 		// A project here can't take the orchestrator's name; one there has it.
-		if err := AddProject(path, home, "lead", testkit.Abs("/x")); err == nil || !strings.Contains(err.Error(), "lead is already in the mesh") {
+		if err := AddProject(path, home, "lead", testkit.Abs("/x")); err == nil || !strings.Contains(err.Error(), "lead is already an agent on this machine") {
 			t.Errorf("a project called lead here: %v", err)
 		}
 		if err := SetOrchestrator(path, home, "web", OrchestratorEntry{New: true, Coordinates: []string{"web@orb"}}); err == nil || !strings.Contains(err.Error(), "already a project's name") {

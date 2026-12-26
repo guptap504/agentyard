@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,8 +63,26 @@ func spoolLate(path string, line []byte) error {
 		os.Remove(f.Name())
 		return err
 	}
-	name := fmt.Sprintf("%020d-%s.jsonl", time.Now().UnixNano(), strings.TrimPrefix(filepath.Base(f.Name()), ".tmp-"))
+	name := fmt.Sprintf("%020d-%s.jsonl", lateStamp(dir, time.Now().UnixNano()), strings.TrimPrefix(filepath.Base(f.Name()), ".tmp-"))
 	return os.Rename(f.Name(), filepath.Join(dir, name))
+}
+
+// lateStamp is what a late hook written now is ordered by: the clock, or
+// one more than the newest late hook's stamp where the clock hasn't passed
+// it. Windows' clock can stand still for milliseconds, and two hooks in
+// one tick would otherwise be ordered by the random part of their names.
+func lateStamp(dir string, now int64) int64 {
+	ents, _ := os.ReadDir(dir) // by name: the newest last
+	for i := len(ents) - 1; i >= 0; i-- {
+		name := ents[i].Name()
+		if !strings.HasSuffix(name, ".jsonl") || len(name) < 20 {
+			continue
+		}
+		if last, err := strconv.ParseInt(name[:20], 10, 64); err == nil {
+			return max(now, last+1)
+		}
+	}
+	return now
 }
 
 // takeLate moves the late hooks to the back of the spool (the lock held).

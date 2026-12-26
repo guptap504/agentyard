@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/driver"
 )
@@ -703,5 +704,27 @@ func TestPortsTruncated(t *testing.T) {
 	want := []driver.ListenPort{{Port: 80, Address: "::", PID: 4, Process: "vite"}, {Port: 82, Address: "0.0.0.0", PID: 4, Process: "vite"}}
 	if got.Status != "partial" || !slices.Equal(got.Ports, want) {
 		t.Fatalf("ports = %+v", got)
+	}
+}
+
+// What an error quotes of an argument or an answer is cut between
+// characters, not inside one.
+func TestCutsWholeCharacters(t *testing.T) {
+	arg := strings.Repeat("x", 119) + strings.Repeat("é", 10) // an é over bytes 119 and 120
+	got := redact([]string{"short", arg})
+	if got[0] != "short" || got[1] != strings.Repeat("x", 119)+"…" {
+		t.Errorf("redact = %q", got)
+	}
+	out := strings.Repeat("y", 198) + strings.Repeat("界", 10) // a 界 over bytes 198 to 200
+	if got := clip([]byte(out)); got != strings.Repeat("y", 198)+"…" {
+		t.Errorf("clip = %q", got)
+	}
+	for _, s := range []string{got[1], clip([]byte(out))} {
+		if !utf8.ValidString(s) {
+			t.Errorf("cut inside a character: %q", s)
+		}
+	}
+	if got := clip([]byte(strings.Repeat("é", 100))); got != strings.Repeat("é", 100) {
+		t.Errorf("200 bytes were cut: %q", got)
 	}
 }

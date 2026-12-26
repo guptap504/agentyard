@@ -42,6 +42,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/rexattach"
@@ -92,7 +93,7 @@ func redact(args []string) []string {
 	out := make([]string, len(args))
 	for i, a := range args {
 		if len(a) > 120 {
-			a = a[:120] + "…"
+			a = a[:wholeChars(a, 120)] + "…"
 		}
 		out[i] = a
 	}
@@ -228,9 +229,18 @@ func (d *Driver) blockCall(ctx context.Context, session, block, method string, a
 
 func clip(b []byte) string {
 	if len(b) > 200 {
-		return string(b[:200]) + "…"
+		return string(b[:wholeChars(string(b), 200)]) + "…"
 	}
 	return string(b)
+}
+
+// wholeChars is n, or the nearest place before it that isn't inside one
+// of s's characters: where s, longer than n bytes, can be cut.
+func wholeChars(s string, n int) int {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 // --- sessions ---

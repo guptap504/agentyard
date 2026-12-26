@@ -43,6 +43,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/klauspost/compress/zstd"
 	_ "modernc.org/sqlite"
 )
@@ -146,7 +147,7 @@ func TestITOpencodeReuse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rx := startITRex(t)
+	rx := testkit.StartRex(t)
 	aud, err := audit.Open(filepath.Join(home, "audit.db"))
 	if err != nil {
 		t.Fatal(err)

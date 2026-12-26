@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -223,7 +224,7 @@ peers:
 		if err != nil {
 			return err.Error()
 		}
-		return plain(c.VT)
+		return testkit.Plain(c.VT)
 	}
 	dump := func() {
 		for _, r := range mm.Requests() {

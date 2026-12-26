@@ -1,7 +1,6 @@
 package agy_test
 
 import (
-	"bufio"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -16,8 +15,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -174,7 +171,7 @@ peers:
 			if time.Now().After(deadline) || live().st == state.Error {
 				diag, _ := vm.Output(ctx, name+"-agent", smolvm.ExecOpts{User: "root"}, []string{"sh", "-c",
 					`ps -eo pid,user,args | grep -v ']$'; ls -la /opt/agentyard /state; tail -c 3000 /state/fakegemini.jsonl; for p in $(pgrep -f antigravity); do tr '\0' '\n' < /proc/$p/environ | grep -E 'GEMINI|HOME'; done; cat /state/fakegemini.out`})
-				t.Fatalf("task %s still %s (agent %+v); screen:\n%s\nguest:\n%s", id, tk.Status, live(), plain(screenVT()), diag)
+				t.Fatalf("task %s still %s (agent %+v); screen:\n%s\nguest:\n%s", id, tk.Status, live(), testkit.Plain(screenVT()), diag)
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
@@ -413,20 +410,7 @@ type itRex struct{ addr string }
 
 func startITRex(t *testing.T) itRex {
 	t.Helper()
-	dir := testkit.ShortDir(t)
-	addr := "unix://" + filepath.Join(dir, "rx.sock")
-	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
-	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { srv.Process.Signal(syscall.SIGTERM); srv.Wait() }) })
-	itWait(t, 10*time.Second, func() bool {
-		out, _ := exec.Command("rex", "-S", addr, "--autostart=false", "api", "call", "server.status").CombinedOutput()
-		return strings.Contains(string(out), "instance_id")
-	})
-	return itRex{addr: addr}
+	return itRex{addr: testkit.StartRex(t)}
 }
 
 func itWait(t *testing.T, d time.Duration, f func() bool) {
@@ -453,33 +437,4 @@ func saveVT(t *testing.T, name string, c driver.Capture) {
 	}
 	os.WriteFile(filepath.Join(dir, name+".vt"), []byte(vt), 0o600)
 	os.WriteFile(filepath.Join(dir, name+".meta"), []byte(fmt.Sprintf("rows=%d cursor=%d,%d\n", c.Rows, c.CursorRow, c.CursorCol)), 0o600)
-}
-
-// plain strips escape sequences from a VT capture, for logs.
-func plain(vt string) string {
-	var b strings.Builder
-	sc := bufio.NewScanner(strings.NewReader(vt))
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
-		line := sc.Text()
-		var out []rune
-		rs := []rune(line)
-		for i := 0; i < len(rs); i++ {
-			if rs[i] == 0x1b {
-				j := i + 1
-				if j < len(rs) && rs[j] == '[' {
-					for j++; j < len(rs) && (rs[j] < 0x40 || rs[j] > 0x7e); j++ {
-					}
-				} else if j < len(rs) && rs[j] == ']' {
-					for ; j < len(rs) && rs[j] != 0x07; j++ {
-					}
-				}
-				i = j
-				continue
-			}
-			out = append(out, rs[i])
-		}
-		b.WriteString(strings.TrimRight(string(out), " ") + "\n")
-	}
-	return b.String()
 }

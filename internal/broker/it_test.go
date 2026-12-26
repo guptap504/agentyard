@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -42,23 +41,11 @@ type itRex struct {
 
 func startITRex(t *testing.T) itRex {
 	t.Helper()
-	dir := testkit.ShortDir(t)
-	addr := "unix://" + filepath.Join(dir, "rx.sock")
-	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
-	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { srv.Process.Signal(syscall.SIGTERM); srv.Wait() })
-	r := itRex{addr: addr, run: func(args ...string) (string, error) {
+	addr := testkit.StartRex(t)
+	return itRex{addr: addr, run: func(args ...string) (string, error) {
 		out, err := exec.Command("rex", append([]string{"-S", addr, "--autostart=false"}, args...)...).CombinedOutput()
 		return string(out), err
 	}}
-	itWait(t, 10*time.Second, func() bool {
-		out, _ := r.run("api", "call", "server.status")
-		return strings.Contains(out, "instance_id")
-	})
-	return r
 }
 
 func itWait(t *testing.T, d time.Duration, f func() bool) {

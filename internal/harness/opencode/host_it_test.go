@@ -11,8 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -140,7 +138,7 @@ peers:
 	if err != nil {
 		t.Fatal(err)
 	}
-	rx := startITRex(t)
+	rx := testkit.StartRex(t)
 	aud, err := audit.Open(filepath.Join(home, "audit.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -379,29 +377,4 @@ peers:
 		kinds = append(kinds, k)
 	}
 	t.Logf("audit: %v", kinds)
-}
-
-// startITRex is a throwaway Rex server.
-func startITRex(t *testing.T) string {
-	t.Helper()
-	dir := testkit.ShortDir(t)
-	addr := "unix://" + filepath.Join(dir, "rx.sock")
-	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
-	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	t.Cleanup(func() { once.Do(func() { srv.Process.Signal(syscall.SIGTERM); srv.Wait() }) })
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		out, _ := exec.Command("rex", "-S", addr, "--autostart=false", "api", "call", "server.status").CombinedOutput()
-		if strings.Contains(string(out), "instance_id") {
-			return addr
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("no Rex server")
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }

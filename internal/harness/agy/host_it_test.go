@@ -179,7 +179,7 @@ peers:
 		for _, w := range wins {
 			for _, blk := range w.Blocks {
 				if c, err := rd.Capture(ctx, blk); err == nil {
-					return plain(c.VT)
+					return testkit.Plain(c.VT)
 				}
 			}
 		}

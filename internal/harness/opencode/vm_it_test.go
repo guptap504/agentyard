@@ -123,7 +123,7 @@ func TestITOpencodeVM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rx := startITRex(t)
+	rx := testkit.StartRex(t)
 	aud, err := audit.Open(filepath.Join(home, "audit.db"))
 	if err != nil {
 		t.Fatal(err)

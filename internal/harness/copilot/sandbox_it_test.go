@@ -335,7 +335,7 @@ peers:
 					for _, w := range wins {
 						for _, blk := range w.Blocks {
 							if c, err := rd.Capture(ctx, blk); err == nil {
-								shot = plain(c.VT)
+								shot = testkit.Plain(c.VT)
 							}
 						}
 					}
@@ -423,7 +423,7 @@ func scenario(t *testing.T, b *broker.Broker, rd *rex.Driver, name, lead string,
 		if err != nil {
 			return "(no capture)"
 		}
-		return plain(c.VT)
+		return testkit.Plain(c.VT)
 	}
 	waitState := func(want state.State, d time.Duration) {
 		t.Helper()

@@ -3,6 +3,7 @@ package vcs
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,14 +27,18 @@ func TestFiles(t *testing.T) {
 	}
 	write(t, filepath.Join(dir, ".gitignore"), "*.log\n/build/\n")
 	write(t, filepath.Join(dir, "main.go"), "x")
-	write(t, filepath.Join(dir, "sub", "tab\tand é.go"), "x")
+	odd := "tab\tand é.go"
+	if runtime.GOOS == "windows" { // no tab in a name there
+		odd = "tab and é.go"
+	}
+	write(t, filepath.Join(dir, "sub", odd), "x")
 	write(t, filepath.Join(dir, "a.log"), "x")
 	write(t, filepath.Join(dir, "build", "out"), "x")
 	run(t, dir, "add", "main.go")
-	if got := names(dir); got != ".gitignore main.go sub/tab\tand é.go" {
+	if got := names(dir); got != ".gitignore main.go sub/"+odd {
 		t.Errorf("a repo: %q", got)
 	}
-	if got := names(filepath.Join(dir, "sub")); got != "tab\tand é.go" {
+	if got := names(filepath.Join(dir, "sub")); got != odd {
 		t.Errorf("a folder of it: %q", got)
 	}
 	if got := names(filepath.Join(dir, "build")); got != "out" {

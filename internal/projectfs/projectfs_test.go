@@ -323,6 +323,9 @@ func TestNamesThatArentUTF8(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "d\xff", "a\xfeb"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if es, _ := os.ReadDir(filepath.Join(dir, "d\xff")); len(es) == 1 {
+		return // Windows names both a\ufffdb: they're one file
+	}
 	if _, err := f.Read(shown); err == nil || !strings.Contains(err.Error(), "2 names show as") {
 		t.Errorf("two that look the same: %v", err)
 	}

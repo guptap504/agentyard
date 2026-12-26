@@ -44,28 +44,28 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 // mergeKeys sets agentyard's keys in a JSON object file and keeps the rest
 // (pi saves the model you pick, and its other settings, there).
 func mergeKeys(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, f.Rel)
+	ours, err := harness.ParseObject(f.Content, f.Rel)
 	if err != nil {
 		return err
 	}
-	cur := readObject(d, f.Rel)
+	cur := harness.ReadObject(d, f.Rel)
 	maps.Copy(cur, ours)
-	return writeJSON(d, f.Rel, cur)
+	return harness.WriteJSON(d, f.Rel, cur)
 }
 
 // mergeMCP writes the spec's mcpServers (agentyard owns them), keeping any
 // other top-level keys.
 func mergeMCP(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, MCPFile)
+	ours, err := harness.ParseObject(f.Content, MCPFile)
 	if err != nil {
 		return err
 	}
 	if _, ok := ours["mcpServers"].(map[string]any); !ok {
 		return fmt.Errorf("planned %s has no mcpServers object", MCPFile)
 	}
-	cur := readObject(d, MCPFile)
+	cur := harness.ReadObject(d, MCPFile)
 	cur["mcpServers"] = ours["mcpServers"]
-	return writeJSON(d, MCPFile, cur)
+	return harness.WriteJSON(d, MCPFile, cur)
 }
 
 func writeInstructions(d harness.Dir, f *harness.File) error {
@@ -163,36 +163,4 @@ func backup(d harness.Dir, saved map[string]json.RawMessage) error {
 		return fmt.Errorf("moving the agent's own pi login aside: %w", err)
 	}
 	return nil
-}
-
-func parseObject(content, name string) (map[string]any, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
-		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
-	}
-	return v, nil
-}
-
-// readObject reads a JSON object, or {} if it's missing, not a regular
-// file, or not an object. Numbers stay json.Number.
-func readObject(d harness.Dir, name string) map[string]any {
-	b, ok, err := d.Read(name)
-	if err != nil || !ok {
-		return map[string]any{}
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var v map[string]any
-	if dec.Decode(&v) != nil || v == nil {
-		return map[string]any{}
-	}
-	return v
-}
-
-func writeJSON(d harness.Dir, name string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(name, append(b, '\n'))
 }

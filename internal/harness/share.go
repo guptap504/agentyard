@@ -1,7 +1,9 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 )
 
@@ -22,4 +24,42 @@ func ShellQuote(s string) string {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// ParseObject reads a planned file's content, which must be a JSON object;
+// name is the file's, for the error.
+func ParseObject(content, name string) (map[string]any, error) {
+	var v map[string]any
+	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
+		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
+	}
+	return v, nil
+}
+
+// ReadObject reads a JSON object from a config home, or {} if it's missing,
+// not a regular file, or not a plain JSON object (the harness rewrites a
+// broken file anyway, and a file with comments is replaced). Numbers stay
+// json.Number, so a harness's timestamps and counters are written back
+// exact.
+func ReadObject(d Dir, name string) map[string]any {
+	b, ok, err := d.Read(name)
+	if err != nil || !ok {
+		return map[string]any{}
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v map[string]any
+	if dec.Decode(&v) != nil || v == nil {
+		return map[string]any{}
+	}
+	return v
+}
+
+// WriteJSON writes v into a config home as indented JSON with a line end.
+func WriteJSON(d Dir, name string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return d.Write(name, append(b, '\n'))
 }

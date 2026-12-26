@@ -1,7 +1,6 @@
 package opencode
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"fmt"
@@ -61,11 +60,11 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 			return err
 		}
 	}
-	ours, err := parseObject(files[ConfigFile].Content, ConfigFile)
+	ours, err := harness.ParseObject(files[ConfigFile].Content, ConfigFile)
 	if err != nil {
 		return err
 	}
-	cur := readObject(d, ConfigFile)
+	cur := harness.ReadObject(d, ConfigFile)
 	for _, k := range owned {
 		if v, ok := ours[k]; ok {
 			cur[k] = v
@@ -73,7 +72,7 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 			delete(cur, k)
 		}
 	}
-	if err := writeJSON(d, ConfigFile, cur); err != nil {
+	if err := harness.WriteJSON(d, ConfigFile, cur); err != nil {
 		return err
 	}
 	if err := d.Write(PluginFile, []byte(files[PluginFile].Content)); err != nil {
@@ -166,37 +165,4 @@ func loginFor(m harness.LoginMeta, ph string, now time.Time) (agentLogin, error)
 		}
 	}
 	return l, nil
-}
-
-func parseObject(content, name string) (map[string]any, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
-		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
-	}
-	return v, nil
-}
-
-// readObject reads a JSON object, or {} if it's missing, not a regular
-// file, or not plain JSON (a JSONC file with comments is replaced).
-// Numbers stay json.Number.
-func readObject(d harness.Dir, name string) map[string]any {
-	b, ok, err := d.Read(name)
-	if err != nil || !ok {
-		return map[string]any{}
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var v map[string]any
-	if dec.Decode(&v) != nil || v == nil {
-		return map[string]any{}
-	}
-	return v
-}
-
-func writeJSON(d harness.Dir, name string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(name, append(b, '\n'))
 }

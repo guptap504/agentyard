@@ -3,7 +3,6 @@ package agy
 import (
 	"bytes"
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -95,11 +94,11 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 // trustedWorkspaces is a union; modelProvider is ours to set or remove;
 // permissions.allow is replaced only when the spec has an allow list.
 func mergeSettings(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, Settings)
+	ours, err := harness.ParseObject(f.Content, Settings)
 	if err != nil {
 		return err
 	}
-	cur := readObject(d, Settings)
+	cur := harness.ReadObject(d, Settings)
 	trusted, _ := cur["trustedWorkspaces"].([]any)
 	for _, w := range ours["trustedWorkspaces"].([]any) {
 		if !slices.Contains(trusted, w) {
@@ -120,33 +119,33 @@ func mergeSettings(d harness.Dir, f *harness.File) error {
 		perms["allow"] = pv["allow"]
 		cur["permissions"] = perms
 	}
-	return writeJSON(d, Settings, cur)
+	return harness.WriteJSON(d, Settings, cur)
 }
 
 // mergeHooks replaces the named hook "agentyard" and keeps the others (the
 // user's own, added in the VM).
 func mergeHooks(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, HooksFile)
+	ours, err := harness.ParseObject(f.Content, HooksFile)
 	if err != nil {
 		return err
 	}
-	cur := readObject(d, HooksFile)
+	cur := harness.ReadObject(d, HooksFile)
 	cur["agentyard"] = ours["agentyard"]
-	return writeJSON(d, HooksFile, cur)
+	return harness.WriteJSON(d, HooksFile, cur)
 }
 
 // mergeMCP writes the spec's mcpServers, keeping any other top-level keys.
 func mergeMCP(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, MCPFile)
+	ours, err := harness.ParseObject(f.Content, MCPFile)
 	if err != nil {
 		return err
 	}
 	if err := ValidateMCP(ours); err != nil {
 		return err
 	}
-	cur := readObject(d, MCPFile)
+	cur := harness.ReadObject(d, MCPFile)
 	cur["mcpServers"] = ours["mcpServers"]
-	return writeJSON(d, MCPFile, cur)
+	return harness.WriteJSON(d, MCPFile, cur)
 }
 
 // ValidateMCP checks what agy needs of mcp_config.json, since it skips a
@@ -220,7 +219,7 @@ func writeToken(d harness.Dir, ph string, m harness.LoginMeta, now time.Time) er
 	if m.Email != "" {
 		rec["id_token_email"] = m.Email
 	}
-	return writeJSON(d, Token, rec)
+	return harness.WriteJSON(d, Token, rec)
 }
 
 // tokenIsOurs reports whether the agy home's token file is agentyard's
@@ -229,36 +228,4 @@ func tokenIsOurs(d harness.Dir) bool {
 	b, ok, err := d.Read(Token)
 	defer clear(b)
 	return err == nil && ok && isOurs(b)
-}
-
-func parseObject(content, name string) (map[string]any, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
-		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
-	}
-	return v, nil
-}
-
-// readObject reads a JSON object, or {} if it's missing, not a regular
-// file, or not an object. Numbers stay json.Number.
-func readObject(d harness.Dir, name string) map[string]any {
-	b, ok, err := d.Read(name)
-	if err != nil || !ok {
-		return map[string]any{}
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
-	var v map[string]any
-	if dec.Decode(&v) != nil || v == nil {
-		return map[string]any{}
-	}
-	return v
-}
-
-func writeJSON(d harness.Dir, name string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(name, append(b, '\n'))
 }

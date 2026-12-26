@@ -56,7 +56,7 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 // copilotUrl is agentyard's to set or remove: in a VM it's the account's
 // API endpoint, the host's lookup of the login, else the plan's default.
 func mergeSettings(d harness.Dir, f *harness.File, in harness.RenderInput) error {
-	ours, err := parseObject(f.Content, Settings)
+	ours, err := harness.ParseObject(f.Content, Settings)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,7 @@ func mergeSettings(d harness.Dir, f *harness.File, in harness.RenderInput) error
 	} else {
 		delete(cur, "copilotUrl")
 	}
-	return writeJSON(d, Settings, cur)
+	return harness.WriteJSON(d, Settings, cur)
 }
 
 // APIEndpoint reports whether u is a Copilot API endpoint agentyard lets
@@ -120,7 +120,7 @@ func checkEndpoint(u string) error {
 // mergeConfig trusts the workdir in config.json (a union) and keeps the
 // rest: Copilot's own state, and in login mode its login.
 func mergeConfig(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, ConfigJSON)
+	ours, err := harness.ParseObject(f.Content, ConfigJSON)
 	if err != nil {
 		return err
 	}
@@ -132,18 +132,18 @@ func mergeConfig(d harness.Dir, f *harness.File) error {
 		}
 	}
 	cur["trustedFolders"] = trusted
-	return writeJSON(d, ConfigJSON, cur)
+	return harness.WriteJSON(d, ConfigJSON, cur)
 }
 
 // mergeMCP writes the spec's mcpServers, keeping any other top-level keys.
 func mergeMCP(d harness.Dir, f *harness.File) error {
-	ours, err := parseObject(f.Content, MCPFile)
+	ours, err := harness.ParseObject(f.Content, MCPFile)
 	if err != nil {
 		return err
 	}
 	cur := readObject(d, MCPFile)
 	cur["mcpServers"] = ours["mcpServers"]
-	return writeJSON(d, MCPFile, cur)
+	return harness.WriteJSON(d, MCPFile, cur)
 }
 
 // ownLogin reports whether the agent's Copilot home holds a login of its
@@ -166,14 +166,6 @@ func ownLogin(stateDir string) bool {
 	return json.Unmarshal(stripComments(b), &v) == nil && (len(v.AuthTokens) > 0 || len(v.Users) > 0)
 }
 
-func parseObject(content, name string) (map[string]any, error) {
-	var v map[string]any
-	if err := json.Unmarshal([]byte(content), &v); err != nil || v == nil {
-		return nil, fmt.Errorf("planned %s isn't a JSON object: %v", name, err)
-	}
-	return v, nil
-}
-
 // readObject reads a JSON object (Copilot writes a // comment header), or
 // {} if it's missing, not a regular file, or not an object. Numbers stay
 // json.Number.
@@ -190,12 +182,4 @@ func readObject(d harness.Dir, name string) map[string]any {
 		return map[string]any{}
 	}
 	return v
-}
-
-func writeJSON(d harness.Dir, name string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(name, append(b, '\n'))
 }

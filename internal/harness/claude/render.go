@@ -81,9 +81,9 @@ func mergeSettings(d harness.Dir, f *harness.File) error {
 	if err := json.Unmarshal([]byte(f.Content), &ours); err != nil {
 		return fmt.Errorf("planned settings.json: %w", err)
 	}
-	cur := readObject(d, SettingsFile)
+	cur := harness.ReadObject(d, SettingsFile)
 	maps.Copy(cur, ours)
-	return writeJSON(d, SettingsFile, cur)
+	return harness.WriteJSON(d, SettingsFile, cur)
 }
 
 // mergeClaudeJSON merges the seed into .claude.json, keeping Claude's own
@@ -93,7 +93,7 @@ func mergeClaudeJSON(d harness.Dir, f *harness.File, workdir, ph string, apiKey 
 	if err := json.Unmarshal([]byte(f.Content), &seed); err != nil {
 		return fmt.Errorf("planned .claude.json: %w", err)
 	}
-	cur := readObject(d, ClaudeJSON)
+	cur := harness.ReadObject(d, ClaudeJSON)
 	for k, v := range seed {
 		switch k {
 		case "theme":
@@ -134,7 +134,7 @@ func mergeClaudeJSON(d harness.Dir, f *harness.File, workdir, ph string, apiKey 
 			cur[k] = v
 		}
 	}
-	return writeJSON(d, ClaudeJSON, cur)
+	return harness.WriteJSON(d, ClaudeJSON, cur)
 }
 
 func writeInstructions(d harness.Dir, f *harness.File) error {
@@ -159,7 +159,7 @@ const helperMark = " # agentyard: the host's key, swapped in on egress"
 // Another kind takes agentyard's helper out again (the env block is
 // agentyard's own, rendered afresh every start).
 func writeKeyLogin(d harness.Dir, ph, kind string) error {
-	cur := readObject(d, SettingsFile)
+	cur := harness.ReadObject(d, SettingsFile)
 	env, _ := cur["env"].(map[string]any)
 	changed := false
 	if h, _ := cur["apiKeyHelper"].(string); strings.HasSuffix(h, helperMark) && kind != harness.KindAPIKey {
@@ -187,7 +187,7 @@ func writeKeyLogin(d harness.Dir, ph, kind string) error {
 	if !changed {
 		return nil
 	}
-	return writeJSON(d, SettingsFile, cur)
+	return harness.WriteJSON(d, SettingsFile, cur)
 }
 
 // writeCredentials writes the login Claude sees: the placeholder as the
@@ -210,32 +210,7 @@ func writeCredentials(d harness.Dir, ph string, m harness.LoginMeta, now time.Ti
 			oauth[k] = v
 		}
 	}
-	return writeJSON(d, CredentialsFile, map[string]any{"claudeAiOauth": oauth})
-}
-
-// readObject reads a JSON object, or {} if it's missing, not a regular
-// file, or not an object (Claude rewrites a broken file anyway).
-// Numbers stay json.Number.
-func readObject(d harness.Dir, name string) map[string]any {
-	b, ok, err := d.Read(name)
-	if err != nil || !ok {
-		return map[string]any{}
-	}
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber() // keep Claude's numbers (ms timestamps, counters) exact
-	var v map[string]any
-	if dec.Decode(&v) != nil || v == nil {
-		return map[string]any{}
-	}
-	return v
-}
-
-func writeJSON(d harness.Dir, name string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(name, append(b, '\n'))
+	return harness.WriteJSON(d, CredentialsFile, map[string]any{"claudeAiOauth": oauth})
 }
 
 func containsAny(list []any, s string) bool {

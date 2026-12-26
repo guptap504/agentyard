@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
@@ -60,7 +61,11 @@ func launchReason(lines []string) string {
 	kept = kept[from:min(len(kept), from+5)]
 	s := strings.Join(kept, " ") // a long line wraps across window lines
 	if len(s) > maxLaunchErr {
-		s = s[:maxLaunchErr] + "…"
+		n := maxLaunchErr
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n-- // never part of a character
+		}
+		s = s[:n] + "…"
 	}
 	return s
 }

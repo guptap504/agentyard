@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -408,5 +409,17 @@ func TestSlowLaunchIsLeftAlone(t *testing.T) {
 	eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
 	if n := h.claude("backend").launches; n != 1 {
 		t.Errorf("launched %d times", n)
+	}
+}
+
+// A long reason is cut between characters, not inside one: the cut falls
+// in the middle of a 界 here (three bytes, from byte 399).
+func TestLaunchReasonCutsWholeCharacters(t *testing.T) {
+	got := launchReason([]string{"error " + strings.Repeat("x", maxLaunchErr-7) + strings.Repeat("界", 50)})
+	if !utf8.ValidString(got) {
+		t.Fatalf("cut inside a character: %q", got)
+	}
+	if want := "error " + strings.Repeat("x", maxLaunchErr-7) + "…"; got != want {
+		t.Errorf("got %q, want %q", got, want)
 	}
 }

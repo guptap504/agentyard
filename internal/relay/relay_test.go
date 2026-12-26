@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -49,6 +50,18 @@ func ask(t *testing.T, network, addr, line string) string {
 	// timeout.
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	fmt.Fprintln(c, line)
+	if network == "unix" && runtime.GOOS == "windows" {
+		// The answer's line, not its end: Windows doesn't always tell a Unix
+		// socket's reader of an end that follows the last write at once,
+		// closed or half-closed (about 1 in 100 on GitHub's machines; never
+		// with TCP, nor on macOS). The relay's end that takes these
+		// connections runs in Linux sandboxes only.
+		l, err := bufio.NewReader(c).ReadString('\n')
+		if err != nil {
+			t.Errorf("reading the answer to %q: %v", line, err)
+		}
+		return l
+	}
 	b, err := io.ReadAll(c)
 	if err != nil {
 		t.Errorf("reading the answer to %q: %v", line, err)

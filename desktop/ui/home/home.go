@@ -125,8 +125,10 @@ func needYou(a *app.App) {
 					Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(12), s.Padding(12), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Hex("#f59e0b4d")), s.Background(s.Hex("#f59e0b0d")), s.FontSize(14),
 						s.Hover(s.Background(s.Hex("#f59e0b1a")))).Children(func() {
 					app.StateDot(8, stateOf(a, addr))
-					ui.Text(name(a, addr)).Style(s.FontWeight(s.Medium), s.SingleLine(true), s.NoShrink(true))
-					ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Attention })).Style(kit.One, s.TextColor(kit.Amber))
+					// What it waits for gives way first, all of it; then the
+					// name, which alone can be wider than a narrow window's row.
+					ui.Text(name(a, addr)).Style(kit.One, s.FontWeight(s.Medium))
+					ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Attention })).Style(kit.One, s.TextColor(kit.Amber), s.Shrink(1e9))
 				})
 			})
 		})

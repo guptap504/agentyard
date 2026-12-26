@@ -78,6 +78,7 @@ func TestSoak(t *testing.T) {
 		return n
 	}
 	failures, did, made := map[string]int{}, map[string]int{}, [2]int{} // made: the terminals and pages that closed
+	var lately []Step                                                   // the last steps, to say with what's found
 	begin, first, steps, every, opened := time.Now(), false, 0, 2000, 0
 	for end := begin.Add(long); time.Now().Before(end); steps++ {
 		err := guard(func() error {
@@ -89,13 +90,21 @@ func TestSoak(t *testing.T) {
 				return nil
 			}
 			did[x.Do]++
+			if lately = append(lately, x); len(lately) > 60 {
+				lately = lately[len(lately)-40:]
+			}
 			w.do(x)
 			w.pump()
 			return w.steady()
 		})
 		if err != nil {
 			if k := kindOf(err); failures[k] == 0 {
-				t.Errorf("after %d steps: %v", steps, err) // it goes on, and fails: a log of a test that passed isn't read
+				// It goes on, and fails: a log of a test that passed isn't read.
+				var b strings.Builder
+				for _, x := range lately[max(0, len(lately)-40):] {
+					fmt.Fprintf(&b, "\n    %s", x)
+				}
+				t.Errorf("after %d steps: %v\n  the last of them:%s", steps, err, b.String())
 			} else if len(failures) > 20 {
 				t.Fatalf("too much fails: %v", failures)
 			}

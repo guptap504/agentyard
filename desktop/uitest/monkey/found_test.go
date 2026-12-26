@@ -835,3 +835,21 @@ func TestUnsentMessageFitsAShortWindow(t *testing.T) {
 	}
 	clean(t, r, "a message that wasn't sent")
 }
+
+// Home's row of an agent that needs you kept its name whole, and one of 40
+// letters ran out of the row in a narrow window.
+func TestHomeNeedsYouFitsLongNames(t *testing.T) {
+	for _, width := range []float32{1280, 900, 760} {
+		r := rig(t, width, 500, func(m *coretest.Mesh) {
+			longNames(m)
+			for i := range m.Snap.Cards {
+				if c := &m.Snap.Cards[i]; len(c.Name) == 40 {
+					c.State = state.Blocked
+				}
+			}
+		})
+		r.Settle()
+		r.Has("Needs you")
+		clean(t, r, fmt.Sprintf("Home, %v wide", width))
+	}
+}

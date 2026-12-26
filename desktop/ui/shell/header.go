@@ -94,7 +94,9 @@ var tabLook = s.Of(kit.Row, s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.
 
 func (sh *Shell) agentHeader(addr string) {
 	a := sh.a
-	name := app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })
+	// Its address: no machine's heading is beside this one, and another
+	// machine may have an agent of the same name.
+	name := app.OfAgent(a, addr, func(x *core.Agent) string { return x.Address })
 	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
 	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
 		app.StateDot(8, st)

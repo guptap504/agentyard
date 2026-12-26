@@ -157,7 +157,7 @@ func (v *view) who(agent string) {
 	a := v.a
 	ui.Row().Style(kit.Row, s.Gap(8), s.Margin(0, 0, 4, 0)).Children(func() {
 		app.StateDot(10, app.OfAgent(a, agent, func(x *core.Agent) state.State { return x.State }))
-		ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return x.Name })).Role(ui.RoleHeading).Style(s.FontSize(18), s.FontWeight(s.Semibold))
+		ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return x.Address })).Role(ui.RoleHeading).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
 		return app.Subtitle(a.Snap.Get(), *x, "its default model")

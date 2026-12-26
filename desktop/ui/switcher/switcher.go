@@ -120,7 +120,7 @@ func groups(o Options, q string) []kit.PickGroup {
 }
 
 func agentItem(mesh core.Snapshot, x core.Agent, here string, choose func(app.Target)) kit.PickItem {
-	it := kit.PickItem{ID: "agent:" + x.Address, Title: x.Name, Badge: app.Host(x.Card), BadgeIcon: icon.Machine, Hint: first(x.Attention, string(x.State)),
+	it := kit.PickItem{ID: "agent:" + x.Address, Title: x.Name, Label: x.Address, Badge: app.Host(x.Card), BadgeIcon: icon.Machine, Hint: first(x.Attention, string(x.State)),
 		Dot: func() { app.StateDot(8, func() state.State { return x.State }) }, DotKey: string(x.State),
 		Run: func() { choose(app.Target{Agent: x.Address}) }}
 	if x.Address == here {

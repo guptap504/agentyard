@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -38,6 +39,7 @@ type PickGroup struct {
 type PickItem struct {
 	ID     string // its own among all the rows
 	Title  string
+	Label  string  // what it's called aloud, where the title needs its badge to say which ("": the title)
 	Mark   string  // text after the title: "here"
 	Badge  string  // a small box, with BadgeIcon
 	Detail string  // muted, cut short
@@ -51,7 +53,7 @@ type PickItem struct {
 }
 
 func (it PickItem) key() string {
-	return strings.Join([]string{it.ID, it.Title, it.Mark, it.Badge, it.Detail, it.Hint, it.DotKey}, "\x1f")
+	return strings.Join([]string{it.ID, it.Title, it.Label, it.Mark, it.Badge, it.Detail, it.Hint, it.DotKey}, "\x1f")
 }
 
 // Show makes it with its field focused; q is the search.
@@ -90,7 +92,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 			if r.head != "" {
 				ui.Text(r.head).Style(s.Padding(8, 8, 4, 8), s.FontSize(12), s.FontWeight(s.Medium), Muted)
 			}
-			cb.Item(r.ID).Label(r.Title).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
+			cb.Item(r.ID).Label(cmp.Or(r.Label, r.Title)).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
 				OnClick(func() {
 					if p.Chosen != nil {
 						p.Chosen()

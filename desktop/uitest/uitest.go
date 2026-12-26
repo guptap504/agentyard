@@ -255,6 +255,48 @@ func (r *Rig) Choose(label string, item ...string) {
 	r.Settle()
 }
 
+// Row is an agent's row in the sidebar, by its address: the button with its
+// name under its machine's heading. Two machines may each have an agent of
+// one name, and Click and Choose by the name find only the first.
+func (r *Rig) Row(address string) ui.AccessInfo {
+	r.T.Helper()
+	name, host, _ := strings.Cut(address, "@")
+	if host == "" {
+		host = "This computer"
+	}
+	all := r.AccessAll()
+	for _, g := range all {
+		if g.Role != ui.RoleGroup || g.Name != host {
+			continue
+		}
+		for _, b := range all {
+			mid := b.Bounds.Center()
+			if b.Role == ui.RoleButton && b.Name == name && b.Bounds.W > 0 && mid.Y >= g.Bounds.Y && mid.Y <= g.Bounds.Y+g.Bounds.H && mid.X >= g.Bounds.X && mid.X <= g.Bounds.X+g.Bounds.W {
+				return b
+			}
+		}
+	}
+	r.T.Fatalf("no row of %s in the sidebar: %s", address, strings.Join(r.Texts(), " | "))
+	return ui.AccessInfo{}
+}
+
+// ClickAgent clicks an agent's row in the sidebar (Row), and settles.
+func (r *Rig) ClickAgent(address string) {
+	r.T.Helper()
+	r.ClickAt(r.Row(address).Bounds.Center())
+	r.Settle()
+}
+
+// ChooseAgent picks an item of the menu of an agent's row in the sidebar.
+func (r *Rig) ChooseAgent(address string, item ...string) {
+	r.T.Helper()
+	r.RightClickAt(r.Row(address).Bounds.Center())
+	if err := r.ChooseMenuItem(item...); err != nil {
+		r.T.Fatalf("%v; the menu: %q", err, r.Menu())
+	}
+	r.Settle()
+}
+
 // Press presses an action's shortcut.
 func (r *Rig) Press(act keys.Action) {
 	r.T.Helper()

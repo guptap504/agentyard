@@ -33,7 +33,7 @@ func choose(t *testing.T, r *uitest.Rig, item string) {
 
 func TestLinks(t *testing.T) {
 	r := open(t, nil)
-	r.Has("who may send tasks to whom", "5 links among 8 agents", "No peers", "web and api may send each other tasks", "infra may send api tasks", "devbox")
+	r.Has("who may send tasks to whom", "5 links among 8 agents", "No peers", "web and api may send each other tasks", "infra@devbox may send api tasks", "devbox")
 	r.Shots("peers")
 
 	r.Click("web and api may send each other tasks")
@@ -99,9 +99,9 @@ func TestFilterAndFailure(t *testing.T) {
 
 	r = open(t, nil)
 	r.Daemon.Fail("Unpeer", errors.New("mesh.yaml can't be written"))
-	r.Click("infra may send api tasks")
+	r.Click("infra@devbox may send api tasks")
 	choose(t, r, "Unlink")
-	r.Has("Unlinking api and infra failed", "mesh.yaml can't be written")
+	r.Has("Unlinking api and infra@devbox failed", "mesh.yaml can't be written")
 }
 
 func TestNeedsTwo(t *testing.T) {
@@ -134,23 +134,23 @@ func TestOtherMachinesLeave(t *testing.T) {
 		r.Refresh()
 		r.Settle()
 	}
-	const both = "web and infra may send each other tasks"
+	const both = "web and infra@devbox may send each other tasks"
 
 	allow(state.Idle, &registry.Allows{All: true})
-	if has(r, both) || !has(r, "web and infra are linked here, but devbox doesn't allow it yet") {
+	if has(r, both) || !has(r, "web and infra@devbox are linked here, but devbox doesn't allow it yet") {
 		t.Errorf("not allowed there: %q", r.Texts())
 	}
-	r.Has("devbox doesn't allow it yet: it refuses the tasks between web and infra. Allowing it writes this to its mesh.yaml, there:",
+	r.Has("devbox doesn't allow it yet: it refuses the tasks between web and infra@devbox. Allowing it writes this to its mesh.yaml, there:",
 		"projects: { web: { host: mac } }\npeers: { web@mac: [infra], infra: [web@mac] }")
 	r.Shots("peers-not-allowed")
 	r.Click("Allow it on devbox")
 	r.Called("AllowLinks devbox mac [[web infra@devbox] [infra@devbox web]]")
 
 	allow(state.Idle, &registry.Allows{From: []string{"web"}, To: []string{"api"}, All: true})
-	if !has(r, "web may send infra tasks; devbox doesn't allow the other way yet") || !has(r, "infra may send api tasks") {
+	if !has(r, "web may send infra@devbox tasks; devbox doesn't allow the other way yet") || !has(r, "infra@devbox may send api tasks") {
 		t.Errorf("one way: %q", r.Texts())
 	}
-	r.Has("devbox doesn't allow it yet: only web may send infra tasks. Allowing it writes this to its mesh.yaml, there:", "projects: { web: { host: mac } }\npeers: { infra: [web@mac] }")
+	r.Has("devbox doesn't allow it yet: only web may send infra@devbox tasks. Allowing it writes this to its mesh.yaml, there:", "projects: { web: { host: mac } }\npeers: { infra: [web@mac] }")
 
 	allow(state.Idle, &registry.Allows{From: []string{"web"}, To: []string{"api", "web"}, All: true})
 	if !has(r, both) {
@@ -159,11 +159,11 @@ func TestOtherMachinesLeave(t *testing.T) {
 	r.Hasnt("devbox doesn't allow it yet")
 
 	allow(state.Unknown, nil)
-	if has(r, both) || !has(r, "web and infra are linked here; whether devbox allows it isn't known") {
+	if has(r, both) || !has(r, "web and infra@devbox are linked here; whether devbox allows it isn't known") {
 		t.Errorf("offline: %q", r.Texts())
 	}
-	r.Has("It isn't known whether devbox allows web and infra's link: devbox can't be asked now. Tasks between them need its mesh.yaml to allow them too.")
+	r.Has("It isn't known whether devbox allows web and infra@devbox's link: devbox can't be asked now. Tasks between them need its mesh.yaml to allow them too.")
 	r.Shots("peers-unknown")
 	allow(state.Idle, nil)
-	r.Has("It isn't known whether devbox allows web and infra's link: devbox's agentyard is older and doesn't say: update it in Machines. Tasks between them need its mesh.yaml to allow them too.")
+	r.Has("It isn't known whether devbox allows web and infra@devbox's link: devbox's agentyard is older and doesn't say: update it in Machines. Tasks between them need its mesh.yaml to allow them too.")
 }

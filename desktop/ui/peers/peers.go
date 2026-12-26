@@ -170,6 +170,8 @@ func leave(from, to *core.Agent) answer {
 	return yes(slices.Contains(from.Allows.To, to.Address))
 }
 
+// name is an agent's name alone, for where its machine is beside it. In a
+// sentence it's the address: another machine may have an agent of that name.
 func name(m *core.Snapshot, addr string) string {
 	if x := m.Agent(addr); x != nil {
 		return x.Name
@@ -182,9 +184,8 @@ func orchestrator(m *core.Snapshot, addr string) bool {
 	return x != nil && x.Kind == "orchestrator"
 }
 
-// say is what a link means, in words.
-func say(m *core.Snapshot, a, b string, w way) string {
-	x, y := name(m, a), name(m, b)
+// say is what a link between two addresses means, in words.
+func say(x, y string, w way) string {
 	switch w {
 	case out:
 		return x + " may send " + y + " tasks"
@@ -197,18 +198,18 @@ func say(m *core.Snapshot, a, b string, w way) string {
 }
 
 // sayLink is what a link comes to, with what the other machine allows of it.
-func sayLink(m *core.Snapshot, me string, l link) string {
+func sayLink(me string, l link) string {
 	if l.refused|l.unknown == 0 {
-		return say(m, me, l.peer, l.way)
+		return say(me, l.peer, l.way)
 	}
-	x, y := name(m, me), name(m, l.peer)
+	x, y := me, l.peer
 	switch {
 	case l.refused == 0:
 		return x + " and " + y + " are linked here; whether " + l.host + " allows it isn't known"
 	case l.open() == none:
 		return x + " and " + y + " are linked here, but " + l.host + " doesn't allow it yet"
 	}
-	return say(m, me, l.peer, l.open()) + "; " + l.host + " doesn't allow the other way yet"
+	return say(me, l.peer, l.open()) + "; " + l.host + " doesn't allow the other way yet"
 }
 
 // needs is what a link still needs from the other machine: under the row of
@@ -219,7 +220,7 @@ func needs(a *app.App, me string, l link) {
 	if l.refused|l.unknown == 0 || mine == nil || far == nil || app.Host(mine.Card) != "" && (app.Host(far.Card) == "" || me > l.peer) {
 		return
 	}
-	x, y := name(&m, me), name(&m, l.peer)
+	x, y := me, l.peer
 	if l.refused == 0 {
 		why := l.host + "'s agentyard is older and doesn't say: update it in Machines."
 		if l.offline {
@@ -230,7 +231,7 @@ func needs(a *app.App, me string, l link) {
 	}
 	now := "it refuses the tasks between " + x + " and " + y
 	if l.open() != none {
-		now = "only " + say(&m, me, l.peer, l.open())
+		now = "only " + say(me, l.peer, l.open())
 	}
 	var links [][2]string
 	if l.refused&out != 0 {
@@ -259,10 +260,9 @@ func set(a *app.App, x, y string, from, want way) {
 	if from == want {
 		return
 	}
-	m := a.Snap.Peek()
-	what := "Linking " + name(&m, x) + " and " + name(&m, y)
+	what := "Linking " + x + " and " + y
 	if want == none {
-		what = "Unlinking " + name(&m, x) + " and " + name(&m, y)
+		what = "Unlinking " + x + " and " + y
 	}
 	a.Act(what, func() error {
 		for _, d := range []struct {
@@ -403,7 +403,7 @@ func chip(a *app.App, me string, l link) {
 	case l.unknown != 0:
 		look = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), kit.Muted, s.Hover(s.Background(kit.Accent)))
 	}
-	ui.ButtonBase().Label(sayLink(&m, me, l)).Style(chipLook, look).Tooltip(sayLink(&m, me, l)).
+	ui.ButtonBase().Label(sayLink(me, l)).Style(chipLook, look).Tooltip(sayLink(me, l)).
 		Menu(kit.Menu(func() []kit.MenuItem { return options(a, me, l) })).Children(func() {
 		switch {
 		case l.refused != 0:
@@ -421,7 +421,7 @@ func chip(a *app.App, me string, l link) {
 
 func options(a *app.App, me string, l link) []kit.MenuItem {
 	m := a.Snap.Peek()
-	x, y := name(&m, me), name(&m, l.peer)
+	x, y := me, l.peer
 	item := func(w way, text string) kit.MenuItem {
 		return kit.MenuItem{Text: text, Checked: l.way == w, Run: func() { set(a, me, l.peer, l.way, w) }}
 	}
@@ -447,12 +447,11 @@ func add(a *app.App, m *ui.Memo[mesh], me string) {
 		})
 	}
 	ui.Show(func() bool { x := m.Get(); return x.more(me) }, func() {
-		who := app.OfAgent(a, me, func(x *core.Agent) string { return x.Name })
 		open, q := ui.NewSignal(false), ui.NewSignal("")
 		ui.Watch(open.Get, func(bool, bool) { q.Set("") })
 		b := kit.Button(kit.Ghost, kit.XS, icon.Plus, "Link", func() { open.Set(!open.Peek()) }).Label("Link "+me+" with another agent").Style(s.Height(28), kit.Muted)
 		kit.Popup(b, open, 288, func() {
-			kit.Pick{Label: "Link " + ui.Untrack(who) + " with", Placeholder: "Link " + ui.Untrack(who) + " with…", Empty: "No agent matches.", Groups: func(find string) []kit.PickGroup {
+			kit.Pick{Label: "Link " + me + " with", Placeholder: "Link " + me + " with…", Empty: "No agent matches.", Groups: func(find string) []kit.PickGroup {
 				var groups []kit.PickGroup
 				at := map[string]int{}
 				for _, y := range kit.Ranked(others(), find, func(y core.Agent) string { return y.Address }) {
@@ -463,7 +462,7 @@ func add(a *app.App, m *ui.Memo[mesh], me string) {
 						at[host] = i
 						groups = append(groups, kit.PickGroup{Title: cmp.Or(host, "This computer")})
 					}
-					groups[i].Items = append(groups[i].Items, kit.PickItem{ID: y.Address, Title: y.Name, Badge: host, DotKey: string(y.State),
+					groups[i].Items = append(groups[i].Items, kit.PickItem{ID: y.Address, Title: y.Name, Label: y.Address, Badge: host, DotKey: string(y.State),
 						Dot: func() { app.StateDot(8, func() state.State { return y.State }) },
 						Run: func() {
 							m := a.Snap.Peek()

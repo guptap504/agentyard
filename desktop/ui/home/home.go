@@ -121,13 +121,13 @@ func needYou(a *app.App) {
 		ui.Column().Role(ui.RoleGroup).Label("Needs you").Style(kit.Wide, s.Gap(8)).Children(func() {
 			ui.Text("Needs you").Role(ui.RoleHeading).Style(title, s.TextColor(kit.Amber))
 			ui.For(need, func(x string) string { return x }, func(addr string) {
-				ui.ButtonBase().Label(func() string { return name(a, addr)() + " needs you" }).OnClick(func() { a.ShowAgent(addr) }).
+				ui.ButtonBase().Label(addr+" needs you").OnClick(func() { a.ShowAgent(addr) }).
 					Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(12), s.Padding(12), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Hex("#f59e0b4d")), s.Background(s.Hex("#f59e0b0d")), s.FontSize(14),
 						s.Hover(s.Background(s.Hex("#f59e0b1a")))).Children(func() {
 					app.StateDot(8, stateOf(a, addr))
 					// What it waits for gives way first, all of it; then the
 					// name, which alone can be wider than a narrow window's row.
-					ui.Text(name(a, addr)).Style(kit.One, s.FontWeight(s.Medium))
+					ui.Text(addr).Style(kit.One, s.FontWeight(s.Medium)) // no machine's heading is over this list
 					ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Attention })).Style(kit.One, s.TextColor(kit.Amber), s.Shrink(1e9))
 				})
 			})

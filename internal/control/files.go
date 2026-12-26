@@ -20,6 +20,11 @@ const (
 	MethodFileWrite = "file_write" // FileWriteParams → FileWritten
 	MethodFileStat  = "file_stat"  // FileParams → FileStat
 	MethodFileNames = "file_names" // FileParams → FileNames, Path unused
+	// FileSearchParams → FileFound: a text in the project's files, where
+	// they are. One with a session ends the search that the session asked
+	// for before it, here and on the project's machine; one whose query is
+	// too short to search for (projectfs.Query.Short) only does that.
+	MethodFileSearch = "file_search"
 )
 
 // FileParams names a project's file or folder: the agent (a name, or an
@@ -47,12 +52,27 @@ type FileWritten struct {
 	Conflict bool `json:"conflict,omitempty"`
 }
 
+// FileSearchParams is a text to find in a project's files (Path unused).
+// Session is any name the asker keeps to itself: its next search ends this
+// one, as each key typed asks for another. The project's files are listed
+// once for the searches of a few seconds; Fresh lists them now, as when the
+// user starts to search.
+type FileSearchParams struct {
+	FileParams
+	Query   FileQuery `json:"query"`
+	Session string    `json:"session,omitempty"`
+	Fresh   bool      `json:"fresh,omitempty"`
+}
+
 type (
 	FileEntry   = projectfs.Entry
 	FileList    = projectfs.List
 	FileStat    = projectfs.Stat
 	FileContent = projectfs.File
 	FileNames   = vcs.Names
+	FileQuery   = projectfs.Query
+	FileMatch   = projectfs.Match
+	FileFound   = projectfs.Found
 )
 
 // Filer is a daemon that reads and writes its projects' files, and a
@@ -63,6 +83,7 @@ type Filer interface {
 	FileWrite(ctx context.Context, p FileWriteParams) (FileWritten, error)
 	FileStat(ctx context.Context, p FileParams) (FileStat, error)
 	FileNames(ctx context.Context, p FileParams) (FileNames, error)
+	FileSearch(ctx context.Context, p FileSearchParams) (FileFound, error)
 }
 
 func handleFiles(ctx context.Context, d Daemon, method string, decode func(any) error) (any, error) {
@@ -76,6 +97,13 @@ func handleFiles(ctx context.Context, d Daemon, method string, decode func(any) 
 			return nil, err
 		}
 		return f.FileWrite(ctx, p)
+	}
+	if method == MethodFileSearch {
+		var p FileSearchParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return f.FileSearch(ctx, p)
 	}
 	var p FileParams
 	if err := decode(&p); err != nil {
@@ -125,5 +153,12 @@ func (c *Client) FileStat(ctx context.Context, p FileParams) (FileStat, error) {
 func (c *Client) FileNames(ctx context.Context, p FileParams) (FileNames, error) {
 	var r FileNames
 	err := c.call(ctx, MethodFileNames, p, &r)
+	return r, err
+}
+
+// FileSearch finds a text in a project's files (MethodFileSearch).
+func (c *Client) FileSearch(ctx context.Context, p FileSearchParams) (FileFound, error) {
+	var r FileFound
+	err := c.call(ctx, MethodFileSearch, p, &r)
 	return r, err
 }

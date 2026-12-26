@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -36,13 +37,14 @@ import (
 type Fake struct {
 	mu sync.Mutex
 	*Mesh
-	calls  []string
-	subs   map[chan progress.Event]bool
-	fail   map[string]error
-	delay  map[string]chan struct{}
-	shells int
-	gone   bool // Down: no daemon
-	died   bool // Kill: no daemon either
+	calls    []string
+	searches []Search
+	subs     map[chan progress.Event]bool
+	fail     map[string]error
+	delay    map[string]chan struct{}
+	shells   int
+	gone     bool // Down: no daemon
+	died     bool // Kill: no daemon either
 
 	// Gate, unless nil, is asked before each call is answered, and may wait
 	// or fail it. Set it before the app starts.
@@ -598,6 +600,38 @@ func (f *Fake) FileNames(ctx context.Context, agent string) (control.FileNames, 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return control.FileNames{Files: slices.Sorted(maps.Keys(f.Files[agent]))}, nil
+}
+
+// FileSearch searches the fake files as the daemon does a folder's.
+func (f *Fake) FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
+	f.mu.Lock()
+	f.searches = append(f.searches, Search{agent, q, session, fresh})
+	f.mu.Unlock()
+	if q.Short() { // it only ends the one before
+		return control.FileFound{Matches: []control.FileMatch{}}, nil
+	}
+	if err := f.begin(ctx, "FileSearch"); err != nil {
+		return control.FileFound{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	files := f.Files[agent]
+	return projectfs.SearchTexts(slices.Sorted(maps.Keys(files)), func(name string) string { return files[name] }, q), nil
+}
+
+// Searched are the searches asked for, those that only ended one too.
+func (f *Fake) Searched() []Search {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.searches)
+}
+
+// Search is a search that was asked for.
+type Search struct {
+	Agent   string
+	Query   control.FileQuery
+	Session string
+	Fresh   bool
 }
 
 // changed is every fake file's mtime, unless FileWrite wrote it since.

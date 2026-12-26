@@ -254,9 +254,9 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
 		// On every tab's change; an open file's stat, every second or two;
-		// and your keys, a few times a second while you type.
+		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
 	default:
 		d.log.Info("links: asking "+host+" to "+method, "host", host)
@@ -535,6 +535,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.canvasFromLink(ctx, host, p.Params)
 	case control.MethodFileList, control.MethodFileRead, control.MethodFileWrite, control.MethodFileStat, control.MethodFileNames:
 		return l.d.filesFromLink(ctx, host, p.Method, p.Params)
+	case control.MethodFileSearch:
+		return l.d.searchFromLink(ctx, host, p.Params)
 	case control.MethodKeys:
 		return l.d.keysFromLink(p.Params)
 	case control.MethodGitStatus, control.MethodGitDiff, control.MethodGitDo:

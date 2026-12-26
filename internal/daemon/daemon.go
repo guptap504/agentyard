@@ -165,6 +165,7 @@ type Daemon struct {
 	log        *slog.Logger
 	hub        *progress.Hub
 	started    time.Time
+	searches   searches // of projects' files (FileSearch)
 	quit       context.CancelFunc
 	ctx        context.Context // the daemon's; ends at shutdown
 

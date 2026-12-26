@@ -6,6 +6,8 @@ package core
 // forward slashes on every OS; the daemon keeps them inside it.
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"net/url"
 	"strconv"
@@ -70,6 +72,38 @@ func (c *Core) FileStat(agent, path string) (control.FileStat, error) {
 // less what git ignores.
 func (c *Core) FileNames(agent string) (control.FileNames, error) {
 	return c.b.FileNames(c.ctx, agent)
+}
+
+// FileSearch finds a text in those files, on the project's machine: the first
+// lines that have it, by file and line. It blocks until they're found. Each
+// call ends the one before it, here and where it searches, as a search typed
+// further does; one whose query is too short to search for (q.Short) only
+// does that, which is how a search is let go of. fresh lists the project's
+// files anew: the first search after the user starts to.
+func (c *Core) FileSearch(agent string, q control.FileQuery, fresh bool) (control.FileFound, error) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	defer cancel()
+	c.mu.Lock()
+	before := c.search
+	c.search = &cancel
+	if c.searches == "" {
+		c.searches = "app-" + rand.Text()
+	}
+	session := c.searches
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		if c.search == &cancel {
+			c.search = nil
+		}
+		c.mu.Unlock()
+	}()
+	if before != nil {
+		(*before)()
+	} else if q.Short() {
+		return control.FileFound{Matches: []control.FileMatch{}}, nil // none to end, nothing to find
+	}
+	return c.b.FileSearch(ctx, agent, q, session, fresh)
 }
 
 // GitStatus is the agent's project's repo for the git pane: its branch,

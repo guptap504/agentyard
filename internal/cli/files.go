@@ -16,6 +16,7 @@ type filer interface {
 	FileWrite(ctx context.Context, p control.FileWriteParams) (control.FileWritten, error)
 	FileStat(ctx context.Context, p control.FileParams) (control.FileStat, error)
 	FileNames(ctx context.Context, p control.FileParams) (control.FileNames, error)
+	FileSearch(ctx context.Context, p control.FileSearchParams) (control.FileFound, error)
 }
 
 // files is the daemon's file calls, and agent (an address) as their host
@@ -164,5 +165,17 @@ func (b *uiBackend) FileNames(ctx context.Context, agent string) (control.FileNa
 		return control.FileNames{}, err
 	}
 	r, err := f.FileNames(ctx, p)
+	return r, older(err)
+}
+
+func (b *uiBackend) FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
+	f, p, err := b.files(ctx, agent, "")
+	if err != nil {
+		return control.FileFound{}, err
+	}
+	r, err := f.FileSearch(ctx, control.FileSearchParams{FileParams: p, Query: q, Session: session, Fresh: fresh})
+	if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodFileSearch) {
+		return r, errors.New("the daemon is older than this app and can't search files: restart it (agentyard daemon restart; agents keep running)")
+	}
 	return r, older(err)
 }

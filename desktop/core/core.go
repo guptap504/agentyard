@@ -102,12 +102,16 @@ type Core struct {
 	looking map[string]bool       // the hosts whose terminals' way is looked at, and whether they're up by now (lookAtWays)
 	plans   map[string]ui.AddPlan
 	marked  map[[2]string]bool // the files (agent, path) read with a byte order mark
-	snap    Snapshot
-	snapKey string
-	states  map[string]state.State // each agent's last state
-	unseen  map[string]bool
-	held    map[string]bool // tasks already announced as held
-	viewing string          // the agent on screen
+	// The search of a project's files under way (FileSearch), and this
+	// app's name for its searches, which the daemon ends one another by.
+	search   *context.CancelFunc
+	searches string
+	snap     Snapshot
+	snapKey  string
+	states   map[string]state.State // each agent's last state
+	unseen   map[string]bool
+	held     map[string]bool // tasks already announced as held
+	viewing  string          // the agent on screen
 
 	// The daemon's start at launch (autostart): under way, or why it failed.
 	daemonStarting bool

@@ -89,6 +89,7 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 	if _, err := b.filesFromLink(ctx, "a", control.MethodFileList, []byte(`{"host":"a","agent":"x"}`)); err == nil {
 		t.Error("b took a host from the link")
 	}
+	testSearchOverTheLink(t, ctx, a, b, repo)
 }
 
 func hasEntry(l control.FileList, name string) bool {
@@ -178,6 +179,7 @@ func TestFilesThroughTheControlSocket(t *testing.T) {
 	if _, err := c.FileList(ctx, control.FileParams{Agent: "nope"}); err == nil {
 		t.Error("no such agent")
 	}
+	testSearchThroughTheControlSocket(t, ctx, c, filepath.Join(root, "backend"))
 	// None of it started the agent.
 	if live, _ := b.Live(ctx); live["backend"].State != "stopped" {
 		t.Errorf("backend is %s", live["backend"].State)

@@ -85,6 +85,12 @@ type Backend interface {
 	// FileNames is every file of a project, less what git ignores, to go
 	// to one by its name.
 	FileNames(ctx context.Context, agent string) (control.FileNames, error)
+	// FileSearch finds a text in those files, on the project's machine:
+	// the first lines that have it, in the files' order. session is the
+	// asker's own name for its searches: each ends the one before it, and
+	// one with a query too short to search for only does that. fresh has
+	// the files listed anew, not as they were seconds ago.
+	FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error)
 	// GitStatus, GitDiff and GitDo are the git pane's: a project's repo,
 	// through the daemon (git on the machine its folder is on, over the
 	// link for another), never git in its sandbox. GitDo is one write

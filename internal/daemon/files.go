@@ -13,6 +13,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/projectfs"
@@ -193,4 +195,139 @@ func (d *Daemon) filesFromLink(ctx context.Context, host, method string, raw jso
 		return d.FileNames(ctx, p.FileParams)
 	}
 	return d.FileStat(ctx, p.FileParams)
+}
+
+// searches are the searches of projects' files under way, by the session
+// that asked for each, and the files last listed for one.
+type searches struct {
+	mu     sync.Mutex
+	by     map[string]*context.CancelFunc
+	folder string // whose names these are
+	names  vcs.Names
+	at     time.Time
+}
+
+// namesFor is how long a project's list of files serves the searches typed
+// after it: a key apart, they needn't each ask git again.
+const namesFor = 5 * time.Second
+
+// begin ends the session's search before this one, and gives this one's
+// context; done lets go of it.
+func (s *searches) begin(ctx context.Context, session string) (_ context.Context, done func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	if session == "" {
+		return ctx, cancel
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if before := s.by[session]; before != nil {
+		(*before)()
+	}
+	if s.by == nil {
+		s.by = map[string]*context.CancelFunc{}
+	}
+	s.by[session] = &cancel
+	return ctx, func() {
+		cancel()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.by[session] == &cancel {
+			delete(s.by, session)
+		}
+	}
+}
+
+// files is a project's files to search (vcs.Files), listed again once the
+// list is namesFor old, or now if fresh.
+func (s *searches) files(ctx context.Context, folder string, fresh bool) (vcs.Names, error) {
+	s.mu.Lock()
+	if !fresh && s.folder == folder && time.Since(s.at) < namesFor {
+		defer s.mu.Unlock()
+		return s.names, nil
+	}
+	s.mu.Unlock()
+	names, err := vcs.Files(ctx, folder)
+	if err == nil {
+		err = ctx.Err() // cut short, it lists what it had found
+	}
+	if err != nil {
+		return vcs.Names{}, err
+	}
+	s.mu.Lock()
+	s.folder, s.names, s.at = folder, names, time.Now()
+	s.mu.Unlock()
+	return names, nil
+}
+
+// methodFileSearch is what a host is asked to search by. A test asks by a
+// name that no host knows, as 0.9.0 doesn't know this one.
+var methodFileSearch = control.MethodFileSearch
+
+// maxSession is the longest name of a search's session.
+const maxSession = 128
+
+// FileSearch finds a text in a project's files, where the folder is: the
+// files that FileNames lists, so what git ignores isn't searched. It ends
+// the search its session asked for before, here and on the project's host.
+func (d *Daemon) FileSearch(ctx context.Context, p control.FileSearchParams) (control.FileFound, error) {
+	if len(p.Session) > maxSession {
+		return control.FileFound{}, errors.New("a search's session has a shorter name")
+	}
+	return d.fileSearch(ctx, p)
+}
+
+func (d *Daemon) fileSearch(ctx context.Context, p control.FileSearchParams) (control.FileFound, error) {
+	none := control.FileFound{Matches: []control.FileMatch{}}
+	host, name, err := d.fileHost(p.FileParams)
+	if err != nil {
+		return none, err
+	}
+	ctx, done := d.searches.begin(ctx, p.Session)
+	defer done()
+	if host != "" {
+		if p.Query.Short() && p.Session == "" {
+			return none, nil
+		}
+		r := none
+		err := d.control(ctx, host, methodFileSearch, control.FileSearchParams{FileParams: control.FileParams{Agent: name}, Query: p.Query, Session: p.Session, Fresh: p.Fresh}, &r)
+		if err != nil && strings.Contains(err.Error(), "unknown control method") {
+			return none, fmt.Errorf("%s's agentyard is older than this one: update %s in Machines to search its files", host, host)
+		}
+		return r, err
+	}
+	folder, err := d.projectFolder(name)
+	if err != nil || p.Query.Short() {
+		return none, err
+	}
+	fs, err := projectfs.Open(folder)
+	if err != nil {
+		return none, err
+	}
+	names, err := d.searches.files(ctx, folder, p.Fresh)
+	if err != nil {
+		return none, err
+	}
+	found, err := fs.Search(ctx, names.Files, p.Query)
+	found.Part = found.Part || names.More && !found.More
+	return found, err
+}
+
+// searchFromLink is the dialing host's app searching one of our projects.
+// Its sessions are its own: none of them ends another host's, or ours.
+func (d *Daemon) searchFromLink(ctx context.Context, host string, raw json.RawMessage) (any, error) {
+	var p control.FileSearchParams
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, err
+	}
+	if p.Host != "" || strings.Contains(p.Agent, "@") {
+		return nil, errors.New("files from another host name a project of this one")
+	}
+	if p.Session != "" {
+		if len(p.Session) > maxSession {
+			return nil, errors.New("a search's session has a shorter name")
+		}
+		p.Session = host + "\x00" + p.Session
+	}
+	d.log.Debug("links: "+host+" searches the files of "+p.Agent, "host", host) // never the text
+	return d.fileSearch(ctx, p)
 }

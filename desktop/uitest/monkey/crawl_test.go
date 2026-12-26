@@ -477,11 +477,18 @@ func (c *crawl) failing(x todo) {
 		if err := w.steady(); err != nil {
 			return err
 		}
+		// The app replaces a daemon of another version by itself as it starts
+		// (core's matchDaemon), which on a busy machine can be as late as
+		// this step. Nobody asked, and where it fails the box that says the
+		// daemon is another version stays, with its button to restart it: that
+		// is its word. A restart that was asked for is another matter.
+		last := x.path[len(x.path)-1]
+		unasked := !strings.Contains(strings.ToLower(last.What), "restart") && w.HasText("The daemon is another version of agentyard")
 		var made []string
 		for m, n := range calls() {
 			// A task's toast fetches its message, and offers to read it
 			// in Messages where that fails.
-			if !polled[m] && n > before[m] && !(m == "Task" && w.HasText("Read it")) {
+			if !polled[m] && n > before[m] && !(m == "Task" && w.HasText("Read it")) && !(m == "RestartDaemon" && unasked) {
 				made = append(made, m)
 			}
 		}

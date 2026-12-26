@@ -12,36 +12,23 @@ import (
 	"github.com/guptap504/agentyard/internal/testkit"
 )
 
-func wgit(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	var errb strings.Builder
-	cmd.Stderr = &errb // apart: an older git's hints aren't what it answers
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, errb.String())
-	}
-	return strings.TrimSpace(string(out))
-}
-
 func wrepo(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "proj")
 	os.MkdirAll(dir, 0o755)
-	wgit(t, dir, "init", "-q", "-b", "main")
+	testkit.Git(t, dir, "init", "-q", "-b", "main")
 	os.WriteFile(filepath.Join(dir, "a"), []byte("a\n"), 0o644)
-	wgit(t, dir, "add", ".")
-	wgit(t, dir, "commit", "-qm", "base")
+	testkit.Git(t, dir, "add", ".")
+	testkit.Git(t, dir, "commit", "-qm", "base")
 	return dir
 }
 
 func wcommit(t *testing.T, dir, file string) string {
 	t.Helper()
 	os.WriteFile(filepath.Join(dir, file), []byte(file+"\n"), 0o644)
-	wgit(t, dir, "add", file)
-	wgit(t, dir, "commit", "-qm", file)
-	return wgit(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "add", file)
+	testkit.Git(t, dir, "commit", "-qm", file)
+	return testkit.Git(t, dir, "rev-parse", "HEAD")
 }
 
 // runBundle runs BundleScript on the host, with /workspace and /out at
@@ -59,7 +46,7 @@ func TestWorkerClone(t *testing.T) {
 	}
 	empty := filepath.Join(t.TempDir(), "e")
 	os.MkdirAll(empty, 0o755)
-	wgit(t, empty, "init", "-q")
+	testkit.Git(t, empty, "init", "-q")
 	if _, _, err := WorkerBase(ctx, empty, BaseHead); err == nil || !strings.Contains(err.Error(), "no commits") {
 		t.Errorf("base of an empty repo: %v", err)
 	}
@@ -67,7 +54,7 @@ func TestWorkerClone(t *testing.T) {
 	if _, _, err := WorkerBase(ctx, dir, "nope"); err == nil {
 		t.Error("a missing base")
 	}
-	head := wgit(t, dir, "rev-parse", "HEAD")
+	head := testkit.Git(t, dir, "rev-parse", "HEAD")
 	os.WriteFile(filepath.Join(dir, "a"), []byte("edited\n"), 0o644)
 	sha, dirty, err := WorkerBase(ctx, dir, BaseHead)
 	if err != nil || sha != head || !dirty {
@@ -85,7 +72,7 @@ func TestWorkerClone(t *testing.T) {
 	if objects != filepath.Join(dir, ".git", "objects") {
 		t.Errorf("alternates = %s", objects)
 	}
-	if b := wgit(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); b != "agentyard/t-1" {
+	if b := testkit.Git(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); b != "agentyard/t-1" {
 		t.Errorf("branch = %s", b)
 	}
 	if c, _ := os.ReadFile(filepath.Join(clone, "a")); string(c) != "a\n" {
@@ -132,7 +119,7 @@ func TestWorkerClone(t *testing.T) {
 	if err != nil || got != c1 {
 		t.Fatalf("land = %s %v", got, err)
 	}
-	if wgit(t, dir, "rev-parse", "HEAD") != head || wgit(t, dir, "status", "--porcelain") != "M a" {
+	if testkit.Git(t, dir, "rev-parse", "HEAD") != head || testkit.Git(t, dir, "status", "--porcelain") != "M a" {
 		t.Error("the checkout changed")
 	}
 	// More commits fast-forward it.
@@ -142,24 +129,24 @@ func TestWorkerClone(t *testing.T) {
 		t.Errorf("fast-forward = %s %v", got, err)
 	}
 	// A rewritten branch isn't forced over the landed one.
-	wgit(t, clone, "reset", "-q", "--hard", sha)
+	testkit.Git(t, clone, "reset", "-q", "--hard", sha)
 	wcommit(t, clone, "d")
 	runBundle(t, clone, out, "agentyard/t-1", sha)
 	if _, err := LandBundle(ctx, dir, filepath.Join(out, "result.bundle"), "agentyard/t-1"); err == nil {
 		t.Error("a non-fast-forward landed")
 	}
-	if wgit(t, dir, "rev-parse", "agentyard/t-1") != c2 {
+	if testkit.Git(t, dir, "rev-parse", "agentyard/t-1") != c2 {
 		t.Error("the landed branch moved")
 	}
 	// A bundle of another ref is refused.
-	wgit(t, clone, "branch", "other")
-	wgit(t, clone, "bundle", "create", "-q", filepath.Join(out, "x.bundle"), "refs/heads/other", "^"+sha)
+	testkit.Git(t, clone, "branch", "other")
+	testkit.Git(t, clone, "bundle", "create", "-q", filepath.Join(out, "x.bundle"), "refs/heads/other", "^"+sha)
 	if _, err := LandBundle(ctx, dir, filepath.Join(out, "x.bundle"), "agentyard/t-1"); !errors.Is(err, ErrBundleRefs) {
 		t.Errorf("other ref: %v", err)
 	}
 	// The branch gone: an error, not "no commits".
-	wgit(t, clone, "checkout", "-q", "other")
-	wgit(t, clone, "branch", "-q", "-D", "agentyard/t-1")
+	testkit.Git(t, clone, "checkout", "-q", "other")
+	testkit.Git(t, clone, "branch", "-q", "-D", "agentyard/t-1")
 	if err := runBundle(t, clone, out, "agentyard/t-1", sha); err == nil {
 		t.Error("bundle of a deleted branch succeeded")
 	}

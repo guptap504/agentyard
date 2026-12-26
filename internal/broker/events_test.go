@@ -2,12 +2,11 @@ package broker
 
 import (
 	"bytes"
-	"github.com/guptap504/agentyard/internal/testkit"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -35,25 +34,6 @@ func renderAll(evs []progress.Event, o progress.RenderOptions) string {
 		r.Event(e)
 	}
 	return buf.String()
-}
-
-func checkGolden(t *testing.T, name, got string) {
-	t.Helper()
-	path := filepath.Join("testdata", name+".golden")
-	if *update {
-		os.MkdirAll("testdata", 0o755)
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (go test -update)", err)
-	}
-	if got != string(want) {
-		t.Errorf("%s:\n--- got\n%s\n--- want\n%s", name, got, want)
-	}
 }
 
 // B3: a delegation as `agentyard events` shows it, from a2a_send_task to
@@ -108,9 +88,9 @@ func TestTaskEventsRendered(t *testing.T) {
 			t.Errorf("no %s event:\n%s", s, dump(evs))
 		}
 	}
-	checkGolden(t, "task-events.plain", renderAll(evs, progress.RenderOptions{Time: true, Loc: time.UTC, Agents: []string{"frontend", "backend"}}))
-	checkGolden(t, "task-events.json", renderAll(evs, progress.RenderOptions{JSON: true}))
-	checkGolden(t, "task-events.color", renderAll(evs, progress.RenderOptions{Color: true, Agents: []string{"frontend", "backend"}}))
+	testkit.Golden(t, *update, "task-events.plain", renderAll(evs, progress.RenderOptions{Time: true, Loc: time.UTC, Agents: []string{"frontend", "backend"}}))
+	testkit.Golden(t, *update, "task-events.json", renderAll(evs, progress.RenderOptions{JSON: true}))
+	testkit.Golden(t, *update, "task-events.color", renderAll(evs, progress.RenderOptions{Color: true, Agents: []string{"frontend", "backend"}}))
 }
 
 // A task held by the inbound policy says why, once; a queued one says what

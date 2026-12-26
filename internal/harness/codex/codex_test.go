@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/codex"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const ph = "SMOL_PLACEHOLDER_CODEX_0123456789ABCDEF0123456789ABCDEF"
@@ -55,19 +56,6 @@ func readTOML(t *testing.T, path string) map[string]any {
 	t.Helper()
 	var v map[string]any
 	if _, err := toml.DecodeFile(path, &v); err != nil {
-		t.Fatal(err)
-	}
-	return v
-}
-
-func readJSON(t *testing.T, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
 		t.Fatal(err)
 	}
 	return v
@@ -144,7 +132,7 @@ command = "x"
 		t.Errorf("the spec owns mcp_servers: %v", srv)
 	}
 
-	a := readJSON(t, filepath.Join(dir, codex.AuthFile))
+	a := testkit.ReadJSON(t, filepath.Join(dir, codex.AuthFile))
 	tok := a["tokens"].(map[string]any)
 	if a["auth_mode"] != "chatgpt" || tok["access_token"] != ph || tok["refresh_token"] != "" || tok["account_id"] != "acct-1" {
 		t.Errorf("auth.json %v", a)
@@ -167,7 +155,7 @@ command = "x"
 	if mode, _ := codex.AuthMode(harness.AuthInput{Default: true, Mode: "reuse"}, s.StateDir(home)); mode != harness.AuthReuse {
 		t.Errorf("a placeholder login keeps reuse: %s", mode)
 	}
-	hk := readJSON(t, filepath.Join(dir, codex.HooksFile))["hooks"].(map[string]any)
+	hk := testkit.ReadJSON(t, filepath.Join(dir, codex.HooksFile))["hooks"].(map[string]any)
 	if len(hk) != len(codex.HookEvents) {
 		t.Errorf("hooks %v", hk)
 	}
@@ -203,7 +191,7 @@ func TestRenderKeepsTheSandboxLogin(t *testing.T) {
 	if err := (&render.Renderer{VM: &fakeVM{out: ph}, Home: home}).Render(context.Background(), s, p2, true); err != nil {
 		t.Fatal(err)
 	}
-	a := readJSON(t, filepath.Join(dir, codex.AuthFile))
+	a := testkit.ReadJSON(t, filepath.Join(dir, codex.AuthFile))
 	if a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != ph {
 		t.Errorf("api key auth.json %v", a)
 	}
@@ -417,7 +405,7 @@ func TestReuseHostAPIKey(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
-	a := readJSON(t, filepath.Join(codexHome(s, home), codex.AuthFile))
+	a := testkit.ReadJSON(t, filepath.Join(codexHome(s, home), codex.AuthFile))
 	if a["auth_mode"] != "apikey" || a["OPENAI_API_KEY"] != ph || a["tokens"] != nil {
 		t.Errorf("auth.json %v", a)
 	}

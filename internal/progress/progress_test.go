@@ -7,13 +7,13 @@ import (
 	"flag"
 	"log/slog"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -40,25 +40,6 @@ func sample() []Event {
 	}
 }
 
-func golden(t *testing.T, name, got string) {
-	t.Helper()
-	path := filepath.Join("testdata", name+".golden")
-	if *update {
-		os.MkdirAll("testdata", 0o755)
-		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	want, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("%v (go test -update)", err)
-	}
-	if got != string(want) {
-		t.Errorf("%s:\n--- got\n%s\n--- want\n%s", name, got, want)
-	}
-}
-
 func TestRenderGolden(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -82,7 +63,7 @@ func TestRenderGolden(t *testing.T) {
 			if !tc.o.Color && strings.Contains(got, "\x1b[") {
 				t.Errorf("colour without Color:\n%q", got)
 			}
-			golden(t, tc.name, got)
+			testkit.Golden(t, *update, tc.name, got)
 		})
 	}
 }
@@ -296,7 +277,7 @@ func TestRenderTasksGolden(t *testing.T) {
 				}
 				r.Event(e)
 			}
-			golden(t, tc.name, buf.String())
+			testkit.Golden(t, *update, tc.name, buf.String())
 		})
 	}
 	var buf bytes.Buffer

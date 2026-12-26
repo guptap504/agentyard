@@ -9,10 +9,7 @@ package broker
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -396,7 +393,7 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 	os.MkdirAll(filepath.Dir(p.Path), 0o700)
 	sm("pack", "create", "--from-vm", build, "-o", strings.TrimSuffix(p.Path, ".smolmachine"))
 	os.WriteFile(template.ClosedMark(p.Path), []byte("no-net\n"), 0o644) // packed closed: a cached template
-	sum, err := fileSHA256(p.Path)
+	sum, err := testkit.FileSHA256(p.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -409,19 +406,6 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 			os.RemoveAll(d)
 		}
 	})
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // TestITRexVM: rex: vm on the real drivers. The session and the agent

@@ -102,9 +102,9 @@ func TestITOpencodeVM(t *testing.T) {
 	os.WriteFile(filepath.Join(ws, "opencode.json"), proj, 0o644)
 	guest := filepath.Join(home, "guest")
 	os.MkdirAll(guest, 0o755)
-	copyFile(t, exe, filepath.Join(guest, "agentyard"))
+	testkit.CopyProgram(t, exe, filepath.Join(guest, "agentyard"))
 	self, _ := os.Executable()
-	copyFile(t, self, filepath.Join(guest, "oc-mock"))
+	testkit.CopyProgram(t, self, filepath.Join(guest, "oc-mock"))
 
 	hostData := filepath.Join(home, "host-opencode", "opencode")
 	os.MkdirAll(hostData, 0o700)
@@ -267,17 +267,6 @@ func addKey(t *testing.T, db, provider, key string) {
 	}
 	defer d.Close()
 	if _, err := d.Exec("INSERT INTO credential VALUES ('cred_key', ?, 'key', ?, NULL, NULL, 1, 2, 2)", provider, `{"type":"key","key":"`+key+`"}`); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	b, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, b, 0o755); err != nil {
 		t.Fatal(err)
 	}
 }

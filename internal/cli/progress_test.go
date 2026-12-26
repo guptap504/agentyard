@@ -325,7 +325,7 @@ func TestUpEndToEnd(t *testing.T) {
 		name := ""
 		for i := 0; i+1 < len(l.Argv); i++ {
 			if l.Argv[i] == "--name" {
-				name = agentOfVM(l.Argv[i+1])
+				name = testkit.AgentOfVM(l.Argv[i+1])
 			}
 		}
 		go func() { // Claude starts: SessionStart, then its idle status

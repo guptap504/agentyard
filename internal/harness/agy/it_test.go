@@ -2,8 +2,6 @@ package agy_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -331,7 +329,7 @@ func agyTarDir(t *testing.T) string {
 		}
 		f.Close()
 	}
-	sum, err := fileSHA256(path)
+	sum, err := testkit.FileSHA256(path)
 	if err != nil || sum != agy.Tarball(agy.Version, arch) {
 		t.Fatalf("%s: sha256 %s (%v)", path, sum, err)
 	}
@@ -390,19 +388,6 @@ func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
 func seeds() []string {
 	m, _ := filepath.Glob(filepath.Join(smolvm.SeedsDir(smolvm.CacheDir()), "v*-auto"))
 	return m
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // itRex is a throwaway Rex server.

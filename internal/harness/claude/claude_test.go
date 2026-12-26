@@ -3,13 +3,14 @@ package claude_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -63,19 +64,6 @@ func resolve(t *testing.T, mesh, repoSpec string) (*spec.Spec, string) {
 	return s, home
 }
 
-func readJSON(t *testing.T, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return v
-}
-
 func TestRenderFresh(t *testing.T) {
 	s, p, home := setup(t, "", "agent: { instructions: \"Reply with diffs.\" }\n")
 	// What creds would have projected: non-secret meta only matters here.
@@ -105,7 +93,7 @@ func TestRenderFresh(t *testing.T) {
 		}
 	}
 
-	st := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
+	st := testkit.ReadJSON(t, filepath.Join(cfg, claude.SettingsFile))
 	hooks := st["hooks"].(map[string]any)
 	cmd := hooks["Stop"].([]any)[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)["command"]
 	if cmd != "/opt/agentyard/agentyard guest hook Stop" {
@@ -118,7 +106,7 @@ func TestRenderFresh(t *testing.T) {
 		t.Errorf("env = %v", env)
 	}
 
-	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
+	cj := testkit.ReadJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	if cj["hasCompletedOnboarding"] != true || cj["projects"].(map[string]any)["/workspace"].(map[string]any)["hasTrustDialogAccepted"] != true {
 		t.Errorf(".claude.json = %v", cj)
 	}
@@ -132,7 +120,7 @@ func TestRenderFresh(t *testing.T) {
 		t.Errorf("CLAUDE.md = %q", md)
 	}
 
-	oauth := readJSON(t, filepath.Join(cfg, claude.CredentialsFile))["claudeAiOauth"].(map[string]any)
+	oauth := testkit.ReadJSON(t, filepath.Join(cfg, claude.CredentialsFile))["claudeAiOauth"].(map[string]any)
 	if oauth["accessToken"] != ph || oauth["subscriptionType"] != "max" || len(oauth["scopes"].([]any)) != 3 {
 		t.Errorf("credentials = %v", oauth)
 	}
@@ -166,7 +154,7 @@ func TestRenderMergesExisting(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
+	st := testkit.ReadJSON(t, filepath.Join(cfg, claude.SettingsFile))
 	if st["model"] != "sonnet" || st["statusLine"] == nil {
 		t.Errorf("lost user settings: %v", st)
 	}
@@ -177,7 +165,7 @@ func TestRenderMergesExisting(t *testing.T) {
 	if !strings.Contains(string(raw), "1797500000123") {
 		t.Errorf("a millisecond timestamp lost precision:\n%s", raw)
 	}
-	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
+	cj := testkit.ReadJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	ws := cj["projects"].(map[string]any)["/workspace"].(map[string]any)
 	if cj["theme"] != "light" || cj["numStartups"] != 12.0 || ws["lastSessionId"] != "abc" || ws["history"] == nil || ws["hasTrustDialogAccepted"] != true {
 		t.Errorf("merge lost Claude's state or didn't trust: %v", cj)
@@ -266,7 +254,7 @@ func TestRenderAPIKey(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cfg, claude.CredentialsFile)); !os.IsNotExist(err) {
 		t.Error("kept a credentials file next to an API key")
 	}
-	cj := readJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
+	cj := testkit.ReadJSON(t, filepath.Join(cfg, claude.ClaudeJSON))
 	approved := cj["customApiKeyResponses"].(map[string]any)["approved"].([]any)
 	if len(approved) != 1 || approved[0] != "ABCDEF0123456789ABCDEF0123456789"[12:] {
 		t.Errorf("approved = %v", approved)
@@ -301,7 +289,7 @@ func TestRenderReusedKeyKinds(t *testing.T) {
 		if err := r.Render(context.Background(), s, p, true); err != nil {
 			t.Fatal(err)
 		}
-		set := readJSON(t, filepath.Join(cfg, claude.SettingsFile))
+		set := testkit.ReadJSON(t, filepath.Join(cfg, claude.SettingsFile))
 		h, _ := set["apiKeyHelper"].(string)
 		if !strings.HasPrefix(h, tc.helper) || (tc.helper == "") != (h == "") {
 			t.Errorf("%q: apiKeyHelper %q", tc.kind, h)

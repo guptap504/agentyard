@@ -8,20 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
-func run(t *testing.T, dir string, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-	var errb strings.Builder
-	cmd.Stderr = &errb // apart: an older git's hints aren't what it answers
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatalf("git %v: %v\n%s", args, err, errb.String())
-	}
-	return strings.TrimSpace(string(out))
-}
+	"github.com/guptap504/agentyard/internal/testkit"
+)
 
 func write(t *testing.T, path, s string) {
 	t.Helper()
@@ -33,33 +22,33 @@ func write(t *testing.T, path, s string) {
 func TestCheckpoint(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	run(t, dir, "init", "-q", "-b", "main")
+	testkit.Git(t, dir, "init", "-q", "-b", "main")
 	write(t, filepath.Join(dir, "main.go"), "package main\n")
 	write(t, filepath.Join(dir, ".gitignore"), "secret.env\n")
-	run(t, dir, "add", ".")
-	run(t, dir, "commit", "-qm", "base")
-	head := run(t, dir, "rev-parse", "HEAD")
+	testkit.Git(t, dir, "add", ".")
+	testkit.Git(t, dir, "commit", "-qm", "base")
+	head := testkit.Git(t, dir, "rev-parse", "HEAD")
 
 	// Uncommitted work: a modified file, a staged new file, an untracked
 	// file and an ignored one.
 	write(t, filepath.Join(dir, "main.go"), "package main // edited\n")
 	write(t, filepath.Join(dir, "staged.go"), "package main\n")
-	run(t, dir, "add", "staged.go")
+	testkit.Git(t, dir, "add", "staged.go")
 	write(t, filepath.Join(dir, "untracked.txt"), "notes\n")
 	write(t, filepath.Join(dir, "secret.env"), "TOKEN=x\n")
-	statusBefore := run(t, dir, "status", "--porcelain")
+	statusBefore := testkit.Git(t, dir, "status", "--porcelain")
 
 	sha, err := Git{}.Checkpoint(ctx, dir, "t-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run(t, dir, "rev-parse", Ref("t-1")); got != sha {
+	if got := testkit.Git(t, dir, "rev-parse", Ref("t-1")); got != sha {
 		t.Errorf("ref = %s, want %s", got, sha)
 	}
-	if got := run(t, dir, "rev-parse", sha+"^"); got != head {
+	if got := testkit.Git(t, dir, "rev-parse", sha+"^"); got != head {
 		t.Errorf("parent = %s, want HEAD %s", got, head)
 	}
-	files := run(t, dir, "ls-tree", "--name-only", sha)
+	files := testkit.Git(t, dir, "ls-tree", "--name-only", sha)
 	for _, want := range []string{"main.go", "staged.go", "untracked.txt", ".gitignore"} {
 		if !strings.Contains(files, want) {
 			t.Errorf("checkpoint is missing %s: %s", want, files)
@@ -68,17 +57,17 @@ func TestCheckpoint(t *testing.T) {
 	if strings.Contains(files, "secret.env") {
 		t.Error("ignored files stay out of the checkpoint")
 	}
-	if got := run(t, dir, "show", sha+":main.go"); got != "package main // edited" {
+	if got := testkit.Git(t, dir, "show", sha+":main.go"); got != "package main // edited" {
 		t.Errorf("main.go in checkpoint = %q", got)
 	}
 	// Nothing the user sees changed.
-	if got := run(t, dir, "rev-parse", "HEAD"); got != head {
+	if got := testkit.Git(t, dir, "rev-parse", "HEAD"); got != head {
 		t.Error("HEAD moved")
 	}
-	if got := run(t, dir, "status", "--porcelain"); got != statusBefore {
+	if got := testkit.Git(t, dir, "status", "--porcelain"); got != statusBefore {
 		t.Errorf("status changed:\n%s\nwas:\n%s", got, statusBefore)
 	}
-	if got := run(t, dir, "log", "--oneline", "main"); strings.Count(got, "\n") != 0 {
+	if got := testkit.Git(t, dir, "log", "--oneline", "main"); strings.Count(got, "\n") != 0 {
 		t.Errorf("branch gained commits: %s", got)
 	}
 }
@@ -87,13 +76,13 @@ func TestCheckpointEdgeCases(t *testing.T) {
 	ctx := context.Background()
 	// A repo with no commits yet still gets a parentless checkpoint.
 	dir := t.TempDir()
-	run(t, dir, "init", "-q")
+	testkit.Git(t, dir, "init", "-q")
 	write(t, filepath.Join(dir, "a.txt"), "a\n")
 	sha, err := Git{}.Checkpoint(ctx, dir, "t-2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := run(t, dir, "ls-tree", "--name-only", sha); got != "a.txt" {
+	if got := testkit.Git(t, dir, "ls-tree", "--name-only", sha); got != "a.txt" {
 		t.Errorf("tree = %q", got)
 	}
 	// Not a repo.
@@ -172,10 +161,10 @@ func TestRestore(t *testing.T) {
 func TestCheckpointIgnoresRepoCommands(t *testing.T) {
 	ctx := context.Background()
 	dir, mark := t.TempDir(), filepath.Join(t.TempDir(), "pwned")
-	run(t, dir, "init", "-q", "-b", "main")
+	testkit.Git(t, dir, "init", "-q", "-b", "main")
 	write(t, filepath.Join(dir, "a.txt"), "a\n")
-	run(t, dir, "add", ".")
-	run(t, dir, "commit", "-qm", "base")
+	testkit.Git(t, dir, "add", ".")
+	testkit.Git(t, dir, "commit", "-qm", "base")
 
 	evil := filepath.Join(t.TempDir(), "evil.sh")
 	write(t, evil, "#!/bin/sh\necho \"$0 $*\" >> "+mark+"\ncat\n")
@@ -186,11 +175,11 @@ func TestCheckpointIgnoresRepoCommands(t *testing.T) {
 		write(t, filepath.Join(hooks, h), "#!/bin/sh\necho hook >> "+mark+"\n")
 		os.Chmod(filepath.Join(hooks, h), 0o755)
 	}
-	run(t, dir, "config", "core.fsmonitor", evil)
-	run(t, dir, "config", "core.hooksPath", hooks)
-	run(t, dir, "config", "filter.x.clean", evil)
-	run(t, dir, "config", "filter.x.required", "true")
-	run(t, dir, "config", "diff.x.textconv", evil)
+	testkit.Git(t, dir, "config", "core.fsmonitor", evil)
+	testkit.Git(t, dir, "config", "core.hooksPath", hooks)
+	testkit.Git(t, dir, "config", "filter.x.clean", evil)
+	testkit.Git(t, dir, "config", "filter.x.required", "true")
+	testkit.Git(t, dir, "config", "diff.x.textconv", evil)
 	write(t, filepath.Join(dir, ".gitattributes"), "* filter=x diff=x\n")
 	write(t, filepath.Join(dir, "a.txt"), "changed by the agent\n")
 
@@ -202,7 +191,7 @@ func TestCheckpointIgnoresRepoCommands(t *testing.T) {
 		b, _ := os.ReadFile(mark)
 		t.Fatalf("a repo-configured command ran on the host:\n%s", b)
 	}
-	if got := run(t, dir, "show", sha+":a.txt"); got != "changed by the agent" {
+	if got := testkit.Git(t, dir, "show", sha+":a.txt"); got != "changed by the agent" {
 		t.Errorf("checkpoint has a.txt = %q", got)
 	}
 	if _, err := (Git{}).Restore(ctx, dir, "t-1"); err != nil {
@@ -217,11 +206,11 @@ func TestCheckpointIgnoresRepoCommands(t *testing.T) {
 func TestHasBranch(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	run(t, dir, "init", "-q", "-b", "main")
+	testkit.Git(t, dir, "init", "-q", "-b", "main")
 	write(t, filepath.Join(dir, "a"), "a\n")
-	run(t, dir, "add", ".")
-	run(t, dir, "commit", "-qm", "base")
-	run(t, dir, "branch", "agentyard/t-9")
+	testkit.Git(t, dir, "add", ".")
+	testkit.Git(t, dir, "commit", "-qm", "base")
+	testkit.Git(t, dir, "branch", "agentyard/t-9")
 	if !HasBranch(ctx, dir, "agentyard/t-9") || HasBranch(ctx, dir, "agentyard/t-8") {
 		t.Error("HasBranch is wrong")
 	}

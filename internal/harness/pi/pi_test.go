@@ -191,19 +191,6 @@ func TestPins(t *testing.T) {
 	}
 }
 
-func readJSON(t *testing.T, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return v
-}
-
 // Render in a VM: agentyard's keys merged in, the user's kept, and no
 // secret anywhere: auth.json's key is the placeholder's template.
 func TestRenderReuse(t *testing.T) {
@@ -224,11 +211,11 @@ func TestRenderReuse(t *testing.T) {
 	if fc.n != 1 || len(vm.calls) != 0 {
 		t.Errorf("creds %d, vm calls %v (the placeholder is never read: pi reads it from the environment)", fc.n, vm.calls)
 	}
-	st := readJSON(t, filepath.Join(cfg, pi.Settings))
+	st := testkit.ReadJSON(t, filepath.Join(cfg, pi.Settings))
 	if st["defaultModel"] != "mine" || st["quietStartup"] != true || st["defaultProjectTrust"] != "always" {
 		t.Errorf("settings %v", st)
 	}
-	mcp := readJSON(t, filepath.Join(cfg, pi.MCPFile))
+	mcp := testkit.ReadJSON(t, filepath.Join(cfg, pi.MCPFile))
 	srv := mcp["mcpServers"].(map[string]any)
 	ay, _ := srv["agentyard"].(map[string]any)
 	if _, old := srv["old"]; old || ay == nil || ay["exposure"] != "direct" || ay["timeout"] != 3600.0 || mcp["other"] != 1.0 {
@@ -237,12 +224,12 @@ func TestRenderReuse(t *testing.T) {
 	if env := ay["env"].(map[string]any); env["AGENTYARD_HARNESS"] != "pi" {
 		t.Errorf("mcp env %v", env)
 	}
-	auth := readJSON(t, filepath.Join(cfg, pi.AuthFile))
+	auth := testkit.ReadJSON(t, filepath.Join(cfg, pi.AuthFile))
 	an := auth["anthropic"].(map[string]any)
 	if an["type"] != "api_key" || an["key"] != "sk-ant-oat01-${AGENTYARD_PI_TOKEN}" || auth["openai-codex"] == nil {
 		t.Errorf("auth.json %v", auth)
 	}
-	if bk := readJSON(t, filepath.Join(cfg, pi.LoginBackup)); bk["anthropic"].(map[string]any)["access"] != "pane" {
+	if bk := testkit.ReadJSON(t, filepath.Join(cfg, pi.LoginBackup)); bk["anthropic"].(map[string]any)["access"] != "pane" {
 		t.Errorf("the pane's login wasn't moved aside: %v", bk)
 	}
 	ext, err := os.ReadFile(filepath.Join(cfg, pi.Extension))
@@ -270,7 +257,7 @@ func TestRenderReuse(t *testing.T) {
 	if err := r.Render(context.Background(), s2, p2, false); err != nil {
 		t.Fatal(err)
 	}
-	auth = readJSON(t, filepath.Join(cfg, pi.AuthFile))
+	auth = testkit.ReadJSON(t, filepath.Join(cfg, pi.AuthFile))
 	if _, ok := auth["anthropic"]; ok || auth["openai-codex"] == nil {
 		t.Errorf("auth.json after login: %v", auth)
 	}

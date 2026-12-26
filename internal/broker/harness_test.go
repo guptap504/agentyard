@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -202,11 +203,7 @@ func gitRepo(t *testing.T, dir string) {
 		t.Fatal(err)
 	}
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "base"}} {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		testkit.Git(t, dir, args...)
 	}
 }
 
@@ -228,7 +225,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if !slices.Contains(l.Argv, "claude") {
 		return // a VM shell or a host window (tabs.go), not the harness
 	}
-	name := agentOfVM(flagValue(l.Argv, "--name"))
+	name := testkit.AgentOfVM(flagValue(l.Argv, "--name"))
 	if name == "" { // rex: vm: claude runs in the VM's own Rex server, no smolvm exec
 		if name = flagValue(l.Argv, "-s"); l.Argv[1] == "new" {
 			name = l.Argv[2]

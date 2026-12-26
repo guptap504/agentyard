@@ -3,13 +3,14 @@ package agy_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -53,19 +54,6 @@ func setup(t *testing.T, entry string) (*spec.Spec, *spec.Plan, string) {
 	return s, p, home
 }
 
-func readJSON(t *testing.T, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return v
-}
-
 func gemini(s *spec.Spec, home, name string) string {
 	return filepath.Join(agy.ConfigDir(s.StateDir(home)), name)
 }
@@ -89,7 +77,7 @@ func TestRenderReuse(t *testing.T) {
 	if fi, err := os.Stat(agy.ConfigDir(s.StateDir(home))); err != nil || (testkit.UnixModes && fi.Mode().Perm() != 0o700) {
 		t.Errorf("agy home: %v %v", fi, err)
 	}
-	tok := readJSON(t, gemini(s, home, agy.Token))
+	tok := testkit.ReadJSON(t, gemini(s, home, agy.Token))
 	inner := tok["token"].(map[string]any)
 	if inner["access_token"] != ph || inner["token_type"] != "Bearer" || tok["auth_method"] != "consumer" || tok["id_token_email"] != "me@example.com" {
 		t.Errorf("token file %v", tok)
@@ -112,11 +100,11 @@ func TestRenderReuse(t *testing.T) {
 		}
 		return nil
 	})
-	settings := readJSON(t, gemini(s, home, agy.Settings))
+	settings := testkit.ReadJSON(t, gemini(s, home, agy.Settings))
 	if _, ok := settings["modelProvider"]; ok {
 		t.Errorf("reuse sets modelProvider: %v", settings)
 	}
-	onb := readJSON(t, gemini(s, home, agy.Onboarding))
+	onb := testkit.ReadJSON(t, gemini(s, home, agy.Onboarding))
 	if onb["onboardingComplete"] != true {
 		t.Errorf("onboarding %v", onb)
 	}
@@ -133,7 +121,7 @@ func TestRenderReuseDefaultsAuthMethod(t *testing.T) {
 	if err := (&render.Renderer{VM: &fakeVM{}, Creds: &fakeCreds{}, Home: home}).RenderWith(context.Background(), s, p, proxyPH); err != nil {
 		t.Fatal(err)
 	}
-	tok := readJSON(t, gemini(s, home, agy.Token))
+	tok := testkit.ReadJSON(t, gemini(s, home, agy.Token))
 	if tok["auth_method"] != "consumer" || tok["token"].(map[string]any)["access_token"] != proxyPH {
 		t.Errorf("token file %v", tok)
 	}
@@ -157,7 +145,7 @@ func TestRenderSessionSettings(t *testing.T) {
 	if err := (&render.Renderer{VM: &fakeVM{}, Home: home}).Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, gemini(s, home, agy.SessionSettings))
+	st := testkit.ReadJSON(t, gemini(s, home, agy.SessionSettings))
 	if allow := st["permissions"].(map[string]any)["allow"].([]any); len(allow) != 1 || allow[0] != "mcp(agentyard/*)" {
 		t.Errorf("session settings %v", st)
 	}
@@ -196,7 +184,7 @@ func TestRenderMerges(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, filepath.Join(dir, agy.Settings))
+	st := testkit.ReadJSON(t, filepath.Join(dir, agy.Settings))
 	if st["modelProvider"] != "gemini" || st["colorScheme"] != "dark" {
 		t.Errorf("settings %v", st)
 	}
@@ -206,11 +194,11 @@ func TestRenderMerges(t *testing.T) {
 	if perms := st["permissions"].(map[string]any); perms["deny"] == nil || len(perms["allow"].([]any)) != 1 {
 		t.Errorf("permissions %v (skip mode leaves agy's own rules)", perms)
 	}
-	hooks := readJSON(t, filepath.Join(dir, agy.HooksFile))
+	hooks := testkit.ReadJSON(t, filepath.Join(dir, agy.HooksFile))
 	if hooks["mine"] == nil || len(hooks["agentyard"].(map[string]any)) != len(agy.HookEvents) {
 		t.Errorf("hooks %v", hooks)
 	}
-	mcp := readJSON(t, filepath.Join(dir, agy.MCPFile))
+	mcp := testkit.ReadJSON(t, filepath.Join(dir, agy.MCPFile))
 	servers := mcp["mcpServers"].(map[string]any)
 	if servers["added-in-vm"] != nil || servers["agentyard"] == nil || mcp["other"] == nil {
 		t.Errorf("mcp %v", mcp)
@@ -247,7 +235,7 @@ func TestRenderKeepsVMLogin(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dir, agy.LoginBackup)); string(b) != login {
 		t.Errorf("backup %q", b)
 	}
-	if tok := readJSON(t, filepath.Join(dir, agy.Token)); tok["token"].(map[string]any)["access_token"] != ph {
+	if tok := testkit.ReadJSON(t, filepath.Join(dir, agy.Token)); tok["token"].(map[string]any)["access_token"] != ph {
 		t.Errorf("token %v", tok)
 	}
 }

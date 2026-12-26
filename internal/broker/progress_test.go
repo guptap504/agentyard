@@ -5,14 +5,13 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"github.com/guptap504/agentyard/internal/testkit"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -355,21 +354,7 @@ func TestProgressColdSpawnRendered(t *testing.T) {
 			got = strings.NewReplacer(esc(h.root), "$ROOT", esc(h.dir), "$HOME").Replace(got)
 			got = testkit.UnixUnder(testkit.UnixUnder(got, "$ROOT"), "$HOME")
 		}
-		path := filepath.Join("testdata", tc.name+".golden")
-		if *update {
-			os.MkdirAll("testdata", 0o755)
-			if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		want, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("%v (go test -update)", err)
-		}
-		if got != string(want) {
-			t.Errorf("%s:\n--- got\n%s\n--- want\n%s", tc.name, got, want)
-		}
+		testkit.Golden(t, *update, tc.name, got)
 	}
 }
 

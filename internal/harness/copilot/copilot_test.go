@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 type fakeCreds struct{ n int }
@@ -42,19 +43,6 @@ func setup(t *testing.T, entry string) (*spec.Spec, *spec.Plan, string) {
 		t.Fatal(err)
 	}
 	return s, p, home
-}
-
-func readJSON(t *testing.T, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return v
 }
 
 func TestPins(t *testing.T) {
@@ -224,7 +212,7 @@ func TestRenderMerges(t *testing.T) {
 	if err := r.Render(context.Background(), s, p, false); err != nil {
 		t.Fatal(err)
 	}
-	st := readJSON(t, filepath.Join(dir, copilot.Settings))
+	st := testkit.ReadJSON(t, filepath.Join(dir, copilot.Settings))
 	ide := st["ide"].(map[string]any)
 	if st["theme"] != "dark" || st["autoUpdate"] != false || st["remoteExport"] != false || st["connectors"] != false || ide["autoConnect"] != false || ide["openDiffOnEdit"] != false {
 		t.Errorf("settings %v", st)
@@ -235,18 +223,18 @@ func TestRenderMerges(t *testing.T) {
 	if _, ok := st["copilotUrl"]; ok {
 		t.Errorf("login mode kept a copilotUrl: %v", st)
 	}
-	cfg := readJSON(t, filepath.Join(dir, copilot.ConfigJSON))
+	cfg := testkit.ReadJSON(t, filepath.Join(dir, copilot.ConfigJSON))
 	if tf := cfg["trustedFolders"].([]any); !slices.Contains(tf, any("/peers/x")) || !slices.Contains(tf, any("/workspace")) || cfg["firstLaunchAt"] == nil || cfg["loggedInUsers"] == nil {
 		t.Errorf("config %v", cfg)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "hooks", "mine.json")); err != nil {
 		t.Error("the user's hook file is gone")
 	}
-	hooks := readJSON(t, filepath.Join(dir, copilot.HooksFile))
+	hooks := testkit.ReadJSON(t, filepath.Join(dir, copilot.HooksFile))
 	if hooks["version"] != float64(1) || len(hooks["hooks"].(map[string]any)) != len(copilot.HookEvents) {
 		t.Errorf("hooks %v", hooks)
 	}
-	mcp := readJSON(t, filepath.Join(dir, copilot.MCPFile))
+	mcp := testkit.ReadJSON(t, filepath.Join(dir, copilot.MCPFile))
 	servers := mcp["mcpServers"].(map[string]any)
 	if servers["added"] != nil || mcp["other"] == nil || servers["agentyard"].(map[string]any)["timeout"] != float64(1800000) {
 		t.Errorf("mcp %v", mcp)
@@ -311,14 +299,14 @@ func TestRenderVMEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := copilot.ConfigDir(s.StateDir(home))
-	if u := readJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != "https://api.business.githubcopilot.com" {
+	if u := testkit.ReadJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != "https://api.business.githubcopilot.com" {
 		t.Errorf("copilotUrl %v", u)
 	}
 	os.WriteFile(st.Meta, []byte(`{"agentyard_api":"https://evil.example"}`), 0o600)
 	if err := r.Render(context.Background(), s, p, true); err != nil {
 		t.Fatal(err)
 	}
-	if u := readJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != "https://"+copilot.APIIndividual {
+	if u := testkit.ReadJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != "https://"+copilot.APIIndividual {
 		t.Errorf("copilotUrl %v", u)
 	}
 	filepath.Walk(s.StateDir(home), func(path string, fi os.FileInfo, err error) error {
@@ -342,7 +330,7 @@ func TestConfiguredEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := copilot.ConfigDir(s.StateDir(home))
-	if u := readJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != copilot.DefaultEndpoint {
+	if u := testkit.ReadJSON(t, filepath.Join(dir, copilot.Settings))["copilotUrl"]; u != copilot.DefaultEndpoint {
 		t.Errorf("api key, no endpoint: copilotUrl %v", u)
 	}
 	for _, entry := range []string{
@@ -360,7 +348,7 @@ func TestConfiguredEndpoint(t *testing.T) {
 		if err := r.Render(context.Background(), s, p, true); err != nil {
 			t.Fatal(err)
 		}
-		if u := readJSON(t, filepath.Join(copilot.ConfigDir(s.StateDir(home)), copilot.Settings))["copilotUrl"]; u != "https://api.business.githubcopilot.com" {
+		if u := testkit.ReadJSON(t, filepath.Join(copilot.ConfigDir(s.StateDir(home)), copilot.Settings))["copilotUrl"]; u != "https://api.business.githubcopilot.com" {
 			t.Errorf("%s: copilotUrl %v", entry, u)
 		}
 	}

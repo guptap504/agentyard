@@ -145,8 +145,8 @@ func TestITCopilotSandbox(t *testing.T) {
 	guest := filepath.Join(home, "guest")
 	os.MkdirAll(guest, 0o755)
 	self, _ := os.Executable()
-	copyFile(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_EXE"), exe), filepath.Join(guest, "agentyard"))
-	copyFile(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_MOCK"), self), filepath.Join(guest, "copilot-mock"))
+	testkit.CopyProgram(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_EXE"), exe), filepath.Join(guest, "agentyard"))
+	testkit.CopyProgram(t, cmp.Or(os.Getenv("AGENTYARD_IT_GUEST_MOCK"), self), filepath.Join(guest, "copilot-mock"))
 
 	fr := newFront(t, "http://127.0.0.1:9") // the swap proxy's isolations: replaced below
 	var mm *mockmodel.Server
@@ -529,16 +529,5 @@ func scenario(t *testing.T, b *broker.Broker, rd *rex.Driver, name, lead string,
 		return slices.ContainsFunc(r.Tools, func(s string) bool { return strings.Contains(s, "a2a_send_task") })
 	}) {
 		t.Error("the model never saw agentyard's tools")
-	}
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	b, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, b, 0o755); err != nil {
-		t.Fatal(err)
 	}
 }

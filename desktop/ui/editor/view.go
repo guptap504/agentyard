@@ -85,6 +85,16 @@ func (x *session) view() {
 			}
 		}
 	})
+	ui.Watch(x.a.TermSize.Get, func(n, _ float32) { // the text's size, which code's follows
+		for _, d := range x.docs.Peek() {
+			d.st.Font = code.FontAt(n)
+			d.st.Refresh()
+			if c := d.clash.Peek(); c != nil {
+				c.merge.Font = d.st.Font
+				c.merge.Refresh()
+			}
+		}
+	})
 	ui.Watch(x.e.side.Get, func(w, was float32) {
 		if was != 0 && w != was {
 			core.SetPref(x.a.Core, "editor-side", w)

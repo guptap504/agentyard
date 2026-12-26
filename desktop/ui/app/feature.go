@@ -185,6 +185,12 @@ func (a *App) Do(act keys.Action) {
 		a.Show(View{Kind: k})
 	}
 	switch act {
+	case keys.TextLarger:
+		a.ZoomTerm(1)
+	case keys.TextSmaller:
+		a.ZoomTerm(-1)
+	case keys.TextUsual:
+		a.ZoomTerm(0)
 	case keys.Palette, keys.Agents:
 		a.pick(map[keys.Action]*ui.Signal[bool]{keys.Palette: a.Palette, keys.Agents: a.Switcher}[act])
 	case keys.GoFile, keys.FindInFiles:

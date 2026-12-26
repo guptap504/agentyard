@@ -39,6 +39,22 @@ func TestKeys(t *testing.T) {
 		{pc, ui.Ctrl, ui.KeyC, ""},
 		{pc, ui.Ctrl | ui.Shift, ui.Key9, WindowAt(8)},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyC, ""}, // the terminal's copy
+		// The text's size: ⌘+ with and without Shift.
+		{mac, ui.Super, ui.KeyEqual, TextLarger},
+		{mac, ui.Super | ui.Shift, ui.KeyEqual, TextLarger},
+		{mac, ui.Super, ui.KeyMinus, TextSmaller},
+		{mac, ui.Super | ui.Shift, ui.KeyMinus, ""},
+		{mac, ui.Super, ui.Key0, TextUsual},
+		{mac, ui.Super, ui.Key1, WindowAt(0)},
+		{mac, ui.Ctrl, ui.KeyMinus, ""},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyEqual, TextLarger},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyMinus, TextSmaller},
+		{pc, ui.Ctrl | ui.Shift, ui.Key0, TextUsual},
+		{pc, ui.Ctrl | ui.Shift, ui.Key1, WindowAt(0)},
+		{pc, ui.Ctrl, ui.KeyMinus, ""}, // a shell's undo, nano's go to a line
+		{pc, ui.Ctrl, ui.KeySlash, ""}, // the same
+		{pc, ui.Ctrl, ui.KeyEqual, ""},
+		{pc, ui.Ctrl, ui.Key0, ""},
 	} {
 		if got := c.m.ActionOf(c.mods, c.key); got != c.want {
 			t.Errorf("mac %v, %v %v: %q, want %q", c.m.Mac, c.mods, c.key, got, c.want)
@@ -66,6 +82,9 @@ func TestKeys(t *testing.T) {
 	if mac.Label(ViewPeers) != "⌘⇧P" || pc.Label(Back) != "Ctrl+Shift+`" || mac.Label("window-0") != "⌘1" {
 		t.Error("labels")
 	}
+	if got := [6]string{mac.Label(TextLarger), mac.Label(TextSmaller), mac.Label(TextUsual), pc.Label(TextLarger), pc.Label(TextSmaller), pc.Label(TextUsual)}; got != [6]string{"⌘+", "⌘-", "⌘0", "Ctrl+Shift+=", "Ctrl+Shift+-", "Ctrl+Shift+0"} {
+		t.Errorf("the text's size reads %q", got)
+	}
 	for _, g := range pc.Sheet() {
 		for _, it := range g.Items {
 			if s := strings.Join(it.Keys, "") + it.Text; strings.ContainsAny(s, "⌘⇧⌥") {
@@ -83,6 +102,8 @@ func TestAccelerators(t *testing.T) {
 		Palette: {"Cmd+K", "Ctrl+Shift+K"}, NextWindow: {"", ""}, Back: {"", ""}, Find: {"", "Ctrl+Shift+F"},
 		Shortcuts: {"", "Ctrl+Shift+/"}, ViewHome: {"Cmd+Shift+A", "Ctrl+Shift+A"}, "none": {"", ""},
 		GoFile: {"Cmd+P", "Ctrl+Shift+G"}, FindInFiles: {"Cmd+Shift+F", "Ctrl+Shift+R"},
+		// The canvas zooms its drawing with them: on macOS the menu would be first.
+		TextLarger: {"", "Ctrl+Shift+="}, TextSmaller: {"", "Ctrl+Shift+-"}, TextUsual: {"", "Ctrl+Shift+0"},
 	} {
 		if got := [2]string{mac.Accelerator(a), pc.Accelerator(a)}; got != want {
 			t.Errorf("%s: %q, want %q", a, got, want)
@@ -106,5 +127,31 @@ func TestSheetSaysFind(t *testing.T) {
 		if found != 2 {
 			t.Errorf("mac %v: %d of the two keys that find are under Go to", m.Mac, found)
 		}
+	}
+}
+
+// The keys of the text's size are in the sheet, on each platform, with what
+// they change.
+func TestSheetHasTheTextSize(t *testing.T) {
+	for _, m := range []Map{{Mac: true}, {}} {
+		found := false
+		for _, g := range m.Sheet() {
+			for _, it := range g.Items {
+				if len(it.Keys) == 3 && it.Keys[0] == m.Label(TextLarger) && it.Keys[1] == m.Label(TextSmaller) && it.Keys[2] == m.Label(TextUsual) {
+					found = strings.Contains(it.Text, "terminals") && strings.Contains(it.Text, "editor")
+				}
+			}
+		}
+		if !found {
+			t.Errorf("mac %v: the sheet doesn't have them", m.Mac)
+		}
+	}
+	for _, a := range []Action{TextLarger, TextSmaller, TextUsual, Find} {
+		if !PageKeeps(a) {
+			t.Errorf("the canvas loses %s", a)
+		}
+	}
+	if PageKeeps(Palette) || PageKeeps(FindInFiles) {
+		t.Error("the canvas keeps the app's keys")
 	}
 }

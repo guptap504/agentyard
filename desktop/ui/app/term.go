@@ -175,15 +175,20 @@ func (a *App) SignInTerminal(run core.SignInRun) *Term {
 // TermIsDark says whether terminals are dark now.
 func (a *App) TermIsDark() bool { return a.Dark.Peek() || a.TermDark.Peek() }
 
-// TermSize is the terminals' text size unless the user changed it.
+// TermSize is the terminals' text size unless the user changed it. Code's
+// follows it (code.FontAt).
 const TermSize float32 = 13
 
-// ZoomTerm makes every terminal's text larger or smaller by steps, or with 0
-// the usual size again, and remembers it.
+// MinTermSize and MaxTermSize are how small and how large it gets.
+const MinTermSize, MaxTermSize float32 = 7, 32
+
+// ZoomTerm makes every terminal's text, and the code's in the editor and in
+// what changed, larger or smaller by steps, or with 0 the usual size again,
+// and remembers it.
 func (a *App) ZoomTerm(steps int) {
 	n := TermSize
 	if steps != 0 {
-		n = min(32, max(7, a.TermSize.Peek()+float32(steps)))
+		n = min(MaxTermSize, max(MinTermSize, a.TermSize.Peek()+float32(steps)))
 	}
 	if n != a.TermSize.Peek() {
 		core.SetPref(a.Core, "terminal-size", n)
@@ -198,12 +203,11 @@ func (a *App) termMenu(agent, window string) []kit.MenuItem {
 		mods, key := a.Keys.Of(act)
 		return kit.MenuItem{Text: text, Mods: mods, Key: key, Run: func() { a.Do(act) }}
 	}
-	size := a.TermSize.Peek()
+	usual := item("Usual", keys.TextUsual)
+	usual.Disabled = a.TermSize.Peek() == TermSize
 	out := []kit.MenuItem{{}, item("Find…", keys.Find),
 		{Text: "Text Size", Items: []kit.MenuItem{
-			{Text: "Larger", Run: func() { a.ZoomTerm(1) }},
-			{Text: "Smaller", Run: func() { a.ZoomTerm(-1) }},
-			{Text: "Usual", Disabled: size == TermSize, Run: func() { a.ZoomTerm(0) }},
+			item("Larger", keys.TextLarger), item("Smaller", keys.TextSmaller), usual,
 		}}, {}}
 	if x := a.PeekAgent(agent); x != nil && x.Kind != "worker" {
 		out = append(out, item("New Shell", keys.NewShell))

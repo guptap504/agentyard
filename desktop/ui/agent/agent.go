@@ -75,10 +75,10 @@ func New(a *app.App) app.Feature {
 				}
 			}
 			for _, z := range []struct {
-				id, title string
-				steps     int
-			}{{"larger", "Terminal text: larger", 1}, {"smaller", "Terminal text: smaller", -1}, {"usual", "Terminal text: the usual size", 0}} {
-				out = append(out, app.Command{ID: "text-" + z.id, Group: "agentyard", Title: z.title, Words: "zoom font size", Icon: icon.SquareTerminal, Run: func() { a.ZoomTerm(z.steps) }})
+				title string
+				act   keys.Action
+			}{{"Text: larger", keys.TextLarger}, {"Text: smaller", keys.TextSmaller}, {"Text: the usual size", keys.TextUsual}} {
+				out = append(out, app.Command{ID: string(z.act), Group: "agentyard", Title: z.title, Words: "zoom font size terminal editor code bigger", Icon: icon.SquareTerminal, Action: z.act, Run: func() { a.Do(z.act) }})
 			}
 			return out
 		},

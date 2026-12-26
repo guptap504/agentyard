@@ -13,8 +13,14 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
-// Font and LineHeight are code's.
-var Font = editor.Font{Family: kit.MonoFamily, Size: 12.5}
+// Font and LineHeight are code's, while the text has its usual size.
+var Font = FontAt(13)
+
+// FontAt is code's font where the terminals' text has a size (app.TermSize,
+// 13 unless the user changed it): half a point smaller, as it always was.
+func FontAt(terminal float32) editor.Font {
+	return editor.Font{Family: kit.MonoFamily, Size: terminal - 0.5}
+}
 
 const LineHeight = 1.55
 

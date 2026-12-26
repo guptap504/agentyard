@@ -609,6 +609,7 @@ func (r *repo) diffView(sel selection, open func(string)) {
 func (r *repo) texts(sel selection, sh shape, state *ui.Signal[*editor.DiffState]) {
 	now := r.diff.Value.Peek()
 	d := code.NewDiff(r.a.Keys, sel.Path, code.Text(now.Original), code.Text(now.Modified), r.a.Dark.Peek())
+	d.Font = code.FontAt(r.a.TermSize.Peek())
 	d.Wrap = sh.wrap
 	if sh.unified {
 		d.Layout = editor.DiffUnified
@@ -635,6 +636,10 @@ func (r *repo) texts(sel selection, sh shape, state *ui.Signal[*editor.DiffState
 			d.Theme = th
 			d.Refresh()
 		}
+	})
+	ui.Watch(r.a.TermSize.Get, func(n, _ float32) {
+		d.Font = code.FontAt(n)
+		d.Refresh()
 	})
 	if !sh.unified {
 		ui.Row().Style(kit.Wide, s.NoShrink(true), s.FontSize(11), kit.Muted).Children(func() {

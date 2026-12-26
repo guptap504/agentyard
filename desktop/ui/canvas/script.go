@@ -25,11 +25,12 @@ type key struct {
 
 // script tells the page the theme it starts in and the app's keys, which
 // Excalidraw mustn't see: the page leaves them and the web view gives them to
-// the window. Find isn't one: it's Excalidraw's own search.
+// the window. Find and the text's size aren't: they're Excalidraw's own
+// search and zoom (keys.PageKeeps).
 func script(m keys.Map, dark bool) string {
 	var ks []key
 	m.Each(func(act keys.Action, m ui.Modifiers, k ui.Key) {
-		if act == keys.Find {
+		if keys.PageKeeps(act) {
 			return
 		}
 		x := key{Meta: m&ui.Super != 0, Ctrl: m&ui.Ctrl != 0, Shift: m&ui.Shift != 0, Text: keys.TextKeeps(act)}

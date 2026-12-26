@@ -214,7 +214,7 @@ func New(o Options) *App {
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
 		Dark: ui.NewSignal(false), Theme: ui.NewSignal(c.Theme()), TermDark: ui.NewSignal(core.Pref(c, "terminal-dark", false)),
-		TermSize: ui.NewSignal(core.Pref(c, "terminal-size", TermSize)), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil),
+		TermSize: ui.NewSignal(min(MaxTermSize, max(MinTermSize, core.Pref(c, "terminal-size", TermSize)))), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil),
 		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),

@@ -424,6 +424,7 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 		copy: x.a.Recovery.Draft()}
 	d.st = code.Look(&editor.State{Buffer: b, SoftWrap: x.e.wrap.Peek(), Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input},
 		x.a.Dark.Peek())
+	d.st.Font = code.FontAt(x.a.TermSize.Peek())
 	// It indents as the file's own lines do, which the status bar says.
 	in := code.IndentOf(b)
 	in.Set(d.st)
@@ -846,6 +847,7 @@ func (d *doc) clashes(f found) {
 		c.merge.Refresh()
 	} else {
 		m := code.NewDiff(d.x.a.Keys, d.path, f.text, "", d.x.a.Dark.Peek())
+		m.Font = code.FontAt(d.x.a.TermSize.Peek())
 		m.New, m.Editable, m.HunkActions = d.st.Buffer, true, true
 		m.RenderHunkActions = takeTheirs
 		c.merge = m

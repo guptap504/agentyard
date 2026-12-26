@@ -40,6 +40,9 @@ const (
 	ViewActivity  Action = "view-activity"
 	ViewPeers     Action = "view-peers"
 	ViewMachines  Action = "view-machines"
+	TextLarger    Action = "text-larger"
+	TextSmaller   Action = "text-smaller"
+	TextUsual     Action = "text-usual"
 	// Window0 to window-8 are WindowAt(0) to WindowAt(8).
 	Window0 Action = "window-0"
 )
@@ -103,13 +106,23 @@ var table = func() []chord {
 // Ctrl+Shift+R: there Ctrl+Shift+F is Find, and Ctrl+R is what searches in
 // every shell, its history. No editor key is lost to it.
 //
+// The text's size is ⌘+, ⌘- and ⌘0 on macOS, as in every terminal and
+// editor: ⌘= is ⌘+ without Shift, which nobody holds for it, and both are
+// taken. Elsewhere they're Ctrl+Shift+=, Ctrl+Shift+- and Ctrl+Shift+0, by
+// the rule of this table: plain Ctrl+- and Ctrl+/ type what undoes in a
+// shell and in Emacs and goes to a line in nano (Ctrl+_), and stay the
+// program's. Ctrl+Shift+- types it too: it's the one of the three taken. The
+// keypad's + and - aren't keys the window is told of by name.
+//
 // back is ⌘⌫ on macOS, and elsewhere Ctrl+Shift+` as Ctrl+Shift+Backspace
 // is taken on some desktops (it works where it isn't).
 func (m Map) chords() []chord {
 	if m.Mac {
-		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"}, chord{GoFile, false, ui.KeyP, "P", "P"}, chord{FindInFiles, true, ui.KeyF, "F", "F"})
+		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"}, chord{GoFile, false, ui.KeyP, "P", "P"}, chord{FindInFiles, true, ui.KeyF, "F", "F"},
+			chord{TextLarger, false, ui.KeyEqual, "+", "Plus"}, chord{TextLarger, true, ui.KeyEqual, "+", "Plus"}, chord{TextSmaller, false, ui.KeyMinus, "-", "-"}, chord{TextUsual, false, ui.Key0, "0", "0"})
 	}
-	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"}, chord{GoFile, false, ui.KeyG, "G", "G"}, chord{FindInFiles, false, ui.KeyR, "R", "R"})
+	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"}, chord{GoFile, false, ui.KeyG, "G", "G"}, chord{FindInFiles, false, ui.KeyR, "R", "R"},
+		chord{TextLarger, false, ui.KeyEqual, "=", "="}, chord{TextSmaller, false, ui.KeyMinus, "-", "-"}, chord{TextUsual, false, ui.Key0, "0", "0"})
 }
 
 // Map is the table on one platform.
@@ -187,10 +200,11 @@ func (m Map) Mod(key string) string {
 
 // Accelerator is an action's key for the window's menu, "" for one the menu
 // mustn't take: a menu's keys go before what has the keyboard, and these a
-// text field or the editor may keep.
+// text field, the editor or (on macOS, where the menu is first) the canvas
+// may keep.
 func (m Map) Accelerator(a Action) string {
 	c, ok := m.find(a)
-	if !ok || TextKeeps(a) || m.EditorKeeps(a) {
+	if !ok || TextKeeps(a) || m.EditorKeeps(a) || m.Mac && PageKeeps(a) {
 		return ""
 	}
 	switch {
@@ -216,6 +230,17 @@ func TextKeeps(a Action) bool {
 // ⌘/ comments the line, and the arrows and ⌘⌫ are a text field's.
 func (m Map) EditorKeeps(a Action) bool {
 	return TextKeeps(a) || m.Mac && (a == Find || a == Shortcuts)
+}
+
+// PageKeeps says that the canvas keeps an app key while it has the keyboard:
+// its own search, and its own zoom of the drawing, which are on the keys of
+// Find and of the text's size.
+func PageKeeps(a Action) bool {
+	switch a {
+	case Find, TextLarger, TextSmaller, TextUsual:
+		return true
+	}
+	return false
 }
 
 // ProgramGets says whether a terminal's program sees a key: never the app's,
@@ -273,6 +298,7 @@ func (m Map) Sheet() []Group {
 			{k(NewShell), "A new shell where the agent runs"},
 			{k(CloseWindow), "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)"},
 			{k(Find), "Find in the window, its history too (Enter, Shift+Enter: next, previous); in the editor, find and replace"},
+			{k(TextLarger, TextSmaller, TextUsual), "Larger and smaller text in the terminals and the editor, and the usual size again (on the canvas they zoom the drawing)"},
 			{[]string{map[bool]string{true: "⌘-click", false: "Ctrl-click"}[m.Mac]}, "Open a link in the browser"},
 		}},
 		{"Canvas and editor", []Item{

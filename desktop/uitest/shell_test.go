@@ -937,3 +937,112 @@ func TestCantOpenIsSaidOverAShell(t *testing.T) {
 		t.Errorf("after it opened: error %q, opening %v", o.Error, o.Opening)
 	}
 }
+
+// The keys of the text's size, on each platform: every terminal's text, to
+// its limits, kept for the next time; the program in the terminal gets none
+// of them, and keeps the keys beside them.
+func TestTextSizeKeys(t *testing.T) {
+	for name, m := range map[string]keys.Map{"mac": mac, "other": other} {
+		t.Run(name, func(t *testing.T) {
+			// An app made with no keys has this platform's.
+			defer func(was keys.Map) { keys.Here = was }(keys.Here)
+			keys.Here = m
+			dir := t.TempDir()
+			r := New(t, Options{Keys: m, StateDir: dir})
+			r.Go("web")
+			if !r.Focused("Terminal") {
+				t.Fatal("the terminal didn't get the keyboard")
+			}
+			term := r.Showing()
+			size := func(want float32) {
+				t.Helper()
+				r.Settle()
+				if term.Size != want || r.App.TermSize.Peek() != want {
+					t.Fatalf("the size is %v on screen and %v in the app, want %v", term.Size, r.App.TermSize.Peek(), want)
+				}
+				for _, x := range r.Terms {
+					if x.Size != want {
+						t.Fatalf("a terminal that isn't on screen has %v, want %v", x.Size, want)
+					}
+				}
+			}
+			larger, smaller, usual := ui.Ctrl|ui.Shift, ui.Ctrl|ui.Shift, ui.Ctrl|ui.Shift
+			if m.Mac {
+				larger, smaller, usual = ui.Super, ui.Super, ui.Super
+			}
+			r.Key(larger, ui.KeyEqual)
+			size(app.TermSize + 1)
+			r.Press(keys.TextLarger)
+			size(app.TermSize + 2)
+			if m.Mac { // ⌘+ as it's written, with Shift
+				r.Key(ui.Super|ui.Shift, ui.KeyEqual)
+				size(app.TermSize + 3)
+				r.Key(smaller, ui.KeyMinus)
+			}
+			r.Key(smaller, ui.KeyMinus)
+			size(app.TermSize + 1)
+			r.Key(usual, ui.Key0)
+			size(app.TermSize)
+			r.Key(usual, ui.Key0) // already
+			size(app.TermSize)
+			for range 40 {
+				r.Key(larger, ui.KeyEqual)
+			}
+			size(32)
+			for range 40 {
+				r.Key(smaller, ui.KeyMinus)
+			}
+			size(7)
+			r.Key(smaller, ui.KeyMinus)
+			size(7)
+			if len(term.Keys) != 0 {
+				t.Errorf("the program got the app's keys: %v", term.Keys)
+			}
+			if !r.Focused("Terminal") {
+				t.Errorf("the keyboard went to %q", focused(r))
+			}
+			// What's beside them stays the program's.
+			its := []ui.KeyShortcut{{Mods: ui.Ctrl, Key: ui.KeyMinus}, {Mods: ui.Ctrl, Key: ui.KeySlash}, {Mods: ui.Alt, Key: ui.KeyMinus}, {Mods: 0, Key: ui.KeyEqual}, {Mods: ui.Shift, Key: ui.KeyEqual}, {Mods: 0, Key: ui.Key0}}
+			if !m.Mac {
+				its = append(its, ui.KeyShortcut{Mods: ui.Ctrl, Key: ui.KeyEqual}, ui.KeyShortcut{Mods: ui.Ctrl, Key: ui.Key0})
+			}
+			for _, k := range its {
+				r.Key(k.Mods, k.Key)
+				if !term.Got(k.Mods, k.Key) {
+					t.Errorf("the program lost %s", ui.ShortcutText(k.Mods, k.Key))
+				}
+			}
+			size(7)
+			// The size is there the next time, in terminals made then.
+			r.Key(larger, ui.KeyEqual)
+			size(8)
+			again := New(t, Options{Keys: m, StateDir: dir})
+			again.Go("web")
+			if n := again.Showing().Size; n != 8 || again.App.TermSize.Peek() != 8 {
+				t.Errorf("the next time the size is %v", n)
+			}
+			// From another page, where no terminal has the keyboard, and from
+			// the palette, which shows the keys.
+			r.App.Show(app.View{Kind: app.Messages})
+			r.Settle()
+			r.Press(keys.TextLarger)
+			size(9)
+			r.Press(keys.Palette)
+			r.Type("text larger")
+			r.Settle()
+			r.Has("Text: larger", m.Label(keys.TextLarger))
+			r.Key(0, ui.KeyEnter)
+			size(10)
+			r.Press(keys.TextUsual)
+			size(app.TermSize)
+			// A size out of bounds, from a file of settings written by hand
+			// or by a version to come, is brought within them.
+			for stored, want := range map[float32]float32{500: app.MaxTermSize, -3: app.MinTermSize, 0: app.MinTermSize, 20.5: 20.5} {
+				core.SetPref(r.Core, "terminal-size", stored)
+				if got := New(t, Options{Keys: m, StateDir: dir}).App.TermSize.Peek(); got != want {
+					t.Errorf("stored as %v, the size is %v", stored, got)
+				}
+			}
+		})
+	}
+}

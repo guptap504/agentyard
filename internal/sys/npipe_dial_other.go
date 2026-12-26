@@ -1,6 +1,6 @@
 //go:build !windows
 
-package npipe
+package sys
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	"net"
 )
 
-// Dial fails: named pipes are Windows'.
-func Dial(ctx context.Context, path string) (net.Conn, error) {
+// DialPipe fails: named pipes are Windows'.
+func DialPipe(ctx context.Context, path string) (net.Conn, error) {
 	return nil, errors.New("named pipes are Windows': " + path + " is another machine's")
 }

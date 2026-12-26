@@ -31,7 +31,6 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/guptap504/agentyard/internal/npipe"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -68,8 +67,8 @@ func Dial(ctx context.Context, src string) (net.Conn, error) {
 	if src == "" {
 		return nil, ErrNoAgent
 	}
-	if p, ok := npipe.Path(src); ok {
-		c, err := npipe.Dial(ctx, p)
+	if p, ok := sys.PipePath(src); ok {
+		c, err := sys.DialPipe(ctx, p)
 		if err != nil {
 			return nil, fmt.Errorf("%w (%s: %v)", ErrNoAgent, p, err)
 		}

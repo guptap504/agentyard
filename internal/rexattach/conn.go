@@ -28,7 +28,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/guptap504/agentyard/internal/crash"
-	"github.com/guptap504/agentyard/internal/npipe"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // apiRevision is the control API revision this client was written for
@@ -72,8 +72,8 @@ func parseAddr(addr string) (endpoint, error) {
 			return endpoint{}, fmt.Errorf("Rex server %q: its connection has closed", addr)
 		}
 		return endpoint{pipe: addr}, nil
-	case npipe.Is(addr):
-		p, _ := npipe.Path(addr)
+	case sys.IsPipe(addr):
+		p, _ := sys.PipePath(addr)
 		return endpoint{npipe: p}, nil
 	case strings.HasPrefix(addr, "unix://"):
 		u, err := url.Parse(addr)
@@ -115,7 +115,7 @@ func (e endpoint) client() *http.Client {
 	}
 	if e.npipe != "" {
 		return &http.Client{Transport: &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return npipe.Dial(ctx, e.npipe) },
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return sys.DialPipe(ctx, e.npipe) },
 		}}
 	}
 	if e.unix == "" {

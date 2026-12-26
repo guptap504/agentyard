@@ -8,4 +8,6 @@
 //   - atomicfile.go: files replaced in one step, inside a directory a guest
 //     can write too (WriteAtomic, WriteAtomicIn, ReadRegular, ReplaceFile),
 //     and read past the moment they are replaced (ReadAtomic).
+//   - npipe.go: Windows named pipes, where Rex listens there (DialPipe,
+//     PipePath, IsPipe).
 package sys

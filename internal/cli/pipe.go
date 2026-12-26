@@ -15,15 +15,15 @@ import (
 	"github.com/hashicorp/yamux"
 
 	"github.com/guptap504/agentyard/internal/crash"
-	"github.com/guptap504/agentyard/internal/npipe"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // dialSocket connects to a Unix socket's path, a Windows named pipe
 // (npipe://…) or a TCP server (host:port).
 func dialSocket(ctx context.Context, addr string) (net.Conn, error) {
-	switch p, isPipe := npipe.Path(addr); {
+	switch p, isPipe := sys.PipePath(addr); {
 	case isPipe:
-		return npipe.Dial(ctx, p)
+		return sys.DialPipe(ctx, p)
 	case filepath.IsAbs(addr) || strings.HasPrefix(addr, "/"):
 		return (&net.Dialer{}).DialContext(ctx, "unix", addr)
 	}

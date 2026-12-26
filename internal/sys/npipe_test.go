@@ -1,4 +1,4 @@
-package npipe
+package sys
 
 import "testing"
 
@@ -13,7 +13,7 @@ func TestPath(t *testing.T) {
 		{"unix:///run/user/1000/rex/server.sock", "", false},
 		{"/run/rex.sock", "", false},
 	} {
-		p, ok := Path(c.addr)
+		p, ok := PipePath(c.addr)
 		if ok != c.ok || (ok && p != c.path) {
 			t.Errorf("%q: %q %v", c.addr, p, ok)
 		}

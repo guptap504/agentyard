@@ -1,4 +1,4 @@
-package npipe
+package sys
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Dial reaches a pipe server, and the connection is a stream both ways.
+// DialPipe reaches a pipe server, and the connection is a stream both ways.
 func TestDialEcho(t *testing.T) {
 	path := fmt.Sprintf(`\\.\pipe\agentyard-npipe-test-%d`, os.Getpid())
 	p, _ := windows.UTF16PtrFromString(path)
@@ -37,7 +37,7 @@ func TestDialEcho(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, err := Dial(ctx, path)
+	c, err := DialPipe(ctx, path)
 	if err != nil {
 		t.Fatal(err)
 	}

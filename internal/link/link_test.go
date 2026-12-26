@@ -1030,3 +1030,64 @@ func TestTwoComputersOfOneName(t *testing.T) {
 		t.Errorf("the machine has links with %q", n)
 	}
 }
+
+// leftConn is a machine that said something and was gone before the hello
+// got to it: the hello's write fails, and what the machine said is there to
+// read only a moment after that.
+type leftConn struct {
+	said           io.Reader
+	failed, closed chan struct{}
+	fail, end      sync.Once
+}
+
+func (c *leftConn) Write([]byte) (int, error) {
+	c.fail.Do(func() { close(c.failed) })
+	return 0, io.ErrClosedPipe
+}
+
+func (c *leftConn) Read(p []byte) (int, error) {
+	select {
+	case <-c.failed:
+	case <-c.closed:
+		return 0, net.ErrClosed
+	}
+	select {
+	case <-time.After(50 * time.Millisecond):
+	case <-c.closed:
+		return 0, net.ErrClosed
+	}
+	return c.said.Read(p)
+}
+
+func (c *leftConn) Close() error { c.end.Do(func() { close(c.closed) }); return nil }
+func (c *leftConn) Why() string  { return "" }
+
+// A machine that prints its banner and is gone before the hello reaches it
+// is told by its banner all the same: the write that failed doesn't end the
+// session ahead of what there still is to read.
+func TestNoiseFromAMachineThatLeft(t *testing.T) {
+	h := config.Host{Name: "b", URL: "ssh://b"}
+	st, err := OpenStore(openDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Options{Self: func() string { return "a" }, Store: st, Local: newFakeLocal("a"), HelloTimeout: 5 * time.Second,
+		Hosts: func() []config.Host { return []config.Host{h} },
+		Dial: func(context.Context, config.Host) (Conn, error) {
+			return &leftConn{said: strings.NewReader("Welcome\n"), failed: make(chan struct{}), closed: make(chan struct{})}, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go m.Run(t.Context())
+	var e string
+	waitUntil(t, 10*time.Second, "an error", func() bool {
+		if st := m.Status(); len(st) == 1 {
+			e = st[0].LastError
+		}
+		return e != ""
+	})
+	if !strings.Contains(e, "not as agentyard does (1 lines") {
+		t.Errorf("%q", e)
+	}
+}

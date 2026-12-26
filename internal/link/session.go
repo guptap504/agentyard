@@ -296,6 +296,10 @@ func (s *session) keepalive(interval time.Duration, misses int) {
 	}
 }
 
+// lastWords is how long a session whose write failed leaves the read loop
+// to end it.
+const lastWords = 2 * time.Second
+
 func (s *session) writer() {
 	for {
 		select {
@@ -303,7 +307,16 @@ func (s *session) writer() {
 			return
 		case m := <-s.q:
 			if err := s.w.Send(m); err != nil {
-				s.close(fmt.Errorf("write: %w", err))
+				// The other end is gone. What it said before it went tells
+				// more than this error does (a login shell's banner, a
+				// link_error), and closing now would throw away what of it
+				// isn't read yet: the read loop ends the session when it
+				// has read it.
+				select {
+				case <-s.done:
+				case <-time.After(lastWords):
+					s.close(fmt.Errorf("write: %w", err))
+				}
 				return
 			}
 		}

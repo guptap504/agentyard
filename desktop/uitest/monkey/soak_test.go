@@ -95,7 +95,7 @@ func TestSoak(t *testing.T) {
 		})
 		if err != nil {
 			if k := kindOf(err); failures[k] == 0 {
-				t.Logf("after %d steps: %v", steps, err)
+				t.Errorf("after %d steps: %v", steps, err) // it goes on, and fails: a log of a test that passed isn't read
 			} else if len(failures) > 20 {
 				t.Fatalf("too much fails: %v", failures)
 			}

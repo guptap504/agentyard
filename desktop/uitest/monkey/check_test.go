@@ -184,7 +184,7 @@ func (v view) focus() string {
 	case at < 0:
 		return ""
 	case m > 0 && v.boxes[at].Layer < m:
-		return "the keyboard is under a dialog, on " + v.where(at)
+		return fmt.Sprintf("the keyboard is under a dialog (%q), on %s", v.name(v.layers[m-1].Box), v.where(at))
 	case v.boxes[at].Disabled:
 		return "the keyboard is on something disabled, " + v.where(at)
 	case v.boxes[at].Layer > 0 && !v.layers[v.boxes[at].Layer-1].Modal:

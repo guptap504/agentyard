@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -26,11 +27,7 @@ func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo st
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := filepath.Join(repo, "y")
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-qm", "base"}} {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		testkit.Git(t, dir, args...)
 	}
 	os.WriteFile(filepath.Join(dir, "change.txt"), []byte("from you\n"), 0o644)
 

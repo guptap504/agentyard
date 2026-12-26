@@ -10,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // A copy of an API key lasts as long as an agent has a use for it: one of
@@ -17,11 +18,7 @@ import (
 // daemon's start; at a change of login, once what runs with it has stopped.
 // The user's own files stay.
 func TestKeyCopiesGoWithTheirUse(t *testing.T) {
-	tmp, err := os.MkdirTemp("", "ayk") // short: a socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(tmp)
+	tmp := testkit.ShortDir(t)
 	home := filepath.Join(tmp, "h")
 	suf := harness.Default().Auth().KeyFile
 	other := ""

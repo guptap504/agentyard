@@ -23,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // lender is a pair of daemons: a, the user's computer, with every harness's
@@ -134,11 +135,7 @@ func noKeychain(context.Context, string, ...string) ([]byte, error) {
 func newLender(t *testing.T, consent bool) *lender {
 	t.Helper()
 	t.Setenv("XDG_DATA_HOME", "")
-	tmp, err := os.MkdirTemp("", "smf-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	l := &lender{t: t, ctx: ctx, tmp: tmp, homeA: filepath.Join(tmp, "a"), homeB: filepath.Join(tmp, "b")}

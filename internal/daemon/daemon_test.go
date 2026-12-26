@@ -4,13 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
@@ -337,7 +338,7 @@ func TestReloadMesh(t *testing.T) {
 	// home's prefix (the test's home isn't the default one).
 	if s, err := d.specOf("docs"); err != nil {
 		t.Error(err)
-	} else if !homePrefix.MatchString(s.VMName()) {
+	} else if !testkit.HomePrefix.MatchString(s.VMName()) {
 		t.Errorf("docs's VM after a reload is %q", s.VMName())
 	}
 

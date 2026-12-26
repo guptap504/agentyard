@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -223,7 +224,7 @@ func TestPortsSandbox(t *testing.T) {
 	waitFor(t, func() bool { _, ok := d.AgentBlock("web"); return ok })
 	// The test's home isn't the default one, so its VM's name has the
 	// home's prefix: the daemon's mesh knows its home.
-	if !homePrefix.MatchString(webVM(d)) {
+	if !testkit.HomePrefix.MatchString(webVM(d)) {
 		t.Fatalf("web's VM is %q, without its home's prefix", webVM(d))
 	}
 

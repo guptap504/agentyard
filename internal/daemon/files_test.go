@@ -130,11 +130,7 @@ func TestFilesThroughTheControlSocket(t *testing.T) {
 	}
 	defer b.Close()
 	d := &Daemon{Broker: b, hub: &progress.Hub{}, o: Options{Dir: state, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler)}
-	sock, err := os.MkdirTemp("", "smfs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(sock)
+	sock := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", control.SocketPath(sock))
 	if err != nil {
 		t.Fatal(err)

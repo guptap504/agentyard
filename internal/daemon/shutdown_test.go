@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -44,11 +45,7 @@ func runForShutdown(t *testing.T, home string) (*Daemon, *control.Client, chan e
 
 func shutdownHome(t *testing.T) string {
 	t.Helper()
-	home, err := os.MkdirTemp("", "smsd") // short: it has sockets
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	os.MkdirAll(filepath.Join(home, "p"), 0o755)
 	os.WriteFile(filepath.Join(home, "guestbin"), []byte("x"), 0o755)
 	mesh := "version: 1\nprojects:\n  one: { path: '" + filepath.Join(home, "p") + "' }\n"

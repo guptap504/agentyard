@@ -10,17 +10,14 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // TestSwapProxyUpAfterARestart: an agent that kept running through a
 // daemon restart holds a placeholder and the proxy's address from before.
 // The new daemon serves that address at once, not at the next start.
 func TestSwapProxyUpAfterARestart(t *testing.T) {
-	tmp, err := os.MkdirTemp("", "smw-") // short: the control socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	home := filepath.Join(tmp, "home")
 	swap := filepath.Join(home, "runtime", "swap")
 	os.MkdirAll(swap, 0o700)

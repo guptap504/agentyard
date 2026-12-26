@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -50,11 +51,7 @@ func (unixConn) Why() string { return "" }
 // lists the other's agent; open of y@b comes back with the Rex hint's
 // fields.
 func TestLinkedDaemons(t *testing.T) {
-	tmp, err := os.MkdirTemp("", "smh-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	homeA, homeB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
 	for _, p := range []string{"x", "y"} {
 		gitInit(t, filepath.Join(tmp, "repo", p))

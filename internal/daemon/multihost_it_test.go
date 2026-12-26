@@ -34,6 +34,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -48,11 +49,7 @@ func TestITMultiHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tmp, err := os.MkdirTemp("", "smh-") // short: socket paths fit in 104 bytes
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	homeA, homeB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
 	for _, d := range []string{homeA, homeB} {
 		os.MkdirAll(d, 0o700)
@@ -324,11 +321,7 @@ func gitInit(t *testing.T, dir string) {
 	os.MkdirAll(dir, 0o755)
 	os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644)
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "base"}} {
-		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
+		testkit.Git(t, dir, args...)
 	}
 }
 
@@ -492,7 +485,7 @@ func (g *autoAgents) onLaunch(l fake.Launch) {
 	name := ""
 	for i := 0; i+1 < len(l.Argv); i++ {
 		if l.Argv[i] == "--name" {
-			name = agentOfVM(l.Argv[i+1])
+			name = testkit.AgentOfVM(l.Argv[i+1])
 		}
 	}
 	g.mu.Lock()

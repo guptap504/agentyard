@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // signRex is the fake Rex whose sign-in terminals run their program for
@@ -146,11 +147,7 @@ func newSignHome(t *testing.T, mesh string) *signHome {
 	if runtime.GOOS == "windows" {
 		t.Skip("its programs are shell scripts")
 	}
-	tmp, err := os.MkdirTemp("", "sgn-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	h := &signHome{user: filepath.Join(tmp, "u"), home: filepath.Join(tmp, "h"), bin: filepath.Join(tmp, "it's my bin")}
 	for _, d := range []string{h.user, h.home, h.bin, filepath.Join(h.user, "one"), filepath.Join(h.user, "two")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {

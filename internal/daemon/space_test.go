@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // Three daemons on one account: its owner's, and those of two people who
@@ -27,11 +28,7 @@ import (
 // logins, and one's end leaves the others at work.
 func TestThreeDaemonsOnOneAccount(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", "")
-	tmp, err := os.MkdirTemp("", "s") // short: macOS allows a socket 103 characters
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(tmp) })
+	tmp := testkit.ShortDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	account := filepath.Join(tmp, "b")
@@ -71,6 +68,7 @@ func TestThreeDaemonsOnOneAccount(t *testing.T) {
 		home := filepath.Join(tmp, fmt.Sprintf("mac%d", i))
 		user := filepath.Join(tmp, fmt.Sprintf("user%d", i))
 		put(filepath.Join(user, ".codex", "auth.json"), fmt.Sprintf(`{"auth_mode":"apikey","OPENAI_API_KEY":"sk-fake-of-user-%d"}`, i))
+		var err error
 		if p.id, err = config.ID(home); err != nil {
 			t.Fatal(err)
 		}

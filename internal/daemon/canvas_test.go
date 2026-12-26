@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // The app reads and saves an agent's canvas through the control socket,
@@ -50,11 +51,7 @@ func TestCanvasThroughTheDaemon(t *testing.T) {
 	}
 	defer b.Close()
 	d := &Daemon{Broker: b, hub: hub, o: Options{Dir: state, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler)}
-	sock, err := os.MkdirTemp("", "smcv") // short: unix socket paths are capped
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(sock)
+	sock := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", control.SocketPath(sock))
 	if err != nil {
 		t.Fatal(err)

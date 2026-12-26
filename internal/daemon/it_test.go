@@ -46,11 +46,7 @@ func TestITLifecycle(t *testing.T) {
 	}
 	// The IT home is shared: this test's mesh.yaml goes in a home of its
 	// own that links the shared templates.
-	dir, err := os.MkdirTemp("", "smd-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	os.Symlink(filepath.Join(home, "templates"), filepath.Join(dir, "templates"))
 	os.WriteFile(filepath.Join(dir, "mesh.yaml"), []byte("projects:\n  "+name+": { path: "+ws+", model: haiku, windows: { shell: {} } }\n"), 0o600)
 

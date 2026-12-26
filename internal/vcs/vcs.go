@@ -44,8 +44,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/gitsafe"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/projectfs"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // MaxFiles is how many changed files a status lists.
@@ -1172,7 +1172,7 @@ func (r *Repo) refuseLFS(ctx context.Context, branch, remote string) error {
 // pushed saw a copy (gitsafe). git config runs nothing.
 func (r *Repo) setUpstream(ctx context.Context, branch, remote string) error {
 	for _, kv := range [][2]string{{"remote", remote}, {"merge", "refs/heads/" + branch}} {
-		cmd := proc.CommandContext(ctx, "git", "-C", r.dir, "config", "--local", "--replace-all", "branch."+branch+"."+kv[0], kv[1])
+		cmd := sys.CommandContext(ctx, "git", "-C", r.dir, "config", "--local", "--replace-all", "branch."+branch+"."+kv[0], kv[1])
 		cmd.Env = gitenv.Environ()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("pushed, but its upstream isn't set: %s", firstLine(string(out)))

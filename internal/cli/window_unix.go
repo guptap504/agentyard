@@ -14,7 +14,7 @@ import (
 	"github.com/creack/pty"
 	"golang.org/x/term"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // filterWindow runs argv in a pseudo-terminal, in a session of its own.
@@ -36,7 +36,7 @@ func filterWindow(in, out *os.File, argv []string) (int, error) {
 		return windowFailed, err
 	}
 	defer term.Restore(int(in.Fd()), old)
-	cmd := proc.Command(argv[0], argv[1:]...)
+	cmd := sys.Command(argv[0], argv[1:]...)
 	ptmx, err := pty.StartWithSize(cmd, size) // in a session of its own
 	if err != nil {
 		return windowFailed, err

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // listTimeout bounds asking a harness for its models: a refresh from its
@@ -46,7 +46,7 @@ func ListModels(ctx context.Context, o Options, name string) ([]harness.Model, e
 	o.fill()
 	ctx, cancel := context.WithTimeout(ctx, listTimeout)
 	defer cancel()
-	cmd := proc.CommandContext(ctx, bin, in.ListModels.Args...)
+	cmd := sys.CommandContext(ctx, bin, in.ListModels.Args...)
 	cmd.Dir, cmd.Env = o.tools(), homeEnv(o.atHome(ctx)) // in a space never the account's own settings or login
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

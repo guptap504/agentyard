@@ -18,12 +18,12 @@ import (
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/daemon"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // lifecycler is a daemon connection that starts and stops agents.
@@ -607,7 +607,7 @@ func SpawnDaemon(exe string, dial func(context.Context, string) (registry.Source
 				return nil, err
 			}
 			defer f.Close()
-			cmd := proc.Command(exe, args...)
+			cmd := sys.Command(exe, args...)
 			cmd.Stdout, cmd.Stderr = f, f
 			if app := macperm.App(); app != "" { // macOS judges its agents by this app
 				cmd.Env = append(os.Environ(), macperm.EnvApp+"="+app)

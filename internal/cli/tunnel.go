@@ -19,8 +19,8 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/npipe"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/sshexec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Another machine's terminals in the app: its agents' Rex sessions are on
@@ -255,7 +255,7 @@ func stopLeftover(local string) {
 		return
 	}
 	// -ww: the whole command line, never cut at a terminal's width.
-	out, err := proc.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	out, err := sys.Command("ps", "-ww", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil || !strings.Contains(string(out), local) {
 		return
 	}

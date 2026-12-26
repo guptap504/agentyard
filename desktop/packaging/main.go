@@ -37,7 +37,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/update"
 )
 
@@ -146,7 +146,7 @@ func buildOne(ver, target, keyEnv string) error {
 			return err
 		}
 	}
-	mygo := proc.Command("go", "tool", "mygo", "build", "-version", ver, "-platform", target)
+	mygo := sys.Command("go", "tool", "mygo", "build", "-version", ver, "-platform", target)
 	mygo.Stdout, mygo.Stderr = os.Stdout, os.Stderr
 	// The last flags win: a test may point the app at a feed of its own.
 	mygo.Env = append(os.Environ(), "MYGO_LDFLAGS="+strings.TrimSpace("-X "+version+"="+ver+" "+os.Getenv("MYGO_LDFLAGS")))
@@ -191,7 +191,7 @@ func command(ver, goos, goarch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := proc.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs, "./cmd/agentyard")
+	c := sys.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs, "./cmd/agentyard")
 	c.Dir = ".."
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr

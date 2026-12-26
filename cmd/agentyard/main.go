@@ -10,8 +10,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 func main() {
@@ -23,6 +23,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	code := cli.Run(ctx, os.Args[1:], cli.HostEnv(exe, os.Stdin, os.Stdout, os.Stderr))
-	proc.EndTied()
+	sys.EndTied()
 	os.Exit(code)
 }

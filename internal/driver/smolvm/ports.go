@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/relay"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Ports is the VM driver with a ports relay in every running VM
@@ -62,7 +62,7 @@ func (p *Ports) sup() *relay.Supervisor {
 	p.once.Do(func() {
 		p.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
-				return proc.CommandContext(ctx, p.bin(), "machine", "exec", "-i", "--name", cfg.Container, "-u", "root", "--",
+				return sys.CommandContext(ctx, p.bin(), "machine", "exec", "-i", "--name", cfg.Container, "-u", "root", "--",
 					spec.GuestMount+"/agentyard", "guest", "relay", "--ports")
 			},
 			Running: func(ctx context.Context, name string) bool {

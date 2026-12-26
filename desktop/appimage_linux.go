@@ -12,7 +12,7 @@ import (
 
 	"github.com/ebitengine/purego"
 	"github.com/egoist/mygo"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/update"
 )
 
@@ -196,7 +196,7 @@ StartupWMClass=agentyard-gui
 	apps := filepath.Join(data, "applications")
 	changed, err := writeChanged(filepath.Join(apps, "agentyard.desktop"), []byte(entry))
 	if changed {
-		_ = proc.Command("update-desktop-database", "-q", apps).Run() // not everywhere
+		_ = sys.Command("update-desktop-database", "-q", apps).Run() // not everywhere
 	}
 	return err
 }
@@ -220,7 +220,7 @@ func say(msg string) {
 	for _, c := range [][]string{
 		{"notify-send", "agentyard", msg}, {"zenity", "--error", "--no-markup", "--text", msg}, {"kdialog", "--error", msg}, {"xmessage", msg},
 	} {
-		if proc.Command(c[0], c[1:]...).Run() == nil {
+		if sys.Command(c[0], c[1:]...).Run() == nil {
 			return
 		}
 	}

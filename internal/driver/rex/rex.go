@@ -44,9 +44,9 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/screen"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // ErrNoBlock is driver.ErrNoBlock: a block or session that no longer
@@ -852,7 +852,7 @@ func (d *Driver) View(ctx context.Context, sessionID string) (driver.View, error
 type execRunner struct{ bin string }
 
 func (r execRunner) Run(ctx context.Context, args []string, stdin []byte) ([]byte, error) {
-	cmd := proc.CommandContext(ctx, r.bin, args...)
+	cmd := sys.CommandContext(ctx, r.bin, args...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

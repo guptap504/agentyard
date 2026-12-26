@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/gitenv"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/projectfs"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // view is how one git run sees a repo. The agent can rewrite .git/config at
@@ -50,7 +50,7 @@ func look(ctx context.Context, dir string, es []entry) (*view, error) {
 	if top == "" { // no repo, and none that appears in the meantime
 		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil
 	}
-	cmd := proc.CommandContext(ctx, "git", "-C", top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+	cmd := sys.CommandContext(ctx, "git", "-C", top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
 	cmd.Env = gitenv.Environ()
 	out, err := cmd.Output()
 	at := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")

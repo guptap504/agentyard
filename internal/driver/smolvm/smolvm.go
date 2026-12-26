@@ -24,8 +24,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Sentinel errors; match with errors.Is.
@@ -216,7 +216,7 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	if TestHook != nil {
 		args, env = TestHook(args, os.Environ())
 	}
-	cmd := proc.CommandContext(ctx, c.bin(), args...)
+	cmd := sys.CommandContext(ctx, c.bin(), args...)
 	cmd.Dir, cmd.Env = dir, env
 	// A cancelled call (a stop during a start) kills smolvm; this bounds
 	// the wait for its output pipes after that, which a VM it started may

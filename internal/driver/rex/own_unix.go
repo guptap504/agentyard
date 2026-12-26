@@ -8,8 +8,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // startRun is nil: rex server start detaches the server itself (setsid),
@@ -22,7 +22,7 @@ func processAlive(pid int) bool { return rexhome.Alive(pid) }
 // processOurs reports whether pid is a rex server of stateDir: its command
 // line says so (ps), so a reused pid is never stopped.
 func processOurs(pid int, stateDir string) bool {
-	out, err := proc.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	out, err := sys.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return false
 	}

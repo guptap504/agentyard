@@ -1,4 +1,4 @@
-package proc_test
+package sys_test
 
 import (
 	"go/ast"
@@ -12,12 +12,12 @@ import (
 )
 
 // allowed are the files (slash-separated, from the repo root) that may
-// start a process without going through internal/proc, and why. Keep it
-// tiny: under proc's rule an interactive child (one handed this process's
+// start a process without going through internal/sys, and why. Keep it
+// tiny: under its rule an interactive child (one handed this process's
 // terminal) is never hidden, so interactive children need no entry.
 var allowed = map[string]string{
 	// The rule itself.
-	"internal/proc/proc.go": "the helper",
+	"internal/sys/proc.go": "the helper",
 }
 
 // spawns are the calls that start a process, by import path.
@@ -28,10 +28,10 @@ var spawns = map[string]map[string]bool{
 }
 
 // TestSpawnsGoThroughProc fails when a non-test Go file outside
-// internal/proc starts a process itself (exec.Command, exec.CommandContext,
+// internal/sys starts a process itself (exec.Command, exec.CommandContext,
 // an exec.Cmd literal, os.StartProcess, syscall.StartProcess or ForkExec):
 // on Windows such a child of the app or the daemon opens a console window
-// on the desktop. Use proc.Command or proc.CommandContext (proc.Hide for a
+// on the desktop. Use sys.Command or sys.CommandContext (sys.Hide for a
 // command built elsewhere).
 func TestSpawnsGoThroughProc(t *testing.T) {
 	root, err := filepath.Abs(filepath.Join("..", ".."))
@@ -99,16 +99,16 @@ func TestSpawnsGoThroughProc(t *testing.T) {
 			switch n := n.(type) {
 			case *ast.CallExpr:
 				if pkg, name := sel(n.Fun); spawns[pkg][name] {
-					use := "proc.Command"
+					use := "sys.Command"
 					if name == "CommandContext" {
-						use = "proc.CommandContext"
+						use = "sys.CommandContext"
 					}
-					t.Errorf("%s: %s.%s starts a process outside internal/proc: use %s (on Windows a console window opens for it otherwise)",
+					t.Errorf("%s: %s.%s starts a process outside internal/sys: use %s (on Windows a console window opens for it otherwise)",
 						fset.Position(n.Pos()), filepath.Base(pkg), name, use)
 				}
 			case *ast.CompositeLit:
 				if pkg, name := sel(n.Type); pkg == "os/exec" && name == "Cmd" {
-					t.Errorf("%s: an exec.Cmd literal starts a process outside internal/proc: build it with proc.Command, or pass it to proc.Hide", fset.Position(n.Pos()))
+					t.Errorf("%s: an exec.Cmd literal starts a process outside internal/sys: build it with sys.Command, or pass it to sys.Hide", fset.Position(n.Pos()))
 				}
 			}
 			return true

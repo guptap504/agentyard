@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // far is another machine, as host add and host remove work on it: over ssh,
@@ -152,7 +152,7 @@ var computerName = func() string {
 	run := func(name string, args ...string) string {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		b, err := proc.CommandContext(ctx, name, args...).Output()
+		b, err := sys.CommandContext(ctx, name, args...).Output()
 		if err != nil {
 			return ""
 		}

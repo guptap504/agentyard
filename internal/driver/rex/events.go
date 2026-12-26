@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 type ioReadCloser = io.ReadCloser
@@ -539,7 +539,7 @@ func (d *Driver) translateServer(line []byte) []driver.Event {
 }
 
 func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, func() error, error) {
-	cmd := proc.CommandContext(ctx, r.bin, args...)
+	cmd := sys.CommandContext(ctx, r.bin, args...)
 	cmd.Env = cleanEnv()
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
@@ -550,7 +550,7 @@ func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, f
 		return nil, nil, err
 	}
 	cmd.Stdout = pw
-	if err := proc.StartTied(cmd); err != nil {
+	if err := sys.StartTied(cmd); err != nil {
 		pr.Close()
 		pw.Close()
 		return nil, nil, err
@@ -559,7 +559,7 @@ func (r execRunner) Stream(ctx context.Context, args []string) (io.ReadCloser, f
 	// rex events prints nothing until an event arrives, so a refused
 	// connection shows only as an early exit. Give it a moment to fail.
 	exited := make(chan error, 1)
-	go func() { exited <- proc.WaitTied(cmd) }()
+	go func() { exited <- sys.WaitTied(cmd) }()
 	select {
 	case err := <-exited:
 		pr.Close()

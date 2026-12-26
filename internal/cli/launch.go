@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/guest"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
@@ -64,7 +64,7 @@ func runLaunch(args []string, env Env) int {
 		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
 		return 127
 	}
-	cmd := proc.Command(argv[0], argv[1:]...)
+	cmd := sys.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
 	// Ctrl+C and Ctrl+Break reach the whole console, this process too: they
 	// are the program's to handle, and this one outlives them. Not

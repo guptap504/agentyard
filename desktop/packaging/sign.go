@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // sign finishes a macOS bundle and signs it, inside out: mygo.json's
@@ -42,7 +42,7 @@ func sign(app string) error {
 }
 
 func codesign(args ...string) error {
-	if out, err := proc.Command("codesign", args...).CombinedOutput(); err != nil {
+	if out, err := sys.Command("codesign", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("codesign %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil

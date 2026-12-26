@@ -1,6 +1,6 @@
-// Package proc starts the programs agentyard runs. Every child process goes
-// through it (TestSpawnsGoThroughProc), so one rule decides whether it may
-// open a window on the desktop.
+// Programs: Command and CommandContext start the programs agentyard runs.
+// Every child process goes through them (TestSpawnsGoThroughProc), so one
+// rule decides whether it may open a window on the desktop.
 //
 // The rule, on Windows: a child is started with CREATE_NO_WINDOW when this
 // process has no console of its own. That is the app (a GUI-subsystem
@@ -21,13 +21,14 @@
 //
 // A command whose SysProcAttr already asks for a console of its own
 // (CREATE_NEW_CONSOLE, DETACHED_PROCESS or CREATE_NO_WINDOW) keeps it.
-// Elsewhere this package changes nothing.
+// Elsewhere they change nothing.
 //
 // PowerShell's -WindowStyle Hidden is no substitute: it hides the console
 // window PowerShell is attached to after it has shown, and when PowerShell
 // shares a person's terminal, that is the terminal. agentyard never passes
 // it.
-package proc
+
+package sys
 
 import (
 	"context"

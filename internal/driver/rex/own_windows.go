@@ -9,8 +9,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // processAlive reports whether pid runs.
@@ -60,14 +60,14 @@ var startRun = func(o *Own) (int, string, error) {
 		return 0, "", err
 	}
 	defer logf.Close()
-	cmd := proc.Command(o.d.bin, "server", "run", "--listen", o.d.server, "--state-dir", o.stateDir, "--config", o.config, "--log-format", "text")
+	cmd := sys.Command(o.d.bin, "server", "run", "--listen", o.d.server, "--state-dir", o.stateDir, "--config", o.config, "--log-format", "text")
 	cmd.Env = cleanEnv()
 	cmd.Stdout, cmd.Stderr = logf, logf
 	flags := uint32(windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags | windows.CREATE_BREAKAWAY_FROM_JOB}
 	err = cmd.Start()
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) { // a job that forbids leaving: start in it
-		cmd = proc.Command(o.d.bin, cmd.Args[1:]...)
+		cmd = sys.Command(o.d.bin, cmd.Args[1:]...)
 		cmd.Env, cmd.Stdout, cmd.Stderr = cleanEnv(), logf, logf
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 		err = cmd.Start()

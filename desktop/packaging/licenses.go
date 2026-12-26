@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // ghosttyRelease is the release the terminal's library comes from, whose
@@ -85,7 +85,7 @@ func licenses(goos, goarch string) ([]byte, error) {
 
 // listModules adds the modules that pkg is built from, Go itself among them.
 func listModules(dir, pkg, goos, goarch string, modules map[string]string) error {
-	c := proc.Command("go", "list", "-deps", "-json=Standard,Module", pkg)
+	c := sys.Command("go", "list", "-deps", "-json=Standard,Module", pkg)
 	c.Dir = dir
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	c.Stderr = os.Stderr
@@ -110,7 +110,7 @@ func listModules(dir, pkg, goos, goarch string, modules map[string]string) error
 			modules[m.Path+" "+m.Version] = m.Dir
 		}
 	}
-	root, err := proc.Command("go", "env", "GOROOT").Output()
+	root, err := sys.Command("go", "env", "GOROOT").Output()
 	if err != nil {
 		return err
 	}

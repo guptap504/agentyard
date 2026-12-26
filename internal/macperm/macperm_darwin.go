@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // appOf walks from pid up its parents to the first that runs from an .app
@@ -50,7 +50,7 @@ func About(ctx context.Context, app string) Status {
 	st := Status{App: app}
 	if app != "" {
 		st.Name = nameOf(app)
-		if out, err := proc.CommandContext(ctx, "codesign", "-dv", app).CombinedOutput(); err == nil {
+		if out, err := sys.CommandContext(ctx, "codesign", "-dv", app).CombinedOutput(); err == nil {
 			st.AdHoc = strings.Contains(string(out), "Signature=adhoc")
 		}
 	}
@@ -66,7 +66,7 @@ func Check(ctx context.Context, app string) Status {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	argv := CheckArgv()
-	out, err := proc.CommandContext(ctx, argv[0], argv[1:]...).Output()
+	out, err := sys.CommandContext(ctx, argv[0], argv[1:]...).Output()
 	if err != nil {
 		st.Error = "couldn't ask macOS: " + err.Error()
 		return st

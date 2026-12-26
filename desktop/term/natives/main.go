@@ -37,7 +37,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // commit is the commit of Ghostty the terminal binds: the first with
@@ -201,7 +201,7 @@ func unsigned(n, path string) string {
 	if !ok {
 		return ""
 	}
-	cmd := proc.Command("go", "run", "-C", "third_party/mygo", "./plugins/terminal/internal/library/unsigned", path, arch)
+	cmd := sys.Command("go", "run", "-C", "third_party/mygo", "./plugins/terminal/internal/library/unsigned", path, arch)
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
 	must(err)
@@ -220,7 +220,7 @@ func compile(n string, t target) string {
 	env := append(os.Environ(), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(*cache, "build", "zig-global"),
 		"ZIG_LOCAL_CACHE_DIR="+filepath.Join(*cache, "build", "zig-local"))
 	for try := 1; ; try++ { // its dependencies, which Zig checks: some of their hosts fail now and then
-		cmd := proc.Command(zig, "build", "--fetch")
+		cmd := sys.Command(zig, "build", "--fetch")
 		cmd.Dir, cmd.Env, cmd.Stderr = src, env, os.Stderr
 		err := cmd.Run()
 		if err == nil {
@@ -234,7 +234,7 @@ func compile(n string, t target) string {
 	prefix := filepath.Join(*cache, "build", "out-"+n)
 	must(os.RemoveAll(prefix))
 	log.Printf("%s: building with Zig %s", n, zigVersion)
-	cmd := proc.Command(zig, "build", "-Demit-lib-vt", "-Dtarget="+t.zig, "-Doptimize=ReleaseFast", "-Dstrip=true",
+	cmd := sys.Command(zig, "build", "-Demit-lib-vt", "-Dtarget="+t.zig, "-Doptimize=ReleaseFast", "-Dstrip=true",
 		"-Dversion-string=1.3.2-dev", "--prefix", prefix)
 	cmd.Dir = src
 	cmd.Env = env
@@ -250,7 +250,7 @@ func compile(n string, t target) string {
 // source is a checkout of Ghostty at the commit.
 func source() string {
 	dir := filepath.Join(*cache, "build", "ghostty-"+commit[:12])
-	if out, err := proc.Command("git", "-C", dir, "rev-parse", "HEAD").Output(); err == nil && strings.TrimSpace(string(out)) == commit {
+	if out, err := sys.Command("git", "-C", dir, "rev-parse", "HEAD").Output(); err == nil && strings.TrimSpace(string(out)) == commit {
 		return dir
 	}
 	must(os.RemoveAll(dir))
@@ -342,7 +342,7 @@ func put(src, dst string) {
 }
 
 func run(name string, args ...string) {
-	cmd := proc.Command(name, args...)
+	cmd := sys.Command(name, args...)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
 	if err := cmd.Run(); err != nil {
 		log.Fatalf("%s %s: %v", name, strings.Join(args, " "), err)

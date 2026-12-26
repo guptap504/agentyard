@@ -331,7 +331,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		// No progress drawing: in a hidden console nobody sees it, in a
 		// terminal it draws over agentyard's own lines, and Windows
 		// PowerShell downloads far slower while it draws. (Never
-		// -WindowStyle Hidden: see internal/proc.)
+		// -WindowStyle Hidden: see internal/sys.)
 		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + h.Version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
 			return nil, fmt.Errorf(failed, said(err))

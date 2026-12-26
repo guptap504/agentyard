@@ -20,7 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/gitenv"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // An agent can write its project's .git (it commits there), so the repo's
@@ -103,7 +103,7 @@ func entries(ctx context.Context, dir string) ([]entry, error) { return list(ctx
 
 // list is entries, or those of one place (--file, with no includes followed).
 func list(ctx context.Context, dir string, from ...string) ([]entry, error) {
-	cmd := proc.CommandContext(ctx, "git", append([]string{"-C", dir, "config", "--null", "--show-scope", "--list"}, from...)...)
+	cmd := sys.CommandContext(ctx, "git", append([]string{"-C", dir, "config", "--null", "--show-scope", "--list"}, from...)...)
 	cmd.Env = append(gitenv.Environ(), "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -250,7 +250,7 @@ func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string,
 		return nil, err
 	}
 	full := append(append(append([]string{"-C", dir}, cs...), extra...), args...)
-	cmd := proc.CommandContext(ctx, "git", full...)
+	cmd := sys.CommandContext(ctx, "git", full...)
 	// C: callers read what git says.
 	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
 	cmd.Stdin = stdin
@@ -299,7 +299,7 @@ func (e *Error) Unwrap() error { return e.Err }
 func Trusted(ctx context.Context, re string) []string {
 	var args []string
 	for _, scope := range []string{"--system", "--global"} {
-		cmd := proc.CommandContext(ctx, "git", "config", scope, "--includes", "--null", "--get-regexp", re)
+		cmd := sys.CommandContext(ctx, "git", "config", scope, "--includes", "--null", "--get-regexp", re)
 		cmd.Env = gitenv.Environ()
 		cmd.Dir = os.TempDir()
 		var out bytes.Buffer

@@ -14,10 +14,10 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/plaintext"
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -176,7 +176,7 @@ func (env Env) signInNow(ctx context.Context, src registry.Source, agent string,
 	run := env.Exec
 	if run == nil {
 		run = func(ctx context.Context, name string, args ...string) error {
-			c := proc.CommandContext(ctx, name, args...)
+			c := sys.CommandContext(ctx, name, args...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 			return c.Run()
 		}

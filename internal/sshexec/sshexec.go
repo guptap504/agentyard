@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Pipe is os.Pipe for a child process's stdio: the end ssh gets works
@@ -28,17 +28,17 @@ func Pipe(childReads bool) (ours, child *os.File, err error) {
 	return pipe(childReads)
 }
 
-// Command is exec.CommandContext(ctx, "ssh", args...), by internal/proc's
+// Command is exec.CommandContext(ctx, "ssh", args...), by internal/sys's
 // rule: hidden from the desktop when this process has no console (the app
 // on Windows would otherwise show a console window for it).
 func Command(ctx context.Context, args ...string) *exec.Cmd {
-	return proc.CommandContext(ctx, "ssh", args...)
+	return sys.CommandContext(ctx, "ssh", args...)
 }
 
 // SCP is Command for scp: Windows' sshd is reliable for files only
 // through its sftp server (PowerShell there loses a stream on stdin).
 func SCP(ctx context.Context, args ...string) *exec.Cmd {
-	return proc.CommandContext(ctx, "scp", args...)
+	return sys.CommandContext(ctx, "scp", args...)
 }
 
 // Run is cmd.Run with cmd's readers and writers carried over Pipes.

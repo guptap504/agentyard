@@ -32,8 +32,8 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // the host harness's adapter
-	"github.com/guptap504/agentyard/internal/proc"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // The pins: what this agentyard was tested against. A new pin is a new
@@ -220,7 +220,7 @@ func (o *Options) fill() {
 				ctx, cancel = context.WithTimeout(ctx, versionTimeout)
 				defer cancel()
 			}
-			cmd := proc.CommandContext(ctx, name, args...)
+			cmd := sys.CommandContext(ctx, name, args...)
 			cmd.Env = homeEnv(ctx)
 			cmd.WaitDelay = time.Second
 			return cmd.Output()

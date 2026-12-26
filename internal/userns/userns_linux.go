@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 func getACL(p, name string) ([]entry, error) {
@@ -103,7 +103,7 @@ func Reclaim(ctx context.Context, dirs []string) error {
 		return errors.New("giving the agent's files back needs nsenter (util-linux)")
 	}
 	args := append([]string{"-U", "--preserve-credentials", "-t", strconv.Itoa(pid), "--", self, "guest", "reclaim"}, live...)
-	if out, err := proc.CommandContext(ctx, nsenter, args...).CombinedOutput(); err != nil {
+	if out, err := sys.CommandContext(ctx, nsenter, args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("giving the agent's files back: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

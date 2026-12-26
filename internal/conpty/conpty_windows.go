@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Console is a program in a pseudo-console. Read gives its output, to
@@ -197,7 +197,7 @@ func startOpenConsole(exe string, size windows.Coord, in, out *os.File) (_ host,
 	if err := windows.SetHandleInformation(signal, windows.HANDLE_FLAG_INHERIT, windows.HANDLE_FLAG_INHERIT); err != nil {
 		return nil, err
 	}
-	cmd := proc.Command(exe)
+	cmd := sys.Command(exe)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CmdLine: fmt.Sprintf(`%s --headless --width %d --height %d --signal 0x%x --server 0x%x`,

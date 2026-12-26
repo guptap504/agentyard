@@ -11,13 +11,13 @@ import (
 
 	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
-// HostRunner runs a host command (proc.CommandContext: no window on Windows). Its error says
+// HostRunner runs a host command (sys.CommandContext: no window on Windows). Its error says
 // only how the command exited; stderr isn't included.
 func HostRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return proc.CommandContext(ctx, name, args...).Output()
+	return sys.CommandContext(ctx, name, args...).Output()
 }
 
 // Status is what one refresh check found.

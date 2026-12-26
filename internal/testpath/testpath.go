@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/guptap504/agentyard/internal/proc"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Windows is whether these tests run on Windows.
@@ -99,7 +99,7 @@ func Sh(t testing.TB) string {
 	t.Helper()
 	sh, err := exec.LookPath("sh")
 	if err != nil {
-		core, _ := proc.Command("git", "--exec-path").Output()
+		core, _ := sys.Command("git", "--exec-path").Output()
 		if sh, err = exec.LookPath(filepath.Join(strings.TrimSpace(string(core)), "..", "..", "..", "usr", "bin", "sh.exe")); err != nil {
 			t.Skip("no sh")
 		}

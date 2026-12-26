@@ -108,8 +108,7 @@ func TestSoak(t *testing.T) {
 		if w.Quits > 0 {
 			_ = guard(w.end)
 			w, last = nil, nil
-			mb, _ := heap()
-			fmt.Printf("%s  the app quit %d steps after it opened: %.1f MB of heap without it, and it's opened again\n", time.Now().Format("15:04:05"), steps-opened, mb)
+			fmt.Printf("%s  the app quit %d steps after it opened, and is opened again\n", time.Now().Format("15:04:05"), steps-opened)
 			w, opened = open(s, sub(t.TempDir())), steps
 			_ = guard(w.settle)
 		}

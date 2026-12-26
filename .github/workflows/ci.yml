@@ -31,7 +31,7 @@ jobs:
       - name: gofmt
         if: runner.os == 'Linux'
         run: |
-          out=$(gofmt -l internal cmd gui/*.go)
+          out=$(gofmt -l internal cmd)
           if [ -n "$out" ]; then echo "not gofmt'd:"; echo "$out"; exit 1; fi
 
       - name: Build
@@ -63,8 +63,8 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o bin/linux-$a/agentyard ./cmd/agentyard
           done
 
-  # The MyGo app (desktop/), the next release's. It needs no C compiler, and
-  # its tests no display.
+  # The desktop app (desktop/, on MyGo). It needs no C compiler, and its tests
+  # no display.
   desktop:
     name: MyGo app (${{ matrix.os }})
     strategy:
@@ -110,64 +110,3 @@ jobs:
       - name: Test our patches to MyGo's packaging and updates
         working-directory: desktop/third_party/mygo
         run: go test -count=1 . ./cmd/mygo ./internal/update
-
-  app:
-    name: Desktop app (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: gui/go.mod
-          cache-dependency-path: gui/go.sum
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: gui/frontend/package-lock.json
-
-      - name: Linux libraries (GTK 4, WebKitGTK 6)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
-
-      - name: Wails CLI
-        working-directory: gui
-        shell: bash
-        run: GOBIN="$PWD/.bin" go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0
-
-      - name: Bindings
-        working-directory: gui
-        shell: bash
-        run: ./.bin/wails3 generate bindings -clean=true -ts -i
-
-      - name: Frontend
-        working-directory: gui/frontend
-        run: |
-          npm ci --no-audit --no-fund
-          npm run build
-
-      - name: App
-        working-directory: gui
-        shell: bash
-        run: go build -tags production -trimpath -o ../bin/agentyard-gui$([ "$RUNNER_OS" = Windows ] && echo .exe) .
-
-      - name: Vet
-        working-directory: gui
-        run: go vet -tags production .
-
-      - name: Tests
-        working-directory: gui
-        run: go test -count=1 .
-
-      # The Wails fork's patch (gui/wails_test.go): the filter that lets the
-      # canvas's sandboxed frame load. Its tests are Windows-only.
-      - name: Wails patch
-        if: runner.os == 'Windows'
-        working-directory: gui
-        run: go test -count=1 -run "ICoreWebView2_22|CoversEveryFrame" github.com/wailsapp/wails/v3/internal/webview2/pkg/edge

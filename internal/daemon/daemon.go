@@ -840,7 +840,7 @@ func installGuest(o Options) error {
 	}
 	want, err := os.ReadFile(src)
 	if err != nil {
-		return fmt.Errorf("%w (build it with make guest; the app bundles it with make gui)", err)
+		return fmt.Errorf("%w (build it with make guest; the packaged app ships it)", err)
 	}
 	dst := filepath.Join(o.Dir, "guest", "agentyard")
 	if have, err := os.ReadFile(dst); err == nil && slices.Equal(have, want) {

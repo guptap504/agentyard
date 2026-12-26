@@ -19,10 +19,7 @@ $ErrorActionPreference = 'Stop'
 # Windows PowerShell begins the input of a program it starts with a byte
 # order mark where the console's encoding is UTF-8, as on GitHub's runners,
 # and the helper below reads JSON. The same encoding, without the mark.
-if ([Console]::InputEncoding.GetPreamble().Length) {
-  [Console]::InputEncoding = New-Object Text.UTF8Encoding $false
-  if ([Console]::InputEncoding.GetPreamble().Length) { throw 'the console still begins input with a byte order mark' }
-}
+if ([Console]::InputEncoding.GetPreamble().Length) { try { [Console]::InputEncoding = New-Object Text.UTF8Encoding $false } catch { } }
 $Setup = (Resolve-Path $Setup).Path
 if ($Old) { $Old = (Resolve-Path $Old).Path }
 if ($Updates) { $Updates = (Resolve-Path $Updates).Path }
@@ -57,6 +54,8 @@ function Version { try { "$(& "$app\agentyard.exe" version)" -replace '^agentyar
 function Start-Helper {
   $i = New-Object Diagnostics.ProcessStartInfo "$app\agentyard.exe", 'mcp'
   $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.CreateNoWindow = $true
+  # No byte order mark (see the top), said here too where this .NET takes it.
+  if ($i.PSObject.Properties['StandardInputEncoding']) { $i.StandardInputEncoding = New-Object Text.UTF8Encoding $false }
   $p = [Diagnostics.Process]::Start($i)
   Start-Sleep 2
   if ($p.HasExited) { throw "the helper ended by itself: $($p.ExitCode)" }

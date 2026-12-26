@@ -21,8 +21,8 @@ import (
 // screen: it does each thing once where it first shows, from an app newly
 // started, and goes on from what that shows. It fails on what the monkey does
 // (layout, focus, panics…), on what does nothing at all, on a failing call
-// that's kept quiet, and on what Tab doesn't reach; and says what it never
-// reached.
+// that's kept quiet, and on what the keyboard alone doesn't get to (tabs);
+// and says what it never reached.
 
 var (
 	crawlMesh = flag.String("mesh", "", "the meshes to crawl, by comma; all by default")
@@ -250,17 +250,25 @@ func (c *crawl) find(w *world, path []Step) {
 	}
 }
 
-// tabs says what Tab doesn't bring the keyboard to: from where it is, from the
-// messages in the corner, which have keys of their own (keys.Notices), and
-// back from there, as a terminal keeps Tab. The tabs of a list and the
-// choices of a group are one stop, with the arrows between them.
+// tabs says what the keyboard alone doesn't get to, of all that's on screen
+// to press, by this rule:
+//
+//   - Tab from where the keyboard is gets to it. The tabs of a list and the
+//     choices of a group are one stop, with the arrows between them.
+//   - A terminal keeps Tab for its program, and an editor for its text. With
+//     the keyboard there and no dialog open, the key that leaves them
+//     (keys.Controls) and then Tab, or Shift+Tab, gets to all of the window's
+//     own: its sidebar, header and views, and what's in the pane.
+//   - The messages in the corner have their key (keys.Notices): it, and Tab
+//     from there, gets to their buttons. Nothing of the window's own may need
+//     that way round.
 func (c *crawl) tabs(w *world) []string {
 	v := look(w.Tester)
 	top := v.modal()
-	want := map[uint32]string{}
+	want, layer := map[uint32]string{}, map[uint32]int{}
 	for i, b := range v.boxes {
 		if b.Focusable && !b.Disabled && b.Clicks && b.Layer >= top && b.Shown.W > 0 && b.Shown.H > 0 && v.name(i) != "" {
-			want[b.ID] = fmt.Sprintf("%v %s", b.Role, v.key(i, screen(w, v)))
+			want[b.ID], layer[b.ID] = fmt.Sprintf("%v %s", b.Role, v.key(i, screen(w, v))), b.Layer
 		}
 	}
 	group := func(boxes []ui.TestBox, i int) int {
@@ -271,10 +279,13 @@ func (c *crawl) tabs(w *world) []string {
 		}
 		return -1
 	}
+	at := func() (boxes []ui.TestBox, i int) {
+		boxes, _ = w.Boxes()
+		return boxes, slices.IndexFunc(boxes, func(b ui.TestBox) bool { return b.Focused })
+	}
 	walk := func(mods ui.Modifiers) {
 		for range len(v.boxes) {
-			boxes, _ := w.Boxes()
-			at := slices.IndexFunc(boxes, func(b ui.TestBox) bool { return b.Focused })
+			boxes, at := at()
 			if at >= 0 {
 				delete(want, boxes[at].ID)
 				if g := group(boxes, at); g >= 0 {
@@ -293,16 +304,37 @@ func (c *crawl) tabs(w *world) []string {
 		}
 	}
 	walk(0)
-	if top == 0 && len(want) > 0 {
-		for i := range 8 {
-			for range i/2 + 1 { // the newest message, then the one before it…
-				w.Key(w.App.Keys.Of(keys.Notices))
-				w.Frame()
+	if top > 0 || len(want) == 0 {
+		return slices.Sorted(maps.Values(want))
+	}
+	for _, mods := range []ui.Modifiers{0, ui.Shift} {
+		for range 2 { // from the sidebar or the header it goes back first
+			w.Key(w.App.Keys.Of(keys.Controls))
+			w.Frame()
+			if boxes, at := at(); at >= 0 && strings.HasSuffix(boxes[at].Name, " the sidebar") {
+				break
 			}
-			walk([]ui.Modifiers{0, ui.Shift}[i%2])
+		}
+		walk(mods)
+	}
+	var own []string // the window's, which only the way round gets to, if any
+	for id, k := range want {
+		if layer[id] == 0 {
+			own = append(own, k)
+			delete(want, id)
 		}
 	}
-	return slices.Sorted(maps.Values(want))
+	for i := range 8 {
+		if len(want) == 0 {
+			break
+		}
+		for range i/2 + 1 { // the newest message, then the one before it…
+			w.Key(w.App.Keys.Of(keys.Notices))
+			w.Frame()
+		}
+		walk([]ui.Modifiers{0, ui.Shift}[i%2])
+	}
+	return slices.Sorted(slices.Values(append(own, slices.Collect(maps.Values(want))...)))
 }
 
 func (c *crawl) one(x todo) {
@@ -479,9 +511,15 @@ func (c *crawl) run(until time.Time) (done int) {
 		c.t.Fatal(err)
 	}
 	c.find(w, nil)
+	first := app.Listed(w.App.Snap.Peek())
 	_ = guard(w.end)
 	for i := range 2 { // where the agent with files is
 		c.one(todo{fmt.Sprintf("pane %d", i), []Step{{Do: "pane", N: i}}})
+	}
+	// And a terminal that a click gave the keyboard: however short the crawl,
+	// what the keyboard gets to from there is looked at (tabs).
+	if len(first) > 0 {
+		c.one(todo{"press the first agent", []Step{{Do: "press", What: first[0].Name}, {Do: "press", What: first[0].Name}}})
 	}
 	for len(c.queue) > 0 && time.Now().Before(until) {
 		x := c.queue[0]
@@ -514,8 +552,21 @@ func TestCrawl(t *testing.T) {
 		c := &crawl{t: t, start: Start{Seed: 3, Mesh: mesh, Lost: map[bool]int{true: 3}[lost], Mac: i%2 == 0, Dark: i%4 > 1, Width: 1320, Height: 840}, dir: t.TempDir(), seen: map[string]bool{}, asked: asked, screens: map[string]bool{}, said: map[string]bool{}, covered: map[string]bool{}}
 		done := c.run(time.Now().Add(time.Until(end) / time.Duration(len(names)-i))) // each its share
 		left := time.Until(end).Round(time.Second)
+		list := func(what string, x []string) {
+			slices.Sort(x)
+			t.Logf("%s: %d %s\n    %s", name, len(x), what, strings.Join(x, "\n    "))
+		}
 		if long == 0 {
 			t.Logf("%s: %d things done, %d not yet", name, done, len(c.queue))
+			// The taste fails as the whole does, on what it got to.
+			if len(c.quiet) > 0 {
+				t.Fail()
+				list("fail without a word", c.quiet)
+			}
+			if len(c.noTab) > 0 {
+				t.Fail()
+				list("aren't reached by the keyboard (see tabs)", c.noTab)
+			}
 			continue
 		}
 		var gone []string
@@ -525,10 +576,6 @@ func TestCrawl(t *testing.T) {
 			}
 		}
 		slices.Sort(gone)
-		list := func(what string, x []string) {
-			slices.Sort(x)
-			t.Logf("%s: %d %s\n    %s", name, len(x), what, strings.Join(x, "\n    "))
-		}
 		t.Logf("%s: %d things done, %d not yet, %v left", name, done, len(c.queue), left)
 		list("screens", slices.Collect(maps.Keys(c.screens)))
 		list("do nothing", c.idle)
@@ -536,7 +583,7 @@ func TestCrawl(t *testing.T) {
 			t.Fail()
 		}
 		list("fail without a word", c.quiet)
-		list("aren't reached by Tab", c.noTab)
+		list("aren't reached by the keyboard (see tabs)", c.noTab)
 		list("weren't there again", gone)
 		list("were covered", slices.Collect(maps.Keys(c.covered)))
 		if *crawlLog {

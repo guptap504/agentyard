@@ -23,6 +23,7 @@ const (
 	Settings      Action = "settings"
 	Attention     Action = "attention"
 	Notices       Action = "notices"
+	Controls      Action = "controls"
 	NextAgent     Action = "next-agent"
 	PrevAgent     Action = "prev-agent"
 	NextWindow    Action = "next-window"
@@ -70,6 +71,7 @@ var table = func() []chord {
 		{Settings, false, ui.KeyComma, ",", ","},
 		{Attention, false, ui.KeyJ, "J", "J"},
 		{Notices, true, ui.KeyO, "O", "O"},
+		{Controls, true, ui.KeyS, "S", "S"},
 		{NextAgent, false, ui.KeyDown, "↓", "Down"},
 		{PrevAgent, false, ui.KeyUp, "↑", "Up"},
 		{NextWindow, false, ui.KeyRight, "→", "Right"},
@@ -246,6 +248,7 @@ func (m Map) Sheet() []Group {
 			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
 			{k(Attention), "The next agent that needs you"},
 			{k(Notices), "The messages in the window's corner: again for the one before, Tab for their buttons, Esc closes one"},
+			{k(Controls), "The sidebar and the header, from a terminal or an editor, which keep Tab: Tab and Shift+Tab go through their buttons, and the key again goes back"},
 			{k(NextAgent, PrevAgent), "Next, previous agent"},
 			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
 			{k(ToggleSidebar), "Show or hide the sidebar"},

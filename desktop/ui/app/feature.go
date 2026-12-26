@@ -210,6 +210,8 @@ func (a *App) Do(act keys.Action) {
 		} else {
 			a.Hint("There are no messages in the corner", "")
 		}
+	case keys.Controls:
+		a.ToControls()
 	case keys.NextAgent, keys.PrevAgent:
 		by := map[bool]int{true: 1, false: -1}[act == keys.NextAgent]
 		switch list := Listed(a.Snap.Peek()); {

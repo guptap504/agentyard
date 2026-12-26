@@ -266,6 +266,95 @@ func TestShortcutsWinOverATerminal(t *testing.T) {
 	}
 }
 
+// focused is the name of what has the keyboard, "" for nothing.
+func focused(r *Rig) string {
+	boxes, _ := r.Boxes()
+	for _, b := range boxes {
+		if b.Focused {
+			return b.Name
+		}
+	}
+	return ""
+}
+
+// A terminal keeps Tab for its program. One key takes the keyboard out, to
+// the sidebar's button, from where Tab goes through the sidebar and the
+// header; from there the key gives it back. With the sidebar hidden too.
+func TestKeyboardLeavesATerminal(t *testing.T) {
+	for name, m := range map[string]keys.Map{"mac": mac, "other": other} {
+		t.Run(name, func(t *testing.T) {
+			r := New(t, Options{Keys: m})
+			r.Go("web")
+			term := r.Showing()
+			r.Key(0, ui.KeyTab)
+			r.Key(ui.Shift, ui.KeyTab)
+			if !r.Focused("Terminal") || !term.Got(0, ui.KeyTab) || !term.Got(ui.Shift, ui.KeyTab) {
+				t.Fatalf("Tab isn't the program's: the keyboard is at %q, and it got %v", focused(r), term.Keys)
+			}
+			n := len(term.Keys)
+			r.Press(keys.Controls)
+			if got := focused(r); got != "Hide the sidebar" {
+				t.Fatalf("the key leaves the keyboard at %q", got)
+			}
+			var stops []string
+			for range 60 {
+				r.Key(0, ui.KeyTab)
+				if stops = append(stops, focused(r)); focused(r) == "Terminal" {
+					break
+				}
+			}
+			for _, want := range []string{"Agents", "Add a project", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Messages", "Machines", "Terminal"} {
+				if !slices.Contains(stops, want) {
+					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
+				}
+			}
+			if len(term.Keys) != n {
+				t.Errorf("the program got %v meanwhile", term.Keys[n:])
+			}
+			// There and back.
+			r.Press(keys.Controls)
+			r.Key(0, ui.KeyTab)
+			if got := focused(r); got == "Terminal" || got == "" {
+				t.Fatalf("after the key and Tab the keyboard is at %q", got)
+			}
+			r.Press(keys.Controls)
+			if !r.Focused("Terminal") {
+				t.Errorf("the key again leaves the keyboard at %q, not the terminal", focused(r))
+			}
+			r.Press(keys.ToggleSidebar)
+			r.Advance(time.Second)
+			r.Press(keys.Controls)
+			if got := focused(r); got != "Show the sidebar" {
+				t.Errorf("with the sidebar hidden the key leaves the keyboard at %q", got)
+			}
+			r.Key(0, ui.KeyTab)
+			if got := focused(r); got != "web" { // its first tab
+				t.Errorf("and Tab from there at %q, not the header", got)
+			}
+		})
+	}
+}
+
+// It's among the shortcuts, with the others that work from a terminal, and
+// among the commands.
+func TestKeyboardKeyIsListed(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	r.Press(keys.Shortcuts)
+	r.Has(r.App.Keys.Label(keys.Controls), r.App.Keys.Label(keys.Notices))
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Press(keys.Palette)
+	r.Type("keyboard to")
+	r.Settle()
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	r.Advance(time.Second)
+	if got := focused(r); got != "Hide the sidebar" {
+		t.Errorf("the command leaves the keyboard at %q", got)
+	}
+}
+
 func TestPalette(t *testing.T) {
 	r := New(t)
 	r.Go("web")

@@ -113,6 +113,10 @@ type App struct {
 	// ToView gives what the view on screen has for it (a terminal, a pane)
 	// the keyboard, unless a dialog is open. The shell sets it.
 	ToView func()
+	// ToControls gives the keyboard to the window's own buttons, from a view
+	// that keeps Tab (a terminal, an editor), and back to the view from
+	// there. The shell sets it.
+	ToControls func()
 
 	ctx     *ui.Context // the main window's; nil while it's closed
 	toasts  []ui.Toast  // waiting for one
@@ -212,7 +216,7 @@ func New(o Options) *App {
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false),
-		ToView: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
+		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
 	if a.Recovery == nil {

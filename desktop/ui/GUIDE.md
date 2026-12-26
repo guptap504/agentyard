@@ -17,6 +17,7 @@ Read your package's doc comment first: what it must provide, and the React files
 - Forms: `kit.Dialog{…}.Show(open)` or `.Sheet(open)`. `Keep` guards what's typed.
 - Destructive: `a.Confirm(app.Confirm{Title, Body, Action, Danger: true, Run})`, the system's dialog; Cancel is the default.
 - Palette: `Feature.Commands`, with stable IDs. Menus: `Feature.AgentMenu`, `el.ContextMenu(kit.Menu(items))`.
+- A terminal and the editor keep Tab. The keyboard leaves them by `keys.Controls` (to the sidebar's button, the window's first stop of Tab) and by `keys.Notices` (to the messages in the corner): whatever can be pressed must be reached by Tab from one of those, which the crawler checks (`tabs` in `uitest/monkey/crawl_test.go`). What takes the keyboard takes it once: never after each frame.
 - App shortcuts are in `ui/keys` (both platforms, never Ctrl+letter off macOS: shells need them). Do one with `Feature.Keys` or a pane's `Do`. List your own keys in `Sheet`. Whatever takes keys (editor, web view) calls `a.Key(mods, key)` first.
 - Notifications are the shell's, for blocked, failed and held tasks only. The rest is in Activity.
 

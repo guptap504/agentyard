@@ -30,7 +30,7 @@ var (
 func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	hidden := func() bool { return !a.Sidebar.Get() }
-	ui.Row().Style(s.Dynamic(func() s.Attr {
+	sh.side = ui.Row().Style(s.Dynamic(func() s.Attr {
 		if hidden() {
 			return s.Of(sideClip, s.Width(0))
 		}

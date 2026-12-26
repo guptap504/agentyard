@@ -33,6 +33,8 @@ type Shell struct {
 	turn  int
 	note  notifier
 	files *files // the project last gone through by name
+	// The window's own parts, for the keyboard (toControls).
+	side, head, toggle ui.Element
 }
 
 // tab is one of an agent's tabs that has a view: a window or a pane.
@@ -109,6 +111,8 @@ func (sh *Shell) window() {
 		ui.Shortcut(mods, key, func() { a.Do(act) })
 	})
 	bar := c.TitleBar()
+	a.ToControls = sh.toControls
+	sh.sidebarToggle(bar) // the first stop of Tab, and of the keyboard's way out of a terminal (toControls)
 	ui.Row().Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
 		a.Part("The sidebar", app.RoomSection, func() { sh.sidebar(bar) })
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
@@ -123,7 +127,6 @@ func (sh *Shell) window() {
 			}))
 		})
 	})
-	sh.sidebarToggle(bar)
 
 	for _, f := range a.Features {
 		if f.Overlay != nil {
@@ -321,6 +324,22 @@ func (sh *Shell) Term() *app.Term {
 	return sh.terms[shownTab(v, sh.a.PeekTabs(v.Agent))]
 }
 
+// toControls is the way out of a view that keeps Tab, a terminal or an
+// editor: the keyboard goes to the sidebar's button, which is there with the
+// sidebar hidden too, and Tab goes on from it through the sidebar and the
+// header. From any of those it goes back to the view.
+func (sh *Shell) toControls() {
+	a := sh.a
+	out := ui.Untrack(func() bool { return sh.side.FocusWithin() || sh.head.FocusWithin() || sh.toggle.Focused() })
+	switch {
+	case kit.DialogOpen() || ui.Untrack(a.Picking): // it has the keyboard, and Tab
+	case out:
+		a.ToView()
+	case sh.toggle.Valid():
+		sh.toggle.Focus(ui.FocusOptions{FocusVisible: true})
+	}
+}
+
 func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	at := func() s.Attr {
@@ -334,8 +353,8 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 		if a.Sidebar.Get() {
 			label = "Hide the sidebar"
 		}
-		kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
-			Style(s.Position(s.Absolute), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at))
+		sh.toggle = kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
+			Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at)) // made first, drawn over the rest
 	})
 }
 

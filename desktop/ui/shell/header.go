@@ -23,7 +23,7 @@ import (
 // side, and moves the window.
 func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
-	ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline), s.PaddingLeft(8), s.Dynamic(func() s.Attr {
+	sh.head = ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline), s.PaddingLeft(8), s.Dynamic(func() s.Attr {
 		return s.PaddingRight(max(8, bar.Get().Right+4))
 	})).DragWindow().Children(func() {
 		// The room of the window's buttons and the sidebar's, while the

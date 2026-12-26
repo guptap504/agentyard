@@ -255,7 +255,7 @@ func (h *Host) menu() *mygo.Menu {
 			item("Show or Hide the Sidebar", keys.ToggleSidebar), sep(),
 			{Role: mygo.RoleResetZoom}, {Role: mygo.RoleZoomIn}, {Role: mygo.RoleZoomOut}, sep(), {Role: mygo.RoleToggleFullScreen}}},
 		{Label: "Go", Submenu: []*mygo.MenuItem{
-			item("Go to Agent…", keys.Agents), item("Go to File…", keys.GoFile), item("Commands…", keys.Palette), item("Next Agent Needing You", keys.Attention), item("Messages in the Corner", keys.Notices), sep(),
+			item("Go to Agent…", keys.Agents), item("Go to File…", keys.GoFile), item("Commands…", keys.Palette), item("Next Agent Needing You", keys.Attention), item("Messages in the Corner", keys.Notices), item("Keyboard to the Sidebar and Header", keys.Controls), sep(),
 			item("Next Agent", keys.NextAgent), item("Previous Agent", keys.PrevAgent), item("Next Window", keys.NextWindow), item("Previous Window", keys.PrevWindow), item("Back", keys.Back), sep(),
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add a Project…", keys.AddProject), sep(),
 			item("Agents", keys.ViewHome), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines)}},

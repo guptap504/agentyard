@@ -388,9 +388,10 @@ func (a *App) start(agent, window string) {
 }
 
 // cantOpen says why agent can't be opened where its page, which does, is under
-// its editor or canvas.
+// its editor or canvas, or under a shell's terminal: its own window went, and
+// the session it's opened in again by itself has others.
 func (a *App) cantOpen(agent string, err error) {
-	if a.PeekTabs(agent).Pane != "" && a.View.Peek() == (View{Agent, agent}) {
+	if a.PeekTabs(agent).Shown() != "" && a.View.Peek() == (View{Agent, agent}) {
 		a.Fail("Opening "+agent, err)
 	}
 }
@@ -456,6 +457,7 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			a.after(time.Second, func() { a.regain(agent) })
 		}
 		if err == nil {
+			a.CloseToast("act:Opening " + agent) // an earlier try's, which is no longer so
 			a.readTabs(agent)
 		} else if !errors.Is(err, core.ErrNotRunning) {
 			a.cantOpen(agent, err)
@@ -717,9 +719,13 @@ func (a *App) list(agent string, then func()) {
 		})
 		// The agent has another window now: it was started again, as when Rex
 		// restarted. Opening it finds which.
-		if x := a.PeekAgent(agent); x != nil && x.Running && !slices.ContainsFunc(ws, func(w core.Window) bool { return w.Agent }) {
+		own := slices.ContainsFunc(ws, func(w core.Window) bool { return w.Agent })
+		if x := a.PeekAgent(agent); x != nil && x.Running && !own {
 			a.openRun(agent, "")
 			return
+		}
+		if own {
+			a.CloseToast("act:Opening " + agent) // it's there: what a try to open it said is no longer so
 		}
 		if then != nil {
 			then()

@@ -882,3 +882,58 @@ func TestOpenedCanvasHasTheKeyboard(t *testing.T) {
 		t.Errorf("the page was given the keyboard %d times", n)
 	}
 }
+
+// An agent whose own window went is opened again by itself. Where that
+// fails, its page says why; but the page is under a shell's terminal when
+// the session has one, as it is under the editor or the canvas, and then
+// nothing said so. A message does, and goes once the agent opens.
+func TestCantOpenIsSaidOverAShell(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	own := r.App.PeekTabs("web").Active
+	gone := func(on bool) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			for k, ws := range m.Windows {
+				if !slices.ContainsFunc(ws, func(w uib.Window) bool { return w.ID == "sh-web" }) {
+					continue
+				}
+				ws = slices.DeleteFunc(slices.Clone(ws), func(w uib.Window) bool { return w.ID == own })
+				if !on {
+					ws = append([]uib.Window{{ID: own, Label: "web", Active: true}}, ws...)
+				}
+				m.Windows[k] = ws
+			}
+		})
+	}
+	gone(true)
+	r.Daemon.Fail("OpenRunning", errors.New("the daemon is away"))
+	r.App.Ended("web", own) // its terminal ended
+	r.Settle()
+	if o := r.App.PeekTabs("web"); len(o.Windows) != 1 || o.Shown() != "sh-web" {
+		t.Fatalf("not the shell alone: %+v, %q on screen", o.Windows, o.Shown())
+	}
+	r.Has("Opening web failed", "the daemon is away")
+	// It's back, and the next look opens it.
+	gone(false)
+	r.Daemon.Fail("OpenRunning", nil)
+	r.App.Ended("web", "sh-web")
+	r.Settle()
+	r.Hasnt("Opening web failed", "the daemon is away")
+	if o := r.App.PeekTabs("web"); len(o.Windows) != 2 {
+		t.Errorf("after it came back: %+v", o.Windows)
+	}
+	// Gone again, and this time opened: the message of a try that failed
+	// goes with the one that didn't.
+	gone(true)
+	r.Daemon.Fail("OpenRunning", errors.New("the daemon is away"))
+	r.App.Ended("web", own)
+	r.Settle()
+	r.Has("Opening web failed")
+	r.Daemon.Fail("OpenRunning", nil)
+	r.App.Ended("web", "sh-web")
+	r.Settle()
+	r.Hasnt("Opening web failed", "the daemon is away")
+	if o := r.App.PeekTabs("web"); o.Error != "" || o.Opening {
+		t.Errorf("after it opened: error %q, opening %v", o.Error, o.Opening)
+	}
+}

@@ -5,7 +5,7 @@
 //
 // It reaches the world only through package driver (smolvm, Rex, the
 // harness adapter), a Checkpointer and a Recorder, and reads time only from
-// a clock.Clock, so every rule runs in tests against fakes on a fake clock.
+// a Clock, so every rule runs in tests against fakes on a fake clock.
 //
 // Concurrency: one mutex guards all state. Driver calls (I/O) are never
 // made while holding it. Each agent has at most one delivery pump running;
@@ -27,7 +27,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/checkpoint"
-	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	harnesses "github.com/guptap504/agentyard/internal/harness"
@@ -162,8 +161,8 @@ type Config struct {
 	// agentyard_* tools (admin.go). nil: only agentyard_status, _pause
 	// and _resume work.
 	Admin Admin
-	Store Store       // nil: nothing survives a restart
-	Clock clock.Clock // default clock.Real{}
+	Store Store // nil: nothing survives a restart
+	Clock Clock // default RealClock{}
 	// Resolve re-reads an agent's spec at each spawn ("spawning always
 	// rebuilds it from the spec"). Default: spec.Resolve on the current
 	// mesh (Mesh, or the last SetMesh).
@@ -182,7 +181,7 @@ type Config struct {
 // Broker is one host's daemon core.
 type Broker struct {
 	cfg Config
-	clk clock.Clock
+	clk Clock
 	ctx context.Context // ends at Close; driver calls use it
 	// helloWait is the constant's, less in a test.
 	helloWait time.Duration
@@ -244,7 +243,7 @@ func New(cfg Config) (*Broker, error) {
 		return nil, errors.New("broker: VM, Rex, Templates and Harness drivers are required")
 	}
 	if cfg.Clock == nil {
-		cfg.Clock = clock.Real{}
+		cfg.Clock = RealClock{}
 	}
 	if cfg.Checkpoints == nil {
 		cfg.Checkpoints = checkpoint.Git{}

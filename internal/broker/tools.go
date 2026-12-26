@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
-	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -244,7 +243,7 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 	capTimer := b.clk.AfterFunc(timeout, func() { close(capped) })
 	defer capTimer.Stop()
 	var tickMu sync.Mutex
-	var ticker clock.Timer
+	var ticker Timer
 	var tick func()
 	tick = func() {
 		b.mu.Lock()

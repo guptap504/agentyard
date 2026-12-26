@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
-	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -45,7 +44,7 @@ peers:
 // scripted stand-in for Claude in each agent (fakeClaude).
 type harness struct {
 	t     *testing.T
-	clk   *clock.Fake
+	clk   *FakeClock
 	vm    *fake.VM
 	rex   *fake.Rex
 	vmrex *fake.Rex // rex: vm agents' own servers (withVMRex)
@@ -133,7 +132,7 @@ func withGuardrails(g config.Guardrails) option {
 func newHarness(t *testing.T, opts ...option) *harness {
 	t.Helper()
 	h := &harness{
-		t: t, clk: clock.NewFake(t0), vm: fake.NewVM(), rex: fake.NewRex(), tpl: fake.NewTemplates(),
+		t: t, clk: NewFakeClock(t0), vm: fake.NewVM(), rex: fake.NewRex(), tpl: fake.NewTemplates(),
 		hn: &fake.Harness{}, dir: t.TempDir(), root: t.TempDir(), agent: map[string]*fakeClaude{},
 	}
 	for _, p := range []string{"frontend", "backend", "infra"} {

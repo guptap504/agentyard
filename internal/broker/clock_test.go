@@ -1,4 +1,4 @@
-package clock
+package broker
 
 import (
 	"testing"
@@ -7,7 +7,7 @@ import (
 
 func TestFake(t *testing.T) {
 	t0 := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
-	c := NewFake(t0)
+	c := NewFakeClock(t0)
 	var got []string
 	at := func(name string) func() {
 		return func() { got = append(got, name+"@"+c.Now().Sub(t0).String()) }

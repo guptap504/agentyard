@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -564,14 +563,14 @@ func TestTabsChangedCue(t *testing.T) {
 // before AfterFunc returns: the way a busy machine's scheduler may run one
 // before its caller's next line. Others wait for Advance.
 type eagerClock struct {
-	*clock.Fake
+	*FakeClock
 	mu sync.Mutex
 	n  int
 }
 
 func (c *eagerClock) arm(n int) { c.mu.Lock(); c.n = n; c.mu.Unlock() }
 
-func (c *eagerClock) AfterFunc(d time.Duration, f func()) clock.Timer {
+func (c *eagerClock) AfterFunc(d time.Duration, f func()) Timer {
 	c.mu.Lock()
 	eager := d <= 0 && c.n > 0
 	if eager {
@@ -579,7 +578,7 @@ func (c *eagerClock) AfterFunc(d time.Duration, f func()) clock.Timer {
 	}
 	c.mu.Unlock()
 	if !eager {
-		return c.Fake.AfterFunc(d, f)
+		return c.FakeClock.AfterFunc(d, f)
 	}
 	done := make(chan struct{})
 	go func() { f(); close(done) }()
@@ -587,7 +586,7 @@ func (c *eagerClock) AfterFunc(d time.Duration, f func()) clock.Timer {
 	case <-done:
 	case <-time.After(200 * time.Millisecond):
 	}
-	return c.Fake.AfterFunc(1000*time.Hour, func() {})
+	return c.FakeClock.AfterFunc(1000*time.Hour, func() {})
 }
 
 // The spec's windows open even when the start's tab opening runs at once:
@@ -598,7 +597,7 @@ func TestSpecWindowsOpenWhenTabsRunFirst(t *testing.T) {
 	var notes []string
 	ec := &eagerClock{}
 	h := newHarness(t, backendWith("windows: { mock: [sleep, infinity] }"), func(h *harness, c *Config) {
-		ec.Fake = h.clk
+		ec.FakeClock = h.clk
 		c.Clock = ec
 		c.Progress = progress.SinkFunc(func(e progress.Event) {
 			if e.Step == progress.StepTabs {

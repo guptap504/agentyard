@@ -1,7 +1,8 @@
-// Package clock is the broker's view of time, so tests can run the delivery
-// rules (2 s stable idle, 30 s progress, 30 min caps) on a fake clock
-// without sleeping.
-package clock
+// The clock: Clock is the broker's view of time, so tests can run the
+// delivery rules (2 s stable idle, 30 s progress, 30 min caps) on a fake
+// clock without sleeping.
+
+package broker
 
 import (
 	"sort"
@@ -24,28 +25,28 @@ type Timer interface {
 	Stop() bool
 }
 
-// Real is the wall clock.
-type Real struct{}
+// RealClock is the wall clock.
+type RealClock struct{}
 
-func (Real) Now() time.Time                            { return time.Now() }
-func (Real) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
+func (RealClock) Now() time.Time                            { return time.Now() }
+func (RealClock) AfterFunc(d time.Duration, f func()) Timer { return time.AfterFunc(d, f) }
 
-// Fake is a manual clock. Time moves only in Advance, which runs every due
+// FakeClock is a manual clock. Time moves only in Advance, which runs every due
 // function in time order, in the caller's goroutine, with Now set to its
 // due time. Functions may schedule more functions; those run too if they
 // fall due before Advance's end.
-type Fake struct {
+type FakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
 	seq    int
 	timers []*fakeTimer
 }
 
-// NewFake returns a fake clock reading t.
-func NewFake(t time.Time) *Fake { return &Fake{now: t} }
+// NewFakeClock returns a fake clock reading t.
+func NewFakeClock(t time.Time) *FakeClock { return &FakeClock{now: t} }
 
 type fakeTimer struct {
-	c    *Fake
+	c    *FakeClock
 	at   time.Time
 	seq  int
 	f    func()
@@ -61,7 +62,7 @@ func (t *fakeTimer) Stop() bool {
 }
 
 // Now returns the fake time.
-func (c *Fake) Now() time.Time {
+func (c *FakeClock) Now() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.now
@@ -69,7 +70,7 @@ func (c *Fake) Now() time.Time {
 
 // AfterFunc schedules f at Now()+d. A d of zero or less runs it at the next
 // Advance, even Advance(0).
-func (c *Fake) AfterFunc(d time.Duration, f func()) Timer {
+func (c *FakeClock) AfterFunc(d time.Duration, f func()) Timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.seq++
@@ -79,7 +80,7 @@ func (c *Fake) AfterFunc(d time.Duration, f func()) Timer {
 }
 
 // Advance moves the clock forward by d, running due functions on the way.
-func (c *Fake) Advance(d time.Duration) {
+func (c *FakeClock) Advance(d time.Duration) {
 	c.mu.Lock()
 	end := c.now.Add(d)
 	c.mu.Unlock()
@@ -101,7 +102,7 @@ func (c *Fake) Advance(d time.Duration) {
 }
 
 // nextDue pops the earliest pending timer due by end. Callers hold mu.
-func (c *Fake) nextDue(end time.Time) *fakeTimer {
+func (c *FakeClock) nextDue(end time.Time) *fakeTimer {
 	live := c.timers[:0]
 	for _, t := range c.timers {
 		if !t.done {

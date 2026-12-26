@@ -5,7 +5,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/clock"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -152,9 +151,9 @@ type agent struct {
 	// next start (savedtabs.go); restoring counts reopenings under way.
 	saved     *savedTabs
 	restoring int
-	saveCue   clock.Timer // saveTabsSoon's, on its way
-	saving    bool        // captureTabs reads the tabs now
-	saveAgain bool        // and something changed meanwhile
+	saveCue   Timer // saveTabsSoon's, on its way
+	saving    bool  // captureTabs reads the tabs now
+	saveAgain bool  // and something changed meanwhile
 	// What captureTabs read of each tab, by block, and how many changes of
 	// the tab were told of: only what changed is read again.
 	tabRead    map[string]tabRead
@@ -164,8 +163,8 @@ type agent struct {
 	// tabsCue is the "tabs changed" cue on its way (tabsChanged), and
 	// stateCue the tab state's (tabstate.go). sandboxPorts are what
 	// listens in its sandbox, as its relay last said.
-	tabsCue      clock.Timer
-	stateCue     clock.Timer
+	tabsCue      Timer
+	stateCue     Timer
 	sandboxPorts []driver.ListenPort
 
 	// rex: vm (P8): the driver for the VM's own Rex server, its server-level
@@ -323,7 +322,7 @@ type delivery struct {
 	heldShown bool
 
 	sentAt  time.Time
-	confirm clock.Timer
+	confirm Timer
 }
 
 // taskID and trace are the delivery's task's, or "" for a brief.

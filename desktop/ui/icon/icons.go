@@ -1,4 +1,4 @@
-// Code generated from lucide-react (ISC, see LUCIDE-LICENSE) and gui/frontend/src/components/icons. DO NOT EDIT.
+// Code generated from lucide-react (ISC, see LUCIDE-LICENSE) and the old app's own icons (gui/, removed in 0.9.0). DO NOT EDIT.
 
 package icon
 

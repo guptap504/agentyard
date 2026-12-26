@@ -171,7 +171,10 @@ func serveGuest(ctx context.Context, sess *yamux.Session, log *slog.Logger) erro
 		<-ctx.Done()
 		sess.Close()
 	}()
-	go sendPorts(ctx, sess, log)
+	// It ends with the session: nothing of a guest outlives serveGuest.
+	sent := make(chan struct{})
+	go func() { defer close(sent); sendPorts(ctx, sess, log) }()
+	defer func() { cancel(); <-sent }()
 	for {
 		st, err := sess.Accept()
 		if err != nil {

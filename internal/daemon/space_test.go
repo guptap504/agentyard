@@ -171,7 +171,12 @@ func TestThreeDaemonsOnOneAccount(t *testing.T) {
 	if live, _ := owner.d.Live(ctx); live["own"].State != "idle" {
 		t.Errorf("the owner's agent is %q", live["own"].State)
 	}
-	// When it was last used is in its folder.
+	// When it was last used is in its folder. A daemon that ends says so
+	// last of all, after its links are down.
+	waitUntil(t, "the second's daemon to say that it's left", 15*time.Second, func() bool {
+		_, linked := config.LastUsed(people[1].space, time.Now())
+		return !linked
+	})
 	seen := config.SeeSpaces(account, "", time.Now())
 	if len(seen) != 2 {
 		t.Fatalf("%+v", seen)

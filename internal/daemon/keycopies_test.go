@@ -17,7 +17,7 @@ import (
 // daemon's start; at a change of login, once what runs with it has stopped.
 // The user's own files stay.
 func TestKeyCopiesGoWithTheirUse(t *testing.T) {
-	tmp, err := os.MkdirTemp("/tmp", "ayk")
+	tmp, err := os.MkdirTemp("", "ayk") // short: a socket's path
 	if err != nil {
 		t.Fatal(err)
 	}

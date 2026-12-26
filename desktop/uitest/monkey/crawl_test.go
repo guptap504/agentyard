@@ -457,11 +457,20 @@ func (c *crawl) failing(x todo) {
 			return nil
 		}
 		slices.Sort(made)
+		told := func(v view) bool {
+			return slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool {
+				return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken[1:]) // it may begin a sentence
+			})
+		}
 		v := look(w.Tester)
-		if !slices.ContainsFunc(v.boxes, func(b ui.TestBox) bool {
-			return strings.Contains(b.Name+b.Text+b.Value+b.Tip, broken[1:]) // it may begin a sentence
-		}) {
-			c.quiet = append(c.quiet, fmt.Sprintf("%s: %v", x.key, made))
+		if !told(v) {
+			// How it got there, for it may not come again; and whether the
+			// word was only late.
+			late := ""
+			if w.settle() == nil && told(look(w.Tester)) {
+				late = " (said a moment later)"
+			}
+			c.quiet = append(c.quiet, fmt.Sprintf("%s: %v%s, by %v", x.key, made, late, x.path))
 		}
 		for _, p := range v.problems() {
 			c.fail("", x.path, "with all calls failing: %s", p)

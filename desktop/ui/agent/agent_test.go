@@ -156,6 +156,14 @@ func TestStartingShowsABuild(t *testing.T) {
 	r.Has("building the template")
 	until(r, "2 s")
 	r.Shots("page-building")
+	// A window opened anew mid-step says it at once, and writes no signal as
+	// its view is made (the rig fails on that).
+	r.Tester.Close()
+	r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
+	r.Frame()
+	if !r.HasText("2 s") && !r.HasText("3 s") {
+		t.Errorf("the window made again doesn't say for how long: %q", r.Texts())
+	}
 }
 
 // A start's steps have no hashes and layers in them: those are for the log.

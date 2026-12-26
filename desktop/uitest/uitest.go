@@ -385,7 +385,10 @@ func (t *Term) FindNext()            { t.Finds = append(t.Finds, "next") }
 func (t *Term) FindPrevious()        { t.Finds = append(t.Finds, "previous") }
 func (t *Term) Retry()               { t.Retries++ }
 func (t *Term) Resend(again bool)    { t.Resends = append(t.Resends, again) }
-func (t *Term) Close()               { t.Closed = true }
+
+// Close lets go of the terminal's view, and with it of the window it was in:
+// a Rig keeps every terminal there was.
+func (t *Term) Close() { t.Closed, t.el = true, ui.Element{} }
 
 // Got says whether the program in the terminal got a key.
 func (t *Term) Got(mods ui.Modifiers, key ui.Key) bool {

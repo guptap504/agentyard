@@ -553,23 +553,29 @@ func (v *view) clock(e progress.Event) {
 	if !ok {
 		since = time.Now()
 	}
-	text, open := ui.NewSignal(""), true
+	said := func() string {
+		d := time.Since(since)
+		switch {
+		case d < 2*time.Second:
+			return ""
+		case d >= time.Minute:
+			return took(d)
+		}
+		return strconv.Itoa(int(d.Seconds())) + " s"
+	}
+	// What it says now is the signal's first value: a view that's made writes
+	// none, and one made again mid-step (a window opened anew) had.
+	text, open := ui.NewSignal(said()), true
 	ui.OnCleanup(func() { open = false })
 	var tick func()
 	tick = func() {
 		if !open {
 			return
 		}
-		if d := time.Since(since); d >= 2*time.Second {
-			t := strconv.Itoa(int(d.Seconds())) + " s"
-			if d >= time.Minute {
-				t = took(d)
-			}
-			text.Set(t)
-		}
+		text.Set(said())
 		time.AfterFunc(time.Second, func() { v.a.Post(tick) })
 	}
-	tick()
+	time.AfterFunc(time.Second, func() { v.a.Post(tick) })
 	ui.Text(text.Get).Style(kit.Muted, s.NoShrink(true), s.SingleLine(true))
 }
 

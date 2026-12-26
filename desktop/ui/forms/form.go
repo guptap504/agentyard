@@ -420,9 +420,15 @@ func (f *Form) Contained(why, folder string) { f.bounds(why, folder, true) }
 
 func (f *Form) bounds(hint, folder string, contained bool) {
 	section(icon.Isolation, "Isolation", hint, nil, func() { f.isolation(folder, contained) })
-	f.loginAt = section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
+	at := section(icon.Credentials, "Login", "How the agent signs in to its model, whatever its isolation.", func() bool {
 		return NeedsLogin(f.Machine.Get(), f.Harness.Get(), f.Model.Get(), f.Auth.Get(), f.Machine.Loaded())
 	}, func() { f.login(true) })
+	f.loginAt = at
+	ui.OnCleanup(func() { // the form outlives its dialog, and the window: it mustn't hold them
+		if f.loginAt == at {
+			f.loginAt = ui.Element{}
+		}
+	})
 }
 
 // Summary says in a line how the agent runs and logs in, with the way to

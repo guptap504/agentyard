@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -76,7 +77,11 @@ func lastLine(texts ...string) string {
 		lines := strings.Split(strings.TrimSpace(t), "\n")
 		if l := strings.TrimSpace(lines[len(lines)-1]); l != "" {
 			if len(l) > 300 {
-				l = l[:300] + "…"
+				n := 300
+				for n > 0 && !utf8.RuneStart(l[n]) {
+					n-- // never part of a character
+				}
+				l = l[:n] + "…"
 			}
 			return l
 		}

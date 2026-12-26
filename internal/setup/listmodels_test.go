@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -68,5 +69,20 @@ func TestListModelsNone(t *testing.T) {
 		if known := slices.ContainsFunc(in.Models, func(m harness.Model) bool { return m.ID != "" }); known != (len(ms) > 0) || known != (err == nil) {
 			t.Errorf("%s: %v %v", name, ms, err)
 		}
+	}
+}
+
+// A long last line is cut between characters, not inside one: the cut
+// falls in the middle of a 界 here (three bytes, from byte 299).
+func TestLastLineCutsWholeCharacters(t *testing.T) {
+	got := lastLine("", "one\n"+strings.Repeat("x", 299)+strings.Repeat("界", 20)+"\n")
+	if !utf8.ValidString(got) {
+		t.Fatalf("cut inside a character: %q", got)
+	}
+	if want := strings.Repeat("x", 299) + "…"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := lastLine(strings.Repeat("界", 100)); got != strings.Repeat("界", 100) {
+		t.Errorf("300 bytes were cut: %q", got)
 	}
 }

@@ -358,11 +358,15 @@ func (d *Daemon) refillKeys(ctx context.Context) {
 	}
 }
 
+// lateLogin is how long after an agent went a login asked for it may land.
+const lateLogin = 2 * time.Second
+
 // keepForwarded refills the keys now and then, and deletes the logins from
 // another computer that no agent here uses any more.
 func (d *Daemon) keepForwarded(ctx context.Context) {
 	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
+	var again <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -371,6 +375,12 @@ func (d *Daemon) keepForwarded(ctx context.Context) {
 			d.refillKeys(ctx)
 			d.unusedForwarded()
 		case <-d.unused:
+			d.unusedForwarded()
+			// A login asked for while its agent was still here lands after
+			// this look: one more, soon, and not in five minutes.
+			again = time.After(lateLogin)
+		case <-again:
+			again = nil
 			d.unusedForwarded()
 		}
 	}

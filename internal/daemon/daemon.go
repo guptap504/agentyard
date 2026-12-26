@@ -391,7 +391,10 @@ func Run(ctx context.Context, o Options) error {
 	// sandbox (setup's SandboxNone), run on the host as the user; every
 	// start of one says so.
 	if exe, err := os.Executable(); err == nil {
-		bcfg.HostExe, spec.HostLauncher = exe, exe
+		bcfg.HostExe = exe
+		if spec.HostLauncher != exe { // once: tests run several daemons in a process
+			spec.HostLauncher = exe
+		}
 	}
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
 	// A harness whose host keeps one login per account (provider): the

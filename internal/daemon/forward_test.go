@@ -304,9 +304,14 @@ func TestForwardedLoginsOfEveryHarness(t *testing.T) {
 	l.mesh(l.homeB, fmt.Sprintf("  copilot: { path: %s, harness: copilot }\n", filepath.Join(l.tmp, "repo", "copilot")), "")
 	l.reload(l.b)
 	l.gone("the last Copilot agent went", "copilot")
-	if n := len(l.copies()); n != len(names)-1 {
-		t.Errorf("left: %v", l.copies())
+	// One that lands late, asked for while the agent was still there, goes
+	// too, and soon: not at the next look in five minutes.
+	if got, err := l.use("copilot"); err != nil || len(got) == 0 {
+		t.Fatalf("a login that lands after its agent went: %v %v", got, err)
 	}
+	waitUntil(t, "the late copy to go, and no other", 10*time.Second, func() bool {
+		return !slices.Contains(l.copies(), "copilot") && len(l.copies()) == len(names)-1
+	})
 	// Turned off while it's away, it goes at the next link.
 	l.link(false)
 	l.mesh(l.homeA, "forward_login: true", "forward_login: false")

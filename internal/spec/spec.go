@@ -392,8 +392,8 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	builtin := Builtin()
 	s := &Spec{Name: a.Name, VMPrefix: VMPrefix(m.Dir, m.Home), Sources: map[string]Source{}, EntrySources: map[string][]Source{}, Warnings: []string{}, ReadPaths: map[string]string{}}
 	var layers []layer
-	switch p, o := m.Project(a.Name), m.Orchestrator(a.Name); {
-	case p != nil && p.Host == a.Host:
+	switch p, o := m.ProjectAt(a), m.Orchestrator(a.Name); {
+	case p != nil:
 		s.Kind, s.Host, s.Path = KindProject, p.Host, p.Path
 		var repo *config.Layer
 		if p.Host == "" {
@@ -429,11 +429,10 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		s.Coordinates = o.Coordinates
 		s.Peers = o.Coordinates
 	default:
-		if p != nil && p.Host == "" {
-			return nil, fmt.Errorf("no agent %q: %s is a local project, so write %s", nameOrAddr, p.Name, p.Name)
-		}
-		if p != nil {
-			return nil, fmt.Errorf("no agent %q: %s is on host %s, so write %s", nameOrAddr, p.Name, p.Host, p.Address())
+		// A project of that name is somewhere else: on another machine, on
+		// several, or here when a machine was named.
+		if where, write := m.Meant(a.Name); where != "" {
+			return nil, fmt.Errorf("no agent %q: %s is %s, so write %s", nameOrAddr, a.Name, where, write)
 		}
 		return nil, m.NoAgent(nameOrAddr)
 	}
@@ -560,8 +559,8 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	// their agents, so it can coordinate any number of them (a microVM
 	// shares at most MaxVMMounts folders).
 	for _, name := range s.Reads {
-		p := m.Project(name)
-		if p == nil || p.Host != "" {
+		p := m.Project(name) // reads name this machine's projects
+		if p == nil {
 			continue
 		}
 		if fi, err := os.Stat(p.Path); err != nil || !fi.IsDir() {

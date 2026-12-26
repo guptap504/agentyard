@@ -114,7 +114,7 @@ func peersFor(m *config.Mesh, addr, host string, owner bool) *RemotePeers {
 		if err != nil || a.Host != host || !slices.Contains(to, addr) {
 			continue
 		}
-		if x := m.Project(a.Name); x != nil && x.Host == host {
+		if m.ProjectAt(a) != nil {
 			p.From = append(p.From, a.Name)
 		}
 	}
@@ -406,7 +406,7 @@ func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err 
 		return refuse("no_agent", "no agent %q on this host (%s)", rt.To, b.mesh().File)
 	case target.removed:
 		return refuse("removed", "%s was removed from the mesh here and takes no new tasks", rt.To)
-	case b.mesh().Project(rt.From) == nil || b.mesh().Project(rt.From).Host != from:
+	case b.mesh().ProjectAt(config.Address{Name: rt.From, Host: from}) == nil:
 		return refuse("peers", "%s isn't in this host's mesh.yaml: add it (projects: { %s: { host: %s } }) and let it message %s (peers: { %s: [%s] })", sender, rt.From, from, rt.To, sender, rt.To)
 	case !slices.Contains(b.mesh().PeersOf(sender), rt.To):
 		return refuse("peers", "%s may not message %s on this host: add it to peers: in this host's mesh.yaml (peers: { %s: [%s] })", sender, rt.To, sender, rt.To)

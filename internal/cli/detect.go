@@ -278,7 +278,8 @@ func runDetect(args []string, env Env) error {
 	if err := m.CheckAgent(pos[0]); err != nil {
 		return err
 	}
-	p := m.Project(pos[0])
+	at, _ := config.ParseAddress(pos[0])
+	p := m.ProjectAt(at)
 	if p == nil {
 		return fmt.Errorf("%s is an orchestrator: it has no project folder to detect a toolchain in", pos[0])
 	}

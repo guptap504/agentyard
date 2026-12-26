@@ -75,7 +75,7 @@ func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) 
 		if err != nil {
 			return err
 		}
-		if p := m.Project(agent); p == nil || p.Host != "" {
+		if m.Project(agent) == nil {
 			return fmt.Errorf("only this machine's own projects can be purged from here: %s isn't one", agent)
 		}
 	}

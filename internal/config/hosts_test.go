@@ -46,7 +46,7 @@ peers:
 	if m.Host("laptop").Dials() || m.Host("tablet").Dials() || !m.Host("devbox").Dials() {
 		t.Error("accept-only hosts")
 	}
-	if p := m.Project("trainer"); p == nil || p.Host != "devbox" {
+	if p := m.ProjectAt(Address{Name: "trainer", Host: "devbox"}); p == nil {
 		t.Errorf("a remote project with no path: %+v", p)
 	}
 

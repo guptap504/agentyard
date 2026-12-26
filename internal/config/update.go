@@ -140,13 +140,13 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	}
 	root := resolve(doc.Content[0])
 	projects := resolve(mapValue(root, "projects"))
-	idx := keyIndex(projects, p.Name)
+	idx := keyIndex(projects, p.Key)
 	if idx < 0 {
 		return m.NoAgent(name) // can't happen: the parser found it
 	}
 	key, entry := projects.Content[idx], projects.Content[idx+1]
 	if entry.Kind != yaml.MappingNode || entry.Anchor != "" {
-		return fmt.Errorf("projects.%s in %s is an alias or anchor: edit it by hand", p.Name, m.File)
+		return fmt.Errorf("projects.%s in %s is an alias or anchor: edit it by hand", p.Key, m.File)
 	}
 	if !u.apply(entry) {
 		return nil
@@ -183,7 +183,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return ProjectFields{}, err
 	}
-	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], "projects")), p.Name))
+	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], "projects")), p.Key))
 	o := p.Overrides
 	f := ProjectFields{
 		Host:        p.Host,
@@ -268,18 +268,14 @@ func readMeshForEdit(path, home string) (data, was []byte, m *Mesh, err error) {
 	return data, was, m, nil
 }
 
-// entryProject finds the project with a mesh.yaml entry called name (or
-// written as its address, name@host).
+// entryProject finds the project whose mesh.yaml entry name means: an
+// address, or a name as FindProject reads one.
 func (m *Mesh) entryProject(name string) (*Project, error) {
-	base, host, _ := strings.Cut(name, "@")
-	if host == LocalHost {
-		host = ""
+	if p, err := m.FindProject(name); p != nil || err != nil {
+		return p, err
 	}
-	if p := m.Project(base); p != nil && (host == "" || host == p.Host) {
-		return p, nil
-	}
-	if m.Orchestrator(base) != nil && host == "" {
-		return nil, fmt.Errorf("%s is an orchestrator, not a project: edit orchestrator.%s in %s", base, base, m.File)
+	if m.Orchestrator(name) != nil {
+		return nil, fmt.Errorf("%s is an orchestrator, not a project: edit orchestrator.%s in %s", name, name, m.File)
 	}
 	return nil, m.NoAgent(name)
 }
@@ -572,6 +568,9 @@ func flowEntryLine(key, entry *yaml.Node) (string, bool) {
 		parts = append(parts, kt+": "+vt)
 	}
 	line := yamlScalar(key.Value) + ": { " + strings.Join(parts, ", ") + " }"
+	if len(parts) == 0 {
+		line = yamlScalar(key.Value) + ": {}" // as another machine's project is listed (web@orb: {})
+	}
 	if c := entry.LineComment; c != "" {
 		line += " " + c
 	}

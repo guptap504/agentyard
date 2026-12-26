@@ -237,7 +237,7 @@ func (d *Daemon) remoteAgent(addr string) (host, name string, ok bool) {
 		return "", "", false
 	}
 	m := d.Broker.Mesh()
-	if p := m.Project(a.Name); p == nil || p.Host != a.Host {
+	if m.ProjectAt(a) == nil {
 		return "", "", false
 	}
 	return a.Host, a.Name, true
@@ -474,7 +474,7 @@ func (l *linkLocal) Step(host string, p link.StepParams) {
 	if p.Agent == "" || strings.Contains(p.Agent, "@") || l.d.hub == nil {
 		return
 	}
-	if pr := l.d.Broker.Mesh().Project(p.Agent); pr == nil || pr.Host != host {
+	if l.d.Broker.Mesh().ProjectAt(config.Address{Name: p.Agent, Host: host}) == nil {
 		return // not one of ours there
 	}
 	e := progress.Event{

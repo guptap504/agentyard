@@ -88,6 +88,6 @@ func (env Env) sayAllowThere(changes []config.PeerChange) {
 		}
 	}
 	for _, h := range hosts {
-		fmt.Fprintf(env.Stdout, "%s must allow it too, in its own mesh.yaml:\n  %s\n", h, strings.ReplaceAll(config.AllowThere(m.NameOn(h), h, links[h]...), "\n", "\n  "))
+		fmt.Fprintf(env.Stdout, "%s must allow it too, in its own mesh.yaml:\n  %s\n", h, strings.ReplaceAll(config.AllowThere(m.NameOn(h), h, m.NamesOn(h), links[h]...), "\n", "\n  "))
 	}
 }

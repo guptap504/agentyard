@@ -38,7 +38,7 @@ func TestParseMeshPlanExample(t *testing.T) {
 	if !reflect.DeepEqual(fe.Overrides.Reads, some([]string{"backend"})) {
 		t.Errorf("frontend reads = %+v", fe.Overrides.Reads)
 	}
-	tr := m.Project("trainer")
+	tr := m.ProjectAt(Address{Name: "trainer", Host: "devbox"})
 	if tr.Host != "devbox" || tr.Path != "~/code/ml" || tr.Address().String() != "trainer@devbox" {
 		t.Errorf("trainer = %+v (remote paths stay as written)", tr)
 	}

@@ -317,7 +317,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return res, err
-	case m.Project(req.Name) != nil || m.Orchestrator(req.Name) != nil:
+	case m.NameUsed(req.Name):
 		return res, fmt.Errorf("%s is already an agent's name; give the host another", req.Name)
 	case req.Name == config.LocalHost:
 		return res, fmt.Errorf("%q is reserved for this machine", req.Name)

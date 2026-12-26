@@ -177,7 +177,7 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 		return err
 	}
 	check := func(m *Mesh) error {
-		if m.Project(name) != nil || m.Orchestrator(name) != nil {
+		if m.agentNamed(name) { // on this machine: another's may have the name
 			return fmt.Errorf("%s is already in the mesh (pick another name with --name)", name)
 		}
 		if why := m.HostNameTaken(name); why != "" {
@@ -221,9 +221,17 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 			if err := check(m); err != nil {
 				return err
 			}
-			if out, ok := insert(data); ok {
-				if _, err := ParseMesh(file, out, home); err == nil {
-					return replaceMesh(path, data, out)
+			// Another machine's project written "name: { host: h }" has the
+			// key this one needs: it becomes name@h, which says the same.
+			text, ok := data, true
+			if q := m.keyed(name); q != nil {
+				text, ok = rekeyLine(data, q.Line, name, q.Address().String())
+			}
+			if ok {
+				if out, ok := insert(text); ok {
+					if _, err := ParseMesh(file, out, home); err == nil {
+						return replaceMesh(path, data, out)
+					}
 				}
 			}
 		}
@@ -231,6 +239,11 @@ func addProjectEntry(path, home, name, dir string, e Entry) error {
 	return editMeshLocked(path, home, func(m *Mesh, root *yaml.Node) error {
 		if err := check(m); err != nil {
 			return err
+		}
+		if q := m.keyed(name); q != nil {
+			if i := keyIndex(resolve(mapValue(root, "projects")), name); i >= 0 {
+				resolve(mapValue(root, "projects")).Content[i].Value = q.Address().String()
+			}
 		}
 		projects := mapValue(root, "projects")
 		if projects == nil || isNull(projects) {
@@ -341,18 +354,25 @@ func insertText(data []byte, offset int, indent, fragment string) ([]byte, bool)
 	return []byte(out), true
 }
 
-// RemoveProject unregisters a project and removes it from every peers list,
-// reads list and orchestrator's coordinates. It returns the places it was
-// removed from, besides projects:.
-func RemoveProject(path, home, name string) ([]string, error) {
+// RemoveProject unregisters the project at addr (a bare name is this
+// machine's; another machine's is name@host, and only its entry here goes)
+// and removes it from every peers list, reads list and orchestrator's
+// coordinates. It returns the places it was removed from, besides
+// projects:. Another project of the same name, on another machine, stays
+// as it is.
+func RemoveProject(path, home, addr string) ([]string, error) {
 	var refs []string
 	err := editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
-		p := m.Project(name)
+		at, err := ParseAddress(addr)
+		if err != nil {
+			return m.NoAgent(addr)
+		}
+		p := m.ProjectAt(at)
 		if p == nil {
-			if m.Orchestrator(name) != nil {
-				return fmt.Errorf("%s is an orchestrator, not a project: edit %s to remove it", name, m.File)
+			if at.Host == "" && m.Orchestrator(at.Name) != nil {
+				return fmt.Errorf("%s is an orchestrator, not a project: edit %s to remove it", addr, m.File)
 			}
-			return m.NoAgent(name)
+			return m.NoAgent(addr)
 		}
 		addr := p.Address().String()
 		for _, o := range m.Orchestrators {
@@ -361,10 +381,10 @@ func RemoveProject(path, home, name string) ([]string, error) {
 			}
 		}
 		projects := resolve(mapValue(root, "projects"))
-		deleteMapKey(projects, name)
-		for i := 0; i+1 < len(projects.Content); i += 2 {
+		deleteMapKey(projects, p.Key)
+		for i := 0; p.Host == "" && i+1 < len(projects.Content); i += 2 { // reads name this machine's projects only
 			other := projects.Content[i].Value
-			if removeFromSeq(mapValue(projects.Content[i+1], "reads"), name) {
+			if removeFromSeq(mapValue(projects.Content[i+1], "reads"), p.Name) {
 				refs = append(refs, "projects."+other+".reads")
 			}
 		}

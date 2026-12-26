@@ -145,7 +145,7 @@ func (m *Mesh) coordinateAddresses(names []string) ([]string, error) {
 		if err != nil {
 			return nil, m.NoAgent(s)
 		}
-		if m.Project(a.Name) == nil && m.projectAt(a) == nil {
+		if m.ProjectAt(a) == nil {
 			return nil, fmt.Errorf("%s isn't a project: an orchestrator coordinates projects", s)
 		}
 		if !slices.Contains(out, a.String()) {
@@ -153,16 +153,6 @@ func (m *Mesh) coordinateAddresses(names []string) ([]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// projectAt is the project at address a, local or on another host.
-func (m *Mesh) projectAt(a Address) *Project {
-	for _, p := range m.Projects {
-		if p.Address() == a {
-			return p
-		}
-	}
-	return nil
 }
 
 // orchestratorSection is the orchestrator: mapping, made when missing.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,16 +44,26 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	if a, err := config.ParseAddress(name); err == nil && a.Host != "" {
-		if p := m.Project(a.Name); p != nil && p.Host == a.Host {
-			name = a.Name
-		}
-	}
 	if m.Orchestrator(name) != nil {
 		_, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, name) // refuses it, saying what to do
 		return err
 	}
-	p := m.Project(name)
+	// name@host is that machine's; a bare name this machine's, or the one
+	// other machine's that has it. Two that it could be: said, not guessed.
+	p, err := m.FindProject(name)
+	if err != nil {
+		return err
+	}
+	if p != nil && p.Host == "" {
+		name = p.Name
+	}
+	if p != nil && p.Host != "" && !strings.Contains(name, "@") {
+		// Only another machine has the name now. What a removed agent of
+		// this machine left here has it too, and --purge may have meant that.
+		if fi, err := os.Stat(filepath.Join(env.dir(), "state", name)); err == nil && fi.IsDir() {
+			return fmt.Errorf("%s is on %s, and this computer still keeps what a %s of its own left behind: write %s to remove %s's (agentyard clean removes what's kept here)", name, p.Host, name, p.Address(), p.Host)
+		}
+	}
 	switch {
 	case p != nil && p.Host != "":
 		return env.removeElsewhere(ctx, p, *purge, *here)
@@ -73,7 +84,7 @@ func (env Env) removeElsewhere(ctx context.Context, p *config.Project, purge, he
 	case here && purge:
 		return usagef("--here leaves %s on %s as it is: --purge has nothing to delete", p.Name, p.Host)
 	case here:
-		if _, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, p.Name); err != nil {
+		if _, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, p.Address().String()); err != nil {
 			return err
 		}
 		fmt.Fprintf(env.Stdout, "removed %s@%s from this computer's list; on %s it stays as it is\n", p.Name, p.Host, p.Host)
@@ -82,7 +93,7 @@ func (env Env) removeElsewhere(ctx context.Context, p *config.Project, purge, he
 	b := newUIBackend(env)
 	r, _ := b.Removal(ctx, p.Address().String()) // what it can't say, the removal does
 	if err := b.Remove(ctx, p.Address().String(), purge); err != nil {
-		return fmt.Errorf("%w\n(agentyard remove %s --here only takes it off this computer's list)", err, p.Name)
+		return fmt.Errorf("%w\n(agentyard remove %s --here only takes it off this computer's list)", err, p.Address())
 	}
 	if r.Terminals.Open > 0 {
 		fmt.Fprintf(env.Stdout, "%s\n", closedLine(p.Address().String(), r.Terminals))
@@ -106,7 +117,7 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 		return err
 	}
 	hash, orch := "", m.Orchestrator(name) != nil
-	if p := m.Project(name); orch || p != nil && p.Host == "" {
+	if orch || m.Project(name) != nil {
 		if s, err := spec.Resolve(m, name); err == nil {
 			hash = s.TemplateHash()
 		}
@@ -146,9 +157,18 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 
 // localSpecs are this machine's agents' specs, as far as they resolve.
 func localSpecs(m *config.Mesh) []*spec.Spec {
-	var out []*spec.Spec
-	for _, n := range m.Names() {
-		if s, err := spec.Resolve(m, n); err == nil && s.Local() {
+	var names, out = []string{}, []*spec.Spec{}
+	for _, p := range m.Projects {
+		if p.Host == "" {
+			names = append(names, p.Name)
+		}
+	}
+	for _, o := range m.Orchestrators {
+		names = append(names, o.Name)
+	}
+	slices.Sort(names)
+	for _, n := range names {
+		if s, err := spec.Resolve(m, n); err == nil {
 			out = append(out, s)
 		}
 	}

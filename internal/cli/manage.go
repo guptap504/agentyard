@@ -245,7 +245,7 @@ func (m *manager) ownAgent(agent string) error {
 	if err != nil {
 		return err
 	}
-	if p := mesh.Project(agent); p == nil || p.Host != "" {
+	if mesh.Project(agent) == nil {
 		return fmt.Errorf("%s isn't a project of %s", agent, mesh.SelfName())
 	}
 	return nil
@@ -323,18 +323,16 @@ func (b *uiBackend) manage(ctx context.Context, host, method string, params, out
 	return nil
 }
 
-// remoteEntry says whether agent (name or name@host) is declared here as
-// running on another host, and its name there.
+// remoteEntry says whether agent (an address, or a name as someone typed
+// it: config.FindProject) is declared here as running on another host, and
+// its name there. A bare name that this machine's own agent has is that
+// agent, whatever other machines have.
 func (b *uiBackend) remoteEntry(agent string) (host, name string, ok bool) {
-	name = agent
-	if a, err := config.ParseAddress(agent); err == nil {
-		name = a.Name
-	}
 	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
 	if err != nil {
 		return "", "", false
 	}
-	if p := m.Project(name); p != nil && p.Host != "" {
+	if p, _ := m.FindProject(agent); p != nil && p.Host != "" {
 		return p.Host, p.Name, true
 	}
 	return "", "", false
@@ -371,15 +369,13 @@ func (b *uiBackend) planAddOn(ctx context.Context, req ui.AddRequest) (ui.AddPla
 		if merr != nil {
 			return ui.AddPlan{}, merr
 		}
-		if p := m.Project(plan.Already); p != nil && p.Host == req.Host {
+		if m.ProjectAt(config.Address{Name: plan.Already, Host: req.Host}) != nil {
 			return ui.AddPlan{}, &folderTaken{Name: plan.Already, Dir: plan.Dir, short: req.Path + " on " + req.Host}
 		}
 		plan.Name, plan.Opaque = plan.Already, remotePlan{Host: req.Host, Listed: plan.Already}
 	}
 	if merr == nil {
-		if p := m.Project(plan.Name); p != nil && p.Host != req.Host || m.Orchestrator(plan.Name) != nil {
-			return plan, fmt.Errorf("%s is already an agent's name here: give the one on %s another name", plan.Name, req.Host)
-		}
+		// A name this computer or a third machine has is free there.
 		if why := m.HostNameTaken(plan.Name); why != "" {
 			return plan, errors.New(why)
 		}

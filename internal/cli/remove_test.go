@@ -185,7 +185,7 @@ func TestRemoveOnAnotherMachine(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return m.Project("backend") == nil
+		return m.Project("backend") == nil && m.ProjectAt(config.Address{Name: "backend", Host: "devbox"}) == nil
 	}
 
 	t.Run("app", func(t *testing.T) {
@@ -226,7 +226,7 @@ func TestRemoveOnAnotherMachine(t *testing.T) {
 	t.Run("offline", func(t *testing.T) {
 		f, _, _, _ := setup(t)
 		f.env.Dial = direct(managedDaemon{host: "nobody"})
-		if code := f.run("remove", "backend"); code == 0 || !strings.Contains(f.err.String(), "agentyard remove backend --here only takes it off this computer's list") {
+		if code := f.run("remove", "backend"); code == 0 || !strings.Contains(f.err.String(), "agentyard remove backend@devbox --here only takes it off this computer's list") {
 			t.Errorf("exit %d %s", code, f.err)
 		}
 		if gone(t, filepath.Join(f.home, ".agentyard"), f.home) {

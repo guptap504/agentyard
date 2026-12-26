@@ -756,3 +756,72 @@ projects:
 		t.Errorf("config:\n%s", cfg)
 	}
 }
+
+// One name on this machine and two others: each address is its own agent,
+// with its own settings, links and folders, and a name that isn't found
+// says which were meant.
+func TestResolveNamesakes(t *testing.T) {
+	mesh := `
+hosts: { orb: "ssh://me@orb", wtt: "ssh://me@wtt", far: "ssh://me@far" }
+projects:
+  web: { path: $ROOT/web, model: opus, reads: [docs] }
+  web@orb: { model: haiku }
+  web@wtt: {}
+  docs: { path: $ROOT/docs }
+  docs@orb: {}
+  api: { host: orb }
+  lead@orb: {}
+orchestrator:
+  lead: { coordinates: [web, web@orb] }
+peers:
+  web: [web@orb]
+  web@orb: [web, web@wtt]
+`
+	m, root := setup(t, mesh, map[string]string{"web": "", "docs": ""})
+	here, orb, wtt := mustResolve(t, m, "web"), mustResolve(t, m, "web@orb"), mustResolve(t, m, "web@wtt")
+	if !here.Local() || here.Path != filepath.Join(root, "web") || here.Model != "opus" || !slices.Equal(here.Peers, []string{"web@orb"}) {
+		t.Errorf("web = %+v", here)
+	}
+	if orb.Local() || orb.Address() != "web@orb" || orb.Path != "" || orb.Model != "haiku" || !slices.Equal(orb.Peers, []string{"web", "web@wtt"}) {
+		t.Errorf("web@orb = %+v", orb)
+	}
+	if wtt.Address() != "web@wtt" || wtt.Model == "haiku" || wtt.Model == "opus" || len(wtt.Peers) != 0 {
+		t.Errorf("web@wtt = %+v", wtt)
+	}
+	// reads name this machine's projects: docs here, never orb's.
+	if got := here.ReadPaths["docs"]; got != filepath.Join(root, "docs") {
+		t.Errorf("web reads docs at %q (%v)", got, here.ReadPaths)
+	}
+	// An orchestrator and another machine's project of its name.
+	if s := mustResolve(t, m, "lead"); s.Kind != KindOrchestrator || !slices.Equal(s.Peers, []string{"web", "web@orb"}) {
+		t.Errorf("lead = %+v", s)
+	}
+	if s := mustResolve(t, m, "lead@orb"); s.Kind != KindProject || s.Host != "orb" {
+		t.Errorf("lead@orb = %+v", s)
+	}
+	for addr, want := range map[string]string{
+		"web@far":  `no agent "web@far": web is here and on orb and wtt, so write web, web@orb or web@wtt`,
+		"docs@wtt": `no agent "docs@wtt": docs is here and on orb, so write docs or docs@orb`,
+		"api":      `no agent "api": api is on host orb, so write api@orb`,
+		"api@wtt":  `no agent "api@wtt": api is on host orb, so write api@orb`,
+		"docs@far": `no agent "docs@far": docs is here and on orb, so write docs or docs@orb`,
+		"lead@wtt": `no agent "lead@wtt": lead is on host orb, so write lead@orb`,
+		"nope@orb": `no agent "nope@orb"`,
+	} {
+		if _, err := Resolve(m, addr); err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	all, err := ResolveAll(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range all {
+		got = append(got, s.Address())
+	}
+	slices.Sort(got)
+	if want := []string{"api@orb", "docs", "docs@orb", "lead", "lead@orb", "web", "web@orb", "web@wtt"}; !slices.Equal(got, want) {
+		t.Errorf("every agent: %v", got)
+	}
+}

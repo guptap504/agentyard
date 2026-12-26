@@ -520,7 +520,7 @@ peers:
 	if err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
-	if m.Host("orb") != nil || m.Host("wtt") == nil || m.Project("trainer") != nil || m.Project("a") == nil || len(m.Peers["a"]) != 0 || !strings.Contains(string(b), "# mine") {
+	if m.Host("orb") != nil || m.Host("wtt") == nil || m.ProjectAt(Address{Name: "trainer", Host: "orb"}) != nil || len(m.Projects) != 1 || m.Project("a") == nil || len(m.Peers["a"]) != 0 || !strings.Contains(string(b), "# mine") {
 		t.Errorf("after:\n%s", b)
 	}
 	if !slices.Equal(refs, []string{"projects.trainer", "peers.a", "peers.trainer@orb"}) {
@@ -550,11 +550,15 @@ func TestAddRemoteProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p := m.Project("trainer"); p == nil || p.Host != "orb" || strings.Count(string(b), "trainer") != 1 {
+	if p := m.ProjectAt(Address{Name: "trainer", Host: "orb"}); p == nil || p.Key != "trainer" || strings.Count(string(b), "trainer") != 1 {
 		t.Errorf("after:\n%s", b)
 	}
-	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "a", "orb"); err == nil {
-		t.Error("took a local agent's name")
+	// A name this machine's own agent has is free on another machine.
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "a", "orb"); err != nil {
+		t.Errorf("a name that's taken here: %v", err)
+	}
+	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "\n  a@orb: {}\n") || !strings.Contains(string(b), "\n  a: { path: ~/a }\n") {
+		t.Errorf("after:\n%s", b)
 	}
 	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "x", "nowhere"); err == nil {
 		t.Error("an unknown host")
@@ -574,7 +578,7 @@ func TestAddRemoteProject(t *testing.T) {
 		}
 		b, _ := os.ReadFile(path)
 		m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me"))
-		if err != nil || m.Project("deploy") == nil || m.Project("deploy").Host != "civo" || strings.Count(string(b), "projects:") != 1 {
+		if err != nil || m.ProjectAt(Address{Name: "deploy", Host: "civo"}) == nil || strings.Count(string(b), "projects:") != 1 {
 			t.Errorf("%q:\n%s%v", empty, b, err)
 		}
 		if strings.Contains(empty, "#") && !strings.Contains(string(b), "# mine") {

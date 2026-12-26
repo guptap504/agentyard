@@ -702,7 +702,7 @@ func (b *uiBackend) keyHere(s *ui.Settings, host, name string) {
 		return
 	}
 	s.KeyHere, s.APIKey = true, ""
-	if p := m.Project(name); p != nil {
+	if p := m.ProjectAt(config.Address{Name: name, Host: host}); p != nil {
 		if ref := p.Overrides.Auth.V[cmp.Or(s.Harness, loginHarness().Info().Name)].APIKey; ref.Scheme != "" {
 			s.APIKey = ref.String()
 		}
@@ -737,12 +737,12 @@ func (b *uiBackend) saveOn(host, name string, s ui.Settings) error {
 		was.Host, was.KeyHere = "", false
 		s.Was = &was
 		if h := cmp.Or(was.Harness, loginHarness().Info().Name); h != harness {
-			if err := b.setKept(m, name, h, config.SecretRef{}); err != nil {
+			if err := b.setKept(m, host, name, h, config.SecretRef{}); err != nil {
 				return err
 			}
 		}
 	}
-	if err := b.setKept(m, name, harness, kept); err != nil {
+	if err := b.setKept(m, host, name, harness, kept); err != nil {
 		return err
 	}
 	s.Host, s.KeyHere = "", false
@@ -753,15 +753,16 @@ func (b *uiBackend) saveOn(host, name string, s ui.Settings) error {
 	return err
 }
 
-func (b *uiBackend) setKept(m *config.Mesh, name, harness string, ref config.SecretRef) error {
-	p := m.Project(name)
+func (b *uiBackend) setKept(m *config.Mesh, host, name, harness string, ref config.SecretRef) error {
+	at := config.Address{Name: name, Host: host}
+	p := m.ProjectAt(at)
 	switch {
 	case p == nil && ref.Scheme != "":
-		return fmt.Errorf("%s isn't in %s, so a key kept here can't be named for it", name, config.AbbrevPath(b.meshFile(), b.env.UserHome))
+		return fmt.Errorf("%s isn't in %s, so a key kept here can't be named for it", at, config.AbbrevPath(b.meshFile(), b.env.UserHome))
 	case p == nil || p.Overrides.Auth.V[harness].APIKey == ref:
 		return nil
 	}
-	return config.SetKeptKey(b.meshFile(), b.env.UserHome, name, harness, ref)
+	return config.SetKeptKey(b.meshFile(), b.env.UserHome, at.String(), harness, ref)
 }
 
 func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
@@ -944,7 +945,7 @@ func (b *uiBackend) retool(agent string, want []string, python string) error {
 		return err
 	}
 	p := m.Project(agent)
-	if p == nil || p.Host != "" {
+	if p == nil {
 		return fmt.Errorf("%s: its toolchains are set where it runs", agent)
 	}
 	rs, err := config.LoadRepoSpec(p.Path, b.env.UserHome)
@@ -986,8 +987,18 @@ func (b *uiBackend) AllowLinks(ctx context.Context, host, self string, links [][
 	for _, l := range links {
 		p.Links = append(p.Links, [2]string{config.AddressThere(self, host, l[0]), config.AddressThere(self, host, l[1])})
 	}
-	return b.manage(ctx, host, manageAllow, p, nil)
+	err := b.manage(ctx, host, manageAllow, p, nil)
+	if err != nil && strings.Contains(err.Error(), nameTakenThere) {
+		// An agentyard before 0.9.1 lists agents by name alone, so it can't
+		// list ours beside its own of the same name.
+		return fmt.Errorf("%s runs an older agentyard, which can't list two agents of one name: update it in Machines, then link them again (it said: %s)", host, firstLine(err.Error()))
+	}
+	return err
 }
+
+// nameTakenThere is how an agentyard before 0.9.1 refuses to list another
+// machine's agent whose name one of its own has.
+const nameTakenThere = "is already an agent's name here"
 
 // Removal says what removing an agent takes with it: asked of its own
 // machine.
@@ -1026,7 +1037,7 @@ func (b *uiBackend) Remove(ctx context.Context, agent string, purge bool) error 
 	if err := b.manage(ctx, host, method, agentParams{Agent: name}, nil); err != nil {
 		return fmt.Errorf("removing %s on %s: %w", name, host, err)
 	}
-	_, err := config.RemoveProject(b.meshFile(), b.env.UserHome, name)
+	_, err := config.RemoveProject(b.meshFile(), b.env.UserHome, config.Address{Name: name, Host: host}.String())
 	return err
 }
 

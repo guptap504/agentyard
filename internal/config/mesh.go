@@ -8,12 +8,14 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -95,10 +97,15 @@ type Guardrails struct {
 // DefaultGuardrails apply where mesh.yaml doesn't set them.
 var DefaultGuardrails = Guardrails{MaxHops: 6, MaxTasksPerTrace: 12, MaxTurnsPerTask: 25}
 
-// Project is one registered project folder.
+// Project is one registered project folder. A name is unique on its
+// machine: two machines may each have a project called web, and this
+// machine's own is the one a bare name means.
 type Project struct {
-	Name      string
-	Host      string // "" = local
+	Name string
+	Host string // "" = local
+	// Key is the entry's key in mesh.yaml as written: the name, or
+	// name@host for another machine's (which "name: { host: h }" also says).
+	Key       string
 	Path      string // local: absolute, ~ expanded; remote: as written
 	Overrides Layer  // the entry's other keys, which override the repo spec
 	Line      int
@@ -397,13 +404,28 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 	for _, f := range fields {
 		allowed = append(allowed, f.key)
 	}
-	d.mapping(n, "projects", func(name string, k, v *yaml.Node) {
-		what := "projects." + name
+	d.mapping(n, "projects", func(key string, k, v *yaml.Node) {
+		what := "projects." + key
+		// name, or name@host for a project on another machine.
+		name, keyHost, onHost := strings.Cut(key, "@")
 		if err := ValidName(name); err != nil {
 			d.errorf(k, "%s: %v", what, err)
 			return
 		}
-		p := &Project{Name: name, Line: k.Line}
+		switch {
+		case !onHost:
+		case keyHost == LocalHost:
+			d.errorf(k, "%s: this machine's project is written %s", what, name)
+			return
+		case ValidName(keyHost) != nil:
+			d.errorf(k, "%s: %q is not a machine's name: the key is the project's name, or name@machine", what, keyHost)
+			return
+		case m.Host(keyHost) == nil:
+			d.errorf(k, "%s: unknown host %q (define it under hosts:)", what, keyHost)
+			return
+		}
+		hostSaid := false
+		p := &Project{Name: name, Host: keyHost, Key: key, Line: k.Line}
 		var pathNode *yaml.Node
 		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
 			switch key {
@@ -412,13 +434,17 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 			case "host":
 				if h, ok := d.str(vv, what+".host"); ok {
 					if h == LocalHost {
-						break // same as no host
+						h = "" // same as no host
 					}
-					if m.Host(h) == nil {
+					switch {
+					case onHost && h != keyHost:
+						d.errorf(vv, "%s.host: the key says %s, and host: says %s", what, keyHost, cmp.Or(h, LocalHost))
+						hostSaid = true
+					case h != "" && m.Host(h) == nil:
 						d.errorf(vv, "%s.host: unknown host %q (define it under hosts:)", what, h)
-						break
+					default:
+						p.Host = h
 					}
-					p.Host = h
 				}
 			default:
 				if f := fieldByKey(key); f != nil {
@@ -447,8 +473,11 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 				p.Path = abs
 			}
 		}
-		if m.agentNamed(name) {
-			d.errorf(k, "%s: the name %q is already used by another agent", what, name)
+		if hostSaid {
+			return
+		}
+		if o := m.ProjectAt(p.Address()); o != nil {
+			d.errorf(k, "%s: %s is listed twice (projects.%s too, line %d)", what, p.Address(), o.Key, o.Line)
 			return
 		}
 		m.Projects = append(m.Projects, p)
@@ -496,7 +525,7 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 				switch {
 				case err != nil:
 					d.errorf(item, "%s.coordinates[%d]: %v", what, i, err)
-				case m.Project(a.Name) == nil:
+				case m.ProjectAt(a) == nil:
 					d.errorf(item, "%s.coordinates[%d]: %q is not a project", what, i, s)
 				default:
 					o.Coordinates = append(o.Coordinates, a.String())
@@ -514,11 +543,12 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 // checkReads validates every project's reads list once all projects are
 // known: each entry must be another local project.
 func (m *Mesh) checkReads(d *decoder, n *yaml.Node) {
-	d.mapping(n, "projects", func(name string, _, v *yaml.Node) {
-		p := m.Project(name)
+	d.mapping(n, "projects", func(key string, _, v *yaml.Node) {
+		p := m.keyed(key)
 		if p == nil || !p.Overrides.Reads.Set {
 			return
 		}
+		name := p.Key
 		readsNode := mapValue(v, "reads")
 		for i, r := range p.Overrides.Reads.V {
 			item := resolve(readsNode).Content[i]
@@ -527,9 +557,9 @@ func (m *Mesh) checkReads(d *decoder, n *yaml.Node) {
 			switch {
 			case err != nil:
 				d.errorf(item, "%s: %v", what, err)
-			case m.Project(a.Name) == nil:
+			case m.ProjectAt(a) == nil:
 				d.errorf(item, "%s: %q is not a project", what, r)
-			case a.Name == name:
+			case a == p.Address():
 				d.errorf(item, "%s: a project can't read itself (it's already /workspace)", what)
 			case a.Host != "" || p.Host != "":
 				d.errorf(item, "%s: read-only mounts work only between projects on the same host", what)
@@ -546,7 +576,7 @@ func (m *Mesh) parsePeers(d *decoder, n *yaml.Node) {
 			d.errorf(k, "%s: %v", what, err)
 			return
 		}
-		if m.Orchestrator(a.Name) != nil {
+		if a.Host == "" && m.Orchestrator(a.Name) != nil {
 			d.errorf(k, "%s: an orchestrator's peers are its coordinates list; don't list it here", what)
 			return
 		}
@@ -580,30 +610,163 @@ func (m *Mesh) lookupAddress(s string) (Address, error) {
 	if err != nil {
 		return Address{}, err
 	}
-	if p := m.Project(a.Name); p != nil {
-		switch {
-		case p.Host == a.Host:
-			return a, nil
-		case p.Host == "":
-			return Address{}, fmt.Errorf("%q is a local project: write %s", s, p.Name)
-		default:
-			return Address{}, fmt.Errorf("%q: %s is on host %s: write %s@%s", s, p.Name, p.Host, p.Name, p.Host)
-		}
-	}
-	if o := m.Orchestrator(a.Name); o != nil && a.Host == "" {
+	if m.ProjectAt(a) != nil || a.Host == "" && m.Orchestrator(a.Name) != nil {
 		return a, nil
 	}
-	return Address{}, fmt.Errorf("unknown agent %q", s)
+	switch where, write := m.Meant(a.Name); {
+	case where == "":
+		return Address{}, fmt.Errorf("unknown agent %q", s)
+	case where == localProject:
+		return Address{}, fmt.Errorf("%q is %s: write %s", s, where, write)
+	default:
+		return Address{}, fmt.Errorf("%q: %s is %s: write %s", s, a.Name, where, write)
+	}
 }
 
+const localProject = "a local project"
+
+// Meant is what a name that wasn't found as it was written may have meant:
+// where the projects called name are ("a local project", "on host orb",
+// "on orb and wtt", "here and on orb") and what to write for one of them
+// ("web", "web@orb", "web@orb or web@wtt"). Both are "" when no project has
+// the name.
+func (m *Mesh) Meant(name string) (where, write string) {
+	at := m.Addresses(name)
+	switch {
+	case len(at) == 0:
+		return "", ""
+	case len(at) == 1 && at[0].Host == "":
+		return localProject, name
+	case len(at) == 1:
+		return "on host " + at[0].Host, at[0].String()
+	}
+	return whereText(at), orText(at)
+}
+
+// NamesOn are the names of the projects that host has, as listed here.
+func (m *Mesh) NamesOn(host string) []string {
+	var out []string
+	for _, p := range m.Projects {
+		if p.Host == host {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+// Addresses is every project called name, this machine's first and then
+// the other machines' as mesh.yaml lists them: what a name that isn't
+// found where it was looked for may have meant.
+func (m *Mesh) Addresses(name string) []Address {
+	var out []Address
+	if m.Project(name) != nil {
+		out = append(out, Address{Name: name})
+	}
+	for _, p := range m.Projects {
+		if p.Name == name && p.Host != "" {
+			out = append(out, p.Address())
+		}
+	}
+	return out
+}
+
+// whereText is "here and on orb", "on orb and wtt".
+func whereText(at []Address) string {
+	var hosts []string
+	here := ""
+	for _, a := range at {
+		if a.Host == "" {
+			here = "here"
+		} else {
+			hosts = append(hosts, a.Host)
+		}
+	}
+	on := ""
+	if len(hosts) > 0 {
+		on = "on " + andText(hosts)
+	}
+	if here != "" && on != "" {
+		return here + " and " + on
+	}
+	return here + on
+}
+
+// orText is "web@orb or web@wtt".
+func orText(at []Address) string {
+	list := make([]string, len(at))
+	for i, a := range at {
+		list[i] = a.String()
+	}
+	if len(list) < 3 {
+		return strings.Join(list, " or ")
+	}
+	return strings.Join(list[:len(list)-1], ", ") + " or " + list[len(list)-1]
+}
+
+func andText(list []string) string {
+	if len(list) < 3 {
+		return strings.Join(list, " and ")
+	}
+	return strings.Join(list[:len(list)-1], ", ") + " and " + list[len(list)-1]
+}
+
+// agentNamed says whether one of this machine's own agents is called name:
+// they share a state folder, a socket and a bare address.
 func (m *Mesh) agentNamed(name string) bool {
 	return m.Project(name) != nil || m.Orchestrator(name) != nil
 }
 
-// Project returns the named project, or nil.
+// NameUsed says whether any agent listed, on any machine, is called name:
+// what a machine can't be called.
+func (m *Mesh) NameUsed(name string) bool {
+	return m.Orchestrator(name) != nil || slices.ContainsFunc(m.Projects, func(p *Project) bool { return p.Name == name })
+}
+
+// Project returns this machine's project called name, or nil. Another
+// machine's project of that name is ProjectAt's.
 func (m *Mesh) Project(name string) *Project {
+	return m.ProjectAt(Address{Name: name})
+}
+
+// ProjectAt returns the project at address a, on this machine or another,
+// or nil.
+func (m *Mesh) ProjectAt(a Address) *Project {
 	for _, p := range m.Projects {
-		if p.Name == name {
+		if p.Name == a.Name && p.Host == a.Host {
+			return p
+		}
+	}
+	return nil
+}
+
+// FindProject is the project someone means by s, a name or an address they
+// typed: name@host is that machine's; a bare name is this machine's agent,
+// and where it has none of that name, the one other machine's project
+// called that. With several it's an error that names them, never a guess;
+// nil with no error when there's none (the name is an orchestrator's, or
+// isn't a name).
+func (m *Mesh) FindProject(s string) (*Project, error) {
+	a, err := ParseAddress(s)
+	if err != nil {
+		return nil, nil
+	}
+	if p := m.ProjectAt(a); p != nil || a.Host != "" || m.Orchestrator(a.Name) != nil {
+		return p, nil
+	}
+	switch at := m.Addresses(a.Name); len(at) {
+	case 0:
+		return nil, nil
+	case 1:
+		return m.ProjectAt(at[0]), nil
+	default:
+		return nil, fmt.Errorf("%s is %s: write %s", a.Name, whereText(at), orText(at))
+	}
+}
+
+// keyed returns the project whose mesh.yaml entry has this key, or nil.
+func (m *Mesh) keyed(key string) *Project {
+	for _, p := range m.Projects {
+		if p.Key == key {
 			return p
 		}
 	}

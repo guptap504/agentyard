@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -117,8 +118,8 @@ func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) 
 // key is the API key our mesh.yaml names for an agent on host.
 func (l *linkLocal) key(ctx context.Context, host string, a harness.Adapter, p link.LoginParams) (link.LoginResult, error) {
 	d, m := l.d, l.d.Broker.Mesh()
-	pr, name := m.Project(p.Agent), a.Info().Name
-	if pr == nil || pr.Host != host {
+	pr, name := m.ProjectAt(config.Address{Name: p.Agent, Host: host}), a.Info().Name
+	if pr == nil {
 		return link.LoginResult{}, fmt.Errorf("%s lists no agent %s on %s", m.SelfName(), p.Agent, host)
 	}
 	ref := pr.Overrides.Auth.V[name].APIKey

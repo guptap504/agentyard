@@ -34,7 +34,7 @@ func setHost(path, home string, h Host) error {
 	if err != nil {
 		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
-	if m.Project(h.Name) != nil || m.Orchestrator(h.Name) != nil {
+	if m.NameUsed(h.Name) {
 		return fmt.Errorf("%s is already an agent's name; give the host another", h.Name)
 	}
 	line, err := hostLine(h)
@@ -87,7 +87,7 @@ func AllowHost(path, home, name, id string, known bool) (string, error) {
 			}
 			free := func(n string) bool {
 				h := m.Host(n)
-				return h == nil && m.Project(n) == nil && m.Orchestrator(n) == nil || h != nil && h.ID == "" && known && n == name
+				return h == nil && !m.NameUsed(n) || h != nil && h.ID == "" && known && n == name
 			}
 			for i := 2; !free(as); i++ {
 				tail := "-" + strconv.Itoa(i)
@@ -312,8 +312,8 @@ func RemoveHost(path, home, name string) ([]string, error) {
 		}
 		projects := resolve(mapValue(root, "projects"))
 		for _, p := range m.Projects {
-			if p.Host == name && deleteMapKey(projects, p.Name) {
-				refs = append(refs, "projects."+p.Name)
+			if p.Host == name && deleteMapKey(projects, p.Key) {
+				refs = append(refs, "projects."+p.Key)
 			}
 		}
 		if orch := resolve(mapValue(root, "orchestrator")); orch != nil && orch.Kind == yaml.MappingNode {
@@ -360,8 +360,11 @@ func removeFromSeqFunc(n *yaml.Node, match func(string) bool) bool {
 }
 
 // AddRemoteProject declares an agent that runs on host, in its own
-// mesh.yaml there: "<name>: { host: <host> }" under projects:, so this
-// machine shows it and can reach it as name@host.
+// mesh.yaml there, so this machine shows it and can reach it as name@host.
+// It's written "<name>: { host: <host> }" under projects:, as it always
+// was, unless another entry there has that key (this machine's own project
+// of that name, or a third machine's): then "<name>@<host>: {}", which says
+// the same. So a file changes its shape only when two agents share a name.
 func AddRemoteProject(path, home, name, host string) error {
 	return lockedEdit(path, func() error { return addRemoteProject(path, home, name, host) })
 }
@@ -379,26 +382,46 @@ func addRemoteProject(path, home, name, host string) error {
 	if err != nil {
 		return fmt.Errorf("%w\n(fix %s before editing it with agentyard)", err, file)
 	}
-	switch p := m.Project(name); {
+	at := Address{Name: name, Host: host}
+	switch {
 	case m.Host(host) == nil:
 		return fmt.Errorf("%s has no host named %s", file, host)
-	case p == nil && m.HostNameTaken(name) != "":
-		return errors.New(m.HostNameTaken(name))
-	case p != nil && p.Host == host:
+	case m.ProjectAt(at) != nil:
 		return nil // already declared
-	case p != nil || m.Orchestrator(name) != nil:
-		return fmt.Errorf("%s is already an agent's name here: give the one on %s another", name, host)
+	case m.HostNameTaken(name) != "":
+		return errors.New(m.HostNameTaken(name))
 	}
 	line := name + ": { host: " + host + " }\n"
+	if m.keyed(name) != nil {
+		line = at.String() + ": {}\n"
+	}
 	out, ok := insertSectionText(data, "projects", line)
 	if !ok {
 		out, ok = newSection(data, "projects", line)
 	}
 	if !ok {
-		return fmt.Errorf("couldn't add %s to %s: add it by hand under projects:\n  %s", name, file, line)
+		return fmt.Errorf("couldn't add %s to %s: add it by hand under projects:\n  %s", at, file, line)
 	}
 	if _, err := ParseMesh(file, out, home); err != nil {
 		return fmt.Errorf("the edited config would be invalid, so %s was not changed:\n%w", file, err)
 	}
 	return replaceMesh(path, was, out)
+}
+
+// rekeyLine gives the projects: entry on line (1-based) the key to in place
+// of from, changing nothing else of the file: for the entry of another
+// machine's project that has the bare key this machine's own project of
+// that name needs. ok is false when the key isn't written plainly there.
+func rekeyLine(data []byte, line int, from, to string) ([]byte, bool) {
+	lines := strings.SplitAfter(string(data), "\n")
+	if line < 1 || line > len(lines) {
+		return nil, false
+	}
+	l := lines[line-1]
+	body := strings.TrimLeft(l, " ")
+	if !strings.HasPrefix(body, from+":") {
+		return nil, false
+	}
+	lines[line-1] = l[:len(l)-len(body)] + to + body[len(from):]
+	return []byte(strings.Join(lines, "")), true
 }

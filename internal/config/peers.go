@@ -164,7 +164,7 @@ func (m *Mesh) peerAddress(s string) (string, error) {
 		}
 		return "", err
 	}
-	if m.Orchestrator(a.Name) != nil {
+	if a.Host == "" && m.Orchestrator(a.Name) != nil {
 		return "", fmt.Errorf("%s is an orchestrator: it may message the projects in its coordinates list (edit orchestrator.%s.coordinates in %s)", a.Name, a.Name, m.File)
 	}
 	return a.String(), nil
@@ -318,10 +318,11 @@ func editNodes(file, home string, data []byte, fn func(root *yaml.Node) error, o
 // but spacing inside flow mappings is normalised.
 func SetEntryLists(path, home, name string, e Entry, init, egress bool) error {
 	return editMesh(path, home, func(m *Mesh, root *yaml.Node) error {
-		if m.Project(name) == nil {
+		p := m.Project(name)
+		if p == nil {
 			return m.NoAgent(name)
 		}
-		entry := resolve(mapValue(resolve(mapValue(root, "projects")), name))
+		entry := resolve(mapValue(resolve(mapValue(root, "projects")), p.Key))
 		if entry == nil || entry.Kind != yaml.MappingNode {
 			return fmt.Errorf("projects.%s in %s isn't a mapping", name, m.File)
 		}
@@ -374,16 +375,14 @@ func (m *Mesh) CheckAgent(s string) error {
 // NoAgent is the error for a name that isn't in the mesh: it lists the
 // agents there are, and suggests the closest one.
 func (m *Mesh) NoAgent(name string) error {
-	names := m.Names()
+	var names []string
 	for _, p := range m.Projects {
-		if p.Host != "" {
-			for i, n := range names {
-				if n == p.Name {
-					names[i] = p.Address().String()
-				}
-			}
-		}
+		names = append(names, p.Address().String())
 	}
+	for _, o := range m.Orchestrators {
+		names = append(names, o.Name)
+	}
+	slices.Sort(names)
 	if len(names) == 0 {
 		return fmt.Errorf("no agent %q: the mesh is empty (add one with agentyard add <path>)", name)
 	}
@@ -420,15 +419,22 @@ func equalStrings(a, b []string) bool {
 // AllowThere is what another machine's mesh.yaml must say for it to allow
 // links with this one's agents, by lines: a task between two machines
 // needs both to. self is this machine's name there; each link is from an
-// address to another, one of them on host.
-func AllowThere(self, host string, links ...[2]string) string {
+// address to another, one of them on host. An agent of this machine is
+// listed there as "name: { host: self }", or as "name@self: {}" where that
+// machine has an agent of the same name, whose key that is: theirs are the
+// agents it's known to have, besides those in links.
+func AllowThere(self, host string, theirs []string, links ...[2]string) string {
 	there := func(addr string) string { return AddressThere(self, host, addr) }
 	var ours, froms []string
 	to := map[string][]string{}
 	for _, l := range links {
 		for _, addr := range l {
-			if a, err := ParseAddress(addr); err == nil && a.Host == "" && !slices.Contains(ours, a.Name) {
+			switch a, err := ParseAddress(addr); {
+			case err != nil:
+			case a.Host == "" && !slices.Contains(ours, a.Name):
 				ours = append(ours, a.Name)
+			case a.Host == host:
+				theirs = append(theirs, a.Name)
 			}
 		}
 		from := there(l[0])
@@ -438,7 +444,11 @@ func AllowThere(self, host string, links ...[2]string) string {
 		to[from] = append(to[from], there(l[1]))
 	}
 	for i, n := range ours {
-		ours[i] = n + ": { host: " + self + " }"
+		if slices.Contains(theirs, n) {
+			ours[i] = n + "@" + self + ": {}"
+		} else {
+			ours[i] = n + ": { host: " + self + " }"
+		}
 	}
 	for i, f := range froms {
 		froms[i] = f + ": [" + strings.Join(to[f], ", ") + "]"

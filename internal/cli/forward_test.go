@@ -74,7 +74,7 @@ func TestKeyKeptHereForAnAgentThere(t *testing.T) {
 	if err != nil || st.KeyHere || st.APIKey != "env:THERE" || strings.Contains(string(ours), "SHOP_KEY") {
 		t.Errorf("kept there: %+v, %v\nhere:\n%s", st, err, ours)
 	}
-	if m, err := config.LoadMesh(config.MeshFile(lhome), ""); err != nil || m.Project("api") == nil || m.Project("api").Host != "devbox" {
+	if m, err := config.LoadMesh(config.MeshFile(lhome), ""); err != nil || m.ProjectAt(config.Address{Name: "api", Host: "devbox"}) == nil {
 		t.Errorf("our mesh.yaml: %v\n%s", err, ours)
 	}
 }

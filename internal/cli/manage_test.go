@@ -124,7 +124,7 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 		t.Fatalf("there: %+v", p)
 	}
 	lm, _ := config.LoadMesh(config.MeshFile(lhome), "")
-	if p := lm.Project("api"); p == nil || p.Host != "devbox" {
+	if p := lm.ProjectAt(config.Address{Name: "api", Host: "devbox"}); p == nil || p.Key != "api" {
 		t.Fatalf("here: %+v", p)
 	}
 	was, _ := os.ReadFile(config.MeshFile(rhome))
@@ -157,7 +157,7 @@ func TestProjectOnAnotherMachine(t *testing.T) {
 	}
 	rm, _ = config.LoadMesh(config.MeshFile(rhome), ruser)
 	lm, _ = config.LoadMesh(config.MeshFile(lhome), "")
-	if rm.Project("api") != nil || lm.Project("api") != nil {
+	if rm.Project("api") != nil || len(lm.Projects) != 0 {
 		t.Error("still in a mesh.yaml after remove")
 	}
 }
@@ -206,7 +206,7 @@ func TestAddWhoseAnswerIsLost(t *testing.T) {
 			t.Error(name, ": ", err)
 		}
 		m, _ := config.LoadMesh(config.MeshFile(lhome), "")
-		if p := m.Project("api"); p == nil || p.Host != "devbox" || len(m.Projects) != 1 {
+		if p := m.ProjectAt(config.Address{Name: "api", Host: "devbox"}); p == nil || len(m.Projects) != 1 {
 			t.Errorf("%s: here %+v", name, m.Projects)
 		}
 		if m, _ = config.LoadMesh(config.MeshFile(rhome), ruser); len(m.Projects) != 1 || m.Project("api") == nil {

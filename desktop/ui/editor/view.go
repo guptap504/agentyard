@@ -95,8 +95,14 @@ func (x *session) view() {
 }
 
 func (x *session) sideView() {
+	// What each tab gives up where the side is too narrow for both: all of
+	// it is the folder's name's until none is left, so "Changes" is whole
+	// while any of the name shows (a share so small is no change at all).
+	give := [2]float32{1e9, 1}
 	tab := func(i int, ic *ui.SVG, label, tip string, more func()) {
-		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.MinWidth(0), s.NoShrink(i == 1), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
+		// A tab is never narrower than its icon and count: only its name is
+		// cut, and the buttons after the tabs keep their room.
+		b := ui.ButtonBase().Style(kit.Row, s.Height(24), s.Shrink(give[i]), s.Gap(6), s.Padding(0, 6), s.Radius(4), s.Dynamic(func() s.Attr {
 			if x.side.Get() == i {
 				return s.Of(s.Background(kit.Accent), s.FontWeight(s.Medium))
 			}

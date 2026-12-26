@@ -573,7 +573,8 @@ func (r *repo) diffView(sel selection, open func(string)) {
 			kit.IconButton(kit.XS, icon.X, "Close the diff", "", func() { r.show(selection{}) })
 		})
 		ui.Show(func() bool { return r.diff.Err.Get() != "" }, func() {
-			ui.Text(r.diff.Err).Selectable().Role(ui.RoleAlert).Style(kit.Wide, s.Padding(12), small, s.TextColor(kit.Red))
+			// A few lines of it, the whole in a tooltip: a long one ran out of the pane.
+			ui.Text(r.diff.Err).TooltipTruncated().Selectable().Role(ui.RoleAlert).Style(kit.Wide, s.NoShrink(true), s.Padding(12), small, s.TextColor(kit.Red), s.MaxLines(6))
 		})
 		ui.Show(func() bool { return r.diff.Ready.Get() && r.status.Ready.Get() && file() == nil }, func() {
 			text := "It's no longer changed."

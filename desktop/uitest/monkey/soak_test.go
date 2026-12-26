@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 	"weak"
@@ -19,9 +21,15 @@ import (
 // can't show what one app keeps of each thing done to it. TestSoak is one app
 // that lives through AGENTYARD_SOAK of the monkey's steps, as a user's does
 // for days: it prints the heap as it goes, and writes heap profiles to
-// AGENTYARD_SOAK_OUT (after the first tenth, and at the end) to tell what
-// grew. What the fake daemon, terminals and system note of every call grows
-// too, and is the test's own.
+// AGENTYARD_SOAK_OUT (after the first tenth, at the end, and every
+// AGENTYARD_SOAK_PROFILES steps) to tell what grew. What the fake daemon,
+// terminals and system note of every call grows too, and is the test's own.
+//
+// With AGENTYARD_SOAK_WINDOW=one the window is never closed and made again,
+// as on Windows and Linux, where closing it quits: then what MyGo keeps for
+// one window (its texts' layouts, its pictures of letters) is never let go
+// either. AGENTYARD_SOAK_SAY=1 also prints what it did and what's on screen.
+// An app that quits (Stop agentyard…) is opened again.
 func TestSoak(t *testing.T) {
 	long, _ := time.ParseDuration(os.Getenv("AGENTYARD_SOAK"))
 	if long == 0 {
@@ -67,14 +75,19 @@ func TestSoak(t *testing.T) {
 		}
 		return n
 	}
-	failures := map[string]int{}
-	begin, first, steps, every := time.Now(), false, 0, 2000
+	failures, did := map[string]int{}, map[string]int{}
+	begin, first, steps, every, opened := time.Now(), false, 0, 2000, 0
 	for end := begin.Add(long); time.Now().Before(end); steps++ {
 		err := guard(func() error {
 			if steps%50 == 49 {
 				return w.calm()
 			}
-			w.do(next(r, w, look(w.Tester)))
+			x := next(r, w, look(w.Tester))
+			if x.Do == "window" && os.Getenv("AGENTYARD_SOAK_WINDOW") == "one" {
+				return nil
+			}
+			did[x.Do]++
+			w.do(x)
 			w.pump()
 			return w.steady()
 		})
@@ -85,6 +98,16 @@ func TestSoak(t *testing.T) {
 				t.Fatalf("too much fails: %v", failures)
 			}
 			failures[kindOf(err)]++
+			_ = guard(w.settle)
+		}
+		// "Stop agentyard…" ends with the app quitting, and what's left of
+		// one that didn't takes no call any more: it's opened again, as its
+		// user would, and what the one that quit kept is let go of.
+		if w.Quits > 0 {
+			_ = guard(w.end)
+			mb, _ := heap()
+			fmt.Printf("%s  the app quit %d steps after it opened, opened again with %.1f MB of heap\n", time.Now().Format("15:04:05"), steps-opened, mb)
+			w, opened = open(s, sub(t.TempDir())), steps
 			_ = guard(w.settle)
 		}
 		if c := w.App.Window(); c != last {
@@ -102,6 +125,19 @@ func TestSoak(t *testing.T) {
 			}
 			fmt.Printf("%s  %d steps, %.1f MB of heap, %d objects, %d goroutines, %d of %d closed windows held, %d of %d terminals open, %d pages, %d calls noted\n",
 				time.Now().Format("15:04:05"), steps+1, mb, objects, runtime.NumGoroutine(), held(), len(windows)-1, terms, len(w.Terms), len(w.Webs), len(w.Daemon.Calls()))
+			// What it did since, and what's on screen: a soak that's stuck
+			// where nothing can be done finds nothing.
+			if os.Getenv("AGENTYARD_SOAK_SAY") != "" {
+				texts := strings.Join(w.Texts(), " | ")
+				if len(texts) > 400 {
+					texts = texts[:400]
+				}
+				fmt.Printf("          did %v\n          shows %q\n", did, texts)
+			}
+			clear(did)
+			if n, _ := strconv.Atoi(os.Getenv("AGENTYARD_SOAK_PROFILES")); n > 0 && (steps+1)%n == 0 {
+				profile(fmt.Sprintf("soak-%d.heap", steps+1))
+			}
 			if !first && time.Since(begin) > long/10 {
 				first = true
 				profile("soak-first.heap")

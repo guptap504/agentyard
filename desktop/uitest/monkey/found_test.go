@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/vcs"
 )
 
 var long = strings.Repeat("W", 300)
@@ -626,5 +627,101 @@ func TestDrawingHelpersArentTheApps(t *testing.T) {
 	})
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+// The editor's side has room for its header at its narrowest, however many
+// changes the folder has and however long its name is: the folder's name is
+// cut first, then "Changes", and never an icon, the count or a button.
+func TestEditorSideFitsItsNarrowest(t *testing.T) {
+	const long = "a-folder-with-a-long-name-of-its-own"
+	for _, n := range []int{3, 29, 1234} {
+		m := coretest.Sample()
+		m.Snap.Tasks = nil // no toasts over what's looked at
+		st := m.Git["web"]
+		st.Files = nil
+		for i := range n {
+			st.Files = append(st.Files, vcs.File{Path: fmt.Sprintf("src/f%04d.go", i), Index: " ", Work: "M"})
+		}
+		m.Git["web"] = st
+		folder := "web"
+		if n == 29 {
+			folder = long
+			for i := range m.Snap.Cards {
+				if m.Snap.Cards[i].Address == "web" {
+					m.Snap.Cards[i].Path = ptr("/Users/me/code/" + long)
+				}
+			}
+		}
+		r := uitest.New(t, uitest.Options{Mesh: m})
+		r.App.ShowPane("web", app.Editor)
+		r.Until("the files", func() bool { return r.HasText("README.md") })
+		r.Until("the count", func() bool { return r.HasExactText(fmt.Sprint(n)) })
+		box := func(name, text string) ui.TestBox {
+			t.Helper()
+			boxes, _ := r.Tester.Boxes()
+			for _, b := range boxes {
+				if b.Name == name && b.Text == text && b.Rect.Y > 40 && b.Rect.Y < 80 { // in the side's header, under the window's
+					return b
+				}
+			}
+			t.Fatalf("%d changes: no %q %q", n, name, text)
+			return ui.TestBox{}
+		}
+		// As wide as it starts, a long name is cut and "Changes" isn't.
+		if b := box("", "Changes"); b.Ellipsis || b.Cut {
+			t.Errorf("%d changes: \"Changes\" is cut in a side as wide as it starts, %.1f wide", n, b.Rect.W)
+		}
+		if b := box("", folder); b.Ellipsis != (folder == long) {
+			t.Errorf("%d changes: the name %q is cut: %v", n, folder, b.Ellipsis)
+		}
+		was := box("List the folders again", "").Rect
+		edge := ui.Point{X: was.X + was.W + 4 + 4, Y: was.Y + 200} // past the header's padding, in the handle
+		r.Tester.Drag(edge, ui.Point{X: edge.X - 300, Y: edge.Y})
+		r.Settle()
+		if now := box("List the folders again", "").Rect; was.X-now.X < 40 {
+			t.Fatalf("%d changes: the side wasn't dragged to its narrowest: its button was at %v and is at %v", n, was, now)
+		}
+		clean(t, r, fmt.Sprintf("%d changes", n))
+		// Each tab keeps its icon, and the count, in it; the buttons are whole.
+		files, changes, count := box(folder, ""), box("Changes", ""), box("", fmt.Sprint(n))
+		if files.Rect.W < 12+14 || files.Rect.X+files.Rect.W > changes.Rect.X+0.5 {
+			t.Errorf("%d changes: the folder's tab is %v, under the one for changes at %v", n, files.Rect, changes.Rect)
+		}
+		if count.Ellipsis || count.Cut || count.Rect.X+count.Rect.W > changes.Rect.X+changes.Rect.W+0.5 {
+			t.Errorf("%d changes: the count is cut, or out of its tab: %v in %v", n, count.Rect, changes.Rect)
+		}
+		for _, label := range []string{"Go to a file by its name", "List the folders again"} {
+			if b := box(label, ""); b.Shown.W < b.Rect.W-0.5 || b.Rect.W < 24 {
+				t.Errorf("%d changes: %q is %.1f wide and shows %.1f", n, label, b.Rect.W, b.Shown.W)
+			}
+		}
+	}
+}
+
+// A diff that couldn't be read says why in a few lines, the whole in a
+// tooltip: a reason of a thousand letters ran out of the pane, over what
+// was under it.
+func TestDiffErrorFitsThePane(t *testing.T) {
+	r := rig(t, 900, 560, nil)
+	r.App.ShowPane("web", app.Editor)
+	r.Until("the files", func() bool { return r.HasText("README.md") })
+	r.Click("Changes")
+	r.Settle()
+	r.Click("src/App.tsx, modified")
+	r.Until("the diff", func() bool { return r.HasText("unstaged change") && !r.HasText("comparing…") })
+	clean(t, r, "a diff")
+	why := strings.Repeat("a very long reason ", 60)
+	r.Daemon.Fail("GitDiff", errors.New(why))
+	r.Sys.FolderChanged()
+	r.Until("the error", func() bool { return r.HasText("a very long reason") })
+	clean(t, r, "a diff that couldn't be read")
+	boxes, _ := r.Tester.Boxes()
+	for _, b := range boxes {
+		if strings.HasPrefix(b.Text, "a very long reason") && b.Layer == 0 {
+			if !b.Ellipsis || b.Tip == "" || b.Rect.H > 160 {
+				t.Errorf("the reason is %.0f high, cut %v, with the tooltip %.40q", b.Rect.H, b.Ellipsis, b.Tip)
+			}
+		}
 	}
 }

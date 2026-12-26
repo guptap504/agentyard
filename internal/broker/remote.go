@@ -637,7 +637,11 @@ func (b *Broker) RemoteCards(host string, cards []RemoteCard) {
 	}
 	m := map[string]RemoteCard{}
 	for _, c := range cards {
-		m[c.Name] = c
+		// A worker has its project's name, and an agentyard before 0.9.1
+		// sends its card too: it isn't the project's.
+		if c.Kind != string(spec.KindWorker) {
+			m[c.Name] = c
+		}
 	}
 	b.rs.cards[host] = m
 	b.mu.Unlock()
@@ -671,7 +675,9 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 	}
 	var out []RemoteCard
 	for _, c := range registry.Build(b.allSpecs(), live, m.Home) {
-		if c.Host != nil || !(all || shared[c.Address]) {
+		// A project's workers aren't shared: each has the project's name,
+		// and would be taken for the project there.
+		if c.Host != nil || c.Kind == spec.KindWorker || !(all || shared[c.Address]) {
 			continue
 		}
 		rc := RemoteCard{Name: c.Name, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,

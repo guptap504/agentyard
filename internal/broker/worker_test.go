@@ -609,3 +609,39 @@ func TestWorkerPaused(t *testing.T) {
 		t.Errorf("after resume: to %s", got)
 	}
 }
+
+// An ephemeral project's workers aren't shared with another machine: a
+// worker has its project's name, so its card took the project's place
+// there, which then showed as working on a task that was its worker's.
+func TestWorkersAreNotSharedCards(t *testing.T) {
+	h := newWorkerHarness(t, withMesh(strings.Replace(ephemeralMesh, "projects:", "hosts: { devbox: ssh://me@devbox }\nprojects:\n  trainer: { host: devbox }", 1)+"  trainer@devbox: [backend]\n"))
+	h.b.SetRemote(&fakeRemote{})
+	h.up("frontend")
+	id := sendNoWait(h, "frontend", "backend", "add pagination")
+	h.advance(2 * time.Second)
+	if st := h.state("backend#" + id); st != state.Working {
+		t.Fatalf("the worker is %s", st)
+	}
+	for _, owner := range []bool{false, true} {
+		var names []string
+		for _, c := range h.b.CardsFor("devbox", owner) {
+			names = append(names, c.Name)
+			if c.Kind != string(spec.KindProject) || c.State == state.Working {
+				t.Errorf("owner %v: shared %+v", owner, c)
+			}
+		}
+		slices.Sort(names)
+		if want := map[bool][]string{false: {"backend"}, true: {"backend", "frontend", "infra"}}[owner]; !slices.Equal(names, want) {
+			t.Errorf("owner %v: shared %v", owner, names)
+		}
+	}
+	// An older agentyard there sends its workers' cards: the project's is kept.
+	h.b.RemoteLinkChanged("devbox", true)
+	h.b.RemoteCards("devbox", []RemoteCard{
+		{Name: "trainer", Kind: "project", Harness: "claude", State: state.Stopped, Description: "Trains."},
+		{Name: "trainer", Kind: "worker", Harness: "claude", State: state.Working, Task: "t-9", Description: "worker for task t-9 from x"},
+	})
+	if l := h.rlive("trainer@devbox"); l.State != state.Stopped {
+		t.Errorf("trainer@devbox with a worker's card after its own: %+v", l)
+	}
+}

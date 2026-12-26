@@ -446,6 +446,11 @@ func encodeDoc(doc *yaml.Node) ([]byte, error) {
 // file in the same directory, syncs it and renames it over path. It keeps an
 // existing file's permissions (new files get 0600) and writes through a
 // symlink to its target rather than replacing the link.
+//
+// It is not sys.WriteAtomic, which sets the mode it is given, replaces a
+// link, and renames inside an os.Root: on Windows that is another call
+// than the os.Rename here, and may treat a mesh.yaml that an editor has
+// open differently.
 func WriteFileAtomic(path string, data []byte) error {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target

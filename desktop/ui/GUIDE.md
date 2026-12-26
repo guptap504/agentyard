@@ -72,7 +72,7 @@ r.Shots("restart")                 // AGENTYARD_SHOTS=<folder>: light and dark. 
 - `Placeholder`, `Label` and `Style` return `ui.Element`: call them as statements to keep a `*ui.TextInputElement`.
 - An empty `ui.Text` still takes a line and its gap; use `ui.Show`.
 - A modal dialog holds the window's shortcuts; give its panel `OnKey` if one must work there.
-- A native menu's accelerator runs before a text field sees the key: `keys.Map.Accelerator` is "" for those a field keeps.
+- A native menu's accelerator runs before a text field sees the key: `keys.Map.Accelerator` is "" for those a field keeps, and on macOS for those the canvas keeps (`keys.PageKeeps`: Find, and the text's size, which zoom the drawing there).
 - `Hidden` keeps contents alive (terminals, editors); `Show` frees them.
 - Contents under a shrinking row need `MinWidth(0)`, or they push the rest out.
 - `Dialog.*` blocks, and the updater's callbacks are on the main thread: neither belongs in a view.

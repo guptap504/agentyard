@@ -68,6 +68,7 @@ func TestSoak(t *testing.T) {
 	// Every window there was (a step closes it and makes it again, as on
 	// macOS), to count those that something still holds once they're closed.
 	var windows []weak.Pointer[ui.Context]
+	var done [][]Step // what was done in each
 	var last *ui.Context
 	held := func() (n int) {
 		for _, p := range windows {
@@ -90,6 +91,9 @@ func TestSoak(t *testing.T) {
 				return nil
 			}
 			did[x.Do]++
+			if n := len(done); n > 0 && len(done[n-1]) < 60 {
+				done[n-1] = append(done[n-1], x)
+			}
 			if lately = append(lately, x); len(lately) > 60 {
 				lately = lately[len(lately)-40:]
 			}
@@ -123,7 +127,7 @@ func TestSoak(t *testing.T) {
 		}
 		if c := w.App.Window(); c != last {
 			last = c
-			windows = append(windows, weak.Make(c))
+			windows, done = append(windows, weak.Make(c)), append(done, nil)
 		}
 		if steps%every == every-1 {
 			_ = guard(w.calm)
@@ -163,4 +167,24 @@ func TestSoak(t *testing.T) {
 	}
 	profile("soak-last.heap")
 	t.Logf("%d steps, failures: %v", steps, failures)
+	// A call that waits for its answer keeps what asked, a closed window's
+	// too, and the monkey holds answers back: with each given, and what the
+	// app does then done, no closed window may be left. (One known cause is
+	// left: TestClosedWindowIsHeldByAFileBehindAnother.)
+	w.g.open()
+	_ = guard(w.settle)
+	left := held()
+	for end := time.Now().Add(5 * time.Second); left > 0 && time.Now().Before(end); left = held() {
+		heap()
+		time.Sleep(50 * time.Millisecond)
+	}
+	if left > 0 {
+		var b strings.Builder
+		for i, p := range windows {
+			if c := p.Value(); c != nil && c != w.App.Window() {
+				fmt.Fprintf(&b, "\n  in one of them: %v", done[i])
+			}
+		}
+		t.Errorf("%d of %d closed windows are still held, with every call answered%s", left, len(windows)-1, b.String())
+	}
 }

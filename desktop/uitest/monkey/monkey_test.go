@@ -641,16 +641,31 @@ func (w *world) calm() error {
 	}
 	// The keyboard stays where it's put: frames alone don't move it, as a
 	// function that runs after each of them would (ui.AfterFrame in a
-	// handler).
+	// handler). A view that shows just now takes it, once, and so does what
+	// waited for the palette to close (App.DialogsClosed): the app may be on
+	// its way to an agent as this looks. So it's given twice, and must stay
+	// the second time, in the same view.
 	for _, name := range []string{"Hide the sidebar", "Show the sidebar"} {
 		if w.Focus(name) != nil {
 			continue
 		}
-		for range 3 {
-			w.Frame()
+		stays := func() bool {
+			for range 3 {
+				w.Frame()
+			}
+			return w.Focused(name)
 		}
-		if !w.Focused(name) {
-			return fmt.Errorf("the keyboard, given to %q, is taken from it as frames go by: it's at %s", name, keyboard(w.Rig))
+		if view := w.App.View.Peek(); !stays() {
+			once := keyboard(w.Rig)
+			if err := w.settle(); err != nil {
+				return err
+			}
+			if w.Focus(name) != nil { // the sidebar's button is another now
+				break
+			}
+			if !stays() {
+				return fmt.Errorf("the keyboard, given to %q, is taken from it as frames go by: it's at %s (the view was %+v, is %+v; the first time it went to %s)", name, keyboard(w.Rig), view, w.App.View.Peek(), once)
+			}
 		}
 		w.App.ToView()
 		break

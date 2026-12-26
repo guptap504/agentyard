@@ -1,3 +1,12 @@
+# From a change to a release:
+#   check    make vet test desktop-check   (canvas-check, it and e2e need more: see each)
+#   build    make                          the command: host and guest
+#            make linux windows            the builds `agentyard host add` copies
+#            make desktop                  the app, to run from here (desktop-run)
+#   package  cd desktop && go run ./packaging build -version 0.9.0   (desktop/README.md)
+#   release  push a tag v<version>: .github/workflows/release.yml packages
+#            every platform, signs, tests the Windows setup and publishes
+#
 # bin/agentyard is the host binary; bin/linux-arm64/agentyard is the static guest
 # build the daemon mounts read-only at /opt/agentyard in every agent VM.
 # bin/linux-{arm64,amd64}/agentyard are also what agentyard host add copies to
@@ -30,8 +39,7 @@ bin/windows-%/agentyard.exe: FORCE
 # finds bin/agentyard beside it. desktop-run runs it on a mesh of its own in
 # DESK_HOME, apart from ~/.agentyard; stop that mesh's daemon with
 # `make desktop-down`. On macOS notifications need the packaged app: run from
-# here, toasts show. The installers and updates are made by desktop/packaging
-# (desktop/README.md), which .github/workflows/release.yml runs for a tag.
+# here, toasts show.
 DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
 desktop: host guest canvas

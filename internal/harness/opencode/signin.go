@@ -3,7 +3,6 @@ package opencode
 import (
 	"os"
 
-	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
@@ -27,6 +26,6 @@ func ownLogin(stateDir string) bool {
 	if fi, err := os.Stat(db); err != nil || fi.Size() == 0 {
 		return false
 	}
-	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM credential WHERE integration_id IS NOT NULL AND COALESCE(label, '') != ? LIMIT 1", LoginLabel)
+	rows, err := sqliteQuery(db, sqliteOptions{Immutable: true}, "SELECT 1 FROM credential WHERE integration_id IS NOT NULL AND COALESCE(label, '') != ? LIMIT 1", LoginLabel)
 	return err == nil && len(rows) > 0
 }

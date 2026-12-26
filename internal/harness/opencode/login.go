@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
@@ -126,11 +125,11 @@ var errNoTable = errors.New("no credential table")
 // readDB reads OpenCode 2.x's credential table, each integration's logins
 // in the order OpenCode picks its active one (active, then the newest).
 func readDB(path string) ([]hostCred, error) {
-	rows, err := sqlitedb.Query(path, sqlitedb.Options{},
+	rows, err := sqliteQuery(path, sqliteOptions{},
 		"SELECT integration_id, value FROM credential WHERE integration_id IS NOT NULL ORDER BY integration_id, COALESCE(active, 0) DESC, time_created DESC, id DESC")
 	if err != nil {
 		switch {
-		case errors.Is(err, sqlitedb.ErrBusy):
+		case errors.Is(err, errSQLiteBusy):
 			return nil, fmt.Errorf("the host's OpenCode database (%s) is busy: OpenCode is writing to it, and it stayed locked past agentyard's wait; it's tried again at the next start or refresh: %w", path, err)
 		case strings.Contains(err.Error(), "no such table"):
 			return nil, errNoTable

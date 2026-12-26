@@ -1,9 +1,10 @@
-// Package sqlitedb reads a SQLite database another program keeps (a
+// SQLite: sqliteQuery reads a SQLite database another program keeps (a
 // harness's login store, its session list) without changing it: opened
 // read-only, queries only, and closed at once. It uses modernc.org/sqlite,
 // the pure-Go driver the audit log already links, so it adds nothing to
 // the binary.
-package sqlitedb
+
+package opencode
 
 import (
 	"database/sql"
@@ -17,8 +18,8 @@ import (
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
 
-// Options change how the database is opened.
-type Options struct {
+// sqliteOptions change how the database is opened.
+type sqliteOptions struct {
 	// Immutable reads the file as it is on disk, with no locking and
 	// without its write-ahead log: for a database another machine writes
 	// (a sandbox's, through a shared folder, whose locks the host doesn't
@@ -29,32 +30,32 @@ type Options struct {
 	BusyTimeout time.Duration
 }
 
-// ErrBusy means the database stayed locked by another program (its
+// errSQLiteBusy means the database stayed locked by another program (its
 // writer) past the busy timeout: distinct from a missing table or row,
 // so a caller can say the store is busy rather than empty.
-var ErrBusy = errors.New("the database is locked by another program")
+var errSQLiteBusy = errors.New("the database is locked by another program")
 
-// classify wraps SQLite's busy and locked errors in ErrBusy.
-func classify(err error) error {
+// sqliteError wraps SQLite's busy and locked errors in ErrBusy.
+func sqliteError(err error) error {
 	if err == nil {
 		return nil
 	}
 	s := err.Error()
 	if strings.Contains(s, "SQLITE_BUSY") || strings.Contains(s, "SQLITE_LOCKED") || strings.Contains(s, "database is locked") || strings.Contains(s, "database table is locked") {
-		return fmt.Errorf("%w (%v)", ErrBusy, err)
+		return fmt.Errorf("%w (%v)", errSQLiteBusy, err)
 	}
 	return err
 }
 
-// Query runs one read-only query on the database at path and returns its
+// sqliteQuery runs one read-only query on the database at path and returns its
 // rows, each column as text (NULL as ""). A missing file is an error
 // (fs.ErrNotExist): it's never created.
-func Query(path string, o Options, query string, args ...any) ([][]string, error) {
-	rows, err := query1(path, o, query, args...)
-	return rows, classify(err)
+func sqliteQuery(path string, o sqliteOptions, query string, args ...any) ([][]string, error) {
+	rows, err := sqliteQueryOnce(path, o, query, args...)
+	return rows, sqliteError(err)
 }
 
-func query1(path string, o Options, query string, args ...any) ([][]string, error) {
+func sqliteQueryOnce(path string, o sqliteOptions, query string, args ...any) ([][]string, error) {
 	if path == "" {
 		return nil, errors.New("sqlitedb: no path")
 	}
@@ -69,7 +70,7 @@ func query1(path string, o Options, query string, args ...any) ([][]string, erro
 	}
 	q.Add("_pragma", fmt.Sprintf("busy_timeout(%d)", wait.Milliseconds()))
 	q.Add("_pragma", "query_only(1)")
-	db, err := sql.Open("sqlite", "file:"+escape(path)+"?"+q.Encode())
+	db, err := sql.Open("sqlite", "file:"+sqliteEscape(path)+"?"+q.Encode())
 	if err != nil {
 		return nil, err
 	}
@@ -103,10 +104,10 @@ func query1(path string, o Options, query string, args ...any) ([][]string, erro
 	return out, rows.Err()
 }
 
-// escape makes a path safe in a file: URI (the characters SQLite reads
+// sqliteEscape makes a path safe in a file: URI (the characters SQLite reads
 // as the URI's own). A Windows path becomes /C:/dir/file.db, the form
 // SQLite's URIs give a drive letter.
-func escape(p string) string {
+func sqliteEscape(p string) string {
 	if filepath.VolumeName(p) != "" {
 		p = "/" + filepath.ToSlash(p)
 	}

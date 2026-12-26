@@ -47,7 +47,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -825,6 +824,6 @@ func (Adapter) HasConversation(stateDir, _ string) bool {
 	if fi, err := os.Stat(db); err != nil || fi.Size() == 0 {
 		return false
 	}
-	rows, err := sqlitedb.Query(db, sqlitedb.Options{Immutable: true}, "SELECT 1 FROM session_v2 LIMIT 1")
+	rows, err := sqliteQuery(db, sqliteOptions{Immutable: true}, "SELECT 1 FROM session_v2 LIMIT 1")
 	return err != nil || len(rows) > 0
 }

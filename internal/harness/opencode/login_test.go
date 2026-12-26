@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/creds/sqlitedb"
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
@@ -243,7 +242,7 @@ func TestLockedStore(t *testing.T) {
 	}
 	defer conn.ExecContext(t.Context(), "ROLLBACK")
 	_, err = ReadAccount(d, "groq")
-	if err == nil || errors.Is(err, harness.ErrNoLogin) || !strings.Contains(err.Error(), "is busy") || !errors.Is(err, sqlitedb.ErrBusy) && !strings.Contains(err.Error(), "locked") {
+	if err == nil || errors.Is(err, harness.ErrNoLogin) || !strings.Contains(err.Error(), "is busy") || !errors.Is(err, errSQLiteBusy) && !strings.Contains(err.Error(), "locked") {
 		t.Errorf("locked: %v", err)
 	}
 }

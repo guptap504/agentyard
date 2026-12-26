@@ -219,6 +219,14 @@ func (v *view) body() {
 		return x
 	}, func(tasks, tasks) bool { return false })
 	v.list = nil
+	// The feature lives longer than its view, and the window: what's made
+	// here mustn't stay with it, or the whole window does, closed.
+	made := v.tasks
+	ui.OnCleanup(func() {
+		if v.tasks == made {
+			v.now, v.tasks, v.list = nil, nil, nil
+		}
+	})
 
 	none := func() bool { return a.Loaded.Get() && len(v.tasks.Get().by) == 0 }
 	ui.Column().Style(kit.Fill).Children(func() {
@@ -258,7 +266,7 @@ func (v *view) body() {
 // wanted goes to the task App.Task asks for, opened.
 func (v *view) wanted() {
 	id := v.a.Task.Peek()
-	if id == "" || !v.a.Loaded.Peek() {
+	if id == "" || !v.a.Loaded.Peek() || v.tasks == nil { // posted by a view that's gone: the next one's asks again
 		return
 	}
 	v.a.Task.Set("")

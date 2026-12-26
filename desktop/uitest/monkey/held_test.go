@@ -2,6 +2,7 @@ package monkey
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -70,22 +71,92 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		"click web": func(r *uitest.Rig) { r.Go("web"); r.Click("web"); r.Settle() },
 		"new shell": func(r *uitest.Rig) { r.Go("api"); r.Press(keys.NewShell); r.Settle() },
 	}
+	cases["file"] = func(r *uitest.Rig) {
+		r.App.ShowPane("web", app.Editor)
+		r.Until("the files", func() bool { return r.HasText("README.md") })
+		r.Click("README.md")
+		r.Until("the file", func() bool { return r.HasText("Markdown") })
+		r.Settle()
+	}
+	cases["file, its tab closed"] = func(r *uitest.Rig) {
+		cases["file"](r)
+		r.App.CloseTab("web", app.Tab{Pane: app.Editor})
+		r.Settle()
+	}
+	cases["changes"] = func(r *uitest.Rig) {
+		r.App.ShowPane("web", app.Editor)
+		r.Until("the files", func() bool { return r.HasText("README.md") })
+		r.Click("Changes")
+		r.Settle()
+		r.Advance(time.Second)
+		r.App.CloseTab("web", app.Tab{Pane: app.Editor})
+		r.Settle()
+	}
+	cases["canvas, its tab closed"] = func(r *uitest.Rig) {
+		r.App.ShowPane("web", app.Canvas)
+		r.Settle()
+		r.Advance(time.Second)
+		r.App.CloseTab("web", app.Tab{Pane: app.Canvas})
+		r.Settle()
+	}
+	// The next window makes again what was on screen, and what kept the old
+	// one's then keeps the new one's: so each is also left for Home first,
+	// which the next window shows, with nothing made again.
 	for name, do := range cases {
-		r := uitest.New(t)
-		do(r)
-		old := weak.Make(r.App.Window())
-		r.Tester.Close()
-		r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
-		r.SetTitleBar(uitest.MacBar)
-		r.Settle()
-		r.Advance(3 * time.Second)
-		r.Settle()
-		for range 3 {
-			runtime.GC()
+		for _, home := range []bool{false, true} {
+			r := uitest.New(t)
+			do(r)
+			if home {
+				name += ", then Home"
+				r.App.Show(app.View{Kind: app.Home})
+				r.Settle()
+			}
+			old := weak.Make(r.App.Window())
+			r.Tester.Close()
+			r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
+			r.SetTitleBar(uitest.MacBar)
+			r.Settle()
+			r.Advance(3 * time.Second)
+			r.Settle()
+			for range 3 {
+				runtime.GC()
+			}
+			if old.Value() != nil {
+				t.Errorf("after %s, the window that closed is still held", name)
+			}
 		}
-		if old.Value() != nil {
-			t.Errorf("after %s, the window that closed is still held", name)
-		}
+	}
+}
+
+// Known, and not fixed: with two files open in an agent's editor, the one
+// behind the other keeps the window it was last shown in, closed, until it's
+// shown again or closed (macOS, where the app outlives its window). What
+// keeps it is the editor feature's, and wasn't found: the soak's count of
+// closed windows still held is this. AGENTYARD_KNOWN=1 runs it.
+func TestClosedWindowIsHeldByAFileBehindAnother(t *testing.T) {
+	if os.Getenv("AGENTYARD_KNOWN") == "" {
+		t.Skip("a known fault: AGENTYARD_KNOWN=1 shows it")
+	}
+	r := uitest.New(t)
+	r.App.ShowPane("web", app.Editor)
+	r.Until("the files", func() bool { return r.HasText("README.md") })
+	r.Click("README.md")
+	r.Until("the file", func() bool { return r.HasText("Markdown") })
+	r.Click("package.json")
+	r.Until("the other file", func() bool { return r.HasText("JSON") })
+	r.Settle()
+	old := weak.Make(r.App.Window())
+	r.Tester.Close()
+	r.Tester = ui.NewTester(r.Shell.View, 1320, 840)
+	r.SetTitleBar(uitest.MacBar)
+	r.Settle()
+	r.Advance(3 * time.Second)
+	r.Settle()
+	for range 3 {
+		runtime.GC()
+	}
+	if old.Value() != nil {
+		t.Error("the window that closed is still held")
 	}
 }
 

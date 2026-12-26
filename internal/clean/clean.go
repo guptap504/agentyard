@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -907,11 +908,7 @@ func (p *Plan) planSeeds(used map[string]string) {
 	for _, s := range seeds {
 		size := p.in.size(s.Dir)
 		rep.Bytes += size
-		short := filepath.Base(s.Dir)
-		if len(short) > 20 {
-			short = short[:15] + "…"
-		}
-		it := disk.Item{Kind: KindSeed, Name: short, Path: s.Dir, Bytes: size}
+		it := disk.Item{Kind: KindSeed, Name: seedName(s.Dir), Path: s.Dir, Bytes: size}
 		hash, isLive := live[s.Artifact]
 		if !isLive {
 			hash = gone[s.Artifact]
@@ -1232,4 +1229,18 @@ func (p *Plan) Find(match func(disk.Item) bool) (disk.Item, string, bool) {
 		}
 	}
 	return disk.Item{}, "", false
+}
+
+// seedName is a seed's folder name as a list shows it: the first 15 bytes
+// of a long one, never part of a character.
+func seedName(dir string) string {
+	short := filepath.Base(dir)
+	if len(short) > 20 {
+		n := 15
+		for n > 0 && !utf8.RuneStart(short[n]) {
+			n--
+		}
+		short = short[:n] + "…"
+	}
+	return short
 }

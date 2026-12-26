@@ -1,9 +1,7 @@
 package pi
 
 import (
-	"fmt"
 	"path/filepath"
-	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -36,45 +34,20 @@ func hostInstall() *harness.HostInstall {
 // hostScript installs the pinned pi on macOS or Linux (sh, $1 the
 // version).
 func hostScript() string {
-	var b strings.Builder
-	b.WriteString("set -eu\n")
-	fmt.Fprintf(&b, "[ \"$1\" = %s ] || { echo \"agentyard pins pi %s, not $1\" >&2; exit 1; }\n", Version, Version)
-	b.WriteString("case \"$(uname -s)/$(uname -m)\" in\n")
-	for _, c := range []struct{ match, platform string }{
-		{"Linux/x86_64|Linux/amd64", "linux/amd64"}, {"Linux/aarch64|Linux/arm64", "linux/arm64"},
-		{"Darwin/arm64", "darwin/arm64"}, {"Darwin/x86_64", "darwin/amd64"},
-	} {
-		if art, ok := Build(Version, c.platform); ok {
-			fmt.Fprintf(&b, "%s) u=%s sha=%s ;;\n", c.match, art.URL, art.SHA256)
-		}
-	}
-	b.WriteString("*) echo \"agentyard has no pinned pi $1 for $(uname -s)/$(uname -m)\" >&2; exit 1 ;;\nesac\n")
 	// The archive unpacks a pi/ folder: HostDir is that folder.
-	fmt.Fprintf(&b, "d=\"$HOME/%s\"\n", filepath.ToSlash(filepath.Dir(HostDir)))
-	b.WriteString(`mkdir -p "$d"
-t="$d/download.tar.gz"
-curl -fsSL -o "$t" "$u"
-if command -v sha256sum >/dev/null 2>&1; then echo "$sha  $t" | sha256sum -c - >/dev/null; else echo "$sha  $t" | shasum -a 256 -c - >/dev/null; fi
-rm -rf "$d/pi"
+	head := pinned().Sh(filepath.ToSlash(filepath.Dir(HostDir)), `"$d"`, "download.tar.gz")
+	return head + `rm -rf "$d/pi"
 tar -xzf "$t" -C "$d"
 rm -f "$t"
 chmod 755 "$d/pi/pi"
-`)
-	return b.String()
+`
 }
 
 // winScript installs the pinned pi on Windows: PowerShell, a script block
 // the version is appended to as its argument. The zip holds pi.exe and the
 // files beside it.
 func winScript() string {
-	amd, _ := Build(Version, "windows/amd64")
-	arm, _ := Build(Version, "windows/arm64")
-	return fmt.Sprintf(`& { param($v)
-$ErrorActionPreference = 'Stop'
-if ($v -ne '%s') { throw "agentyard pins pi %s, not $v" }
-switch ($env:PROCESSOR_ARCHITECTURE) { 'AMD64' { $u = '%s'; $sha = '%s' } 'ARM64' { $u = '%s'; $sha = '%s' } default { throw "agentyard has no pinned pi for $env:PROCESSOR_ARCHITECTURE" } }
-$d = Join-Path $env:USERPROFILE '%s'
-$zip = "$d.download.zip"
+	return pinned().PowerShell(HostDir, true) + `$zip = "$d.download.zip"
 New-Item -ItemType Directory -Force -Path (Split-Path $d) | Out-Null
 Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $zip
 if ((Get-FileHash -Algorithm SHA256 $zip).Hash.ToLower() -ne $sha) { Remove-Item $zip; throw 'the pi download does not match its pinned sha256' }
@@ -82,5 +55,10 @@ if (Test-Path $d) { Remove-Item -Recurse -Force $d }
 Expand-Archive -Path $zip -DestinationPath $d
 Remove-Item $zip
 Get-ChildItem -Recurse $d | Unblock-File
-} `, Version, Version, amd.URL, amd.SHA256, arm.URL, arm.SHA256, HostDir)
+} `
+}
+
+// pinned is the build these scripts install.
+func pinned() harness.Pinned {
+	return harness.Pinned{Pins: "pi", Name: "pi", Version: Version, Artifact: Build}
 }

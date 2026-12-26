@@ -1,6 +1,7 @@
 # Sourced by the e2e scripts: everything lives in throwaway places.
 #   AGENTYARD_HOME  /tmp/e2e-sm            (mesh.yaml, templates, state, sockets, audit.db)
-#   projects       /tmp/e2e-sm-projects   (copies of skeleton/projects; skeleton/ is never touched)
+#   projects       /tmp/e2e-sm-projects   (copies of skeleton/projects, two demo repos that are not in git:
+#                                          they exist only where the Phase 1 prototype was run; never touched)
 #   Rex            /tmp/e2e-rex/rx.sock   (a throwaway server; never the default one)
 E2E_DIR=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$E2E_DIR/.." && pwd)

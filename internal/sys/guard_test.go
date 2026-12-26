@@ -51,7 +51,7 @@ func TestSpawnsGoThroughProc(t *testing.T) {
 				return nil
 			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "third_party" || name == "dist":
 				return filepath.SkipDir
-			case rel == "skeleton": // the historical prototype, its own module
+			case rel == "skeleton": // where the removed prototype was: e2e keeps its untracked fixture repos there
 				return filepath.SkipDir
 			}
 			return nil

@@ -12,7 +12,8 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// The walking skeleton's five runs (skeleton/README.md "Runs"), replayed as
+// The walking skeleton's five runs (the Phase 1 prototype, whose README
+// listed them; it is in the history before its removal), replayed as
 // scripted fake-driver event sequences. Times follow the recorded runs.
 
 const humanPrompt = "Make the frontend show users page by page. The backend GET /users has no pagination yet."

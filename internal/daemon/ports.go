@@ -98,6 +98,7 @@ type portsMgr struct {
 	views     map[string]wire.TabState // by agent address, without forwards
 	fwds      map[fwdKey]*forward
 	wanted    map[fwdKey]int  // forwards you opened → the local port they had
+	saving    sync.Mutex      // one save at a time: the newest list is the last written
 	dismissed map[fwdKey]bool // automatic forwards you closed, until the port closes
 	busy      map[string]bool // a read of the agent runs
 	again     map[string]bool // and another was asked for meanwhile
@@ -455,15 +456,22 @@ func (m *portsMgr) state(f *forward) (local int, err string) {
 	return f.local, f.err
 }
 
-// remember keeps a forward you opened, with its port here.
+// remember keeps the port here of a forward you opened. One you closed
+// while it was coming up stays forgotten: it is wanted from the moment you
+// open it (Forward) until you close it, and only then has a port to keep.
 func (m *portsMgr) remember(k fwdKey, local int, auto bool) {
 	if auto {
 		return
 	}
 	m.mu.Lock()
-	m.wanted[k] = local
+	_, still := m.wanted[k]
+	if still {
+		m.wanted[k] = local
+	}
 	m.mu.Unlock()
-	m.save()
+	if still {
+		m.save()
+	}
 }
 
 // runSSH keeps one ssh -L up while ctx lasts, restarting it with backoff.
@@ -765,7 +773,12 @@ func (m *portsMgr) load() {
 	}
 }
 
+// save writes the forwards you opened. One at a time, and the list is read
+// inside its turn: of two saves at once, the one that writes last has the
+// newer list, so the file never ends as the older one.
 func (m *portsMgr) save() {
+	m.saving.Lock()
+	defer m.saving.Unlock()
 	m.mu.Lock()
 	saved := []savedForward{}
 	for k, local := range m.wanted {

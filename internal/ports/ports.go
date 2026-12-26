@@ -85,9 +85,11 @@ func Serve(ln net.Listener, dial func(context.Context) (net.Conn, error)) {
 	}
 }
 
-// Splice copies both ways until both sides end, then closes both. One
-// side's end reaches the other as a half-close, or a full close where a
-// half-close isn't there or fails (as relay's splice does).
+// Splice copies both ways until both sides end, then closes both. When
+// one side ends, the other is told with a half-close (its reader sees
+// EOF and can still answer), or a full close where a half-close isn't
+// there or fails: on Windows a Unix socket's shutdown can fail, and the
+// reader would wait for an EOF that never comes.
 func Splice(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	cp := func(dst, src net.Conn) {

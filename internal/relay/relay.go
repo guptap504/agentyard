@@ -196,7 +196,7 @@ func serveGuest(ctx context.Context, sess *yamux.Session, log *slog.Logger) erro
 				st.Close()
 				return
 			}
-			splice(st, c)
+			ports.Splice(st, c)
 		}()
 	}
 }
@@ -241,7 +241,7 @@ func forward(ln net.Listener, sess *yamux.Session, kind string) {
 				st.Close()
 				return
 			}
-			splice(st, c)
+			ports.Splice(st, c)
 		}()
 	}
 }
@@ -324,7 +324,7 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 						st.Close()
 						return
 					}
-					splice(st, c)
+					ports.Splice(st, c)
 				}()
 			}
 		}()
@@ -357,7 +357,7 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 					st.Close()
 					return
 				}
-				splice(st, c)
+				ports.Splice(st, c)
 			case KindEgress:
 				h.Egress(st)
 			case KindAnswer:
@@ -391,7 +391,7 @@ func (h Host) Serve(ctx context.Context, rw io.ReadWriteCloser) error {
 					st.Close()
 					return
 				}
-				splice(st, c)
+				ports.Splice(st, c)
 			default:
 				st.Close()
 			}
@@ -430,28 +430,6 @@ func readHeader(c net.Conn) (kind, arg string, err error) {
 		b = append(b, one[0])
 	}
 	return "", "", errors.New("relay: header too long")
-}
-
-// splice copies both ways until both sides end, then closes both. When
-// one side ends, the other is told with a half-close (its reader sees
-// EOF and can still answer), or a full close where a half-close isn't
-// there or fails: on Windows a Unix socket's shutdown can fail, and the
-// reader would wait for an EOF that never comes.
-func splice(a, b net.Conn) {
-	done := make(chan struct{}, 2)
-	cp := func(dst, src net.Conn) {
-		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); !ok || cw.CloseWrite() != nil {
-			dst.Close()
-		}
-		done <- struct{}{}
-	}
-	go cp(a, b)
-	go cp(b, a)
-	<-done
-	<-done
-	a.Close()
-	b.Close()
 }
 
 // Stdio joins a reader and a writer (a process's stdout and stdin) into

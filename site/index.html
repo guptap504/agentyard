@@ -1254,7 +1254,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
         } else if (/Windows/.test(ua)) {
           a.href = base + 'agentyard-windows-amd64.zip';
           a.setAttribute('data-installer', 'agentyard-windows-amd64-setup.exe');
-          a.lastElementChild.textContent = 'Download latest for Windows (preview)';
+          a.lastElementChild.textContent = 'Download latest for Windows';
         }
         if (!window.fetch) return;
         fetch('https://api.github.com/repos/guptap504/agentyard/releases/latest')

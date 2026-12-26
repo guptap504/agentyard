@@ -159,7 +159,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 			return addPlan{}, fmt.Errorf("can't make a project name from %q: pass --name", filepath.Base(dir))
 		}
 	}
-	if err := config.ValidName(name); err != nil {
+	if err := config.NewName(name); err != nil {
 		return addPlan{}, err
 	}
 	if m.Project(name) != nil || m.Orchestrator(name) != nil {

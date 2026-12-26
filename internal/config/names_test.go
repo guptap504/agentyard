@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -571,5 +572,66 @@ func TestAllowThereNamesakes(t *testing.T) {
 	// It is a mesh.yaml's lines, on a machine that has a web of its own.
 	if _, err := ParseMesh("mesh.yaml", []byte("hosts: { mac: {} }\n"+strings.Replace(got, "projects: { ", "projects: { web: { path: /w }, docs: { path: /d }, ", 1)+"\n"), testkit.Abs("/home/u")); err != nil {
 		t.Errorf("as that machine's mesh.yaml: %v", err)
+	}
+}
+
+// Two kinds of name that a new agent can't have, and one from before keeps.
+func TestNewNames(t *testing.T) {
+	for name, want := range map[string]string{
+		"web": "", "a-b": "", "mesh2": "", "my-mesh": "", "a-b-c": "",
+		"mesh":     "agentyard's own name for the orchestrators' session",
+		"a--b":     "two dashes in a row",
+		"web--t-1": "two dashes in a row",
+		"a---b":    "two dashes in a row",
+		"Web":      "not a valid name",
+		"":         "not a valid name",
+		"a-":       "ends with a dash",
+	} {
+		if err := NewName(name); (err == nil) != (want == "") || err != nil && !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	// A mesh.yaml from before has both: it is read, edited and added to.
+	home := t.TempDir()
+	path := filepath.Join(home, "mesh.yaml")
+	const before = "hosts:\n  orb: {}\nprojects:\n  mesh: { path: ~/mesh }\n  a--b: { path: ~/ab }\norchestrator:\n  x--y: { coordinates: [mesh] }\n"
+	if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMesh(path, home)
+	if err != nil || m.Project("mesh") == nil || m.Project("a--b") == nil || m.Orchestrator("x--y") == nil {
+		t.Fatalf("a mesh.yaml from before: %v", err)
+	}
+	d := "about it"
+	if err := UpdateProject(path, home, "mesh", ProjectUpdate{Description: &d}); err != nil {
+		t.Errorf("changing one from before: %v", err)
+	}
+	if err := SetOrchestrator(path, home, "x--y", OrchestratorEntry{Coordinates: []string{"mesh", "a--b"}}); err != nil {
+		t.Errorf("changing an orchestrator from before: %v", err)
+	}
+	if _, err := Peer(path, home, "mesh", "a--b", false); err != nil {
+		t.Errorf("linking two from before: %v", err)
+	}
+	// Another machine's agent of such a name was added there before: listed.
+	for _, name := range []string{"mesh", "c--d"} {
+		if err := AddRemoteProject(path, home, name, "orb"); err != nil {
+			t.Errorf("listing orb's %s: %v", name, err)
+		}
+	}
+	// New ones aren't added, by any way in.
+	for _, name := range []string{"mesh", "e--f"} {
+		if err := AddProject(path, home, name, filepath.Join(home, "new")); err == nil {
+			t.Errorf("a new project %s", name)
+		}
+		if err := AddProjectEntry(path, home, name, filepath.Join(home, "new"), Entry{}); err == nil {
+			t.Errorf("a new project %s, with an entry", name)
+		}
+		if err := SetOrchestrator(path, home, name, OrchestratorEntry{}); err == nil {
+			t.Errorf("a new orchestrator %s", name)
+		}
+	}
+	m, err = LoadMesh(path, home)
+	if err != nil || len(m.Projects) != 4 || len(m.Orchestrators) != 1 {
+		t.Errorf("after it all: %v, %d projects", err, len(m.Projects))
 	}
 }

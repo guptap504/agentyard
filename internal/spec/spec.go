@@ -234,7 +234,7 @@ func (s *Spec) RexInVM() bool { return s.Rex == config.RexVM }
 // own session, or `mesh` for orchestrators (§2).
 func (s *Spec) RexSession() string {
 	if s.Kind == KindOrchestrator {
-		return "mesh"
+		return config.OrchestratorSession
 	}
 	return s.Name
 }

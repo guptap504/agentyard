@@ -34,6 +34,11 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 		if o == nil && m.agentNamed(name) {
 			return fmt.Errorf("%s is already a project's name: pick another for the orchestrator", name)
 		}
+		if o == nil {
+			if err := NewName(name); err != nil {
+				return fmt.Errorf("orchestrator %v", err)
+			}
+		}
 		if o != nil && e.New {
 			return fmt.Errorf("there's an orchestrator %s already", name)
 		}

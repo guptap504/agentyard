@@ -173,7 +173,7 @@ func AddPeeredProject(path, home, name, dir string, e Entry, peers []string) err
 }
 
 func addProjectEntry(path, home, name, dir string, e Entry) error {
-	if err := ValidName(name); err != nil {
+	if err := NewName(name); err != nil {
 		return err
 	}
 	check := func(m *Mesh) error {

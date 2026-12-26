@@ -414,3 +414,72 @@ func TestListsAMachinesNamesakes(t *testing.T) {
 		t.Errorf("an update listed %v", listed)
 	}
 }
+
+// A new agent can't be called mesh, nor have two dashes in a row: by the
+// command, by the app's backend, here or on another machine. One that has
+// such a name already keeps working.
+func TestNamesANewAgentCantHave(t *testing.T) {
+	f, _, homes := threeMachines(t)
+	for _, dir := range []string{"mesh", "other"} {
+		if err := os.MkdirAll(filepath.Join(f.home, "code", dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"add", "~/code/mesh", "--isolation", "none"}, `"mesh" is agentyard's own name for the orchestrators' session: pick another name`},
+		{[]string{"add", "~/code/other", "--name", "mesh", "--isolation", "none"}, `"mesh" is agentyard's own name`},
+		{[]string{"add", "~/code/other", "--name", "a--b", "--isolation", "none"}, `"a--b" has two dashes in a row`},
+	} {
+		f.err.Reset()
+		if code := f.run(c.args...); code == 0 || !strings.Contains(f.err.String(), c.want) {
+			t.Errorf("%v: exit %d %s", c.args, code, f.err)
+		}
+	}
+	if code := f.run("add", "~/code/mesh", "--name", "mesh-site", "--isolation", "none"); code != 0 {
+		t.Errorf("the folder mesh under another name: exit %d %s", code, f.err)
+	}
+	b := newUIBackend(f.env)
+	for _, host := range []string{"", "devbox"} {
+		for _, name := range []string{"mesh", "x--y"} {
+			path := "~/code/web"
+			if host == "" {
+				path = filepath.Join(f.home, "code", "other")
+			}
+			if _, err := b.PlanAdd(t.Context(), ui.AddRequest{Host: host, Path: path, Name: name, Isolation: "none"}); err == nil || !strings.Contains(err.Error(), "pick another name") {
+				t.Errorf("%s on %q: %v", name, host, err)
+			}
+		}
+	}
+	if got := f.listed(t); !slices.Equal(got, []string{"mesh-site"}) || len(meshOf(t, homes["devbox"]).Projects) != 0 {
+		t.Errorf("listed %v", got)
+	}
+
+	// One from before: started, changed and removed as any other.
+	path := config.MeshFile(filepath.Join(f.home, ".agentyard"))
+	data, _ := os.ReadFile(path)
+	if err := os.WriteFile(path, append(data, "  mesh: { path: ~/code/mesh, isolation: none }\n  a--b: { path: ~/code/other, isolation: none }\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := b.Settings("mesh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Description = "From before."
+	if err := b.SaveSettings("mesh", st); err != nil {
+		t.Errorf("settings of one from before: %v", err)
+	}
+	if err := b.Peer("mesh", "a--b", false); err != nil {
+		t.Errorf("a link between two from before: %v", err)
+	}
+	for _, name := range []string{"a--b", "mesh"} {
+		if code := f.run("remove", name); code != 0 {
+			t.Errorf("remove %s: exit %d %s", name, code, f.err)
+		}
+	}
+	if got := f.listed(t); !slices.Equal(got, []string{"mesh-site"}) {
+		t.Errorf("listed %v", got)
+	}
+}

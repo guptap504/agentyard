@@ -108,6 +108,26 @@ func ValidName(s string) error {
 	return nil
 }
 
+// OrchestratorSession is the Rex session that every orchestrator's window
+// is in.
+const OrchestratorSession = "mesh"
+
+// NewName checks the name of an agent that is being added: ValidName, and
+// two kinds of name that an agent from before may keep and a new one can't
+// have. "mesh" is the session the orchestrators' windows share, and a name
+// with two dashes in a row can be a worker's socket (project--task).
+func NewName(s string) error {
+	switch err := ValidName(s); {
+	case err != nil:
+		return err
+	case s == OrchestratorSession:
+		return fmt.Errorf("%q is agentyard's own name for the orchestrators' session: pick another name", s)
+	case strings.Contains(s, "--"):
+		return fmt.Errorf("%q has two dashes in a row, which agentyard keeps for a project's workers: pick another name", s)
+	}
+	return nil
+}
+
 // SanitizeName derives a name from a folder name for `agentyard add`:
 // lowercase, with runs of other characters turned into single dashes.
 func SanitizeName(s string) string {

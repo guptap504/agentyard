@@ -10,7 +10,7 @@ func confine() error { return nil }
 
 func isConfined() bool { return true }
 
-func confinedNow() error { return nil }
+func confinedNow() ([]string, error) { return nil, nil }
 
 // programOf is a process's program, by its command line.
 func programOf(_ int, command string) string {

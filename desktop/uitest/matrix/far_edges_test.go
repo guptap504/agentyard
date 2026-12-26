@@ -384,7 +384,7 @@ func TestRemoteCuts(t *testing.T) {
 		if err := errors.Join(w.form(c, dir), w.click(want{Role: "button", Label: "Review", In: dialog})); err != nil {
 			t.Fatal(err)
 		}
-		add, err := w.find(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}, 30*time.Second)
+		add, err := w.find(want{Role: "button", Label: "Add and start " + c.addr(), In: dialog}, 30*time.Second)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -397,9 +397,9 @@ func TestRemoteCuts(t *testing.T) {
 		said := tail(w.said(), 300)
 		w.far.mend()
 		err = w.until(45*time.Second, "the link back", func() (bool, string) { return w.linkUp(), "it's down" })
-		if w.has(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}) { // it says to try again
+		if w.has(want{Role: "button", Label: "Add and start " + c.addr(), In: dialog}) { // it says to try again
 			said += " | again, as the form says"
-			err = errors.Join(err, w.click(want{Role: "button", Label: "Add and start " + c.Name, In: dialog}))
+			err = errors.Join(err, w.click(want{Role: "button", Label: "Add and start " + c.addr(), In: dialog}))
 		}
 		if err != nil {
 			t.Error(c.Name, ": ", err)

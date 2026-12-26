@@ -212,6 +212,10 @@ func (l *conns) Close() error   { l.once.Do(func() { close(l.done) }); return ni
 func (l *conns) Addr() net.Addr { return l.addr }
 
 func script(name string, peers []string) mockmodel.Script {
+	// A turn is for the first peer its words fit, and "ask-web@far" has
+	// "ask-web" in it: the longer name is looked at first.
+	peers = slices.Clone(peers)
+	slices.SortStableFunc(peers, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	args := func(a map[string]any) map[string]any {
 		if n, _, _ := strings.Cut(name, "."); n == "agy" { // it adds this to every tool, and wants it; others refuse it
 			a["toolSummary"] = "mock"

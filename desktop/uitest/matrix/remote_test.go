@@ -53,6 +53,33 @@ func TestRemote(t *testing.T) {
 	w.remote(cells)
 }
 
+// TestRemoteNamesake is TestRemote with one agent on the machine, called what
+// this computer's own agent is: a name is an agent's on its machine only.
+// Each is added, started, talked to, linked with the other, sent a task by
+// it, stopped, started and removed as itself, and the one here stays.
+func TestRemoteNamesake(t *testing.T) {
+	target := os.Getenv("AGENTYARD_MATRIX_FAR")
+	if target == "" {
+		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
+	}
+	cells := []cell{{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost}}
+	w := farWorld(t, target, cells)
+	if w == nil {
+		return
+	}
+	w.remote(cells)
+	// This computer's own is still there, and still itself.
+	if !w.inList(mate) {
+		t.Errorf("%s went with %s@%s", mate, mate, farHost)
+	}
+	if m, err := w.mesh(); err != nil || m.Project(mate) == nil || m.ProjectAt(config.Address{Name: mate, Host: farHost}) != nil {
+		t.Errorf("mesh.yaml afterwards: %v", err)
+	}
+	if err := w.show(mate); err != nil {
+		t.Error(err)
+	}
+}
+
 // remote adds the machine, tries the cells on it and removes it.
 func (w *world) remote(cells []cell) {
 	t := w.t

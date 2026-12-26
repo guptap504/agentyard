@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/disk"
@@ -290,7 +291,7 @@ func TestDiskFull(t *testing.T) {
 	}
 	of := &disk.ErrNoSpace{What: "build template 0123", Path: "/Users/me/.agentyard", Free: 8e8, Need: 3e9}
 	fail("template 0123: " + of.Error())
-	r.Has("Not enough disk space on this Mac", "0.8 GB is free and billing needs about 3.0 GB to start.")
+	r.Has("Not enough disk space on "+forms.Here(), "0.8 GB is free and billing needs about 3.0 GB to start.")
 	r.Hasnt("/Users/me/.agentyard", "agentyard clean")
 	r.Shots("disk-full")
 	of.Frees = 2e9

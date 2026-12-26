@@ -246,7 +246,7 @@ func TestLooks(t *testing.T) {
 	click(r, "pkg") // folded: the other tally.go
 	r.Settle()
 	click(r, "tally.go")
-	r.Key(ui.Cmd, ui.KeyUp)
+	r.Key(ui.Cmd, ui.KeyHome)
 	r.Type("// Mine: a note on top.\n")
 	r.Settle()
 	write(r, "tally.go", strings.NewReplacer("maxWords = 4096", "maxWords = 1 << 12", "\treturn (a / b) * 100 // a percentage\n", "\treturn a / b\n",

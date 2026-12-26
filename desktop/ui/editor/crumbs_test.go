@@ -145,7 +145,7 @@ func TestScopeLine(t *testing.T) {
 	if got := in(); got != "In Reading › show" {
 		t.Fatalf("line 22 is %q", got)
 	}
-	r.Key(ui.Cmd, ui.KeyDown)
+	r.Key(ui.Cmd, ui.KeyEnd) // the end, on every system
 	r.Settle()
 	if got := in(); got != "" {
 		t.Fatalf("the last line is %q", got)
@@ -193,7 +193,7 @@ func TestStatusSays(t *testing.T) {
 			fmt.Sscan(says[2], &n)
 			want = strings.Repeat(" ", n)
 		}
-		r.Key(ui.Cmd, ui.KeyUp)
+		r.Key(ui.Cmd, ui.KeyHome)
 		r.Key(0, ui.KeyTab)
 		save(r)
 		if got := disk(r, "web", file); got != want+text {

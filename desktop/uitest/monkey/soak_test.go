@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
 // The monkey's apps close after a few hundred steps, so its heap figures
@@ -75,7 +77,7 @@ func TestSoak(t *testing.T) {
 		}
 		return n
 	}
-	failures, did := map[string]int{}, map[string]int{}
+	failures, did, made := map[string]int{}, map[string]int{}, [2]int{} // made: the terminals and pages that closed
 	begin, first, steps, every, opened := time.Now(), false, 0, 2000, 0
 	for end := begin.Add(long); time.Now().Before(end); steps++ {
 		err := guard(func() error {
@@ -117,6 +119,12 @@ func TestSoak(t *testing.T) {
 		}
 		if steps%every == every-1 {
 			_ = guard(w.calm)
+			// The rig keeps every terminal and page there was, with what the
+			// app gave each: the closed ones are the test's own, and big.
+			made[0], made[1] = made[0]+len(w.Terms), made[1]+len(w.Webs)
+			w.Terms = slices.DeleteFunc(w.Terms, func(x *uitest.Term) bool { return x.Closed })
+			w.Webs = slices.DeleteFunc(w.Webs, func(x *uitest.Web) bool { return x.Closed })
+			made[0], made[1] = made[0]-len(w.Terms), made[1]-len(w.Webs)
 			mb, objects := heap()
 			terms := 0
 			for _, x := range w.Terms {
@@ -125,7 +133,7 @@ func TestSoak(t *testing.T) {
 				}
 			}
 			fmt.Printf("%s  %d steps, %.1f MB of heap, %d objects, %d goroutines, %d of %d closed windows held, %d of %d terminals open, %d pages, %d calls noted\n",
-				time.Now().Format("15:04:05"), steps+1, mb, objects, runtime.NumGoroutine(), held(), len(windows)-1, terms, len(w.Terms), len(w.Webs), len(w.Daemon.Calls()))
+				time.Now().Format("15:04:05"), steps+1, mb, objects, runtime.NumGoroutine(), held(), len(windows)-1, terms, made[0]+len(w.Terms), made[1]+len(w.Webs), len(w.Daemon.Calls()))
 			// What it did since, and what's on screen: a soak that's stuck
 			// where nothing can be done finds nothing.
 			if os.Getenv("AGENTYARD_SOAK_SAY") != "" {

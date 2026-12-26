@@ -26,8 +26,5 @@ skeleton/projects/
 *.syso
 dist/
 
-# the app binary a local `go build` in gui/ makes
-/gui/gui
-
 # what packaging puts beside the app, per platform
 /desktop/resources/*-*/

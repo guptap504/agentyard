@@ -93,9 +93,6 @@ func AbbrevPath(p, home string) string {
 	return p
 }
 
-// UserHome is os.UserHomeDir, for callers that don't inject one.
-func UserHome() (string, error) { return os.UserHomeDir() }
-
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
 
 // ValidName checks a project, orchestrator or host name. Names become VM

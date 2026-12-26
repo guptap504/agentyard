@@ -1,5 +1,5 @@
 // Package kit is the app's design system: the colours, type and parts of
-// the web app (gui/frontend/src/index.css, components/ui) on MyGo's own
+// the web app before it (gui/, removed in 0.9.0) on MyGo's own
 // behaviour (focus, keys, accessibility), which it only gives a look.
 //
 // Everything here is used inside a view, on the main thread. Confirmations,

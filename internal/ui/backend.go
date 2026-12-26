@@ -1,5 +1,5 @@
 // Package ui is what a user interface drives: the Backend the desktop app
-// (gui/) reads the mesh from and acts through. internal/cli implements it
+// (desktop/) reads the mesh from and acts through. internal/cli implements it
 // with the same code the commands run, so a UI adds no second way of
 // doing anything.
 package ui

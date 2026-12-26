@@ -1178,7 +1178,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
               <p class="small">Or the zip: <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-amd64.zip">x86-64</a> · <a href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-linux-arm64.zip">arm64</a></p>
             </div>
             <div class="dl">
-              <h3>Windows <span class="small">preview</span></h3>
+              <h3>Windows</h3>
               <div class="btns">
                 <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64.zip" data-installer="agentyard-windows-amd64-setup.exe"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
               </div>
@@ -1254,7 +1254,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
         } else if (/Windows/.test(ua)) {
           a.href = base + 'agentyard-windows-amd64.zip';
           a.setAttribute('data-installer', 'agentyard-windows-amd64-setup.exe');
-          a.lastElementChild.textContent = 'Download latest for Windows (preview)';
+          a.lastElementChild.textContent = 'Download latest for Windows';
         }
         if (!window.fetch) return;
         fetch('https://api.github.com/repos/guptap504/agentyard/releases/latest')

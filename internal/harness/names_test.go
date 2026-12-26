@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -36,8 +35,7 @@ var allow = map[string][]string{
 }
 
 // TestHarnessNamesStayInAdapters fails if any non-test Go file outside
-// internal/harness/<adapter>/, or any string literal in the GUI's
-// frontend source, names something an adapter declares (Info.Tokens: its
+// internal/harness/<adapter>/ names something an adapter declares (Info.Tokens: its
 // name, binary, config variables, API hosts, …). Everything else asks
 // the registry. Import paths and struct tags (data formats) don't count.
 func TestHarnessNamesStayInAdapters(t *testing.T) {
@@ -79,7 +77,7 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 			switch {
 			case path == root:
 				return nil
-			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "third_party" || name == "bindings" || name == "dist":
+			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "third_party" || name == "dist":
 				return filepath.SkipDir
 			case rel == "skeleton": // the historical prototype, its own module
 				return filepath.SkipDir
@@ -114,19 +112,6 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 				}
 				return true
 			})
-		case (ext == ".ts" || ext == ".tsx") && strings.HasPrefix(rel, "gui/frontend/src/"):
-			b, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			for i, line := range strings.Split(string(b), "\n") {
-				if c := strings.Index(line, "//"); c >= 0 && !strings.Contains(line[:c], `"`) && !strings.Contains(line[:c], "'") && !strings.Contains(line[:c], "`") {
-					line = line[:c] // a comment
-				}
-				for _, lit := range tsString.FindAllString(line, -1) {
-					check(rel, rel+":"+strconv.Itoa(i+1), lit[1:len(lit)-1])
-				}
-			}
 		}
 		return nil
 	})
@@ -163,9 +148,6 @@ func launchFlags(t *testing.T, a harness.Adapter) []string {
 	}
 	return out
 }
-
-// tsString is a one-line TypeScript string literal.
-var tsString = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|` + "`[^`]*`")
 
 // tokenRE matches any of toks as a whole word, case-sensitively.
 func tokenRE(toks []string) *regexp.Regexp {

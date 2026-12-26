@@ -1,8 +1,8 @@
 # The desktop app, on MyGo
 
-agentyard's desktop app drawn natively with [MyGo](https://github.com/egoist/mygo). It replaces `gui/` (Wails and React), which is still in the repository and goes with the release that ships this one.
+agentyard's desktop app, drawn natively with [MyGo](https://github.com/egoist/mygo). Since 0.9.0 it is the only one: the app before it (`gui/`, on Wails and React) was removed from the repository with that release.
 
-- `core/`: the app without a UI: the daemon, snapshots, files, git, canvas, updates. What `gui/`'s Service did.
+- `core/`: the app without a UI: the daemon, snapshots, files, git, canvas, updates.
 - `native/`: the system (dialogs, notifications, the updater, permissions) behind an interface, with a fake.
 - `ui/kit/`, `ui/icon/`: buttons, fields, menus, dialogs, icons and the theme, in the app's design.
 - `ui/app/`: the app's state and what a feature is (`app.Feature`).
@@ -28,7 +28,7 @@ go run ./packaging build -version 0.9.0 -platform darwin/arm64   # or all
 leaves the installers in `dist/release` (macOS needs a Mac, Windows `makensis`). With `AGENTYARD_SIGNING_KEY`, a base64 ed25519 seed, it signs the updates too; `.github/workflows/release.yml` does so for a tag `v<version>` and publishes the release.
 
 - The app reads `update-<platform>.json` of the repository's latest release, and takes only what the release key signed. Every other release there (the terminal's libraries) must be a pre-release, so that the latest is always the app's. Checking for pre-releases sees tags `v<number>…` alone.
-- The app's program is `agentyard-gui` and the command `agentyard` beside it, at the paths the Wails app had: the daemon, agents and people's PATH use them.
+- The app's program is `agentyard-gui` and the command `agentyard` beside it, at the paths the app before 0.9.0 had: the daemon, agents and people's PATH use them.
 - An update leaves the daemon and agents running; the new app's first start replaces the daemon. A version that ends before its window shows is undone at the next start.
 - macOS: without a Developer ID the signature is ad hoc, new with each version, so macOS asks again for Screen Recording and Accessibility after each update. `AGENTYARD_CODESIGN_IDENTITY` signs with a certificate instead; one that stays the same keeps them.
 - Windows: `packaging/windows/test.ps1` tests the setup and updates on a real PC, with what `test-build.sh` makes.

@@ -257,21 +257,6 @@ func read(root *os.Root) (*Scene, error) {
 	return Parse(data)
 }
 
-// Stat is the canvas file's size and change time, to watch it cheaply
-// (zero if there's none).
-func Stat(dir string) (size int64, mod time.Time) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return 0, time.Time{}
-	}
-	defer root.Close()
-	fi, err := root.Lstat(File)
-	if err != nil || !fi.Mode().IsRegular() {
-		return 0, time.Time{}
-	}
-	return fi.Size(), fi.ModTime()
-}
-
 // lockWait is how long Update waits for the other writer's lock.
 var lockWait = 3 * time.Second
 

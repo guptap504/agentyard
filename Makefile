@@ -1,3 +1,12 @@
+# From a change to a release:
+#   check    make vet test desktop-check   (canvas-check, it and e2e need more: see each)
+#   build    make                          the command: host and guest
+#            make linux windows            the builds `agentyard host add` copies
+#            make desktop                  the app, to run from here (desktop-run)
+#   package  cd desktop && go run ./packaging build -version 0.9.0   (desktop/README.md)
+#   release  push a tag v<version>: .github/workflows/release.yml packages
+#            every platform, signs, tests the Windows setup and publishes
+#
 # bin/agentyard is the host binary; bin/linux-arm64/agentyard is the static guest
 # build the daemon mounts read-only at /opt/agentyard in every agent VM.
 # bin/linux-{arm64,amd64}/agentyard are also what agentyard host add copies to
@@ -6,7 +15,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows gui desktop desktop-run desktop-down desktop-check canvas canvas-check test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check canvas canvas-check test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -25,37 +34,12 @@ bin/linux-%/agentyard: FORCE
 bin/windows-%/agentyard.exe: FORCE
 	CGO_ENABLED=0 GOOS=windows GOARCH=$* go build -trimpath -ldflags '-s -w $(LDFLAGS)' -o $@.new ./cmd/agentyard && mv -f $@.new $@
 
-# The desktop app. gui/ is its own Go module, so cgo and Wails stay out of
-# the CLI; it needs Node (npm) for its frontend. On macOS it's
-# bin/agentyard.app, with the CLI inside (the app starts the daemon with it)
-# and the guest binary in Resources (the daemon mounts it into every VM),
-# with the Windows build Add a machine copies to a Windows PC;
-# elsewhere bin/agentyard-gui, which finds bin/agentyard beside it.
-# The wails3 CLI, at the version gui/go.mod's Wails is: a stamp per
-# version, so a checkout that had an older one installs it again.
-WAILS_VERSION := v3.2.0
-WAILS := gui/.bin/.wails3-$(WAILS_VERSION)
-GUI_APP := bin/agentyard.app
-gui: host linux windows $(WAILS)
-	cd gui && .bin/wails3 generate bindings -clean=true -ts -i >/dev/null
-	cd gui/frontend && { test -d node_modules || npm ci --no-audit --no-fund; } && npm run build
-	cd gui && go build -tags production -trimpath -ldflags '-w -s $(LDFLAGS)' -o ../bin/agentyard-gui.new . && mv -f ../bin/agentyard-gui.new ../bin/agentyard-gui
-ifeq ($(shell uname -s),Darwin)
-	rm -rf $(GUI_APP) && mkdir -p $(GUI_APP)/Contents/MacOS $(GUI_APP)/Contents/Resources
-	cp gui/build/darwin/Info.plist $(GUI_APP)/Contents/
-	cp gui/build/darwin/icons.icns $(GUI_APP)/Contents/Resources/
-	cp bin/agentyard-gui bin/agentyard $(GUI_APP)/Contents/MacOS/
-	for a in arm64 amd64; do mkdir -p $(GUI_APP)/Contents/Resources/linux-$$a && cp bin/linux-$$a/agentyard $(GUI_APP)/Contents/Resources/linux-$$a/; done
-	mkdir -p $(GUI_APP)/Contents/Resources/windows-amd64 && cp bin/windows-amd64/agentyard.exe $(GUI_APP)/Contents/Resources/windows-amd64/
-	codesign --force --deep --sign - $(GUI_APP)
-	@echo "built $(GUI_APP) (open it, or drag it to /Applications)"
-endif
-
-# The desktop app on MyGo (desktop/), which will replace gui/: its own Go
-# module, no cgo, and Node (npm) only for the canvas's page (canvas, below).
-# bin/agentyard-desktop finds bin/agentyard beside it. desktop-run runs it on a mesh of its own in DESK_HOME, apart from
-# ~/.agentyard; stop that mesh's daemon with `make desktop-down`.
-# On macOS notifications need the packaged app: until there's one, toasts show.
+# The desktop app (desktop/, on MyGo): its own Go module, no cgo, and Node
+# (npm) only for the canvas's page (canvas, below). bin/agentyard-desktop
+# finds bin/agentyard beside it. desktop-run runs it on a mesh of its own in
+# DESK_HOME, apart from ~/.agentyard; stop that mesh's daemon with
+# `make desktop-down`. On macOS notifications need the packaged app: run from
+# here, toasts show.
 DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
 desktop: host guest canvas
@@ -87,10 +71,6 @@ desktop-check: canvas
 	cd desktop && for t in darwin/arm64 linux/amd64 windows/amd64; do \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go build -o /dev/null ./... && \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go vet . ./ui/shell ./native && echo "$$t ok" || exit 1; done
-
-$(WAILS):
-	cd gui && GOBIN=$(CURDIR)/gui/.bin go install github.com/wailsapp/wails/v3/cmd/wails3@$(WAILS_VERSION)
-	rm -f gui/.bin/.wails3-* && touch $@
 
 vet:
 	go vet ./...

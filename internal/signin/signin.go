@@ -59,13 +59,12 @@ const (
 	Unusable State = "unusable" // there, but not one agentyard can give an agent
 )
 
-// Computer names a machine by its OS ("this Mac", "this PC").
+// Computer names a machine by its OS: "this Mac", and "this computer"
+// everywhere else. The app, the command line and the daemon's errors all
+// say it with this.
 func Computer(goos string) string {
-	switch goos {
-	case "darwin":
+	if goos == "darwin" {
 		return "this Mac"
-	case "windows":
-		return "this PC"
 	}
 	return "this computer"
 }

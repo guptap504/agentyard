@@ -23,15 +23,11 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/signin"
 )
 
-// Here is this computer in a sentence.
-func Here() string {
-	if runtime.GOOS == "darwin" {
-		return "this Mac"
-	}
-	return "this computer"
-}
+// Here is this computer in a sentence, as a sign-in's card names it too.
+func Here() string { return signin.Computer(runtime.GOOS) }
 
 // Where is a machine in a sentence: its name, or this computer.
 func Where(host string) string {

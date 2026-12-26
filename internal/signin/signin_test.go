@@ -19,3 +19,13 @@ func TestGroupVariables(t *testing.T) {
 		}
 	}
 }
+
+// One wording for the machine in every place: a Mac is "this Mac", and
+// Windows is "this computer" like Linux, as the rest of the app says it.
+func TestComputer(t *testing.T) {
+	for goos, want := range map[string]string{"darwin": "this Mac", "windows": "this computer", "linux": "this computer", "": "this computer"} {
+		if got := Computer(goos); got != want {
+			t.Errorf("Computer(%q) = %q, want %q", goos, got, want)
+		}
+	}
+}

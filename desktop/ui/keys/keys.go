@@ -19,6 +19,7 @@ const (
 	Palette       Action = "palette"
 	Agents        Action = "agents"
 	GoFile        Action = "go-file"
+	FindInFiles   Action = "find-in-files"
 	Shortcuts     Action = "shortcuts"
 	Settings      Action = "settings"
 	Attention     Action = "attention"
@@ -98,13 +99,17 @@ var table = func() []chord {
 // (go): there Ctrl+P belongs to the program in the terminal, and
 // Ctrl+Shift+P is Peers.
 //
+// Finding text in the files is ⌘⇧F on macOS, as in editors, and elsewhere
+// Ctrl+Shift+R: there Ctrl+Shift+F is Find, and Ctrl+R is what searches in
+// every shell, its history. No editor key is lost to it.
+//
 // back is ⌘⌫ on macOS, and elsewhere Ctrl+Shift+` as Ctrl+Shift+Backspace
 // is taken on some desktops (it works where it isn't).
 func (m Map) chords() []chord {
 	if m.Mac {
-		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"}, chord{GoFile, false, ui.KeyP, "P", "P"})
+		return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackspace, "⌫", "Backspace"}, chord{GoFile, false, ui.KeyP, "P", "P"}, chord{FindInFiles, true, ui.KeyF, "F", "F"})
 	}
-	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"}, chord{GoFile, false, ui.KeyG, "G", "G"})
+	return append(table[:len(table):len(table)], chord{Back, false, ui.KeyBackquote, "`", "`"}, chord{Back, false, ui.KeyBackspace, "Backspace", "Backspace"}, chord{GoFile, false, ui.KeyG, "G", "G"}, chord{FindInFiles, false, ui.KeyR, "R", "R"})
 }
 
 // Map is the table on one platform.
@@ -244,7 +249,8 @@ func (m Map) Sheet() []Group {
 	return []Group{
 		{"Go to", []Item{
 			{k(Agents), "An agent (type to find one of its windows too)"},
-			{k(GoFile), "A file of this agent's project, by its name (name:12 for a line)"},
+			{k(GoFile), "Find a file of this agent's project by its name (name:12 for a line)"},
+			{k(FindInFiles), "Find text in the files of this agent's project"},
 			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
 			{k(Attention), "The next agent that needs you"},
 			{k(Notices), "The messages in the window's corner: again for the one before, Tab for their buttons, Esc closes one"},

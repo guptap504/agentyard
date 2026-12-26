@@ -33,6 +33,7 @@ type Shell struct {
 	turn  int
 	note  notifier
 	files *files // the project last gone through by name
+	text  *texts // and the one last searched for a text
 	// The window's own parts, for the keyboard (toControls).
 	side, head, toggle ui.Element
 }
@@ -136,6 +137,7 @@ func (sh *Shell) window() {
 	a.Overlay("palette", sh.palette, app.Asked(a.Palette))
 	a.Overlay("switcher", sh.switcher, app.Asked(a.Switcher))
 	a.Overlay("files", sh.goFile, app.Asked(a.Files))
+	a.Overlay("find in files", sh.findInFiles, app.Asked(a.FindInFiles))
 }
 
 // switcher is every agent and window, over the window.

@@ -153,6 +153,14 @@ func (a *App) Key(mods ui.Modifiers, key ui.Key) bool {
 	return true
 }
 
+// pick opens one of the lists over the window in the others' place, or
+// closes it if it's the one open.
+func (a *App) pick(list *ui.Signal[bool]) {
+	for _, l := range []*ui.Signal[bool]{a.Palette, a.Switcher, a.Files, a.FindInFiles} {
+		l.Set(l == list && !l.Peek())
+	}
+}
+
 // Do does an action, as its key does.
 func (a *App) Do(act keys.Action) {
 	if q := a.SignIn.Peek(); act == keys.CloseWindow && q != nil && q.Run.Peek() != nil {
@@ -177,26 +185,19 @@ func (a *App) Do(act keys.Action) {
 		a.Show(View{Kind: k})
 	}
 	switch act {
-	case keys.Palette:
-		a.Switcher.Set(false)
-		a.Files.Set(false)
-		a.Palette.Set(!a.Palette.Peek())
-	case keys.Agents:
-		a.Palette.Set(false)
-		a.Files.Set(false)
-		a.Switcher.Set(!a.Switcher.Peek())
-	case keys.GoFile:
+	case keys.Palette, keys.Agents:
+		a.pick(map[keys.Action]*ui.Signal[bool]{keys.Palette: a.Palette, keys.Agents: a.Switcher}[act])
+	case keys.GoFile, keys.FindInFiles:
+		list := map[keys.Action]*ui.Signal[bool]{keys.GoFile: a.Files, keys.FindInFiles: a.FindInFiles}[act]
 		switch x := a.PeekAgent(v.Agent); {
-		case a.Files.Peek():
-			a.Files.Set(false)
+		case list.Peek():
+			list.Set(false)
 		case v.Kind != Agent || x == nil:
 			a.Hint(noAgent, "Files are found in the project of the one on screen.")
 		case !CanEdit(x):
 			a.Hint(v.Agent+" has no project folder", "")
 		default:
-			a.Palette.Set(false)
-			a.Switcher.Set(false)
-			a.Files.Set(true)
+			a.pick(list)
 		}
 	case keys.Shortcuts:
 		a.Shortcuts.Set(true)

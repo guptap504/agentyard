@@ -46,12 +46,26 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.App.AgentSettings.Set(nil)
 			r.Settle()
 		},
-		"editor":       func(r *uitest.Rig) { r.App.ShowPane("web", app.Editor); r.Settle(); r.Advance(time.Second) },
-		"canvas":       func(r *uitest.Rig) { r.App.ShowPane("web", app.Canvas); r.Settle(); r.Advance(time.Second) },
-		"find":         func(r *uitest.Rig) { r.Go("web"); r.Press(keys.Find); r.Settle() },
-		"palette":      func(r *uitest.Rig) { r.Press(keys.Palette); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
-		"switcher":     func(r *uitest.Rig) { r.Press(keys.Agents); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
-		"gofile":       func(r *uitest.Rig) { r.Go("web"); r.Press(keys.GoFile); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
+		"editor":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Editor); r.Settle(); r.Advance(time.Second) },
+		"canvas":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Canvas); r.Settle(); r.Advance(time.Second) },
+		"find":     func(r *uitest.Rig) { r.Go("web"); r.Press(keys.Find); r.Settle() },
+		"palette":  func(r *uitest.Rig) { r.Press(keys.Palette); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
+		"switcher": func(r *uitest.Rig) { r.Press(keys.Agents); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
+		"gofile":   func(r *uitest.Rig) { r.Go("web"); r.Press(keys.GoFile); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
+		"find in files": func(r *uitest.Rig) {
+			r.Go("web")
+			r.Press(keys.FindInFiles)
+			r.Type("login")
+			r.Settle()
+			r.Key(0, ui.KeyEscape)
+			r.Settle()
+		},
+		"find in files, searching": func(r *uitest.Rig) { // the window closes on a search under way
+			r.Go("web")
+			r.Press(keys.FindInFiles)
+			r.Type("login")
+			r.Frame()
+		},
 		"shortcuts":    func(r *uitest.Rig) { r.Press(keys.Shortcuts); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
 		"settings app": func(r *uitest.Rig) { r.Press(keys.Settings); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
 		"messages":     func(r *uitest.Rig) { r.Press(keys.ViewMessages); r.Settle() },

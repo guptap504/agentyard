@@ -692,7 +692,7 @@ func TestEditorSideFitsItsNarrowest(t *testing.T) {
 		if count.Ellipsis || count.Cut || count.Rect.X+count.Rect.W > changes.Rect.X+changes.Rect.W+0.5 {
 			t.Errorf("%d changes: the count is cut, or out of its tab: %v in %v", n, count.Rect, changes.Rect)
 		}
-		for _, label := range []string{"Go to a file by its name", "List the folders again"} {
+		for _, label := range []string{"Find a file by its name", "List the folders again"} {
 			if b := box(label, ""); b.Shown.W < b.Rect.W-0.5 || b.Rect.W < 24 {
 				t.Errorf("%d changes: %q is %.1f wide and shows %.1f", n, label, b.Rect.W, b.Shown.W)
 			}

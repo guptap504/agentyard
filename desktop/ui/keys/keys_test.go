@@ -24,6 +24,12 @@ func TestKeys(t *testing.T) {
 		{mac, ui.Super, ui.KeyP, GoFile},
 		{mac, ui.Ctrl, ui.KeyP, ""},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyG, GoFile},
+		{mac, ui.Super | ui.Shift, ui.KeyF, FindInFiles},
+		{mac, ui.Super, ui.KeyF, Find},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyR, FindInFiles},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyF, Find},
+		{pc, ui.Ctrl, ui.KeyR, ""}, // the shell's search of its history
+		{mac, ui.Super | ui.Shift, ui.KeyR, ""},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyP, ViewPeers},
 		{pc, ui.Ctrl, ui.KeyP, ""}, // the line before, in every shell
 		{pc, ui.Ctrl | ui.Shift, ui.KeyK, Palette},
@@ -76,9 +82,29 @@ func TestAccelerators(t *testing.T) {
 	for a, want := range map[Action][2]string{
 		Palette: {"Cmd+K", "Ctrl+Shift+K"}, NextWindow: {"", ""}, Back: {"", ""}, Find: {"", "Ctrl+Shift+F"},
 		Shortcuts: {"", "Ctrl+Shift+/"}, ViewHome: {"Cmd+Shift+A", "Ctrl+Shift+A"}, "none": {"", ""},
+		GoFile: {"Cmd+P", "Ctrl+Shift+G"}, FindInFiles: {"Cmd+Shift+F", "Ctrl+Shift+R"},
 	} {
 		if got := [2]string{mac.Accelerator(a), pc.Accelerator(a)}; got != want {
 			t.Errorf("%s: %q, want %q", a, got, want)
+		}
+	}
+}
+
+// The sheet says "find" where a file or a text is found, for one who looks
+// for the key by that word.
+func TestSheetSaysFind(t *testing.T) {
+	for _, m := range []Map{{Mac: true}, {}} {
+		found := 0
+		for _, it := range m.Sheet()[0].Items {
+			if len(it.Keys) == 1 && (it.Keys[0] == m.Label(GoFile) || it.Keys[0] == m.Label(FindInFiles)) {
+				found++
+				if !strings.HasPrefix(it.Text, "Find ") {
+					t.Errorf("%s: %q", it.Keys[0], it.Text)
+				}
+			}
+		}
+		if found != 2 {
+			t.Errorf("mac %v: %d of the two keys that find are under Go to", m.Mac, found)
 		}
 	}
 }

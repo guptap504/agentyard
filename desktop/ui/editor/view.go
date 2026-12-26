@@ -52,7 +52,7 @@ func (x *session) view() {
 	ui.Watch(x.a.OpenFile.Get, func(f, _ *app.OpenFile) {
 		if f != nil && f.Agent == x.agent {
 			x.a.OpenFile.Set(nil)
-			x.openAt(f.Path, f.Line)
+			x.openAt(f.Path, f.Line, f.Col, f.Len)
 		}
 	})
 	// Whether git may write follows the agent's turns, which change no file.
@@ -138,7 +138,7 @@ func (x *session) sideView() {
 			})
 			ui.Spacer()
 			ui.Show(func() bool { return x.side.Get() == 0 }, func() {
-				kit.IconButton(kit.XS, icon.Search, "Go to a file by its name", x.a.Keys.Label(keys.GoFile), func() { x.a.Do(keys.GoFile) })
+				kit.IconButton(kit.XS, icon.Search, "Find a file by its name", x.a.Keys.Label(keys.GoFile), func() { x.a.Do(keys.GoFile) })
 				kit.IconButton(kit.XS, icon.RefreshCw, "List the folders again", "", x.relist)
 			})
 		})

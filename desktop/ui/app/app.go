@@ -98,6 +98,7 @@ type App struct {
 	Palette         *ui.Signal[bool]           // the shell
 	Switcher        *ui.Signal[bool]           // the shell
 	Files           *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
+	FindInFiles     *ui.Signal[bool]           // the shell: a text in those files
 
 	// Setup is this computer being set up again (CheckAgain): one at a time,
 	// whichever form asked, and it goes on when that closes. SetUp is what
@@ -179,9 +180,12 @@ func (a *App) CheckAgain() {
 
 // OpenFile opens a file of an agent's project in its editor, at a line (from
 // 1, 0 none). Path is relative to the project's folder, with forward slashes.
+// Col is where in the line the caret goes and Len what's selected from there,
+// in bytes: a text that was found.
 type OpenFile struct {
 	Agent, Path string
 	Line        int
+	Col, Len    int
 }
 
 // LauncherPrefs is the launcher's shortcut, the one key the app takes in
@@ -215,7 +219,7 @@ func New(o Options) *App {
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery

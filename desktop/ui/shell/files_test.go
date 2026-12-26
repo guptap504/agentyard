@@ -17,7 +17,7 @@ func TestGoToAFile(t *testing.T) {
 	r.Go("web")
 	r.Press(keys.GoFile)
 	r.Settle()
-	r.Has("Go to a file", "Files")
+	r.Has("Find a file", "Files")
 	r.Shots("go-file")
 	r.Type("readme")
 	r.Settle()

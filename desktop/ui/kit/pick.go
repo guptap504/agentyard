@@ -27,6 +27,19 @@ type Pick struct {
 	// Key sees each key first: a dialog keeps the window's shortcuts from
 	// what's under it, and the one that opened this closes it.
 	Key func(mods ui.Modifiers, key ui.Key) bool
+
+	// Search, unless nil, is the search itself, which Dialog then leaves as
+	// it was the last time: selected, to type over or go on from.
+	Search *ui.Signal[string]
+	// Tools draws after the search field, in its row: a search's options.
+	// field gives the keyboard back to the field.
+	Tools func(field func())
+	// Fresh, unless nil, changes as the list becomes another without the
+	// search having changed (what was looked for has come): its first row
+	// is the one Enter takes again.
+	Fresh func() int
+	// Width is Dialog's panel's, 512 unless set.
+	Width float32
 }
 
 // PickGroup is a titled part of the list.
@@ -39,11 +52,14 @@ type PickGroup struct {
 type PickItem struct {
 	ID     string // its own among all the rows
 	Title  string
-	Label  string  // what it's called aloud, where the title needs its badge to say which ("": the title)
-	Mark   string  // text after the title: "here"
-	Badge  string  // a small box, with BadgeIcon
-	Detail string  // muted, cut short
-	Hint   string  // at the end: a shortcut, a state
+	Label  string // what it's called aloud, where the title needs its badge to say which ("": the title)
+	Mark   string // text after the title: "here"
+	Badge  string // a small box, with BadgeIcon
+	Detail string // muted, cut short
+	Hint   string // at the end: a shortcut, a state
+	// Spans is Detail in runs of their own look, as a line with what was
+	// found in it marked, in code's letters; DotKey changes with them.
+	Spans  []ui.Span
 	Icon   *ui.SVG // before the title, or
 	Dot    func()  // what draws in its place
 	DotKey string  // changes with what Dot draws
@@ -55,6 +71,10 @@ type PickItem struct {
 func (it PickItem) key() string {
 	return strings.Join([]string{it.ID, it.Title, it.Label, it.Mark, it.Badge, it.Detail, it.Hint, it.DotKey}, "\x1f")
 }
+
+// chosenMark starts what a kept search is set to for the moment a row is
+// chosen (the row's value, as a combo box has it): no text typed has it.
+const chosenMark = "\x00chosen:"
 
 // Show makes it with its field focused; q is the search.
 func (p Pick) Show(q *ui.Signal[string]) {
@@ -75,8 +95,17 @@ func (p Pick) Show(q *ui.Signal[string]) {
 		}
 		return out
 	}
-	// Choosing sets the field to the item's value: it's cleared at once.
+	// Choosing sets the field to the item's value: it's cleared at once, or
+	// with a search that's kept set back to what was typed.
 	var cb *ui.ComboboxParts
+	typed := q.Peek()
+	if p.Search != nil {
+		ui.Watch(q.Get, func(now, _ string) {
+			if !strings.HasPrefix(now, chosenMark) {
+				typed = now
+			}
+		})
+	}
 	placeholder := p.Placeholder
 	if p.PlaceholderOf != nil {
 		placeholder = ui.Untrack(p.PlaceholderOf)
@@ -85,15 +114,31 @@ func (p Pick) Show(q *ui.Signal[string]) {
 		ui.Icon(icon.Search).Style(I16, Muted)
 		cb = ui.ComboboxBase(q)
 		cb.Input.Label(p.Label).Placeholder(placeholder).Style(bareInput).Focus()
+		if n := len([]rune(q.Peek())); n > 0 {
+			cb.Input.SetTextSelection(0, n)
+		}
+		if p.Tools != nil {
+			p.Tools(func() { cb.Input.Focus() })
+		}
 	})
+	if p.Fresh != nil {
+		ui.Watch(p.Fresh, func(int, int) { cb.Suggest() })
+	}
 	cb.Inline(func(list ui.Element) {
 		list.Label(p.Label).Style(Wide, s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll))
 		ui.For(rows, func(r row) string { return r.head + "\x1e" + r.key() }, func(r row) {
 			if r.head != "" {
 				ui.Text(r.head).Style(s.Padding(8, 8, 4, 8), s.FontSize(12), s.FontWeight(s.Medium), Muted)
 			}
-			cb.Item(r.ID).Label(cmp.Or(r.Label, r.Title)).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
+			value := r.ID
+			if p.Search != nil {
+				value = chosenMark + r.ID
+			}
+			cb.Item(value).Label(cmp.Or(r.Label, r.Title)).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
 				OnClick(func() {
+					if p.Search != nil {
+						q.Set(typed)
+					}
 					if p.Chosen != nil {
 						p.Chosen()
 					}
@@ -122,7 +167,11 @@ func (p Pick) Show(q *ui.Signal[string]) {
 						ui.Text(r.Badge).Style(s.SingleLine(true))
 					})
 				}
-				ui.Text(r.Detail).Style(One, Grow, Small, s.Shrink(1e9))
+				if r.Spans != nil {
+					ui.Spans(r.Spans).Style(One, Grow, Small, Mono, s.Shrink(1e9))
+				} else {
+					ui.Text(r.Detail).Style(One, Grow, Small, s.Shrink(1e9))
+				}
 				if r.Hint != "" {
 					ui.Text(r.Hint).Style(Small, One, s.NoShrink(true), s.MaxWidth(240))
 				}
@@ -142,16 +191,22 @@ func (p Pick) Show(q *ui.Signal[string]) {
 }
 
 // Dialog shows it as a panel over the window while open is true, with an
-// empty search each time.
+// empty search each time unless the search is the caller's (Search).
 func (p Pick) Dialog(open *ui.Signal[bool]) {
-	q := ui.NewSignal("")
-	ui.Watch(open.Get, func(bool, bool) { q.Set("") })
+	q := p.Search
+	if q == nil {
+		q = ui.NewSignal("")
+		ui.Watch(open.Get, func(bool, bool) { q.Set("") })
+	}
+	if p.Width == 0 {
+		p.Width = 512
+	}
 	p.Chosen = func() { open.Set(false) }
 	const top = 120
 	size := ui.Current().Size()
 	ui.DialogBase(open, func(back, panel ui.Element) {
 		back.Style(s.Background(s.Hex("#0000001a")), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(top))
-		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(512), s.MaxWidth(s.Percent(94)), s.Padding(4), s.Gap(4),
+		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(p.Width), s.MaxWidth(s.Percent(94)), s.Padding(4), s.Gap(4),
 			s.Dynamic(func() s.Attr { return s.MaxHeight(min(420, size.Get().Height-top-12)) }))
 		if p.Key != nil {
 			panel.OnKey(func(e ui.KeyEvent) bool { return p.Key(e.Mods, e.Key) })

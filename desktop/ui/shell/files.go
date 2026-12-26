@@ -25,7 +25,8 @@ type files struct {
 // shownFiles is how many are listed: a longer list is searched further.
 const shownFiles = 100
 
-// goFile is ⌘P: a file of the project of the agent on screen, by its name.
+// goFile is ⌘P, "Find a file": a file of the project of the agent on screen,
+// by its name.
 func (sh *Shell) goFile() {
 	a := sh.a
 	turn := ui.NewSignal(0) // sh.files changed
@@ -74,7 +75,7 @@ func (sh *Shell) goFile() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Go to a file", PlaceholderOf: func() string { return "Go to a file in " + a.View.Get().Agent + "…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
+	pick := kit.Pick{Label: "Find a file", PlaceholderOf: func() string { return "Find a file in " + a.View.Get().Agent + " by its name…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
 		if x := sh.files; mods == 0 && key == ui.KeyEnter && x.all == nil && x.err == "" && search != "" {
 			x.enter = true
 			return true

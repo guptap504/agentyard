@@ -5,6 +5,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -43,10 +44,12 @@ type session struct {
 	wanted               *ui.Signal[int]  // counts the times one was asked for
 }
 
-// fileLine is a line (from 1) to go to in a file that's being opened.
+// fileLine is a line (from 1) to go to in a file that's being opened, and in
+// it a column with what's selected from there, in bytes.
 type fileLine struct {
-	path string
-	line int
+	path   string
+	line   int
+	col, n int
 }
 
 type refusal struct{ path, why string }
@@ -328,10 +331,11 @@ func (x *session) changed() {
 
 // ---- files
 
-// openAt opens a file at a line (from 1, 0 none). The path came from what a
-// program printed: the daemon keeps it inside the project, and says why when
-// it isn't a file there.
-func (x *session) openAt(p string, line int) {
+// openAt opens a file at a line (from 1, 0 none), with n bytes selected from
+// its column col: a text found there, if it's there still. The path came from
+// what a program printed: the daemon keeps it inside the project, and says
+// why when it isn't a file there.
+func (x *session) openAt(p string, line, col, n int) {
 	if p != "" {
 		p = path.Clean(p)
 	}
@@ -339,7 +343,7 @@ func (x *session) openAt(p string, line int) {
 		x.refuse("/", "That's the project's folder, not a file in it.")
 		return
 	}
-	x.line = fileLine{p, line}
+	x.line = fileLine{p, line, col, n}
 	x.openFile(p)
 }
 
@@ -381,7 +385,20 @@ func (x *session) show(d *doc) {
 	x.active.Set(slices.Index(x.docs.Peek(), d))
 	if l := x.line; l.path == d.path && l.line > 0 {
 		d.preview.Set(false)
-		d.st.GoTo(editor.Pos{Line: min(l.line, d.st.Buffer.Snapshot().LineCount()) - 1})
+		at := editor.Pos{Line: min(l.line, d.st.Buffer.Snapshot().LineCount()) - 1}
+		// The file may have changed since the text was found in it: the
+		// caret never goes past the line's end, or into a character.
+		text := strings.TrimRight(d.st.Buffer.Line(at.Line), "\r\n")
+		if end := l.col + l.n; at.Line == l.line-1 && l.col >= 0 && l.n >= 0 && end <= len(text) && utf8.ValidString(text[l.col:end]) && utf8.ValidString(text[:l.col]) {
+			at.Col = l.col
+			d.st.GoTo(at)
+			if l.n > 0 {
+				start := d.st.Buffer.Offset(at)
+				d.st.Select(start, start+l.n)
+			}
+		} else {
+			d.st.GoTo(at)
+		}
 	}
 	x.line = fileLine{}
 	d.look()

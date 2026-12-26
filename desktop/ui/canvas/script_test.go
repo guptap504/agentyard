@@ -9,7 +9,8 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 )
 
-// The page is told every key of the app but Find, on each platform.
+// The page is told every key of the app but Find, on each platform: finding
+// in the files too, which on macOS is on the same letter.
 func TestPageKnowsTheKeys(t *testing.T) {
 	for _, m := range []keys.Map{{Mac: true}, {}} {
 		var got struct{ Keys []key }
@@ -22,7 +23,8 @@ func TestPageKnowsTheKeys(t *testing.T) {
 			t.Errorf("mac %v: %d keys, want %d", m.Mac, len(got.Keys), want)
 		}
 		for i, k := range got.Keys {
-			if k.Key == "" && k.Code == "" || k.Key == "f" || k.Meta == k.Ctrl {
+			find := k.Key == "f" && k.Shift != m.Mac // ⌘F and Ctrl+Shift+F; ⌘⇧F finds in the files
+			if k.Key == "" && k.Code == "" || find || k.Meta == k.Ctrl {
 				t.Errorf("mac %v: key %d is %+v", m.Mac, i, k)
 			}
 		}

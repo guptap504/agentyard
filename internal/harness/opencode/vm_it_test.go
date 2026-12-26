@@ -29,6 +29,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const (
@@ -94,11 +95,7 @@ func TestITOpencodeVM(t *testing.T) {
 		}
 	}
 	const name = "smtest-ocv"
-	home, err := os.MkdirTemp("", "smov-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws := filepath.Join(home, "ws")
 	os.MkdirAll(ws, 0o755)
 	proj, _ := json.Marshal(map[string]any{"providers": map[string]any{"groq": map[string]any{"settings": map[string]any{"baseURL": "http://" + vmMockAddr + "/v1"}}}})

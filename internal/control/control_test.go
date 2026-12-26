@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -73,11 +73,7 @@ func (d *fakeDaemon) Deny(string) error { return nil }
 
 func serve(t *testing.T) (*fakeDaemon, string) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smc") // short: unix socket paths are capped
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -173,11 +169,7 @@ func TestDaemonOlder(t *testing.T) {
 // A daemon that takes connections and answers nothing is said to be stuck,
 // whatever is asked of it; one busy with a long request isn't.
 func TestStuckDaemon(t *testing.T) {
-	dir, err := os.MkdirTemp("", "ay") // short enough for a socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	l, err := net.Listen("unix", SocketPath(dir))
 	if err != nil {
 		t.Skip(err)
@@ -229,11 +221,7 @@ func TestStrangerAtTheSocket(t *testing.T) {
 		`{"jsonrpc":"2.0","id":1,"result":[1]}` + "\n": "isn't one this version knows",
 		"": "stopped, or is restarting",
 	} {
-		dir, err := os.MkdirTemp("", "ay")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer os.RemoveAll(dir)
+		dir := testkit.ShortDir(t)
 		l, err := net.Listen("unix", SocketPath(dir))
 		if err != nil {
 			t.Skip(err)

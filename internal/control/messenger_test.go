@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -39,11 +39,7 @@ func (d *messengerDaemon) SendFromUser(to, message string) (wire.Task, error) {
 }
 
 func TestMessengerCalls(t *testing.T) {
-	dir, err := os.MkdirTemp("", "smc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)

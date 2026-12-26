@@ -11,7 +11,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -799,10 +799,7 @@ func TestSSHCommandLine(t *testing.T) {
 }
 
 func TestStdio(t *testing.T) {
-	dir, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := testkit.ShortDir(t)
 	var out bytes.Buffer
 	code := Stdio(context.Background(), dir, strings.NewReader(""), &out, nil)
 	if code != ExitNoDaemon || !strings.HasPrefix(out.String(), "\n{") || !strings.Contains(out.String(), `"method":"link_error"`) || !strings.Contains(out.String(), "no agentyard daemon on this host") {
@@ -840,10 +837,7 @@ func TestStdio(t *testing.T) {
 	pw.Close()
 
 	// --autostart: the daemon is started, then its socket waited for.
-	dir2, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir2 := testkit.ShortDir(t)
 	var started int
 	start := func(context.Context) error {
 		started++
@@ -879,14 +873,6 @@ type syncBuf struct {
 
 func (s *syncBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
 func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
-
-func shortTemp(t *testing.T) (string, error) {
-	dir, err := os.MkdirTemp("", "lk-")
-	if err == nil {
-		t.Cleanup(func() { os.RemoveAll(dir) })
-	}
-	return dir, err
-}
 
 func TestAttachSSHArgs(t *testing.T) {
 	h := config.Host{Name: "devbox", URL: "ssh://me@devbox:2222", Agentyard: "~/bin/agentyard", Home: "/srv/sm home", SSHArgs: []string{"-i", "/k/id"}}

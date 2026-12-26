@@ -25,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // TestITOpencodeHostAsks runs the real pinned OpenCode unisolated under
@@ -46,11 +47,7 @@ func TestITOpencodeHostAsks(t *testing.T) {
 		t.Fatalf("%s is %q (%v), not the pinned OpenCode %s", bin, out, err, opencode.Version)
 	}
 	const name = "smtest-oca"
-	home, err := os.MkdirTemp("", "smoa-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws := filepath.Join(home, "ws")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(filepath.Join(home, "runtime", "bin"), 0o755)

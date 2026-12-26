@@ -58,17 +58,6 @@ func (fc *fakeCall) drop() { fc.c.Close() }
 
 type handler func(fc *fakeCall) (any, *wire.Error)
 
-// shortDir is a temp dir short enough for a unix socket path (macOS caps
-// them at 104 bytes; t.TempDir() is long).
-func shortDir(t *testing.T) string {
-	dir, err := os.MkdirTemp("", "smg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	return dir
-}
-
 func newFakeBroker(t *testing.T, dir string) *fakeBroker {
 	return newFakeBrokerAt(t, filepath.Join(dir, "a.sock"))
 }

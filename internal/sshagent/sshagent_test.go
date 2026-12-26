@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/testkit"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 )
@@ -105,11 +106,7 @@ func newHarness(t *testing.T) *harness {
 	ring := agent.NewKeyring()
 	ring.Add(agent.AddedKey{PrivateKey: ka, Comment: "allowed"})
 	ring.Add(agent.AddedKey{PrivateKey: kb, Comment: "other"})
-	dir, err := os.MkdirTemp("", "sa")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	h.upstream = filepath.Join(dir, "up.sock")
 	ln, err := net.Listen("unix", h.upstream)
 	if err != nil {

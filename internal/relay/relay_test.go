@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // echo serves ln, answering each line with prefix + the line.
@@ -65,11 +66,7 @@ func freePort(t *testing.T) int {
 }
 
 func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
-	dir, err := os.MkdirTemp("", "relay") // short: a socket path has a length limit
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	agentSock := filepath.Join(dir, "agent.sock")
 	hookLn, err := net.Listen("unix", agentSock)
 	if err != nil {
@@ -151,11 +148,7 @@ func TestRelayCarriesHooksEgressAndPorts(t *testing.T) {
 // the running relay's agent socket where it is: removing it would cut
 // the agent's hooks and MCP off from the daemon.
 func TestASecondGuestLeavesTheSocket(t *testing.T) {
-	dir, err := os.MkdirTemp("", "relay")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	old := GuestSSH
 	GuestSSH = filepath.Join(dir, "gs.sock")
 	defer func() { GuestSSH = old }()

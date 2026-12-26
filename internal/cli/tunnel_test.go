@@ -17,16 +17,14 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func TestRexTunnel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows forwards no sockets: tunnel_pipe_test.go")
 	}
-	home, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testkit.ShortDir(t)
 	env := testEnv(t, home, t.TempDir(), nil)
 	var runs [][]string
 	var lns []net.Listener
@@ -95,15 +93,6 @@ func TestRexTunnel(t *testing.T) {
 	}
 }
 
-// shortTemp is a temp folder with a path short enough for a unix socket.
-func shortTemp(t *testing.T) (string, error) {
-	dir, err := os.MkdirTemp("", "smt")
-	if err == nil {
-		t.Cleanup(func() { os.RemoveAll(dir) })
-	}
-	return dir, err
-}
-
 // TestLeftoverTunnelStopped: a tunnel's ssh left by an app that was
 // killed is stopped before a new one starts, and a process that merely
 // reuses its pid is not.
@@ -111,10 +100,7 @@ func TestLeftoverTunnelStopped(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows forwards no sockets: there's no ssh -L to leave over")
 	}
-	home, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testkit.ShortDir(t)
 	local := tunnelSocket(home, "devbox")
 	os.MkdirAll(filepath.Dir(local), 0o700)
 	// start runs a process with args on its command line; the channel
@@ -165,10 +151,7 @@ func TestReachAfterADrop(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows forwards no sockets")
 	}
-	home, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testkit.ShortDir(t)
 	old, wait := tunnelRun, tunnelWait
 	t.Cleanup(func() { tunnelRun, tunnelWait = old, wait })
 	tunnelWait = 100 * time.Millisecond
@@ -177,6 +160,7 @@ func TestReachAfterADrop(t *testing.T) {
 	tunnelRun = func(ctx context.Context, args []string, stderr *strings.Builder) (*exec.Cmd, error) {
 		runs++
 		local, _, _ := strings.Cut(args[slices.Index(args, "-L")+1], ":")
+		var err error
 		if ln, err = net.Listen("unix", local); err != nil {
 			return nil, err
 		}
@@ -228,10 +212,7 @@ func TestRemovedHostsTunnelEnds(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows forwards no sockets: tunnel_pipe_test.go")
 	}
-	home, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := testkit.ShortDir(t)
 	env := testEnv(t, home, t.TempDir(), nil)
 	if err := config.SetHost(config.MeshFile(home), env.UserHome, config.Host{Name: "devbox", URL: "ssh://me@devbox", Home: "~/.agentyard-abc123"}); err != nil {
 		t.Fatal(err)

@@ -4,23 +4,19 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // Without a daemon, the unisolated agents that may run are those with a
 // session in Rex, not all of them; if Rex can't tell, any of them may.
 func TestOfflineUnisolated(t *testing.T) {
-	dir, err := os.MkdirTemp("", "ay") // short: a socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	sock := filepath.Join(dir, "rx.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {

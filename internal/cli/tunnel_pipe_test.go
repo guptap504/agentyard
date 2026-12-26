@@ -25,6 +25,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // standInSSH is what this test program does as ssh: it runs the command it's
@@ -105,10 +106,7 @@ type devbox struct {
 
 func newDevbox(t *testing.T) *devbox {
 	t.Helper()
-	dir, err := shortTemp(t)
-	if err != nil {
-		t.Fatal(err)
-	}
+	dir := testkit.ShortDir(t)
 	d := &devbox{t: t, dir: dir, sock: filepath.Join(dir, "rex.sock"), more: map[chan []byte]bool{}}
 	ln, err := net.Listen("unix", d.sock)
 	if err != nil {
@@ -166,10 +164,7 @@ func (d *devbox) got() string { d.mu.Lock(); defer d.mu.Unlock(); return d.typed
 
 // gui is the app's, with devbox in its mesh.
 func (d *devbox) gui() (*GUI, Target) {
-	home, err := shortTemp(d.t)
-	if err != nil {
-		d.t.Fatal(err)
-	}
+	home := testkit.ShortDir(d.t)
 	os.WriteFile(config.MeshFile(home), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
 	g := &GUI{b: newUIBackend(testEnv(d.t, home, d.t.TempDir(), nil))}
 	d.t.Cleanup(g.tunnels.close)

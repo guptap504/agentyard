@@ -45,6 +45,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -84,11 +85,7 @@ func TestITCopilotHost(t *testing.T) {
 		t.Skip("no rex on PATH")
 	}
 	const name, lead = "smtest-coph", "smtest-coph-l"
-	home, err := os.MkdirTemp("", "smtc-") // short: socket paths must fit in 104 bytes
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	// Its package unpacked once, where the agent's launch looks (UserHome).
 	warm := exec.Command(bin, "--version")
 	warm.Env = append(os.Environ(), "COPILOT_AUTO_UPDATE=false", "COPILOT_HOME="+filepath.Join(home, "probe"), "COPILOT_CACHE_HOME="+filepath.Join(home, copilot.HostCache))
@@ -640,11 +637,7 @@ type itRex struct{ addr string }
 
 func startITRex(t *testing.T) itRex {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smtr-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "rx.sock")
 	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
 	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))

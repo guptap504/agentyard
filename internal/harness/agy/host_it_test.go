@@ -25,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -71,11 +72,7 @@ func TestITAgyHost(t *testing.T) {
 	}
 
 	const name, lead = "smtest-agyh", "smtest-agyh-l"
-	home, err := os.MkdirTemp("", "smth-") // short: socket paths must fit in 104 bytes
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws, ws2 := filepath.Join(home, "ws"), filepath.Join(home, "ws2")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(ws2, 0o755)

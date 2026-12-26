@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -27,7 +28,7 @@ type hookEnv struct {
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
-	dir := shortDir(t)
+	dir := testkit.ShortDir(t)
 	e := &hookEnv{t: t, dir: dir, sock: filepath.Join(dir, "a.sock"), state: filepath.Join(dir, "state"), tty: "/dev/pts/7"}
 	if err := os.Mkdir(e.state, 0o700); err != nil {
 		t.Fatal(err)

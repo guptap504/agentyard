@@ -7,15 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func TestSocketFileDeleted(t *testing.T) {
 	Every = 10 * time.Millisecond
-	dir, err := os.MkdirTemp("", "ay") // short enough for a socket's path
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	path := filepath.Join(dir, "s.sock")
 	l, err := Unix(path)
 	if err != nil {

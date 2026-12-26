@@ -38,6 +38,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -137,11 +138,7 @@ func TestITCopilotSandbox(t *testing.T) {
 	case spec.IsolationGVisor:
 		name, lead = "smtest-copg", "smtest-copg-l"
 	}
-	home, err := os.MkdirTemp("", "smtd-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws, ws2 := filepath.Join(home, "ws"), filepath.Join(home, "ws2")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(ws2, 0o755)

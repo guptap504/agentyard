@@ -63,11 +63,7 @@ func TestITAgy(t *testing.T) {
 		t.Skip("no rex on PATH")
 	}
 	const name, lead = "smtest-agy-1", "smtest-agy-l"
-	home, err := os.MkdirTemp("", "smta-") // short: socket paths must fit in 104 bytes
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws, ws2 := filepath.Join(home, "ws"), filepath.Join(home, "ws2")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(ws2, 0o755)
@@ -417,11 +413,7 @@ type itRex struct{ addr string }
 
 func startITRex(t *testing.T) itRex {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smtr-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "rx.sock")
 	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
 	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))

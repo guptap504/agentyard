@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"net"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -18,11 +18,7 @@ import (
 // caps unix socket paths at 104 bytes, and t.TempDir() is long.
 func withShortDir(t *testing.T) option {
 	return func(_ *harness, c *Config) {
-		dir, err := os.MkdirTemp("", "sm")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { os.RemoveAll(dir) })
+		dir := testkit.ShortDir(t)
 		c.Dir = dir
 	}
 }

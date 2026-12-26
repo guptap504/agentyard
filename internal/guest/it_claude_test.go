@@ -13,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 type recorder struct {
@@ -50,7 +51,7 @@ func TestITClaude(t *testing.T) {
 	}
 	_, here, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(here), "..", "..")
-	dir := shortDir(t)
+	dir := testkit.ShortDir(t)
 	guestDir := filepath.Join(dir, "guest")
 	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(guestDir, "agentyard"), "./cmd/agentyard")
 	build.Dir = repo

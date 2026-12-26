@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/update"
 	"io"
 	"net"
 	"os"
@@ -18,6 +17,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/update"
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/checkpoint"
@@ -181,11 +182,7 @@ func serveLife(t *testing.T, f *fixture) (*lifeDaemon, *int) {
 	was := processAlive
 	processAlive = func(pid int) bool { return pid != 42 && was(pid) }
 	t.Cleanup(func() { processAlive = was })
-	dir, err := os.MkdirTemp("", "smlc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	d := &lifeDaemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Stopped, Inbox: &registry.Inbox{}},
 		"frontend": {State: state.Stopped, Inbox: &registry.Inbox{}},

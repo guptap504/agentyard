@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -29,7 +30,7 @@ type mcpEnv struct {
 }
 
 func newMCPEnv(t *testing.T) *mcpEnv {
-	b := newFakeBroker(t, shortDir(t))
+	b := newFakeBroker(t, testkit.ShortDir(t))
 	e := newMCPEnvAt(t, b.path)
 	e.b = b
 	return e

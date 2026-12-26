@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // stubSwap stands in for the daemon's swap proxy: the agent gets a
@@ -81,11 +82,7 @@ func TestITClaudeHostKey(t *testing.T) {
 
 func runHostKey(t *testing.T, bin, exe, user, mode string) {
 	const name, lead = "smtest-clh", "smtest-clh-l"
-	home, err := os.MkdirTemp("", "smcl-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(home) })
+	home := testkit.ShortDir(t)
 	ws, ws2 := filepath.Join(home, "ws"), filepath.Join(home, "ws2")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(ws2, 0o755)
@@ -238,11 +235,7 @@ peers:
 
 func startITRex(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smtr-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "rx.sock")
 	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
 	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))

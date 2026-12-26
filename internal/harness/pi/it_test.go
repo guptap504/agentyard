@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -426,11 +427,7 @@ func (it *itRun) audit() {
 
 func startITRex(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smtr-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "rx.sock")
 	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
 	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))

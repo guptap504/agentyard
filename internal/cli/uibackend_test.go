@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/update"
 )
@@ -340,11 +341,7 @@ func TestAddFolderGone(t *testing.T) {
 // opens one for every daemon that comes, for as long as it runs.
 func TestEventsLeaveNothing(t *testing.T) {
 	f := newFixture(t)
-	dir, err := os.MkdirTemp("", "smev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
 	b := newUIBackend(f.env)
 	ctx, quit := context.WithCancel(context.Background()) // the app's

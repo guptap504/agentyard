@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // progressDaemon is a fakeDaemon that streams progress from a Hub.
@@ -23,11 +23,7 @@ func (d progressDaemon) SubscribeEvents(agents []string) (<-chan progress.Event,
 
 func serveDaemon(t *testing.T, d Daemon) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -107,11 +103,7 @@ func TestEventsUnsupported(t *testing.T) {
 // The daemon going away ends the stream with an error.
 func TestEventsDaemonGone(t *testing.T) {
 	hub := &progress.Hub{}
-	dir, err := os.MkdirTemp("", "smc")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)

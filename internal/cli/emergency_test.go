@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -80,11 +80,7 @@ func (d *phase3Daemon) Defer(t string) error { d.note("defer " + t); return nil 
 
 func servePhase3(t *testing.T, f *fixture) *phase3Daemon {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smp3")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", control.SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)

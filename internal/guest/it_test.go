@@ -19,6 +19,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -40,7 +41,7 @@ func TestIT(t *testing.T) {
 	repo := filepath.Join(filepath.Dir(here), "..", "..")
 	mkagent := filepath.Join(repo, "internal", "guest", "testdata", "vm", "mkagent.sh")
 
-	dir := shortDir(t)
+	dir := testkit.ShortDir(t)
 	guestDir := filepath.Join(dir, "guest")
 	build := exec.Command("go", "build", "-trimpath", "-o", filepath.Join(guestDir, "agentyard"), "./cmd/agentyard")
 	build.Dir = repo

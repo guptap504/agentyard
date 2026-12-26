@@ -3,14 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/update"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
+	"github.com/guptap504/agentyard/internal/update"
 
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
@@ -80,11 +81,7 @@ func (d *eventDaemon) Restart(ctx context.Context, a string) error {
 
 func serveEvents(t *testing.T, f *fixture) *eventDaemon {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "smev")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	dir := testkit.ShortDir(t)
 	d := &eventDaemon{lifeDaemon: &lifeDaemon{fakeDaemon: fakeDaemon{
 		"backend":  {State: state.Stopped, Inbox: &registry.Inbox{}},
 		"frontend": {State: state.Stopped, Inbox: &registry.Inbox{}},
@@ -341,11 +338,7 @@ func TestUpEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer b.Close()
-	dir, err := os.MkdirTemp("", "smee")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", control.SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)

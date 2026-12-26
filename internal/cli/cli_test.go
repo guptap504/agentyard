@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"net"
 	"os"
 	"path/filepath"
@@ -15,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/testkit"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -518,11 +519,7 @@ func TestStatusAndHandOver(t *testing.T) {
 	if code := f.run("status"); code != 0 || !strings.HasPrefix(f.out.String(), "daemon: not running (it starts on demand") || !strings.Contains(f.out.String(), "backend         project       unknown") || !strings.Contains(f.out.String(), "lead            orchestrator  unknown") {
 		t.Fatalf("status with no daemon: %d %q %q", code, f.out, f.err)
 	}
-	dir, err := os.MkdirTemp("", "smcli") // short: unix socket paths are capped
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	ln, err := net.Listen("unix", control.SocketPath(dir))
 	if err != nil {
 		t.Fatal(err)

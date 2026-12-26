@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -121,7 +122,7 @@ func waitListenerGone(t *testing.T, path string) {
 // the old listener would delete the new socket, so every guest dial after
 // it fails ("connection reset" through the smolvm socket bridge).
 func TestRealBrokerStopFreesPath(t *testing.T) {
-	dir := shortDir(t)
+	dir := testkit.ShortDir(t)
 	for i := range 20 {
 		sock, stop := startRealBroker(t, dir, broker.Options{})
 		stop()
@@ -145,7 +146,7 @@ func TestRealBrokerStopFreesPath(t *testing.T) {
 }
 
 func TestRealBrokerHookAndTools(t *testing.T) {
-	dir := shortDir(t)
+	dir := testkit.ShortDir(t)
 	sock, _ := startRealBroker(t, dir, broker.Options{ProgressEvery: 200 * time.Millisecond})
 	state := filepath.Join(dir, "state")
 	os.Mkdir(state, 0o700)

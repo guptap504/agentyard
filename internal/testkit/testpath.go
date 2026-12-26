@@ -110,3 +110,16 @@ func Sh(t testing.TB) string {
 	}
 	return sh
 }
+
+// ShortDir is a temp folder, removed after the test, with a path short
+// enough for a Unix socket in it: macOS caps a socket's path at 104
+// bytes, and t.TempDir() is long.
+func ShortDir(t testing.TB) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}

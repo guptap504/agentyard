@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // tinyPNG is an 1x1 image.
@@ -84,11 +86,7 @@ func TestWindowRex(t *testing.T) {
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}
-	dir, err := os.MkdirTemp("", "ayw-") // a unix socket path stays short
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
+	dir := testkit.ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "r.sock")
 	if runtime.GOOS == "windows" {
 		addr = "npipe:////./pipe/" + filepath.Base(dir)
@@ -124,6 +122,7 @@ func TestWindowRex(t *testing.T) {
 			t.Fatalf("%v: %s", err, out)
 		}
 		var res []byte
+		var err error
 		for end := time.Now().Add(90 * time.Second); ; time.Sleep(100 * time.Millisecond) {
 			if res, err = os.ReadFile(filepath.Join(d, "result")); err == nil {
 				break

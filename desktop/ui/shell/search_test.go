@@ -26,6 +26,14 @@ func asked(r *uitest.Rig) (out []coretest.Search) {
 	return out
 }
 
+// optionKeys is how the options' keys are written here.
+func optionKeys(r *uitest.Rig) string {
+	if r.App.Keys.Mac {
+		return "⌥⌘"
+	}
+	return "Alt+"
+}
+
 // ⌘⇧F finds a text in the files of the project on screen as it's typed, and
 // opens the line chosen in the editor with what was found selected.
 func TestFindInFiles(t *testing.T) {
@@ -36,7 +44,7 @@ func TestFindInFiles(t *testing.T) {
 	r.Has("Find in files", "Type a text to find in the files of this project.")
 	r.Type("l")
 	r.Settle()
-	r.Has("Type another letter: one alone is found only as a whole word (⌥⌘W).")
+	r.Has("Type another letter: one alone is found only as a whole word (" + optionKeys(r) + "W).")
 	if n := len(r.Daemon.Searched()); n != 0 {
 		t.Errorf("%d searches for nothing and for one letter", n)
 	}
@@ -132,7 +140,10 @@ func TestFindInFilesOptions(t *testing.T) {
 	r.Type("login")
 	r.Settle()
 	r.Has("2 matches")
-	option := ui.Alt | ui.Super
+	option := ui.Alt
+	if r.App.Keys.Mac {
+		option |= ui.Super
+	}
 	r.Key(option, ui.KeyC) // capitals count
 	r.Settle()
 	r.Has("No matches.")
@@ -200,7 +211,7 @@ func TestFindInFilesOptions(t *testing.T) {
 	r.Key(option, ui.KeyC)
 	r.Type("e")
 	r.Settle()
-	r.Has("Type another letter: one alone is found only as a whole word (⌥⌘W).")
+	r.Has("Type another letter: one alone is found only as a whole word (" + optionKeys(r) + "W).")
 	r.Key(option, ui.KeyW)
 	r.Settle()
 	r.Has("deploy.sh:2", "set -e", "1 match")

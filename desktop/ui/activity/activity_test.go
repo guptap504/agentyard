@@ -107,3 +107,44 @@ func TestEmptyLog(t *testing.T) {
 	r.Click("Log")
 	r.Until("the log", func() bool { return r.HasText("The audit log is empty.") })
 }
+
+// The log of one agent is that agent's: not a namesake's on another machine,
+// nor an agent's whose name only starts the same. Its own workers' lines are
+// its own.
+func TestLogOfOneNamesake(t *testing.T) {
+	m := coretest.Sample()
+	host := "devbox"
+	web := m.Snap.Cards[1]
+	web.Address, web.Host = "web@devbox", &host
+	webapp := m.Snap.Cards[1]
+	webapp.Address, webapp.Name = "webapp", "webapp"
+	m.Snap.Cards = append(m.Snap.Cards, web, webapp)
+	now := time.Now()
+	m.Lines = []ui.LogLine{
+		{ID: 1, At: now, Agent: "web", Who: "web", What: "started here"},
+		{ID: 2, At: now, Agent: "web@devbox", Who: "web@devbox", What: "started on devbox"},
+		{ID: 3, At: now, Agent: "webapp", Who: "webapp", What: "started the app"},
+		{ID: 4, At: now, Agent: "docs", Who: "docs → web", What: "asked this one", Task: "t-1"},
+		{ID: 5, At: now, Agent: "docs", Who: "docs → web@devbox", What: "asked that one", Task: "t-2"},
+		{ID: 6, At: now, Agent: "web@devbox", Who: "web@devbox → web", What: "the far one wrote back", Task: "t-3"},
+		{ID: 7, At: now, Agent: "docs", Who: "docs → webapp", What: "asked the app", Task: "t-4"},
+		{ID: 8, At: now, Agent: "web#t-9", Who: "web#t-9", What: "its worker started"},
+	}
+	r := open(t, uitest.Options{Mesh: m})
+	r.Click("Log")
+	r.Until("the log", func() bool { return r.HasText("started here") })
+	r.Has("started on devbox", "started the app", "asked that one", "asked the app")
+	only := func(agent string, has, hasnt []string) {
+		t.Helper()
+		r.Click("Agent")
+		r.Click(agent)
+		r.Has(has...)
+		r.Hasnt(hasnt...)
+	}
+	only("web", []string{"started here", "asked this one", "the far one wrote back", "its worker started"},
+		[]string{"started on devbox", "started the app", "asked that one", "asked the app"})
+	only("web@devbox", []string{"started on devbox", "asked that one", "the far one wrote back"},
+		[]string{"started here", "started the app", "asked this one", "asked the app", "its worker started"})
+	only("webapp", []string{"started the app", "asked the app"},
+		[]string{"started here", "started on devbox", "asked this one", "asked that one", "its worker started"})
+}

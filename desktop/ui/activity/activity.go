@@ -115,12 +115,20 @@ func (v *view) live() {
 	})
 }
 
+// about says whether a log line is about the agent at addr: it's the
+// line's agent or an end of its task, itself or one of its workers. Not an
+// agent whose address only has addr in it (web@orb, webapp).
+func about(l core.LogLine, addr string) bool {
+	is := func(who string) bool { return who == addr || strings.HasPrefix(who, addr+"#") }
+	return is(l.Agent) || slices.ContainsFunc(strings.Split(l.Who, " → "), is)
+}
+
 func (v *view) log() {
 	v.poll()
 	lines := func() []core.LogLine {
 		only := v.only.Get()
 		return slices.DeleteFunc(slices.Clone(v.lines.Get()), func(l core.LogLine) bool {
-			return only != "" && l.Agent != only && !strings.Contains(l.Who, only)
+			return only != "" && !about(l, only)
 		})
 	}
 	ui.Column().Style(kit.Fill).Children(func() {

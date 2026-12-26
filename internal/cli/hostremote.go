@@ -126,13 +126,20 @@ func (w winRemote) look() string {
 }
 func (w winRemote) wipe() string {
 	// Its programs may take a moment to let go of their files. Little is
-	// left by now, and Delete goes through no junction.
+	// left by now, and Delete goes through no junction. One that still runs
+	// from the folder after 3 s is ended: a link whose connection was cut,
+	// say, which sshd hasn't noticed.
 	return powershell(w.winLook() + `if ($link) { [Console]::Error.WriteLine('it is a link'); exit 4 }
+function Its { Get-Process | Where-Object { $_.Path -and $_.Path.StartsWith("$d\", 'OrdinalIgnoreCase') } }
 for ($n = 0; $n -lt 40 -and (Test-Path -LiteralPath $d); $n++) {
   if ($n) { Start-Sleep -Milliseconds 250 }
+  if ($n -ge 12) { Its | Stop-Process -Force -ErrorAction SilentlyContinue }
   try { [IO.Directory]::Delete($d, $true) } catch { }
 }
-if (Test-Path -LiteralPath $d) { [Console]::Error.WriteLine('some of its files are in use'); exit 5 }`)
+if (Test-Path -LiteralPath $d) {
+  $by = @(Its | ForEach-Object { "$($_.Name) ($($_.Id))" }) -join ', '
+  [Console]::Error.WriteLine('some of its files are in use' + $(if ($by) { " by $by" })); exit 5
+}`)
 }
 func (winRemote) sum(p string) string {
 	return powershell(`$ErrorActionPreference='Stop'; (Get-FileHash -Algorithm SHA256 -LiteralPath ` + psString(p) + `).Hash.ToLower()`)
@@ -187,14 +194,15 @@ func windowsOf(out string) (arch, home string, ok bool) {
 }
 
 // powershell is a command line that runs script in Windows PowerShell,
-// from cmd.exe or PowerShell alike: encoded, so neither quotes it.
+// from cmd.exe or PowerShell alike: encoded, so neither quotes it. Without
+// the rest it would write its progress, and errors too, as XML.
 func powershell(script string) string {
-	u := utf16.Encode([]rune(script))
+	u := utf16.Encode([]rune("$ProgressPreference='SilentlyContinue'; " + script))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		b[2*i], b[2*i+1] = byte(c), byte(c>>8)
 	}
-	return "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
+	return "powershell -NoProfile -NonInteractive -OutputFormat Text -ExecutionPolicy Bypass -EncodedCommand " + base64.StdEncoding.EncodeToString(b)
 }
 
 // psString is s as a PowerShell string literal.

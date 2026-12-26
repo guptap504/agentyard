@@ -136,6 +136,14 @@ func TestRemoveInBackground(t *testing.T) {
 		}
 	}
 	click("Delete it all")
+	// Its first step comes from the removal itself, which has only begun.
+	for range 2000 {
+		if r.App.Drain(); r.HasText("Stopping its agents and its daemon") {
+			break
+		}
+		r.Frame()
+		time.Sleep(time.Millisecond)
+	}
 	r.Has("Removing devbox", "Stopping its agents and its daemon", "You can close this")
 	r.Shots("machine-removing")
 	click("Continue in the background")

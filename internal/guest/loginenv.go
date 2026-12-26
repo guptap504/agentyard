@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -212,7 +213,11 @@ func (t *tailBuffer) lastLine() string {
 	}
 	l := strings.TrimSpace(string(lines[len(lines)-1]))
 	if len(l) > 200 {
-		l = l[:200] + "…"
+		n := 200
+		for n > 0 && !utf8.RuneStart(l[n]) {
+			n-- // never part of a character
+		}
+		l = l[:n] + "…"
 	}
 	return l
 }

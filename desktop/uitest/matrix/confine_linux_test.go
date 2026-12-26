@@ -107,13 +107,15 @@ func confine() error {
 
 func isConfined() bool { return os.Getenv(confinedVar) != "" }
 
-// confinedNow proves it: writing to the account's own home is refused.
-func confinedNow() error {
+// confinedNow proves it: making a file in the account's own home, or where
+// anybody may write, is refused. It names the folders it tried.
+func confinedNow() ([]string, error) {
 	home, err := ownHome()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return mustNotWrite(home, "/tmp", "/var/tmp", "/dev/shm")
+	closed := []string{home, "/tmp", "/var/tmp", "/dev/shm"}
+	return closed, mustNotWrite(closed...)
 }
 
 // programOf is a process's program: a command line may give only its name.

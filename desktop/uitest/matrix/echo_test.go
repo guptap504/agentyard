@@ -205,8 +205,12 @@ func (w *world) standIn(at string) bool {
 // proven fails unless a shell and the harnesses in the app's windows are the
 // stand-in and, on Linux, nothing here can write to the account's own home.
 func (w *world) proven(agents ...string) error {
-	if err := confinedNow(); err != nil {
+	closed, err := confinedNow()
+	if err != nil {
 		return err
+	}
+	if len(closed) > 0 { // in the log, for whoever reads it afterwards
+		w.t.Logf("confined: a file can't be made in %s (each tried, each refused)", strings.Join(closed, ", "))
 	}
 	if err := w.show(agents[0]); err != nil {
 		return err
@@ -214,10 +218,16 @@ func (w *world) proven(agents ...string) error {
 	if err := w.newShell(cell{Name: agents[0]}, 2); err != nil {
 		return err
 	}
-	return w.until(20*time.Second, "only the stand-in in every window", func() (bool, string) {
+	windows := 0
+	err = w.until(20*time.Second, "only the stand-in in every window", func() (bool, string) {
 		bad, n, err := w.notEchoing(agents...)
+		windows = n
 		return err == nil && len(bad) == 0 && n > len(agents), fmt.Sprintf("%d windows, %v, and running there: %v", n, err, bad)
 	})
+	if err == nil {
+		w.t.Logf("only the stand-in runs in the %d windows", windows)
+	}
+	return err
 }
 
 // mustNotWrite tries to make a file in each folder and fails if it can.

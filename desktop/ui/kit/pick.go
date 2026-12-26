@@ -205,7 +205,7 @@ func (p Pick) Dialog(open *ui.Signal[bool]) {
 	const top = 120
 	size := ui.Current().Size()
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(s.Background(s.Hex("#0000001a")), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(top))
+		back.Style(s.Background(Scrim), s.Justify(s.Start), s.Align(s.Center), s.PaddingTop(top))
 		panel.Label(p.Label).Style(popLook, s.Radius(14), s.Width(p.Width), s.MaxWidth(s.Percent(94)), s.Padding(4), s.Gap(4),
 			s.Dynamic(func() s.Attr { return s.MaxHeight(min(420, size.Get().Height-top-12)) }))
 		if p.Key != nil {

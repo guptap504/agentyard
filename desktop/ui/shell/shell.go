@@ -93,6 +93,15 @@ func (sh *Shell) View() {
 	})
 }
 
+// behind is how blurred the window's content is: under a dialog, a sheet or a
+// list it's there, but not to be read.
+func (sh *Shell) behind() float64 {
+	if sh.a.Modal() {
+		return 5
+	}
+	return 0
+}
+
 func (sh *Shell) window() {
 	a, c := sh.a, ui.Current()
 	c.SetThemes(kit.Light, kit.Dark)
@@ -127,7 +136,7 @@ func (sh *Shell) window() {
 				return s.Height(kit.ToastRoom())
 			}))
 		})
-	})
+	}).Blur(sh.behind)
 
 	for _, f := range a.Features {
 		if f.Overlay != nil {
@@ -356,7 +365,7 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 			label = "Hide the sidebar"
 		}
 		sh.toggle = kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
-			Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at)) // made first, drawn over the rest
+			Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at)).Blur(sh.behind) // made first, drawn over the rest
 	})
 }
 

@@ -109,6 +109,7 @@ var (
 	AccentHalf = ld("#f5f5f580", "#26262680")
 	// Over the sidebar's material the plain accent would hardly show.
 	SidebarAccent = ld("#0000000f", "#ffffff17")
+	Scrim         = ld("#00000040", "#00000080") // over the window behind a dialog, which is blurred too
 	Hairline      = ld("#e5e5e599", "#ffffff10") // border-border/60
 	Ring          = ld("#0a0a0a1a", "#fafafa1a") // ring-foreground/10
 	Input         = ld("#e5e5e5", "#ffffff26")

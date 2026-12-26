@@ -44,7 +44,7 @@ func (d Dialog) Show(open *ui.Signal[bool]) {
 	}
 	track(open, w, false)
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(s.Background(s.Hex("#0000001a")), s.Align(s.Center), s.Justify(s.Center), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+		back.Style(s.Background(Scrim), s.Align(s.Center), s.Justify(s.Center), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
 		panel.Label(d.Title).Style(popLook, s.Radius(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(90)), s.Overflow(s.Clip),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.97)))
 		d.inside(open)
@@ -60,7 +60,7 @@ func (d Dialog) Sheet(open *ui.Signal[bool]) {
 	}
 	track(open, w, true)
 	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(s.Background(s.Hex("#0000001a")), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Justify(s.End), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
+		back.Style(s.Background(Scrim), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Justify(s.End), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
 		panel.Label(d.Title).Style(s.Background(Popover), s.BorderWidth(0, 0, 0, 1), s.BorderColor(Ring), popShadow, s.FontSize(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.Height(s.Fill),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.X(40)), s.Exit(s.Opacity(0), s.X(40)))
 		d.inside(open)

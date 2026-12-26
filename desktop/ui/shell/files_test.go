@@ -85,3 +85,23 @@ func TestGoToAFileTypedAhead(t *testing.T) {
 	}
 	r.Has("src/login/Login.css")
 }
+
+// What's behind a list or a dialog is blurred as long as one is open.
+func TestModal(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	for _, act := range []keys.Action{keys.Palette, keys.Agents, keys.GoFile, keys.FindInFiles, keys.Shortcuts, keys.Settings, keys.AddProject} {
+		if r.App.Modal() {
+			t.Fatalf("before %s", act)
+		}
+		r.Press(act)
+		if !r.App.Modal() {
+			t.Errorf("%s: not blurred behind it", act)
+		}
+		r.Key(0, ui.KeyEscape)
+		r.Settle()
+	}
+	if r.App.Modal() {
+		t.Error("blurred with nothing open")
+	}
+}

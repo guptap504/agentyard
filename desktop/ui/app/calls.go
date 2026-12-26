@@ -113,6 +113,13 @@ type waiting struct {
 
 func (a *App) dialogOpen() bool { return kit.DialogOpen() || ui.Untrack(a.Picking) }
 
+// Modal says that something is open over the window that takes it over: a
+// dialog, a sheet or one of the lists. In a view it follows them.
+func (a *App) Modal() bool {
+	dialogs, picking := kit.Dialogs(), a.Picking() // both are followed
+	return dialogs || picking
+}
+
 // Picking says that one of the lists over the window is open: commands,
 // agents, files or a text in them. In a view it follows them.
 func (a *App) Picking() bool {

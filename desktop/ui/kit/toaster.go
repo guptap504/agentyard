@@ -45,6 +45,9 @@ var panels = ui.NewSignalFunc([]*panel(nil), nil)
 // binding.
 func DialogOpen() bool { return len(panels.Peek()) > 0 }
 
+// Dialogs is DialogOpen for a binding, which follows it.
+func Dialogs() bool { return len(panels.Get()) > 0 }
+
 // TopDialog tells the Dialog or sheet on top from the others; nil if none is
 // open. Don't call it in a binding.
 func TopDialog() any {

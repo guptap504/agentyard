@@ -1,4 +1,4 @@
-package sshexec
+package link
 
 import (
 	"fmt"
@@ -9,13 +9,13 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-var pipes atomic.Int64
+var sshPipes atomic.Int64
 
-// pipe is a named pipe (\\.\pipe\agentyard-ssh-<pid>-<n>), local clients
+// sshPipe is a named pipe (\\.\pipe\agentyard-ssh-<pid>-<n>), local clients
 // only, one instance: our end synchronous, so os.File reads and writes it
 // as usual, and the child's end overlapped, which ssh.exe needs.
-func pipe(childReads bool) (ours, child *os.File, err error) {
-	name := fmt.Sprintf(`\\.\pipe\agentyard-ssh-%d-%d`, os.Getpid(), pipes.Add(1))
+func sshPipe(childReads bool) (ours, child *os.File, err error) {
+	name := fmt.Sprintf(`\\.\pipe\agentyard-ssh-%d-%d`, os.Getpid(), sshPipes.Add(1))
 	p, err := windows.UTF16PtrFromString(name)
 	if err != nil {
 		return nil, nil, err

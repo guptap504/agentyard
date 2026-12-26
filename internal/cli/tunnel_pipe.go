@@ -17,7 +17,6 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/rexattach"
-	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
 // pipeTunnel is rexTunnel where ssh can't forward a unix socket (Windows):
@@ -177,12 +176,12 @@ type sshConn struct {
 }
 
 func dialSSHPipe(ctx context.Context, host string, args []string) (*sshConn, error) {
-	cmd := sshexec.Command(context.Background(), args...)
-	inW, inR, err := sshexec.Pipe(true)
+	cmd := link.SSHCommand(context.Background(), args...)
+	inW, inR, err := link.SSHPipe(true)
 	if err != nil {
 		return nil, err
 	}
-	outR, outW, err := sshexec.Pipe(false)
+	outR, outW, err := link.SSHPipe(false)
 	if err != nil {
 		inW.Close()
 		inR.Close()
@@ -190,7 +189,7 @@ func dialSSHPipe(ctx context.Context, host string, args []string) (*sshConn, err
 	}
 	c := &sshConn{host: host, cmd: cmd, in: inW, out: outR, said: &lockedBuilder{}, exited: make(chan struct{})}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, c.said
-	wait, err := sshexec.Start(cmd)
+	wait, err := link.StartSSH(cmd)
 	inR.Close()
 	outW.Close()
 	if err != nil {

@@ -1,4 +1,5 @@
-// Package sshexec runs the system ssh with stdio it can use on every OS.
+// Running ssh: SSHCommand runs the system ssh with stdio it can use on
+// every OS.
 //
 // Windows' ssh.exe (Win32-OpenSSH) does its own asynchronous I/O on its
 // standard handles, and on an anonymous pipe (what os.Pipe and exec.Cmd
@@ -6,7 +7,8 @@
 // sends nothing at all. On pipes opened for overlapped I/O it works. So
 // on Windows each of ssh's pipes here is a named pipe whose end in ssh is
 // overlapped; elsewhere it's os.Pipe.
-package sshexec
+
+package link
 
 import (
 	"context"
@@ -19,43 +21,43 @@ import (
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
-// Pipe is os.Pipe for a child process's stdio: the end ssh gets works
+// SSHPipe is os.Pipe for a child process's stdio: the end ssh gets works
 // with Windows' ssh.exe. childReads says which way the data goes: true
 // for its stdin (it reads child, we write ours), false for its stdout or
 // stderr (it writes child, we read ours). Close child once the process
 // has started.
-func Pipe(childReads bool) (ours, child *os.File, err error) {
-	return pipe(childReads)
+func SSHPipe(childReads bool) (ours, child *os.File, err error) {
+	return sshPipe(childReads)
 }
 
-// Command is exec.CommandContext(ctx, "ssh", args...), by internal/sys's
+// SSHCommand is exec.CommandContext(ctx, "ssh", args...), by internal/sys's
 // rule: hidden from the desktop when this process has no console (the app
 // on Windows would otherwise show a console window for it).
-func Command(ctx context.Context, args ...string) *exec.Cmd {
+func SSHCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return sys.CommandContext(ctx, "ssh", args...)
 }
 
-// SCP is Command for scp: Windows' sshd is reliable for files only
+// SCPCommand is SSHCommand for scp: Windows' sshd is reliable for files only
 // through its sftp server (PowerShell there loses a stream on stdin).
-func SCP(ctx context.Context, args ...string) *exec.Cmd {
+func SCPCommand(ctx context.Context, args ...string) *exec.Cmd {
 	return sys.CommandContext(ctx, "scp", args...)
 }
 
-// Run is cmd.Run with cmd's readers and writers carried over Pipes.
-func Run(cmd *exec.Cmd) error {
-	wait, err := Start(cmd)
+// RunSSH is cmd.Run with cmd's readers and writers carried over SSHPipes.
+func RunSSH(cmd *exec.Cmd) error {
+	wait, err := StartSSH(cmd)
 	if err != nil {
 		return err
 	}
 	return wait()
 }
 
-// Start is cmd.Start with cmd's Stdin, Stdout and Stderr that aren't
-// files (an io.Reader or io.Writer) carried over Pipes. wait is
+// StartSSH is cmd.Start with cmd's Stdin, Stdout and Stderr that aren't
+// files (an io.Reader or io.Writer) carried over SSHPipes. wait is
 // cmd.Wait, which also waits for that copying; once the process has
 // exited, it waits at most a second more for the output, as
 // exec.Cmd.WaitDelay would (a mux master ssh starts can hold stderr open).
-func Start(cmd *exec.Cmd) (wait func() error, err error) {
+func StartSSH(cmd *exec.Cmd) (wait func() error, err error) {
 	var (
 		closeAfterStart []*os.File
 		closeOnFail     []*os.File
@@ -70,7 +72,7 @@ func Start(cmd *exec.Cmd) (wait func() error, err error) {
 	}
 	if r := cmd.Stdin; r != nil {
 		if _, isFile := r.(*os.File); !isFile {
-			ours, child, err := Pipe(true)
+			ours, child, err := SSHPipe(true)
 			if err != nil {
 				return fail(err)
 			}
@@ -91,7 +93,7 @@ func Start(cmd *exec.Cmd) (wait func() error, err error) {
 		if _, isFile := (*w).(*os.File); isFile {
 			continue
 		}
-		ours, child, err := Pipe(false)
+		ours, child, err := SSHPipe(false)
 		if err != nil {
 			return fail(err)
 		}

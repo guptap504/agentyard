@@ -18,7 +18,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/link"
-	"github.com/guptap504/agentyard/internal/sshexec"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -111,9 +110,9 @@ func (t *tunnels) keep(host string, tn *tunnel) error {
 
 // tunnelRun starts ssh (tests replace it).
 var tunnelRun = func(ctx context.Context, args []string, stderr *strings.Builder) (*exec.Cmd, error) {
-	cmd := sshexec.Command(context.Background(), args...)
+	cmd := link.SSHCommand(context.Background(), args...)
 	cmd.Stderr = stderr
-	_, err := sshexec.Start(cmd)
+	_, err := link.StartSSH(cmd)
 	return cmd, err
 }
 

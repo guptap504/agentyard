@@ -54,7 +54,6 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/sshexec"
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -520,7 +519,7 @@ func (m *portsMgr) runSSH(ctx context.Context, f *forward, st wire.TabState, p w
 		cmd := sshCommand(ctx, args...)
 		var stderr strings.Builder
 		cmd.Stderr = &lockedWriter{w: &stderr}
-		wait, err := sshexec.Start(cmd)
+		wait, err := link.StartSSH(cmd)
 		if err != nil {
 			setErr(err.Error())
 			readyOnce()
@@ -893,4 +892,4 @@ func (d *Daemon) note(agent string, op progress.Op, step, msg string, detail map
 }
 
 // sshCommand starts a forward's ssh (a test's fake, in tests).
-var sshCommand = sshexec.Command
+var sshCommand = link.SSHCommand

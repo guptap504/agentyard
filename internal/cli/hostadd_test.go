@@ -394,7 +394,7 @@ func TestHostAnswers(t *testing.T) {
 	}{
 		"silent": {func(ctx context.Context, _ io.Writer) error { <-ctx.Done(); return ctx.Err() }, "it didn't answer in"},
 		"endless": {func(ctx context.Context, out io.Writer) error {
-			_, err := io.Copy(out, endless{ctx}) // as sshexec copies it
+			_, err := io.Copy(out, endless{ctx}) // as link.StartSSH copies it
 			return err
 		}, "far more than was asked"},
 		"codes": {func(_ context.Context, out io.Writer) error {

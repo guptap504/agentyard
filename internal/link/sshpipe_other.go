@@ -1,10 +1,10 @@
 //go:build !windows
 
-package sshexec
+package link
 
 import "os"
 
-func pipe(childReads bool) (ours, child *os.File, err error) {
+func sshPipe(childReads bool) (ours, child *os.File, err error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, nil, err

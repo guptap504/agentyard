@@ -22,7 +22,6 @@ import (
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
-	"github.com/guptap504/agentyard/internal/sshexec"
 )
 
 // Steps of agentyard host add, after setup's own (which the remote runs).
@@ -37,10 +36,10 @@ const (
 // scpRun copies a file here to dst (host:path) with scp's args (tests
 // replace it).
 var scpRun = func(ctx context.Context, args []string, src, dst string) error {
-	cmd := sshexec.SCP(ctx, append(append([]string{}, args...), "--", src, dst)...)
+	cmd := link.SCPCommand(ctx, append(append([]string{}, args...), "--", src, dst)...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	if err := sshexec.Run(cmd); err != nil {
+	if err := link.RunSSH(cmd); err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			return fmt.Errorf("%w: %s", err, lastLine(msg))
 		}
@@ -66,10 +65,10 @@ func scpArgs(ssh []string) []string {
 
 // sshRun runs ssh with args, stdin and stdout (tests replace it).
 var sshRun = func(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
-	cmd := sshexec.Command(ctx, args...)
+	cmd := link.SSHCommand(ctx, args...)
 	var stderr said
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
-	if err := sshexec.Run(cmd); err != nil {
+	if err := link.RunSSH(cmd); err != nil {
 		if strings.Contains(string(stderr), "REMOTE HOST IDENTIFICATION HAS CHANGED") {
 			return errHostKeyChanged
 		}

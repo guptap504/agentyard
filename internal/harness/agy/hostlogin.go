@@ -88,7 +88,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 			}
 			defer clear(b)
 			l, err := ParseLogin(b)
-			l.From = "the " + storeName(h.GOOS()) + " (" + KeychainService + "/" + acct + ")"
+			l.From = "the " + harness.StoreName(h.GOOS()) + " (" + KeychainService + "/" + acct + ")"
 			return l, err
 		}
 		return harness.Login{}, errors.Join(errs...)
@@ -106,14 +106,4 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 		return l, errors.Join(err, err2)
 	}
 	return l, err2
-}
-
-func storeName(goos string) string {
-	switch goos {
-	case "darwin":
-		return "macOS Keychain"
-	case "windows":
-		return "Credential Manager"
-	}
-	return "Secret Service"
 }

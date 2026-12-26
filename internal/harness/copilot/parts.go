@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +45,7 @@ func LayerScript(version string) (string, error) {
 		}
 	}
 	if len(arches) == 0 {
-		return "", fmt.Errorf("copilot: agentyard has no pinned Linux build of the Copilot CLI %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
+		return "", fmt.Errorf("copilot: agentyard has no pinned Linux build of the Copilot CLI %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
 	}
 	var b strings.Builder
 	b.WriteString("# GitHub Copilot CLI " + version + " for Linux: the pinned archive for this machine's architecture, sha-checked.\n")

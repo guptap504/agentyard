@@ -109,7 +109,7 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 		}
 		defer clear(b)
 		l, err := parseFound(b, cfg.Forced)
-		l.From = "the " + storeName(h.GOOS()) + " (" + keyringService + ")"
+		l.From = "the " + harness.StoreName(h.GOOS()) + " (" + keyringService + ")"
 		return l, err
 	}
 	switch cfg.Store {
@@ -129,16 +129,6 @@ func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 		return harness.Login{}, fmt.Errorf("%w: the host Codex keeps its login in memory only (cli_auth_credentials_store = \"ephemeral\")", harness.ErrNoLogin)
 	}
 	return file()
-}
-
-func storeName(goos string) string {
-	switch goos {
-	case "darwin":
-		return "macOS Keychain"
-	case "windows":
-		return "Credential Manager"
-	}
-	return "Secret Service"
 }
 
 // parseFound reads an auth.json record as Find does: forced_login_method

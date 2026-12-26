@@ -63,3 +63,24 @@ func WriteJSON(d Dir, name string, v any) error {
 	}
 	return d.Write(name, append(b, '\n'))
 }
+
+// HostKey reports whether the host login agentyard last read for the
+// harness is an API key (not a sign-in).
+func (a AuthInput) HostKey() bool {
+	if a.HostMeta == nil {
+		return false
+	}
+	m, ok := a.HostMeta()
+	return ok && m.Kind == KindAPIKey
+}
+
+// StoreName is what a system's own store of secrets is called.
+func StoreName(goos string) string {
+	switch goos {
+	case "darwin":
+		return "macOS Keychain"
+	case "windows":
+		return "Credential Manager"
+	}
+	return "Secret Service"
+}

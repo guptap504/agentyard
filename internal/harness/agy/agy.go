@@ -33,6 +33,7 @@ package agy
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -247,7 +248,7 @@ func LayerScript(version string) (string, error) {
 		}
 	}
 	if len(arches) == 0 {
-		return "", fmt.Errorf("agy: agentyard has no pinned Linux build of agy %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
+		return "", fmt.Errorf("agy: agentyard has no pinned Linux build of agy %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
 	}
 	plain, _, _ := strings.Cut(version, "-")
 	var b strings.Builder
@@ -273,15 +274,6 @@ func LayerScript(version string) (string, error) {
 	return b.String(), nil
 }
 
-func knownVersions() []string {
-	var out []string
-	for v := range Pins {
-		out = append(out, v)
-	}
-	slices.Sort(out)
-	return out
-}
-
 // --- Configure ---
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
@@ -305,7 +297,7 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
 		c.Credentials = credential(in, c.AuthMode)
 		c.Egress = egress(c.AuthMode)
-		if c.AuthMode == harness.AuthReuse && hostKey(in.Auth) {
+		if c.AuthMode == harness.AuthReuse && in.Auth.HostKey() {
 			c.Credentials = []harness.Credential{reusedKey(in, in.Isolation == harness.IsolationVM)}
 			c.Egress = egress(harness.AuthAPIKey)
 		}
@@ -447,7 +439,7 @@ func hostAuth(in harness.Input, c *harness.Config) {
 			InVM:   "nothing secret: GEMINI_API_KEY is a placeholder the daemon's swap proxy replaces on requests to " + APIKeyHost}}
 		return
 	}
-	if in.Auth.Mode == harness.AuthReuse && !in.Auth.OwnLogin && hostKey(in.Auth) {
+	if in.Auth.Mode == harness.AuthReuse && !in.Auth.OwnLogin && in.Auth.HostKey() {
 		// The host agy uses the Gemini API with a key the user's login
 		// shell exports, which never reaches the agent as it is.
 		c.AuthMode, c.AuthNote = harness.AuthReuse, "the Gemini API key the host agy uses, swapped in by the daemon's proxy; agy holds a placeholder"
@@ -479,7 +471,7 @@ func hostAuth(in harness.Input, c *harness.Config) {
 // its own folder. Never the OS keyring, where that account's login is, and
 // where a sign-in in the window would stay behind.
 func apartAuth(in harness.Input, c *harness.Config) {
-	if in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "" || in.Auth.Mode == harness.AuthReuse && hostKey(in.Auth) {
+	if in.Auth.Mode == harness.AuthAPIKey && in.Auth.APIKey != "" || in.Auth.Mode == harness.AuthReuse && in.Auth.HostKey() {
 		hostAuth(in, c)
 	} else if c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir); c.AuthMode == harness.AuthReuse {
 		c.Credentials = credential(in, harness.AuthReuse)
@@ -503,16 +495,6 @@ func forwarded(a harness.AuthInput) string {
 		return ""
 	}
 	return m.Via
-}
-
-// hostKey reports whether the host agy uses an API key (what the daemon
-// last found).
-func hostKey(a harness.AuthInput) bool {
-	if a.HostMeta == nil {
-		return false
-	}
-	m, ok := a.HostMeta()
-	return ok && m.Kind == harness.KindAPIKey
 }
 
 // reusedKey is the binding of the host agy's own Gemini API key.

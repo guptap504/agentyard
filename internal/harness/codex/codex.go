@@ -33,6 +33,7 @@ package codex
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"slices"
@@ -222,7 +223,7 @@ func linuxCase(version, on string) (string, error) {
 		fmt.Fprintf(&b, "%s) u=%s f=%s sha=%s ;;\n", m, art.URL, art.Name, art.SHA256)
 	}
 	if n == 0 {
-		return "", fmt.Errorf("codex: agentyard has no pinned Linux build of Codex %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
+		return "", fmt.Errorf("codex: agentyard has no pinned Linux build of Codex %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
 	}
 	b.WriteString("*) echo \"agentyard has no pinned Codex " + version + " for this architecture\" >&2; exit 1 ;;\nesac\n")
 	return b.String(), nil
@@ -272,15 +273,6 @@ rm -f "/tmp/$f"
 "$L/bin/codex" --version | grep -F ` + harness.ShellQuote(version)
 }
 
-func knownVersions() []string {
-	var out []string
-	for v := range Pins {
-		out = append(out, v)
-	}
-	slices.Sort(out)
-	return out
-}
-
 // --- Configure ---
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
@@ -299,7 +291,7 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		c.AuthMode, c.AuthNote = AuthMode(in.Auth, in.StateDir)
 		c.Credentials = credential(in, c.AuthMode)
 		c.Egress = egress(c.AuthMode)
-		if c.AuthMode == harness.AuthReuse && hostKey(in.Auth) {
+		if c.AuthMode == harness.AuthReuse && in.Auth.HostKey() {
 			c.Egress = egress(harness.AuthAPIKey)
 		}
 	}
@@ -367,7 +359,7 @@ func credential(in harness.Input, mode string) []harness.Credential {
 		}
 		return []harness.Credential{c}
 	case harness.AuthReuse:
-		if hostKey(in.Auth) {
+		if in.Auth.HostKey() {
 			c := reusedKey(in)
 			c.InVM = "a placeholder (the OPENAI_API_KEY in " + AuthFile + "); " + swap + " in the host Codex's key on requests to " + APIHost
 			if !vm {
@@ -407,7 +399,7 @@ func hostAuth(in harness.Input, c *harness.Config) {
 			InVM: "nothing secret: the key in " + AuthFile + " is a placeholder the daemon's swap proxy replaces on requests to " + APIHost}}
 	case in.Auth.Mode == harness.AuthLogin:
 		c.AuthMode, c.AuthNote = harness.AuthLogin, "Codex's own login: sign in once in the agent's window (kept in its state dir)"
-	case hostKey(in.Auth):
+	case in.Auth.HostKey():
 		c.AuthMode = harness.AuthReuse
 		c.AuthNote = "this account's own Codex API key, swapped in by the daemon's proxy; Codex holds a placeholder"
 		cr := reusedKey(in)
@@ -423,17 +415,6 @@ func hostAuth(in harness.Input, c *harness.Config) {
 			InVM: "nothing secret: the access_token in " + AuthFile + " is a placeholder the daemon's swap proxy replaces on requests to " +
 				ChatGPTHost + strings.Join(ChatGPTPaths, ", ") + " (other paths there are refused)"}}
 	}
-}
-
-// hostKey reports whether the host Codex's login is an API key (what
-// the daemon last found), so reuse sends a key to the API host rather
-// than a ChatGPT token.
-func hostKey(a harness.AuthInput) bool {
-	if a.HostMeta == nil {
-		return false
-	}
-	m, ok := a.HostMeta()
-	return ok && m.Kind == harness.KindAPIKey
 }
 
 // reusedKey is the binding of the host Codex's own API key.

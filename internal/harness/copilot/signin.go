@@ -12,7 +12,7 @@ func signIn(harness.HostEnv) harness.SignIn {
 func inAgent(isolation, goos string) harness.AgentSignIn {
 	how := "Type /login in its window, then enter the code it shows at github.com/login/device."
 	if isolation == harness.IsolationNone && goos != "linux" {
-		how += " Without isolation, Copilot keeps the token itself in the " + storeName(goos) + "."
+		how += " Without isolation, Copilot keeps the token itself in the " + harness.StoreName(goos) + "."
 	}
 	return harness.AgentSignIn{How: how}
 }

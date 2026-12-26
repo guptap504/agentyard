@@ -40,6 +40,7 @@ package opencode
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -264,7 +265,7 @@ func TemplateScript(version string) (string, error) {
 		}
 	}
 	if len(arches) == 0 {
-		return "", fmt.Errorf("opencode: agentyard has no pinned Linux build of OpenCode %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
+		return "", fmt.Errorf("opencode: agentyard has no pinned Linux build of OpenCode %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
 	}
 	var b strings.Builder
 	b.WriteString("# OpenCode " + version + " for Linux: the pinned tarball for this machine's architecture, sha-checked.\n")
@@ -290,15 +291,6 @@ func TemplateScript(version string) (string, error) {
 	}
 	b.WriteString("chown -R agent:agent /home/agent/.local\n")
 	return b.String(), nil
-}
-
-func knownVersions() []string {
-	var out []string
-	for v := range Pins {
-		out = append(out, v)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // --- Configure ---

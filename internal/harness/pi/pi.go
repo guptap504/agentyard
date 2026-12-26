@@ -34,6 +34,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -287,7 +288,7 @@ func LayerScript(version string) (string, error) {
 		}
 	}
 	if len(arches) == 0 {
-		return "", fmt.Errorf("pi: agentyard has no pinned Linux build of pi %s (it knows %s)", version, strings.Join(knownVersions(), ", "))
+		return "", fmt.Errorf("pi: agentyard has no pinned Linux build of pi %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
 	}
 	var b strings.Builder
 	b.WriteString("# pi " + version + " for Linux: the pinned archive for this machine's architecture, sha-checked.\n")
@@ -311,15 +312,6 @@ func LayerScript(version string) (string, error) {
 	// Whatever a first run left in a home (agents' pi uses /state/pi).
 	b.WriteString("rm -rf /home/agent/.pi /root/.pi\n")
 	return b.String(), nil
-}
-
-func knownVersions() []string {
-	var out []string
-	for v := range Pins {
-		out = append(out, v)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // --- Configure ---

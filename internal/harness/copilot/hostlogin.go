@@ -146,7 +146,7 @@ func stored(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 			if serr == nil && len(bytes.TrimSpace(s)) > 0 {
 				defer clear(s)
 				l, err := tokenLogin(string(s))
-				l.From = "the " + storeName(h.GOOS()) + " (" + KeychainService + ", " + acct + ")"
+				l.From = "the " + harness.StoreName(h.GOOS()) + " (" + KeychainService + ", " + acct + ")"
 				return l, err
 			}
 			if h.GOOS() == "darwin" {
@@ -166,14 +166,4 @@ func stored(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
 type user struct {
 	Host  string `json:"host"`
 	Login string `json:"login"`
-}
-
-func storeName(goos string) string {
-	switch goos {
-	case "darwin":
-		return "macOS Keychain"
-	case "windows":
-		return "Credential Manager"
-	}
-	return "Secret Service"
 }

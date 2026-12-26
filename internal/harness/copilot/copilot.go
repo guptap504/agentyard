@@ -49,7 +49,6 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -555,15 +554,6 @@ func mcpJSON(in harness.Input) (string, error) {
 		}
 	}
 	return harness.IndentJSON(map[string]any{"mcpServers": servers})
-}
-
-func knownVersions() []string {
-	var out []string
-	for v := range Pins {
-		out = append(out, v)
-	}
-	slices.Sort(out)
-	return out
 }
 
 // tarball is the Linux archive's name for arch (its GOARCH).

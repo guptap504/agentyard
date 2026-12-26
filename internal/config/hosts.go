@@ -391,10 +391,7 @@ func addRemoteProject(path, home, name, host string) error {
 	case m.HostNameTaken(name) != "":
 		return errors.New(m.HostNameTaken(name))
 	}
-	line := name + ": { host: " + host + " }\n"
-	if m.keyed(name) != nil {
-		line = at.String() + ": {}\n"
-	}
+	line := m.EntryFor(name, host) + "\n"
 	out, ok := insertSectionText(data, "projects", line)
 	if !ok {
 		out, ok = newSection(data, "projects", line)

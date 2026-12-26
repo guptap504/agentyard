@@ -763,6 +763,16 @@ func (m *Mesh) FindProject(s string) (*Project, error) {
 	}
 }
 
+// EntryFor is the projects: entry that lists host's project name in this
+// mesh.yaml: "web: { host: orb }", or "web@orb: {}" where the key web is
+// another project's.
+func (m *Mesh) EntryFor(name, host string) string {
+	if m.keyed(name) != nil {
+		return name + "@" + host + ": {}"
+	}
+	return name + ": { host: " + host + " }"
+}
+
 // keyed returns the project whose mesh.yaml entry has this key, or nil.
 func (m *Mesh) keyed(key string) *Project {
 	for _, p := range m.Projects {

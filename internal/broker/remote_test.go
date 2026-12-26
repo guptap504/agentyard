@@ -201,8 +201,13 @@ func TestRemoteInbound(t *testing.T) {
 	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-4", From: "trainer", To: "frontend", Message: "x", Trace: "tr-3@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "peers") {
 		t.Errorf("not a peer: %v", err)
 	}
-	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-5", From: "ghost", To: "backend", Message: "x", Trace: "tr-4@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "isn't in this host's mesh.yaml") {
+	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-5", From: "ghost", To: "backend", Message: "x", Trace: "tr-4@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "ghost@devbox isn't in this host's mesh.yaml: add it (projects: { ghost: { host: devbox } })") {
 		t.Errorf("unknown sender: %v", err)
+	}
+	// devbox's own backend isn't this host's backend: it has none of its
+	// links, and isn't listed here.
+	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-5b", From: "backend", To: "frontend", Message: "x", Trace: "tr-4b@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "backend@devbox isn't in this host's mesh.yaml: add it (projects: { backend@devbox: {} })") {
+		t.Errorf("a sender there with the name of an agent here: %v", err)
 	}
 	// Guardrails hold across hosts: the hop and the trace's task count travel.
 	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-6", From: "trainer", To: "backend", Message: "x", Trace: "tr-5@devbox", Hop: 4}); err == nil || !strings.Contains(err.Error(), "max_hops") {
@@ -362,4 +367,71 @@ func TestCardsSayWhatTheirHostAllows(t *testing.T) {
 func (h *harness) rlive(addr string) registry.Live {
 	live, _ := h.b.Live(context.Background())
 	return live[addr]
+}
+
+const namesakeMesh = `
+hosts:
+  devbox: ssh://me@devbox
+projects:
+  frontend: { path: $ROOT/frontend }
+  backend:  { path: $ROOT/backend }
+  trainer:  { host: devbox }
+  backend@devbox: {}
+peers:
+  backend: [backend@devbox, trainer@devbox, frontend]
+  frontend: [backend]
+  trainer@devbox: [backend]
+  backend@devbox: [backend]
+`
+
+// This host and devbox each have a backend. The two are told apart by
+// address everywhere: whose card it is, whose links, whose tasks.
+func TestRemoteNamesake(t *testing.T) {
+	h := newHarness(t, withMesh(namesakeMesh))
+	r := &fakeRemote{}
+	h.b.SetRemote(r)
+	h.up("backend")
+	h.b.RemoteLinkChanged("devbox", true)
+
+	// The far one's card is the far one's: this host's own stays as it is.
+	h.b.RemoteCards("devbox", []RemoteCard{{Name: "backend", Kind: "project", Description: "devbox's API.", Harness: "claude", State: state.Working, Task: "t-9", Inbox: &registry.Inbox{Queued: 2}}})
+	if l := h.rlive("backend@devbox"); l.State != state.Working || l.Remote == nil || l.Remote.Description != "devbox's API." || l.Inbox.Queued != 2 {
+		t.Errorf("backend@devbox: %+v", l)
+	}
+	if l := h.rlive("backend"); l.State != state.Idle || l.Remote != nil || l.Task != nil {
+		t.Errorf("this host's backend: %+v", l)
+	}
+	// What devbox is told of this host's backend: its links with devbox's
+	// agents, each by the name it has there.
+	for _, c := range h.b.CardsFor("devbox", false) {
+		if c.Name != "backend" {
+			continue
+		}
+		if p := c.Peers; !slices.Equal(p.From, []string{"backend", "trainer"}) || !slices.Equal(p.To, []string{"backend", "trainer"}) {
+			t.Errorf("backend's card for devbox: %+v", p)
+		}
+	}
+
+	// A task to devbox's backend goes over the link, and one to itself nowhere.
+	call := h.callAsync("backend", wire.MethodSendTask, map[string]any{"peer": "backend@devbox", "message": "Yours?"})
+	eventually(t, "the task on the link", func() bool { return len(r.snapshot().tasks) == 1 })
+	if rt := r.snapshot().tasks[0]; rt.To != "backend" || rt.From != "backend" {
+		t.Errorf("sent %+v", rt)
+	}
+	call.waitStarted(t)
+	if _, err := h.call("backend", wire.MethodSendTask, map[string]any{"peer": "backend", "message": "x"}); err == nil {
+		t.Error("backend sent itself a task")
+	}
+	// From devbox's backend to this host's: it's that agent's task, held
+	// against that agent's links.
+	id, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-3", From: "backend", To: "backend", Message: "Mine.", Trace: "tr-7@devbox", Hop: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tk := h.wtask(id); tk.From != "backend@devbox" || tk.To != "backend" {
+		t.Errorf("the task here: %+v", tk)
+	}
+	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-4", From: "backend", To: "frontend", Message: "x", Trace: "tr-8@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "backend@devbox may not message frontend") {
+		t.Errorf("devbox's backend with this host's backend's link to frontend: %v", err)
+	}
 }

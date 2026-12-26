@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -48,13 +49,34 @@ func runMCP(ctx context.Context, args []string, env Env) int {
 		in = io.NopCloser(env.Stdin)
 	}
 	s := newHostMCP(newUIBackend(env), Version)
-	err := s.Run(ctx, &mcp.IOTransport{Reader: in, Writer: nopWriteCloser{env.Stdout}})
+	err := s.Run(ctx, &mcp.IOTransport{Reader: &noBOM{r: bufio.NewReader(in), c: in}, Writer: nopWriteCloser{env.Stdout}})
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, context.Canceled) {
 		fmt.Fprintf(env.Stderr, "agentyard mcp: %v\n", err)
 		return exitFail
 	}
 	return exitOK
 }
+
+// noBOM is a client's input without the byte order mark that some begin
+// it with: Windows PowerShell does, for a program it starts where the
+// console's encoding is UTF-8.
+type noBOM struct {
+	r      *bufio.Reader
+	c      io.Closer
+	looked bool
+}
+
+func (n *noBOM) Read(p []byte) (int, error) {
+	if !n.looked {
+		n.looked = true
+		if b, _ := n.r.Peek(3); string(b) == "\ufeff" {
+			n.r.Discard(3)
+		}
+	}
+	return n.r.Read(p)
+}
+
+func (n *noBOM) Close() error { return n.c.Close() }
 
 // hostTool is one tool and what it runs; args is the call's arguments
 // (an empty object when none were given).

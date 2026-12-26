@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"testing"
@@ -92,5 +94,31 @@ func TestHostMCP(t *testing.T) {
 	}
 	if text, isErr := call("agentyard_start", map[string]any{}); !isErr || !strings.Contains(text, "name the agent") {
 		t.Errorf("start with no agent: %v %s", isErr, text)
+	}
+}
+
+// A client whose first bytes are a byte order mark, as a program started by
+// Windows PowerShell gets them, is answered like any other.
+func TestMCPInputWithAByteOrderMark(t *testing.T) {
+	for _, first := range []string{"\ufeff", ""} {
+		f := newFixture(t)
+		in, client := io.Pipe()
+		answers, out := io.Pipe()
+		f.env.Stdin, f.env.Stdout = in, out
+		done := make(chan int, 1)
+		go func() {
+			code := runMCP(context.Background(), nil, f.env)
+			out.Close()
+			done <- code
+		}()
+		go io.WriteString(client, first+`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`+"\n")
+		line, err := bufio.NewReader(answers).ReadString('\n')
+		if err != nil || !strings.Contains(line, `"serverInfo"`) {
+			t.Errorf("after %q: %q, %v", first, line, err)
+		}
+		client.Close()
+		if code := <-done; code != exitOK {
+			t.Errorf("after %q it ended with %d: %s", first, code, f.err.String())
+		}
 	}
 }

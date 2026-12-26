@@ -156,10 +156,23 @@ func TestWindow(t *testing.T) {
 	})
 }
 
+// programRead is what the program has read so far, from its log.
+func programRead(log string) string {
+	b, _ := os.ReadFile(log)
+	got := ""
+	for l := range strings.Lines(string(b)) {
+		if q, ok := strings.CutPrefix(strings.TrimSpace(l), "read "); ok {
+			s, _ := strconv.Unquote(q)
+			got += s
+		}
+	}
+	return got
+}
+
 // What is typed reaches the program as it does without guest window.
 func TestWindowKeys(t *testing.T) {
 	keys := []string{"abc é日😀", "\x03", "\x1a", "\x1b[A", "\x1b[1;5C", "\x1bOP", "\x1b[15;2~", "\x1bx", "\t\x1b[Z", "\x7f", "\b", "\r", "\n", "\x1b",
-		"\x1b[200~pasted\r\ntwo\x1b[201~", "\x1b[<0;10;5M\x1b[<0;10;5m", "\x1b[I\x1b[O", "\x1b[97;5u", "\x1b_Gi=32;OK\x1b\\", ctrlBreak}
+		"\x1b[200~pasted\r\ntwo\x1b[201~", "\x1b[<0;10;5M\x1b[<0;10;5m", "\x1b[I\x1b[O", "\x1b[97;5u", "\x1b_Gi=32;OK\x1b\\"}
 	eachHost(t, func(t *testing.T, host string) {
 		var got [2]string
 		for i := range got {
@@ -169,16 +182,21 @@ func TestWindowKeys(t *testing.T) {
 				c.typeIn(t, k)
 				time.Sleep(40 * time.Millisecond)
 			}
+			// Ctrl+Break only once the program has read the rest. Windows
+			// drops what a console's program hasn't read yet when it's
+			// pressed, in any console; on a busy machine that was what was
+			// still on its way, through two consoles with guest window.
+			last := keys[len(keys)-1]
+			for end := time.Now().Add(10 * time.Second); !strings.HasSuffix(programRead(log), last); time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("guest window %v: the program read %q, and never %q", i == 1, programRead(log), last)
+				}
+			}
+			c.typeIn(t, ctrlBreak)
 			waitLog(t, log, "break")
 			c.typeIn(t, "~end")
 			c.exit(t)
-			b, _ := os.ReadFile(log)
-			for l := range strings.Lines(string(b)) {
-				if q, ok := strings.CutPrefix(strings.TrimSpace(l), "read "); ok {
-					s, _ := strconv.Unquote(q)
-					got[i] += s
-				}
-			}
+			got[i] = programRead(log)
 		}
 		if _, rest, ok := strings.Cut(got[0], "abc"); !ok || !strings.HasSuffix(got[1], "abc"+rest) {
 			t.Errorf("without guest window %q\nwith it %q", got[0], got[1])

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *tar.Reader {
@@ -31,7 +31,7 @@ func tarOf(t *testing.T, entries []tar.Header, bodies map[string]string) *tar.Re
 // An image's files land in the rootfs with their modes, links and
 // symlinks; a symlink can't send a later entry outside it.
 func TestExtractStaysInTheRootfs(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	base := t.TempDir()
 	dir := filepath.Join(base, "rootfs")
 	outside := filepath.Join(base, "outside")
@@ -53,7 +53,7 @@ func TestExtractStaysInTheRootfs(t *testing.T) {
 	if err != nil || n != 4 || skipped != 1 {
 		t.Fatalf("n=%d skipped=%d err=%v", n, skipped, err)
 	}
-	if fi, err := os.Stat(filepath.Join(dir, "bin", "tool")); err != nil || (testpath.UnixModes && fi.Mode()&os.ModeSetuid == 0) {
+	if fi, err := os.Stat(filepath.Join(dir, "bin", "tool")); err != nil || (testkit.UnixModes && fi.Mode()&os.ModeSetuid == 0) {
 		t.Errorf("bin/tool through the symlink: %v %v", fi, err)
 	}
 	for _, evil := range [][]tar.Header{

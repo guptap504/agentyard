@@ -1,8 +1,12 @@
-// Package testpath lets tests written with Unix paths ("/home/me/code")
-// hold on Windows too, where an absolute path has a drive: there, they
-// become C:\home\me\code. On every other OS nothing changes. Only tests
-// import it.
-package testpath
+// Package testkit is what tests share. Only tests import it.
+//
+// Paths (this file): tests written with Unix paths ("/home/me/code") hold
+// on Windows too, where an absolute path has a drive: there, they become
+// C:\home\me\code. On every other OS nothing changes.
+//
+// Real VMs (it.go): RequireIT gates the tests that drive a real smolvm, and
+// ITHome is the agentyard home they share.
+package testkit
 
 import (
 	"os"

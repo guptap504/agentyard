@@ -3,7 +3,7 @@ package smolvm
 import (
 	"context"
 	"errors"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -114,7 +114,7 @@ func TestCreateMakesMountDirsUnderHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range []string{state, guest} {
-		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || (testpath.UnixModes && fi.Mode().Perm() != 0o700) {
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() || (testkit.UnixModes && fi.Mode().Perm() != 0o700) {
 			t.Errorf("%s: %v %v", d, fi, err)
 		}
 	}

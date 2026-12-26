@@ -18,7 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/spec"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // testFilesOverTheLink is TestLinkedDaemons' part for the editor's file
@@ -47,7 +47,7 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 		if err != nil || w.Conflict || w.Size != 12 {
 			t.Errorf("write %+v: %+v %v", p, w, err)
 		}
-		if fi, _ := os.Stat(filepath.Join(repo, "y", "notes.md")); testpath.UnixModes && fi.Mode().Perm() != 0o640 {
+		if fi, _ := os.Stat(filepath.Join(repo, "y", "notes.md")); testkit.UnixModes && fi.Mode().Perm() != 0o640 {
 			t.Errorf("notes.md's mode after the write: %v", fi.Mode())
 		}
 		// The same base again: the file changed since, so it's refused.

@@ -29,11 +29,11 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness/agy"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -58,7 +58,7 @@ import (
 // AGENTYARD_IT_AGY_TAR_DIR may hold the tarball already (else it's
 // downloaded, 116 MB).
 func TestITAgy(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}
@@ -350,7 +350,7 @@ func agyTarDir(t *testing.T) string {
 // the plan's template: the template build's agy step, minus the base.
 func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
 	t.Helper()
-	have, _ := filepath.Glob(filepath.Join(ittest.Home(t), "templates", "*.smolmachine"))
+	have, _ := filepath.Glob(filepath.Join(testkit.ITHome(t), "templates", "*.smolmachine"))
 	if len(have) == 0 {
 		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
 	}

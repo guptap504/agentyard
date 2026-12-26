@@ -8,7 +8,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/detect"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func writeFile(t *testing.T, path, content string) {
@@ -145,7 +145,7 @@ func TestNodeLayerGoesLast(t *testing.T) {
 	m, root := setup(t, "projects:\n  a: { path: $ROOT/a, layers: [go@1.27.5] }\n", map[string]string{"a": ""})
 	writeFile(t, filepath.Join(root, "a", ".mcp.json"), npxMCP)
 	s := mustResolve(t, m, "a")
-	p, err := PlanSpawn(s, Env{Dir: testpath.Abs("/sm")})
+	p, err := PlanSpawn(s, Env{Dir: testkit.Abs("/sm")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,13 +161,13 @@ func TestNodeLayerGoesLast(t *testing.T) {
 	if nodeL.Key == "" || !nodeL.Layer.After {
 		t.Fatalf("no added node layer: %+v", p.Template.Layers)
 	}
-	create := testpath.Unix(ShellJoin(p.Instance.Recreate[1].Argv))
+	create := testkit.Unix(ShellJoin(p.Instance.Recreate[1].Argv))
 	for _, want := range []string{
 		"-v /sm/layers:/opt/layers:ro",
 		":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + nodeL.Layer.Guest() + "/bin ",
 		"-e AGENTYARD_PATH_AFTER=" + nodeL.Layer.Guest() + "/bin",
 	} {
-		if !strings.Contains(create, testpath.Unix(want)) {
+		if !strings.Contains(create, testkit.Unix(want)) {
 			t.Errorf("create missing %q:\n%s", want, create)
 		}
 	}

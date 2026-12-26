@@ -2,7 +2,7 @@ package broker
 
 import (
 	"bytes"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,7 +86,7 @@ func TestTaskEventsRendered(t *testing.T) {
 	sha := h.gitRef("backend", "refs/agentyard/checkpoints/t-1")
 	for i := range evs {
 		evs[i].Msg = strings.ReplaceAll(evs[i].Msg, sha[:7], "c0c0c0c")
-		evs[i].Msg = testpath.UnixUnder(strings.ReplaceAll(evs[i].Msg, h.root, "~/code"), "~/code")
+		evs[i].Msg = testkit.UnixUnder(strings.ReplaceAll(evs[i].Msg, h.root, "~/code"), "~/code")
 		if evs[i].Detail != nil {
 			if _, ok := evs[i].Detail["sha"]; ok {
 				evs[i].Detail["sha"] = "c0c0c0c0"

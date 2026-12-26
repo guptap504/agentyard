@@ -1,7 +1,7 @@
 package config
 
 import (
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -113,7 +113,7 @@ func TestAddProjectEntryWithLists(t *testing.T) {
 		Egress:        []string{"proxy.golang.org", "sum.golang.org"},
 		EgressComment: "# runtime: Go modules",
 	}
-	if err := AddProjectEntry(path, home, "api", testpath.Abs("/home/me/code/api"), e); err != nil {
+	if err := AddProjectEntry(path, home, "api", testkit.Abs("/home/me/code/api"), e); err != nil {
 		t.Fatal(err)
 	}
 	trainer := "  trainer:  { path: ~/code/ml, host: devbox, inbound: auto }\n"
@@ -133,7 +133,7 @@ func TestAddProjectEntryWithLists(t *testing.T) {
 
 	// A new file gets the block entry too.
 	fresh := filepath.Join(t.TempDir(), "mesh.yaml")
-	if err := AddProjectEntry(fresh, home, "api", testpath.Abs("/home/me/code/api"), Entry{Egress: []string{"pypi.org"}}); err != nil {
+	if err := AddProjectEntry(fresh, home, "api", testkit.Abs("/home/me/code/api"), Entry{Egress: []string{"pypi.org"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(mustRead(t, fresh)); got != "version: 1\nprojects:\n  api:\n    path: ~/code/api\n    egress: [pypi.org]\n" {

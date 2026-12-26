@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // The app sets the machine up as it opens while an added project has the
 // daemon do so: the second finds what the first installed, and unpacks
 // nothing over it.
 func TestSetupsAtOnce(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	var mu sync.Mutex
 	run := m.o.Run

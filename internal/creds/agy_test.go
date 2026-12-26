@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -50,7 +50,7 @@ func TestAgyKeychainProjectsAccessTokenOnly(t *testing.T) {
 	if err != nil || string(tok) != fakeAgyAccess {
 		t.Errorf("token file = %q, %v", tok, err)
 	}
-	if fi, _ := os.Stat(StoreOf(home, agy.Adapter{}).Token); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(StoreOf(home, agy.Adapter{}).Token); testkit.UnixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("token file mode %v", fi.Mode())
 	}
 	// The refresh token is nowhere on disk, nor is the Claude store touched.

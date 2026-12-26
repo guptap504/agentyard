@@ -23,12 +23,12 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness/claude"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func TestITLifecycle(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	if os.Getenv(claude.EnvTokenFile) == "" {
 		t.Skip("set " + claude.EnvTokenFile)
 	}
@@ -38,10 +38,10 @@ func TestITLifecycle(t *testing.T) {
 	if _, err := os.Stat(guest); err != nil {
 		t.Skip("no guest build: make guest")
 	}
-	home := ittest.Home(t) // shares the default template with the other IT tests
+	home := testkit.ITHome(t) // shares the default template with the other IT tests
 	const name = "smtest-d-life"
 	ws := filepath.Join(t.TempDir(), name)
-	if err := os.CopyFS(ws, os.DirFS(filepath.Join(repo, "internal/ittest/testdata/fixtures/backend"))); err != nil {
+	if err := os.CopyFS(ws, os.DirFS(filepath.Join(repo, "internal/testkit/testdata/fixtures/backend"))); err != nil {
 		t.Fatal(err)
 	}
 	// The IT home is shared: this test's mesh.yaml goes in a home of its

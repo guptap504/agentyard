@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"io"
 	"log/slog"
 	"net/http"
@@ -361,10 +361,10 @@ func TestEnsureToken(t *testing.T) {
 		t.Fatalf("EnsureToken = %q %v %v", tok, gen, err)
 	}
 	fi, err := os.Stat(TokenFile(dir))
-	if err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
+	if err != nil || (testkit.UnixModes && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("token file: %v %v", fi.Mode(), err)
 	}
-	if di, _ := os.Stat(filepath.Dir(TokenFile(dir))); testpath.UnixModes && di.Mode().Perm() != 0o700 {
+	if di, _ := os.Stat(filepath.Dir(TokenFile(dir))); testkit.UnixModes && di.Mode().Perm() != 0o700 {
 		t.Errorf("secrets dir mode %v", di.Mode())
 	}
 	again, gen, err := EnsureToken(context.Background(), dir, &config.A2A{}, Secrets{})

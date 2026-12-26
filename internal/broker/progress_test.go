@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -350,10 +350,10 @@ func TestProgressColdSpawnRendered(t *testing.T) {
 			r.Event(e)
 		}
 		got := strings.NewReplacer(h.root, "$ROOT", h.dir, "$HOME").Replace(buf.String())
-		if testpath.Windows { // and as JSON writes them
+		if testkit.Windows { // and as JSON writes them
 			esc := func(s string) string { return strings.ReplaceAll(s, `\`, `\\`) }
 			got = strings.NewReplacer(esc(h.root), "$ROOT", esc(h.dir), "$HOME").Replace(got)
-			got = testpath.UnixUnder(testpath.UnixUnder(got, "$ROOT"), "$HOME")
+			got = testkit.UnixUnder(testkit.UnixUnder(got, "$ROOT"), "$HOME")
 		}
 		path := filepath.Join("testdata", tc.name+".golden")
 		if *update {

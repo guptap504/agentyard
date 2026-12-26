@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/driver"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const tcp = `  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
@@ -56,7 +56,7 @@ func fakeProc(t *testing.T, procs map[int][]string, fds map[int][]string) string
 // one), named by the process holding each: an interpreter by its script.
 // The skipped pid's (the relay's own proxy) aren't listed.
 func TestScan(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	root := fakeProc(t, map[int][]string{
 		10: {"/usr/bin/node", "/w/node_modules/vite/bin/vite.js", "--port", "5173"},
 		11: {"python3", "-m", "http.server"},

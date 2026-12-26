@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/sys"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func TestWrite(t *testing.T) {
@@ -23,10 +23,10 @@ func TestWrite(t *testing.T) {
 	}
 	fi, _ := os.Stat(p)
 	b, _ := os.ReadFile(p)
-	if string(b) != "two" || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
+	if string(b) != "two" || (testkit.UnixModes && fi.Mode().Perm() != 0o600) {
 		t.Errorf("%q %v", b, fi.Mode())
 	}
-	if d, _ := os.Stat(dir); testpath.UnixModes && d.Mode().Perm() != 0o700 {
+	if d, _ := os.Stat(dir); testkit.UnixModes && d.Mode().Perm() != 0o700 {
 		t.Errorf("dir mode %v", d.Mode())
 	}
 	entries, _ := os.ReadDir(dir)

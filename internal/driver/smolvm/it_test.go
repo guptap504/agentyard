@@ -9,16 +9,16 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/ittest"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // TestITMachineLifecycle drives a real VM: create with labels, start, exec,
 // stop, delete, and the errors in between.
 func TestITMachineLifecycle(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	c := New(ittest.Home(t))
+	c := New(testkit.ITHome(t))
 	name := fmt.Sprintf("smtest-a-drv-%d", os.Getpid())
 	t.Cleanup(func() { c.Delete(context.Background(), name) })
 

@@ -14,10 +14,10 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness/claude"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // TestITSmoke is one real agent: the template (built if missing), the
@@ -27,20 +27,20 @@ import (
 // nowhere in the guest. It needs AGENTYARD_CLAUDE_TOKEN_FILE (never the
 // Keychain).
 func TestITSmoke(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	tokFile := os.Getenv(claude.EnvTokenFile)
 	if tokFile == "" {
 		t.Skip("set " + claude.EnvTokenFile + " to a host access-token file (the Keychain is never read in tests)")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	home := ittest.Home(t)
+	home := testkit.ITHome(t)
 	const name = "smtest-a-smoke"
 
 	// The workspace: a temp copy of the backend fixture.
 	_, file, _, _ := runtime.Caller(0)
 	ws := filepath.Join(t.TempDir(), "backend")
-	if err := os.CopyFS(ws, os.DirFS(filepath.Join(filepath.Dir(file), "../../ittest/testdata/fixtures/backend"))); err != nil {
+	if err := os.CopyFS(ws, os.DirFS(filepath.Join(filepath.Dir(file), "../../testkit/testdata/fixtures/backend"))); err != nil {
 		t.Fatal(err)
 	}
 	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  "+name+": { path: "+ws+", model: haiku }\n"), "/home/me")

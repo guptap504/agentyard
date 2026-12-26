@@ -19,7 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/pi"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files")
@@ -257,7 +257,7 @@ func TestRenderReuse(t *testing.T) {
 			if b, _ := os.ReadFile(path); strings.Contains(string(b), "REAL-token") {
 				t.Errorf("%s holds the token", path)
 			}
-			if testpath.UnixModes && fi.Mode().Perm() != 0o600 {
+			if testkit.UnixModes && fi.Mode().Perm() != 0o600 {
 				t.Errorf("%s mode %v", path, fi.Mode())
 			}
 		}

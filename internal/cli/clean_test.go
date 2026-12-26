@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -154,7 +154,7 @@ func newDiskFixture(t *testing.T) *diskFixture {
 }
 
 func (f *diskFixture) normalize(s string) string {
-	s = testpath.UnixUnder(strings.ReplaceAll(s, f.cache, "$CACHE"), "$CACHE")
+	s = testkit.UnixUnder(strings.ReplaceAll(s, f.cache, "$CACHE"), "$CACHE")
 	s = strings.ReplaceAll(s, f.used, "<used-hash>.") // 12 characters, so columns stay aligned
 	return stepTime.ReplaceAllString(s, "  0.0s\n")
 }

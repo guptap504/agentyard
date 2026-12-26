@@ -23,7 +23,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const (
@@ -278,7 +278,7 @@ func TestSwap(t *testing.T) {
 	if _, body := get(t, client(t, p2, roots), anthropic, http.Header{"Authorization": {"Bearer " + ph}}); !strings.Contains(body, "real-token-3") {
 		t.Errorf("after restart: %q", body)
 	}
-	if fi, _ := os.Stat(filepath.Join(dir, "bindings.json")); testpath.UnixModes && fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(filepath.Join(dir, "bindings.json")); testkit.UnixModes && fi.Mode().Perm() != 0o600 {
 		t.Errorf("bindings.json is %v", fi.Mode())
 	}
 }

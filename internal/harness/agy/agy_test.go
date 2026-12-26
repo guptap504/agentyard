@@ -3,7 +3,7 @@ package agy_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,7 +86,7 @@ func TestRenderReuse(t *testing.T) {
 	if fc.n != 1 || len(vm.calls) != 1 || !strings.Contains(strings.Join(vm.calls[0], " "), "$AGENTYARD_AGY_TOKEN") {
 		t.Errorf("creds %d, vm calls %v", fc.n, vm.calls)
 	}
-	if fi, err := os.Stat(agy.ConfigDir(s.StateDir(home))); err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o700) {
+	if fi, err := os.Stat(agy.ConfigDir(s.StateDir(home))); err != nil || (testkit.UnixModes && fi.Mode().Perm() != 0o700) {
 		t.Errorf("agy home: %v %v", fi, err)
 	}
 	tok := readJSON(t, gemini(s, home, agy.Token))
@@ -106,7 +106,7 @@ func TestRenderReuse(t *testing.T) {
 			if b, _ := os.ReadFile(path); strings.Contains(string(b), "ya29.real") {
 				t.Errorf("%s holds the token", path)
 			}
-			if testpath.UnixModes && fi.Mode().Perm() != 0o600 {
+			if testkit.UnixModes && fi.Mode().Perm() != 0o600 {
 				t.Errorf("%s mode %v", path, fi.Mode())
 			}
 		}

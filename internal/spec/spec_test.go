@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -249,19 +249,19 @@ projects:
 		"backend":  "agent: { model: opus, permissions: skip, instructions: Reply with the diff. }\nresources: { cpus: 4, memory: 4096 }\n",
 		"frontend": "agent: { permissions: { allow: [\"Bash(go test:*)\"] } }\n",
 	})
-	env := Env{Dir: testpath.Abs("/sm"), TZ: "Asia/Kolkata", HasConversation: true}
+	env := Env{Dir: testkit.Abs("/sm"), TZ: "Asia/Kolkata", HasConversation: true}
 	be, err := PlanSpawn(mustResolve(t, m, "backend"), env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	hash := mustResolve(t, m, "backend").TemplateHash()
-	if be.Template.Path != filepath.Join(testpath.Abs("/sm/templates"), hash+".smolmachine") || be.Template.Hash != hash || be.Template.BuildDir != filepath.Join(testpath.Abs("/sm/templates/build"), hash) {
+	if be.Template.Path != filepath.Join(testkit.Abs("/sm/templates"), hash+".smolmachine") || be.Template.Hash != hash || be.Template.BuildDir != filepath.Join(testkit.Abs("/sm/templates/build"), hash) {
 		t.Errorf("template = %+v", be.Template)
 	}
 	if len(be.Template.Files) != 2 || strings.Contains(be.Template.Files[1].Content, "agentyard-build/agentyard") {
 		t.Errorf("the guest binary is mounted, not baked: %+v", be.Template.Files)
 	}
-	create := testpath.Unix(be.Instance.Recreate[1].String())
+	create := testkit.Unix(be.Instance.Recreate[1].String())
 	lb := be.Instance.Labels
 	if lb[LabelAgent] != "backend" || lb[LabelTemplate] != hash || len(lb[LabelCreate]) != 12 || len(lb) != 3 {
 		t.Errorf("labels = %v", lb)
@@ -276,7 +276,7 @@ projects:
 		"-e 'GIT_AUTHOR_NAME=backend (agentyard)'",
 		"-e ENABLE_CLAUDEAI_MCP_SERVERS=false",
 	} {
-		if !strings.Contains(create, testpath.Unix(want)) {
+		if !strings.Contains(create, testkit.Unix(want)) {
 			t.Errorf("create is missing %q:\n%s", want, create)
 		}
 	}
@@ -320,7 +320,7 @@ projects:
 	}
 
 	// session: resume with no conversation yet: no --continue.
-	first, err := PlanSpawn(mustResolve(t, m, "backend"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	first, err := PlanSpawn(mustResolve(t, m, "backend"), Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,12 +335,12 @@ projects:
 	if err != nil {
 		t.Fatal(err)
 	}
-	create = testpath.Unix(fe.Instance.Recreate[1].String())
+	create = testkit.Unix(fe.Instance.Recreate[1].String())
 	for _, want := range []string{
 		"-v " + root + "/backend:/peers/backend:ro",
 		"--secret-file ANTHROPIC_API_KEY=/sm/secrets/frontend.anthropic-api-key --credential anthropic=ANTHROPIC_API_KEY@api.anthropic.com",
 	} {
-		if !strings.Contains(create, testpath.Unix(want)) {
+		if !strings.Contains(create, testkit.Unix(want)) {
 			t.Errorf("frontend create is missing %q:\n%s", want, create)
 		}
 	}
@@ -368,12 +368,12 @@ orchestrator:
   lead: { coordinates: [a, t@devbox] }
 `
 	m, root := setup(t, mesh, map[string]string{"a": ""})
-	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	create := testpath.Unix(p.Instance.Recreate[1].String())
-	if !strings.Contains(create, "-w /home/agent -v /sm/state/lead:/state -v /sm/guest:/opt/agentyard:ro -v /sm/layers") || strings.Contains(create, testpath.Unix(root+"/a")) || strings.Contains(create, ":/workspace") {
+	create := testkit.Unix(p.Instance.Recreate[1].String())
+	if !strings.Contains(create, "-w /home/agent -v /sm/state/lead:/state -v /sm/guest:/opt/agentyard:ro -v /sm/layers") || strings.Contains(create, testkit.Unix(root+"/a")) || strings.Contains(create, ":/workspace") {
 		t.Errorf("lead create = %s", create)
 	}
 	if p.Rex.Session != "mesh" || p.Rex.Window != "lead" {
@@ -393,7 +393,7 @@ orchestrator:
 func TestPlanHasNoSecretValues(t *testing.T) {
 	t.Setenv("FAKE_KEY", "sk-ant-THIS-MUST-NOT-APPEAR")
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, auth: { claude: { api_key: env:FAKE_KEY } } }\n", map[string]string{"a": ""})
-	p, err := PlanSpawn(mustResolve(t, m, "a"), Env{Dir: testpath.Abs("/sm")})
+	p, err := PlanSpawn(mustResolve(t, m, "a"), Env{Dir: testkit.Abs("/sm")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -549,19 +549,19 @@ orchestrator:
 	}) {
 		t.Errorf("warnings = %v", a.Warnings)
 	}
-	p, err := PlanSpawn(a, Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p, err := PlanSpawn(a, Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := testpath.Unix(p.Instance.Recreate[1].String()); !strings.Contains(c, testpath.Unix(root+"/b:/peers/b:ro")) || strings.Contains(c, "/peers/gone") {
+	if c := testkit.Unix(p.Instance.Recreate[1].String()); !strings.Contains(c, testkit.Unix(root+"/b:/peers/b:ro")) || strings.Contains(c, "/peers/gone") {
 		t.Errorf("a create = %s", c)
 	}
 	lead := mustResolve(t, m, "lead")
-	p, err = PlanSpawn(lead, Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p, err = PlanSpawn(lead, Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c := testpath.Unix(p.Instance.Recreate[1].String()); strings.Contains(c, "/projects") || strings.Contains(c, testpath.Unix(root+"/a")) {
+	if c := testkit.Unix(p.Instance.Recreate[1].String()); strings.Contains(c, "/projects") || strings.Contains(c, testkit.Unix(root+"/a")) {
 		t.Errorf("lead create = %s: an orchestrator's projects aren't shared", c)
 	}
 }
@@ -569,7 +569,7 @@ orchestrator:
 func TestPlanToolLayers(t *testing.T) {
 	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { layers: [node@26.15.1, pnpm@9] }\n"})
 	s := mustResolve(t, m, "a")
-	p, err := PlanSpawn(s, Env{Dir: testpath.Abs("/sm")})
+	p, err := PlanSpawn(s, Env{Dir: testkit.Abs("/sm")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,7 +577,7 @@ func TestPlanToolLayers(t *testing.T) {
 		t.Fatalf("%d layers, want claude, node, pnpm", n)
 	}
 	c, n, pn := p.Template.Layers[0], p.Template.Layers[1], p.Template.Layers[2]
-	create := testpath.Unix(ShellJoin(p.Instance.Recreate[1].Argv))
+	create := testkit.Unix(ShellJoin(p.Instance.Recreate[1].Argv))
 	dirs := c.Guest() + "/bin:" + n.Guest() + "/bin:" + pn.Guest() + "/bin"
 	for _, want := range []string{
 		"-v /sm/layers:/opt/layers:ro",
@@ -585,16 +585,16 @@ func TestPlanToolLayers(t *testing.T) {
 		"-e AGENTYARD_PATH=" + dirs + " ",
 		"-e NPM_CONFIG_PREFIX=/home/agent/.npm-global",
 	} {
-		if !strings.Contains(create, testpath.Unix(want)) {
+		if !strings.Contains(create, testkit.Unix(want)) {
 			t.Errorf("create missing %q:\n%s", want, create)
 		}
 	}
 	// pnpm is filled with node on its PATH.
-	fill := testpath.Unix(strings.Join(pn.Cmds[2].Argv, " "))
+	fill := testkit.Unix(strings.Join(pn.Cmds[2].Argv, " "))
 	if !strings.Contains(fill, "export PATH="+n.Guest()+"/bin:$PATH") {
 		t.Errorf("pnpm's fill doesn't run with node:\n%s", fill)
 	}
-	if !strings.Contains(fill, "-v /sm/layers/.fill-"+pn.Key+":/out") && !strings.Contains(testpath.Unix(strings.Join(pn.Cmds[0].Argv, " ")), "/sm/layers/.fill-"+pn.Key+":/out") {
+	if !strings.Contains(fill, "-v /sm/layers/.fill-"+pn.Key+":/out") && !strings.Contains(testkit.Unix(strings.Join(pn.Cmds[0].Argv, " ")), "/sm/layers/.fill-"+pn.Key+":/out") {
 		t.Errorf("fill VM doesn't mount the staging folder: %v", pn.Cmds[0].Argv)
 	}
 
@@ -603,12 +603,12 @@ func TestPlanToolLayers(t *testing.T) {
 	if !strings.Contains(strings.Join(s2.Warnings, "\n"), "no ruby layer") {
 		t.Errorf("warnings = %v", s2.Warnings)
 	}
-	if _, err := PlanSpawn(s2, Env{Dir: testpath.Abs("/sm")}); err == nil {
+	if _, err := PlanSpawn(s2, Env{Dir: testkit.Abs("/sm")}); err == nil {
 		t.Error("a plan with an unknown layer")
 	}
 	// Without layers beyond the harness, an unpinned Claude has none at all.
 	m3, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { harness_version: stable }\n"})
-	p3, err := PlanSpawn(mustResolve(t, m3, "a"), Env{Dir: testpath.Abs("/sm")})
+	p3, err := PlanSpawn(mustResolve(t, m3, "a"), Env{Dir: testkit.Abs("/sm")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -641,7 +641,7 @@ func TestTooManyFoldersForAVM(t *testing.T) {
 	}
 	text, files, names := mesh(12, "web")
 	m, _ := setup(t, text+fmt.Sprintf("orchestrator:\n  lead: { coordinates: [%s] }\n", strings.Join(names, ", ")), files)
-	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p, err := PlanSpawn(mustResolve(t, m, "lead"), Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatalf("an orchestrator of 12 projects: %v", err)
 	}
@@ -651,7 +651,7 @@ func TestTooManyFoldersForAVM(t *testing.T) {
 	reading := func(n int) error {
 		text, files, names := mesh(n, "web")
 		m, _ := setup(t, text+fmt.Sprintf("  web: { path: $ROOT/web, reads: [%s] }\n", strings.Join(names, ", ")), files)
-		_, err := PlanSpawn(mustResolve(t, m, "web"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+		_, err := PlanSpawn(mustResolve(t, m, "web"), Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 		return err
 	}
 	if err := reading(7); err != nil {
@@ -686,18 +686,18 @@ projects:
 	if !slices.ContainsFunc(a.Warnings, func(w string) bool { return strings.Contains(w, "isn't mounted at /gone") }) {
 		t.Errorf("warnings = %v", a.Warnings)
 	}
-	p, err := PlanSpawn(a, Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p, err := PlanSpawn(a, Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := testpath.Unix(p.Instance.Recreate[1].String())
-	if !strings.Contains(c, testpath.Unix(root+"/data:/data:ro")) || !strings.Contains(c, testpath.Unix(root+"/out:/home/agent/out"+AgentOwns)) || strings.Contains(c, "/gone") {
+	c := testkit.Unix(p.Instance.Recreate[1].String())
+	if !strings.Contains(c, testkit.Unix(root+"/data:/data:ro")) || !strings.Contains(c, testkit.Unix(root+"/out:/home/agent/out"+AgentOwns)) || strings.Contains(c, "/gone") {
 		t.Errorf("create = %s", c)
 	}
 	// Another folder is another VM: the create label changes, so the next
 	// start recreates it.
 	m2, _ := setup(t, strings.Replace(mesh, "at: /data }", "at: /mnt/data }", 1), map[string]string{"a": "", "data": "", "out": ""})
-	p2, err := PlanSpawn(mustResolve(t, m2, "a"), Env{Dir: testpath.Abs("/sm"), TZ: "UTC"})
+	p2, err := PlanSpawn(mustResolve(t, m2, "a"), Env{Dir: testkit.Abs("/sm"), TZ: "UTC"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -731,13 +731,13 @@ projects:
 	if !slices.Contains(a.Egress, "github.com") {
 		t.Errorf("egress = %v: an SSH host must be reachable", a.Egress)
 	}
-	env := Env{Dir: testpath.Abs("/sm"), TZ: "UTC"}
+	env := Env{Dir: testkit.Abs("/sm"), TZ: "UTC"}
 	p, err := PlanSpawn(a, env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := testpath.Unix(p.Instance.Recreate[1].String())
-	for _, want := range []string{testpath.Unix(a.SSHSocketPath(env.Dir)) + ":" + SSHGuestSocket, "SSH_AUTH_SOCK=" + SSHGuestSocket, "GIT_SSH_COMMAND=", "--allow-host github.com"} {
+	c := testkit.Unix(p.Instance.Recreate[1].String())
+	for _, want := range []string{testkit.Unix(a.SSHSocketPath(env.Dir)) + ":" + SSHGuestSocket, "SSH_AUTH_SOCK=" + SSHGuestSocket, "GIT_SSH_COMMAND=", "--allow-host github.com"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("create lacks %q: %s", want, c)
 		}

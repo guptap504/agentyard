@@ -1,11 +1,12 @@
-// Package ittest gates the tests that drive a real smolvm. They run only
-// with AGENTYARD_IT=1, so `go test ./...` stays fast and hermetic.
+// RequireIT gates the tests that drive a real smolvm. They run only with
+// AGENTYARD_IT=1, so `go test ./...` stays fast and hermetic.
 //
 // They share one agentyard home, so the default template (about a minute to
 // build) is built once: $AGENTYARD_IT_HOME, else <TMPDIR>/agentyard-it. It's
 // kept short, since agent socket paths must fit in 104 bytes. VMs they make
 // are named smtest-*.
-package ittest
+
+package testkit
 
 import (
 	"os"
@@ -14,8 +15,8 @@ import (
 	"testing"
 )
 
-// Require skips t unless AGENTYARD_IT=1 and smolvm is on PATH.
-func Require(t testing.TB) {
+// RequireIT skips t unless AGENTYARD_IT=1 and smolvm is on PATH.
+func RequireIT(t testing.TB) {
 	t.Helper()
 	if os.Getenv("AGENTYARD_IT") != "1" {
 		t.Skip("real-VM test: set AGENTYARD_IT=1 to run it")
@@ -25,8 +26,8 @@ func Require(t testing.TB) {
 	}
 }
 
-// Home is the shared agentyard home for integration tests.
-func Home(t testing.TB) string {
+// ITHome is the shared agentyard home for integration tests.
+func ITHome(t testing.TB) string {
 	t.Helper()
 	dir := os.Getenv("AGENTYARD_IT_HOME")
 	if dir == "" {

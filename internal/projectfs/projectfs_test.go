@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // project makes a folder with a file, a subfolder and a .git, and a
@@ -92,7 +92,7 @@ func TestReadStatWrite(t *testing.T) {
 		t.Errorf("after the write: %q %+v", b, w)
 	}
 	// Its mode is kept, and no temp file is left beside it.
-	if fi, _ := os.Stat(filepath.Join(dir, "main.go")); testpath.UnixModes && fi.Mode().Perm() != 0o640 {
+	if fi, _ := os.Stat(filepath.Join(dir, "main.go")); testkit.UnixModes && fi.Mode().Perm() != 0o640 {
 		t.Errorf("mode %v", fi.Mode())
 	}
 	if es, _ := os.ReadDir(dir); len(es) != 4 {

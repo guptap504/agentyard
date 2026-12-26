@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func wgit(t *testing.T, dir string, args ...string) string {
@@ -49,7 +49,7 @@ func wcommit(t *testing.T, dir, file string) string {
 func runBundle(t *testing.T, clone, out, branch, base string) error {
 	t.Helper()
 	script := strings.NewReplacer("/workspace", filepath.ToSlash(clone), "/out", filepath.ToSlash(out)).Replace(BundleScript[2]) // sh reads \ as an escape
-	return exec.Command(testpath.Sh(t), "-c", script, BundleScript[3], branch, base).Run()
+	return exec.Command(testkit.Sh(t), "-c", script, BundleScript[3], branch, base).Run()
 }
 
 func TestWorkerClone(t *testing.T) {

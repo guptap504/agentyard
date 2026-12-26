@@ -25,7 +25,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 type entry struct {
@@ -216,7 +216,7 @@ func TestFetchCountsBytes(t *testing.T) {
 }
 
 func TestUntarStaysInside(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	dir := t.TempDir()
 	write := func(entries []entry) error {
 		f := filepath.Join(dir, "a.tar.gz")
@@ -344,7 +344,7 @@ func (m *machine) said(status progress.Status, step, text string) bool {
 }
 
 func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	m.onPath["rex"] = "/usr/bin/rex" // Homebrew-style other rex: not Superlogical's
 	if _, err := Check(context.Background(), m.o, m.rep()); !errors.Is(err, ErrMissing) {
@@ -378,7 +378,7 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 }
 
 func TestEnsureUsesWhatsThere(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, true, nil)
 	bin := t.TempDir()
 	smolvm, rex, old := filepath.Join(bin, "smolvm"), filepath.Join(bin, "rex"), filepath.Join(bin, "smolvm-old")
@@ -614,7 +614,7 @@ func TestKVMNeedsANewLogin(t *testing.T) {
 }
 
 func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	m.o.KVM = func() KVMAccess { return KVMDenied }
 	man, err := Ensure(context.Background(), m.o, m.rep())
@@ -633,7 +633,7 @@ func TestKVMDeniedShowsTheAdminStep(t *testing.T) {
 // agent gets its own on its first start (the daemon's EnsureHostHarness),
 // so a machine whose agents run pi never gets Claude Code.
 func TestNoSandboxInstallsNoHarness(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	man, err := Ensure(context.Background(), m.o, m.rep())
 	if err != nil {
@@ -664,7 +664,7 @@ func TestNoSandboxInstallsNoHarness(t *testing.T) {
 
 // The account's own Claude Code is the one an unisolated agent uses.
 func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	own := filepath.Join(t.TempDir(), "claude")
 	if err := os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755); err != nil {
@@ -699,7 +699,7 @@ func TestWithKVMNoClaudeStep(t *testing.T) {
 // A sandboxed machine gets the user's Claude Code only when an agent sets
 // isolation: none, once.
 func TestEnsureHostClaudeOnASandboxedMachine(t *testing.T) {
-	testpath.NeedSymlinks(t)
+	testkit.NeedSymlinks(t)
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	m.o.GVisorAssets, m.o.Run = gvisorAssetsFor(t, m.o.Run)
 	man, err := Ensure(context.Background(), m.o, m.rep())

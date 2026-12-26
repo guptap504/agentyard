@@ -3,7 +3,7 @@ package claude_test
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"slices"
@@ -95,12 +95,12 @@ func TestRenderFresh(t *testing.T) {
 		t.Errorf("placeholder exec = %s", got)
 	}
 	cfg := filepath.Join(s.StateDir(home), "claude")
-	if fi, _ := os.Stat(cfg); testpath.UnixModes && fi.Mode().Perm() != 0o700 {
+	if fi, _ := os.Stat(cfg); testkit.UnixModes && fi.Mode().Perm() != 0o700 {
 		t.Errorf("config dir mode %v", fi.Mode())
 	}
 	for _, name := range []string{claude.SettingsFile, claude.ClaudeJSON, claude.InstructionsFile, claude.CredentialsFile} {
 		fi, err := os.Stat(filepath.Join(cfg, name))
-		if err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
+		if err != nil || (testkit.UnixModes && fi.Mode().Perm() != 0o600) {
 			t.Errorf("%s: %v %v", name, fi, err)
 		}
 	}

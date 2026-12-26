@@ -28,9 +28,9 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -80,7 +80,7 @@ func itWait(t *testing.T, d time.Duration, f func() bool) {
 // template, so no build is needed (the test is about tabs, not templates).
 func itTemplate(t *testing.T, p spec.TemplatePlan) {
 	t.Helper()
-	have, _ := filepath.Glob(filepath.Join(ittest.Home(t), "templates", "*.smolmachine"))
+	have, _ := filepath.Glob(filepath.Join(testkit.ITHome(t), "templates", "*.smolmachine"))
 	if len(have) == 0 {
 		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
 	}
@@ -99,7 +99,7 @@ func shellForHarness(argv []string) []string {
 }
 
 func TestITTabs(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}
@@ -385,7 +385,7 @@ func jsonField(t *testing.T, out, field string) string {
 // steps as a template build, minus the base layers.
 func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 	t.Helper()
-	have, _ := filepath.Glob(filepath.Join(ittest.Home(t), "templates", "*.smolmachine"))
+	have, _ := filepath.Glob(filepath.Join(testkit.ITHome(t), "templates", "*.smolmachine"))
 	if len(have) == 0 {
 		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
 	}
@@ -453,7 +453,7 @@ func fileSHA256(path string) (string, error) {
 // is noticed (server gone, no child_exited) and the next start comes back
 // in the restored session with the cut-off block closed.
 func TestITRexVM(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}

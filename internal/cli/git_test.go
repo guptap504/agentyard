@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"net"
 	"os"
 	"os/exec"
@@ -71,7 +71,7 @@ func (d *gitDaemon) GitAccept(agent string) (gitguard.Review, error) {
 
 // hookMode is how review shows a planted 0755 hook: NTFS keeps no mode
 // bits, so on Windows Go reports 0666.
-var hookMode = map[bool]string{true: "0755", false: "0666"}[testpath.UnixModes]
+var hookMode = map[bool]string{true: "0755", false: "0666"}[testkit.UnixModes]
 
 func TestGitReviewAccept(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {

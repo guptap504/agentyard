@@ -10,18 +10,18 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // TestITBuildDefault builds the built-in default template for real (about
 // a minute), unless the shared IT home has it already
 // (AGENTYARD_IT_REBUILD=1 forces a build), then checks an instance of it.
 func TestITBuildDefault(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	home := ittest.Home(t)
+	home := testkit.ITHome(t)
 	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  smtest-a-tpl: { path: "+t.TempDir()+" }\n"), "/home/me")
 	if err != nil {
 		t.Fatal(err)

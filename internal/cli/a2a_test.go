@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/update"
 	"os"
 	"path/filepath"
@@ -85,7 +85,7 @@ func TestA2AStatusAndToken(t *testing.T) {
 		t.Errorf("token = %q, stderr %q", tok, f.err)
 	}
 	fi, err := os.Stat(filepath.Join(f.home, ".agentyard/secrets/a2a-token"))
-	if err != nil || (testpath.UnixModes && fi.Mode().Perm() != 0o600) {
+	if err != nil || (testkit.UnixModes && fi.Mode().Perm() != 0o600) {
 		t.Errorf("token file %v %v", fi, err)
 	}
 	f.run("a2a", "token")

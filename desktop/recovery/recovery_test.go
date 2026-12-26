@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 func text(s string) func() Copy {
@@ -46,7 +46,7 @@ func TestDraft(t *testing.T) {
 		t.Errorf("written %d times", n)
 	}
 	d.Flush()
-	if testpath.UnixModes {
+	if testkit.UnixModes {
 		x := filepath.Join(dir, "recovery")
 		a, _ := os.Stat(x)
 		b, _ := os.Stat(s.file(d.id))

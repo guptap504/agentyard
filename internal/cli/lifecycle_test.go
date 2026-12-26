@@ -26,7 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // lifeDaemon is a control.Lifecycle daemon: up makes agents idle after a
@@ -406,7 +406,7 @@ func TestResetAndRollback(t *testing.T) {
 		t.Fatalf("undo command = %q", undo)
 	}
 	// The undo command restores the commits and the uncommitted file.
-	cmd := exec.Command(testpath.Sh(t), "-c", strings.ReplaceAll(undo, "~/", f.home+"/")) // on Windows, Git's sh: a line a command
+	cmd := exec.Command(testkit.Sh(t), "-c", strings.ReplaceAll(undo, "~/", f.home+"/")) // on Windows, Git's sh: a line a command
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("undo %q: %v %s", undo, err, out)
 	}

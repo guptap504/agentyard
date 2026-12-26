@@ -28,15 +28,15 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/ittest"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
 func TestITEphemeral(t *testing.T) {
-	ittest.Require(t)
+	testkit.RequireIT(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}

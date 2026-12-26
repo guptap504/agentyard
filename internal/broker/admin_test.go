@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"runtime"
 	"slices"
 	"strings"
@@ -286,7 +286,7 @@ func TestAdminApproval(t *testing.T) {
 // in it are the user's to add.
 func TestAdminAddableFolder(t *testing.T) {
 	h := newHarness(t, withAdmin(&fakeAdmin{}))
-	h.b.cfg.UserHome = testpath.Abs("/Users/you")
+	h.b.cfg.UserHome = testkit.Abs("/Users/you")
 	local := map[string]bool{
 		"/Users/you": false, "~": false, "/Users": false, "/": false, "~/.ssh": false, "/Users/you/.config/gh": false,
 		"~/Library/Mobile Documents": false, "~/code/app": true, "/Users/you/code": true, "/srv/repo": true,

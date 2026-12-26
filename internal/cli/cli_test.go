@@ -7,7 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"net"
 	"os"
 	"path/filepath"
@@ -96,7 +96,7 @@ func (f *fixture) golden(t *testing.T, name string, got string) {
 	for _, esc := range []string{`\`, `\\`, `\\\\`} { // as is, in JSON, in a file in JSON
 		got = strings.ReplaceAll(got, strings.ReplaceAll(f.home, `\`, esc), "$HOME")
 	}
-	got = testpath.UnixUnder(got, "$HOME")
+	got = testkit.UnixUnder(got, "$HOME")
 	// The create label hashes the create argv, which holds the temp home.
 	got = createHash.ReplaceAllString(got, "${1}<create-hash>")
 	got = homeLabel.ReplaceAllString(got, "${1}<home-id>")

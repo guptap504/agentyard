@@ -2,7 +2,7 @@ package config
 
 import (
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -413,14 +413,14 @@ func TestUpdateProjectAccessKeys(t *testing.T) {
 func TestUpdateProjectIsolationAndAuth(t *testing.T) {
 	path := writeMesh(t, updateMesh)
 	u := ProjectUpdate{Isolation: ptr(IsolationNone), Auth: map[string]HarnessAuth{"claude": {Mode: AuthForward}}}
-	if err := UpdateProject(path, testpath.Abs("/home/me"), "docs", u); err != nil {
+	if err := UpdateProject(path, testkit.Abs("/home/me"), "docs", u); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
 	if !strings.Contains(string(b), "docs: { path: ~/code/docs, isolation: none, auth: {claude: {mode: forward}} }") {
 		t.Errorf("written:\n%s", b)
 	}
-	f, err := ProjectEntry(path, testpath.Abs("/home/me"), "docs")
+	f, err := ProjectEntry(path, testkit.Abs("/home/me"), "docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestUpdateProjectIsolationAndAuth(t *testing.T) {
 		t.Errorf("read back %q %+v", f.Isolation, f.Auth)
 	}
 	// Clearing both removes the keys.
-	if err := UpdateProject(path, testpath.Abs("/home/me"), "docs", ProjectUpdate{Isolation: ptr(""), Auth: map[string]HarnessAuth{"claude": {}}}); err != nil {
+	if err := UpdateProject(path, testkit.Abs("/home/me"), "docs", ProjectUpdate{Isolation: ptr(""), Auth: map[string]HarnessAuth{"claude": {}}}); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "  docs: { path: ~/code/docs }\n") {
@@ -446,10 +446,10 @@ func TestUpdateProjectAuthKeepsEndpoint(t *testing.T) {
 	path := writeMesh(t, strings.Replace(updateMesh, "docs: { path: ~/code/docs }",
 		"docs: { path: ~/code/docs, harness: copilot, auth: { copilot: { mode: reuse, endpoint: https://api.business.githubcopilot.com } } }", 1))
 	u := ProjectUpdate{Auth: map[string]HarnessAuth{"copilot": {Mode: "login"}}}
-	if err := UpdateProject(path, testpath.Abs("/home/me"), "docs", u); err != nil {
+	if err := UpdateProject(path, testkit.Abs("/home/me"), "docs", u); err != nil {
 		t.Fatal(err)
 	}
-	f, err := ProjectEntry(path, testpath.Abs("/home/me"), "docs")
+	f, err := ProjectEntry(path, testkit.Abs("/home/me"), "docs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,28 +461,28 @@ func TestUpdateProjectAuthKeepsEndpoint(t *testing.T) {
 
 func TestSetHost(t *testing.T) {
 	path := writeMesh(t, updateMesh)
-	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "orb", URL: "ssh://orb", Agentyard: "~/.agentyard/bin/agentyard"}); err != nil {
+	if err := SetHost(path, testkit.Abs("/home/me"), Host{Name: "orb", URL: "ssh://orb", Agentyard: "~/.agentyard/bin/agentyard"}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
 	if !strings.Contains(string(b), "  orb: { url: ssh://orb, agentyard: ~/.agentyard/bin/agentyard }\n") || !strings.Contains(string(b), "# my projects") {
 		t.Errorf("written:\n%s", b)
 	}
-	m, err := ParseMesh("mesh.yaml", b, testpath.Abs("/home/me"))
+	m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if h := m.Host("orb"); h == nil || h.Agentyard != "~/.agentyard/bin/agentyard" {
 		t.Errorf("host %+v", h)
 	}
-	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "docs", URL: "ssh://x"}); err == nil {
+	if err := SetHost(path, testkit.Abs("/home/me"), Host{Name: "docs", URL: "ssh://x"}); err == nil {
 		t.Error("a host took a project's name")
 	}
 }
 
 func TestSetHostNewSection(t *testing.T) {
 	path := writeMesh(t, "version: 1\n# mine\nprojects:\n  a: { path: ~/a }\n")
-	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "orb", URL: "ssh://orb"}); err != nil {
+	if err := SetHost(path, testkit.Abs("/home/me"), Host{Name: "orb", URL: "ssh://orb"}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
@@ -490,7 +490,7 @@ func TestSetHostNewSection(t *testing.T) {
 		t.Errorf("got:\n%s", b)
 	}
 	// Again: replaced in place.
-	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "orb", URL: "ssh://me@orb"}); err != nil {
+	if err := SetHost(path, testkit.Abs("/home/me"), Host{Name: "orb", URL: "ssh://me@orb"}); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "  orb: { url: ssh://me@orb }\n") || strings.Count(string(b), "orb:") != 1 {
@@ -511,12 +511,12 @@ peers:
   a: [trainer@orb]
   trainer@orb: [a]
 `)
-	refs, err := RemoveHost(path, testpath.Abs("/home/me"), "orb")
+	refs, err := RemoveHost(path, testkit.Abs("/home/me"), "orb")
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	m, err := ParseMesh("mesh.yaml", b, testpath.Abs("/home/me"))
+	m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me"))
 	if err != nil {
 		t.Fatalf("%v\n%s", err, b)
 	}
@@ -526,10 +526,10 @@ peers:
 	if !slices.Equal(refs, []string{"projects.trainer", "peers.a", "peers.trainer@orb"}) {
 		t.Errorf("refs = %q", refs)
 	}
-	if _, err := RemoveHost(path, testpath.Abs("/home/me"), "orb"); err == nil {
+	if _, err := RemoveHost(path, testkit.Abs("/home/me"), "orb"); err == nil {
 		t.Error("removed a host that isn't there")
 	}
-	if _, err := RemoveHost(path, testpath.Abs("/home/me"), "wtt"); err != nil {
+	if _, err := RemoveHost(path, testkit.Abs("/home/me"), "wtt"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); strings.Contains(string(b), "hosts") {
@@ -539,28 +539,28 @@ peers:
 
 func TestAddRemoteProject(t *testing.T) {
 	path := writeMesh(t, "version: 1\nhosts:\n  orb: { url: ssh://orb }\nprojects:\n  a: { path: ~/a }\n")
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "trainer", "orb"); err != nil {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "trainer", "orb"); err != nil {
 		t.Fatal(err)
 	}
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "trainer", "orb"); err != nil {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "trainer", "orb"); err != nil {
 		t.Fatalf("again: %v", err)
 	}
 	b, _ := os.ReadFile(path)
-	m, err := ParseMesh("mesh.yaml", b, testpath.Abs("/home/me"))
+	m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if p := m.Project("trainer"); p == nil || p.Host != "orb" || strings.Count(string(b), "trainer") != 1 {
 		t.Errorf("after:\n%s", b)
 	}
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "a", "orb"); err == nil {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "a", "orb"); err == nil {
 		t.Error("took a local agent's name")
 	}
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "x", "nowhere"); err == nil {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "x", "nowhere"); err == nil {
 		t.Error("an unknown host")
 	}
 	path = writeMesh(t, "version: 1\nhosts:\n  orb: { url: ssh://orb }\n")
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "trainer", "orb"); err != nil {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "trainer", "orb"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(path); !strings.Contains(string(b), "projects:\n  trainer: { host: orb }") {
@@ -569,11 +569,11 @@ func TestAddRemoteProject(t *testing.T) {
 	// An empty section, as removing the last project leaves it.
 	for _, empty := range []string{"projects: {}", "projects: {} # mine", "projects:"} {
 		path = writeMesh(t, "version: 1\nhosts:\n  civo: { url: ssh://civo }\n\n"+empty+"\npeers: {}\n")
-		if err := AddRemoteProject(path, testpath.Abs("/home/me"), "deploy", "civo"); err != nil {
+		if err := AddRemoteProject(path, testkit.Abs("/home/me"), "deploy", "civo"); err != nil {
 			t.Fatalf("%q: %v", empty, err)
 		}
 		b, _ := os.ReadFile(path)
-		m, err := ParseMesh("mesh.yaml", b, testpath.Abs("/home/me"))
+		m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me"))
 		if err != nil || m.Project("deploy") == nil || m.Project("deploy").Host != "civo" || strings.Count(string(b), "projects:") != 1 {
 			t.Errorf("%q:\n%s%v", empty, b, err)
 		}
@@ -586,15 +586,15 @@ func TestAddRemoteProject(t *testing.T) {
 // An agent can't have a machine's name: civo@civo mixes the two up.
 func TestAgentWithAMachinesName(t *testing.T) {
 	path := writeMesh(t, "version: 1\nhosts:\n  civo: { url: ssh://civo }\nprojects: {}\n")
-	if err := AddRemoteProject(path, testpath.Abs("/home/me"), "civo", "civo"); err == nil || !strings.Contains(err.Error(), "machine's name") {
+	if err := AddRemoteProject(path, testkit.Abs("/home/me"), "civo", "civo"); err == nil || !strings.Contains(err.Error(), "machine's name") {
 		t.Errorf("remote: %v", err)
 	}
 	dir := t.TempDir()
-	if err := AddProject(path, testpath.Abs("/home/me"), "civo", dir); err == nil || !strings.Contains(err.Error(), "machine's name") {
+	if err := AddProject(path, testkit.Abs("/home/me"), "civo", dir); err == nil || !strings.Contains(err.Error(), "machine's name") {
 		t.Errorf("local: %v", err)
 	}
 	// One written by hand loads, with a warning.
-	m, err := ParseMesh("mesh.yaml", []byte("version: 1\nhosts:\n  civo: { url: ssh://civo }\nprojects:\n  civo: { host: civo }\n"), testpath.Abs("/home/me"))
+	m, err := ParseMesh("mesh.yaml", []byte("version: 1\nhosts:\n  civo: { url: ssh://civo }\nprojects:\n  civo: { host: civo }\n"), testkit.Abs("/home/me"))
 	if err != nil || len(m.Warnings) != 1 || !strings.Contains(m.Warnings[0], "machine's name") {
 		t.Errorf("by hand: %v %v", m.Warnings, err)
 	}
@@ -602,11 +602,11 @@ func TestAgentWithAMachinesName(t *testing.T) {
 
 func TestAddHostToAnEmptyHosts(t *testing.T) {
 	path := writeMesh(t, "version: 1\nhosts: {}\nprojects: {}\n")
-	if err := SetHost(path, testpath.Abs("/home/me"), Host{Name: "wtt", URL: "ssh://wtt"}); err != nil {
+	if err := SetHost(path, testkit.Abs("/home/me"), Host{Name: "wtt", URL: "ssh://wtt"}); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(path)
-	if m, err := ParseMesh("mesh.yaml", b, testpath.Abs("/home/me")); err != nil || m.Host("wtt") == nil {
+	if m, err := ParseMesh("mesh.yaml", b, testkit.Abs("/home/me")); err != nil || m.Host("wtt") == nil {
 		t.Errorf("after:\n%s%v", b, err)
 	}
 }

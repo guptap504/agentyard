@@ -3,7 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"strings"
 	"testing"
 
@@ -14,16 +14,16 @@ import (
 
 func specs() []*spec.Spec {
 	return []*spec.Spec{
-		{Name: "zeta", Kind: spec.KindProject, Path: testpath.Abs("/home/me/z"), Harness: "claude", Lifecycle: "on-demand", Inbound: "auto"},
+		{Name: "zeta", Kind: spec.KindProject, Path: testkit.Abs("/home/me/z"), Harness: "claude", Lifecycle: "on-demand", Inbound: "auto"},
 		{Name: "trainer", Host: "devbox", Kind: spec.KindProject, Path: "~/ml", Harness: "claude"},
 		{Name: "alpha", Host: "box2", Kind: spec.KindProject, Path: "~/a", Harness: "claude"},
 		{Name: "lead", Kind: spec.KindOrchestrator, Harness: "claude", Model: "opus"},
-		{Name: "backend", Kind: spec.KindProject, Path: testpath.Abs("/home/me/code/backend"), Harness: "claude", Description: "  API  "},
+		{Name: "backend", Kind: spec.KindProject, Path: testkit.Abs("/home/me/code/backend"), Harness: "claude", Description: "  API  "},
 	}
 }
 
 func TestBuildSortsLocalFirst(t *testing.T) {
-	cards := Build(specs(), nil, testpath.Abs("/home/me"))
+	cards := Build(specs(), nil, testkit.Abs("/home/me"))
 	var got []string
 	for _, c := range cards {
 		got = append(got, c.Address)
@@ -53,7 +53,7 @@ func TestBuildAppliesLive(t *testing.T) {
 		"backend":        {State: state.Working, Stale: &stale, Inbox: &Inbox{Queued: 1, AwaitingApproval: 2}},
 		"trainer@devbox": {State: state.Idle},
 	}
-	cards := Build(specs(), live, testpath.Abs("/home/me"))
+	cards := Build(specs(), live, testkit.Abs("/home/me"))
 	be := cards[0]
 	if be.State != state.Working || !*be.Stale || be.Inbox.Total() != 3 {
 		t.Errorf("backend = %+v", be)
@@ -64,7 +64,7 @@ func TestBuildAppliesLive(t *testing.T) {
 }
 
 func TestCardJSONHasEveryField(t *testing.T) {
-	b, _ := json.Marshal(Build(specs(), nil, testpath.Abs("/home/me"))[0])
+	b, _ := json.Marshal(Build(specs(), nil, testkit.Abs("/home/me"))[0])
 	want := `{"address":"backend","name":"backend","host":null,"kind":"project","state":"unknown","stale":null,"harness":"claude","model":null,"lifecycle":"","inbound":"","approval_required":false,"inbox":null,"task":null,"trace":null,"path":"~/code/backend","rex_session":"backend","description":"API","updated_at":null,"state_reason":null}`
 	if string(b) != want {
 		t.Errorf("got  %s\nwant %s", b, want)
@@ -73,7 +73,7 @@ func TestCardJSONHasEveryField(t *testing.T) {
 
 func TestFilter(t *testing.T) {
 	live := map[string]Live{"backend": {State: state.Blocked}, "zeta": {State: state.Idle}}
-	cards := Build(specs(), live, testpath.Abs("/home/me"))
+	cards := Build(specs(), live, testkit.Abs("/home/me"))
 	for _, tc := range []struct {
 		f    Filter
 		want string
@@ -97,11 +97,11 @@ func TestFilter(t *testing.T) {
 }
 
 func TestVisible(t *testing.T) {
-	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  backend: { path: /b }\n  zeta: { path: /z }\norchestrator:\n  lead: { coordinates: [backend, zeta] }\npeers:\n  zeta: [backend]\n"), testpath.Abs("/home/me"))
+	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  backend: { path: /b }\n  zeta: { path: /z }\norchestrator:\n  lead: { coordinates: [backend, zeta] }\npeers:\n  zeta: [backend]\n"), testkit.Abs("/home/me"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cards := Build(specs(), nil, testpath.Abs("/home/me"))
+	cards := Build(specs(), nil, testkit.Abs("/home/me"))
 	if v := Visible(m, "zeta", cards); len(v) != 1 || v[0].Address != "backend" {
 		t.Errorf("zeta sees %v", v)
 	}

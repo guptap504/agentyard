@@ -118,6 +118,7 @@ func (sh *Shell) agentHeader(addr string) {
 	// doesn't know them. In a narrow window they give way to the tabs, each
 	// whole: one without room wraps to a line that doesn't show, the first
 	// too, after an empty box.
+	var more ui.Element // the menu after them, which has what they do
 	ui.Row().Style(kit.Row, s.Shrink(100), s.MinWidth(0), s.Height(28), s.Wrap(true), s.AlignContent(s.Start), s.Gap(4), s.Overflow(s.Clip)).Children(func() {
 		ui.Box().Style(s.Width(0), s.Height(28))
 		ui.DynamicOn(func() string {
@@ -126,7 +127,16 @@ func (sh *Shell) agentHeader(addr string) {
 		}, func(string) {
 			for _, p := range sh.panes(addr) {
 				if !p.open {
-					kit.IconButton(kit.SM, p.Icon, "Open the "+strings.ToLower(p.Title)+": "+p.About, "", p.toggle)
+					b := kit.IconButton(kit.SM, p.Icon, "Open the "+strings.ToLower(p.Title)+": "+p.About, "", p.toggle)
+					// One the keyboard is on as it loses its room (a tab
+					// came, the agent's state is a longer word, the window
+					// is narrower) would keep it, out of sight: Enter would
+					// open a pane from nowhere. The menu takes it.
+					ui.Watch(b.InView(ui.InViewOptions{}).Get, func(in, was bool) {
+						if was && !in && b.Focused() {
+							more.Focus()
+						}
+					})
 				}
 			}
 		})
@@ -137,7 +147,7 @@ func (sh *Shell) agentHeader(addr string) {
 				a.Part(bugs.Part(f.Name), app.RoomIcons, func() { f.AgentTools(addr) })
 			}
 		}
-		more := kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})
+		more = kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {})
 		more.Menu(kit.Menu(func() []kit.MenuItem { return append(sh.paneMenu(addr), a.AgentMenu(addr)...) }))
 	})
 }

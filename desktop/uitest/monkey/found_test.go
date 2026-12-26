@@ -725,3 +725,53 @@ func TestDiffErrorFitsThePane(t *testing.T) {
 		}
 	}
 }
+
+// The header's editor and canvas buttons go, whole, where it has no room for
+// them. One the keyboard was on kept it, out of sight, and Enter opened a
+// pane from nowhere: the menu beside them, which has what they do, takes it.
+func TestPaneButtonOutOfRoomHandsTheKeyboardOn(t *testing.T) {
+	r := rig(t, 900, 460, nil)
+	r.Go("api")
+	r.Settle()
+	on := func() (name string, shown bool) {
+		boxes, _ := r.Tester.Boxes()
+		for _, b := range boxes {
+			if b.Focused {
+				return b.Name, !b.Shown.Empty()
+			}
+		}
+		return "", false
+	}
+	var at ui.Point
+	boxes, _ := r.Tester.Boxes()
+	for _, b := range boxes {
+		if strings.HasPrefix(b.Name, "Open the editor") && !b.Shown.Empty() {
+			at = ui.Point{X: b.Rect.X + b.Rect.W/2, Y: b.Rect.Y + b.Rect.H/2}
+		}
+	}
+	if at == (ui.Point{}) {
+		t.Fatal("no editor button in the header")
+	}
+	r.PressButton(at, 0, 1) // pressed, and let go elsewhere
+	r.MoveTo(ui.Point{X: 5, Y: 5})
+	r.ReleaseButton(ui.Point{X: 5, Y: 5}, 0)
+	r.Settle()
+	if name, shown := on(); !strings.HasPrefix(name, "Open the editor") || !shown {
+		t.Fatalf("the keyboard is on %q, in sight %v", name, shown)
+	}
+	for w := float32(880); w >= 620; w -= 20 {
+		r.Resize(w, 460)
+		r.Settle()
+		name, shown := on()
+		if !shown {
+			t.Fatalf("%v wide, the keyboard is on %q, out of sight", w, name)
+		}
+		if name == "Agent actions" {
+			if r.App.PeekTabs("api").Pane != "" {
+				t.Error("a pane opened")
+			}
+			return
+		}
+	}
+	t.Error("the editor button never lost its room")
+}

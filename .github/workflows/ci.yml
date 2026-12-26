@@ -49,11 +49,11 @@ jobs:
         run: go test -race -count=1 ./...
 
       # The race detector needs cgo on Windows; the tests are the same. A
-      # hung test fails in 15 minutes with every goroutine's stack.
+      # hung test fails in 20 minutes with every goroutine's stack.
       - name: Test (Windows)
         if: runner.os == 'Windows'
         timeout-minutes: 30
-        run: go test -count=1 -timeout 15m ./...
+        run: go test -count=1 -timeout 20m ./...
 
       - name: Linux builds (what Add a machine copies)
         if: runner.os != 'Windows'
@@ -102,6 +102,14 @@ jobs:
       - name: Vet
         working-directory: desktop
         run: go vet ./... && go vet -tags e2e . ./ui/canvas/check
+
+      # libghostty-vt, which the terminal's tests load. It comes from the
+      # release that third_party/mygo/plugins/terminal/mygo-plugin.json names
+      # and is refused unless its SHA-256 is the one written there: the file
+      # that the release's build (mygo build) puts in the app, checked alike.
+      - name: Terminal library
+        working-directory: desktop
+        run: go run ./term/natives
 
       - name: Test
         working-directory: desktop

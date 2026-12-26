@@ -23,13 +23,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // VM reads values from a running VM; *smolvm.CLI implements it.
@@ -168,7 +168,7 @@ type Dir struct{ Root *os.Root }
 
 var _ harness.Dir = Dir{}
 
-func (d Dir) Read(rel string) ([]byte, bool, error) { return atomicfile.ReadRegular(d.Root, rel) }
+func (d Dir) Read(rel string) ([]byte, bool, error) { return sys.ReadRegular(d.Root, rel) }
 
 func (d Dir) Write(rel string, b []byte) error {
 	if dir := path.Dir(rel); dir != "." {
@@ -176,7 +176,7 @@ func (d Dir) Write(rel string, b []byte) error {
 			return err
 		}
 	}
-	return atomicfile.WriteIn(d.Root, rel, b, 0o600)
+	return sys.WriteAtomicIn(d.Root, rel, b, 0o600)
 }
 
 func (d Dir) Remove(rel string) error {

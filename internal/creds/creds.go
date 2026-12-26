@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Meta is the non-secret part of a host login (harness.LoginMeta).
@@ -96,13 +96,13 @@ func ProjectTo(ctx context.Context, src Source, st Store) (Meta, error) {
 		return Meta{}, err
 	}
 	// Meta first: a reader that sees the new token also sees its expiry.
-	if err := atomicfile.Write(st.Meta, append(meta, '\n'), 0o600); err != nil {
+	if err := sys.WriteAtomic(st.Meta, append(meta, '\n'), 0o600); err != nil {
 		return Meta{}, err
 	}
 	if err := rewriteHeader(st.Token, l.AccessToken); err != nil {
 		return Meta{}, err
 	}
-	if err := atomicfile.Write(st.Token, []byte(l.AccessToken), 0o600); err != nil {
+	if err := sys.WriteAtomic(st.Token, []byte(l.AccessToken), 0o600); err != nil {
 		return Meta{}, err
 	}
 	return l.Meta, nil
@@ -114,7 +114,7 @@ func ReadMetaAt(st Store) (m Meta, ok bool, err error) {
 	if _, err := os.Stat(st.Token); errors.Is(err, os.ErrNotExist) {
 		return Meta{}, false, nil
 	}
-	b, err := atomicfile.Read(st.Meta)
+	b, err := sys.ReadAtomic(st.Meta)
 	if errors.Is(err, os.ErrNotExist) {
 		return Meta{}, true, nil
 	}

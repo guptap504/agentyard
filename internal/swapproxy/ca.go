@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // The interception CA is name-constrained to the hosts the proxy may
@@ -66,10 +66,10 @@ func loadCA(dir string, hosts []string) (*ca, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	if err := atomicfile.Write(filepath.Join(dir, "ca.key"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
+	if err := sys.WriteAtomic(filepath.Join(dir, "ca.key"), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600); err != nil {
 		return nil, err
 	}
-	if err := atomicfile.Write(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
+	if err := sys.WriteAtomic(filepath.Join(dir, "ca.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o644); err != nil {
 		return nil, err
 	}
 	cert, _ := x509.ParseCertificate(der)

@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -117,7 +116,7 @@ func editKeyList(home string, own []string, edit func([]string) []string) error 
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(filepath.Join(dir, keyCopies), append(b, '\n'), 0o600)
+	return sys.WriteAtomic(filepath.Join(dir, keyCopies), append(b, '\n'), 0o600)
 }
 
 // noteKeyCopy writes down, before the copy is made, that file is one; or,

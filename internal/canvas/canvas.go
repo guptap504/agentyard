@@ -22,7 +22,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -247,7 +246,7 @@ func read(root *os.Root) (*Scene, error) {
 	if fi, err := root.Lstat(File); err == nil && fi.Mode().IsRegular() && fi.Size() > MaxBytes {
 		return nil, fmt.Errorf("%w: %d bytes, more than the %d it may be", ErrBroken, fi.Size(), MaxBytes)
 	}
-	data, ok, err := atomicfile.ReadRegular(root, File)
+	data, ok, err := sys.ReadRegular(root, File)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +324,7 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("the canvas would be %d bytes, more than the %d it may be", len(data), MaxBytes)
 	}
-	return s, atomicfile.WriteIn(root, File, data, 0o600)
+	return s, sys.WriteAtomicIn(root, File, data, 0o600)
 }
 
 // keepDeleted is how long a deleted element stays for sure, as Excalidraw

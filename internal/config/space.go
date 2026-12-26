@@ -15,7 +15,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Spaces. On a machine you add, everything of yours is in one folder of the
@@ -300,7 +300,7 @@ func WriteSpace(dir string, s Space) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(filepath.Join(dir, spaceFile), append(b, '\n'), 0o600)
+	return sys.WriteAtomic(filepath.Join(dir, spaceFile), append(b, '\n'), 0o600)
 }
 
 // JoinSpace has the computer id, called name, use the space dir is, which
@@ -380,7 +380,7 @@ func MarkUsed(dir string, linked bool) error {
 	if linked {
 		word = "linked"
 	}
-	return atomicfile.Write(filepath.Join(dir, usedFile), []byte(word+"\n"), 0o600)
+	return sys.WriteAtomic(filepath.Join(dir, usedFile), []byte(word+"\n"), 0o600)
 }
 
 // LastUsed is when a space was last in use (its file's, when no daemon has

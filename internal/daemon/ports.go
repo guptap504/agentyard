@@ -49,13 +49,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/ports"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/sshexec"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -780,7 +780,7 @@ func (m *portsMgr) save() {
 		return a.Port - b.Port
 	})
 	b, _ := json.MarshalIndent(saved, "", "  ")
-	if err := atomicfile.Write(m.file(), append(b, '\n'), 0o600); err != nil {
+	if err := sys.WriteAtomic(m.file(), append(b, '\n'), 0o600); err != nil {
 		m.d.log.Warn("ports: can't remember the forwards you opened", "error", err)
 	}
 }

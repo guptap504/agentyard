@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Projector writes the host-only files a spawn plan binds with
@@ -152,7 +152,7 @@ func (pr *Projector) FillKey(ctx context.Context, s *spec.Spec, file string) err
 	if err := rewriteHeader(file, string(key)); err != nil {
 		return err
 	}
-	return atomicfile.Write(file, key, 0o600)
+	return sys.WriteAtomic(file, key, 0o600)
 }
 
 // writeHeader writes a Header credential's header value (its secret as
@@ -172,7 +172,7 @@ func writeHeader(c spec.Credential) error {
 	}
 	v := []byte(fmt.Sprintf(f, strings.TrimSpace(string(secret))))
 	defer clear(v)
-	return atomicfile.Write(c.HeaderFile(), v, 0o600)
+	return sys.WriteAtomic(c.HeaderFile(), v, 0o600)
 }
 
 // loginText is what a harness's login mode says ("" for the generic

@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // smolvm, gVisor and Docker each keep one namespace of sandboxes per user
@@ -54,5 +54,5 @@ func RegisterHome(userHome, dir string) error {
 	if err := os.MkdirAll(filepath.Dir(HomesFile(userHome)), 0o700); err != nil {
 		return err
 	}
-	return atomicfile.Write(HomesFile(userHome), []byte(strings.Join(homes, "\n")+"\n"), 0o600)
+	return sys.WriteAtomic(HomesFile(userHome), []byte(strings.Join(homes, "\n")+"\n"), 0o600)
 }

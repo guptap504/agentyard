@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -20,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Up starts a stopped agent with no message (the seam for `agentyard up`).
@@ -897,7 +897,7 @@ func writeContainerFiles(p *spec.Plan) error {
 		return nil
 	}
 	for _, f := range p.Container.Files {
-		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o600); err != nil {
+		if err := sys.WriteAtomic(f.Path, []byte(f.Content), 0o600); err != nil {
 			return err
 		}
 	}

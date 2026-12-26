@@ -11,8 +11,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Edits to mesh.yaml go through yaml.v3 nodes, so comments and the order of
@@ -479,7 +479,7 @@ func WriteFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return atomicfile.Replace(tmp, path)
+	return sys.ReplaceFile(tmp, path)
 }
 
 func scalar(s string) *yaml.Node {

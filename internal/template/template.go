@@ -18,7 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
@@ -204,7 +203,7 @@ func (b *Builder) room(what string) error {
 // then the marker file at t.Path names it.
 func (b *Builder) buildImage(ctx context.Context, t spec.TemplatePlan) error {
 	for _, f := range t.Files {
-		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o644); err != nil {
+		if err := sys.WriteAtomic(f.Path, []byte(f.Content), 0o644); err != nil {
 			return err
 		}
 	}
@@ -225,7 +224,7 @@ func (b *Builder) buildImage(ctx context.Context, t spec.TemplatePlan) error {
 	if im, ok := b.VM.(Images); ok && !im.HaveImage(ctx, t.Image) {
 		return fmt.Errorf("template %s: the build made no image %s", t.Hash, t.Image)
 	}
-	if err := atomicfile.Write(t.Path, []byte(t.Image+"\n"), 0o644); err != nil {
+	if err := sys.WriteAtomic(t.Path, []byte(t.Image+"\n"), 0o644); err != nil {
 		return err
 	}
 	os.RemoveAll(t.BuildDir)
@@ -337,7 +336,7 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		return err
 	}
 	for _, f := range t.Files {
-		if err := atomicfile.Write(f.Path, []byte(f.Content), 0o644); err != nil {
+		if err := sys.WriteAtomic(f.Path, []byte(f.Content), 0o644); err != nil {
 			return err
 		}
 	}
@@ -408,7 +407,7 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 	if err := os.Rename(built, t.Path); err != nil {
 		return err
 	}
-	if err := atomicfile.Write(ClosedMark(t.Path), []byte("no-net\n"), 0o644); err != nil {
+	if err := sys.WriteAtomic(ClosedMark(t.Path), []byte("no-net\n"), 0o644); err != nil {
 		return err
 	}
 	os.RemoveAll(t.BuildDir)            // just the Smolfile and init.sh, kept on failure

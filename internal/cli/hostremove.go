@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Removing a machine. With a space there (config.Space) all of it goes:
@@ -258,7 +258,7 @@ func (env Env) leaveBehind(l leftSpace) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(env.leftFile(), append(b, '\n'), 0o600)
+	return sys.WriteAtomic(env.leftFile(), append(b, '\n'), 0o600)
 }
 
 // forgetLeft: target's space is in use again, or gone.
@@ -271,7 +271,7 @@ func (env Env) forgetLeft(target, space string) {
 		_ = os.Remove(env.leftFile())
 	default:
 		if b, err := json.MarshalIndent(kept, "", "  "); err == nil {
-			_ = atomicfile.Write(env.leftFile(), append(b, '\n'), 0o600)
+			_ = sys.WriteAtomic(env.leftFile(), append(b, '\n'), 0o600)
 		}
 	}
 }

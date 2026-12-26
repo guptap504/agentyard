@@ -48,7 +48,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/accept"
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Binding is one credential the proxy swaps in.
@@ -189,7 +189,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
 			return nil, err
 		}
-		_ = atomicfile.Write(portFile, []byte(strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)+"\n"), 0o600)
+		_ = sys.WriteAtomic(portFile, []byte(strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)+"\n"), 0o600)
 	}
 	p.ln = ln
 	roots := o.RootCAs
@@ -265,7 +265,7 @@ func loadToken(path string) (string, error) {
 		return "", err
 	}
 	t := hex.EncodeToString(r)
-	return t, atomicfile.Write(path, []byte(t+"\n"), 0o600)
+	return t, sys.WriteAtomic(path, []byte(t+"\n"), 0o600)
 }
 
 // authorized checks a CONNECT's Proxy-Authorization (Basic, any user, the
@@ -313,7 +313,7 @@ func (p *Proxy) BundleFile() (string, error) {
 		out = append(out, rootsPEM()...)
 	}
 	path := filepath.Join(p.o.Dir, "bundle.pem")
-	return path, atomicfile.Write(path, append(out, p.ca.pem()...), 0o644)
+	return path, sys.WriteAtomic(path, append(out, p.ca.pem()...), 0o644)
 }
 
 var systemBundles = []string{
@@ -390,7 +390,7 @@ func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, err
 	if err != nil {
 		return "", err
 	}
-	return b.Placeholder, atomicfile.Write(p.bindingsFile(), data, 0o600)
+	return b.Placeholder, sys.WriteAtomic(p.bindingsFile(), data, 0o600)
 }
 
 // Serve has the proxy answer requests for host at path, or under it, with
@@ -443,7 +443,7 @@ func (p *Proxy) ServeAnswer(host, at string, takes func(id string) bool, serve f
 			if !slices.Contains(ids, b.ID) || !takes(b.ID) {
 				continue
 			}
-			secret, err := atomicfile.Read(b.File)
+			secret, err := sys.ReadAtomic(b.File)
 			if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 				clear(secret)
 				p.o.Log.Warn("credential swap: no secret to answer with", "binding", b.ID, "host", host)
@@ -679,7 +679,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "agentyard: that credential isn't for "+where, http.StatusForbidden)
 			return
 		}
-		secret, err := atomicfile.Read(b.File)
+		secret, err := sys.ReadAtomic(b.File)
 		if err != nil || len(strings.TrimSpace(string(secret))) == 0 {
 			clear(secret)
 			p.o.Log.Warn("credential swap: no secret to swap in", "binding", b.ID, "host", host)

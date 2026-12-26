@@ -1,4 +1,4 @@
-package atomicfile
+package sys
 
 import (
 	"errors"
@@ -26,7 +26,7 @@ func TestWriteWaitsForAFileInUse(t *testing.T) {
 	os.WriteFile(p, []byte("old"), 0o644)
 	letGo := hold(t, p)
 	time.AfterFunc(200*time.Millisecond, letGo)
-	if err := Write(p, []byte("new"), 0o644); err != nil {
+	if err := WriteAtomic(p, []byte("new"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "new" {
@@ -41,7 +41,7 @@ func TestWriteSaysAFileIsInUse(t *testing.T) {
 	p := filepath.Join(dir, "f")
 	os.WriteFile(p, []byte("old"), 0o644)
 	defer hold(t, p)()
-	if err := Write(p, []byte("new"), 0o644); !errors.Is(err, ErrInUse) || err.Error() != "f: another program has it open" {
+	if err := WriteAtomic(p, []byte("new"), 0o644); !errors.Is(err, ErrInUse) || err.Error() != "f: another program has it open" {
 		t.Errorf("got %v", err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "old" {
@@ -65,7 +65,7 @@ func TestReadWaitsForAFileInUse(t *testing.T) {
 		t.Fatalf("a plain read of a file in use: %v", err)
 	}
 	time.AfterFunc(200*time.Millisecond, func() { windows.CloseHandle(h) })
-	if b, err := Read(p); err != nil || string(b) != "kept" {
+	if b, err := ReadAtomic(p); err != nil || string(b) != "kept" {
 		t.Fatalf("%q %v", b, err)
 	}
 }

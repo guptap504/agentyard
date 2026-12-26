@@ -31,7 +31,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // MaxEncoded is the most a file's text may take once encoded as a JSON
@@ -266,8 +266,8 @@ func shownAs[E interface{ Name() string }](des []E, name string) (out []string) 
 
 // unwrapPath is an fs error without the path (which may be outside).
 func unwrapPath(err error) error {
-	if errors.Is(err, atomicfile.ErrInUse) {
-		return atomicfile.ErrInUse
+	if errors.Is(err, sys.ErrInUse) {
+		return sys.ErrInUse
 	}
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
@@ -471,7 +471,7 @@ func (f *FS) Write(rel string, content []byte, base *Stat) (Stat, error) {
 	default:
 		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
-	if err := atomicfile.WriteIn(root, real, content, mode); err != nil {
+	if err := sys.WriteAtomicIn(root, real, content, mode); err != nil {
 		return Stat{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))
 	}
 	fi, err = root.Stat(real)

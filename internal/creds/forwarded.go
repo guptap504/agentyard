@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // A machine with no login of its own for a harness uses the one of the
@@ -55,7 +55,7 @@ func (f Forwarded) copy(st Store) (Login, bool) {
 	if err != nil || !ok || m.Via == "" {
 		return Login{}, false
 	}
-	b, err := atomicfile.Read(st.Token)
+	b, err := sys.ReadAtomic(st.Token)
 	defer clear(b)
 	return Login{AccessToken: string(b), Meta: m}, err == nil && len(b) > 0
 }
@@ -160,7 +160,7 @@ func emptyHeader(file string) error {
 	if err != nil || oerr != nil || secret == "" || !strings.Contains(string(head), secret) {
 		return os.Remove(file + headerSuffix)
 	}
-	return atomicfile.Write(file+headerSuffix, []byte(strings.Replace(string(head), secret, noSecret, 1)), 0o600)
+	return sys.WriteAtomic(file+headerSuffix, []byte(strings.Replace(string(head), secret, noSecret, 1)), 0o600)
 }
 
 // rewriteHeader has the header file beside a secret's (writeHeader) hold the
@@ -177,5 +177,5 @@ func rewriteHeader(file, secret string) error {
 	if err != nil || was == strings.TrimSpace(secret) || !strings.Contains(string(head), was) {
 		return nil
 	}
-	return atomicfile.Write(file+headerSuffix, []byte(strings.Replace(string(head), was, strings.TrimSpace(secret), 1)), 0o600)
+	return sys.WriteAtomic(file+headerSuffix, []byte(strings.Replace(string(head), was, strings.TrimSpace(secret), 1)), 0o600)
 }

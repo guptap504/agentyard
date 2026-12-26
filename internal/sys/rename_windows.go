@@ -1,4 +1,4 @@
-package atomicfile
+package sys
 
 import (
 	"errors"
@@ -18,8 +18,8 @@ func rename(root *os.Root, from, to string) error {
 	return whenFree(func() error { return root.Rename(from, to) }, func() (os.FileInfo, error) { return root.Stat(to) }, to)
 }
 
-// Replace is os.Rename over a file that another program may have open.
-func Replace(from, to string) error {
+// ReplaceFile is os.Rename over a file that another program may have open.
+func ReplaceFile(from, to string) error {
 	return whenFree(func() error { return os.Rename(from, to) }, func() (os.FileInfo, error) { return os.Stat(to) }, to)
 }
 

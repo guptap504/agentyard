@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // How long the previous harness has to exit after SIGTERM, then after
@@ -40,7 +40,7 @@ func replacePrevious(pidfile string) error {
 	if err := os.MkdirAll(filepath.Dir(pidfile), 0o700); err != nil {
 		return err
 	}
-	return atomicfile.Write(pidfile, []byte(fmt.Sprintf("%d %d\n", self, st.start)), 0o600)
+	return sys.WriteAtomic(pidfile, []byte(fmt.Sprintf("%d %d\n", self, st.start)), 0o600)
 }
 
 // endPrevious ends the harness pidfile records, with what it started,

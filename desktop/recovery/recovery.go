@@ -23,8 +23,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/crash"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Copy is a file's unsaved text.
@@ -66,8 +66,8 @@ const suffix = ".json"
 // while, for what's in it.
 const damaged = ".damaged"
 
-// ours are the names of the files here (rand.Text's), damaged ones too, and atomicfile's before
-// they have it.
+// ours are the names of the files here (rand.Text's), damaged ones too, and
+// sys.WriteAtomic's before they have it.
 var ours = regexp.MustCompile(`^([A-Z2-7]{26}\.(json|damaged)|\.[A-Z2-7]{26}\.json\.tmp-[0-9a-f]+)$`)
 
 // Store is the folder. Only one app has it: the app runs once per folder.
@@ -183,7 +183,7 @@ func (s *Store) write(id string, c Copy) error {
 	if _, has := s.sizes[id]; total > s.Total || !has && len(s.sizes) >= s.Count {
 		return errors.New("there are too many of them")
 	}
-	if err := atomicfile.Write(s.file(id), b, 0o600); err != nil {
+	if err := sys.WriteAtomic(s.file(id), b, 0o600); err != nil {
 		return err
 	}
 	s.sizes[id] = int64(len(b))

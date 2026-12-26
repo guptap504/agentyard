@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -23,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // lender is a pair of daemons: a, the user's computer, with every harness's
@@ -196,7 +196,7 @@ func (l *lender) use(name string) (map[string]string, error) {
 		if _, err := r.Check(creds.WithAccount(l.ctx, acct)); err != nil {
 			return nil, err
 		}
-		b, err := atomicfile.Read(st.Token)
+		b, err := sys.ReadAtomic(st.Token)
 		if err != nil {
 			return nil, err
 		}

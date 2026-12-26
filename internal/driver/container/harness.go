@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/swapproxy"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/userns"
 )
 
@@ -79,7 +79,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		return err
 	}
 	defer root.Close()
-	if err := atomicfile.WriteIn(root, filepath.Base(p.Container.EnvFile), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	if err := sys.WriteAtomicIn(root, filepath.Base(p.Container.EnvFile), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		return err
 	}
 	if sh := p.Container.Shared; sh != nil {
@@ -100,7 +100,7 @@ func writeTrust(home string, px Swapper) error {
 	if err != nil {
 		return err
 	}
-	if err := atomicfile.Write(filepath.Join(dir, "ca.pem"), ca, 0o644); err != nil {
+	if err := sys.WriteAtomic(filepath.Join(dir, "ca.pem"), ca, 0o644); err != nil {
 		return err
 	}
 	bf, err := px.BundleFile()
@@ -111,5 +111,5 @@ func writeTrust(home string, px Swapper) error {
 	if err != nil {
 		return err
 	}
-	return atomicfile.Write(filepath.Join(dir, "bundle.pem"), b, 0o644)
+	return sys.WriteAtomic(filepath.Join(dir, "bundle.pem"), b, 0o644)
 }

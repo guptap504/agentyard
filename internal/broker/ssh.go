@@ -9,10 +9,10 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/accept"
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // A sandboxed agent with ssh: keys reaches the user's SSH agent only
@@ -105,10 +105,10 @@ func (b *Broker) renderSSH(s *spec.Spec, p *spec.Plan, rep *progress.Reporter) e
 		return err
 	}
 	keys := sshagent.HostKeys(s.SSH.Hosts, b.knownHostsFiles())
-	if err := atomicfile.Write(filepath.Join(dir, "config"), []byte(spec.SSHConfig(p.Isolation == spec.IsolationGVisor || p.Isolation == spec.IsolationContainer)), 0o644); err != nil {
+	if err := sys.WriteAtomic(filepath.Join(dir, "config"), []byte(spec.SSHConfig(p.Isolation == spec.IsolationGVisor || p.Isolation == spec.IsolationContainer)), 0o644); err != nil {
 		return err
 	}
-	if err := atomicfile.Write(filepath.Join(dir, "known_hosts"), []byte(sshagent.KnownHostsText(keys)), 0o644); err != nil {
+	if err := sys.WriteAtomic(filepath.Join(dir, "known_hosts"), []byte(sshagent.KnownHostsText(keys)), 0o644); err != nil {
 		return err
 	}
 	var unknown []string

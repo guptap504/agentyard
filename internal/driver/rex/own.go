@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/rexhome"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Own keeps a Rex server running at its driver's address: the home's own
@@ -308,7 +308,7 @@ func (o *Own) writeInfo(pid int) {
 		m["app"] = o.App
 	}
 	b, _ := json.Marshal(m)
-	_ = atomicfile.Write(rexhome.InfoFile(o.home), b, 0o600)
+	_ = sys.WriteAtomic(rexhome.InfoFile(o.home), b, 0o600)
 }
 
 // foundApp: a server found running answers to the app its starter wrote

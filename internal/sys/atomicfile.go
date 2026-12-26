@@ -1,7 +1,8 @@
-// Package atomicfile replaces files in one step (temp file, sync, rename),
+// Atomic writes: WriteAtomic and WriteAtomicIn replace files in one step (temp file, sync, rename),
 // confined to a directory with os.Root so a symlink planted by a guest in a
 // shared state dir can never redirect a host write or read outside it.
-package atomicfile
+
+package sys
 
 import (
 	"crypto/rand"
@@ -16,9 +17,9 @@ import (
 // replaced.
 var ErrInUse = errors.New("another program has it open")
 
-// Write replaces path with data at mode perm (the mode is always set,
+// WriteAtomic replaces path with data at mode perm (the mode is always set,
 // whatever the old file had). The parent dir is created 0700 if missing.
-func Write(path string, data []byte, perm fs.FileMode) error {
+func WriteAtomic(path string, data []byte, perm fs.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -28,12 +29,12 @@ func Write(path string, data []byte, perm fs.FileMode) error {
 		return err
 	}
 	defer root.Close()
-	return WriteIn(root, filepath.Base(path), data, perm)
+	return WriteAtomicIn(root, filepath.Base(path), data, perm)
 }
 
-// WriteIn replaces name, relative to root, with data at mode perm. A
+// WriteAtomicIn replaces name, relative to root, with data at mode perm. A
 // symlink at name is replaced, never followed.
-func WriteIn(root *os.Root, name string, data []byte, perm fs.FileMode) error {
+func WriteAtomicIn(root *os.Root, name string, data []byte, perm fs.FileMode) error {
 	var rnd [6]byte
 	if _, err := rand.Read(rnd[:]); err != nil {
 		return err

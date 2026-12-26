@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // TokenFile is the endpoint's generated token: <agentyard home>/secrets/a2a-token.
@@ -97,7 +97,7 @@ func EnsureToken(ctx context.Context, dir string, a *config.A2A, sec Secrets) (t
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return "", false, err
 	}
-	if err := atomicfile.Write(path, []byte(tok+"\n"), 0o600); err != nil {
+	if err := sys.WriteAtomic(path, []byte(tok+"\n"), 0o600); err != nil {
 		return "", false, err
 	}
 	return tok, true, nil

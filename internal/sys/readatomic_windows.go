@@ -1,4 +1,4 @@
-package atomicfile
+package sys
 
 import (
 	"errors"
@@ -8,10 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// Read is os.ReadFile of a file that Write may be replacing just now: for
-// the moment of the replacement, and while a scanner has a new file to
-// itself, Windows refuses to open it.
-func Read(name string) ([]byte, error) {
+// ReadAtomic is os.ReadFile of a file that WriteAtomic may be replacing
+// just now: for the moment of the replacement, and while a scanner has a
+// new file to itself, Windows refuses to open it.
+func ReadAtomic(name string) ([]byte, error) {
 	end := time.Now().Add(patience)
 	for {
 		b, err := os.ReadFile(name)

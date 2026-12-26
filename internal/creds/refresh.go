@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/atomicfile"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -191,7 +190,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 
 // projected reports whether l's token is the one projected now.
 func (r *Refresher) projected(l Login) bool {
-	b, err := atomicfile.Read(r.store().Token)
+	b, err := sys.ReadAtomic(r.store().Token)
 	defer clear(b)
 	return err == nil && string(b) == l.AccessToken
 }

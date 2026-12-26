@@ -100,17 +100,14 @@ func lockMeshFile(path string) (func(), error) {
 	if err != nil {
 		return func() {}, nil // a folder that can't be written: the write says so better
 	}
-	for end := time.Now().Add(lockWait); ; time.Sleep(10 * time.Millisecond) {
-		switch err := sys.TryLock(f); {
-		case err == nil:
-			return func() { _ = sys.Unlock(f); f.Close() }, nil
-		case !errors.Is(err, sys.ErrLocked):
-			return func() { f.Close() }, nil // no locks on this file system
-		case time.Now().After(end):
-			f.Close()
-			return nil, errors.New("another agentyard is editing mesh.yaml and hasn't finished: try again")
-		}
+	switch err := sys.LockWithin(f, lockWait, 10*time.Millisecond); {
+	case err == nil:
+		return func() { _ = sys.Unlock(f); f.Close() }, nil
+	case !errors.Is(err, sys.ErrLocked):
+		return func() { f.Close() }, nil // no locks on this file system
 	}
+	f.Close()
+	return nil, errors.New("another agentyard is editing mesh.yaml and hasn't finished: try again")
 }
 
 // replaceMesh writes out over path if it still holds was (nil: no file).

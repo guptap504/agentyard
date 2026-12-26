@@ -282,14 +282,8 @@ func Update(dir string, fn func(*Scene) error) (*Scene, error) {
 		return nil, err
 	}
 	defer lf.Close()
-	for {
-		if err = sys.TryLock(lf); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			return nil, errors.New("the canvas is locked by another writer: try again")
-		}
-		time.Sleep(10 * time.Millisecond)
+	if sys.LockWithin(lf, time.Until(deadline), 10*time.Millisecond) != nil {
+		return nil, errors.New("the canvas is locked by another writer: try again")
 	}
 	defer sys.Unlock(lf)
 	s, err := read(root)

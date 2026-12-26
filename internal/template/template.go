@@ -441,26 +441,16 @@ func (b *Builder) lock(ctx context.Context, dir, key string, waiting func()) (fu
 		m.Unlock()
 		return nil, err
 	}
-	for told := false; ; told = true {
-		err = sys.TryLock(f)
-		if err == nil {
-			break
+	if err = sys.TryLock(f); err != nil {
+		waiting()
+		if errors.Is(err, sys.ErrLocked) {
+			err = sys.Lock(ctx, f, 250*time.Millisecond)
 		}
-		if !told {
-			waiting()
-		}
-		if !errors.Is(err, sys.ErrLocked) {
-			f.Close()
-			m.Unlock()
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			m.Unlock()
-			return nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
+	}
+	if err != nil {
+		f.Close()
+		m.Unlock()
+		return nil, err
 	}
 	return func() {
 		sys.Unlock(f)

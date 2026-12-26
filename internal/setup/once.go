@@ -3,7 +3,6 @@ package setup
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -37,21 +36,11 @@ func alone(ctx context.Context, home string) (done func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
-		switch err := sys.TryLock(f); {
-		case err == nil:
-			return func() { _ = sys.Unlock(f); f.Close() }, nil
-		case !errors.Is(err, sys.ErrLocked):
-			f.Close()
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-		}
+	if err := sys.Lock(ctx, f, 100*time.Millisecond); err != nil {
+		f.Close()
+		return nil, err
 	}
+	return func() { _ = sys.Unlock(f); f.Close() }, nil
 }
 
 // recording keeps one install's record from undoing another's.

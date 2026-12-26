@@ -94,13 +94,8 @@ func editKeyList(home string, own []string, edit func([]string) []string) error 
 		return err
 	}
 	defer f.Close()
-	for end := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if err = sys.TryLock(f); err == nil {
-			break
-		}
-		if time.Now().After(end) {
-			return err
-		}
+	if err := sys.LockWithin(f, 5*time.Second, 20*time.Millisecond); err != nil {
+		return err
 	}
 	defer sys.Unlock(f)
 	list, there, err := keyList(home, own)

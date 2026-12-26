@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -90,19 +91,10 @@ func openSpool(path string, deadline time.Time) (*spool, error) {
 	if err != nil {
 		return nil, err
 	}
-	for {
-		err := tryLock(f)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, errBusy) {
-			break // a filesystem without flock: go on unlocked
-		}
-		if time.Now().After(deadline) {
-			f.Close()
-			return nil, errSpoolBusy
-		}
-		time.Sleep(2 * time.Millisecond)
+	// Any other error is a filesystem without flock: go on unlocked.
+	if errors.Is(sys.LockWithin(f, time.Until(deadline), 2*time.Millisecond), sys.ErrLocked) {
+		f.Close()
+		return nil, errSpoolBusy
 	}
 	b, err := io.ReadAll(io.LimitReader(f, maxSpool+1<<20))
 	if err != nil {

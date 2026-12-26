@@ -417,20 +417,42 @@ func TestPipeNotices(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer held.Close()
-	if err := there.Start(); err != nil {
+	said, says, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer said.Close()
+	there.Stdout = says
+	err = there.Start()
+	says.Close()
+	if err != nil {
 		t.Fatal(err)
 	}
 	left := make(chan struct{})
 	go func() { there.Wait(); close(left) }()
+	// It serves once it says so, not when it starts: the stand-in for ssh
+	// looks at "dead" as it starts, and one that finds it never connects, so
+	// it never leaves either.
+	if err := pipeAnswer(said); err != nil {
+		t.Fatal("the agentyard there never served: ", err)
+	}
+	go io.Copy(io.Discard, said)
+	if n := d.runs(); n != 2 {
+		t.Fatalf("%d ssh runs, not the terminal's and the one here", n)
+	}
+	// It looks for the other end as the terminals do, but from its own
+	// start: it has left that long from now, which can be the time between
+	// two looks after the terminals noticed. The rest is for a slow machine.
+	cfg := pipeConfig()
+	gone := time.Now().Add(cfg.KeepAliveInterval + cfg.ConnectionWriteTimeout + 10*time.Second)
 	defer func() {
 		select {
 		case <-left:
-		case <-time.After(5 * time.Second):
+		case <-time.After(time.Until(gone)):
 			there.Process.Kill()
 			t.Error("the agentyard there stays, with nobody at the other end")
 		}
 	}()
-	eventually(t, "both run", func() bool { return d.runs() == 2 })
 	d.set("dead", "")
 	start := time.Now()
 	select {

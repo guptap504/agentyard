@@ -137,6 +137,22 @@ func TestAdd(t *testing.T) {
 	r.Has("An ssh host has no spaces")
 	r.Fill("SSH host", "me@web.example.com")
 	r.Has("web is already an agent's name here")
+	if !r.Off("Set it up") {
+		t.Error("it can be set up under an agent's name")
+	}
+	// Another machine's agent too: etl@etl reads as one thing, and the
+	// backend refuses it.
+	for name, want := range map[string]string{"etl": "etl is already an agent's name on devbox", "infra": "infra is already an agent's name on devbox", "lead": "lead is already an agent's name here"} {
+		r.Fill("Name", name)
+		r.Has(want)
+		if !r.Off("Set it up") {
+			t.Errorf("it can be set up under the name %s", name)
+		}
+	}
+	r.Fill("SSH host", "me@etl.example.com") // the name it gets from the host
+	r.Fill("Name", "")
+	r.Has("etl is already an agent's name on devbox")
+	r.Fill("SSH host", "me@web.example.com")
 	r.Fill("Name", "local")
 	r.Has("local means this computer")
 	r.Fill("Name", "devbox")

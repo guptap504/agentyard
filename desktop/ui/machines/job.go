@@ -237,10 +237,16 @@ func (d *adding) nameProblem() string {
 	case name == "local":
 		return "local means this computer: give it another name."
 	}
+	// An agent's, on this computer or any machine: name@name reads as one
+	// thing, and the backend refuses it.
 	for _, x := range d.f.a.Snap.Get().Agents {
-		if app.Host(x.Card) == "" && x.Name == name {
-			return name + " is already an agent's name here: give the machine another."
+		if x.Name != name {
+			continue
 		}
+		if h := app.Host(x.Card); h != "" {
+			return name + " is already an agent's name on " + h + ": give the machine another."
+		}
+		return name + " is already an agent's name here: give the machine another."
 	}
 	for _, h := range d.f.hosts.Value.Get() {
 		if h.Name == name && h.Target != strings.TrimSpace(d.target.Get()) {

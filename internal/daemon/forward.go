@@ -190,8 +190,13 @@ func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
 		// Its loop has it renewed, or here again once it's gone: also one
 		// that never ends, of a harness that looks at its own only at a start.
 		go d.ensureRefreshFor(name, true)
-		// Turned off while this was on its way, it would be kept only now.
-		time.AfterFunc(3*time.Second, func() { d.dropForwarded(d.notAllowed()) })
+		// Turned off while this was on its way, or its last agent gone, it
+		// would be kept only now: a look once it has landed, whenever that
+		// is, and not at the next one in five minutes.
+		time.AfterFunc(lateLogin, func() {
+			d.dropForwarded(d.notAllowed())
+			d.lookAtUnused()
+		})
 		return l, nil, nil
 	}}
 }
@@ -358,15 +363,15 @@ func (d *Daemon) refillKeys(ctx context.Context) {
 	}
 }
 
-// lateLogin is how long after an agent went a login asked for it may land.
-const lateLogin = 2 * time.Second
+// lateLogin is how long after a login was handed over (forwarded's Ask) it
+// has landed here for certain: what was asked for only writes it to a file.
+const lateLogin = 3 * time.Second
 
 // keepForwarded refills the keys now and then, and deletes the logins from
 // another computer that no agent here uses any more.
 func (d *Daemon) keepForwarded(ctx context.Context) {
 	t := time.NewTicker(5 * time.Minute)
 	defer t.Stop()
-	var again <-chan time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -375,12 +380,9 @@ func (d *Daemon) keepForwarded(ctx context.Context) {
 			d.refillKeys(ctx)
 			d.unusedForwarded()
 		case <-d.unused:
-			d.unusedForwarded()
-			// A login asked for while its agent was still here lands after
-			// this look: one more, soon, and not in five minutes.
-			again = time.After(lateLogin)
-		case <-again:
-			again = nil
+			// Also lateLogin after every login handed over: one asked for
+			// while its agent was still here lands after the look that
+			// the agent's going brought.
 			d.unusedForwarded()
 		}
 	}

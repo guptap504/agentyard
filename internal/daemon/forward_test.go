@@ -302,7 +302,10 @@ func TestForwardedLoginsOfEveryHarness(t *testing.T) {
 	l.reload(l.b)
 	l.gone("the last Copilot agent went", "copilot")
 	// One that lands late, asked for while the agent was still there, goes
-	// too, and soon: not at the next look in five minutes.
+	// too, and soon: not at the next look in five minutes. However late:
+	// the look that takes it follows the login, not the agent's going (a
+	// slow machine took over two seconds to land one, and kept it).
+	time.Sleep(2500 * time.Millisecond)
 	if got, err := l.use("copilot"); err != nil || len(got) == 0 {
 		t.Fatalf("a login that lands after its agent went: %v %v", got, err)
 	}

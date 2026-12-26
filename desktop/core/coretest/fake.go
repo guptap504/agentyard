@@ -875,10 +875,18 @@ func (f *Fake) PlanAdd(ctx context.Context, r ui.AddRequest) (ui.AddPlan, error)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// As the backend: a name is unique on its machine, isn't a machine's,
+	// and isn't one a new agent can't have.
+	if err := config.NewName(r.Name); err != nil {
+		return ui.AddPlan{}, err
+	}
 	for _, c := range f.Snap.Cards {
 		if c.Name == r.Name && (c.Host == nil && r.Host == "" || c.Host != nil && *c.Host == r.Host) {
-			return ui.AddPlan{}, fmt.Errorf("%s is already an agent's name", r.Name)
+			return ui.AddPlan{}, fmt.Errorf("%s is already an agent on this machine (pick another name with --name)", r.Name)
 		}
+	}
+	if slices.ContainsFunc(f.Mesh.Hosts, func(h ui.Host) bool { return h.Name == r.Name }) {
+		return ui.AddPlan{}, fmt.Errorf("%s is a machine's name: give the agent another, such as %s-app", r.Name, r.Name)
 	}
 	if n := f.Mesh.Already[r.Path]; n != "" {
 		return ui.AddPlan{Request: r, Dir: r.Path, Name: n, Already: n, Note: "It's already project " + n + " on " + r.Host + ". This computer's mesh.yaml will list it as " + n + "@" + r.Host + "."}, nil
@@ -933,6 +941,17 @@ func (f *Fake) Add(ctx context.Context, p ui.AddPlan) error {
 
 func (f *Fake) AddOrchestrator(ctx context.Context, r ui.OrchestratorRequest) error {
 	return f.do(ctx, "AddOrchestrator", r.Name, func(m *Mesh) error {
+		// As the backend: it runs here, so its name is free of this
+		// computer's agents and of the machines.
+		if err := config.NewName(r.Name); err != nil {
+			return fmt.Errorf("orchestrator %v", err)
+		}
+		if slices.ContainsFunc(m.Snap.Cards, func(c registry.Card) bool { return c.Name == r.Name && c.Host == nil }) {
+			return fmt.Errorf("%s is already a project's name: pick another for the orchestrator", r.Name)
+		}
+		if slices.ContainsFunc(m.Hosts, func(h ui.Host) bool { return h.Name == r.Name }) {
+			return fmt.Errorf("%s is a machine's name: give the agent another, such as %s-app", r.Name, r.Name)
+		}
 		m.Settings[r.Name] = ui.Settings{Description: r.Description, Harness: r.Harness, Model: r.Model, Isolation: r.Isolation, Auth: r.Auth, APIKey: r.APIKey}
 		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: r.Name, Name: r.Name, Kind: "orchestrator",
 			State: state.Idle, Harness: r.Harness, Lifecycle: "resident", Inbound: "auto", Description: &r.Description})
@@ -1096,6 +1115,10 @@ func (f *Fake) AddHost(ctx context.Context, r ui.HostRequest, step func(progress
 	}
 	var out ui.Machine
 	err := f.do(ctx, "AddHost", r.Name, func(m *Mesh) error {
+		// As the backend: no agent, on any machine, has a machine's name.
+		if slices.ContainsFunc(m.Snap.Cards, func(c registry.Card) bool { return c.Name == r.Name }) {
+			return fmt.Errorf("%s is already an agent's name; give the host another", r.Name)
+		}
 		m.Hosts = append(slices.Clone(m.Hosts), ui.Host{Name: r.Name, Target: r.Target, SSHArgs: r.SSHArgs, Space: spaceOf(r), ForwardLogin: spaceOf(r) != ""})
 		out = m.Machines[""]
 		out.Host, out.Space = r.Name, spaceOf(r)

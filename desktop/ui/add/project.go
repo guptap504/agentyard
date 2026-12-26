@@ -133,10 +133,25 @@ func (p *project) nameProblem() string {
 	return nameProblem(p.a.Snap.Get(), want, p.host())
 }
 
+// kept says why a new agent can't have a name that is well formed
+// (config.NewName), or "".
+func kept(name string) string {
+	switch {
+	case config.NewName(name) == nil:
+		return ""
+	case name == config.OrchestratorSession:
+		return "agentyard keeps the name " + name + " for itself: give this one another, such as " + name + "-app."
+	}
+	return "Two dashes in a row are kept for a project's workers: use one."
+}
+
 // nameProblem says why an agent on host can't have a name, or "".
 func nameProblem(snap core.Snapshot, name, host string) string {
 	if config.ValidName(name) != nil {
 		return "Lowercase letters, digits and dashes, up to 40, starting with a letter or digit."
+	}
+	if why := kept(name); why != "" {
+		return why
 	}
 	for _, l := range snap.Links {
 		if l.Host == name {
@@ -413,7 +428,7 @@ func (p *project) dialog() {
 	}
 	kit.Dialog{Title: "Add a project", Icon: icon.AddProject, Width: 780, Keep: keep, TitleOf: func() string {
 		if p.planned() {
-			return "Add " + p.plan.Get().Name + "?"
+			return "Add " + config.Address{Name: p.plan.Get().Name, Host: p.host()}.String() + "?"
 		}
 		return "Add a project"
 	}, DescriptionOf: func() string {
@@ -738,7 +753,7 @@ func (p *project) footer() {
 				} else if plan.Already != "" {
 					kit.BusyButton(kit.Default, kit.MD, nil, "List "+plan.Name+"@"+p.req.Host+" here", j.busy, p.submit)
 				} else {
-					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+plan.Name, j.busy, p.submit)
+					kit.BusyButton(kit.Default, kit.MD, nil, "Add and start "+config.Address{Name: plan.Name, Host: p.req.Host}.String(), j.busy, p.submit)
 				}
 			}, func() {
 				ui.Show(j.busy, func() {

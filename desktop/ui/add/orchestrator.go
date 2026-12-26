@@ -55,15 +55,15 @@ func (o *orchestrator) reset() {
 	o.form.Open("", "", core.Settings{})
 }
 
-// taken says that an agent anywhere or a machine has the name: an
-// orchestrator is addressed by it alone.
+// taken says that an agent of this computer or a machine has the name: an
+// orchestrator runs here. Another machine's agent may have it too.
 func taken(snap core.Snapshot, name string) bool {
 	for _, l := range snap.Links {
 		if l.Host == name {
 			return true
 		}
 	}
-	return slices.ContainsFunc(snap.Agents, func(x core.Agent) bool { return x.Name == name })
+	return slices.ContainsFunc(snap.Agents, func(x core.Agent) bool { return x.Name == name && app.Host(x.Card) == "" })
 }
 
 func (o *orchestrator) nameProblem() string {
@@ -76,7 +76,7 @@ func (o *orchestrator) nameProblem() string {
 	case taken(o.a.Snap.Get(), name):
 		return name + " is taken: pick another."
 	}
-	return ""
+	return kept(name)
 }
 
 // noSandbox says that this computer has nothing to contain it.

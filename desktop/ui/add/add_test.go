@@ -632,3 +632,93 @@ func find(t *testing.T, r *uitest.Rig, label string) ui.Rect {
 	}
 	return x
 }
+
+// A name is free on a machine when no agent of that machine has it,
+// whatever the other machines call theirs; and two kinds of name a new
+// agent can't have at all.
+func TestNamesAreByMachine(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) {
+		m.Folders = map[string]uib.Dirs{"~": {Path: "~", Parent: "/home", Dirs: []uib.Dir{{Name: "shop", Git: true}}}, "~/shop": {Path: "~/shop", Parent: "~", Git: true}}
+	})
+	// On devbox: this computer's names are free, devbox's own aren't.
+	r.Click("Add a project on devbox")
+	r.Click("Browse…")
+	r.Click("Choose shop")
+	for _, name := range []string{"web", "api", "lead"} {
+		r.Fill("Name", name)
+		r.Hasnt("already an agent", "is taken")
+	}
+	for name, want := range map[string]string{
+		"etl": "etl is already an agent on devbox", "devbox": "devbox is a machine's name",
+		"mesh": "agentyard keeps the name mesh for itself", "shop--2": "Two dashes in a row are kept for a project's workers",
+	} {
+		r.Fill("Name", name)
+		r.Has(want)
+		if !r.Off("Add and start") {
+			t.Errorf("it can be added on devbox with the name %s", name)
+		}
+	}
+	r.Fill("Name", "web")
+	r.Click("Choose how it logs in first.")
+	r.Click("Login of " + forms.Here())
+	r.Click("Add and start")
+	r.Until("it to be added", func() bool { return r.Daemon.Called("Add web") })
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		var got []string
+		for _, c := range m.Snap.Cards {
+			if c.Name == "web" {
+				got = append(got, c.Address)
+			}
+		}
+		if !slices.Equal(got, []string{"web", "web@devbox"}) {
+			t.Errorf("the webs now: %v", got)
+		}
+		if here, there := m.Settings["web"], m.Settings["web@devbox"]; here.Model != "opus" || there.Host != "devbox" {
+			t.Errorf("settings: here %+v, there %+v", here, there)
+		}
+	})
+
+	// Here: devbox's names are free, also for an orchestrator.
+	r = rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	for _, name := range []string{"infra", "etl"} {
+		r.Fill("Name", name)
+		r.Hasnt("already an agent", "is taken")
+	}
+	for name, want := range map[string]string{"mesh": "agentyard keeps the name mesh for itself", "a--b": "Two dashes in a row"} {
+		r.Fill("Name", name)
+		r.Has(want)
+		if !r.Off("Add and start") {
+			t.Errorf("it can be added with the name %s", name)
+		}
+	}
+	// A folder called mesh gives that name: it says so, and another is taken.
+	r.Fill("Name", "")
+	r.Fill("Folder", "~/code/mesh")
+	r.Has("agentyard keeps the name mesh for itself")
+	r.Fill("Name", "mesh-site")
+	r.Hasnt("agentyard keeps the name")
+
+	r = rig(t)
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	for _, name := range []string{"infra", "etl"} {
+		r.Fill("Name", name)
+		r.Hasnt("is taken")
+	}
+	for name, want := range map[string]string{"web": "web is taken", "lead": "lead is taken", "devbox": "devbox is taken", "mesh": "agentyard keeps the name mesh", "a--b": "Two dashes in a row"} {
+		r.Fill("Name", name)
+		r.Has(want)
+		if !r.Off("Add and start") {
+			t.Errorf("an orchestrator can be added with the name %s", name)
+		}
+	}
+	r.Fill("Name", "infra")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator infra")
+	if v := r.App.View.Peek(); v.Agent != "infra" {
+		t.Errorf("it shows %+v", v)
+	}
+}

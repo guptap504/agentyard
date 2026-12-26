@@ -298,21 +298,13 @@ const sendTaskWait = "The call stays open until the peer replies (up to the time
 // tasks. The task_id descriptions in the schema say the same.
 func Tool(name, d string, schema []byte) (string, []byte) {
 	if name == "a2a_send_task" {
-		if a := strings.Index(d, "If the peer takes longer than about 2 minutes, Claude Code"); a >= 0 {
-			if e := strings.Index(d[a:], "\n\n"); e >= 0 {
-				d = d[:a] + strings.TrimSuffix(sendTaskWait, " ") + d[a+e:]
-			}
-		}
+		d = harness.ReplaceSpan(d, "If the peer takes longer than about 2 minutes, Claude Code", "\n\n", strings.TrimSuffix(sendTaskWait, " "))
 		d = strings.ReplaceAll(d, "(Esc, stopping the background task, the timeout)", "(Esc, the timeout)")
 	}
 	d = strings.ReplaceAll(d, " Never Claude Code's background task id.", "")
 	d = strings.ReplaceAll(d, ", or stopping Claude Code's background task for it,", "")
 	if name == "a2a_get_task" {
-		if a := strings.Index(d, "Claude Code's own background task ids"); a >= 0 {
-			if e := strings.Index(d[a:], "With no task_id"); e >= 0 {
-				d = d[:a] + d[a+e:]
-			}
-		}
+		d = harness.ReplaceSpan(d, "Claude Code's own background task ids", "With no task_id", "")
 	}
 	return d, bytes.ReplaceAll(schema, []byte(" Never Claude Code's background task id."), nil)
 }

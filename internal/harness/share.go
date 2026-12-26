@@ -84,3 +84,19 @@ func StoreName(goos string) string {
 	}
 	return "Secret Service"
 }
+
+// ReplaceSpan is s with the text from the first from up to the next until
+// after it (which stays) replaced by repl. Without both, s is as it was.
+// Adapters reword the parts of a tool's description that speak of another
+// harness with it.
+func ReplaceSpan(s, from, until, repl string) string {
+	a := strings.Index(s, from)
+	if a < 0 {
+		return s
+	}
+	e := strings.Index(s[a:], until)
+	if e < 0 {
+		return s
+	}
+	return s[:a] + repl + s[a+e:]
+}

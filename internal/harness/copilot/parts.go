@@ -448,19 +448,11 @@ const sendTaskWait = "The call stays open until the reply comes or its timeout p
 // Tool adapts one tool description to Copilot: no Claude Code background
 // tasks, and the tool names Copilot shows.
 func Tool(name, d string, schema []byte) (string, []byte) {
-	if a := strings.Index(d, "If the peer takes longer than about 2 minutes"); a >= 0 {
-		if e := strings.Index(d[a:], "\n\n"); e >= 0 {
-			d = d[:a] + sendTaskWait + d[a+e:]
-		}
-	}
+	d = harness.ReplaceSpan(d, "If the peer takes longer than about 2 minutes", "\n\n", sendTaskWait)
 	d = strings.ReplaceAll(d, "(Esc, stopping the background task, the timeout)", "(Esc Esc, the timeout)")
 	d = strings.ReplaceAll(d, " Never Claude Code's background task id.", "")
 	d = strings.ReplaceAll(d, ", or stopping Claude Code's background task for it,", "")
-	if a := strings.Index(d, "Claude Code's own background task ids"); a >= 0 {
-		if e := strings.Index(d[a:], "With no task_id"); e >= 0 {
-			d = d[:a] + d[a+e:]
-		}
-	}
+	d = harness.ReplaceSpan(d, "Claude Code's own background task ids", "With no task_id", "")
 	schema = bytes.ReplaceAll(schema, []byte(" Never Claude Code's background task id."), nil)
 	return toolNames(d), []byte(toolNames(string(schema)))
 }

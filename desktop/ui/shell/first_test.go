@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -37,6 +38,39 @@ func TestClickOnWhatsShown(t *testing.T) {
 		r.Settle()
 		if !r.Focused("Terminal") {
 			t.Errorf("after a click on %q the keyboard isn't the terminal's", label)
+		}
+	}
+}
+
+// It's left there once: what the user gives the keyboard next keeps it, frame
+// after frame, and what's typed into the search isn't the program's.
+func TestClickGivesTheKeyboardOnce(t *testing.T) {
+	for _, label := range []string{"web", "npm run dev"} {
+		r := uitest.New(t)
+		r.Go("web")
+		for range 2 { // the second is on what's shown
+			r.Click(label)
+			r.Settle()
+		}
+		if err := r.Focus("Peers"); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			r.Frame()
+		}
+		r.Settle()
+		if !r.Focused("Peers") {
+			t.Errorf("after a click on %q the terminal takes the keyboard back", label)
+		}
+		r.Press(keys.Find)
+		for range 5 {
+			r.Frame()
+		}
+		r.Type("abc")
+		r.Settle()
+		term := r.Showing()
+		if f := term.Finds; len(f) == 0 || f[len(f)-1] != "abc" {
+			t.Errorf("after a click on %q the search got %q, not what was typed", label, f)
 		}
 	}
 }

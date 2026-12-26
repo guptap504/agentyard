@@ -548,3 +548,66 @@ func TestLongReasonOfAChange(t *testing.T) {
 		}
 	}
 }
+
+// scrolled is how far the first thing that ok takes is scrolled.
+func scrolled(t *testing.T, r *uitest.Rig, ok func(ui.TestBox) bool) (ui.TestBox, float32) {
+	t.Helper()
+	boxes, _ := r.Boxes()
+	for _, b := range boxes {
+		if b.Scrolls && b.Shown.W > 0 && b.Shown.H > 0 && ok(b) {
+			return b, b.ScrollX + b.ScrollY
+		}
+	}
+	t.Fatal("nothing there scrolls")
+	return ui.TestBox{}, 0
+}
+
+// The sidebar brings the agent on screen into sight once, as it's gone to:
+// the list scrolls on from there, to the agents under it.
+func TestSidebarScrollsAwayFromTheAgentOnScreen(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Mesh: meshes["many"](), Width: 1320, Height: 840})
+	r.Go("agent-3")
+	r.Settle()
+	list := func(b ui.TestBox) bool { return b.MaxY > 600 && b.Shown.X < 200 }
+	b, _ := scrolled(t, r, list)
+	for range 3 {
+		r.Scroll(b.Shown.Center(), 0, 400)
+	}
+	r.Settle()
+	r.Advance(time.Second)
+	if _, at := scrolled(t, r, list); at < 1000 {
+		t.Errorf("the list is at %v after 1200 down: it went back to the agent on screen", at)
+	}
+	// One gone to out of sight is still brought in.
+	r.Go("agent-3")
+	r.Go("agent-58")
+	r.Settle()
+	r.Advance(time.Second)
+	row, ok := r.Find("agent-58")
+	if b, _ := scrolled(t, r, list); !ok || row.Y < b.Shown.Y-1 || row.Y+row.H > b.Shown.Y+b.Shown.H+1 {
+		t.Errorf("agent-58, gone to, is at %v, out of the list's %v", row, b.Shown)
+	}
+}
+
+// And the tabs bring the one that's shown into sight once.
+func TestTabsScrollAwayFromTheOneShown(t *testing.T) {
+	r := rig(t, 760, 460, nil)
+	r.Go("api")
+	for range 7 {
+		r.Press(keys.NewShell)
+		r.Settle()
+	}
+	tabs := func(b ui.TestBox) bool { return b.MaxX > 0 && b.Name == "Windows" }
+	b, was := scrolled(t, r, tabs)
+	if was == 0 {
+		t.Fatalf("the newest tab, shown, isn't scrolled to: %v of %v", was, b.MaxX)
+	}
+	for range 3 {
+		r.Scroll(b.Shown.Center(), -400, 0)
+	}
+	r.Settle()
+	r.Advance(time.Second)
+	if _, at := scrolled(t, r, tabs); at != 0 {
+		t.Errorf("the tabs are at %v after scrolling to their start: they went back to the one shown", at)
+	}
+}

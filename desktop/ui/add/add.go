@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // New is the feature.
@@ -34,7 +35,7 @@ func New(a *app.App) app.Feature {
 			})
 			ui.Watch(p.open.Get, func(on, was bool) {
 				if was && !on && a.AddProject.Peek() != nil {
-					ui.AfterFrame(func() { // unless it asked, and stays
+					kit.NextFrame(func() { // unless it asked, and stays
 						if !p.open.Peek() {
 							a.AddProject.Set(nil)
 						}

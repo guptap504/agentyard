@@ -321,7 +321,7 @@ func (f *Form) Ready() bool {
 	if p.why != "" {
 		f.goTo(p.tab, p.of)
 		if p.tab == TabIsolation { // what's asked there is under the isolations, out of sight
-			ui.AfterFrame(func() {
+			kit.NextFrame(func() { // once: the tab scrolls on from there
 				if f.loginAt.Valid() {
 					f.loginAt.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
 				}

@@ -605,6 +605,25 @@ func TestAskedForInSight(t *testing.T) {
 	}
 }
 
+// It's brought into sight once: the tab scrolls on from there.
+func TestAskedForScrollsAway(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Mesh: coretest.Sample(), Width: 1000, Height: 560})
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Fill("Folder", "~/code/new")
+	r.Click("Choose how it logs in first.")
+	r.Settle()
+	was := find(t, r, "Reuse its login")
+	r.Scroll(ui.Point{X: was.X + 10, Y: was.Y}, 0, -120)
+	for range 5 {
+		r.Frame()
+	}
+	r.Settle()
+	if now, ok := r.Find("Reuse its login"); ok && now.Y < was.Y+60 {
+		t.Errorf("scrolled back up, the login is at %v again, from %v", now.Y, was.Y)
+	}
+}
+
 func find(t *testing.T, r *uitest.Rig, label string) ui.Rect {
 	t.Helper()
 	x, ok := r.Find(label)

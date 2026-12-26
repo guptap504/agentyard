@@ -178,7 +178,7 @@ func (sh *Shell) agent(addr string) {
 			return s.Attr{}
 		})).OnClick(func() {
 		a.ShowAgent(addr)
-		ui.AfterFrame(func() { a.ToView() }) // also when it's on screen already: what's typed next is for it
+		kit.NextFrame(func() { a.ToView() }) // once; also when it's on screen already: what's typed next is for it
 	}).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
 		app.StateDot(8, st)
 		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
@@ -209,7 +209,7 @@ func (sh *Shell) agent(addr string) {
 	// ⌘↓, the launcher and a notification may show one that's out of sight.
 	ui.Watch(func() bool { return a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) }, func(on, _ bool) {
 		if on {
-			ui.AfterFrame(func() {
+			kit.NextFrame(func() { // once: the list scrolls away from it too
 				if row.Valid() {
 					row.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
 				}

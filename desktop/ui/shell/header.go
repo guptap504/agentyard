@@ -205,7 +205,7 @@ func (sh *Shell) tabs(addr string) {
 	ui.Watch(at, func(i, _ int) {
 		sel.Set(i)
 		if ts := peek(); i >= 0 && i < len(ts) {
-			ui.AfterFrame(func() {
+			kit.NextFrame(func() { // once: the tabs scroll away from it too
 				if el := els[ts[i].ID]; el.Valid() {
 					el.ScrollIntoView(ui.ScrollIntoViewOptions{})
 				}
@@ -272,7 +272,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		case e.Button == 2 && !own: // a middle click, as in a browser
 			a.CloseTab(addr, t)
 		case e.Button == 0 && ui.Untrack(func() string { return a.Tabs(addr).Shown() }) == id:
-			ui.AfterFrame(func() { a.ToView() }) // it's on screen already: what's typed next is for it
+			kit.NextFrame(func() { a.ToView() }) // once; it's on screen already: what's typed next is for it
 		}
 	})
 	el.Children(func() {

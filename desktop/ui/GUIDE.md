@@ -64,6 +64,7 @@ r.Shots("restart")                 // AGENTYARD_SHOTS=<folder>: light and dark. 
 ## MyGo pitfalls
 - A view function runs once. What changes is a `func()` value, `ui.Show`, `ui.For`, `ui.DynamicOn` (made again when its key changes) or `s.Dynamic`. Elements can't be made in handlers.
 - Never write a signal in a view's body, `NewMemo` or `Effect`: use `ui.Watch`, a handler or `a.Post`.
+- `ui.AfterFrame` runs after every frame, for as long as what made it lasts; made in a handler, which belongs to nothing, for as long as the window does, and each click adds one. MyGo has no form of it that runs once. To scroll to, or do anything else to, what a handler or a `Watch` just changed, once it's laid out: `kit.NextFrame(fn)`. To give a new view the keyboard: `a.TakeFocus`. Nothing else calls `ui.AfterFrame` (`TestAfterFrameIsNextFrames`). The same holds for a `ui.Watch`, `ui.Effect` or `ui.OnFrame` loop made in a handler: nothing ends it.
 - `For` keys: a row is kept while its key is the same, so read what changes in bindings, or put it in the key.
 - `ui.NewSignal` skips equal values; a slice or map needs `ui.NewSignalFunc(v, nil)` (always tells) or an equality.
 - `Placeholder`, `Label` and `Style` return `ui.Element`: call them as statements to keep a `*ui.TextInputElement`.

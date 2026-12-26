@@ -3,8 +3,8 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/testpath"
+	"github.com/guptap504/agentyard/internal/update"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,7 +18,7 @@ type a2aDaemon struct{ info *control.A2AInfo }
 
 func (a2aDaemon) Live(context.Context) (map[string]registry.Live, error) { return nil, nil }
 func (d a2aDaemon) Status(context.Context) (control.Status, error) {
-	return control.Status{Daemon: &control.DaemonInfo{A2A: d.info, Build: buildid.ID()}}, nil
+	return control.Status{Daemon: &control.DaemonInfo{A2A: d.info, Build: update.BuildID()}}, nil
 }
 
 func (f *fixture) addA2A(t *testing.T, section string) {

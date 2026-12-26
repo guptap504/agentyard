@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/update"
 	"io"
 	"maps"
 	"path/filepath"
@@ -198,7 +198,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		if d.Notice != "" {
 			fmt.Fprintf(w, "notice: %s\n", d.Notice)
 		}
-		if d.Older(buildid.ID()) {
+		if d.Older(update.BuildID()) {
 			fmt.Fprintf(w, "daemon: %s\n", OlderDaemon)
 		}
 		if d.MeshError != "" {

@@ -3,7 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/update"
 	"net"
 	"os"
 	"path/filepath"
@@ -266,7 +266,7 @@ type brokerDaemon struct {
 func (d *brokerDaemon) SubscribeEvents(a []string) (<-chan progress.Event, func()) {
 	return d.hub.Subscribe(a)
 }
-func (d *brokerDaemon) Info() control.DaemonInfo { return control.DaemonInfo{Build: buildid.ID()} }
+func (d *brokerDaemon) Info() control.DaemonInfo { return control.DaemonInfo{Build: update.BuildID()} }
 func (d *brokerDaemon) RepoSpec(_ context.Context, a string) (spec.RepoReview, error) {
 	return d.Broker.RepoReview(a)
 }

@@ -30,7 +30,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -56,6 +55,7 @@ import (
 	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/template"
+	"github.com/guptap504/agentyard/internal/update"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -1058,7 +1058,7 @@ func (d *Daemon) Info() control.DaemonInfo {
 	rexInfo := d.RexInfo()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], LoginVia: d.loginVia, Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: buildid.ID()}
+	return control.DaemonInfo{PID: os.Getpid(), StoreError: d.storeError(), Started: d.started, Rex: d.rexAddr, RexServer: rexInfo, Login: d.logins[harness.DefaultName()], LoginVia: d.loginVia, Logins: d.otherLogins(), Reused: d.reused(), Notice: d.notice, LastError: d.lastErr, MeshError: meshErr, RepoError: meshErr != "" && !ofMesh, MeshLoaded: loaded, A2A: d.a2aInfo(), Build: update.BuildID()}
 }
 
 func (d *Daemon) storeError() string {

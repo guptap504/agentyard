@@ -2,7 +2,8 @@
 // releases are published, the release key, what a release version is, and
 // the file that says which release an installed app is of. The updates
 // themselves are MyGo's (desktop/packaging makes them, desktop/core
-// installs them).
+// installs them). It also says which build is running (BuildID), release
+// or not.
 package update
 
 import (

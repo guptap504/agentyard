@@ -12,12 +12,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/update"
 )
 
 func TestUIBackendNoDaemon(t *testing.T) {
@@ -189,7 +189,7 @@ func TestLinkOutdated(t *testing.T) {
 	os.MkdirAll(filepath.Dir(linux), 0o755)
 	os.WriteFile(linux, []byte("linux build one"), 0o755)
 	b := newUIBackend(Env{Exe: exe})
-	cur := buildid.Of(linux)
+	cur := update.BuildIDOf(linux)
 	for _, c := range []struct {
 		l    control.LinkInfo
 		want bool

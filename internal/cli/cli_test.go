@@ -27,7 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-var update = flag.Bool("update", false, "rewrite the golden files")
+var updateGolden = flag.Bool("update", false, "rewrite the golden files")
 
 var createHash = regexp.MustCompile(`(agentyard\.create(?:=|": "))[0-9a-f]{12}`)
 
@@ -101,7 +101,7 @@ func (f *fixture) golden(t *testing.T, name string, got string) {
 	got = createHash.ReplaceAllString(got, "${1}<create-hash>")
 	got = homeLabel.ReplaceAllString(got, "${1}<home-id>")
 	path := filepath.Join("testdata", name+".golden")
-	if *update {
+	if *updateGolden {
 		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
 			t.Fatal(err)
 		}

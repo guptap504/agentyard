@@ -24,13 +24,13 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/native"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/update"
 )
 
 // Sessions is what the app's terminals need of the backend: *cli.GUI, or a
@@ -168,7 +168,7 @@ func NewHost(sys native.System, stateDir string, quit func()) (*Core, error) {
 	if err != nil {
 		return nil, err
 	}
-	build := buildid.Of(path)
+	build := update.BuildIDOf(path)
 	g := cli.NewGUI(cli.HostEnv(path, os.Stdin, os.Stdout, os.Stderr), build)
 	return New(Options{Backend: g.Backend(), Sessions: g, System: sys, CLIPath: path, CLIBuild: build,
 		StateDir: stateDir, Quit: quit}), nil

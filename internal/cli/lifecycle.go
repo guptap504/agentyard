@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/update"
 	"io"
 	"maps"
 	"os"
@@ -67,7 +67,7 @@ func (env Env) daemon(ctx context.Context) (lifecycler, registry.Source, error) 
 		return nil, nil, errors.New("this daemon can't start or stop agents")
 	}
 	if st, ok := src.(statuser); ok {
-		if s, err := st.Status(ctx); err == nil && (s.Daemon == nil || s.Daemon.Older(buildid.ID())) {
+		if s, err := st.Status(ctx); err == nil && (s.Daemon == nil || s.Daemon.Older(update.BuildID())) {
 			fmt.Fprintf(env.Stderr, "agentyard: warning: %s\n", OlderDaemon)
 		}
 	}
@@ -666,7 +666,7 @@ func runDaemonRestart(ctx context.Context, args []string, env Env) error {
 			return err
 		}
 		if st, ok := src.(statuser); ok {
-			if s, err := st.Status(ctx); err == nil && s.Daemon != nil && !s.Daemon.Older(buildid.ID()) {
+			if s, err := st.Status(ctx); err == nil && s.Daemon != nil && !s.Daemon.Older(update.BuildID()) {
 				fmt.Fprintf(env.Stdout, "the daemon (pid %d) already runs this build\n", s.Daemon.PID)
 				return nil
 			}
@@ -786,7 +786,7 @@ func (env Env) restartDaemon(ctx context.Context) (int, error) {
 		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); {
 			if src, derr := env.Dial(ctx, env.dir()); derr == nil {
 				if st, ok := src.(statuser); ok {
-					if s, serr := st.Status(ctx); serr == nil && s.Daemon != nil && s.Daemon.PID != pid && !s.Daemon.Older(buildid.ID()) {
+					if s, serr := st.Status(ctx); serr == nil && s.Daemon != nil && s.Daemon.PID != pid && !s.Daemon.Older(update.BuildID()) {
 						return pid, nil
 					}
 				}

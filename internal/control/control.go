@@ -117,7 +117,7 @@ type LinkInfo struct {
 	Resends   int64     `json:"resends"`                // durable messages sent again after a drop
 	Self      string    `json:"self,omitempty"`         // this host's name, as it introduces itself
 	// The host's agentyard, from its last hello ("": older than that).
-	Build    string `json:"build,omitempty"`    // buildid.ID
+	Build    string `json:"build,omitempty"`    // update.BuildID
 	Version  string `json:"version,omitempty"`  // version stamp
 	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
 	// Outdated: it isn't the build this computer's app would install
@@ -239,13 +239,13 @@ type DaemonInfo struct {
 	MeshLoaded time.Time `json:"mesh_loaded,omitzero"`
 	// A2A is the A2A HTTP endpoint (nil: off, or an older daemon).
 	A2A *A2AInfo `json:"a2a,omitempty"`
-	// Build is the daemon's build ID (buildid.ID; "" from a daemon older
+	// Build is the daemon's build ID (update.BuildID; "" from a daemon older
 	// than build IDs).
 	Build string `json:"build,omitempty"`
 }
 
 // Older reports whether the daemon is a different build than mine (a
-// client's buildid.ID): one that predates build IDs counts. A daemon from
+// client's update.BuildID): one that predates build IDs counts. A daemon from
 // another build may not know what this one writes, e.g. a new mesh.yaml
 // key, so the client says to restart it (agentyard daemon restart).
 func (d *DaemonInfo) Older(mine string) bool {

@@ -23,7 +23,7 @@ type GUI struct {
 }
 
 // NewGUI is the GUI's backend. build is the build ID of the agentyard binary
-// the daemon runs (the one the app ships with, buildid.Of), so a daemon
+// the daemon runs (the one the app ships with, update.BuildIDOf), so a daemon
 // from another build is reported as older.
 func NewGUI(env Env, build string) *GUI {
 	setup.UsePath(env.dir()) // the app's own terminals find setup's rex too

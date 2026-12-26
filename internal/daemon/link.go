@@ -16,7 +16,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -28,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/update"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -99,7 +99,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		},
 		Hosts: func() []config.Host { return d.Broker.Mesh().Hosts },
 		Store: st, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
-		Build:     link.Build{ID: buildid.ID(), Version: d.o.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH},
+		Build:     link.Build{ID: update.BuildID(), Version: d.o.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH},
 		Keepalive: lo.Keepalive, Misses: lo.Misses, BackoffMax: lo.BackoffMax,
 	})
 	if err != nil {

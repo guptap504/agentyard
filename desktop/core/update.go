@@ -6,7 +6,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/update"
 )
@@ -51,8 +50,8 @@ var ErrRelaunch = errors.New("an update is installed: restart the app to finish 
 // lastVersion keeps the version that ran last.
 const lastVersion = "last-version"
 
-// buildOf is buildid.Of (a test stands in for it).
-var buildOf = buildid.Of
+// buildOf is update.BuildIDOf (a test stands in for it).
+var buildOf = update.BuildIDOf
 
 type updater struct {
 	mu    sync.Mutex

@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
-	"github.com/guptap504/agentyard/internal/buildid"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/daemon"
@@ -28,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/update"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -51,7 +51,7 @@ type uiBackend struct {
 	specs     map[string]*spec.Spec
 	daemonRex string
 	elsewhere map[string]string // agents still on another Rex server: their server's address
-	// build is the agentyard build the daemon should be (buildid.ID; the
+	// build is the agentyard build the daemon should be (update.BuildID; the
 	// GUI, which isn't agentyard itself, passes the one it ships with).
 	build string
 	// installs caches the hash of each build host add would copy (by path,
@@ -95,7 +95,7 @@ func (b *uiBackend) outdated(l control.LinkInfo) bool {
 	defer b.mu.Unlock()
 	c, ok := b.installs[bin]
 	if !ok || c.size != fi.Size() || !c.mod.Equal(fi.ModTime()) {
-		c = install{size: fi.Size(), mod: fi.ModTime(), id: buildid.Of(bin)}
+		c = install{size: fi.Size(), mod: fi.ModTime(), id: update.BuildIDOf(bin)}
 		if b.installs == nil {
 			b.installs = map[string]install{}
 		}
@@ -112,7 +112,7 @@ func newUIBackend(env Env) *uiBackend {
 	if env.Dial == nil {
 		env.Dial = func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
 	}
-	return &uiBackend{env: env, printer: newLogPrinter(io.Discard, time.Local, false, time.Now()), build: buildid.ID()}
+	return &uiBackend{env: env, printer: newLogPrinter(io.Discard, time.Local, false, time.Now()), build: update.BuildID()}
 }
 
 func (b *uiBackend) close() {

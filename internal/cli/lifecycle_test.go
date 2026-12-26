@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/buildid"
+	"github.com/guptap504/agentyard/internal/update"
 	"io"
 	"net"
 	"os"
@@ -111,7 +111,7 @@ func (d *lifeDaemon) Info() control.DaemonInfo {
 	if d.rex != "" {
 		rex = d.rex
 	}
-	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: rex, Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once", Build: buildid.ID()}
+	return control.DaemonInfo{PID: 42, Started: time.Now().Add(-time.Minute), Rex: rex, Login: time.Now().Add(2 * time.Hour), Notice: "run claude on the host once", Build: update.BuildID()}
 }
 
 func (d *lifeDaemon) Up(_ context.Context, agents []string) (map[string]string, error) {

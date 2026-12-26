@@ -100,7 +100,7 @@ type Hello struct {
 // older than this): the other side shows it, and says when it isn't the
 // build its app would install there.
 type Build struct {
-	ID       string `json:"build,omitempty"`    // buildid.ID: its binary's hash
+	ID       string `json:"build,omitempty"`    // update.BuildID: its binary's hash
 	Version  string `json:"version,omitempty"`  // its version stamp (a build date)
 	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
 }

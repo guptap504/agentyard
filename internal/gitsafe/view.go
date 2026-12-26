@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -51,7 +50,7 @@ func look(ctx context.Context, dir string, es []entry) (*view, error) {
 		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil
 	}
 	cmd := sys.CommandContext(ctx, "git", "-C", top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
-	cmd.Env = gitenv.Environ()
+	cmd.Env = Environ()
 	out, err := cmd.Output()
 	at := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 	if err != nil || len(at) != 2 {

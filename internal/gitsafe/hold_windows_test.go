@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/guptap504/agentyard/internal/gitenv"
 )
 
 func repoHere(t *testing.T) (top, conf string) {
@@ -16,7 +14,7 @@ func repoHere(t *testing.T) (top, conf string) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("no git")
 	}
-	gitenv.Unset()
+	UnsetEnv()
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "none"))
 	top = t.TempDir()

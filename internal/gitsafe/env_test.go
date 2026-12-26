@@ -1,4 +1,4 @@
-package gitenv
+package gitsafe
 
 import (
 	"os"
@@ -10,7 +10,7 @@ import (
 )
 
 func TestClean(t *testing.T) {
-	got := Clean([]string{"HOME=/h", "GIT_DIR=/r/.git", "GIT_WORK_TREE=/r", "GIT_INDEX_FILE=/r/.git/index",
+	got := CleanEnv([]string{"HOME=/h", "GIT_DIR=/r/.git", "GIT_WORK_TREE=/r", "GIT_INDEX_FILE=/r/.git/index",
 		"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=core.bare", "GIT_CONFIG_VALUE_0=true", "GIT_AUTHOR_NAME=a", "GIT_TERMINAL_PROMPT=0"})
 	want := []string{"HOME=/h", "GIT_AUTHOR_NAME=a", "GIT_TERMINAL_PROMPT=0"}
 	if !slices.Equal(got, want) {
@@ -25,7 +25,7 @@ func TestVarsMatchGit(t *testing.T) {
 		t.Skip("no git:", err)
 	}
 	for _, v := range strings.Fields(string(out)) {
-		if !local(v) {
+		if !localVar(v) {
 			t.Errorf("git %s points at a repository and isn't in Vars", v)
 		}
 	}
@@ -47,7 +47,7 @@ func TestGitDirIgnored(t *testing.T) {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	base := Clean(os.Environ())
+	base := CleanEnv(os.Environ())
 	run(base, other, "init", "-q")
 	run(base, mine, "init", "-q")
 	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))

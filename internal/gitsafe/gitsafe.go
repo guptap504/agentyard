@@ -19,7 +19,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -104,7 +103,7 @@ func entries(ctx context.Context, dir string) ([]entry, error) { return list(ctx
 // list is entries, or those of one place (--file, with no includes followed).
 func list(ctx context.Context, dir string, from ...string) ([]entry, error) {
 	cmd := sys.CommandContext(ctx, "git", append([]string{"-C", dir, "config", "--null", "--show-scope", "--list"}, from...)...)
-	cmd.Env = append(gitenv.Environ(), "LC_ALL=C")
+	cmd.Env = append(Environ(), "LC_ALL=C")
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
@@ -205,7 +204,7 @@ const (
 
 // Run runs git in dir with the overrides (off) and the repo's config as view
 // left it, its environment cleaned of what points
-// git at another repo (gitenv) and with no terminal prompts, plus env. It
+// git at another repo (Environ) and with no terminal prompts, plus env. It
 // returns stdout, trimmed; an error carries stderr.
 func Run(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	out, err := Output(ctx, dir, env, nil, args...)
@@ -252,7 +251,7 @@ func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string,
 	full := append(append(append([]string{"-C", dir}, cs...), extra...), args...)
 	cmd := sys.CommandContext(ctx, "git", full...)
 	// C: callers read what git says.
-	cmd.Env = append(append(gitenv.Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
+	cmd.Env = append(append(Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
 	cmd.Stdin = stdin
 	// Killed outright, git leaves its lock files, and what it started (ssh)
 	// holds our pipes: asked to end it removes the first and stops the second.
@@ -300,7 +299,7 @@ func Trusted(ctx context.Context, re string) []string {
 	var args []string
 	for _, scope := range []string{"--system", "--global"} {
 		cmd := sys.CommandContext(ctx, "git", "config", scope, "--includes", "--null", "--get-regexp", re)
-		cmd.Env = gitenv.Environ()
+		cmd.Env = Environ()
 		cmd.Dir = os.TempDir()
 		var out bytes.Buffer
 		cmd.Stdout = &out

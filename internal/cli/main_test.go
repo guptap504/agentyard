@@ -6,7 +6,7 @@ import (
 	"testing"
 	_ "time/tzdata" // the zones tests name, where the system has no database (Windows)
 
-	"github.com/guptap504/agentyard/internal/gitenv"
+	"github.com/guptap504/agentyard/internal/gitsafe"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 		standInSSH(dir)
 		return
 	}
-	gitenv.Unset() // throwaway repos stay throwaway under a git hook or `git rebase -x`
+	gitsafe.UnsetEnv() // throwaway repos stay throwaway under a git hook or `git rebase -x`
 	// The goldens show plans as on macOS and Linux; on Windows a VM's
 	// default memory, its folders' owner and where a worker sees the
 	// project's objects differ (spec's TestWindowsVMPlanValues).

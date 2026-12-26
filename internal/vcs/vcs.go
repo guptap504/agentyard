@@ -42,7 +42,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/guptap504/agentyard/internal/gitenv"
 	"github.com/guptap504/agentyard/internal/gitsafe"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -1173,7 +1172,7 @@ func (r *Repo) refuseLFS(ctx context.Context, branch, remote string) error {
 func (r *Repo) setUpstream(ctx context.Context, branch, remote string) error {
 	for _, kv := range [][2]string{{"remote", remote}, {"merge", "refs/heads/" + branch}} {
 		cmd := sys.CommandContext(ctx, "git", "-C", r.dir, "config", "--local", "--replace-all", "branch."+branch+"."+kv[0], kv[1])
-		cmd.Env = gitenv.Environ()
+		cmd.Env = gitsafe.Environ()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("pushed, but its upstream isn't set: %s", firstLine(string(out)))
 		}

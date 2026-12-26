@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/guptap504/agentyard/internal/gitenv"
+	"github.com/guptap504/agentyard/internal/gitsafe"
 )
 
 func TestMain(m *testing.M) {
-	gitenv.Unset()
+	gitsafe.UnsetEnv()
 	os.Exit(m.Run())
 }
 

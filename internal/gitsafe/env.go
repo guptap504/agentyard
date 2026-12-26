@@ -1,4 +1,5 @@
-// Package gitenv keeps git pointed at the repo it's run in.
+// The environment: CleanEnv and Environ keep git pointed at the repo it's
+// run in.
 //
 // Git takes the repository from the environment before its -C flag:
 // GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and the rest, which git itself
@@ -6,16 +7,17 @@
 // inherited works on that repo, not the folder it was given: agentyard
 // started from a hook would checkpoint into the wrong repo, and tests
 // that make throwaway repos would write into the real one.
-package gitenv
+
+package gitsafe
 
 import (
 	"os"
 	"strings"
 )
 
-// Vars are the variables `git rev-parse --local-env-vars` lists: the
+// EnvVars are the variables `git rev-parse --local-env-vars` lists: the
 // ones that say which repository, index, objects and config git uses.
-var Vars = []string{
+var EnvVars = []string{
 	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
 	"GIT_CONFIG",
 	"GIT_CONFIG_PARAMETERS",
@@ -33,14 +35,14 @@ var Vars = []string{
 	"GIT_COMMON_DIR",
 }
 
-// local reports whether a NAME=value entry is one of Vars, or one of the
+// localVar reports whether a NAME=value entry is one of Vars, or one of the
 // numbered GIT_CONFIG_KEY_<n> / GIT_CONFIG_VALUE_<n> that GIT_CONFIG_COUNT
 // counts.
-func local(name string) bool {
+func localVar(name string) bool {
 	if strings.HasPrefix(name, "GIT_CONFIG_KEY_") || strings.HasPrefix(name, "GIT_CONFIG_VALUE_") {
 		return true
 	}
-	for _, v := range Vars {
+	for _, v := range EnvVars {
 		if strings.EqualFold(name, v) { // Windows names are case-insensitive
 			return true
 		}
@@ -48,13 +50,13 @@ func local(name string) bool {
 	return false
 }
 
-// Clean returns env without the variables that would point git at
+// CleanEnv returns env without the variables that would point git at
 // another repository.
-func Clean(env []string) []string {
+func CleanEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
-		if !local(name) {
+		if !localVar(name) {
 			out = append(out, kv)
 		}
 	}
@@ -62,15 +64,15 @@ func Clean(env []string) []string {
 }
 
 // Environ is os.Environ() without them: the environment for a git run.
-func Environ() []string { return Clean(os.Environ()) }
+func Environ() []string { return CleanEnv(os.Environ()) }
 
-// Unset removes them from this process's environment. Tests that make
+// UnsetEnv removes them from this process's environment. Tests that make
 // throwaway repos call it from TestMain, so `go test` run from a git hook
 // or `git rebase -x` can't touch the repo it was run in.
-func Unset() {
+func UnsetEnv() {
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
-		if local(name) {
+		if localVar(name) {
 			os.Unsetenv(name)
 		}
 	}

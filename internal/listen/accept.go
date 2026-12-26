@@ -1,5 +1,7 @@
-// Package accept takes connections for as long as a listener is open.
-package accept
+// Package listen is listeners that keep going: Next takes connections for
+// as long as a listener is open (accept.go), and Unix is a Unix listener
+// that outlasts its socket's file being deleted (lasting.go).
+package listen
 
 import (
 	"errors"

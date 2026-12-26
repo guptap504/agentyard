@@ -47,7 +47,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/accept"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -235,7 +235,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 	}()
 	go func() {
 		for {
-			c, err := accept.Next(ln)
+			c, err := listen.Next(ln)
 			if err != nil {
 				return
 			}

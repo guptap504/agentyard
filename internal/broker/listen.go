@@ -12,8 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/accept"
-	"github.com/guptap504/agentyard/internal/lasting"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -61,7 +60,7 @@ func (b *Broker) listenAgent(addr, name string, withSSH bool) error {
 		return nil
 	}
 	path := SocketPath(b.cfg.Dir, name)
-	ln, err := lasting.Unix(path) // in place of a stale one from an earlier run
+	ln, err := listen.Unix(path) // in place of a stale one from an earlier run
 	if err != nil {
 		return fmt.Errorf("agent socket for %s: %w", addr, err)
 	}
@@ -70,7 +69,7 @@ func (b *Broker) listenAgent(addr, name string, withSSH bool) error {
 	var sshLn net.Listener
 	if withSSH {
 		sshPath := SSHSocketPath(b.cfg.Dir, name)
-		if sshLn, err = lasting.Unix(sshPath); err != nil {
+		if sshLn, err = listen.Unix(sshPath); err != nil {
 			ln.Close()
 			return fmt.Errorf("SSH agent socket for %s: %w", addr, err)
 		}
@@ -127,9 +126,9 @@ const (
 const helloWait = 30 * time.Second
 
 func (b *Broker) serveAgent(ctx context.Context, addr string, ln net.Listener) {
-	limit, lines := accept.Limit{Max: maxConns}, wire.NewBudget(maxLines)
+	limit, lines := listen.Limit{Max: maxConns}, wire.NewBudget(maxLines)
 	for {
-		c, err := accept.Next(ln)
+		c, err := listen.Next(ln)
 		if err != nil {
 			return
 		}

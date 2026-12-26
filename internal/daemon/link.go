@@ -22,8 +22,8 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -109,7 +109,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	d.links.Store(mgr)
 	d.Broker.SetRemote(linkRemote{mgr})
 	sock := link.SocketPath(d.o.Dir)
-	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
+	ln, err := listen.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		d.log.Error("links: the link socket: " + err.Error())
 		return func() {}

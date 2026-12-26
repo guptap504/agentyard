@@ -22,8 +22,8 @@ var procRoot = "/proc"
 // names the process (vite, not node), as Rex does.
 var interpreters = []string{"node", "nodejs", "bun", "deno", "python", "python3", "ruby", "perl", "php"}
 
-// listen is one listening socket from /proc/net.
-type listen struct {
+// socket is one listening socket from /proc/net.
+type socket struct {
 	port  int
 	addr  string
 	inode string
@@ -33,7 +33,7 @@ func scan(root string, skip int) ([]driver.ListenPort, error) {
 	if runtime.GOOS != "linux" && root == "/proc" {
 		return nil, ErrUnsupported
 	}
-	var ls []listen
+	var ls []socket
 	for _, f := range []string{"tcp", "tcp6"} {
 		b, err := os.ReadFile(filepath.Join(root, "net", f))
 		if err != nil {
@@ -70,8 +70,8 @@ func scan(root string, skip int) ([]driver.ListenPort, error) {
 
 // parseNet reads /proc/net/tcp or tcp6: the sockets in state 0A
 // (LISTEN), with their local address and inode.
-func parseNet(b []byte, six bool) []listen {
-	var out []listen
+func parseNet(b []byte, six bool) []socket {
+	var out []socket
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Scan() // the header
 	for sc.Scan() {
@@ -95,7 +95,7 @@ func parseNet(b []byte, six bool) []listen {
 		if v4 := ip.To4(); v4 != nil && six {
 			a = v4.String() // an IPv4 address mapped into IPv6, as Rex gives it
 		}
-		out = append(out, listen{port: int(pn), addr: a, inode: f[9]})
+		out = append(out, socket{port: int(pn), addr: a, inode: f[9]})
 	}
 	return out
 }
@@ -116,7 +116,7 @@ func procIP(h string, six bool) net.IP {
 
 // owners maps each socket inode to the first process (lowest pid) whose
 // descriptors hold it. A process whose fds can't be read is skipped.
-func owners(root string, ls []listen) map[string]int {
+func owners(root string, ls []socket) map[string]int {
 	want := map[string]bool{}
 	for _, l := range ls {
 		want["socket:["+l.inode+"]"] = true

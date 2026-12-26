@@ -42,8 +42,8 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/lasting"
 	"github.com/guptap504/agentyard/internal/link"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/logx"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -572,7 +572,7 @@ func Run(ctx context.Context, o Options) error {
 	go d.keepForwarded(ctx)
 
 	sock := control.SocketPath(o.Dir)
-	ln, err := lasting.Unix(sock) // ours: we hold the pid lock
+	ln, err := listen.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		return fmt.Errorf("control socket: %w", err)
 	}

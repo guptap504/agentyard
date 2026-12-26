@@ -15,8 +15,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/accept"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -469,7 +469,7 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 func (m *Manager) Serve(ctx context.Context, ln net.Listener) {
 	go func() { <-ctx.Done(); ln.Close() }()
 	for {
-		c, err := accept.Next(ln)
+		c, err := listen.Next(ln)
 		if err != nil {
 			return
 		}

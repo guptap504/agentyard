@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/guptap504/agentyard/internal/accept"
+	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
@@ -26,9 +26,9 @@ func (b *Broker) serveSSH(addr string, ln net.Listener) {
 		Policy: func() *sshagent.Policy { return b.sshPolicy(addr) },
 		Log:    func(u sshagent.Use) { b.sshUsed(addr, u) },
 	}
-	limit := accept.Limit{Max: maxConns}
+	limit := listen.Limit{Max: maxConns}
 	for {
-		c, err := accept.Next(ln)
+		c, err := listen.Next(ln)
 		if err != nil {
 			return
 		}

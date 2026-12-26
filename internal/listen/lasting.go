@@ -1,7 +1,8 @@
-// Package lasting has Unix listeners that outlast their socket's file being
-// deleted, after which nobody could reach an ordinary one. An Accept that
-// fails for the moment is package accept's.
-package lasting
+// Unix listeners that outlast their socket's file being deleted, after which
+// nobody could reach an ordinary one. An Accept that fails for the moment is
+// Next's.
+
+package listen
 
 import (
 	"errors"
@@ -17,7 +18,7 @@ var Every = 2 * time.Second
 
 // Unix listens at path, for this user alone, in place of what's there.
 func Unix(path string) (net.Listener, error) {
-	ln, err := listen(path)
+	ln, err := listenUnix(path)
 	if err != nil {
 		return nil, err
 	}
@@ -26,7 +27,7 @@ func Unix(path string) (net.Listener, error) {
 	return l, nil
 }
 
-func listen(path string) (net.Listener, error) {
+func listenUnix(path string) (net.Listener, error) {
 	_ = os.Remove(path)
 	ln, err := net.Listen("unix", path)
 	if err != nil {
@@ -105,7 +106,7 @@ func (l *listener) again() {
 		return
 	default:
 	}
-	ln, err := listen(l.path)
+	ln, err := listenUnix(l.path)
 	if err != nil {
 		return // its folder went too, or is read-only: later
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/vcs"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 var long = strings.Repeat("W", 300)
@@ -774,4 +775,63 @@ func TestPaneButtonOutOfRoomHandsTheKeyboardOn(t *testing.T) {
 		}
 	}
 	t.Error("the editor button never lost its room")
+}
+
+// longNames gives two of the sample's agents names as long as one may be,
+// and a task between them that waits to be accepted.
+func longNames(m *coretest.Mesh) {
+	wide, lines := strings.Repeat("w", 40), "line-one-line-two-line-three-four"
+	m.Snap.Cards = slices.Clone(m.Snap.Cards)
+	for i := range m.Snap.Cards {
+		switch c := &m.Snap.Cards[i]; c.Address {
+		case "web":
+			c.Address, c.Name = wide, wide
+		case "api":
+			c.Address, c.Name = lines, lines
+		}
+	}
+	m.Snap.Tasks = []wire.Task{{TaskID: "t-900", Status: "submitted", Held: "accept", From: wide, To: wide, Message: "a task with words enough to fill what room there is in a row", Created: time.Now().UTC().Format(time.RFC3339)}}
+}
+
+// A row of the switcher kept its title whole whatever its length, and what
+// came after it (what the agent waits for, the question of a task) went out
+// of the row. The title is cut, after the detail gave way.
+func TestSwitcherRowsFitLongNames(t *testing.T) {
+	for _, width := range []float32{1280, 900, 760} {
+		r := rig(t, width, 500, longNames)
+		r.Settle()
+		r.App.Switcher.Set(true)
+		r.Settle()
+		r.Has("accept?")
+		clean(t, r, fmt.Sprintf("the switcher, %v wide", width))
+	}
+}
+
+// Stop agentyard lists the agents it stops: a name wider than the dialog ran
+// out of it.
+func TestStopDialogFitsLongNames(t *testing.T) {
+	r := rig(t, 900, 600, longNames)
+	r.Settle()
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	r.Has("Stopping:")
+	clean(t, r, "Stop agentyard?")
+}
+
+// A message that wasn't sent says why under its field, where nothing
+// scrolls: a long reason pushed itself and the Send button out of a short
+// window. It has three lines, and all of it in its tooltip and its copy.
+func TestUnsentMessageFitsAShortWindow(t *testing.T) {
+	r := rig(t, 900, 460, nil)
+	r.Click("Messages")
+	r.Settle()
+	r.Daemon.Fail("Send", errors.New(strings.Repeat("a very long reason ", 60)))
+	r.Fill("New message", "hello")
+	r.Settle()
+	r.Click("Send")
+	r.Settle()
+	if !slices.ContainsFunc(r.Texts(), func(x string) bool { return strings.HasPrefix(x, "It wasn't sent") }) {
+		t.Fatal("it doesn't say that it wasn't sent")
+	}
+	clean(t, r, "a message that wasn't sent")
 }

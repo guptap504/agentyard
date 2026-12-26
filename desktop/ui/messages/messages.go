@@ -407,7 +407,7 @@ func (v *view) compose() {
 					return "It wasn't sent: " + e
 				}
 				return ""
-			})
+			}, 3) // under the list, which takes what room is left: nothing here scrolls
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 				chord := "Ctrl+Enter"
 				if a.Keys.Mac {

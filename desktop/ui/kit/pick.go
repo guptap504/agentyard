@@ -104,7 +104,11 @@ func (p Pick) Show(q *ui.Signal[string]) {
 						ui.Icon(r.Icon).Style(I16, Muted)
 					}
 				})
-				ui.Text(r.Title).Style(One, s.NoShrink(r.Detail != ""))
+				// The detail gives way first, all of it; then the title, which
+				// can be as long as the row (an agent's name has up to 40
+				// letters, a task's row two of them) and pushed the rest out
+				// of it.
+				ui.Text(r.Title).Style(One)
 				if r.Mark != "" {
 					ui.Text(r.Mark).Style(Small, s.NoShrink(true))
 				}
@@ -116,7 +120,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 						ui.Text(r.Badge).Style(s.SingleLine(true))
 					})
 				}
-				ui.Text(r.Detail).Style(One, Grow, Small)
+				ui.Text(r.Detail).Style(One, Grow, Small, s.Shrink(1e9))
 				if r.Hint != "" {
 					ui.Text(r.Hint).Style(Small, One, s.NoShrink(true), s.MaxWidth(240))
 				}

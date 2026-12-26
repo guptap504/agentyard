@@ -82,9 +82,9 @@ func (d *daemon) whatStops() {
 			ui.Text("Stopping:").Style(kit.Small)
 			for _, x := range strings.Split(list, "\n") {
 				name, st, _ := strings.Cut(x, " ")
-				ui.Row().Style(kit.Row, s.Gap(6), s.PaddingLeft(4)).Children(func() {
-					ui.Text(name)
-					ui.Text(st).Style(kit.Small)
+				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.PaddingLeft(4)).Children(func() {
+					ui.Text(name).Style(kit.One).TooltipTruncated() // a name can be wider than the dialog
+					ui.Text(st).Style(kit.Small, s.NoShrink(true))
 				})
 			}
 		})

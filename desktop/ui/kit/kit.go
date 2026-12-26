@@ -192,15 +192,19 @@ func Strip(t Tone, fn func()) ui.Element {
 }
 
 // ErrorBox shows an error that can be selected and copied; nothing while
-// text is "".
-func ErrorBox(text func() string) {
+// text is "". Where nothing around it scrolls it's given the lines it may
+// take: a longer one is cut there, whole in its tooltip and in what's copied.
+func ErrorBox(text func() string, lines ...int) {
 	ui.DynamicOn(text, func(msg string) {
 		if msg == "" {
 			return
 		}
 		ui.Row().Role(ui.RoleAlert).Style(s.Align(s.Start), Wide, s.Gap(8), s.Padding(10), s.FontSize(14), s.BorderWidth(1), s.Radius(10), noteTone[Bad]).Children(func() {
 			ui.Icon(icon.AlertCircle).Style(I16, s.AlignSelf(s.Start), s.Margin(2, 0, 0, 0))
-			ui.Text(msg).Style(Grow).Selectable()
+			t := ui.Text(msg).Style(Grow).Selectable()
+			if len(lines) > 0 {
+				t.Style(s.MaxLines(lines[0])).TooltipTruncated()
+			}
 			c := ui.Current()
 			IconButton(XS, icon.Copy, "Copy the error", "", func() { c.WriteClipboard(msg) })
 		})

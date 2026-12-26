@@ -133,7 +133,11 @@ func newWorld(t *testing.T, names []string) *world {
 	if err := w.unlink(); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{"m", "v", "a", "t", "w", "p"} {
+	old := []string{"m", "v", "a", "t", "w", "p"}
+	if forMonkey() > 0 {
+		old = append(old, "h", "b") // with real harnesses of an earlier run
+	}
+	for _, d := range old {
 		if err := removeAll(w.in(d)); err != nil {
 			t.Fatal(err)
 		}
@@ -168,6 +172,9 @@ func newWorld(t *testing.T, names []string) *world {
 		}
 	}
 	w.stubs()
+	if forMonkey() > 0 {
+		w.echoOnly()
+	}
 	if w.real {
 		w.realLogins()
 	}
@@ -274,6 +281,11 @@ func removeAll(dir string) error {
 	return os.RemoveAll(dir)
 }
 
+// noContainers keeps agentyard from the computer's own Docker and Podman,
+// which it finds without a PATH, and which may run what somebody needs:
+// nothing answers there.
+var noContainers = map[string]string{"DOCKER_HOST": "tcp://127.0.0.1:1", "CONTAINER_HOST": "tcp://127.0.0.1:1"}
+
 // env is all that a program here is started with.
 func (w *world) env() []string {
 	e := map[string]string{
@@ -287,6 +299,7 @@ func (w *world) env() []string {
 		e["AGENTYARD_E2E_DESKTOP"], e["AGENTYARD_E2E_MEMORY"] = "", "" // which counts the fake one's dialogs
 		e["AGENTYARD_E2E_FOCUS"] = "1"
 	}
+	maps.Copy(e, noContainers)
 	maps.Copy(e, w.providers())
 	maps.Copy(e, w.realEnv())
 	systemEnv(e, w.in("h"))
@@ -463,7 +476,7 @@ func (w *world) logins(names ...string) {
 		}
 	}
 	for at, text := range loginShell(vars) {
-		w.put(w.in("h", at), text)
+		w.put(w.in("h", at), text+w.echoShell(at))
 	}
 }
 

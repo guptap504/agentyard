@@ -24,6 +24,9 @@ func TestMain(m *testing.M) {
 		fmt.Println("it can't run here")
 		os.Exit(3)
 	}
+	if version, ok := echoes(); ok {
+		os.Exit(echo(version, os.Args[1:]))
+	}
 	switch name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe"); name {
 	case "ssh":
 		os.Exit(sshStub(os.Args[1:]))
@@ -45,6 +48,12 @@ func TestMain(m *testing.M) {
 		}
 		fmt.Fprintln(os.Stderr, name+": not in this test")
 		os.Exit(1)
+	}
+	if forMonkey() > 0 && !isConfined() {
+		if err := confine(); err != nil {
+			fmt.Fprintln(os.Stderr, "what the monkey types into can't be confined here, so it isn't started:", err)
+			os.Exit(1)
+		}
 	}
 	log.SetOutput(io.Discard) // the stand-in's server on connections that were dropped
 	os.Exit(m.Run())

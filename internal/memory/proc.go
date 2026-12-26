@@ -31,8 +31,7 @@ func at(proc, cgroups string) (Room, bool) {
 			if !ok || !ok2 {
 				continue // "max", or no memory controller
 			}
-			// Files it can read again are let go first.
-			left := limit - used + numbers(filepath.Join(dir, "memory.stat"))["inactive_file"]
+			left := limit - used + reclaimable(numbers(filepath.Join(dir, "memory.stat")))
 			more := swap
 			if limit, ok := number(filepath.Join(dir, "memory.swap.max")); ok {
 				used, _ := number(filepath.Join(dir, "memory.swap.current"))
@@ -44,6 +43,14 @@ func at(proc, cgroups string) (Room, bool) {
 		}
 	}
 	return r, true
+}
+
+// reclaimable is what a cgroup lets go of when it needs memory, as the
+// kernel counts it for MemAvailable: files it can read again, in use lately
+// ("active") or not, but for what programs that run have mapped, and its own
+// caches.
+func reclaimable(stat map[string]int64) int64 {
+	return max(0, stat["active_file"]+stat["inactive_file"]-stat["file_mapped"]) + stat["slab_reclaimable"]
 }
 
 func number(file string) (int64, bool) {

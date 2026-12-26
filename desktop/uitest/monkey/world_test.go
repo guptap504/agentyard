@@ -54,7 +54,7 @@ var hostile = []string{
 	"line\u2028separator\u2029paragraph",
 	"\ufeffbom \u200bzero\u200dwidth\u00a0nbsp\u00adsoft",
 	"\xff\xfe not \xc3\x28 utf-8 \xed\xa0\x80",
-	"<script>alert(1)</script> & \"quotes\" 'single' `tick` $(id) ; rm -rf",
+	"<script>alert(1)</script> & \"quotes\" 'single' `tick` $(id) ; false", // the real app's monkey types it into real shells
 	"../../../../etc/passwd",
 	`C:\Users\me\..\x`,
 	"[link](javascript:alert(1)) ![img](file:///etc/passwd) **bold** `code`",

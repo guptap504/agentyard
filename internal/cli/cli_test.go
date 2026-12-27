@@ -629,6 +629,41 @@ func TestSpecNodeForNpx(t *testing.T) {
 	}
 }
 
+// A new project gets the newest Go the daemon found; one already in mesh.yaml
+// keeps its own.
+func TestAddNewestToolchain(t *testing.T) {
+	f := newFixture(t)
+	home := filepath.Join(f.home, ".agentyard")
+	os.WriteFile(filepath.Join(home, "mesh.yaml"), []byte("projects: {}\n"), 0o644) // the default image
+	mesh := func() string {
+		b, err := os.ReadFile(filepath.Join(home, "mesh.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	add := func(name string) {
+		t.Helper()
+		dir := filepath.Join(f.home, "code", name)
+		os.MkdirAll(dir, 0o755)
+		os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module x\n"), 0o644)
+		if code := f.run("add", dir); code != 0 {
+			t.Fatal(f.err)
+		}
+	}
+	add("first")
+	if !strings.Contains(mesh(), "go@"+detect.GoDefault) {
+		t.Fatalf("without a look-up:\n%s", mesh())
+	}
+	if err := os.WriteFile(filepath.Join(home, detect.ReleasesFile), []byte(`{"go":{"1.99":"1.99.3"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	add("second")
+	if s := mesh(); !strings.Contains(s, "go@1.99.3") || !strings.Contains(s, "go@"+detect.GoDefault) {
+		t.Fatalf("after one:\n%s", s)
+	}
+}
+
 // An unisolated agent's spawn plan has no template or instance to build:
 // it says so instead of printing a VM's steps with empty names and labels.
 func TestSpecUnisolatedPlan(t *testing.T) {

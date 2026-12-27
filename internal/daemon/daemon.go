@@ -379,11 +379,12 @@ func Run(ctx context.Context, o Options) error {
 		}
 		return d.Broker.UnopenedHosts(vm)
 	}
+	templates := map[string]*template.Builder{spec.IsolationVM: {VM: vm, Disk: check, Memory: sys.MemoryNow}}
 	bcfg := broker.Config{
 		Dir: o.Dir, Mesh: mesh, TZ: o.TZ, Options: o.Broker,
 		// Each running VM gets a ports relay (what listens in it, and
 		// forwards into it).
-		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx, Answers: answers}, Rex: rexDrv, Templates: &template.Builder{VM: vm, Disk: check, Memory: sys.MemoryNow},
+		VM: &smolvm.Ports{CLI: vm, Log: lg, Ctx: ctx, Answers: answers}, Rex: rexDrv, Templates: templates[spec.IsolationVM],
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
@@ -510,7 +511,8 @@ func Run(ctx context.Context, o Options) error {
 		c := man.Container
 		ctr = &container.CLI{Home: o.Dir, Engine: c.Engine, Node: c.Node, Script: c.CLI, Log: lg, Ctx: ctx, Egress: egress}
 		bcfg.Container = ctr
-		bcfg.ContainerTemplates = &template.Builder{VM: ctr, Disk: check}
+		templates[spec.IsolationContainer] = &template.Builder{VM: ctr, Disk: check}
+		bcfg.ContainerTemplates = templates[spec.IsolationContainer]
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.ContainerEnv = container.EnvOf(c)
 		bcfg.ContainerTool = func(ctx context.Context, rep *progress.Reporter) ([]broker.Tool, error) {
@@ -532,7 +534,8 @@ func Run(ctx context.Context, o Options) error {
 		ge := man.GVisor.Env()
 		gv = &gvisor.CLI{Home: o.Dir, Env: ge, Log: lg, Ctx: ctx, Egress: egress}
 		bcfg.GVisor = gv
-		bcfg.GVisorTemplates = &template.Builder{VM: gv, Disk: check}
+		templates[spec.IsolationGVisor] = &template.Builder{VM: gv, Disk: check}
+		bcfg.GVisorTemplates = templates[spec.IsolationGVisor]
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.GVisorEnv = ge
 		bcfg.GVisorTool = func(ctx context.Context, rep *progress.Reporter) error {
@@ -660,6 +663,7 @@ func Run(ctx context.Context, o Options) error {
 	go d.watchMesh(ctx)
 	if d.versions != nil {
 		go d.versions.Run(ctx)
+		go d.keepFresh(ctx, templates)
 	}
 	if o.Drivers == nil || o.CheckLogins {
 		go d.oldSignIns(ctx)

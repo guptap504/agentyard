@@ -192,7 +192,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 		}
 		m.Projects = append(m.Projects, p)
 		if s, err := spec.Resolve(m, name); err == nil {
-			plan := planToolchain(s, p, rs, dir, detect.Options{Python: req.Python, Want: req.Toolchains})
+			plan := planToolchain(s, p, rs, dir, detect.Options{Python: req.Python, Want: req.Toolchains, Releases: detect.LoadReleases(env.dir())})
 			tp = &plan
 		}
 		m.Projects = m.Projects[:len(m.Projects)-1]

@@ -20,8 +20,8 @@
 // (secrets, state, runtime/swap), the agents' history and drawings (state),
 // the log and what was approved (audit.db: each approval is asked for again,
 // as the project's file may be another by then), and what's made again by
-// itself (runtime, layers, templates, tools and harnesses.json, rex, sockets,
-// logs).
+// itself (runtime, layers, templates, tools, harnesses.json and
+// toolchains.json, rex, sockets, logs).
 //
 // Only the user makes or imports one, with the app or the command line. No
 // daemon, link or MCP tool has a call for it.

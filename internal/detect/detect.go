@@ -11,6 +11,7 @@ package detect
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,9 +27,9 @@ import (
 )
 
 // Pinned versions for toolchains whose project files don't name an exact
-// one (checked against the upstream release indexes on 2026-12-18). Moving
-// a pin changes the init line, so the template of a project detected
-// afterwards rebuilds; projects already written to mesh.yaml keep theirs.
+// one (checked against the upstream release indexes on 2026-12-18), where the
+// daemon hasn't found newer ones (Releases). Projects already written to
+// mesh.yaml keep theirs.
 var (
 	GoLatest = map[string]string{ // Go minor → its latest patch release
 		"1.27": "1.27.5",
@@ -240,6 +241,9 @@ type Options struct {
 	// (Toolchains' keys), whatever the folder has: each at the version
 	// its files name, else the pinned default. nil: what the folder has.
 	Want []string
+	// Releases are the newest toolchains known here (LoadReleases); none:
+	// those above.
+	Releases *Releases
 }
 
 // Toolchain is one the user can choose for an agent.
@@ -369,7 +373,7 @@ func PyFlavorOf(layers []string) string {
 
 // ScanWith is Scan with the user's choices.
 func ScanWith(dir string, o Options) []Finding {
-	s := scanner{dir: dir, tools: toolVersions(dir), opts: o}
+	s := scanner{dir: dir, tools: toolVersions(dir), opts: o, newest: cmp.Or(o.Releases, builtIn())}
 	var out []Finding
 	for _, fn := range []func() []Finding{s.golang, s.node, s.python, s.rust, s.ruby, s.java, s.make} {
 		out = append(out, fn()...)
@@ -395,9 +399,10 @@ func (s scanner) chosen(files ...string) bool {
 }
 
 type scanner struct {
-	dir   string
-	tools map[string]string // .tool-versions (asdf, mise): tool → version
-	opts  Options
+	dir    string
+	tools  map[string]string // .tool-versions (asdf, mise): tool → version
+	opts   Options
+	newest *Releases
 }
 
 func (s scanner) has(name string) bool {
@@ -457,15 +462,15 @@ func (s scanner) golang() []Finding {
 	if m := toolchainLine.FindStringSubmatch(mod); m != nil {
 		v, from = m[1], "go.mod toolchain line"
 	} else if m := goLine.FindStringSubmatch(mod); m != nil {
-		v, from = goPatch(m[1]), "go.mod go "+m[1]
+		v, from = s.newest.goPatch(m[1]), "go.mod go "+m[1]
 	} else if tv := s.tools["golang"]; tv != "" {
-		v, from = goPatch(tv), ".tool-versions"
+		v, from = s.newest.goPatch(tv), ".tool-versions"
 	}
 	note := ""
 	if v == "" {
-		v = GoDefault
+		v = s.newest.goDefault()
 		if from == "go.mod" {
-			note = "go.mod names no Go version: pinned to " + GoDefault
+			note = "go.mod names no Go version: pinned to " + v
 		}
 	}
 	url := fmt.Sprintf("https://go.dev/dl/go%s.linux-$(dpkg --print-architecture).tar.gz", v)
@@ -485,13 +490,13 @@ func (s scanner) golang() []Finding {
 // goPatch turns a go line's version into a release that exists: the latest
 // patch this package knows of that minor, else minor.0 (since Go 1.21 the
 // first release of a minor is x.y.0).
-func goPatch(v string) string {
+func (r *Releases) goPatch(v string) string {
 	parts := strings.Split(v, ".")
 	if len(parts) < 2 {
 		return v
 	}
 	minor := parts[0] + "." + parts[1]
-	latest, ok := GoLatest[minor]
+	latest, ok := r.Go[minor]
 	if len(parts) == 2 {
 		if ok {
 			return latest
@@ -508,7 +513,10 @@ func goPatch(v string) string {
 }
 
 func versionLess(a, b string) bool {
-	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	parts := func(v string) []string {
+		return strings.FieldsFunc(v, func(r rune) bool { return r == '.' || r == '-' })
+	}
+	pa, pb := parts(a), parts(b)
 	for i := 0; i < len(pa) && i < len(pb); i++ {
 		x, _ := strconv.Atoi(pa[i])
 		y, _ := strconv.Atoi(pb[i])
@@ -546,7 +554,7 @@ func (s scanner) node() []Finding {
 			break
 		}
 	}
-	v, note := nodeVersion(want)
+	v, note := s.newest.nodeVersion(want)
 	if want != "" && note == "" && !exactVersion.MatchString(strings.TrimSpace(want)) {
 		note = fmt.Sprintf("%s asks for %q: pinned to %s", from, want, v)
 	}
@@ -631,26 +639,26 @@ func (s scanner) node() []Finding {
 // nodeVersion picks a release for a version request: exact as written, else
 // the latest known release of the major it names (for ">=" ranges, the
 // default LTS when it satisfies them).
-func nodeVersion(want string) (v, note string) {
+func (r *Releases) nodeVersion(want string) (v, note string) {
 	want = strings.TrimSpace(want)
 	if m := exactVersion.FindStringSubmatch(want); m != nil {
 		return m[1], ""
 	}
 	if want == "" || strings.HasPrefix(want, "lts") || want == "node" || want == "latest" || want == "*" {
-		return NodeLatest[NodeDefault], ""
+		return r.nodeDefault(), ""
 	}
 	m := firstNumber.FindStringSubmatch(want)
 	if m == nil {
-		return NodeLatest[NodeDefault], ""
+		return r.nodeDefault(), ""
 	}
 	major, _ := strconv.Atoi(m[1])
-	if strings.HasPrefix(want, ">") && major <= NodeDefault {
-		return NodeLatest[NodeDefault], ""
+	if strings.HasPrefix(want, ">") && major <= r.NodeDefault {
+		return r.nodeDefault(), ""
 	}
-	if v, ok := NodeLatest[major]; ok {
+	if v, ok := r.Node[major]; ok {
 		return v, ""
 	}
-	return NodeLatest[NodeDefault], fmt.Sprintf("Node %d isn't a release agentyard knows: pinned to %s; set toolchain.init yourself for another", major, NodeLatest[NodeDefault])
+	return r.nodeDefault(), fmt.Sprintf("Node %d isn't a release agentyard knows: pinned to %s; set toolchain.init yourself for another", major, r.nodeDefault())
 }
 
 var lockfileVersion = regexp.MustCompile(`(?m)^lockfileVersion:\s*'?(\d+)`)
@@ -723,8 +731,8 @@ func (s scanner) python() []Finding {
 			note = "conda env create -f " + envFile + " makes its environment (in the agent's ~/.conda)"
 		}
 		return []Finding{{
-			Tool: "python", Title: "conda (Miniforge " + MiniforgeVersion + ")", From: from, Pinned: true, Note: note,
-			Layer: layerRef("conda", MiniforgeVersion), Build: []string{}, Runtime: append(append([]Host{}, condaHosts...), pyHosts...),
+			Tool: "python", Title: "conda (Miniforge " + s.newest.Miniforge + ")", From: from, Pinned: true, Note: note,
+			Layer: layerRef("conda", s.newest.Miniforge), Build: []string{}, Runtime: append(append([]Host{}, condaHosts...), pyHosts...),
 			markers: []string{"conda", "miniforge", "mamba"},
 		}}
 	case PyPyenv:
@@ -764,8 +772,8 @@ func (s scanner) python() []Finding {
 	// uv comes with a layered Python (that's the uv environment), and
 	// with any uv project.
 	uvf := Finding{
-		Tool: "uv", Title: "uv " + UVVersion, From: "uv.lock", Pinned: true, Layer: layerRef("uv", UVVersion),
-		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + UVVersion + "/uv-$(uname -m)-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
+		Tool: "uv", Title: "uv " + s.newest.UV, From: "uv.lock", Pinned: true, Layer: layerRef("uv", s.newest.UV),
+		Init:  []string{"curl -fsSL https://github.com/astral-sh/uv/releases/download/" + s.newest.UV + "/uv-$(uname -m)-unknown-linux-gnu.tar.gz | tar -C /usr/local/bin --strip-components=1 -xz"},
 		Build: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}, Runtime: pyHosts,
 		markers: []string{"astral-sh/uv", "astral.sh/uv"},
 	}
@@ -786,7 +794,7 @@ func (s scanner) rust() []Finding {
 	if !s.wants("rust", "Cargo.toml") {
 		return nil
 	}
-	v, from, pinned, note := RustDefault, "Cargo.toml", true, ""
+	v, from, pinned, note := s.newest.Rust, "Cargo.toml", true, ""
 	if s.chosen("Cargo.toml") {
 		from = "chosen"
 	}

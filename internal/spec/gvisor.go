@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
@@ -84,6 +85,15 @@ func (g *GVisorEnv) Started(name, bin string, pid int) error {
 		}
 	}
 	return os.WriteFile(f, fmt.Appendf(nil, "%d %s", pid, bin), 0o600)
+}
+
+// StartedAt is when sandbox name was last started here, if that was noted.
+func (g *GVisorEnv) StartedAt(name string) (time.Time, bool) {
+	fi, err := os.Stat(g.startedFile(name))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return fi.ModTime(), true
 }
 
 func (g *GVisorEnv) startedFile(name string) string {

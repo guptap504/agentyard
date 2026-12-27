@@ -512,6 +512,19 @@ func (c *CLI) RemoveImage(ctx context.Context, tag string) error {
 	return err
 }
 
+// DropOld removes the images rebuilds of this home's templates replaced.
+// The engine keeps one a container was made from.
+func (c *CLI) DropOld(ctx context.Context, _ spec.TemplatePlan) (held bool, err error) {
+	out, err := c.run(ctx, "images", "-q", "--no-trunc", "--filter", "dangling=true", "--filter", "label="+spec.LabelHome+"="+spec.HomeID(c.Home))
+	if err != nil {
+		return false, err
+	}
+	for id := range strings.FieldsSeq(string(out)) {
+		_, _ = c.run(ctx, "rmi", id)
+	}
+	return false, nil
+}
+
 // List is only this home's containers, for clean: another home's are
 // neither listed nor touched.
 var _ clean.Containers = (*homeContainers)(nil)

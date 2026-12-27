@@ -1,6 +1,7 @@
 package smolvm
 
 import (
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
 
 	"context"
@@ -188,6 +189,83 @@ func DigestKey(path string) (string, error) {
 	}
 	key := sha256.Sum256([]byte(id))
 	return hex.EncodeToString(key[:]), nil
+}
+
+// DropOld removes what smolvm keeps of the pack a rebuild of t replaced: its
+// storage seed (macOS; machines are clones of it, so none needs it) and its
+// unpacked copy (Linux; smolvm keeps it while a machine was made from it).
+// Until then .<hash>.digest beside the pack says which seed that is, as it
+// does for a removed template (clean).
+func (c *CLI) DropOld(ctx context.Context, t spec.TemplatePlan) (held bool, err error) {
+	return false, c.dropOld(ctx, CacheDir(), t)
+}
+
+func (c *CLI) dropOld(ctx context.Context, cache string, t spec.TemplatePlan) error {
+	fi, err := os.Stat(t.Path)
+	if err != nil || cache == "" {
+		return err
+	}
+	srcs, _ := filepath.Glob(filepath.Join(cache, "vms", "_shared", "*.artifact-source.json"))
+	for _, src := range srcs {
+		var a struct {
+			Path string `json:"canonical_path"`
+		}
+		b, err := os.ReadFile(src)
+		if err != nil || json.Unmarshal(b, &a) != nil || filepath.Clean(a.Path) != filepath.Clean(t.Path) {
+			continue
+		}
+		if si, err := os.Stat(src); err != nil || !si.ModTime().Before(fi.ModTime()) {
+			continue
+		}
+		if err := c.PrunePack(ctx, strings.TrimSuffix(filepath.Base(src), ".artifact-source.json")); err != nil {
+			return err
+		}
+	}
+
+	ledger := filepath.Join(filepath.Dir(t.Path), "."+t.Hash+".digest")
+	b, _ := os.ReadFile(ledger)
+	was := strings.TrimSpace(string(b))
+	now, known := SeedArtifact(cache, t.Path)
+	if was != "" && was != now {
+		if err := removeSeed(cache, was); err != nil {
+			return err
+		}
+		if err := os.Remove(ledger); err != nil {
+			return err
+		}
+	}
+	if known && was != now {
+		return os.WriteFile(ledger, []byte(now+"\n"), 0o644)
+	}
+	return nil
+}
+
+// removeSeed removes the seed made from artifact, unless smolvm is using its
+// seeds now.
+func removeSeed(cache, artifact string) error {
+	seeds, err := Seeds(cache)
+	if err != nil {
+		return err
+	}
+	for _, s := range seeds {
+		if s.Artifact != artifact {
+			continue
+		}
+		unlock, ok, err := LockSeeds(cache)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("smolvm is using its seed cache now")
+		}
+		err = os.RemoveAll(s.Dir)
+		os.Remove(s.Dir + ".lock")
+		unlock()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PrunePack drops a pack's unpacked copy from smolvm's cache (on Linux,

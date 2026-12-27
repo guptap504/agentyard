@@ -412,7 +412,7 @@ func (c *CLI) CommandLines(ctx context.Context, argv []string, line func(string)
 		if len(argv) < 4 {
 			return nil, errors.New("gvisor commit FROM TO [REMOVE…]")
 		}
-		if err := os.RemoveAll(argv[3]); err != nil {
+		if err := setAside(argv[3]); err != nil {
 			return nil, err
 		}
 		if err := os.Rename(argv[2], argv[3]); err != nil {
@@ -514,6 +514,68 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
+// oldSuffix ends the name of the folder a rebuilt template's rootfs had
+// before: sandboxes started from it still run on it.
+const oldSuffix = ".old"
+
+// setAside makes room for a new rootfs, keeping the one there. Its time is
+// from then on when that was.
+func setAside(rootfs string) error {
+	if _, err := os.Stat(rootfs); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	old := rootfs + oldSuffix
+	if _, err := os.Stat(old); err == nil {
+		return os.RemoveAll(rootfs) // it was damaged, or it wouldn't be built again (DropOld)
+	}
+	now := time.Now()
+	if err := os.Chtimes(rootfs, now, now); err != nil {
+		return err
+	}
+	return os.Rename(rootfs, old)
+}
+
+// startTime is more than a sandbox takes from opening its rootfs to being
+// noted as started.
+const startTime = 5 * time.Minute
+
+// DropOld removes the rootfs a rebuild of t replaced, unless a sandbox or a
+// build that may have started from it still runs (held).
+func (c *CLI) DropOld(ctx context.Context, t spec.TemplatePlan) (held bool, err error) {
+	old := t.Image + oldSuffix
+	fi, err := os.Stat(old)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	until := fi.ModTime().Add(startTime)
+	if time.Now().Before(until) {
+		return true, nil
+	}
+	ms, err := c.List(ctx)
+	if err != nil {
+		return true, err
+	}
+	for _, m := range ms {
+		if !m.Running || m.Labels[spec.LabelTemplate] != t.Hash {
+			continue
+		}
+		if at, ok := c.Env.StartedAt(m.Name); !ok || at.Before(until) {
+			return true, nil
+		}
+	}
+	runs, _ := os.ReadDir(filepath.Join(c.Home, "runtime", "gvisor", "run"))
+	for _, r := range runs {
+		// One a crash left behind doesn't count for ever.
+		if fi, err := r.Info(); err == nil && fi.ModTime().Before(until) && time.Since(fi.ModTime()) < 24*time.Hour {
+			return true, nil
+		}
+	}
+	return false, os.RemoveAll(old)
+}
+
 // HaveImage reports whether a template rootfs is there.
 func (c *CLI) HaveImage(_ context.Context, rootfs string) bool {
 	_, err := os.Lstat(filepath.Join(rootfs, "bin", "sh"))
@@ -543,7 +605,7 @@ func (f forClean) Images(context.Context) ([]clean.Image, error) {
 
 // RemoveImage removes a template rootfs and its marker.
 func (f forClean) RemoveImage(_ context.Context, rootfs string) error {
-	if err := os.RemoveAll(rootfs); err != nil {
+	if err := errors.Join(os.RemoveAll(rootfs), os.RemoveAll(rootfs+oldSuffix)); err != nil {
 		return err
 	}
 	_ = os.Remove(strings.TrimSuffix(rootfs, ".rootfs") + ".gvisor")

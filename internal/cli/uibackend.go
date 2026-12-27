@@ -958,7 +958,7 @@ func (b *uiBackend) retool(agent string, want []string, python string) error {
 	if err != nil {
 		return err
 	}
-	tp := planToolchain(sp, p, rs, p.Path, detect.Options{Python: python, Want: want})
+	tp := planToolchain(sp, p, rs, p.Path, detect.Options{Python: python, Want: want, Releases: detect.LoadReleases(b.env.dir())})
 	if tp.Skipped != "" {
 		return fmt.Errorf("toolchains: %s", tp.Skipped)
 	}

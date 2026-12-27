@@ -294,7 +294,7 @@ func runDetect(args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	o := detect.Options{Python: *python}
+	o := detect.Options{Python: *python, Releases: detect.LoadReleases(env.dir())}
 	if o.Python == "" {
 		o.Python = detect.PyFlavorOf(p.Overrides.ToolLayers.V) // keep the one it has
 	}

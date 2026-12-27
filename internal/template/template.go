@@ -159,10 +159,16 @@ func (b *Builder) Build(ctx context.Context, t spec.TemplatePlan) error {
 }
 
 func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error {
-	rep := progress.From(ctx)
 	if ok, err := b.haveTemplate(ctx, t); err != nil || ok {
 		return err
 	}
+	return b.buildLocked(ctx, t, false)
+}
+
+// buildLocked builds the template: if it isn't there, or with again, only if it is
+// (Rebuild).
+func (b *Builder) buildLocked(ctx context.Context, t spec.TemplatePlan, again bool) error {
+	rep := progress.From(ctx)
 	unlock, err := b.lock(ctx, filepath.Dir(t.Path), t.Hash, func() {
 		rep.Info(progress.StepTemplate, "waiting for another build of template "+t.Hash+" to finish", nil)
 	})
@@ -170,7 +176,7 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 		return err
 	}
 	defer unlock()
-	if ok, err := b.haveTemplate(ctx, t); err != nil || ok {
+	if ok, err := b.haveTemplate(ctx, t); err != nil || ok != again {
 		if ok {
 			rep.Info(progress.StepTemplate, "another build made template "+t.Hash+" meanwhile", nil)
 		}
@@ -183,6 +189,9 @@ func (b *Builder) buildTemplate(ctx context.Context, t spec.TemplatePlan) error 
 	warn, err := b.Disk.Need(ctx, "build template "+t.Hash, BuildNeeds(expect), expect)
 	if err != nil {
 		return err
+	}
+	if warn != "" && again {
+		return errLowDisk
 	}
 	if warn != "" {
 		rep.Info(progress.StepTemplate, warn, map[string]any{"low_disk": true})

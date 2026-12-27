@@ -186,6 +186,16 @@ func (c *Core) CheckVersions(host string) ([]versions.Status, error) {
 	}
 }
 
+// UseVersion has the agents of host ("" = this machine) stay on version of
+// harness from their next start ("": follow the newest that works).
+func (c *Core) UseVersion(host, harness, version string) error {
+	ctx, cancel := c.call(30 * time.Second)
+	defer cancel()
+	err := c.b.UseVersion(ctx, host, harness, version)
+	c.forceRefresh()
+	return err
+}
+
 // Fallback is what the forms offer while (or if) a machine can't say, from
 // memory.
 func (c *Core) Fallback() Machine { return cli.FallbackMachine() }

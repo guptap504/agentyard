@@ -64,12 +64,12 @@ func Sample() *Mesh {
 	now := time.Now()
 	have := func(refused bool) []versions.Status {
 		all := cli.FallbackMachine().Harnesses
-		one := versions.Status{Harness: all[0].ID, Label: all[0].Label, Version: "3.1.4", State: versions.Current, Looked: now.Add(-3 * time.Hour)}
+		one := versions.Status{Harness: all[0].ID, Label: all[0].Label, Version: "3.1.4", State: versions.Current, Looked: now.Add(-3 * time.Hour), Choices: []string{"3.1.4", "3.1.2"}}
 		if refused {
 			one.State, one.Newest = versions.Refused, "3.2.0"
 			one.Failed = &versions.Failed{Version: "3.2.0", Check: "a message in, and its reply back", Why: "it showed no reply in 60 s", At: now.Add(-3 * time.Hour)}
 		}
-		return []versions.Status{one, {Harness: all[1].ID, Label: all[1].Label, Version: "0.9.1", State: versions.Waiting, Newest: "0.9.2", Note: "0.9.2 waits: this computer's battery is low"}}
+		return []versions.Status{one, {Harness: all[1].ID, Label: all[1].Label, Version: "0.9.1", State: versions.Waiting, Newest: "0.9.2", Note: "0.9.2 waits: this computer's battery is low", Choices: []string{"0.9.1"}}}
 	}
 	machine := func(host, platform, os string) ui.Machine {
 		m := cli.FallbackMachine()

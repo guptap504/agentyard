@@ -102,6 +102,20 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 				t.Errorf("%s %s, the user's own on the pin's line %s: %s %v, installs %v", in.Name, patch, line, p, err, m3.installed)
 			}
 
+			// The user chose the pin's version for agents: that one it is,
+			// though theirs is newer and was used before.
+			harness.Keep(in.Name, true)
+			defer harness.Keep(in.Name, false)
+			p, err = EnsureHostHarness(context.Background(), m3.o, m3.rep(), in.Name)
+			if r, _ := filepath.EvalSymlinks(p.Path); err != nil || len(m3.installed) != 1 || m3.installed[0] != ins.Host.Version || r == ownReal {
+				t.Errorf("%s kept at %s: %s %v, installs %v", in.Name, ins.Host.Version, p, err, m3.installed)
+			}
+			harness.Keep(in.Name, false)
+			p, err = EnsureHostHarness(context.Background(), m3.o, m3.rep(), in.Name)
+			if r, _ := filepath.EvalSymlinks(p.Path); err != nil || r != ownReal {
+				t.Errorf("%s, not kept any more: %s %v", in.Name, p, err)
+			}
+
 			// An older patch on the line isn't the pin's.
 			if _, older := bumpPatch(ins.Host.Version, -1); older != "" {
 				m4 := pinMachine(t)

@@ -176,6 +176,10 @@ type Backend interface {
 	// its agents' harnesses now, and try them: Machine.Versions says how
 	// that goes.
 	CheckVersions(ctx context.Context, host string) error
+	// UseVersion has the agents of host stay on version of harness, one of
+	// its Machine.Versions' Choices, from their next start; "" follows the
+	// newest that works again.
+	UseVersion(ctx context.Context, host, harness, version string) error
 	// Backup is agentyard's settings, to save in a file, with the app's own
 	// choices beside them. ImportPlan says what importing one changes here,
 	// and Import does it: takeID when this computer takes the place of the

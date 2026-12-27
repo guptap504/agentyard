@@ -114,6 +114,18 @@ func Section(ic *ui.SVG, title, hint string, fn func()) ui.Element {
 	})
 }
 
+// Bind is a signal for a control: it follows get, and set hears the user.
+func Bind[T comparable](get func() T, set func(T)) *ui.Signal[T] {
+	v := ui.NewSignal(ui.Untrack(get))
+	ui.Watch(get, func(now, _ T) { v.Set(now) })
+	ui.Watch(v.Get, func(now, _ T) {
+		if now != ui.Untrack(get) {
+			set(now)
+		}
+	})
+	return v
+}
+
 // Option is one choice of a Select or a Combo.
 type Option struct {
 	Value, Label, Detail string

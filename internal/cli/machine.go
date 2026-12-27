@@ -133,9 +133,18 @@ type modelLister interface {
 // versionChecker is a daemon connection that looks for newer harnesses.
 type versionChecker interface {
 	CheckVersions(ctx context.Context, host, harness string) error
+	UseVersion(ctx context.Context, host, harness, version string) error
 }
 
 func (b *uiBackend) CheckVersions(ctx context.Context, host string) error {
+	return b.onVersions(ctx, func(vc versionChecker) error { return vc.CheckVersions(ctx, host, "") })
+}
+
+func (b *uiBackend) UseVersion(ctx context.Context, host, harness, version string) error {
+	return b.onVersions(ctx, func(vc versionChecker) error { return vc.UseVersion(ctx, host, harness, version) })
+}
+
+func (b *uiBackend) onVersions(ctx context.Context, do func(versionChecker) error) error {
 	src, err := b.src(ctx)
 	if err != nil {
 		return err
@@ -144,7 +153,7 @@ func (b *uiBackend) CheckVersions(ctx context.Context, host string) error {
 	if !ok {
 		return errors.New("the daemon can't look for newer versions")
 	}
-	if err = vc.CheckVersions(ctx, host, ""); err != nil && strings.Contains(err.Error(), "unknown method") {
+	if err = do(vc); err != nil && strings.Contains(err.Error(), "unknown method") {
 		return errors.New("the daemon here is older than this app: agentyard daemon restart")
 	}
 	return err

@@ -125,20 +125,31 @@ func (d *Daemon) cleanInputs(vms clean.VMs, cache string, ctrs []clean.Container
 // CheckVersions looks for newer versions of the harnesses on this machine,
 // or on a host it dials, now (control.VersionChecker).
 func (d *Daemon) CheckVersions(ctx context.Context, p control.VersionsParams) error {
+	return d.onVersions(ctx, control.MethodVersions, p, func(m *versions.Manager) error { return m.Ask(p.Harness) })
+}
+
+// UseVersion has agents there stay on a version (control.VersionChecker).
+func (d *Daemon) UseVersion(ctx context.Context, p control.VersionsParams) error {
+	return d.onVersions(ctx, control.MethodUseVersion, p, func(m *versions.Manager) error { return m.Choose(p.Harness, p.Version) })
+}
+
+func (d *Daemon) onVersions(ctx context.Context, method string, p control.VersionsParams, here func(*versions.Manager) error) error {
 	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
 		if d.Broker.Mesh().Host(p.Host) == nil {
 			return fmt.Errorf("mesh.yaml has no host named %s", p.Host)
 		}
-		err := d.control(ctx, p.Host, control.MethodVersions, control.VersionsParams{Harness: p.Harness}, nil)
+		host := p.Host
+		p.Host = ""
+		err := d.control(ctx, host, method, p, nil)
 		if err != nil && strings.Contains(err.Error(), "unknown control method") {
-			return fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", p.Host, p.Host)
+			return fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", host, host)
 		}
 		return err
 	}
 	if d.versions == nil {
 		return fmt.Errorf("agentyard on %s isn't set up yet", config.AbbrevPath(filepath.Clean(d.o.Dir), d.o.UserHome))
 	}
-	return d.versions.Ask(p.Harness)
+	return here(d.versions)
 }
 
 // HarnessStatus is this machine's harnesses' (nil: nothing looks after them).

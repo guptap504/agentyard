@@ -62,6 +62,7 @@ const (
 	MethodReset      = "reset"       // AgentParams → ResetResult (a Resetter daemon only)
 	MethodShell      = "shell"       // ShellParams → ShellResult (a Sheller daemon only)
 	MethodMachine    = "machine"     // MachineParams → MachineInfo (a Describer daemon only)
+	MethodUseVersion = "use_version" // VersionsParams → {}: have agents stay on a version of a harness, or follow the newest again (a VersionChecker daemon only)
 	MethodVersions   = "versions"    // VersionsParams → {}: look for newer versions of harnesses now (a VersionChecker daemon only)
 	MethodModels     = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
 	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
@@ -583,15 +584,19 @@ type RepoAnswerParams struct {
 // that works on its machine: it looks for newer ones now, and tries them.
 type VersionChecker interface {
 	CheckVersions(ctx context.Context, p VersionsParams) error
+	// UseVersion has a machine's agents stay on p.Version of p.Harness, one
+	// of its status's Choices; no version is the newest that works again.
+	UseVersion(ctx context.Context, p VersionsParams) error
 	// HarnessStatus is this machine's harnesses', now.
 	HarnessStatus() []versions.Status
 }
 
 // VersionsParams names the machine (empty for this one) and the harness
-// (empty: all that its agents have).
+// (empty: all that its agents have), and the version for MethodUseVersion.
 type VersionsParams struct {
 	Host    string `json:"host,omitempty"`
 	Harness string `json:"harness,omitempty"`
+	Version string `json:"version,omitempty"`
 }
 
 // ModelLister is a daemon that asks a harness on a machine which models it
@@ -936,7 +941,7 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return ra.RepoSpec(ctx, p.Agent)
 		}
 		return ra.RepoAnswer(ctx, p)
-	case MethodVersions:
+	case MethodVersions, MethodUseVersion:
 		vc, ok := d.(VersionChecker)
 		if !ok {
 			return nil, fmt.Errorf("unknown method %s", m.Method)
@@ -944,6 +949,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		var p VersionsParams
 		if err := m.DecodeParams(&p); err != nil {
 			return nil, err
+		}
+		if m.Method == MethodUseVersion {
+			return struct{}{}, vc.UseVersion(ctx, p)
 		}
 		return struct{}{}, vc.CheckVersions(ctx, p)
 	case MethodModels:
@@ -1281,6 +1289,12 @@ func (c *Client) Models(ctx context.Context, host, harness string) (ModelsResult
 // versions of harness (empty: all its agents have) now.
 func (c *Client) CheckVersions(ctx context.Context, host, harness string) error {
 	return c.call(ctx, MethodVersions, VersionsParams{Host: host, Harness: harness}, nil)
+}
+
+// UseVersion has the agents of host (empty: this machine) stay on version of
+// harness ("": follow the newest that works).
+func (c *Client) UseVersion(ctx context.Context, host, harness, version string) error {
+	return c.call(ctx, MethodUseVersion, VersionsParams{Host: host, Harness: harness, Version: version}, nil)
 }
 
 func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) {

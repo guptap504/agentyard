@@ -558,12 +558,16 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return mi, err
 	case control.ManageUseLogins:
 		return struct{}{}, l.d.useLogins(host)
-	case control.MethodVersions:
+	case control.MethodVersions, control.MethodUseVersion:
 		var vp control.VersionsParams
 		if err := json.Unmarshal(p.Params, &vp); err != nil {
 			return nil, err
 		}
-		return struct{}{}, l.d.CheckVersions(ctx, control.VersionsParams{Harness: vp.Harness})
+		vp.Host = ""
+		if p.Method == control.MethodUseVersion {
+			return struct{}{}, l.d.UseVersion(ctx, vp)
+		}
+		return struct{}{}, l.d.CheckVersions(ctx, vp)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {

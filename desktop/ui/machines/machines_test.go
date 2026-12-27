@@ -361,7 +361,7 @@ func TestSheetLentByAnother(t *testing.T) {
 func TestVersions(t *testing.T) {
 	r := rig(t)
 	all := core.HarnessChoices()
-	r.Has(all[0].Label+" 3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
+	r.Has(all[0].Label, "Newest that works", "3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
 		"3.2.0 didn't pass: a message in, and its reply back; agents stay on 3.1.4")
 	r.Shots("machines-versions")
 	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
@@ -379,7 +379,7 @@ func TestVersions(t *testing.T) {
 	release()
 	r.Settle()
 	r.Called("CheckVersions devbox")
-	r.Has(all[0].Label+" 3.2.1", all[0].Label+" 3.1.4")
+	r.Has(all[0].Label+" 3.2.1", "Newest that works", "3.1.4")
 	r.Hasnt("didn't pass", "checking")
 	r.Daemon.Fail("CheckVersions", errors.New("the daemon can't look for newer versions"))
 	r.Click("Look for newer versions on " + forms.Here())
@@ -388,6 +388,30 @@ func TestVersions(t *testing.T) {
 	r.Click("Look for newer versions on " + forms.Here())
 	r.Settle()
 	r.Hasnt("3.1.4", "can't look for newer versions")
+
+	// One to stay on, and back; a refusal leaves the menu as it was.
+	r = rig(t)
+	menu := all[0].Label + "'s version on " + forms.Here()
+	r.Click(menu)
+	r.Has("the one agents use now")
+	r.Shots("machines-versions-menu")
+	r.Click("Stay on 3.1.2")
+	r.Called("UseVersion " + all[0].ID + " 3.1.2")
+	r.Has("Stay on 3.1.2", "you keep it at this version")
+	r.Shots("machines-versions-kept")
+	r.Daemon.Fail("UseVersion", errors.New("it hasn't passed its checks"))
+	r.Click(menu)
+	r.Click("Stay on 3.1.4")
+	r.Has("Stay on 3.1.2", "it hasn't passed its checks")
+	r.Hasnt("Stay on 3.1.4")
+	r.Daemon.Fail("UseVersion", nil)
+	r.Click(menu)
+	r.Click("Newest that works")
+	r.Has("Newest that works", "3.1.4")
+	r.Hasnt("you keep it at this version")
+	r.Click(all[0].Label + "'s version on devbox")
+	r.Click("Stay on 3.1.2")
+	r.Called("UseVersion devbox " + all[0].ID + " 3.1.2")
 
 	// An agentyard that's too old to say, or a machine without agents.
 	r = rig(t, func(m *coretest.Mesh) {

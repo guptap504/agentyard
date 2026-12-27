@@ -222,7 +222,8 @@ func mb(n int64) string {
 // installs beside it in this home (config.InstallHome). When that can't be
 // installed, agents go on with what they ran before, or with the user's own
 // older one, and rep says so. It never goes back from a newer one of the
-// user's own to an older one.
+// user's own to an older one, unless the user chose a version
+// (harness.Kept): then it's that one.
 func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install bool, a harness.Adapter) (*Tool, error) {
 	version := harness.VersionOf(a)
 	ins, _ := a.Install(harness.InstallInput{Version: version})
@@ -249,6 +250,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		}
 		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: source}, nil
 	}
+	kept := harness.Kept(in.Name)
 	type found struct{ path, target, version string }
 	var older *found
 	for _, p := range o.ownHosts(in, h) {
@@ -259,6 +261,9 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		v := o.hostVersion(ctx, target)
 		if v == "" {
 			continue
+		}
+		if kept && harness.Plain(v) != harness.Plain(version) {
+			continue // the user chose another one for agents
 		}
 		if goOn && target != linked && !o.ours(linked) && harness.Older(v, was) {
 			break // never back to an older one: what's linked is looked at below
@@ -283,7 +288,7 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 		}
 		return use(target, v, p, "%s %s, already installed at %s (agents use your own %s: %s)", in.Label, v, p, in.Short, cmpOr(h.Shares, "its login, each agent with its own settings and history"))
 	}
-	if goOn && !o.ours(linked) && !harness.Older(was, version) {
+	if goOn && !o.ours(linked) && !harness.Older(was, version) && (!kept || harness.Plain(was) == harness.Plain(version)) {
 		return use(linked, was, linked, "")
 	}
 	local := filepath.Join(o.installs(), h.Local, exe(o.GOOS, in.Binary))

@@ -53,6 +53,7 @@ var known struct {
 	sums  map[string]map[string]Release
 	inUse map[string]string
 	avoid map[string]string
+	kept  map[string]bool
 }
 
 // Know adds a release of harness name to those that can be installed.
@@ -87,6 +88,24 @@ func Avoid(name, version string) {
 		known.avoid = map[string]string{}
 	}
 	known.avoid[name] = version
+}
+
+// Keep has agents use the version of harness name that Use says and no
+// other, the user's own newer copy neither: the user chose it.
+func Keep(name string, on bool) {
+	known.Lock()
+	defer known.Unlock()
+	if known.kept == nil {
+		known.kept = map[string]bool{}
+	}
+	known.kept[name] = on
+}
+
+// Kept reports whether the user chose the version of harness name.
+func Kept(name string) bool {
+	known.RLock()
+	defer known.RUnlock()
+	return known.kept[name]
 }
 
 // Plain is a version as its program says it: without the number of its

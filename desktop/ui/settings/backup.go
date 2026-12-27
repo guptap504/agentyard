@@ -60,7 +60,7 @@ type importing struct {
 // importDialog says what importing a backup does, and does it.
 func importDialog(a *app.App) {
 	now := ui.NewSignal[*importing](nil) // kept as it closes, for its way out
-	open := bind(func() bool { return a.ImportSettings.Get() != nil }, func(on bool) {
+	open := kit.Bind(func() bool { return a.ImportSettings.Get() != nil }, func(on bool) {
 		if !on {
 			a.ImportSettings.Set(nil)
 		}

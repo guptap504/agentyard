@@ -121,6 +121,7 @@ func newWorld(t *testing.T) *world {
 		for _, n := range []string{"one", "two"} {
 			harness.Use(n, "")
 			harness.Avoid(n, "")
+			harness.Keep(n, false)
 		}
 	})
 	w.m = New(w.c)
@@ -589,6 +590,117 @@ func TestTool(t *testing.T) {
 		Sweep(context.Background(), w.home)
 		if ended != dir {
 			t.Errorf("ended %q", ended)
+		}
+	})
+}
+
+// A version is tried once on a machine: going back to it, and on to it
+// again, by the user or by itself, tries nothing.
+func TestTriedOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		stop := w.run()
+		defer func() { stop() }()
+		time.Sleep(time.Minute)
+		publish("one", "1.2.0", nil)
+		time.Sleep(25 * time.Hour)
+		w.is("one", "1.2.0", Current, "up to date")
+		if got := w.tries(); got != "one 1.1.0, one 1.2.0" {
+			t.Fatalf("tried %s", got)
+		}
+		status := func() Status { return w.m.Status()[0] }
+		if got := status().Choices; !slices.Equal(got, []string{"1.2.0", "1.1.0", "1.0.0"}) {
+			t.Errorf("choices %q", got)
+		}
+
+		// The user stays on an older one: newer ones are only named.
+		if err := w.m.Choose("one", "1.1.0"); err != nil {
+			t.Fatal(err)
+		}
+		w.is("one", "1.1.0", Current, "you keep it at this version; 1.2.0 is out")
+		publish("one", "1.3.0", nil)
+		time.Sleep(49 * time.Hour)
+		if err := w.m.Ask(""); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		w.is("one", "1.1.0", Current, "1.3.0 is out")
+		if !harness.Kept("one") {
+			t.Error("the user's own newer copy may be used")
+		}
+		// It can't start: it's still the user's to say.
+		if to := w.m.StartFailed("one", "1.1.0", "x"); to != "" {
+			t.Errorf("left for %s", to)
+		}
+		for _, v := range []string{"1.3.0", "9.9.9", "../x"} {
+			if err := w.m.Choose("one", v); err == nil || !strings.Contains(err.Error(), "hasn't passed") {
+				t.Errorf("%s: %v", v, err)
+			}
+		}
+		if err := w.m.Choose("nothing", "1.0.0"); err == nil {
+			t.Error("chose a version of nothing")
+		}
+		// An agentyard with a newer one built in, and a restart, keep it.
+		stop()
+		harness.Use("one", "")
+		harness.Keep("one", false)
+		w.m = New(w.c)
+		w.is("one", "1.1.0", Current, "you keep it")
+		r := read(w.home)["one"]
+		r.apply(Tool{Name: "one", BuiltIn: release("5.0.0")})
+		if got := harness.InUse("one", "5.0.0"); got != "1.1.0" {
+			t.Errorf("an update of agentyard moved it to %s", got)
+		}
+		stop = w.run()
+		if got := w.tries(); got != "" {
+			t.Errorf("tried %s", got)
+		}
+
+		// The newest again: what passed at once, what didn't after its try.
+		if err := w.m.Choose("one", ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := harness.InUse("one", ""); got != "1.2.0" {
+			t.Errorf("it uses %s", got)
+		}
+		time.Sleep(time.Minute)
+		w.is("one", "1.3.0", Current, "up to date")
+		if got := w.tries(); got != "one 1.3.0" {
+			t.Errorf("tried %s", got)
+		}
+
+		// One that failed can't be chosen, and isn't gone back to.
+		w.bad["one 1.4.0"] = Result{Failed: "x"}
+		publish("one", "1.4.0", nil)
+		time.Sleep(25 * time.Hour)
+		if got := status().Choices; slices.Contains(got, "1.4.0") || got[0] != "1.3.0" {
+			t.Errorf("choices %q", got)
+		}
+	})
+}
+
+// The user chooses while a newer one is being tried: that one passes, and
+// isn't used.
+func TestChooseDuringATry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		stop := w.run()
+		defer stop()
+		if err := w.m.Choose("one", "1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		w.is("one", "1.0.0", Current, "you keep it at this version; 1.1.0 is out")
+		w.tries()
+		if err := w.m.Choose("one", ""); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		w.is("one", "1.1.0", Current, "up to date")
+		if got := w.tries(); got != "" {
+			t.Errorf("tried %s again", got)
 		}
 	})
 }

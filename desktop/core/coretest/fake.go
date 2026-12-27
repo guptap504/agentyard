@@ -1157,6 +1157,32 @@ func (f *Fake) CheckVersions(ctx context.Context, host string) error {
 	})
 }
 
+// UseVersion sets the version, as the daemon's next status has it.
+func (f *Fake) UseVersion(ctx context.Context, host, harness, version string) error {
+	return f.do(ctx, "UseVersion", strings.TrimSpace(host+" "+harness+" "+version), func(m *Mesh) error {
+		vs := slices.Clone(m.Machines[host].Versions)
+		if host == "" {
+			vs = slices.Clone(m.Snap.Versions)
+		}
+		for i := range vs {
+			if v := &vs[i]; v.Harness == harness {
+				v.Kept, v.State = version != "", versions.Current
+				v.Version = version
+				if version == "" {
+					v.Version = v.Choices[0]
+				}
+			}
+		}
+		v := m.Machines[host]
+		v.Versions = vs
+		m.Machines[host] = v
+		if host == "" {
+			m.Snap.Versions = vs
+		}
+		return nil
+	})
+}
+
 func (f *Fake) ForwardLogin(host string, on bool) error {
 	return f.do(context.Background(), "ForwardLogin", fmt.Sprint(host, " ", on), func(m *Mesh) error {
 		m.Hosts = slices.Clone(m.Hosts)

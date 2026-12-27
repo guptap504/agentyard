@@ -28,18 +28,6 @@ func New(a *app.App) app.Feature {
 	}}
 }
 
-// bind is a signal for a control: it follows get, and set hears the user.
-func bind[T comparable](get func() T, set func(T)) *ui.Signal[T] {
-	v := ui.NewSignal(ui.Untrack(get))
-	ui.Watch(get, func(now, _ T) { v.Set(now) })
-	ui.Watch(v.Get, func(now, _ T) {
-		if now != ui.Untrack(get) {
-			set(now)
-		}
-	})
-	return v
-}
-
 // section is a kit.Section that breaks alone.
 func section(a *app.App, ic *ui.SVG, title, detail string, fn func()) {
 	a.Part("“"+title+"”", app.RoomSection, func() { kit.Section(ic, title, detail, fn) })
@@ -48,13 +36,13 @@ func section(a *app.App, ic *ui.SVG, title, detail string, fn func()) {
 func body(a *app.App) {
 	section(a, icon.SunMoon, "Appearance", "", func() {
 		kit.Field{Label: "Theme"}.Show(func() {
-			kit.Segments(bind(a.Theme.Get, a.SetTheme), "Theme", []kit.Option{
+			kit.Segments(kit.Bind(a.Theme.Get, a.SetTheme), "Theme", []kit.Option{
 				{Value: "system", Label: "System", Icon: icon.Monitor}, {Value: "light", Label: "Light", Icon: icon.Sun}, {Value: "dark", Label: "Dark", Icon: icon.Moon}})
 		})
-		kit.Switch(bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
+		kit.Switch(kit.Bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
 	})
 	section(a, icon.Coffee, "Keep this computer awake", "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep.", func() {
-		mode := bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })
+		mode := kit.Bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })
 		kit.Select(mode, "Keep this computer awake", func() []kit.Option {
 			return []kit.Option{
 				{Value: string(core.AwakeOff), Label: "Off"},
@@ -74,9 +62,9 @@ func body(a *app.App) {
 			f(&u.AutoCheck, &u.AutoDownload)
 			a.Core.SetAutoUpdate(u.AutoCheck, u.AutoDownload)
 		}
-		kit.Switch(bind(func() bool { return a.Update.Get().AutoCheck }, func(on bool) { set(func(c, _ *bool) { *c = on }) }),
+		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoCheck }, func(on bool) { set(func(c, _ *bool) { *c = on }) }),
 			"Check for updates by itself", "A few times a day")
-		kit.Switch(bind(func() bool { return a.Update.Get().AutoDownload }, func(on bool) { set(func(_, d *bool) { *d = on }) }),
+		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoDownload }, func(on bool) { set(func(_, d *bool) { *d = on }) }),
 			"Install them without asking", "They run once the app restarts; agents keep running")
 		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
 			ui.Text(func() string { return line(a.Update.Get(), time.Now()) }).Style(kit.Small, kit.Grow)
@@ -84,7 +72,7 @@ func body(a *app.App) {
 		})
 	})
 	section(a, icon.Zap, "Launcher", "A key that finds an agent from any app, while agentyard runs.", func() {
-		on := bind(func() bool { return a.Launcher.Get().On }, func(on bool) { p := a.Launcher.Peek(); p.On = on; a.SetLauncher(p) })
+		on := kit.Bind(func() bool { return a.Launcher.Get().On }, func(on bool) { p := a.Launcher.Peek(); p.On = on; a.SetLauncher(p) })
 		kit.Switch(on, "Use the launcher", "")
 		kit.Field{Label: "Shortcut", Why: func() string {
 			if on.Get() {
@@ -92,7 +80,7 @@ func body(a *app.App) {
 			}
 			return "The launcher is off."
 		}, Error: a.LauncherError.Get}.Show(func() {
-			rec := ui.ShortcutRecorder(bind(func() ui.KeyShortcut {
+			rec := ui.ShortcutRecorder(kit.Bind(func() ui.KeyShortcut {
 				k, _ := ui.ParseKeyShortcut(a.Launcher.Get().Keys)
 				return k
 			}, func(k ui.KeyShortcut) {

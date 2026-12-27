@@ -90,6 +90,10 @@ func TestSmolvmBesideTheOneInUse(t *testing.T) {
 		b, _ := os.ReadFile(linkRecord(m.o.Home, "smolvm"))
 		return strings.TrimSpace(string(b))
 	}
+	// As on a machine that was set up: with a manifest.
+	if _, err := Ensure(ctx, m.o, m.rep()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := EnsureSmolvm(ctx, m.o, m.rep()); err != nil {
 		t.Fatal(err)
 	}
@@ -100,8 +104,16 @@ func TestSmolvmBesideTheOneInUse(t *testing.T) {
 	}
 	harness.Use(Smolvm, r.Version)
 	m.events = nil
-	if _, err := EnsureSmolvm(ctx, m.o, m.rep()); err != nil || linked() != bin {
+	if got, err := EnsureSmolvm(ctx, m.o, m.rep()); err != nil || linked() != bin || got.Version != r.Version {
 		t.Fatalf("used: %v, in use %q", err, linked())
+	}
+	if man, ok := m.o.load(); !ok || man.Smolvm.Version != r.Version {
+		t.Errorf("recorded: %v %+v", ok, man.Smolvm)
+	}
+	// One that can't be had: agents go on with the one that's there.
+	harness.Use(Smolvm, "9.9.9")
+	if got, err := EnsureSmolvm(ctx, m.o, m.rep()); err != nil || linked() != bin || got.Version != r.Version || !m.said(progress.Warn, StepSmolvm, "agents go on with "+r.Version) {
+		t.Errorf("without the one in use: %+v %v", got, err)
 	}
 	harness.Use(Smolvm, "")
 	if _, err := EnsureSmolvm(ctx, m.o, m.rep()); err != nil || linked() != was {

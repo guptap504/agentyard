@@ -426,7 +426,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(lookEvery)
 		})
 	default:
-		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: agents use it from their next start", "took", res.Took)
+		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: agents use it from their next start", "took", res.Took.Round(time.Second).String())
 		q.report().OK(name, in.Label+" "+v+" passed its checks here: agents use it from their next start", nil)
 		m.change(name, func(r *record) {
 			r.Before = r.InUse

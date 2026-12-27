@@ -398,8 +398,8 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 		t.Error("setup linked smolvm")
 	}
 	// The first such start links it, and records it.
-	if p, err := EnsureSmolvm(context.Background(), m.o, m.rep()); err != nil || p != filepath.Join(BinDir(m.o.Home), "smolvm") {
-		t.Fatalf("EnsureSmolvm: %q %v", p, err)
+	if p, err := EnsureSmolvm(context.Background(), m.o, m.rep()); err != nil || p.Path != filepath.Join(BinDir(m.o.Home), "smolvm") {
+		t.Fatalf("EnsureSmolvm: %+v %v", p, err)
 	}
 	if man, ok := m.o.load(); !ok || man.Smolvm == nil || man.Smolvm.Source != smolvm {
 		t.Errorf("after EnsureSmolvm: %v %+v", ok, man.Smolvm)

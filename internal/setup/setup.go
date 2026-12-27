@@ -475,25 +475,28 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 	return run(ctx, o, rep, false)
 }
 
-// EnsureSmolvm gets smolvm ready for an agent that runs in a microVM, and
-// returns the path to run it by: setup leaves it out until one does. It
-// links the pinned version if it's installed (Homebrew's), else downloads
-// it into runtime/smolvm-<version>, and records it in the manifest. The
-// caller serializes calls.
-func EnsureSmolvm(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
+// EnsureSmolvm gets the version of smolvm in use (SmolvmInUse) ready for an
+// agent that runs in a microVM, and returns it: setup leaves it out until
+// one does. It links that version if it's installed (Homebrew's), else
+// downloads it into runtime/smolvm-<version>, and records it in the
+// manifest. If it can't be had, the one that's linked goes on. The caller
+// serializes calls.
+func EnsureSmolvm(ctx context.Context, o Options, rep *progress.Reporter) (*Tool, error) {
 	o.fill()
 	m, ok := o.load()
-	if ok && m.Smolvm != nil && fileExists(m.Smolvm.Path) {
-		return m.Smolvm.Path, nil
+	have := ok && m.Smolvm != nil && fileExists(m.Smolvm.Path)
+	if have && m.Smolvm.Version == SmolvmInUse() {
+		return m.Smolvm, nil
 	}
 	t, err := ensureSmolvm(ctx, o, rep, true)
+	if err != nil && have && ctx.Err() == nil {
+		rep.Warn(StepSmolvm, fmt.Sprintf("smolvm %s: %s: agents go on with %s", SmolvmInUse(), err, m.Smolvm.Version), nil)
+		return m.Smolvm, nil
+	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if err := o.record(func(m *Manifest) { m.Smolvm = t }); err != nil {
-		return "", err
-	}
-	return t.Path, nil
+	return t, o.record(func(m *Manifest) { m.Smolvm = t })
 }
 
 // smolvmInUse reports whether this home has set smolvm up before: its

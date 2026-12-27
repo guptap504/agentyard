@@ -479,13 +479,13 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.VMTool = func(ctx context.Context, rep *progress.Reporter) (string, error) {
 			mu.Lock()
 			defer mu.Unlock()
-			p, err := setup.EnsureSmolvm(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+			t, err := setup.EnsureSmolvm(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
 			if err != nil {
 				return "", fmt.Errorf("setting up smolvm: %w", err)
 			}
 			setup.UsePath(o.Dir)
-			spec.SetSmolvmBin(p)
-			return setup.SmolvmInUse(), nil
+			spec.SetSmolvmBin(t.Path)
+			return t.Version, nil
 		}
 	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxGVisor {

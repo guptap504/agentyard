@@ -84,14 +84,14 @@ func TestEnsureGVisorInstallsAndProbes(t *testing.T) {
 		t.Fatalf("not ready: %+v", g)
 	}
 	for _, f := range gvisorFiles {
-		if _, err := os.Stat(filepath.Join(gvisorDir(o.Home), f)); err != nil {
+		if _, err := os.Stat(filepath.Join(gvisorDir(o.Home, GVisorVersion), f)); err != nil {
 			t.Errorf("missing %s", f)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(gvisorDir(o.Home), "containerd-shim-runsc-v1")); err == nil {
+	if _, err := os.Stat(filepath.Join(gvisorDir(o.Home, GVisorVersion), "containerd-shim-runsc-v1")); err == nil {
 		t.Error("unpacked a file agentyard doesn't use")
 	}
-	if len(*ran) != 1 || !strings.Contains((*ran)[0], "--rootless --network=none do true") {
+	if len(*ran) != 1 || !strings.Contains((*ran)[0], "--rootless --ignore-cgroups --network=none do true") {
 		t.Errorf("probe: %v", *ran)
 	}
 }
@@ -107,7 +107,7 @@ func TestEnsureGVisorShowsTheAppArmorStep(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(Dir(o.Home), "gvisor", "agentyard-runsc.apparmor")); err != nil || !strings.Contains(string(b), "userns,") {
 		t.Errorf("profile file: %v", err)
 	}
-	if _, err := os.Stat(gvisorDir(o.Home)); err == nil || len(*ran) != 0 {
+	if _, err := os.Stat(gvisorDir(o.Home, GVisorVersion)); err == nil || len(*ran) != 0 {
 		t.Error("downloaded or ran runsc anyway")
 	}
 
@@ -166,10 +166,10 @@ func appArmorFixture(t *testing.T, files map[string]string) string {
 // tunables' variables, or by an old agentyard name; unrelated, disabled
 // and attachment-less profiles aren't.
 func TestOtherRunscProfiles(t *testing.T) {
-	const runsc = "/home/me/.agentyard/runtime/gvisor/20261214/runsc"
+	const runsc = "/home/me/.agentyard/runtime/gvisor/20261214.0/runsc"
 	dir := appArmorFixture(t, map[string]string{
 		"smolmesh-runsc":     "abi <abi/4.0>,\ninclude <tunables/global>\n\nprofile smolmesh-runsc @{HOME}/**/runtime/gvisor/*/runsc flags=(unconfined) {\n  userns,\n}\n",
-		"hand-runsc":         "# by hand\n/home/*/.agentyard/runtime/gvisor/{20261214,20250101}/runsc flags=(unconfined) {\n  userns,\n}\n",
+		"hand-runsc":         "# by hand\n/home/*/.agentyard/runtime/gvisor/{20261214.0,20250101}/runsc flags=(unconfined) {\n  userns,\n}\n",
 		"old-copy":           "profile agentyard-runsc-old /opt/elsewhere/runsc {\n}\n",
 		"srv-only":           "profile srv @{HOMEDIRS}/*/x/runsc {\n}\n",
 		"gone-runsc":         "profile gone /home/*/**/runsc {\n}\n",
@@ -278,16 +278,16 @@ func TestEnsureGVisorNamesTheOtherProfile(t *testing.T) {
 // home elsewhere (/tmp) isn't covered, so its manifest stands.
 func TestOurProfileAttaches(t *testing.T) {
 	dir := appArmorFixture(t, nil)
-	if !ourProfileAttaches(dir, "/home/me/.agentyard/runtime/gvisor/20261214/runsc") {
+	if !ourProfileAttaches(dir, "/home/me/.agentyard/runtime/gvisor/20261214.0/runsc") {
 		t.Error("the user's own home isn't covered")
 	}
-	if !ourProfileAttaches(dir, "/home/me/ay-tmp/home/runtime/gvisor/20261214/runsc") {
+	if !ourProfileAttaches(dir, "/home/me/ay-tmp/home/runtime/gvisor/20261214.0/runsc") {
 		t.Error("a home under the user's isn't covered")
 	}
-	if ourProfileAttaches(dir, "/tmp/ay/home/runtime/gvisor/20261214/runsc") {
+	if ourProfileAttaches(dir, "/tmp/ay/home/runtime/gvisor/20261214.0/runsc") {
 		t.Error("a home in /tmp is covered")
 	}
-	if ourProfileAttaches(filepath.Join(dir, "missing"), "/home/me/.agentyard/runtime/gvisor/20261214/runsc") {
+	if ourProfileAttaches(filepath.Join(dir, "missing"), "/home/me/.agentyard/runtime/gvisor/20261214.0/runsc") {
 		t.Error("no profile, yet covered")
 	}
 }
@@ -305,11 +305,11 @@ func TestEnsureGVisorHomeOutsideHomeFolders(t *testing.T) {
 		o, ran := gvisorOptions(t, gvisorRelease(t), true, nil)
 		o.AppArmorDir, o.Home = dir, t.TempDir()
 		g := ensureGVisor(context.Background(), o, progress.NewReporter(progress.SinkFunc(func(progress.Event) {}), "setup", progress.OpSetup, nil), true)
-		runsc := filepath.Join(gvisorDir(o.Home), "runsc")
+		runsc := filepath.Join(gvisorDir(o.Home, GVisorVersion), "runsc")
 		if g.Ready() || g.Upgrade != nil || !strings.Contains(g.Why, runsc+", is outside it") || !strings.Contains(g.Why, "AGENTYARD_HOME under your home folder") {
 			t.Fatalf("installed %v: %+v", installed, g)
 		}
-		if _, err := os.Stat(gvisorDir(o.Home)); err == nil || len(*ran) != 0 {
+		if _, err := os.Stat(gvisorDir(o.Home, GVisorVersion)); err == nil || len(*ran) != 0 {
 			t.Errorf("installed %v: downloaded or ran runsc anyway", installed)
 		}
 	}

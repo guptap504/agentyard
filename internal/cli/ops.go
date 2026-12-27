@@ -517,7 +517,7 @@ func (env Env) gvisorCLI() *gvisor.CLI {
 	if !ok || m.GVisor == nil || m.GVisor.Runsc == "" {
 		return nil
 	}
-	return &gvisor.CLI{Home: env.dir(), Env: gvisor.EnvOf(m.GVisor)}
+	return &gvisor.CLI{Home: env.dir(), Env: m.GVisor.Env()}
 }
 
 // containerCLI is a dev container engine driver for commands that run

@@ -4,12 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // ErrNoGVisor: the spec asks for gVisor, and this machine can't run it.
@@ -17,12 +19,87 @@ var ErrNoGVisor = errors.New("isolation: gvisor can't run here")
 
 // GVisorEnv is this machine's gVisor (runsc), as a plan needs it.
 type GVisorEnv struct {
-	Runsc string // the runsc binary setup installed
+	Runsc string // the runsc binary setup installed: what starts a sandbox is Bin
 	Root  string // runsc's state dir (--root), per agentyard home
 	Arch  string // the image architecture to pull (amd64, arm64)
 	// Why says why gVisor can't run here; "" when it can.
 	Why string
 }
+
+// GVisorTool is gVisor's name where versions are looked after
+// (internal/versions).
+const GVisorTool = "gvisor"
+
+// Bin is the runsc that new sandboxes start with: the version in use, in
+// the folder beside setup's.
+func (g *GVisorEnv) Bin() string {
+	if v := harness.InUse(GVisorTool, ""); v != "" {
+		if p := filepath.Join(filepath.Dir(filepath.Dir(g.Runsc)), v, "runsc"); isFile(p) {
+			return p
+		}
+		if p := g.Last(); isFile(p) {
+			return p
+		}
+	}
+	return g.Runsc
+}
+
+// Last is the runsc that started the last sandbox here ("": none did). It's
+// used when the version in use isn't there and can't be had.
+func (g *GVisorEnv) Last() string {
+	b, _ := os.ReadFile(g.lastFile())
+	return string(b)
+}
+
+func (g *GVisorEnv) lastFile() string { return filepath.Join(filepath.Dir(g.Root), "last") }
+
+// BinOf is the runsc for sandbox name: while it runs, the one that started
+// it, whatever version is in use since. Versions needn't understand each
+// other's sandboxes this way.
+func (g *GVisorEnv) BinOf(name string) string {
+	b, err := os.ReadFile(g.startedFile(name))
+	if err != nil {
+		return g.Bin()
+	}
+	pid, bin, _ := strings.Cut(string(b), " ")
+	exe, err := os.Readlink("/proc/" + pid + "/exe")
+	if dir := filepath.Dir(bin); err != nil || !isFile(bin) || !strings.HasPrefix(exe, dir+"/") {
+		return g.Bin() // it ended: the number may be another program's now
+	}
+	return bin
+}
+
+// Started notes that bin started sandbox name, whose process is pid.
+func (g *GVisorEnv) Started(name, bin string, pid int) error {
+	if real, err := filepath.EvalSymlinks(bin); err == nil {
+		bin = real // as /proc has it
+	}
+	f := g.startedFile(name)
+	if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+		return err
+	}
+	if g.Last() != bin {
+		if err := sys.WriteAtomic(g.lastFile(), []byte(bin), 0o600); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(f, fmt.Appendf(nil, "%d %s", pid, bin), 0o600)
+}
+
+func (g *GVisorEnv) startedFile(name string) string {
+	return filepath.Join(filepath.Dir(g.Root), "started", name)
+}
+
+// VersionOf is the version of gVisor that sandbox name runs under, or would
+// ("": it runs since before agentyard noted it).
+func (g *GVisorEnv) VersionOf(name string) string {
+	if !isFile(g.startedFile(name)) && isFile(filepath.Join(g.Root, name+"_sandbox:"+name+".state")) {
+		return ""
+	}
+	return filepath.Base(filepath.Dir(g.BinOf(name)))
+}
+
+func isFile(p string) bool { fi, err := os.Stat(p); return err == nil && fi.Mode().IsRegular() }
 
 // GVisorDir holds a gVisor sandbox's bundle (config.json) and relay.json,
 // by sandbox name: in the agentyard home, out of the agent's reach.
@@ -33,10 +110,12 @@ func GVisorDir(home, sandbox string) string { return filepath.Join(home, "sandbo
 // overlay).
 func GVisorRootfs(home, hash string) string { return filepath.Join(home, "templates", hash+".rootfs") }
 
-// RunscGlobal is runsc's global flags for this home: rootless, with its
-// state in the home.
-func RunscGlobal(g *GVisorEnv) []string {
-	return []string{g.Runsc, "--root", g.Root, "--rootless"}
+// RunscGlobal is runsc, for sandbox name ("": a new one), with its global
+// flags for this home: rootless, with its state in the home. A rootless
+// sandbox gets no cgroup of its own: since 20261221 runsc fails to start
+// where it can't make one, unless it's told not to.
+func RunscGlobal(g *GVisorEnv, name string) []string {
+	return []string{g.BinOf(name), "--root", g.Root, "--rootless", "--ignore-cgroups"}
 }
 
 // GVisorExec runs argv in the agent's sandbox, interactively (its Rex
@@ -46,7 +125,7 @@ func GVisorExec(g *GVisorEnv, name, tz, workdir string, argv []string) []string 
 	if workdir == "" {
 		workdir = "/workspace"
 	}
-	out := append(append(RunscGlobal(g), "exec", "--cwd", workdir), guestEnv("--env", tz)...)
+	out := append(append(RunscGlobal(g, name), "exec", "--cwd", workdir), guestEnv("--env", tz)...)
 	if len(argv) == 0 {
 		out = append(out, "--env", ReportDir, name)
 		return sandboxWindow(append(out, LoginShell...))
@@ -185,7 +264,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	}
 	p.Container = &ContainerPlan{
-		Engine: g.Runsc, Dir: dir, EnvFile: filepath.Join(state, "env"), Mounts: shown, Relay: relay, Note: GVisorNote,
+		Engine: g.BinOf(name), Dir: dir, EnvFile: filepath.Join(state, "env"), Mounts: shown, Relay: relay, Note: GVisorNote,
 		Files: []RenderedFile{
 			{Path: filepath.Join(dir, "config.json"), Purpose: "the gVisor sandbox, from the spec: rootfs, mounts, env, labels (no network: runsc --network=none)", Content: cfg},
 			{Path: filepath.Join(dir, "relay.json"), Purpose: "what the daemon's end of the relay connects: the agent socket, the egress allowlist, the ports", Content: relayJSON},

@@ -250,7 +250,7 @@ peers:
 		cfg.ContainerHarness = container.Harness{Home: home, Config: &render.Renderer{Home: home, Creds: proj},
 			Swap: func(context.Context) (container.Swapper, error) { return px, nil }}
 		sandboxSh = func(script string) ([]byte, error) {
-			return exec.Command(ge.Runsc, append(spec.RunscGlobal(ge)[1:], "exec", s.VMName(), "sh", "-c", script)...).Output()
+			return exec.Command(ge.Runsc, append(spec.RunscGlobal(ge, s.VMName())[1:], "exec", s.VMName(), "sh", "-c", script)...).Output()
 		}
 	default:
 		t.Fatalf("AGENTYARD_IT_COPILOT_ISO=%s: vm, devcontainer or gvisor", iso)

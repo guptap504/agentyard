@@ -172,7 +172,7 @@ func TestGVisorAgentRunsOnTheGVisorDriver(t *testing.T) {
 		t.Error("the sandbox harness didn't render")
 	}
 	ls := h.rex.Launches()
-	if launch := strings.Join(ls[len(ls)-1].Argv, " "); !strings.Contains(launch, "/opt/runsc --root /opt/state --rootless exec") {
+	if launch := strings.Join(ls[len(ls)-1].Argv, " "); !strings.Contains(launch, "/opt/runsc --root /opt/state --rootless --ignore-cgroups exec") {
 		t.Errorf("launch: %s", launch)
 	}
 	evs := log.take("backend")

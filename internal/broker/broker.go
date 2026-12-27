@@ -138,6 +138,9 @@ type Config struct {
 	// one is made, and returns the versions that make it (nil: Container has
 	// it). One that's there already needs none.
 	ContainerTool func(ctx context.Context, rep *progress.Reporter) ([]Tool, error)
+	// GVisorTool gets the version of gVisor in use onto this machine before
+	// an agent's sandbox starts (nil: it's there).
+	GVisorTool func(ctx context.Context, rep *progress.Reporter) error
 	// OwnLogin says whether this account has a login of the harness of
 	// its own, which an unisolated agent uses itself (nil: it has).
 	OwnLogin func(harness string) bool
@@ -689,19 +692,22 @@ func (b *Broker) HarnessVersions() map[string][]string {
 
 // RunsVMs reports whether an agent of this machine's runs in a microVM, or
 // would.
-func (b *Broker) RunsVMs() bool {
+func (b *Broker) RunsVMs() bool { return b.runs(b.inVM) }
+
+// RunsGVisor is RunsVMs for a gVisor sandbox.
+func (b *Broker) RunsGVisor() bool {
+	return b.runs(func(s *spec.Spec) bool { return b.isolationOf(s) == spec.IsolationGVisor })
+}
+
+func (b *Broker) runs(in func(*spec.Spec) bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && b.inVM(a.want) })
+	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && in(a.want) })
 }
 
 // RunsContainers reports whether an agent of this machine's runs in a dev
 // container, or would.
-func (b *Broker) RunsContainers() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && b.inContainer(a.want) })
-}
+func (b *Broker) RunsContainers() bool { return b.runs(b.inContainer) }
 
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {

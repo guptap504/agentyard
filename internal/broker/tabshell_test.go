@@ -30,7 +30,7 @@ func TestOpenTabRunsInTheLoginShell(t *testing.T) {
 			return []option{withContainers(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}),
 				withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: devcontainer, path: $ROOT/backend", 1))}
 		}, true, sandboxWindow + "/usr/bin/docker exec -it -u agent"},
-		{"gvisor", func() []option { return []option{withGVisor(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}, true)} }, true, sandboxWindow + "/opt/runsc --root /opt/state --rootless exec"},
+		{"gvisor", func() []option { return []option{withGVisor(fake.NewVM(), fake.NewTemplates(), &fake.Harness{}, true)} }, true, sandboxWindow + "/opt/runsc --root /opt/state --rootless --ignore-cgroups exec"},
 		{"host", func() []option { return []option{withHost()} }, false, "sh -c"},
 	}
 	for _, c := range cases {

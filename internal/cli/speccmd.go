@@ -15,7 +15,6 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/container"
-	"github.com/guptap504/agentyard/internal/driver/gvisor"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/plaintext"
@@ -429,7 +428,7 @@ func intOr(n int, def string) string {
 func hostIsolation(env Env, penv *spec.Env) {
 	if m, ok := setup.Load(env.dir()); ok {
 		penv.Container = container.EnvOf(m.Container)
-		penv.GVisor = gvisor.EnvOf(m.GVisor)
+		penv.GVisor = m.GVisor.Env()
 		if m.Sandbox == setup.SandboxGVisor {
 			penv.Isolation = spec.IsolationGVisor
 		}

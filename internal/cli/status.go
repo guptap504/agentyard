@@ -183,6 +183,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	if setup.ToolPath(env.dir(), setup.Rex) != "" {
 		used[setup.Rex] = nil
 	}
+	if clean.UsesGVisor(env.dir()) {
+		used[spec.GVisorTool] = nil
+	}
 	st.Versions = versions.Read(env.dir(), used)
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})

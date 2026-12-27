@@ -27,6 +27,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -80,12 +81,10 @@ func (c *CLI) log() *slog.Logger {
 	return c.Log
 }
 
-func (c *CLI) global() []string { return spec.RunscGlobal(c.Env) }
-
-// runsc runs runsc with this home's global flags (and extra ones before
-// the command), returning stdout.
-func (c *CLI) runsc(ctx context.Context, args ...string) ([]byte, error) {
-	return run(ctx, append(c.global(), args...), nil, nil)
+// runsc runs sandbox name's runsc with this home's global flags, returning
+// stdout.
+func (c *CLI) runsc(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return run(ctx, append(spec.RunscGlobal(c.Env, name), args...), nil, nil)
 }
 
 func run(ctx context.Context, argv []string, stdin io.Reader, line func(string)) ([]byte, error) {
@@ -130,18 +129,23 @@ type state struct {
 // status is runsc's view of a sandbox: "running", "stopped", "created",
 // or "" when runsc doesn't know it.
 func (c *CLI) status(ctx context.Context, name string) (string, error) {
-	out, err := c.runsc(ctx, "state", name)
+	st, err := c.state(ctx, name)
+	return st.Status, err
+}
+
+func (c *CLI) state(ctx context.Context, name string) (state, error) {
+	out, err := c.runsc(ctx, name, "state", name)
 	if err != nil {
 		if notExist(err) {
-			return "", nil
+			return state{}, nil
 		}
-		return "", err
+		return state{}, err
 	}
 	var st state
 	if err := json.Unmarshal(out, &st); err != nil {
-		return "", fmt.Errorf("runsc state %s: %w", name, err)
+		return state{}, fmt.Errorf("runsc state %s: %w", name, err)
 	}
-	return st.Status, nil
+	return st, nil
 }
 
 func notExist(err error) bool {
@@ -249,19 +253,28 @@ func (c *CLI) Start(ctx context.Context, name string) error {
 	if _, err := os.Stat(filepath.Join(dir, madeFile)); err != nil {
 		return fmt.Errorf("gvisor: sandbox %s isn't made", name)
 	}
+	was := ""
 	switch st, err := c.status(ctx, name); {
 	case err != nil:
 		return err
 	case st == "running":
+		was = st
 	default:
 		if st != "" {
-			_, _ = c.runsc(ctx, "delete", "--force", name) // a stopped one's leftovers
+			_, _ = c.runsc(ctx, name, "delete", "--force", name) // a stopped one's leftovers
 		}
 		if err := c.runDetached(ctx, dir, name); err != nil {
 			return err
 		}
 	}
-	return c.sup().Ensure(name, name).Wait(ctx, name, 20*time.Second)
+	err := c.sup().Ensure(name, name).Wait(ctx, name, 20*time.Second)
+	if err != nil && was == "" {
+		// The next try starts it anew, maybe with another gVisor.
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		_ = c.Stop(sctx, name)
+	}
+	return err
 }
 
 // runDetached starts a sandbox that outlives this process. Its stdio is a
@@ -273,12 +286,23 @@ func (c *CLI) runDetached(ctx context.Context, dir, name string) error {
 		return err
 	}
 	defer f.Close()
-	argv := append(c.global(), "--network=none", "run", "--detach", "--bundle", dir, name)
-	cmd := sys.CommandContext(ctx, argv[0], argv[1:]...)
+	bin, global := c.Env.Bin(), spec.RunscGlobal(c.Env, name)[1:] // one runsc, whichever is in use meanwhile
+	cmd := sys.CommandContext(ctx, bin, append(slices.Clone(global), "--network=none", "run", "--detach", "--bundle", dir, name)...)
 	cmd.Stdout, cmd.Stderr = f, f
 	if err := cmd.Run(); err != nil {
 		b, _ := os.ReadFile(logf)
 		return fmt.Errorf("runsc run %s: %w: %s", name, err, tail(string(b), 6))
+	}
+	st, err := run(ctx, slices.Concat([]string{bin}, global, []string{"state", name}), nil, nil)
+	var s state
+	if err == nil {
+		err = json.Unmarshal(st, &s)
+	}
+	if err == nil {
+		err = c.Env.Started(name, bin, s.Pid)
+	}
+	if err != nil {
+		c.log().Warn("couldn't note which gVisor a sandbox runs under", "sandbox", name, "error", err)
 	}
 	return nil
 }
@@ -291,7 +315,7 @@ func (c *CLI) Stop(ctx context.Context, name string) error {
 		return err
 	}
 	if st == "running" {
-		_, _ = c.runsc(ctx, "kill", "--all", name, "TERM")
+		_, _ = c.runsc(ctx, name, "kill", "--all", name, "TERM")
 		for range 50 {
 			if st, _ := c.status(ctx, name); st != "running" {
 				break
@@ -299,7 +323,7 @@ func (c *CLI) Stop(ctx context.Context, name string) error {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
-	_, err = c.runsc(ctx, "delete", "--force", name)
+	_, err = c.runsc(ctx, name, "delete", "--force", name)
 	if err != nil && notExist(err) {
 		return nil
 	}
@@ -321,7 +345,7 @@ func (c *CLI) Delete(ctx context.Context, name string) error {
 
 // Exec runs a command in a running sandbox (as its root: the agent).
 func (c *CLI) Exec(ctx context.Context, name string, argv []string) error {
-	_, err := c.runsc(ctx, append([]string{"exec", "--cwd", "/workspace", name}, argv...)...)
+	_, err := c.runsc(ctx, name, append([]string{"exec", "--cwd", "/workspace", name}, argv...)...)
 	return err
 }
 
@@ -333,11 +357,11 @@ func (c *CLI) sup() *relay.Supervisor {
 	c.once.Do(func() {
 		c.relays = &relay.Supervisor{
 			Cmd: func(ctx context.Context, cfg spec.Relay) *exec.Cmd {
-				argv := append(c.global(), "exec", cfg.Container, spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
+				argv := append(spec.RunscGlobal(c.Env, cfg.Container), "exec", cfg.Container, spec.GuestMount+"/agentyard", "guest", "relay", "--proxy-port", fmt.Sprint(cfg.ProxyPort))
 				return sys.CommandContext(ctx, argv[0], argv[1:]...)
 			},
 			Probe: func(ctx context.Context, cfg spec.Relay) error {
-				_, err := c.runsc(ctx, "exec", cfg.Container, "test", "-S", "/run/agentyard.sock")
+				_, err := c.runsc(ctx, cfg.Container, "exec", cfg.Container, "test", "-S", "/run/agentyard.sock")
 				return err
 			},
 			Running: func(ctx context.Context, name string) bool {
@@ -451,9 +475,9 @@ func (c *CLI) runOnce(ctx context.Context, r spec.GVisorRun, line func(string)) 
 	defer func() {
 		dctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = c.runsc(dctx, "delete", "--force", id)
+		_, _ = c.runsc(dctx, id, "delete", "--force", id)
 	}()
-	return run(ctx, append(c.global(), net, overlay, "run", "--bundle", tmp, id), nil, line)
+	return run(ctx, append(spec.RunscGlobal(c.Env, id), net, overlay, "run", "--bundle", tmp, id), nil, line)
 }
 
 // resolvConf is the host's resolver config for a sandbox on the host's

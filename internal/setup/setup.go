@@ -410,7 +410,7 @@ func runscOf(home string, g *GVisor) string {
 	if g.Runsc != "" {
 		return g.Runsc
 	}
-	return filepath.Join(gvisorDir(home), "runsc")
+	return filepath.Join(gvisorDir(home, GVisorInUse()), "runsc")
 }
 
 // Needed reports whether setup has to run before the daemon can.

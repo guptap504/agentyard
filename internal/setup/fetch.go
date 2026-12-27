@@ -24,8 +24,8 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
-// fetch downloads a into a temporary file in dir and checks its SHA-256
-// against the pin, counting its bytes on cnt (nil: not counted), which it
+// fetch downloads a into a temporary file in dir and checks its
+// checksum (SHA-256 or SHA-512), counting its bytes on cnt (nil: not counted), which it
 // ends. The caller removes the file.
 func fetch(ctx context.Context, c *http.Client, a asset, dir string, cnt *progress.Counter) (string, error) {
 	if cnt == nil {

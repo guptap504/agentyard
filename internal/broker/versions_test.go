@@ -3,6 +3,8 @@ package broker
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -304,5 +306,55 @@ func TestNewDevcontainerCLIDoesntStart(t *testing.T) {
 	started, _ = f.did()
 	if asked != was || slices.ContainsFunc(started[n:], func(s string) bool { return strings.HasPrefix(s, "devcontainer") }) {
 		t.Errorf("asked %d times more, started %q", asked-was, started[n:])
+	}
+}
+
+// So does a new gVisor that can't start an agent's sandbox, and a start
+// tells which version ran.
+func TestNewGVisorDoesntStart(t *testing.T) {
+	var log eventLog
+	f := &fakeVersions{back: "1.0"}
+	t.Cleanup(func() { hn.Use(spec.GVisorTool, "") })
+	hn.Use(spec.GVisorTool, "2.0")
+	dir := t.TempDir()
+	for _, v := range []string{"1.0", "2.0"} {
+		os.MkdirAll(filepath.Join(dir, v), 0o755)
+		if err := os.WriteFile(filepath.Join(dir, v, "runsc"), nil, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	asked := 0
+	gv, tpl, fh := fake.NewVM(), fake.NewTemplates(), &fake.Harness{}
+	h := newHarness(t, withEvents(&log), withVersions(t, f), withGVisor(gv, tpl, fh, true), func(_ *harness, c *Config) {
+		c.GVisorEnv = &spec.GVisorEnv{Runsc: filepath.Join(dir, "1.0", "runsc"), Root: filepath.Join(dir, "state")}
+		c.GVisorTool = func(context.Context, *progress.Reporter) error { asked++; return nil }
+	})
+	if !h.b.RunsGVisor() || h.b.RunsVMs() {
+		t.Error("which sandboxes this machine's agents run in is wrong")
+	}
+	h.claude("backend")
+	tpl.Build(context.Background(), spec.TemplatePlan{Hash: h.b.specOf("backend").TemplateHash()})
+	broken := errors.New("runsc run backend-agent: exit status 128: cannot set up cgroup for root")
+	gv.Fail["create"] = broken
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	if _, failed := f.did(); len(failed) != 0 {
+		t.Fatalf("one failure is the version's: %q", failed)
+	}
+	gv.Fail["create"] = broken
+	h.advance(35 * time.Second)
+	eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+	if asked < 2 {
+		t.Errorf("the version in use was made ready %d times", asked)
+	}
+	started, failed := f.did()
+	if len(failed) != 1 || !strings.HasPrefix(failed[0], "2.0: ") || !slices.Contains(started, "gvisor 1.0") || slices.Contains(started, "gvisor 2.0") {
+		t.Errorf("failed %q, started %q", failed, started)
+	}
+	ls := h.rex.Launches()
+	if launch := strings.Join(ls[len(ls)-1].Argv, " "); !strings.Contains(launch, filepath.Join(dir, "1.0", "runsc")+" --root") {
+		t.Errorf("launch: %s", launch)
 	}
 }

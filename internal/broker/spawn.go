@@ -233,6 +233,16 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		}
 		tools = []Tool{{smolvmTool, v}}
 	}
+	if b.cfg.GVisorEnv != nil && b.isolationOf(s) == spec.IsolationGVisor {
+		if b.cfg.GVisorTool != nil {
+			if err = b.cfg.GVisorTool(ctx, rep); err != nil {
+				return
+			}
+		}
+		if v := b.cfg.GVisorEnv.VersionOf(s.VMName()); v != "" {
+			tools = []Tool{{spec.GVisorTool, v}}
+		}
+	}
 	b.mu.Lock()
 	a.version, a.tools = version, tools
 	b.mu.Unlock()

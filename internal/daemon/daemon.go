@@ -529,12 +529,15 @@ func Run(ctx context.Context, o Options) error {
 	// isolation: gvisor, when setup installed it and a sandbox runs (P16).
 	var gv *gvisor.CLI
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.GVisor != nil && man.GVisor.Runsc != "" {
-		ge := gvisor.EnvOf(man.GVisor)
+		ge := man.GVisor.Env()
 		gv = &gvisor.CLI{Home: o.Dir, Env: ge, Log: lg, Ctx: ctx, Egress: egress}
 		bcfg.GVisor = gv
 		bcfg.GVisorTemplates = &template.Builder{VM: gv, Disk: check}
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.GVisorEnv = ge
+		bcfg.GVisorTool = func(ctx context.Context, rep *progress.Reporter) error {
+			return setup.EnsureGVisor(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+		}
 	}
 	if _, ok := setup.Load(o.Dir); o.Drivers == nil && ok {
 		d.versions = d.newVersions(func() clean.Inputs {

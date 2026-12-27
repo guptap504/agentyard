@@ -11,27 +11,26 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 )
 
-// GVisorVersion is the gVisor release setup installs (P16 tested it).
-const GVisorVersion = "20261214"
+// GVisorVersion is the gVisor release a machine starts with: which one its
+// agents use is GVisorInUse.
+const GVisorVersion = "20261214.0"
 
 // StepGVisor is setup's gVisor step.
 const StepGVisor = "gvisor"
 
 var gvisorAssets = map[string]asset{
-	"linux/amd64": {gvisorURL("x86_64"), "4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997", 65759482},
-	"linux/arm64": {gvisorURL("aarch64"), "ace8e6ff46818ad6fc37c6654e3df425a112aa52676b4870f1804bf869d329ea", 61123992},
-}
-
-func gvisorURL(arch string) string {
-	return "https://storage.googleapis.com/gvisor/releases/release/" + GVisorVersion + "/" + arch + "/gvisor.tar.zstd"
+	"linux/amd64": {gvisorURL(GVisorVersion, "linux/amd64"), "4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997", 65759482},
+	"linux/arm64": {gvisorURL(GVisorVersion, "linux/arm64"), "ace8e6ff46818ad6fc37c6654e3df425a112aa52676b4870f1804bf869d329ea", 61123992},
 }
 
 // gvisorFiles are what agentyard keeps of the release: runsc, and the
@@ -53,7 +52,15 @@ type GVisor struct {
 // Ready reports whether gVisor sandboxes can run here.
 func (g *GVisor) Ready() bool { return g != nil && g.Runsc != "" && g.Why == "" }
 
-func gvisorDir(home string) string { return filepath.Join(Dir(home), "gvisor", GVisorVersion) }
+// Env is the gVisor setup installed, as plans see it; nil for none.
+func (g *GVisor) Env() *spec.GVisorEnv {
+	if g == nil || g.Runsc == "" {
+		return nil
+	}
+	return &spec.GVisorEnv{Runsc: g.Runsc, Root: g.Root, Arch: runtime.GOARCH, Why: g.Why}
+}
+
+func gvisorDir(home, version string) string { return filepath.Join(Dir(home), "gvisor", version) }
 
 // AppArmorProfile is the profile that lets agentyard's runsc, and only
 // it, make user namespaces on a host that restricts them (stock Ubuntu
@@ -110,29 +117,26 @@ func otherProfilesWhy(others []string) string {
 	return "; " + strings.Join(others, " and ") + " are other AppArmor profiles for the same runsc, and AppArmor applies none of several profiles for one program"
 }
 
-// ensureGVisor installs the pinned gVisor (Linux only) and checks that a
+// ensureGVisor installs the gVisor in use (Linux only) and checks that a
 // rootless sandbox runs. Where Ubuntu's AppArmor restriction blocks it
 // and no profile lets runsc through, it says the admin step instead of
 // downloading.
 func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, install bool) *GVisor {
 	rep.Begin(StepGVisor)
-	g := &GVisor{Version: GVisorVersion, Root: filepath.Join(Dir(o.Home), "gvisor", "state")}
+	version := GVisorInUse()
+	g := &GVisor{Version: version, Root: filepath.Join(Dir(o.Home), "gvisor", "state")}
 	if o.GOOS != "linux" {
 		g.Why = "gVisor runs only on Linux"
 		rep.Skip(StepGVisor, "gVisor sandboxes: Linux only", nil)
 		return g
 	}
-	assets := gvisorAssets
-	if o.GVisorAssets != nil {
-		assets = o.GVisorAssets
-	}
-	a, ok := assets[o.platform()]
+	a, ok := o.gvisorAsset(version)
 	if !ok {
 		g.Why = "no gVisor build for " + o.platform()
 		rep.Skip(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
 		return g
 	}
-	runsc := filepath.Join(gvisorDir(o.Home), "runsc")
+	runsc := filepath.Join(gvisorDir(o.Home, version), "runsc")
 	restricted := o.usernsRestricted()
 	var others []string
 	if restricted {
@@ -153,11 +157,11 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 	}
 	if !fileExists(runsc) {
 		if !install {
-			rep.Info(StepGVisor, "gVisor "+GVisorVersion+" will be installed into "+gvisorDir(o.Home), nil)
+			rep.Info(StepGVisor, "gVisor "+version+" will be installed into "+gvisorDir(o.Home, version), nil)
 			return g
 		}
-		rep.Start(StepGVisor, "installing gVisor "+GVisorVersion+" (pinned, "+mb(a.Size)+" download, about 77 MB kept), as you, into "+gvisorDir(o.Home), nil)
-		if err := installGVisor(ctx, o, a, rep); err != nil {
+		rep.Start(StepGVisor, "installing gVisor "+version+" ("+mb(a.Size)+" download, about 77 MB kept), as you, into "+gvisorDir(o.Home, version), nil)
+		if err := installGVisor(ctx, o, version, a, rep); err != nil {
 			g.Why = "gVisor couldn't be installed: " + err.Error()
 			rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why, nil)
 			return g
@@ -177,7 +181,7 @@ func ensureGVisor(ctx context.Context, o Options, rep *progress.Reporter, instal
 		rep.Warn(StepGVisor, "gVisor sandboxes: "+g.Why+"; an admin can fix it: "+u.Command, map[string]any{"upgrade": u.Command})
 		return g
 	}
-	rep.OK(StepGVisor, "gVisor "+GVisorVersion+": rootless sandboxes run here (systrap)", map[string]any{"runsc": runsc})
+	rep.OK(StepGVisor, "gVisor "+version+": rootless sandboxes run here (systrap)", map[string]any{"runsc": runsc})
 	return g
 }
 
@@ -190,7 +194,7 @@ func probeGVisor(ctx context.Context, o Options, g *GVisor) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
-	out, err := o.Run(ctx, g.Runsc, "--root", root, "--rootless", "--network=none", "do", "true")
+	out, err := o.Run(ctx, g.Runsc, "--root", root, "--rootless", "--ignore-cgroups", "--network=none", "do", "true")
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -224,10 +228,15 @@ func runscError(out string) string {
 	return ""
 }
 
-// installGVisor fetches the pinned release and unpacks the files
+// installGVisor fetches a release and unpacks the files
 // agentyard uses (the tarball is zstd; no host tool is needed).
-func installGVisor(ctx context.Context, o Options, a asset, rep *progress.Reporter) error {
-	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepGVisor, "downloading gVisor "+GVisorVersion, a.Size, nil))
+func installGVisor(ctx context.Context, o Options, version string, a asset, rep *progress.Reporter) error {
+	done, err := oneInstall(ctx, o.Home, spec.GVisorTool)
+	if err != nil {
+		return err
+	}
+	defer done()
+	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepGVisor, "downloading gVisor "+version, a.Size, nil))
 	if err != nil {
 		return err
 	}
@@ -242,7 +251,7 @@ func installGVisor(ctx context.Context, o Options, a asset, rep *progress.Report
 		return err
 	}
 	defer zr.Close()
-	dst := gvisorDir(o.Home)
+	dst := gvisorDir(o.Home, version)
 	tmp := dst + ".new"
 	if err := os.RemoveAll(tmp); err != nil {
 		return err

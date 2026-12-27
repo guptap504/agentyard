@@ -134,6 +134,9 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	}
 	if b.cfg.Versions != nil {
 		for _, t := range a.tools {
+			if t.Name == spec.GVisorTool && a.spec != nil { // what it really runs under: the one in use may have changed since
+				t.Version = b.cfg.GVisorEnv.VersionOf(a.spec.VMName())
+			}
 			b.cfg.Versions.Started(t.Name, t.Version)
 		}
 	}

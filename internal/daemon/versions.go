@@ -14,9 +14,11 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver/container"
+	"github.com/guptap504/agentyard/internal/gvisorcheck"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/versions"
 )
@@ -48,11 +50,17 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if d.rexSup != nil && d.rexSup.Supervised() {
 				used[setup.Rex] = []string{d.rexSup.Info().Version}
 			}
+			if d.gvisor() != "" && d.Broker.RunsGVisor() {
+				used[spec.GVisorTool] = nil
+			}
 			return used
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
-			if name == setup.Smolvm {
+			switch name {
+			case setup.Smolvm:
 				return setup.InstallSmolvm(ctx, so, rep, version)
+			case spec.GVisorTool:
+				return setup.InstallGVisor(ctx, so, rep, version)
 			}
 			if isDevTool(name) {
 				return dev.install(ctx, rep, name, version)
@@ -68,12 +76,15 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				return versions.Result{}, err
 			}
 			var more []string
-			if name == setup.Smolvm {
+			switch name {
+			case setup.Smolvm:
 				working, err := filepath.EvalSymlinks(setup.ToolPath(d.o.Dir, setup.Smolvm))
 				if err != nil {
 					return versions.Result{}, err
 				}
-				more = []string{working, d.anyTemplate()}
+				more = []string{working, d.anyTemplate("*.smolmachine")}
+			case spec.GVisorTool:
+				more = []string{d.gvisor(), d.anyTemplate("*.rootfs")}
 			}
 			if isDevTool(name) {
 				opts, err := dev.try(ctx, name, bin)
@@ -94,10 +105,15 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			return res, err
 		},
 		Hold: func(name string) string {
-			if name == setup.Smolvm {
-				if why := smolvmcheck.Hold(d.anyTemplate(), d.o.Dir); why != "" {
-					return why
-				}
+			why := ""
+			switch name {
+			case setup.Smolvm:
+				why = smolvmcheck.Hold(d.anyTemplate("*.smolmachine"), d.o.Dir)
+			case spec.GVisorTool:
+				why = gvisorcheck.Hold(d.anyTemplate("*.rootfs"), d.o.Dir)
+			}
+			if why != "" {
+				return why
 			}
 			if isDevTool(name) {
 				if why := dev.hold(d.ctx); why != "" {
@@ -121,8 +137,12 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}()
 		},
 		Prune: func(name string, keep []string) {
-			if name == setup.Smolvm {
+			switch name {
+			case setup.Smolvm:
 				setup.RemoveSmolvm(d.ctx, so, keep)
+				return
+			case spec.GVisorTool:
+				setup.RemoveGVisor(d.ctx, so, keep)
 				return
 			}
 			if isDevTool(name) {
@@ -150,10 +170,21 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 	})
 }
 
-// anyTemplate is the newest template built in this home ("": none).
-func (d *Daemon) anyTemplate() (newest string) {
+// gvisor is the runsc that this machine's sandboxes start with now ("":
+// gVisor doesn't run here).
+func (d *Daemon) gvisor() string {
+	m, ok := setup.Load(d.o.Dir)
+	if !ok || !m.GVisor.Ready() {
+		return ""
+	}
+	return m.GVisor.Env().Bin()
+}
+
+// anyTemplate is the newest template built in this home whose name is like
+// pattern ("": none).
+func (d *Daemon) anyTemplate(pattern string) (newest string) {
 	var at time.Time
-	all, _ := filepath.Glob(filepath.Join(d.o.Dir, "templates", "*.smolmachine"))
+	all, _ := filepath.Glob(filepath.Join(d.o.Dir, "templates", pattern))
 	for _, f := range all {
 		if fi, err := os.Stat(f); err == nil && fi.ModTime().After(at) {
 			newest, at = f, fi.ModTime()

@@ -153,6 +153,7 @@ Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
   setup [--check]                    install Rex as you, no root (the first daemon start does it; smolvm comes with the first microVM agent)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)
+  client --stdio                     what an app elsewhere (a phone's, a web app) runs here over ssh to show and drive your agents
 
 Every tab in a project's session runs in its VM: agentyard shell, the spec's
 windows:, and a plain tab you open in Rex.app (it becomes a VM shell).
@@ -282,6 +283,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		if code, err = runLink(ctx, rest, env); err == nil {
 			return code
 		}
+	case "client": // an app elsewhere, over ssh (client.go)
+		err = runClient(ctx, rest, env)
 	case "setup":
 		err = runSetup(ctx, rest, env)
 	case "host":

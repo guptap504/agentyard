@@ -5,9 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -41,37 +38,7 @@ func (s *termBuf) wait(t *testing.T, want string) {
 // switches windows and sessions with the prefix keys and the picker, all
 // in one run. AGENTYARD_IT=1 go test -run TestITAttachNav ./internal/cli
 func TestITAttachNav(t *testing.T) {
-	if os.Getenv("AGENTYARD_IT") != "1" {
-		t.Skip("integration test: set AGENTYARD_IT=1 (needs rex)")
-	}
-	if _, err := exec.LookPath("rex"); err != nil {
-		t.Skip("no rex on PATH")
-	}
-	dir, err := os.MkdirTemp("", "smit-nav-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := "unix://" + filepath.Join(dir, "rx.sock")
-	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test server\n"), 0o600)
-	srv := exec.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
-	if err := srv.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { srv.Process.Kill(); srv.Wait(); os.RemoveAll(dir) })
-	rex := func(args ...string) string {
-		t.Helper()
-		var out []byte
-		var err error
-		for range 50 {
-			out, err = exec.Command("rex", append([]string{"-S", addr, "--autostart=false"}, args...)...).CombinedOutput()
-			if err == nil {
-				return string(out)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatalf("rex %v: %v\n%s", args, err, out)
-		return ""
-	}
+	addr, rex := itRexServer(t)
 	ids := map[string]string{}
 	for _, s := range []string{"backend", "frontend"} {
 		var b struct {

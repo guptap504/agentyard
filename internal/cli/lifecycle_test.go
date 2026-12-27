@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -149,11 +150,20 @@ func (d *lifeDaemon) Open(_ context.Context, a string) (control.OpenResult, erro
 	if id, ok := d.sessions[a]; ok {
 		res.SessionID = id
 	}
-	res.RexServer = "unix:///tmp/rx.sock" // the daemon's server
+	res.RexServer = cmp.Or(d.rex, "unix:///tmp/rx.sock") // the daemon's server
 	if d.rexVM {
 		res.RexServer = "unix:///h/.agentyard/rex/" + a + ".sock"
 	}
 	return res, nil
+}
+func (d *lifeDaemon) OpenRunning(ctx context.Context, a string) (control.OpenResult, error) {
+	d.mu.Lock()
+	st := d.fakeDaemon[a].State
+	d.mu.Unlock()
+	if st == state.Stopped {
+		return control.OpenResult{NotRunning: true}, nil
+	}
+	return d.Open(ctx, a)
 }
 func (d *lifeDaemon) Shell(_ context.Context, p control.ShellParams) (control.ShellResult, error) {
 	d.record(fmt.Sprintf("shell %s host=%v %s", p.Agent, p.Host, strings.Join(p.Command, " ")))

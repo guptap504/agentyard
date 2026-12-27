@@ -1,0 +1,293 @@
+agent.add params.description? string
+agent.add params.harness? string
+agent.add params.isolation? string
+agent.add params.machine? string
+agent.add params.model? string
+agent.add params.name? string
+agent.add params.path! string
+agent.add result.agent string
+agent.options params.machine? string
+agent.options result.harnesses[].available bool
+agent.options result.harnesses[].default bool
+agent.options result.harnesses[].detail string
+agent.options result.harnesses[].id string
+agent.options result.harnesses[].label string
+agent.options result.harnesses[].why string
+agent.options result.isolations[].available bool
+agent.options result.isolations[].default bool
+agent.options result.isolations[].detail string
+agent.options result.isolations[].id string
+agent.options result.isolations[].label string
+agent.options result.isolations[].why string
+agent.remove params.agent! string
+agent.remove params.purge? bool
+agent.restart params.agent! string
+agent.start params.agent! string
+agent.stop params.agent! string
+error data.kind string
+error data.max number
+error data.min number
+error kind busy
+error kind failed
+error kind hello_first
+error kind no_terminal
+error kind not_running
+error kind version
+event params.agent string
+event params.done number
+event params.message string
+event params.status string
+event params.step string
+event params.time string
+event params.total number
+folders.list params.machine? string
+folders.list params.path? string
+folders.list result.folders[].git bool
+folders.list result.folders[].name string
+folders.list result.git bool
+folders.list result.parent string
+folders.list result.path string
+hello params.max! number
+hello params.min! number
+hello params.name? string
+hello params.version? string
+hello result.agentyard string
+hello result.computer string
+hello result.id string
+hello result.methods[] string
+hello result.platform string
+hello result.protocol number
+method agent.add
+method agent.options
+method agent.remove
+method agent.restart
+method agent.start
+method agent.stop
+method events.watch
+method folders.list
+method hello
+method state.get
+method state.watch
+method tab.close
+method tab.list
+method tab.open
+method task.accept
+method task.approve
+method task.defer
+method task.deny
+method task.get
+method task.send
+method terminal.ack
+method terminal.attach
+method terminal.detach
+method terminal.focus
+method terminal.input
+method terminal.resize
+notification event
+notification state
+notification terminal.ended
+notification terminal.output
+notification terminal.resized
+state params.agents[].address string
+state params.agents[].changed bool
+state params.agents[].changes[] string
+state params.agents[].description string
+state params.agents[].error string
+state params.agents[].harness string
+state params.agents[].kind string
+state params.agents[].machine string
+state params.agents[].model string
+state params.agents[].name string
+state params.agents[].needs_you bool
+state params.agents[].path string
+state params.agents[].peers[] string
+state params.agents[].queued number
+state params.agents[].reason string
+state params.agents[].running bool
+state params.agents[].state string
+state params.agents[].task string
+state params.machines[].error string
+state params.machines[].name string
+state params.machines[].up bool
+state params.paused bool
+state params.problem string
+state params.running bool
+state params.tasks[].branch string
+state params.tasks[].breaking string
+state params.tasks[].commit string
+state params.tasks[].created string
+state params.tasks[].deviations string
+state params.tasks[].error string
+state params.tasks[].files[] string
+state params.tasks[].from string
+state params.tasks[].held string
+state params.tasks[].id string
+state params.tasks[].message string
+state params.tasks[].reply string
+state params.tasks[].show_first bool
+state params.tasks[].status string
+state params.tasks[].tests string
+state params.tasks[].to string
+state params.tasks[].updated string
+state.get result.agents[].address string
+state.get result.agents[].changed bool
+state.get result.agents[].changes[] string
+state.get result.agents[].description string
+state.get result.agents[].error string
+state.get result.agents[].harness string
+state.get result.agents[].kind string
+state.get result.agents[].machine string
+state.get result.agents[].model string
+state.get result.agents[].name string
+state.get result.agents[].needs_you bool
+state.get result.agents[].path string
+state.get result.agents[].peers[] string
+state.get result.agents[].queued number
+state.get result.agents[].reason string
+state.get result.agents[].running bool
+state.get result.agents[].state string
+state.get result.agents[].task string
+state.get result.machines[].error string
+state.get result.machines[].name string
+state.get result.machines[].up bool
+state.get result.paused bool
+state.get result.problem string
+state.get result.running bool
+state.get result.tasks[].branch string
+state.get result.tasks[].breaking string
+state.get result.tasks[].commit string
+state.get result.tasks[].created string
+state.get result.tasks[].deviations string
+state.get result.tasks[].error string
+state.get result.tasks[].files[] string
+state.get result.tasks[].from string
+state.get result.tasks[].held string
+state.get result.tasks[].id string
+state.get result.tasks[].message string
+state.get result.tasks[].reply string
+state.get result.tasks[].show_first bool
+state.get result.tasks[].status string
+state.get result.tasks[].tests string
+state.get result.tasks[].to string
+state.get result.tasks[].updated string
+state.watch result.agents[].address string
+state.watch result.agents[].changed bool
+state.watch result.agents[].changes[] string
+state.watch result.agents[].description string
+state.watch result.agents[].error string
+state.watch result.agents[].harness string
+state.watch result.agents[].kind string
+state.watch result.agents[].machine string
+state.watch result.agents[].model string
+state.watch result.agents[].name string
+state.watch result.agents[].needs_you bool
+state.watch result.agents[].path string
+state.watch result.agents[].peers[] string
+state.watch result.agents[].queued number
+state.watch result.agents[].reason string
+state.watch result.agents[].running bool
+state.watch result.agents[].state string
+state.watch result.agents[].task string
+state.watch result.machines[].error string
+state.watch result.machines[].name string
+state.watch result.machines[].up bool
+state.watch result.paused bool
+state.watch result.problem string
+state.watch result.running bool
+state.watch result.tasks[].branch string
+state.watch result.tasks[].breaking string
+state.watch result.tasks[].commit string
+state.watch result.tasks[].created string
+state.watch result.tasks[].deviations string
+state.watch result.tasks[].error string
+state.watch result.tasks[].files[] string
+state.watch result.tasks[].from string
+state.watch result.tasks[].held string
+state.watch result.tasks[].id string
+state.watch result.tasks[].message string
+state.watch result.tasks[].reply string
+state.watch result.tasks[].show_first bool
+state.watch result.tasks[].status string
+state.watch result.tasks[].tests string
+state.watch result.tasks[].to string
+state.watch result.tasks[].updated string
+tab.close params.agent! string
+tab.close params.tab! string
+tab.list params.agent! string
+tab.list result.tabs[].agent bool
+tab.list result.tabs[].id string
+tab.list result.tabs[].label string
+tab.open params.agent! string
+tab.open params.command?[] string
+tab.open params.label? string
+tab.open result.agent bool
+tab.open result.id string
+tab.open result.label string
+task.accept params.task! string
+task.approve params.task! string
+task.defer params.task! string
+task.deny params.task! string
+task.get params.task! string
+task.get result.branch string
+task.get result.breaking string
+task.get result.commit string
+task.get result.created string
+task.get result.deviations string
+task.get result.error string
+task.get result.files[] string
+task.get result.from string
+task.get result.held string
+task.get result.id string
+task.get result.message string
+task.get result.reply string
+task.get result.show_first bool
+task.get result.status string
+task.get result.tests string
+task.get result.to string
+task.get result.updated string
+task.send params.message! string
+task.send params.to! string
+task.send result.branch string
+task.send result.breaking string
+task.send result.commit string
+task.send result.created string
+task.send result.deviations string
+task.send result.error string
+task.send result.files[] string
+task.send result.from string
+task.send result.held string
+task.send result.id string
+task.send result.message string
+task.send result.reply string
+task.send result.show_first bool
+task.send result.status string
+task.send result.tests string
+task.send result.to string
+task.send result.updated string
+terminal.ack params.bytes! number
+terminal.ack params.terminal! string
+terminal.attach params.agent! string
+terminal.attach params.cols! number
+terminal.attach params.history? number
+terminal.attach params.read_only? bool
+terminal.attach params.rows! number
+terminal.attach params.tab? string
+terminal.attach params.window? number
+terminal.attach result.tab string
+terminal.attach result.terminal string
+terminal.detach params.terminal! string
+terminal.ended params.closed bool
+terminal.ended params.reason string
+terminal.ended params.terminal string
+terminal.focus params.focused! bool
+terminal.focus params.terminal! string
+terminal.input params.data! base64
+terminal.input params.terminal! string
+terminal.output params.data base64
+terminal.output params.terminal string
+terminal.resize params.cols! number
+terminal.resize params.rows! number
+terminal.resize params.terminal! string
+terminal.resized params.cols number
+terminal.resized params.rows number
+terminal.resized params.terminal string

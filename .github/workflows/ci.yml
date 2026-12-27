@@ -91,7 +91,7 @@ jobs:
         run: |
           for v in 0.92.0 0.93.0; do npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/cli-$v" "@devcontainers/cli@$v"; done
           "$ENGINE" version
-          printf 'FROM docker.io/library/debian:trixie-slim\nRUN useradd -m -u 1000 -s /bin/bash agent && mkdir /workspace && chown agent /workspace\n' |
+          printf 'FROM docker.io/library/debian:trixie-slim\nRUN useradd -m -u 1000 -s /bin/bash agent && mkdir /workspace && chown agent /workspace\nWORKDIR /workspace\n' |
             "$ENGINE" build -t localhost/aytemplate:1 -
 
       - name: Test

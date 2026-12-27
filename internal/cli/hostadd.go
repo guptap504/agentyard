@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -155,10 +156,10 @@ func runHost(ctx context.Context, args []string, env Env) error {
 		return runHostRemove(ctx, args[1:], env)
 	}
 	if len(args) > 0 && args[0] == "forward" {
-		return runHostForward(env, args[1:])
+		return runHostForward(ctx, env, args[1:])
 	}
 	if len(args) == 0 || args[0] != "add" {
-		return usagef("usage: agentyard host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], agentyard host remove <name>, or agentyard host forward <name> on|off")
+		return usagef("usage: agentyard host add <name> <ssh-target> [--ssh-arg ARG]… [--forward-login yes|no], agentyard host remove <name>, or agentyard host forward <name> on|off|switch")
 	}
 	fs := newFlagSet("host add", "host add <name> <ssh-target> [--ssh-arg ARG]…", env)
 	var pf progressFlags
@@ -779,10 +780,18 @@ func runHostAllow(env Env, what string, args []string) error {
 	return nil
 }
 
-// runHostForward turns forward_login on or off for a host in mesh.yaml.
-func runHostForward(env Env, args []string) error {
-	if len(args) != 2 || (args[1] != "on" && args[1] != "off") {
-		return usagef("usage: agentyard host forward <name> on|off")
+// runHostForward turns forward_login on or off for a host in mesh.yaml, or
+// has its agents use this machine's logins, not another computer's.
+func runHostForward(ctx context.Context, env Env, args []string) error {
+	if len(args) != 2 || !slices.Contains([]string{"on", "off", "switch"}, args[1]) {
+		return usagef("usage: agentyard host forward <name> on|off|switch\n\nWhen several computers lend a machine their logins, its agents use those of the first, until\nswitch on another has them use that one's.")
+	}
+	if args[1] == "switch" {
+		if err := newUIBackend(env).UseLogins(ctx, args[0]); err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "agents on %s use this machine's logins from now on, where it has one\n", args[0])
+		return nil
 	}
 	if err := setForwardLogin(env, args[0], args[1] == "on"); err != nil {
 		return err

@@ -224,8 +224,11 @@ func standIn(l *ui.Login, host, self string, mi control.MachineInfo) {
 	}
 	ours := slices.IndexFunc(mi.Forwardable, func(f control.HarnessLogin) bool { return f.Harness == l.Harness })
 	a, ok := harness.Get(l.Harness)
-	switch {
+	switch by := mi.LoginsOf[l.Harness]; {
 	case !ok:
+	case by != "":
+		l.CanForward = ours >= 0 && mi.Forwardable[ours].Here
+		l.Forwarding, l.ForwardFrom, l.LentBy, l.Detail = true, by, by, "uses "+by+"'s login"
 	case mi.Space != nil && (ours < 0 || !mi.Forwardable[ours].Here):
 		l.Detail = "no " + a.Info().Short + " login on " + self + " to use there yet"
 		if t := a.Auth().Host.Text.Optional; t != "" {
@@ -371,6 +374,10 @@ func platformName(goos, arch string) string {
 }
 
 func (b *uiBackend) ForwardLogin(host string, on bool) error { return setForwardLogin(b.env, host, on) }
+
+func (b *uiBackend) UseLogins(ctx context.Context, host string) error {
+	return b.manage(ctx, host, control.ManageUseLogins, struct{}{}, nil)
+}
 
 // devcontainerSandbox describes isolation: devcontainer on a machine.
 func devcontainerSandbox(goos string, c *setup.Container, unset string) ui.Sandbox {

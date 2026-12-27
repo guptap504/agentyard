@@ -94,11 +94,26 @@ func TestStandIn(t *testing.T) {
 		{ui.Login{Harness: "codex"}, control.MachineInfo{Forwardable: all, AnyLogin: true}, true, false, "mac has one"},
 		{ui.Login{Harness: "pi"}, control.MachineInfo{Forwardable: all, ForwardLogin: true, AnyLogin: true}, false, false, "no pi login there or on mac"},
 		{ui.Login{Harness: "codex"}, control.MachineInfo{Forwardable: all, ForwardLogin: true}, false, false, "too old to use mac's: update it in Machines"},
+		{ui.Login{Harness: "codex"}, control.MachineInfo{Forwardable: all, ForwardLogin: true, AnyLogin: true, LoginsOf: map[string]string{"codex": ""}}, true, true, "uses mac's login"},
 	} {
 		l := x.l
 		standIn(&l, "box", "mac", x.mi)
 		if l.CanForward != x.can || l.Forwarding != x.on || !strings.Contains(l.Detail, x.saysDetail) || l.ForwardFrom != "mac" {
 			t.Errorf("%+v from %+v: %+v", x.l, x.mi, l)
 		}
+	}
+	// Another computer's is used, whether or not this one lends its own.
+	for _, on := range []bool{true, false} {
+		for name, can := range map[string]bool{"codex": true, "pi": false} {
+			l := ui.Login{Harness: name}
+			standIn(&l, "box", "mac", control.MachineInfo{Forwardable: all, ForwardLogin: on, AnyLogin: true, LoginsOf: map[string]string{name: "studio"}})
+			if l.LentBy != "studio" || l.ForwardFrom != "studio" || !l.Forwarding || l.CanForward != can || l.Detail != "uses studio's login" {
+				t.Errorf("%s, lent by another, with ours %v: %+v", name, on, l)
+			}
+		}
+	}
+	own := ui.Login{Harness: "codex", Here: true, Detail: "its own"}
+	if standIn(&own, "box", "mac", control.MachineInfo{Forwardable: all, LoginsOf: map[string]string{"codex": "studio"}}); own.LentBy != "" || own.Forwarding {
+		t.Errorf("its own login: %+v", own)
 	}
 }

@@ -1128,6 +1128,20 @@ func (f *Fake) ForwardLogin(host string, on bool) error {
 	})
 }
 
+func (f *Fake) UseLogins(ctx context.Context, host string) error {
+	return f.do(ctx, "UseLogins", host, func(m *Mesh) error {
+		v := m.Machines[host]
+		v.Logins = slices.Clone(v.Logins)
+		for i := range v.Logins {
+			if l := &v.Logins[i]; l.LentBy != "" && l.CanForward {
+				l.LentBy, l.ForwardFrom, l.Detail = "", "studio", "uses studio's login"
+			}
+		}
+		m.Machines[host] = v
+		return nil
+	})
+}
+
 func (f *Fake) Hosts() ([]ui.Host, error) {
 	if err := f.begin(context.Background(), "Hosts"); err != nil {
 		return nil, err

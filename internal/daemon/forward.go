@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -39,9 +38,11 @@ type forwarding struct {
 	// As the other one: the computers that forward their logins here, what
 	// they said they have of a harness with several, and the refresh loops
 	// to wake (by harness).
-	from  map[string]bool
-	lists map[string]listed
-	kicks map[string]chan struct{}
+	from map[string]bool
+	// lenders: which of them agents here use the logins of (lender.go).
+	lenders *lenders
+	lists   map[string]listed
+	kicks   map[string]chan struct{}
 	// lost are the accounts (creds.StoreFor) whose copy was deleted, by
 	// harness: an agent that runs on goes on with one that's forwarded again.
 	lost map[string][]string
@@ -165,7 +166,7 @@ func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
 				return creds.Login{}, l.ms, nil
 			}
 		}
-		r, from, err := d.askLogin(ctx, "", link.LoginParams{Harness: name, Account: account, List: list})
+		r, from, err := d.borrow(ctx, link.LoginParams{Harness: name, Account: account, List: list})
 		if err != nil {
 			return creds.Login{}, nil, err
 		}
@@ -196,6 +197,7 @@ func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
 		// is, and not at the next one in five minutes.
 		time.AfterFunc(lateLogin, func() {
 			d.dropForwarded(d.notAllowed())
+			d.dropNotLent()
 			d.lookAtUnused()
 		})
 		return l, nil, nil
@@ -288,22 +290,6 @@ func (d *Daemon) forwards() bool {
 		}
 	}
 	return false
-}
-
-// lender names the computer whose logins agents here use, in a space, and
-// says whether it lets them.
-func (d *Daemon) lender() (name string, on bool) {
-	d.fwd.mu.Lock()
-	defer d.fwd.mu.Unlock()
-	for _, n := range slices.Sorted(maps.Keys(d.fwd.from)) {
-		if d.fwd.from[n] {
-			return n, true
-		}
-		if name == "" {
-			name = n
-		}
-	}
-	return cmp.Or(name, "your own computer"), name == ""
 }
 
 // lookAtForwarded has every look at a login look again, and the refresh
@@ -475,7 +461,7 @@ func (d *Daemon) usesLogin(name string) bool {
 	})
 }
 
-func (d *Daemon) dropForwarded(drop func(creds.ForwardedCopy) bool) {
+func (d *Daemon) dropForwarded(drop func(creds.ForwardedCopy) bool) int {
 	gone, err := creds.DropForwarded(d.o.Dir, drop)
 	d.fwd.mu.Lock()
 	for _, c := range gone {
@@ -496,6 +482,7 @@ func (d *Daemon) dropForwarded(drop func(creds.ForwardedCopy) bool) {
 	if len(gone) > 0 {
 		go d.loginChanged()
 	}
+	return len(gone)
 }
 
 // withForwarded adds, to the models a harness has with its own login on a

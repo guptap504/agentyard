@@ -193,10 +193,10 @@ func (f *feature) logins(m *forms.Machine) {
 	a, host := f.a, ui.Untrack(m.Host)
 	choice, call := ui.NewSignal(""), a.NewCall()
 	now := func() string {
-		switch {
+		switch by, _ := lentBy(m.Get()); {
 		case m.Get().Forwards:
 			return "forward"
-		case f.there[host], m.Get().Space != "":
+		case f.there[host], m.Get().Space != "", by != "":
 			return "there"
 		}
 		return ""
@@ -226,6 +226,20 @@ func (f *feature) logins(m *forms.Machine) {
 	ui.Dynamic(func() { forms.Logins(a, m, m.Get()) })
 	ui.Dynamic(func() {
 		v := m.Get()
+		by, ours := lentBy(v)
+		if by == "" {
+			return
+		}
+		kit.Note(kit.Info, icon.Send, "Agents there use "+by+"'s logins", "They stay with "+by+" until you switch, so that another computer that connects never changes whose account they use.", func() {
+			if ours && v.Forwards {
+				kit.Button(kit.Outline, kit.SM, nil, "Use this computer's instead", func() {
+					call.Run(func() error { return a.Core.UseLogins(host) }, func() { m.Reload() })
+				}).Label("Use this computer's logins on " + host).Disabled(call.Busy.Get)
+			}
+		})
+	})
+	ui.Dynamic(func() {
+		v := m.Get()
 		self := or(v.ForwardFrom, forms.Here())
 		if v.Host == "" || v.Space == "" && !v.Forwards && !slices.ContainsFunc(v.Logins, func(l core.Login) bool { return !l.Here && l.CanForward }) {
 			return
@@ -236,6 +250,15 @@ func (f *feature) logins(m *forms.Machine) {
 				ui.Text(host + " has no login of its own for some of these. How should its agents sign in?").Style(kit.Grow)
 			})
 		})
+		if by, _ := lentBy(v); by != "" {
+			ui.RadioGroup(func() {
+				forms.RadioCard(choice, "forward", icon.Send, "Lend "+self+"'s logins too",
+					"Agents there use them once you switch, if "+by+" stops lending its own, or where "+by+" has none. "+host+" keeps a copy of the access token or key while an agent there uses it. Never a refresh token.", call.Busy.Get)
+				forms.RadioCard(choice, "there", icon.Login, "Don't lend them",
+					"Nothing leaves "+self+".", call.Busy.Get)
+			}).Label("Whether "+self+" lends its logins").Style(kit.Wide, s.Gap(8))
+			return
+		}
 		if v.Space != "" {
 			ui.RadioGroup(func() {
 				forms.RadioCard(choice, "forward", icon.Send, "Use "+self+"'s logins",
@@ -253,4 +276,15 @@ func (f *feature) logins(m *forms.Machine) {
 		}).Label("How agents there log in").Style(kit.Wide, s.Gap(8))
 	})
 	kit.ErrorBox(func() string { return call.Err.Get() })
+}
+
+// lentBy is the other computer whose logins agents on a machine use, and
+// whether this one has any of those to use instead.
+func lentBy(v core.Machine) (by string, ours bool) {
+	for _, l := range v.Logins {
+		if l.LentBy != "" {
+			by, ours = l.LentBy, ours || l.CanForward
+		}
+	}
+	return by, ours
 }

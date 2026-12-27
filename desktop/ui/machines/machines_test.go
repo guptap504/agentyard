@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -308,4 +309,47 @@ func TestMacPermissions(t *testing.T) {
 	r.Daemon.Update(func(m *coretest.Mesh) { m.Mac.ScreenRecording = true })
 	r.Click("Check the permissions again")
 	r.Has("on for agents without isolation (via Example Terminal)")
+}
+
+// Agents there use another computer's logins until this one's user switches.
+func TestSheetLentByAnother(t *testing.T) {
+	r := rig(t, func(m *coretest.Mesh) {
+		m.Hosts[0].ForwardLogin = true
+		v := m.Machines["devbox"]
+		v.Forwards, v.Logins = true, slices.Clone(v.Logins)
+		for i := range v.Logins {
+			l := &v.Logins[i]
+			l.Here, l.CanForward, l.Forwarding, l.ForwardFrom, l.LentBy, l.Detail = false, true, true, "laptop", "laptop", "uses laptop's login"
+		}
+		m.Machines["devbox"] = v
+	})
+	r.Has("Its own, else laptop's")
+	r.Click("Isolation and login: devbox")
+	r.Has("Agents there use laptop's logins", "They stay with laptop until you switch", "'s logins too", "uses laptop's login")
+	r.Shots("machine-sheet-lent")
+	r.Daemon.Fail("UseLogins", errors.New("devbox isn't linked"))
+	r.Click("Use this computer's logins on devbox")
+	r.Has("devbox isn't linked", "Agents there use laptop's logins")
+	r.Daemon.Fail("UseLogins", nil)
+	r.Click("Use this computer's logins on devbox")
+	r.Called("UseLogins devbox")
+	r.Hasnt("Agents there use laptop's logins", "uses laptop's login")
+
+	// Not offered before this computer lends its own at all.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		v := m.Machines["devbox"]
+		v.Forwards, v.Logins = false, slices.Clone(v.Logins)
+		for i := range v.Logins {
+			v.Logins[i].LentBy, v.Logins[i].ForwardFrom = "laptop", "laptop"
+		}
+		m.Machines["devbox"] = v
+	})
+	r.App.HostSheet.Set("")
+	r.Settle()
+	r.App.HostSheet.Set("devbox")
+	r.Settle()
+	r.Has("Agents there use laptop's logins")
+	r.Hasnt("Use this computer's instead", "How should its agents sign in?")
+	r.Click("Lend " + forms.Here() + "'s logins too")
+	r.Called("ForwardLogin devbox true")
 }

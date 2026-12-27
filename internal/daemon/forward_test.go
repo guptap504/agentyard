@@ -93,10 +93,10 @@ func (l *lender) link(up bool) {
 	if up {
 		l.a.d.links.Load().Retry()
 	}
-	is := func(d *Daemon) bool {
-		return slices.ContainsFunc(d.Links(), func(i control.LinkInfo) bool { return i.Up })
+	is := func(d *Daemon, to string) bool {
+		return slices.ContainsFunc(d.Links(), func(i control.LinkInfo) bool { return i.Host == to && i.Up })
 	}
-	waitUntil(l.t, fmt.Sprintf("the link up: %v", up), 15*time.Second, func() bool { return is(l.a.d) == up && is(l.b.d) == up })
+	waitUntil(l.t, fmt.Sprintf("the link up: %v", up), 15*time.Second, func() bool { return is(l.a.d, "b") == up && is(l.b.d, "a") == up })
 }
 
 func (l *lender) mesh(home, old, new string) {

@@ -184,7 +184,7 @@ func TestHostAdd(t *testing.T) {
 	}
 	var out bytes.Buffer
 	env.Stdout = &out
-	if err := runHostForward(env, []string{"devbox", "off"}); err != nil {
+	if err := runHostForward(t.Context(), env, []string{"devbox", "off"}); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := config.LoadMesh(config.MeshFile(home), env.UserHome); m.Host("devbox").ForwardLogin || len(m.Host("devbox").SSHArgs) != 2 {

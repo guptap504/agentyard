@@ -145,7 +145,7 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 // lent is a need in a space of a login of the computer that dials it: it's
 // that one that has none, or doesn't lend it, never this machine.
 func (d *Daemon) lent(a harness.Adapter, n *signin.Need) {
-	from, on := d.lender()
+	from, on := d.lender(a.Info().Name)
 	n.Forward, n.On, n.Places = true, from, nil
 	n.Argv, n.Command, n.Pick, n.Then, n.NotInstalled = nil, "", nil, "", false
 	n.Instead = "sign in with " + a.Info().Binary + " on " + from + ", or choose this machine's own login in the agent's settings"

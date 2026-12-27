@@ -170,6 +170,14 @@ func HarnessChoices() []Choice { return cli.FallbackMachine().Harnesses }
 // none of its own, or stops it.
 func (c *Core) ForwardLogin(host string, on bool) error { return c.b.ForwardLogin(host, on) }
 
+// UseLogins has agents on a host use this machine's logins, not those of the
+// other computer that lends it its own (Login.LentBy).
+func (c *Core) UseLogins(host string) error {
+	ctx, cancel := c.call(30 * time.Second)
+	defer cancel()
+	return c.b.UseLogins(ctx, host)
+}
+
 func (c *Core) Settings(agent string) (Settings, error) { return c.b.Settings(agent) }
 
 func (c *Core) SaveSettings(agent string, s Settings) error {

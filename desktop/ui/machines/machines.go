@@ -296,7 +296,11 @@ func (f *feature) host(h core.Host) {
 			forms.Fact("Agents", func() { f.agents(h) })
 			forms.Fact("Login", func() {
 				ui.Dynamic(func() {
-					switch {
+					switch by, _ := lentBy(m.Get()); {
+					case by != "" && h.Space != "":
+						ui.Text(by + "'s")
+					case by != "":
+						ui.Text("Its own, else " + by + "'s")
 					case h.Space != "" && h.ForwardLogin:
 						ui.Text("This computer's")
 					case h.Space != "":

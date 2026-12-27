@@ -553,7 +553,11 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 	case "port_endpoint":
 		return l.d.portEndpoint(ctx, host, p.Params)
 	case "machine":
-		return l.d.Machine(ctx, control.MachineParams{})
+		mi, err := l.d.Machine(ctx, control.MachineParams{})
+		mi.LoginsOf = l.d.loginsOf(host)
+		return mi, err
+	case control.ManageUseLogins:
+		return struct{}{}, l.d.useLogins(host)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {
@@ -675,7 +679,11 @@ func (d *Daemon) Manage(ctx context.Context, host, method string, params json.Ra
 		return nil, fmt.Errorf("mesh.yaml has no host named %s", host)
 	}
 	var raw json.RawMessage
-	if err := d.control(ctx, host, "manage", control.ManageParams{Method: method, Params: params}, &raw); err != nil {
+	ask, p := "manage", any(control.ManageParams{Method: method, Params: params})
+	if method == control.ManageUseLogins { // the daemon's own: it depends on who asks
+		ask, p = method, struct{}{}
+	}
+	if err := d.control(ctx, host, ask, p, &raw); err != nil {
 		if strings.Contains(err.Error(), "unknown control method") {
 			return nil, fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", host, host)
 		}

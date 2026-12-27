@@ -150,6 +150,7 @@ Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
   host add <name> <ssh-target>       set up another machine over ssh, as you (no root), in a folder of yours alone there (~/.agentyard-…), beside its owner's own agentyard
   host remove <name> [--yes]         stop and delete all of yours on that machine, after saying what that is; project folders stay
   host forward <name> on|off         whether that machine's agents use this machine's logins where it has none of its own (never a refresh token)
+  host forward <name> switch         have them use this machine's, when another computer lends it its own too
   setup [--check]                    install Rex as you, no root (the first daemon start does it; smolvm comes with the first microVM agent)
   service install|uninstall|status   run the daemon at login (launchd on macOS, systemd --user on Linux)
   link --stdio [--autostart]         what another host's daemon runs here over ssh (not for you to run)

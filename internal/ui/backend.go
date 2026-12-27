@@ -172,6 +172,9 @@ type Backend interface {
 	// ForwardLogin turns forwarding this machine's logins to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error
+	// UseLogins has agents on a host use this machine's logins from now on,
+	// where it had lent another computer's (Login.LentBy).
+	UseLogins(ctx context.Context, host string) error
 
 	// Other machines (hosts: in mesh.yaml).
 	Hosts() ([]Host, error)
@@ -352,7 +355,10 @@ type Login struct {
 	// none of its own.
 	CanForward  bool
 	ForwardFrom string
-	Optional    []string // harness.HostLogin.Optional: the models that may need none
+	// LentBy: agents there use the login of this other computer, which
+	// forwards its own there too (then it's ForwardFrom, and Forwarding).
+	LentBy   string
+	Optional []string // harness.HostLogin.Optional: the models that may need none
 	// Theirs, in a space: the account there is signed in. That's its
 	// owner's login, which an agent uses only if its settings say so; Here
 	// is false.

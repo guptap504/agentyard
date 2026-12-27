@@ -167,6 +167,10 @@ type Messenger interface {
 	SendFromUser(to, message string) (wire.Task, error)
 }
 
+// ManageUseLogins is the HostManager method that has a host's agents use
+// this machine's logins from now on, not another computer's.
+const ManageUseLogins = "use_logins"
+
 // HostManager is a daemon that manages agents on the hosts it dials for
 // its user: Manage asks host's daemon (ManageRequest there) to add a
 // project, list folders, remove an agent and the like.
@@ -451,6 +455,10 @@ type MachineInfo struct {
 	ForwardLogin bool           `json:"forward_login,omitempty"`
 	Forwardable  []HarnessLogin `json:"forwardable,omitempty"`
 	AnyLogin     bool           `json:"any_login,omitempty"`
+	// LoginsOf is, by harness, whose login agents on a host use that has
+	// none of its own: another computer's that forwards its own there, or
+	// "" for this one's. One nobody has used yet isn't in it.
+	LoginsOf map[string]string `json:"logins_of,omitempty"`
 	// Logins say, for every harness whose host login agents reuse,
 	// whether the machine has one (nil from a daemon without them).
 	Logins []HarnessLogin `json:"logins,omitempty"`

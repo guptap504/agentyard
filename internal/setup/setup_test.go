@@ -382,7 +382,7 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	}
 	m.onPath["smolvm"], m.onPath["rex"] = smolvm, rex
 	m.version[smolvm] = "smolvm " + SmolvmVersion + "\n"
-	m.version[rex] = "rex 1.2.0\ncommit: def\n" // any Superlogical Rex will do
+	m.version[rex] = "rex 1.2.0\ncommit: def\n" // another version, but agentyard's own can't be had here
 	man, err := Ensure(context.Background(), m.o, m.rep())
 	if err != nil {
 		t.Fatal(err)

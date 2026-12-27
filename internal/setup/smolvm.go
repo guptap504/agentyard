@@ -44,7 +44,7 @@ var smolvmPlatforms = map[string]string{
 	"darwin/arm64": "darwin-arm64", "linux/arm64": "linux-arm64", "linux/amd64": "linux-x86_64", "windows/amd64": "windows-x86_64",
 }
 
-var smolvmVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+var toolVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 // newestSmolvm asks GitHub for smolvm's newest release.
 func newestSmolvm(ctx context.Context, get harness.Fetch) (harness.Release, error) {
@@ -60,7 +60,7 @@ func newestSmolvm(ctx context.Context, get harness.Fetch) (harness.Release, erro
 		return harness.Release{}, fmt.Errorf("smolvm's newest release: %w", err)
 	}
 	r := harness.Release{Version: strings.TrimPrefix(page.Tag, "v"), Sums: map[string]string{}}
-	if !smolvmVersionRE.MatchString(r.Version) { // it goes into a URL and a folder's name
+	if !toolVersionRE.MatchString(r.Version) { // it goes into a URL and a folder's name
 		return harness.Release{}, fmt.Errorf("%.80q isn't a version of smolvm", r.Version)
 	}
 	for p := range smolvmPlatforms {
@@ -117,17 +117,23 @@ func InstallSmolvm(ctx context.Context, o Options, rep *progress.Reporter, versi
 // RemoveSmolvm removes agentyard's own copies of smolvm that aren't one of
 // keep, nor linked, nor what a machine still runs under.
 func RemoveSmolvm(ctx context.Context, o Options, keep []string) {
+	removeTool(ctx, o, Smolvm, keep)
+}
+
+// removeTool removes agentyard's own copies of the tool name that aren't one
+// of keep, nor linked, nor running.
+func removeTool(ctx context.Context, o Options, name string, keep []string) {
 	o.fill()
-	done, err := oneInstall(ctx, o.Home, Smolvm)
+	done, err := oneInstall(ctx, o.Home, name)
 	if err != nil {
 		return
 	}
 	defer done()
-	linked := linkedTarget(o.GOOS, o.Home, "smolvm")
-	dirs, _ := filepath.Glob(filepath.Join(Dir(o.Home), "smolvm-*"))
+	linked := linkedTarget(o.GOOS, o.Home, name)
+	dirs, _ := filepath.Glob(filepath.Join(Dir(o.Home), name+"-*"))
 	for _, dir := range dirs {
-		v := strings.TrimPrefix(filepath.Base(dir), "smolvm-")
-		if !smolvmVersionRE.MatchString(v) || slices.Contains(keep, v) || strings.Contains(linked, string(filepath.Separator)+"smolvm-"+v+string(filepath.Separator)) {
+		v := strings.TrimPrefix(filepath.Base(dir), name+"-")
+		if !toolVersionRE.MatchString(v) || slices.Contains(keep, v) || strings.Contains(linked, string(filepath.Separator)+name+"-"+v+string(filepath.Separator)) {
 			continue
 		}
 		if used, err := sys.Running(ctx, dir); err != nil || used {

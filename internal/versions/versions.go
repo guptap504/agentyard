@@ -1,5 +1,5 @@
-// Package versions keeps each harness, and smolvm, at its newest version
-// that works on this machine. The daemon asks each publisher once a day what
+// Package versions keeps each harness, and what else registers (Keep:
+// smolvm, Rex…), at its newest version that works on this machine. The daemon asks each publisher once a day what
 // the newest is, downloads it beside the one in use, and tries it (Try): a
 // harness with a stand-in for the model (internal/selfcheck), smolvm with a
 // microVM of its own (internal/smolvmcheck). What passes is what agents use from
@@ -518,8 +518,8 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(lookEvery)
 		})
 	default:
-		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: agents use it from their next start", "took", res.Took.Round(time.Second).String())
-		q.report().OK(name, in.Label+" "+v+" passed its checks here: agents use it from their next start", nil)
+		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: "+in.then(), "took", res.Took.Round(time.Second).String())
+		q.report().OK(name, in.Label+" "+v+" passed its checks here: "+in.then(), nil)
 		m.change(name, func(r *record) {
 			r.Failed, r.Next = nil, now.Add(lookEvery)
 			r.remember(rel)
@@ -723,6 +723,22 @@ func (m *Manager) StartFailed(name, version, why string) string {
 		r.Failed = &Failed{Version: full, Why: why, At: m.c.Now()}
 	})
 	return to.Version
+}
+
+// Last is the last version of name that ran here beside the one in use ("":
+// none did).
+func (m *Manager) Last(name string) string {
+	t, ok := get(name)
+	if !ok {
+		return ""
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.rec(t.Name)
+	if last, ok := r.lastWorking(t, t.inUse()); ok && slices.Contains(r.Worked, last.Version) {
+		return last.Version
+	}
+	return ""
 }
 
 // Status is each harness's that this machine's agents have.

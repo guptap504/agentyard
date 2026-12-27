@@ -159,6 +159,7 @@ type Daemon struct {
 	rex     driver.Rex // the Rex server agents run on (its own, or a test's)
 	rexAddr string     // its address
 	rexSup  *rex.Own   // keeps it running (nil with test drivers)
+	rexMu   sync.Mutex // one change of the linked rex at a time
 	// defaultRex is your default server's address, once asked (agents an
 	// older agentyard started there: broker.Elsewhere).
 	defaultRex atomic.Pointer[string]
@@ -577,6 +578,9 @@ func Run(ctx context.Context, o Options) error {
 	// Rex first: the broker subscribes to it. None running (a reboot, the
 	// first start) isn't an error: start it, and keep it running.
 	if sup != nil {
+		if sup.Supervised() && d.versions != nil {
+			d.keepRex(ctx, sup)
+		}
 		if _, err := sup.Ensure(ctx); err != nil {
 			return err
 		}

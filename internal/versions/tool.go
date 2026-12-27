@@ -18,6 +18,8 @@ type Tool struct {
 	Newest func(ctx context.Context, get harness.Fetch) (harness.Release, error)
 	// How it's tried, for people.
 	How string
+	// Then is when a version that passed is used ("": from agents' next start).
+	Then string
 	// Sure: its try tells by itself a version that fails from a machine on
 	// which nothing would pass, so it isn't run again.
 	Sure bool
@@ -55,6 +57,14 @@ func get(name string) (Tool, bool) {
 		return Tool{}, false
 	}
 	return toolOf(a), true
+}
+
+// then says when a version that passed is used.
+func (t Tool) then() string {
+	if t.Then == "" {
+		return "agents use it from their next start"
+	}
+	return t.Then
 }
 
 // inUse is the version agents use of t.

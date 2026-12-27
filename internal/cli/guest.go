@@ -119,7 +119,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 	case "check":
 		want := 3
 		switch {
-		case len(args) > 1 && args[1] == setup.Smolvm:
+		case len(args) > 1 && (args[1] == setup.Smolvm || args[1] == setup.Rex):
 			want = 5
 		case len(args) > 1 && (args[1] == setup.Devcontainer || args[1] == setup.Node):
 			want = 4

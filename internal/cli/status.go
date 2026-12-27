@@ -180,6 +180,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	if setup.ToolPath(env.dir(), setup.Smolvm) != "" {
 		used[setup.Smolvm] = nil
 	}
+	if setup.ToolPath(env.dir(), setup.Rex) != "" {
+		used[setup.Rex] = nil
+	}
 	st.Versions = versions.Read(env.dir(), used)
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})
@@ -206,6 +209,11 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		} else {
 			fmt.Fprintf(w, "daemon: running (pid %d, up %s)\n", d.PID, time.Since(d.Started).Round(time.Second))
 			writeRexServer(w, d.RexServer, home)
+			for _, v := range st.Versions {
+				if r := d.RexServer; v.Harness == setup.Rex && r.Own && r.Up && r.Version != "" && v.Version != r.Version {
+					fmt.Fprintf(w, "        Rex %s from its next start: its sessions go on until then\n", v.Version)
+				}
+			}
 		}
 		if !d.Login.IsZero() && d.LoginVia == "" { // else it has a line below
 			fmt.Fprintf(w, "login:  host %s token %s; %s\n", loginHarness().Info().Short, creds.ExpiryText(d.Login, time.Now()), loginHarness().Auth().Host.Text.Renew)

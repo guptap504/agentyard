@@ -59,30 +59,30 @@ var smolvmAssets = map[string]asset{
 	"windows/amd64": {smolvmURL(SmolvmVersion, "windows/amd64"), "03cc2dc909a471e875d47ddf52301106056577dad9406b57f2bf20ec55ff2855", 47884520},
 }
 
-// rexAssets are Superlogical's own packages: the notarized app on macOS,
-// the apt repo's .deb on Linux (SHA-256s from its Packages index), and on
-// Windows the per-user zip (rex.exe and OpenConsole.exe) of the build
-// "latest" named when 1.0.1 was it: its URL holds Rex's commit.
+// rexAssets are Superlogical's own packages: the zip of the build "latest"
+// named when 1.0.1 was it (its URL holds Rex's commit), and on Linux the apt
+// repo's .deb, which has Rex's terminfo too (SHA-256s from its Packages
+// index).
 var rexAssets = map[string]asset{
-	"darwin/arm64":  {"https://blob.superlogical.com/public/rex-app/stable-arm64/Rex-1.0.1-2429.dmg", "cc238bab7283b756937d3af2b960f61fd894b4ac36c20d9b585e3a0cc0c07f05", 54700656},
+	"darwin/arm64":  {rexZipURL(RexCommit, "darwin/arm64"), "66ffcdd147bd639cdf863b9cce2a3241091cba13080577c12000475673bb5d9f", 17645507},
 	"linux/arm64":   {rexDebURL("arm64"), "17e27134ab9568cac696ab0661597b4d7789d606fb035dc684b6e2d9e86f280a", 17 << 20},
 	"linux/amd64":   {rexDebURL("amd64"), "184bdd3c16baac8f9aa5b9624b129962ad3e9e6b717b13a6388be1ee07a13810", 17784524},
-	"windows/amd64": {rexZipURL("amd64"), "2111c3e53295ca0877a0a840fbff7c165aa19194f2b17adf3e14bc9aa0869c22", 20527658},
-	"windows/arm64": {rexZipURL("arm64"), "c197f6d8fce08a86e5475a6162ee328bd646e763cfc0ead58d534464d98f087f", 18519253},
+	"windows/amd64": {rexZipURL(RexCommit, "windows/amd64"), "2111c3e53295ca0877a0a840fbff7c165aa19194f2b17adf3e14bc9aa0869c22", 20527658},
+	"windows/arm64": {rexZipURL(RexCommit, "windows/arm64"), "c197f6d8fce08a86e5475a6162ee328bd646e763cfc0ead58d534464d98f087f", 18519253},
 }
 
 // RexCommit is the Rex 1.0.1 build, as rex version reports it.
 const RexCommit = "fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0"
 
-func rexZipURL(arch string) string {
-	return "https://blob.superlogical.com/download/rex/stable/" + RexCommit + "/rex-windows-" + arch + ".zip"
+func rexZipURL(commit, platform string) string {
+	return "https://blob.superlogical.com/download/rex/stable/" + commit + "/rex-" + strings.ReplaceAll(platform, "/", "-") + ".zip"
 }
 
 func rexDebURL(arch string) string {
 	return "https://pkgs.superlogical.com/rex/apt/pool/main/r/rex/rex_" + RexVersion + "_" + arch + ".deb"
 }
 
-// RexTeam is Superlogical's Apple developer team: a Rex.app signed by
+// RexTeam is Superlogical's Apple developer team: a newer Rex signed by
 // anyone else isn't used.
 const RexTeam = "AG92C3PT77"
 
@@ -188,7 +188,7 @@ type Options struct {
 	// LookPath finds a program on the PATH, runtime/bin excluded.
 	LookPath func(string) (string, error)
 	// Apps are the folders searched for Rex.app (nil: /Applications and
-	// ~/Applications). Rex is installed into the last.
+	// ~/Applications).
 	Apps []string
 	// Assets swaps the downloads (tests).
 	SmolvmAssets, RexAssets, GVisorAssets map[string]asset
@@ -262,7 +262,7 @@ func (o *Options) fill() {
 // (config.Space): the programs the account has are its owner's, who may
 // update or remove them, and nothing is put in the account's own folders.
 func (o *Options) apart() {
-	o.Apps = []string{Dir(o.Home)}
+	o.Apps = []string{Dir(o.Home)} // where an older agentyard put it
 	find := o.LookPath
 	o.LookPath = func(name string) (string, error) {
 		if name == "smolvm" || name == "rex" || slices.ContainsFunc(harness.All(), func(a harness.Adapter) bool { return a.Info().Binary == name }) {
@@ -648,7 +648,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 	} else {
 		rep.Skip(StepSmolvm, "not needed without a hypervisor", nil)
 	}
-	t, err := ensureRex(ctx, o, rep, install)
+	t, err := ensureRex(ctx, o, rep, install, RexInUse())
 	if err != nil {
 		if !errors.Is(err, ErrMissing) {
 			rep.Fail(StepRex, "Rex: "+err.Error(), err, "", nil)

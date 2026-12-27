@@ -18,6 +18,8 @@ import (
 type Release struct {
 	Version string            `json:"version"`
 	Sums    map[string]string `json:"sums,omitempty"`
+	// Commit is in its builds' addresses, for a publisher that has it there.
+	Commit string `json:"commit,omitempty"`
 }
 
 // ArtifactsOf are an adapter's pinned builds, for its Info.
@@ -151,6 +153,13 @@ func SumOf(name string, pins map[string]map[string]string, version, platform str
 	return known.sums[name][version].Sums[platform]
 }
 
+// CommitOf is the Commit of a release this machine knows of.
+func CommitOf(name, version string) string {
+	known.RLock()
+	defer known.RUnlock()
+	return known.sums[name][version].Commit
+}
+
 // VersionsOf are the versions of name that can be installed, sorted.
 func VersionsOf(name string, pins map[string]map[string]string) []string {
 	known.RLock()
@@ -177,6 +186,7 @@ func (a Artifact) Sha() string {
 // A checksum and a version end up in install scripts: nothing else does.
 var (
 	sumRE     = regexp.MustCompile(`^([0-9a-f]{64}|[0-9a-f]{128})$`)
+	commitRE  = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	versionRE = regexp.MustCompile(`^\d+(\.\d+)+(-[0-9A-Za-z.]+)?$`)
 )
 
@@ -196,6 +206,9 @@ func (r Release) Check() error {
 	}
 	if len(r.Sums) == 0 {
 		return fmt.Errorf("%s has no checksums", r.Version)
+	}
+	if r.Commit != "" && !commitRE.MatchString(r.Commit) {
+		return fmt.Errorf("%s has no commit, but %.80q", r.Version, r.Commit)
 	}
 	for p, s := range r.Sums {
 		if !sumRE.MatchString(s) {

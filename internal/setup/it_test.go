@@ -3,36 +3,41 @@ package setup
 import (
 	"context"
 	"os"
-	"path/filepath"
-	"runtime"
 	"testing"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
-// TestITRexApp installs the real Rex.app from Superlogical's disk image
-// into a temporary Applications folder (macOS; AGENTYARD_IT=1; 55 MB).
-func TestITRexApp(t *testing.T) {
-	if os.Getenv("AGENTYARD_IT") == "" || runtime.GOOS != "darwin" {
-		t.Skip("AGENTYARD_IT=1 on macOS")
+// TestITRex installs the real Rex from Superlogical's builds into a temporary
+// home (AGENTYARD_IT=1; 20 MB): the built-in one, and what their page says is
+// the newest.
+func TestITRex(t *testing.T) {
+	if os.Getenv("AGENTYARD_IT") == "" {
+		t.Skip("AGENTYARD_IT=1")
 	}
-	apps := t.TempDir()
-	o := Options{Home: t.TempDir(), User: t.TempDir(), Apps: []string{apps},
+	o := Options{Home: t.TempDir(), User: t.TempDir(), Apps: []string{},
 		LookPath: func(string) (string, error) { return "", os.ErrNotExist }}
-	var events []progress.Event
-	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { events = append(events, e); t.Log(e.Status, e.Step, e.Msg) }), "setup", progress.OpSetup, nil)
+	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { t.Log(e.Status, e.Step, e.Msg) }), "setup", progress.OpSetup, nil)
+	ctx := context.Background()
 	o.fill()
-	tool, err := ensureRex(context.Background(), o, rep, true)
+	tool, err := ensureRex(ctx, o, rep, true, RexVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tool.Version != RexVersion || tool.Source != "installed by agentyard" {
 		t.Errorf("tool %+v", tool)
 	}
-	if err := checkSigned(context.Background(), o, filepath.Join(apps, "Rex.app"), RexTeam); err != nil {
-		t.Error(err)
+	r, err := newestRex(ctx, versions.Fetch)
+	if err != nil || harness.Older(r.Version, RexVersion) || r.Sums[o.platform()] == "" {
+		t.Fatalf("the newest: %+v %v", r, err)
 	}
-	if left, _ := filepath.Glob(filepath.Join(Dir(o.Home), "mnt-*")); len(left) != 0 {
-		t.Errorf("the disk image stayed mounted: %v", left)
+	if r.Version == RexVersion && r.Commit != RexCommit {
+		t.Errorf("Rex %s is commit %s, not %s", r.Version, r.Commit, RexCommit)
+	}
+	harness.Know(Rex, r)
+	if _, err := InstallRex(ctx, o, rep, r.Version); err != nil {
+		t.Error(err)
 	}
 }

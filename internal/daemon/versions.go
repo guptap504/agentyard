@@ -45,6 +45,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			for _, name := range dev.used(d.Broker.RunsContainers()) {
 				used[name] = nil
 			}
+			if d.rexSup != nil && d.rexSup.Supervised() {
+				used[setup.Rex] = []string{d.rexSup.Info().Version}
+			}
 			return used
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
@@ -53,6 +56,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			if isDevTool(name) {
 				return dev.install(ctx, rep, name, version)
+			}
+			if name == setup.Rex {
+				return setup.InstallRex(ctx, so, rep, version)
 			}
 			return setup.InstallVersion(ctx, so, rep, name, version)
 		},
@@ -75,6 +81,13 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 					return versions.Result{}, err
 				}
 				more = []string{opts}
+			}
+			if name == setup.Rex {
+				working, err := filepath.EvalSymlinks(setup.ToolPath(d.o.Dir, setup.Rex))
+				if err != nil {
+					return versions.Result{}, err
+				}
+				more = []string{working, setup.RexProgram(d.o.Dir, d.rexSup.Info().Version)}
 			}
 			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin, more...)
 			d.log.Debug("tried "+bin, "said", said)
@@ -100,7 +113,12 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			return ""
 		},
 		Changed: func() { // the caller may hold the broker's lock
-			go func() { d.logSpecChange(d.Broker.Refresh()) }()
+			go func() {
+				if d.rexSup != nil && d.rexSup.Supervised() {
+					_, _ = d.useRex(d.ctx, setup.RexInUse())
+				}
+				d.logSpecChange(d.Broker.Refresh())
+			}()
 		},
 		Prune: func(name string, keep []string) {
 			if name == setup.Smolvm {
@@ -109,6 +127,12 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			if isDevTool(name) {
 				setup.RemoveDevcontainers(d.ctx, so, name, keep)
+				return
+			}
+			if name == setup.Rex {
+				if d.rexSup.Info().Version != "" { // else what its server runs isn't known yet
+					setup.RemoveRex(d.ctx, so, keep)
+				}
 				return
 			}
 			setup.RemoveVersions(so, name, keep)

@@ -427,7 +427,8 @@ func TestITCloseVersusExit(t *testing.T) {
 	os.WriteFile(script, []byte(`
 local sid, wid = rex.args.sid, rex.args.wid
 rex.call("session.attach", {session_id=sid})
-rex.call("session.close_window", {session_id=sid, window_id=wid, undoable=true})
+-- Rex 1.0.1 takes undoable, newer ones for how long.
+rex.call("session.close_window", {session_id=sid, window_id=wid, undoable=true, undoable_for_secs=60})
 return rex.call("client.undo_close", {})
 `), 0o600)
 	wid := s.windowOf(ctx, held)

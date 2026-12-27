@@ -522,12 +522,10 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	if s.RexInVM() {
 		s.Toolchain.RexVersion = HostRexVersion()
 		s.Sources["rex_version"] = FromBuiltin
-		switch _, known := RexDebs[s.Toolchain.RexVersion]; {
-		case s.Toolchain.RexVersion == "":
+		if _, known := RexDebs[s.Toolchain.RexVersion]; !known {
+			// None for a newer one: versions of Rex work together, and
+			// rexcheck tries that before the host's is a newer one.
 			s.Toolchain.RexVersion = DefaultRexVersion
-			s.Warnings = append(s.Warnings, "rex: vm: couldn't run rex version on this Mac, so the template pins Rex "+DefaultRexVersion)
-		case !known:
-			s.Warnings = append(s.Warnings, fmt.Sprintf("rex: vm: agentyard has no pinned Linux package for this Mac's Rex %s (it knows %s), so the agent can't start; use rex: host until agentyard is updated", s.Toolchain.RexVersion, strings.Join(knownRex(), ", ")))
 		}
 	}
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))

@@ -44,20 +44,14 @@ func TestRexAndTabsKeys(t *testing.T) {
 	if a.TemplateHash() == b.TemplateHash() {
 		t.Error("rex: vm didn't change the template hash")
 	}
-	// A host Rex version agentyard has no package for: a warning, and no plan.
+	// A newer Rex on the host: the VM keeps the one there's a package for.
 	old := HostRexVersion
 	HostRexVersion = func() string { return "9.9.9" }
 	defer func() { HostRexVersion = old }()
-	a9 := mustResolve(t, m, "a")
-	if a9.Toolchain.RexVersion != "9.9.9" || !strings.Contains(strings.Join(a9.Warnings, "\n"), "no pinned Linux package for this Mac's Rex 9.9.9") {
+	if a9 := mustResolve(t, m, "a"); a9.TemplateHash() != a.TemplateHash() || len(a9.Warnings) != len(a.Warnings) {
 		t.Errorf("rex 9.9.9: %s %v", a9.Toolchain.RexVersion, a9.Warnings)
 	}
-	if a9.TemplateHash() == a.TemplateHash() {
-		t.Error("the Rex version isn't in the template hash")
-	}
-	if _, err := PlanSpawn(a9, Env{Dir: testkit.Abs("/sm"), TZ: "UTC"}); err == nil || !strings.Contains(err.Error(), "no pinned Linux package for Rex 9.9.9") {
-		t.Errorf("plan with an unknown Rex: %v", err)
-	}
+
 }
 
 func TestPlanRexVM(t *testing.T) {

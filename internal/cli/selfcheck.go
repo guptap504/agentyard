@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"github.com/guptap504/agentyard/internal/devcheck"
+	"github.com/guptap504/agentyard/internal/rexcheck"
 	"github.com/guptap504/agentyard/internal/selfcheck"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
@@ -48,6 +49,9 @@ func runCheck(ctx context.Context, name, bin string, more []string, env Env) int
 		}
 		o.Dir, o.Log = home, func(s string) { fmt.Fprintln(env.Stderr, s) }
 		res, err = devcheck.Run(ctx, o)
+	case setup.Rex:
+		res, err = rexcheck.Run(ctx, rexcheck.Options{New: bin, Working: more[0], Server: more[1], Dir: home,
+			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
 	case setup.Smolvm:
 		res, err = smolvmcheck.Run(ctx, smolvmcheck.Options{New: bin, Working: more[0], Template: more[1], Dir: home,
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})

@@ -1,6 +1,7 @@
 package rex
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,11 +30,21 @@ type serverRunner struct {
 	stopConflict    bool
 	failStop        bool
 	stoppedByServer bool
+	version         string // the server's ("": 1.0.1)
+	stdin           string // the last call's
+	broken          bool   // the program itself doesn't run
 }
 
-func (r *serverRunner) Run(_ context.Context, args []string, _ []byte) ([]byte, error) {
+func (r *serverRunner) Run(_ context.Context, args []string, stdin []byte) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.stdin = string(stdin)
+	if r.broken {
+		return nil, &Error{Args: args, Err: errors.New("exit status 126"), Stderr: "exec format error"}
+	}
+	if slices.Equal(args, []string{"version"}) {
+		return []byte("rex 1.0.1\n"), nil
+	}
 	if i := slices.Index(args, "server"); i >= 0 && i+1 < len(args) && args[i+1] == "start" {
 		r.starts = append(r.starts, args)
 		if r.failStart {
@@ -50,7 +61,7 @@ func (r *serverRunner) Run(_ context.Context, args []string, _ []byte) ([]byte, 
 		return fmt.Appendf(nil, `{"instance_id":"i-%d","pid":%d,"session_count":%d,"started_at":"2026-12-22T01:56:04Z"}`, r.pid, r.pid, r.sessions), nil
 	}
 	if slices.Contains(args, "server.version") {
-		return []byte(`{"rex_version":"1.0.1"}`), nil
+		return fmt.Appendf(nil, `{"rex_version":%q}`, cmp.Or(r.version, "1.0.1")), nil
 	}
 	if slices.Contains(args, "server.stop") {
 		r.stops = append(r.stops, args)
@@ -455,5 +466,114 @@ func TestOwnEnsureAtOnce(t *testing.T) {
 	wg.Wait()
 	if kills.Load() != 1 || r.nStarts() != 1 {
 		t.Errorf("ended %d times, started %d", kills.Load(), r.nStarts())
+	}
+}
+
+// A server that can't be started with this rex is with another, once; which
+// version ran is told.
+func TestOwnOther(t *testing.T) {
+	ctx := context.Background()
+	home := ownHome(t)
+	r := &serverRunner{failStart: true, version: "1.2.0"}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	o.alive = func(int) bool { return false }
+	asked, ran := 0, []string{}
+	o.Ran = func(v string) { ran = append(ran, v) }
+	o.Other = func(_ context.Context, why error) bool { asked++; return false }
+	if _, err := o.Ensure(ctx); err == nil || asked != 1 || r.nStarts() != 1 || len(ran) != 0 {
+		t.Errorf("no other: %v, asked %d, starts %d, ran %q", err, asked, r.nStarts(), ran)
+	}
+	o.Other = func(_ context.Context, why error) bool {
+		if !strings.Contains(why.Error(), "cannot listen") {
+			t.Errorf("why: %v", why)
+		}
+		r.set(func(r *serverRunner) { r.failStart, r.version = false, "1.0.1" })
+		return true
+	}
+	if started, err := o.Ensure(ctx); !started || err != nil || !slices.Equal(ran, []string{"1.0.1"}) || o.Info().Version != "1.0.1" {
+		t.Errorf("another: %v %v, ran %q, info %+v", started, err, ran, o.Info())
+	}
+	if b, _ := os.ReadFile(rexhome.InfoFile(home)); !strings.Contains(string(b), `"version":"1.0.1"`) {
+		t.Errorf("written down: %s", b)
+	}
+}
+
+// Every agent is in the server: a rex that doesn't run, or isn't the version
+// for it, never has it ended, however long.
+func TestOwnBrokenRexEndsNoServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the other rex is a shell script")
+	}
+	ctx := context.Background()
+	home := ownHome(t)
+	os.MkdirAll(rexhome.StateDir(home), 0o700)
+	os.WriteFile(rexhome.InfoFile(home), []byte(`{"pid":4242,"version":"1.0.1"}`), 0o600)
+	r := &serverRunner{broken: true}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	now := time.Unix(1000, 0)
+	o.now = func() time.Time { return now }
+	o.alive, o.ours = func(int) bool { return true }, func(int, string) bool { return true }
+	kills, asked := 0, 0
+	o.kill = func(int) error { kills++; return nil }
+	o.Other = func(context.Context, error) bool { asked++; return false }
+	for range 5 {
+		now = now.Add(time.Minute)
+		o.Check(ctx)
+	}
+	if kills != 0 || asked == 0 || r.nStarts() != 0 || !strings.Contains(o.Info().Error, "exec format error") {
+		t.Errorf("broken: ended %d, asked %d, starts %d, %+v", kills, asked, r.nStarts(), o.Info())
+	}
+	// It runs, but this server answers only its own version's.
+	r.set(func(r *serverRunner) { r.broken = false })
+	its := filepath.Join(home, "its-rex")
+	os.WriteFile(its, []byte("#!/bin/sh\necho '{\"instance_id\":\"i\",\"pid\":4242}'\n"), 0o755)
+	o.Program = func(v string) string {
+		if v != "1.0.1" {
+			t.Errorf("asked for %q", v)
+		}
+		return its
+	}
+	now = now.Add(time.Hour)
+	o.Check(ctx)
+	if kills != 0 || r.nStarts() != 0 || !strings.Contains(o.Info().Error, "answers its own version's rex (1.0.1)") {
+		t.Errorf("another version's: ended %d, starts %d, %+v", kills, r.nStarts(), o.Info())
+	}
+	// Nobody reaches it: it hangs.
+	os.WriteFile(its, []byte("#!/bin/sh\nexit 4\n"), 0o755)
+	now = now.Add(time.Hour)
+	o.Check(ctx)
+	if kills != 1 || r.nStarts() != 1 {
+		t.Errorf("hung: ended %d, starts %d, %+v", kills, r.nStarts(), o.Info())
+	}
+}
+
+// A server of another version is stopped for the next start only with
+// nothing in it.
+func TestOwnRenew(t *testing.T) {
+	ctx := context.Background()
+	home := ownHome(t)
+	r := &serverRunner{up: true, version: "1.0.1"}
+	o := New(WithRunner(r), WithServer(rexhome.Addr(home))).Own(home)
+	o.alive = func(int) bool { return false }
+	o.Renew(ctx, "1.0.1")
+	if len(r.stops) != 0 {
+		t.Error("the right version was stopped")
+	}
+	r.sessions = 1
+	if o.Renew(ctx, "1.2.0"); len(r.stops) != 0 || !r.up {
+		t.Error("one with a session was stopped")
+	}
+	r.sessions, r.stopConflict = 0, true
+	if o.Renew(ctx, "1.2.0"); len(r.stops) != 1 || !r.up || !strings.Contains(strings.Join(r.stops[0], " ")+" "+r.stdin, "if_idle\":true") {
+		t.Errorf("one with a client: %q %q", r.stops, r.stdin)
+	}
+	r.stopConflict = false
+	if o.Renew(ctx, "1.2.0"); r.up {
+		t.Error("an empty one goes on")
+	}
+	r2 := &serverRunner{up: true}
+	New(WithRunner(r2), WithServer("unix:///tmp/x/rx.sock")).Own(home).Renew(ctx, "1.2.0")
+	if len(r2.stops) != 0 {
+		t.Error("a server that isn't the home's was stopped")
 	}
 }

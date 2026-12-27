@@ -4,9 +4,10 @@
 // harness with a stand-in for the model (internal/selfcheck), smolvm with a
 // microVM of its own (internal/smolvmcheck). What passes is what agents use from
 // their next start; what fails is left alone until there's a newer one, and
-// agents stay on the version they have. The version built into agentyard is
-// what they use until one has passed here. A version that passed and then
-// can't start for real is left the same way, once.
+// agents stay on the version they have. A version that passed and then can't
+// start for real gives way to the last one that an agent ran here. The
+// version built into agentyard is only what a new machine starts with, and
+// what's left when nothing has worked: an update of agentyard moves no agent.
 //
 // The record is a file in the agentyard home (File), which every agentyard
 // program reads at its start (Load) and only the daemon writes. No agent can
@@ -48,10 +49,10 @@ type record struct {
 	Failed *Failed         `json:"failed,omitempty"`
 	// Kept: the user chose InUse, and newer ones aren't tried.
 	Kept bool `json:"kept,omitempty"`
-	// Passed are the last versions that passed here, the newest last: they
-	// aren't tried again.
+	// Passed are the last versions that passed here or were in use, the
+	// latest last: they aren't tried again.
 	Passed []harness.Release `json:"passed,omitempty"`
-	Worked []string          `json:"worked,omitempty"` // versions an agent started with here
+	Worked []string          `json:"worked,omitempty"` // versions an agent started with here, the last one last
 	Looked time.Time         `json:"looked,omitzero"`
 	Next   time.Time         `json:"next,omitzero"` // when to look again
 	Note   string            `json:"note,omitempty"`
@@ -148,18 +149,44 @@ func (r *record) releases() []harness.Release {
 	return slices.DeleteFunc(all, func(rel harness.Release) bool { return rel.Version == "" })
 }
 
-// passed is version, if it passed here or came with agentyard, and hasn't
-// failed since.
+// passed is version, if it passed here or was in use, and hasn't failed
+// since. The one built into agentyard is, until another one is in use: a
+// later agentyard's is tried like any other.
 func (r *record) passed(t Tool, version string) (harness.Release, bool) {
-	if version == "" || r.Failed != nil && r.Failed.Version == version {
+	if version == "" || harness.Older(version, t.Min) || r.Failed != nil && harness.Plain(r.Failed.Version) == harness.Plain(version) {
 		return harness.Release{}, false
 	}
-	for _, rel := range append([]harness.Release{t.BuiltIn, r.InUse, r.Before}, r.Passed...) {
-		if rel.Version == version {
+	known := append([]harness.Release{r.InUse, r.Before}, r.Passed...)
+	if r.InUse.Version == "" {
+		known = append(known, t.BuiltIn)
+	}
+	for _, rel := range known {
+		if rel.Version != "" && harness.Plain(rel.Version) == harness.Plain(version) {
 			return rel, true
 		}
 	}
 	return harness.Release{}, false
+}
+
+// remember adds rel to those that passed.
+func (r *record) remember(rel harness.Release) {
+	r.Passed = append(slices.DeleteFunc(r.Passed, func(p harness.Release) bool { return p.Version == rel.Version }), rel)
+	r.Passed = r.Passed[max(0, len(r.Passed)-10):]
+}
+
+// lastWorking is the version to go back to from version: the last one that
+// an agent ran here, else the newest that passed, else the one built into
+// agentyard (none: that's version itself, or it failed).
+func (r *record) lastWorking(t Tool, version string) (harness.Release, bool) {
+	try := slices.Clone(r.Worked)
+	slices.Reverse(try)
+	for _, v := range append(try, r.choices(t)...) {
+		if rel, ok := r.passed(t, v); ok && harness.Plain(v) != harness.Plain(version) {
+			return rel, true
+		}
+	}
+	b := t.BuiltIn
+	return b, b.Version != "" && harness.Plain(b.Version) != harness.Plain(version) && (r.Failed == nil || r.Failed.Version != b.Version)
 }
 
 // choices are the versions that the user can have agents use, the newest
@@ -201,8 +228,9 @@ func Read(home string, used map[string][]string) []Status {
 	return statuses(load(home), used, func(string) bool { return false })
 }
 
-// apply has this process use r's version. A built-in one that's newer (after
-// an update of agentyard) is used instead, unless it's the one that failed.
+// apply has this process use r's version: the last that worked here, which
+// an update of agentyard with a newer one built in doesn't change (that one
+// is tried first), unless this agentyard can't run it any more.
 func (r *record) apply(t Tool) {
 	for _, rel := range r.releases() {
 		harness.Know(t.Name, rel)
@@ -211,8 +239,8 @@ func (r *record) apply(t Tool) {
 	if r.Failed != nil {
 		bad = r.Failed.Version
 	}
-	if !r.Kept && r.InUse.Version != "" && bad != t.BuiltIn.Version && harness.Older(r.InUse.Version, t.BuiltIn.Version) {
-		r.InUse, r.Before = harness.Release{}, r.InUse
+	if r.InUse.Version != "" && (t.Newest == nil || harness.Older(r.InUse.Version, t.Min)) {
+		r.InUse, r.Before, r.Kept = harness.Release{}, harness.Release{}, false
 	}
 	harness.Use(t.Name, r.InUse.Version)
 	harness.Avoid(t.Name, bad)
@@ -278,7 +306,13 @@ func New(c Config) *Manager {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Manager{c: c, wake: make(chan struct{}, 1), recs: load(c.Home), asked: map[string]*ask{}}
+	recs := load(c.Home)
+	for _, t := range all() { // an update of agentyard knows of a newer one
+		if r := recs[t.Name]; r != nil && harness.Older(t.inUse(), t.BuiltIn.Version) {
+			r.Next = time.Time{}
+		}
+	}
+	return &Manager{c: c, wake: make(chan struct{}, 1), recs: recs, asked: map[string]*ask{}}
 }
 
 // Run looks at the harnesses that are due until ctx ends.
@@ -488,8 +522,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		q.report().OK(name, in.Label+" "+v+" passed its checks here: agents use it from their next start", nil)
 		m.change(name, func(r *record) {
 			r.Failed, r.Next = nil, now.Add(lookEvery)
-			r.Passed = append(slices.DeleteFunc(r.Passed, func(p harness.Release) bool { return p.Version == rel.Version }), rel)
-			r.Passed = r.Passed[max(0, len(r.Passed)-5):]
+			r.remember(rel)
 			if !r.Kept { // the user may have chosen one meanwhile
 				r.use(in, rel)
 			}
@@ -508,6 +541,7 @@ func (r *record) use(t Tool, rel harness.Release) {
 	if r.Before.Version == "" {
 		r.Before = t.BuiltIn
 	}
+	r.remember(r.Before)
 	r.InUse = rel
 }
 
@@ -556,6 +590,9 @@ func (m *Manager) prune(name string) {
 	}
 	m.mu.Lock()
 	keep := []string{t.inUse(), m.rec(name).Before.Version}
+	if last, ok := m.rec(name).lastWorking(t, t.inUse()); ok {
+		keep = append(keep, last.Version)
+	}
 	m.mu.Unlock()
 	m.c.Prune(name, append(keep, m.c.Agents()[name]...))
 }
@@ -629,20 +666,31 @@ func (m *Manager) First(ctx context.Context, name string, rep *progress.Reporter
 
 // Started: an agent runs version of name.
 func (m *Manager) Started(name, version string) {
-	m.mu.Lock()
-	known := version == "" || slices.Contains(m.rec(name).Worked, version)
-	m.mu.Unlock()
-	if !known {
-		m.change(name, func(r *record) {
-			r.Worked = append(r.Worked, version)
-			r.Worked = r.Worked[max(0, len(r.Worked)-5):]
-		})
+	t, ok := get(name)
+	if !ok || version == "" {
+		return
 	}
+	m.mu.Lock()
+	r := m.rec(name)
+	builtIn := r.InUse.Version == "" && harness.Plain(version) == harness.Plain(t.BuiltIn.Version)
+	known := !builtIn && len(r.Worked) > 0 && r.Worked[len(r.Worked)-1] == version
+	m.mu.Unlock()
+	if known {
+		return
+	}
+	m.change(name, func(r *record) {
+		if builtIn { // the next agentyard may have another one built in
+			r.InUse = t.BuiltIn
+		}
+		r.Worked = append(slices.DeleteFunc(r.Worked, func(v string) bool { return v == version }), version)
+		r.Worked = r.Worked[max(0, len(r.Worked)-5):]
+	})
 }
 
 // StartFailed: an agent couldn't start with version of name, for a reason
 // that may be the version's. It returns the version agents use instead from
-// now on, or "": the version has worked here, or there's no other.
+// now on, the last that worked here, or "": this one has worked here, the
+// user chose it, or there's no other.
 func (m *Manager) StartFailed(name, version, why string) string {
 	in, ok := get(name)
 	if !ok || version == "" {
@@ -650,29 +698,28 @@ func (m *Manager) StartFailed(name, version, why string) string {
 	}
 	m.mu.Lock()
 	r, use := m.rec(name), in.inUse()
-	if r.Kept {
+	if r.Kept || slices.Contains(r.Worked, version) || harness.Avoided(name, version) {
 		m.mu.Unlock()
 		return ""
 	}
-	to := r.Before
-	if harness.Plain(version) != harness.Plain(use) {
-		to = harness.Release{Version: use} // the user's own newer one: agentyard's is there
-	} else if to.Version == "" && r.InUse.Version != "" {
-		to = in.BuiltIn
+	mine := harness.Plain(version) == harness.Plain(use) // else it's the user's own newer one
+	to := harness.Release{Version: use}
+	if mine {
+		to, ok = r.lastWorking(in, version)
 	}
-	no := slices.Contains(r.Worked, version) || harness.Avoided(name, version) || to.Version == "" || harness.Plain(to.Version) == harness.Plain(version) ||
-		harness.Avoided(name, to.Version)
+	ok = ok && !harness.Avoided(name, to.Version)
 	m.mu.Unlock()
-	if no {
+	if !ok {
 		return ""
 	}
 	m.c.Log.Warn(in.Label+" "+version+" doesn't start here: agents go back to "+to.Version, "why", why)
 	m.change(name, func(r *record) {
 		full := version
-		if harness.Plain(version) == harness.Plain(use) {
+		if mine {
 			full = use
 			r.InUse, r.Before = to, harness.Release{}
 		}
+		r.Passed = slices.DeleteFunc(r.Passed, func(p harness.Release) bool { return p.Version == full })
 		r.Failed = &Failed{Version: full, Why: why, At: m.c.Now()}
 	})
 	return to.Version

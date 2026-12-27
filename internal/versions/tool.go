@@ -10,7 +10,10 @@ import (
 // and what else registers (Keep).
 type Tool struct {
 	Name, Label string
-	BuiltIn     harness.Release
+	// BuiltIn is what a machine starts with, and Min the oldest that this
+	// agentyard can run ("": any).
+	BuiltIn harness.Release
+	Min     string
 	// Newest asks its publisher (nil: it stays at the built-in version).
 	Newest func(ctx context.Context, get harness.Fetch) (harness.Release, error)
 	// How it's tried, for people.
@@ -30,7 +33,7 @@ func Keep(t Tool) { tools = append(tools, t) }
 
 func toolOf(a harness.Adapter) Tool {
 	in := a.Info()
-	return Tool{Name: in.Name, Label: in.Label, BuiltIn: harness.BuiltIn(in), Newest: in.Newest, How: "with a stand-in for the model"}
+	return Tool{Name: in.Name, Label: in.Label, BuiltIn: harness.BuiltIn(in), Min: in.MinVersion, Newest: in.Newest, How: "with a stand-in for the model"}
 }
 
 func all() []Tool {

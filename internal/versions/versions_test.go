@@ -219,12 +219,19 @@ func TestNewestThatPasses(t *testing.T) {
 			t.Errorf("without a daemon: %+v", got)
 		}
 		r := &record{InUse: release("1.3.1")}
-		r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
+		r.apply(later("2.0.0", "1.0.0"))
+		if got := harness.InUse("one", "2.0.0"); got != "1.3.1" {
+			t.Errorf("after an update of agentyard with 2.0.0, which wasn't tried here: %s", got)
+		}
+		if _, ok := r.passed(later("2.0.0", ""), "2.0.0"); ok {
+			t.Error("the 2.0.0 of an update counts as tried")
+		}
+		r.apply(later("2.0.0", "1.9.0"))
 		if got := harness.InUse("one", "2.0.0"); got != "2.0.0" {
-			t.Errorf("after an update of agentyard with 2.0.0: %s", got)
+			t.Errorf("after one that can't run 1.3.1 any more: %s", got)
 		}
 		r = &record{InUse: release("1.3.1"), Failed: &Failed{Version: "2.0.0"}}
-		r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
+		r.apply(later("2.0.0", ""))
 		if got := harness.InUse("one", "2.0.0"); got != "1.3.1" {
 			t.Errorf("after one with 2.0.0, which failed here: %s", got)
 		}
@@ -249,12 +256,12 @@ func TestFailedThenBuiltIn(t *testing.T) {
 			w.is("one", "1.0.0", Refused, "2.0.0")
 			stop()
 			r := read(w.home)["one"]
-			r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
+			r.apply(later("2.0.0", ""))
 			if got := harness.InUse("one", "2.0.0"); got != "1.0.0" {
 				t.Errorf("it uses %s", got)
 			}
-			r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.1"}})
-			if got := harness.InUse("one", "2.0.1"); got != "2.0.1" {
+			r.apply(later("2.0.1", ""))
+			if got := harness.InUse("one", "2.0.1"); got != "1.0.0" {
 				t.Errorf("with the one after it built in: %s", got)
 			}
 		})
@@ -648,7 +655,7 @@ func TestTriedOnce(t *testing.T) {
 		w.m = New(w.c)
 		w.is("one", "1.1.0", Current, "you keep it")
 		r := read(w.home)["one"]
-		r.apply(Tool{Name: "one", BuiltIn: release("5.0.0")})
+		r.apply(later("5.0.0", ""))
 		if got := harness.InUse("one", "5.0.0"); got != "1.1.0" {
 			t.Errorf("an update of agentyard moved it to %s", got)
 		}
@@ -701,6 +708,84 @@ func TestChooseDuringATry(t *testing.T) {
 		w.is("one", "1.1.0", Current, "up to date")
 		if got := w.tries(); got != "" {
 			t.Errorf("tried %s again", got)
+		}
+	})
+}
+
+// later is an agentyard's "one" with another version built in, and the
+// oldest it can run.
+func later(builtIn, min string) Tool {
+	return Tool{Name: "one", BuiltIn: harness.Release{Version: builtIn}, Min: min,
+		Newest: func(context.Context, harness.Fetch) (harness.Release, error) { return release(builtIn), nil }}
+}
+
+// A version that can't start gives way to the last one an agent ran here,
+// not to the one built into agentyard, nor to one that only passed.
+func TestBackToTheLastThatWorked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		defer w.run()()
+		w.m.Started("one", "1.0.0")
+		next := func(v string, starts bool) {
+			t.Helper()
+			publish("one", v, nil)
+			time.Sleep(25 * time.Hour)
+			w.is("one", v, Current, "")
+			if starts {
+				w.m.Started("one", v)
+			}
+		}
+		next("1.1.0", true)
+		next("1.2.0", false) // no agent started meanwhile
+		next("1.3.0", false)
+		if to := w.m.StartFailed("one", "1.3.0", "x"); to != "1.1.0" {
+			t.Errorf("1.3.0 gives way to %q", to)
+		}
+		w.is("one", "1.1.0", Refused, "1.3.0 didn't start here; agents stay on 1.1.0")
+		next("1.4.0", false)
+		if to := w.m.StartFailed("one", "1.4.0", "x"); to != "1.1.0" {
+			t.Errorf("1.4.0 gives way to %q", to)
+		}
+		// The user went back to an older one, and on again: that's the last.
+		if err := w.m.Choose("one", "1.0.0"); err != nil {
+			t.Fatal(err)
+		}
+		w.m.Started("one", "1.0.0")
+		if err := w.m.Choose("one", ""); err != nil {
+			t.Fatal(err)
+		}
+		next("1.5.0", false)
+		if to := w.m.StartFailed("one", "1.5.0", "x"); to != "1.0.0" {
+			t.Errorf("1.5.0 gives way to %q", to)
+		}
+		// Its folder is kept for that.
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if last := w.did[len(w.did)-1]; !strings.HasPrefix(last, "keep one 1.0.0,") {
+			t.Errorf("%s", last)
+		}
+	})
+}
+
+// What was built in and worked stays in use after an update of agentyard,
+// until the newer one passed here.
+func TestBuiltInAfterAnUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		stop := w.run()
+		w.m.Started("one", "1.0.0")
+		stop()
+		r := read(w.home)["one"]
+		r.apply(later("1.1.0", ""))
+		if got := harness.InUse("one", "1.1.0"); got != "1.0.0" {
+			t.Errorf("the update moved it to %s", got)
+		}
+		if to, ok := r.lastWorking(later("1.1.0", ""), "1.2.0"); !ok || to.Version != "1.0.0" {
+			t.Errorf("back to %+v", to)
+		}
+		// Nothing has worked here yet: the one built in is all there is.
+		if to, ok := (&record{InUse: release("1.2.0")}).lastWorking(later("1.1.0", ""), "1.2.0"); !ok || to.Version != "1.1.0" {
+			t.Errorf("back to %+v", to)
 		}
 	})
 }

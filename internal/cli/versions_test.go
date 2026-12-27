@@ -21,10 +21,10 @@ func TestStatusVersions(t *testing.T) {
 		{Label: "Two", Version: "2.0.0", State: versions.Refused, Failed: &versions.Failed{Version: "2.1.0", Check: "it starts", Why: "exit 1\n\x1b[31mboom"}},
 		{Label: "Three", Version: "3.0.0", State: versions.Waiting, Note: "3.1.0 waits: this computer's battery is low"},
 	})
-	want := `agents: One 1.2.3 (checking 1.3.0)
-        Two 2.0.0 (2.1.0 didn't pass: it starts; agents stay on 2.0.0)
-          exit 1 [31mboom
-        Three 3.0.0 (3.1.0 waits: this computer's battery is low)
+	want := `versions: One 1.2.3 (checking 1.3.0)
+          Two 2.0.0 (2.1.0 didn't pass: it starts; agents stay on 2.0.0)
+            exit 1 [31mboom
+          Three 3.0.0 (3.1.0 waits: this computer's battery is low)
 `
 	if out.String() != want {
 		t.Errorf("%s\nwant\n%s", out.String(), want)

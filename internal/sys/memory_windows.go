@@ -21,3 +21,6 @@ func memoryNow() (Memory, bool) {
 	}
 	return Memory{Free: int64(s.availPage), Total: int64(s.totalPage)}, true
 }
+
+// MemoryShort is for a Mac: MemoryNow tells here.
+func MemoryShort() bool { return false }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
@@ -14,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/smolvmcheck"
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/versions"
 )
@@ -33,9 +35,16 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 			if d.Broker == nil {
 				return nil
 			}
-			return d.Broker.HarnessVersions()
+			used := d.Broker.HarnessVersions()
+			if setup.ToolPath(d.o.Dir, setup.Smolvm) != "" && d.Broker.RunsVMs() {
+				used[setup.Smolvm] = nil // what a microVM runs under is seen as it's removed
+			}
+			return used
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
+			if name == setup.Smolvm {
+				return setup.InstallSmolvm(ctx, so, rep, version)
+			}
 			return setup.InstallVersion(ctx, so, rep, name, version)
 		},
 		Try: func(ctx context.Context, name, bin string) (versions.Result, error) {
@@ -43,11 +52,24 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 			if err != nil {
 				return versions.Result{}, err
 			}
-			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin)
+			var more []string
+			if name == setup.Smolvm {
+				working, err := filepath.EvalSymlinks(setup.ToolPath(d.o.Dir, setup.Smolvm))
+				if err != nil {
+					return versions.Result{}, err
+				}
+				more = []string{working, d.anyTemplate()}
+			}
+			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin, more...)
 			d.log.Debug("tried "+bin, "said", said)
 			return res, err
 		},
-		Hold: func() string {
+		Hold: func(name string) string {
+			if name == setup.Smolvm {
+				if why := smolvmcheck.Hold(d.anyTemplate(), d.o.Dir); why != "" {
+					return why
+				}
+			}
 			if free, err := disk.Free(d.o.Dir); err == nil && free < tryRoom {
 				return fmt.Sprintf("trying it needs %s of free disk space, and there's %s", disk.Human(tryRoom), disk.Human(free))
 			}
@@ -60,6 +82,10 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 			go func() { d.logSpecChange(d.Broker.Refresh()) }()
 		},
 		Prune: func(name string, keep []string) {
+			if name == setup.Smolvm {
+				setup.RemoveSmolvm(d.ctx, so, keep)
+				return
+			}
 			setup.RemoveVersions(so, name, keep)
 			in := sandboxes()
 			in.Size = func(string) int64 { return 0 } // nobody asks
@@ -73,6 +99,18 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 			}).Do(d.ctx)
 		},
 	})
+}
+
+// anyTemplate is the newest template built in this home ("": none).
+func (d *Daemon) anyTemplate() (newest string) {
+	var at time.Time
+	all, _ := filepath.Glob(filepath.Join(d.o.Dir, "templates", "*.smolmachine"))
+	for _, f := range all {
+		if fi, err := os.Stat(f); err == nil && fi.ModTime().After(at) {
+			newest, at = f, fi.ModTime()
+		}
+	}
+	return newest
 }
 
 // cleanInputs is what clean looks at on this daemon's machine.

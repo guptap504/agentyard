@@ -20,26 +20,21 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
-// ensureSmolvm finds smolvm at the pinned version (runtime/bin, then the
-// PATH), else installs the pinned release into runtime/smolvm-<version>.
+// ensureSmolvm finds the version of smolvm in use (runtime/bin, then the
+// PATH), else installs it into runtime/smolvm-<version>.
 func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
 	rep.Begin(StepSmolvm)
-	version := func(path string) string {
-		out, err := o.Run(ctx, path, "--version")
-		if err != nil {
-			return ""
-		}
-		return strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ")
-	}
+	version := func(path string) string { return smolvmSays(ctx, o, path) }
+	want := SmolvmInUse()
 	ours := toolPath(o.GOOS, o.Home, "smolvm")
-	if v := version(ours); ours != "" && v == SmolvmVersion {
+	if v := version(ours); ours != "" && v == want {
 		target := linkedTarget(o.GOOS, o.Home, "smolvm")
 		t := &Tool{Path: ours, Version: v, Source: sourceOf(o.Home, target)}
 		rep.OK(StepSmolvm, "smolvm "+v+" ("+t.Source+")", map[string]any{"path": target})
 		return t, nil
 	}
 	if p, err := o.LookPath("smolvm"); err == nil {
-		if v := version(p); v == SmolvmVersion {
+		if v := version(p); v == want {
 			if !install {
 				rep.Info(StepSmolvm, "smolvm "+v+" at "+p+": setup will use it", nil)
 				return nil, ErrMissing
@@ -54,45 +49,26 @@ func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, instal
 			rep.OK(StepSmolvm, "smolvm "+v+", already installed at "+p, map[string]any{"path": target})
 			return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: v, Source: p}, nil
 		} else if v != "" {
-			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version agentyard is tested with (%s): it's left as it is, and agentyard uses its own", v, p, SmolvmVersion), nil)
+			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version agentyard uses (%s): it's left as it is, and agentyard uses its own", v, p, want), nil)
 		}
 	}
-	a, ok := o.SmolvmAssets[o.platform()]
+	a, ok := o.smolvmAsset(want)
 	if !ok {
 		return nil, fmt.Errorf("no smolvm release for %s", o.platform())
 	}
 	if !install {
-		rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s will be downloaded (%s)", SmolvmVersion, mb(a.Size)), nil)
+		rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s will be downloaded (%s)", want, mb(a.Size)), nil)
 		return nil, ErrMissing
 	}
-	dir := filepath.Join(Dir(o.Home), "smolvm-"+SmolvmVersion)
-	rep.Start(StepSmolvm, fmt.Sprintf("downloading smolvm %s (%s)", SmolvmVersion, mb(a.Size)), map[string]any{"url": a.URL})
-	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepSmolvm, "downloading smolvm "+SmolvmVersion, a.Size, nil))
+	bin, err := installSmolvm(ctx, o, rep, want, a)
 	if err != nil {
 		return nil, err
-	}
-	defer os.Remove(file)
-	unpack := untarGz
-	if strings.HasSuffix(a.URL, ".zip") {
-		unpack = unzip
-	}
-	if err := unpack(file, dir, 1); err != nil {
-		return nil, fmt.Errorf("unpacking %s: %w", filepath.Base(a.URL), err)
-	}
-	bin := filepath.Join(dir, exe(o.GOOS, "smolvm"))
-	if o.GOOS == "darwin" {
-		if err := checkSigned(ctx, o, filepath.Join(dir, "smolvm-bin"), ""); err != nil {
-			return nil, err
-		}
-	}
-	if v := version(bin); v != SmolvmVersion {
-		return nil, fmt.Errorf("the unpacked smolvm reports %q, not %s", v, SmolvmVersion)
 	}
 	if err := link(o.GOOS, o.Home, "smolvm", bin); err != nil {
 		return nil, err
 	}
-	rep.OK(StepSmolvm, "smolvm "+SmolvmVersion+" installed in "+dir, map[string]any{"path": bin})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: SmolvmVersion, Source: installedByAgentyard}, nil
+	rep.OK(StepSmolvm, "smolvm "+want+" installed in "+filepath.Dir(bin), map[string]any{"path": bin})
+	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: want, Source: installedByAgentyard}, nil
 }
 
 // ensureRex finds Superlogical's rex (runtime/bin, the PATH, Rex.app),

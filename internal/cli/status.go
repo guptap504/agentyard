@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/update"
 	"github.com/guptap504/agentyard/internal/versions"
 	"io"
@@ -170,6 +171,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 			used[s.Harness] = nil
 		}
 	}
+	if setup.ToolPath(env.dir(), setup.Smolvm) != "" {
+		used[setup.Smolvm] = nil
+	}
 	st.Versions = versions.Read(env.dir(), used)
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})
@@ -239,16 +243,16 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 	writeTasks(w, st)
 }
 
-// writeVersions is each harness's version here, and whether it's the newest.
+// writeVersions is each harness's version here, and smolvm's, and whether it's the newest.
 func writeVersions(w io.Writer, vs []versions.Status) {
 	for i, v := range vs {
-		head := "agents:"
+		head := "versions:"
 		if i > 0 {
-			head = "       "
+			head = "         "
 		}
 		fmt.Fprintf(w, "%s %s %s (%s)\n", head, v.Label, harness.Plain(v.Version), v.Text())
 		if v.State == versions.Refused && v.Failed.Why != "" {
-			fmt.Fprintf(w, "          %s\n", oneLineOf(v.Failed.Why))
+			fmt.Fprintf(w, "            %s\n", oneLineOf(v.Failed.Why))
 		}
 	}
 }

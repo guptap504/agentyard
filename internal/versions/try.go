@@ -28,10 +28,10 @@ const tryFor = 6 * time.Minute
 // for a daemon that finds what one before it couldn't clear away.
 const tryNote = "check.dir"
 
-// Try runs agentyard guest check, exe, on harness name's program bin, in a
+// Try runs agentyard guest check, exe, on program bin of the Tool name, in a
 // process and a home folder of its own, and returns what it found and what
 // it said on the way. An error means that it couldn't be tried.
-func Try(ctx context.Context, home, exe, name, bin string) (res Result, said string, err error) {
+func Try(ctx context.Context, home, exe, name, bin string, more ...string) (res Result, said string, err error) {
 	Sweep(ctx, home)
 	base := ""
 	if runtime.GOOS != "windows" {
@@ -53,7 +53,7 @@ func Try(ctx context.Context, home, exe, name, bin string) (res Result, said str
 
 	ctx, cancel := context.WithTimeoutCause(ctx, tryFor, fmt.Errorf("it took more than %s", tryFor))
 	defer cancel()
-	cmd := sys.CommandContext(ctx, exe, "guest", "check", name, bin)
+	cmd := sys.CommandContext(ctx, exe, append([]string{"guest", "check", name, bin}, more...)...)
 	cmd.Dir, cmd.Env = dir, tryEnv(dir, os.Environ())
 	var out, log bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &log
@@ -97,6 +97,11 @@ func Sweep(ctx context.Context, home string) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		_, _ = rex.New(rex.WithServer(rexhome.Server(at, ""))).Own(at).StopAll(ctx) // its agent ends with it
+	}
+	for _, t := range tools {
+		if t.End != nil {
+			t.End(ctx, dir)
+		}
 	}
 	for range 20 { // Windows keeps a running program's files a moment longer
 		if err = os.RemoveAll(dir); err == nil {

@@ -961,13 +961,13 @@ func TestSpawnGetsSmolvmFirst(t *testing.T) {
 	var h *harness
 	fail := false
 	h = newHarness(t, func(_ *harness, c *Config) {
-		c.VMTool = func(ctx context.Context, rep *progress.Reporter) error {
+		c.VMTool = func(ctx context.Context, rep *progress.Reporter) (string, error) {
 			calls++
 			builtBefore = len(h.tpl.Builds())
 			if fail {
-				return errors.New("no network for the smolvm download")
+				return "", errors.New("no network for the smolvm download")
 			}
-			return nil
+			return "1.45.1", nil
 		}
 	})
 	h.up("frontend")
@@ -1026,9 +1026,9 @@ func TestVMToolBeforeThePlan(t *testing.T) {
 	was := spec.SmolvmBin()
 	defer spec.SetSmolvmBin(was)
 	h := newHarness(t, func(_ *harness, c *Config) {
-		c.VMTool = func(context.Context, *progress.Reporter) error {
+		c.VMTool = func(context.Context, *progress.Reporter) (string, error) {
 			spec.SetSmolvmBin("/home/you/.agentyard/runtime/smolvm-1/smolvm")
-			return nil
+			return "1", nil
 		}
 	})
 	h.up("backend")

@@ -1,7 +1,8 @@
-// Package versions keeps each harness at its newest version that works on
-// this machine. The daemon asks each publisher once a day what the newest
-// is, downloads it beside the one in use, and tries it with a stand-in for
-// the model (Try, internal/selfcheck). What passes is what agents use from
+// Package versions keeps each harness, and smolvm, at its newest version
+// that works on this machine. The daemon asks each publisher once a day what
+// the newest is, downloads it beside the one in use, and tries it (Try): a
+// harness with a stand-in for the model (internal/selfcheck), smolvm with a
+// microVM of its own (internal/smolvmcheck). What passes is what agents use from
 // their next start; what fails is left alone until there's a newer one, and
 // agents stay on the version they have. The version built into agentyard is
 // what they use until one has passed here. A version that passed and then
@@ -110,7 +111,7 @@ func read(home string) map[string]*record {
 		return map[string]*record{}
 	}
 	for name, r := range out {
-		if _, ok := harness.Get(name); !ok || r == nil || !r.sound() {
+		if _, ok := get(name); !ok || r == nil || !r.sound() {
 			delete(out, name)
 		}
 	}
@@ -132,12 +133,11 @@ func Load(home string) { load(home) }
 
 func load(home string) map[string]*record {
 	recs := read(home)
-	for _, a := range harness.All() {
-		in := a.Info()
-		if r := recs[in.Name]; r != nil {
-			r.apply(in)
+	for _, t := range all() {
+		if r := recs[t.Name]; r != nil {
+			r.apply(t)
 		} else {
-			(&record{}).apply(in)
+			(&record{}).apply(t)
 		}
 	}
 	return recs
@@ -151,21 +151,21 @@ func Read(home string, used map[string][]string) []Status {
 
 // apply has this process use r's version. A built-in one that's newer (after
 // an update of agentyard) is used instead, unless it's the one that failed.
-func (r *record) apply(in harness.Info) {
+func (r *record) apply(t Tool) {
 	for _, rel := range []harness.Release{r.InUse, r.Before, r.Newest} {
 		if rel.Version != "" {
-			harness.Know(in.Name, rel)
+			harness.Know(t.Name, rel)
 		}
 	}
 	bad := ""
 	if r.Failed != nil {
 		bad = r.Failed.Version
 	}
-	if r.InUse.Version != "" && bad != in.Version && harness.Older(r.InUse.Version, in.Version) {
+	if r.InUse.Version != "" && bad != t.BuiltIn.Version && harness.Older(r.InUse.Version, t.BuiltIn.Version) {
 		r.InUse, r.Before = harness.Release{}, r.InUse
 	}
-	harness.Use(in.Name, r.InUse.Version)
-	harness.Avoid(in.Name, bad)
+	harness.Use(t.Name, r.InUse.Version)
+	harness.Avoid(t.Name, bad)
 }
 
 // Config is what a Manager works with.
@@ -179,8 +179,8 @@ type Config struct {
 	// returns its program; Try tries it.
 	Install func(ctx context.Context, rep *progress.Reporter, name, version string) (bin string, err error)
 	Try     func(ctx context.Context, name, bin string) (Result, error)
-	// Hold is why nothing can be tried now ("": it can).
-	Hold func() string
+	// Hold is why name can't be tried now ("": it can).
+	Hold func(name string) string
 	// Changed: what agents use of a harness is another version. Shown: what
 	// Status says changed.
 	Changed, Shown func()
@@ -278,16 +278,16 @@ func (m *Manager) next() (string, *ask) {
 	used := m.c.Agents()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, a := range harness.All() {
-		name := a.Info().Name
+	for _, t := range all() {
+		name := t.Name
 		if q := m.asked[name]; q != nil {
 			delete(m.asked, name)
 			m.doing = name
 			return name, q
 		}
 	}
-	for _, a := range harness.All() {
-		name := a.Info().Name
+	for _, t := range all() {
+		name := t.Name
 		if _, ok := used[name]; ok && !m.c.Now().Before(m.rec(name).Next) {
 			m.doing = name
 			return name, nil
@@ -308,12 +308,12 @@ func (m *Manager) rec(name string) *record {
 
 // change changes name's record, uses it and writes it.
 func (m *Manager) change(name string, f func(r *record)) {
-	a, _ := harness.Get(name)
-	was := harness.VersionOf(a)
+	t, _ := get(name)
+	was := t.inUse()
 	m.mu.Lock()
 	r := m.rec(name)
 	f(r)
-	r.apply(a.Info())
+	r.apply(t)
 	b, err := json.MarshalIndent(m.recs, "", "  ")
 	if err == nil {
 		err = sys.WriteAtomic(filepath.Join(m.c.Home, File), append(b, '\n'), 0o600)
@@ -322,7 +322,7 @@ func (m *Manager) change(name string, f func(r *record)) {
 	if err != nil {
 		m.c.Log.Warn("couldn't write down which versions agents use", "error", err)
 	}
-	if harness.VersionOf(a) != was && m.c.Changed != nil {
+	if t.inUse() != was && m.c.Changed != nil {
 		m.c.Changed()
 	}
 	m.shown()
@@ -337,8 +337,8 @@ func (m *Manager) shown() {
 // look asks what the newest version of name is, and tries it if it's newer
 // than what agents use.
 func (m *Manager) look(ctx context.Context, name string, q *ask) {
-	a, _ := harness.Get(name)
-	in, now := a.Info(), m.c.Now()
+	in, _ := get(name)
+	now := m.c.Now()
 	if in.Newest == nil {
 		m.change(name, func(r *record) { r.Next = now.Add(lookEvery) })
 		return
@@ -360,11 +360,11 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 			next = retryIn
 		}
 		m.c.Log.Info("couldn't look for a newer "+in.Label, "error", err)
-		q.report().Info(name, "couldn't look for a newer "+in.Label+": starting with "+harness.Plain(harness.VersionOf(a)), nil)
+		q.report().Info(name, "couldn't look for a newer "+in.Label+": starting with "+harness.Plain(in.inUse()), nil)
 		m.change(name, func(r *record) { r.Next, r.Note = now.Add(next), "couldn't look for a newer one: "+err.Error() })
 		return
 	}
-	use := harness.VersionOf(a)
+	use := in.inUse()
 	failed := false
 	m.change(name, func(r *record) {
 		// Not again before a while: a try that takes this computer down isn't
@@ -380,7 +380,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		return
 	}
 	v := harness.Plain(rel.Version)
-	if why := m.c.Hold(); why != "" {
+	if why := m.c.Hold(name); why != "" {
 		wait(retryIn, v+" waits: "+why)
 		return
 	}
@@ -393,16 +393,16 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		wait(lookEvery, "couldn't install "+v+": "+err.Error())
 		return
 	}
-	q.report().Start(name, "trying "+in.Label+" "+v+" here, with a stand-in for the model", nil)
-	res, err := m.try(ctx, name, bin)
+	q.report().Start(name, "trying "+in.Label+" "+v+" here"+how(in), nil)
+	res, err := m.try(ctx, in, bin)
 	if ctx.Err() != nil {
 		return
 	}
-	if err == nil && res.Failed != "" {
+	if err == nil && res.Failed != "" && !in.Sure {
 		// Is it the version, or this machine now? The one in use says.
 		var have Result
 		if bin, err = m.c.Install(ctx, q.report(), name, use); err == nil {
-			have, err = m.try(ctx, name, bin)
+			have, err = m.try(ctx, in, bin)
 		}
 		if ctx.Err() != nil {
 			return
@@ -421,7 +421,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		q.report().Info(name, fmt.Sprintf("%s %s didn't pass: %s; agents stay on %s", in.Label, v, res.Failed, harness.Plain(use)), nil)
 		m.change(name, func(r *record) {
 			if r.InUse.Version == "" { // the next agentyard may have rel built in
-				r.InUse = harness.BuiltIn(in)
+				r.InUse = in.BuiltIn
 			}
 			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(lookEvery)
 		})
@@ -431,7 +431,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		m.change(name, func(r *record) {
 			r.Before = r.InUse
 			if r.Before.Version == "" {
-				r.Before = harness.BuiltIn(in)
+				r.Before = in.BuiltIn
 			}
 			r.InUse, r.Failed, r.Next = rel, nil, now.Add(lookEvery)
 		})
@@ -440,10 +440,10 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 }
 
 // try tries a program, twice if it fails: a machine that's busy may be slow.
-func (m *Manager) try(ctx context.Context, name, bin string) (Result, error) {
-	res, err := m.c.Try(ctx, name, bin)
-	if ctx.Err() == nil && (err != nil || res.Failed != "") {
-		res, err = m.c.Try(ctx, name, bin)
+func (m *Manager) try(ctx context.Context, t Tool, bin string) (Result, error) {
+	res, err := m.c.Try(ctx, t.Name, bin)
+	if ctx.Err() == nil && !t.Sure && (err != nil || res.Failed != "") {
+		res, err = m.c.Try(ctx, t.Name, bin)
 	}
 	return res, err
 }
@@ -453,12 +453,12 @@ func (m *Manager) prune(name string) {
 	if m.c.Prune == nil {
 		return
 	}
-	a, ok := harness.Get(name)
+	t, ok := get(name)
 	if !ok {
 		return
 	}
 	m.mu.Lock()
-	keep := []string{harness.VersionOf(a), m.rec(name).Before.Version}
+	keep := []string{t.inUse(), m.rec(name).Before.Version}
 	m.mu.Unlock()
 	m.c.Prune(name, append(keep, m.c.Agents()[name]...))
 }
@@ -472,10 +472,10 @@ func (m *Manager) Ask(name string) error {
 		for n := range m.c.Agents() {
 			names = append(names, n)
 		}
-	} else if a, ok := harness.Get(name); !ok {
+	} else if t, ok := get(name); !ok {
 		return fmt.Errorf("no coding agent %q", name)
 	} else {
-		names[0] = a.Info().Name
+		names[0] = t.Name
 	}
 	for _, n := range names {
 		m.ask(n, true, nil)
@@ -504,11 +504,11 @@ func (m *Manager) ask(name string, again bool, rep *progress.Reporter) *ask {
 // First is for the first start of a new agent: it has the newest version if
 // that can be had in a while, so it isn't one to restart a minute later.
 func (m *Manager) First(ctx context.Context, name string, rep *progress.Reporter) {
-	a, ok := harness.Get(name)
-	if !ok || a.Info().Newest == nil {
+	in, ok := get(name)
+	if !ok || in.Newest == nil {
 		return
 	}
-	name = a.Info().Name
+	name = in.Name
 	m.mu.Lock()
 	r := m.rec(name)
 	now := m.c.Now()
@@ -517,7 +517,7 @@ func (m *Manager) First(ctx context.Context, name string, rep *progress.Reporter
 	if recent {
 		return
 	}
-	rep.Info(name, "looking for the newest "+a.Info().Label, nil)
+	rep.Info(name, "looking for the newest "+in.Label, nil)
 	q := m.ask(name, false, rep)
 	defer q.leave()
 	t := time.NewTimer(waitFor)
@@ -525,7 +525,7 @@ func (m *Manager) First(ctx context.Context, name string, rep *progress.Reporter
 	select {
 	case <-q.done:
 	case <-t.C:
-		rep.Info(name, "the newest "+a.Info().Label+" isn't ready yet: starting with "+harness.Plain(harness.VersionOf(a)), nil)
+		rep.Info(name, "the newest "+in.Label+" isn't ready yet: starting with "+harness.Plain(in.inUse()), nil)
 	case <-ctx.Done():
 	}
 }
@@ -547,18 +547,17 @@ func (m *Manager) Started(name, version string) {
 // that may be the version's. It returns the version agents use instead from
 // now on, or "": the version has worked here, or there's no other.
 func (m *Manager) StartFailed(name, version, why string) string {
-	a, ok := harness.Get(name)
+	in, ok := get(name)
 	if !ok || version == "" {
 		return ""
 	}
-	in := a.Info()
 	m.mu.Lock()
-	r, use := m.rec(name), harness.VersionOf(a)
+	r, use := m.rec(name), in.inUse()
 	to := r.Before
 	if harness.Plain(version) != harness.Plain(use) {
 		to = harness.Release{Version: use} // the user's own newer one: agentyard's is there
 	} else if to.Version == "" && r.InUse.Version != "" {
-		to = harness.BuiltIn(in)
+		to = in.BuiltIn
 	}
 	no := slices.Contains(r.Worked, version) || harness.Avoided(name, version) || to.Version == "" || harness.Plain(to.Version) == harness.Plain(version) ||
 		harness.Avoided(name, to.Version)
@@ -588,16 +587,15 @@ func (m *Manager) Status() []Status {
 
 func statuses(recs map[string]*record, used map[string][]string, busy func(string) bool) []Status {
 	out := []Status{}
-	for _, a := range harness.All() {
-		in := a.Info()
-		if _, ok := used[in.Name]; !ok {
+	for _, in := range all() {
+		if _, ok := used[in.Name]; !ok || in.Newest == nil {
 			continue
 		}
 		r := recs[in.Name]
 		if r == nil {
 			r = &record{}
 		}
-		s := Status{Harness: in.Name, Label: in.Label, Version: harness.VersionOf(a), State: Current, Note: r.Note, Looked: r.Looked}
+		s := Status{Harness: in.Name, Label: in.Label, Version: in.inUse(), State: Current, Note: r.Note, Looked: r.Looked}
 		if harness.Older(s.Version, r.Newest.Version) {
 			s.Newest = r.Newest.Version
 		}
@@ -614,4 +612,12 @@ func statuses(recs map[string]*record, used map[string][]string, busy func(strin
 		out = append(out, s)
 	}
 	return out
+}
+
+// how says how t is tried.
+func how(t Tool) string {
+	if t.How == "" {
+		return ""
+	}
+	return ", " + t.How
 }

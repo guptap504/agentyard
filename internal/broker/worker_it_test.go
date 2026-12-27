@@ -37,6 +37,7 @@ import (
 
 func TestITEphemeral(t *testing.T) {
 	testkit.RequireIT(t)
+	itLauncher(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}

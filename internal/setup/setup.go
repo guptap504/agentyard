@@ -52,19 +52,11 @@ type asset struct {
 // smolvmAssets are smolvm's release tarballs, by GOOS/GOARCH (the SHA-256s
 // from the release's checksums.sha256).
 var smolvmAssets = map[string]asset{
-	"darwin/arm64": {smolvmURL("darwin-arm64"), "585f411a30c39bbaa7bc918608050307a1116cf80fb8ad06f21056b61d6c047e", 48354783},
-	"linux/arm64":  {smolvmURL("linux-arm64"), "f8f453c5aebadf64f65b533ff0657cae81c5dcf41e998ee852d9720c2763491b", 57156069},
-	"linux/amd64":  {smolvmURL("linux-x86_64"), "358ec05f60c112beecfa13fa715eaedb638c5f9c2556b18f9c1f417e84d76999", 59833021},
+	"darwin/arm64": {smolvmURL(SmolvmVersion, "darwin/arm64"), "585f411a30c39bbaa7bc918608050307a1116cf80fb8ad06f21056b61d6c047e", 48354783},
+	"linux/arm64":  {smolvmURL(SmolvmVersion, "linux/arm64"), "f8f453c5aebadf64f65b533ff0657cae81c5dcf41e998ee852d9720c2763491b", 57156069},
+	"linux/amd64":  {smolvmURL(SmolvmVersion, "linux/amd64"), "358ec05f60c112beecfa13fa715eaedb638c5f9c2556b18f9c1f417e84d76999", 59833021},
 	// A zip: smolvm.exe with its DLLs, guest root and disk templates.
-	"windows/amd64": {smolvmURL("windows-x86_64"), "03cc2dc909a471e875d47ddf52301106056577dad9406b57f2bf20ec55ff2855", 47884520},
-}
-
-func smolvmURL(platform string) string {
-	ext := ".tar.gz"
-	if strings.HasPrefix(platform, "windows") {
-		ext = ".zip"
-	}
-	return "https://github.com/smol-machines/smolvm/releases/download/v" + SmolvmVersion + "/smolvm-" + SmolvmVersion + "-" + platform + ext
+	"windows/amd64": {smolvmURL(SmolvmVersion, "windows/amd64"), "03cc2dc909a471e875d47ddf52301106056577dad9406b57f2bf20ec55ff2855", 47884520},
 }
 
 // rexAssets are Superlogical's own packages: the notarized app on macOS,
@@ -521,14 +513,14 @@ func smolvmInUse(goos, home string) bool {
 func smolvmLater(ctx context.Context, o Options) string {
 	when := "an agent's first start in a microVM sets it up"
 	if p, err := o.LookPath("smolvm"); err == nil {
-		if out, err := o.Run(ctx, p, "--version"); err == nil && strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ") == SmolvmVersion {
-			return fmt.Sprintf("smolvm %s: %s, with the one at %s", SmolvmVersion, when, p)
+		if out, err := o.Run(ctx, p, "--version"); err == nil && strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ") == SmolvmInUse() {
+			return fmt.Sprintf("smolvm %s: %s, with the one at %s", SmolvmInUse(), when, p)
 		}
 	}
-	if a, ok := o.SmolvmAssets[o.platform()]; ok {
-		return fmt.Sprintf("smolvm %s: %s (a %s download)", SmolvmVersion, when, mb(a.Size))
+	if a, ok := o.smolvmAsset(SmolvmInUse()); ok {
+		return fmt.Sprintf("smolvm %s: %s (a %s download)", SmolvmInUse(), when, mb(a.Size))
 	}
-	return "smolvm " + SmolvmVersion + ": " + when
+	return "smolvm " + SmolvmInUse() + ": " + when
 }
 
 // EnsureHostHarness gets the program of harness name that unisolated agents
@@ -644,7 +636,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 		t, err := ensureSmolvm(ctx, o, rep, install)
 		if err != nil {
 			if !errors.Is(err, ErrMissing) {
-				rep.Fail(StepSmolvm, "smolvm "+SmolvmVersion+": "+err.Error(), err, "", nil)
+				rep.Fail(StepSmolvm, "smolvm "+SmolvmInUse()+": "+err.Error(), err, "", nil)
 				return m, err
 			}
 			missing = true

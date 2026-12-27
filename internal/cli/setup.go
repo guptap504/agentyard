@@ -8,6 +8,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 // runSetup is `agentyard setup [--check]`: install what agentyard runs on
@@ -43,6 +44,7 @@ func runSetup(ctx context.Context, args []string, env Env) error {
 		return err
 	}
 	rep := progress.NewReporter(progress.SinkFunc(r.Event), "setup", progress.OpSetup, nil)
+	versions.Load(env.dir()) // the smolvm in use may be a newer one
 	o := setup.Options{Home: env.dir(), User: env.UserHome}
 	var m setup.Manifest
 	if *check {

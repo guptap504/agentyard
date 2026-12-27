@@ -190,3 +190,55 @@ func TestUpdateAtTheNextRestart(t *testing.T) {
 		t.Errorf("after the restart: %+v, looked %d times", l, f.firsts)
 	}
 }
+
+// A new smolvm that can't start an agent's microVM, twice in a row, gives
+// way to the one before it. One failure, or the network's, isn't its own.
+func TestNewSmolvmDoesntStart(t *testing.T) {
+	for _, c := range []struct {
+		name, why string
+		back      bool
+	}{
+		{"its own", "smolvm machine create: panicked at 'no field'", true},
+		{"the network", "smolvm machine create: getaddrinfo ENOTFOUND example.com", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var log eventLog
+			f := &fakeVersions{back: "1.45.1"}
+			t.Cleanup(func() { hn.Use("smolvm", "") })
+			hn.Use("smolvm", "1.46.0")
+			h := newHarness(t, withEvents(&log), withVersions(t, f), func(_ *harness, cfg *Config) {
+				cfg.VMTool = func(context.Context, *progress.Reporter) (string, error) { return hn.InUse("smolvm", "1.45.1"), nil }
+			})
+			h.claude("backend")
+			h.vm.Fail["create"] = errors.New(c.why) // once
+			if err := h.b.Up("backend"); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "a failed start", func() bool { h.advance(200 * time.Millisecond); return h.creates("backend-agent") == 1 })
+			if _, failed := f.did(); len(failed) != 0 {
+				t.Fatalf("one failure is the version's: %q", failed)
+			}
+			h.vm.Fail["create"] = errors.New(c.why)
+			h.advance(35 * time.Second)
+			if !c.back {
+				if _, failed := f.did(); len(failed) != 0 {
+					t.Errorf("failed %q", failed)
+				}
+				return
+			}
+			eventually(t, "going back", func() bool { h.advance(200 * time.Millisecond); _, failed := f.did(); return len(failed) == 1 })
+			eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+			started, failed := f.did()
+			if !strings.HasPrefix(failed[0], "1.46.0: ") || !slices.Contains(started, "smolvm 1.45.1") || slices.Contains(started, "smolvm 1.46.0") {
+				t.Errorf("failed %q, started %q", failed, started)
+			}
+			said := false
+			for _, e := range log.take("backend") {
+				said = said || strings.Contains(e.Msg, "smolvm 1.46.0 can't start its microVM here") && strings.Contains(e.Msg, "agents go back to 1.45.1")
+			}
+			if !said {
+				t.Error("it doesn't say so")
+			}
+		})
+	}
+}

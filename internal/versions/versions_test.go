@@ -108,7 +108,7 @@ func newWorld(t *testing.T) *world {
 			w.mu.Unlock()
 			return res, err
 		},
-		Hold:    func() string { w.mu.Lock(); defer w.mu.Unlock(); return w.hold },
+		Hold:    func(string) string { w.mu.Lock(); defer w.mu.Unlock(); return w.hold },
 		Changed: func() { w.mu.Lock(); w.changed++; w.mu.Unlock() },
 		Prune: func(name string, keep []string) {
 			w.mu.Lock()
@@ -218,12 +218,12 @@ func TestNewestThatPasses(t *testing.T) {
 			t.Errorf("without a daemon: %+v", got)
 		}
 		r := &record{InUse: release("1.3.1")}
-		r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+		r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
 		if got := harness.InUse("one", "2.0.0"); got != "2.0.0" {
 			t.Errorf("after an update of agentyard with 2.0.0: %s", got)
 		}
 		r = &record{InUse: release("1.3.1"), Failed: &Failed{Version: "2.0.0"}}
-		r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+		r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
 		if got := harness.InUse("one", "2.0.0"); got != "1.3.1" {
 			t.Errorf("after one with 2.0.0, which failed here: %s", got)
 		}
@@ -248,11 +248,11 @@ func TestFailedThenBuiltIn(t *testing.T) {
 			w.is("one", "1.0.0", Refused, "2.0.0")
 			stop()
 			r := read(w.home)["one"]
-			r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+			r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.0"}})
 			if got := harness.InUse("one", "2.0.0"); got != "1.0.0" {
 				t.Errorf("it uses %s", got)
 			}
-			r.apply(harness.Info{Name: "one", Version: "2.0.1"})
+			r.apply(Tool{Name: "one", BuiltIn: harness.Release{Version: "2.0.1"}})
 			if got := harness.InUse("one", "2.0.1"); got != "2.0.1" {
 				t.Errorf("with the one after it built in: %s", got)
 			}
@@ -517,4 +517,78 @@ func TestTryEnv(t *testing.T) {
 	if !slices.Contains(got, "PATH=/bin") || !slices.Contains(got, "HOME=/tmp/aycheck-1") || !slices.Contains(got, "LC_ALL=C") {
 		t.Errorf("%q", got)
 	}
+}
+
+// What isn't a harness is looked after too, once an agent needs it. Its own
+// try says for sure that a version fails, so that's run once.
+func TestTool(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		was := tools
+		t.Cleanup(func() { tools = was; harness.Use("vm", ""); harness.Avoid("vm", "") })
+		ended := ""
+		Keep(Tool{Name: "vm", Label: "The vm", BuiltIn: release("1.0.0"), Sure: true, End: func(_ context.Context, dir string) { ended = dir },
+			Newest: func(context.Context, harness.Fetch) (harness.Release, error) {
+				outMu.Lock()
+				defer outMu.Unlock()
+				return out["vm"]()
+			}})
+		publish("vm", "1.1.0", nil)
+		w := newWorld(t)
+		stop := w.run()
+		defer func() { stop() }()
+		time.Sleep(time.Minute)
+		if got := w.tries(); got != "" {
+			t.Errorf("tried %s, which no agent needs", got)
+		}
+		now := func(version, state string) {
+			t.Helper()
+			for _, s := range w.m.Status() {
+				if s.Harness == "vm" {
+					if s.Version != version || s.State != state || harness.InUse("vm", "1.0.0") != version {
+						t.Errorf("%+v, want %s %s", s, version, state)
+					}
+					return
+				}
+			}
+			t.Error("no status")
+		}
+		w.mu.Lock()
+		w.agents["vm"] = nil
+		w.mu.Unlock()
+		time.Sleep(25 * time.Hour)
+		now("1.1.0", Current)
+		w.tries()
+		w.bad["vm 1.2.0"] = Result{Failed: "a machine starts", Why: "it crashed"}
+		publish("vm", "1.2.0", nil)
+		time.Sleep(25 * time.Hour)
+		now("1.1.0", Refused)
+		if got := w.tries(); got != "vm 1.2.0" {
+			t.Errorf("tried %s", got)
+		}
+
+		// It passes, and then can't start an agent's machine: back again.
+		publish("vm", "1.3.0", nil)
+		time.Sleep(25 * time.Hour)
+		now("1.3.0", Current)
+		if to := w.m.StartFailed("vm", "1.3.0", "it crashed"); to != "1.1.0" {
+			t.Errorf("back to %q", to)
+		}
+		now("1.1.0", Refused)
+		// The record outlives the daemon.
+		stop()
+		harness.Use("vm", "")
+		harness.Avoid("vm", "")
+		w.m = New(w.c)
+		now("1.1.0", Refused)
+		stop = w.run()
+
+		dir := filepath.Join(t.TempDir(), "aycheck-1")
+		os.MkdirAll(dir, 0o755)
+		os.MkdirAll(filepath.Join(w.home, "runtime"), 0o755)
+		os.WriteFile(filepath.Join(w.home, "runtime", tryNote), []byte(dir), 0o600)
+		Sweep(context.Background(), w.home)
+		if ended != dir {
+			t.Errorf("ended %q", ended)
+		}
+	})
 }

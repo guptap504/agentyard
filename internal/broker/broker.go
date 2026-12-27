@@ -128,7 +128,8 @@ type Config struct {
 	LoginAgain func()
 	// VMTool gets smolvm onto this machine before an agent's first start
 	// in a microVM (setup leaves it out until one does); nil: it's there.
-	VMTool func(ctx context.Context, rep *progress.Reporter) error
+	// It returns the version that runs.
+	VMTool func(ctx context.Context, rep *progress.Reporter) (string, error)
 	// OwnLogin says whether this account has a login of the harness of
 	// its own, which an unisolated agent uses itself (nil: it has).
 	OwnLogin func(harness string) bool
@@ -676,6 +677,14 @@ func (b *Broker) HarnessVersions() map[string][]string {
 		}
 	}
 	return out
+}
+
+// RunsVMs reports whether an agent of this machine's runs in a microVM, or
+// would.
+func (b *Broker) RunsVMs() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && b.inVM(a.want) })
 }
 
 // planEnv is the spec.Env every plan of this broker's starts from.

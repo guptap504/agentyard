@@ -367,13 +367,13 @@ func TestVersions(t *testing.T) {
 	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
 	r.Daemon.Update(func(m *coretest.Mesh) { m.NewVersions = map[string][]versions.Status{"devbox": newer, "": newer} })
 	release := r.Daemon.Hold("CheckVersions")
-	_ = r.Tester.Click("Look for newer coding agents on devbox")
+	_ = r.Tester.Click("Look for newer versions on devbox")
 	for range 5 {
 		r.App.Drain()
 		r.Frame()
 	}
 	r.Has("checking")
-	if !r.Off("Look for newer coding agents on devbox") || r.Off("Look for newer coding agents on "+forms.Here()) {
+	if !r.Off("Look for newer versions on devbox") || r.Off("Look for newer versions on "+forms.Here()) {
 		t.Error("the button pressed isn't the one that's busy")
 	}
 	release()
@@ -382,10 +382,10 @@ func TestVersions(t *testing.T) {
 	r.Has(all[0].Label+" 3.2.1", all[0].Label+" 3.1.4")
 	r.Hasnt("didn't pass", "checking")
 	r.Daemon.Fail("CheckVersions", errors.New("the daemon can't look for newer versions"))
-	r.Click("Look for newer coding agents on " + forms.Here())
+	r.Click("Look for newer versions on " + forms.Here())
 	r.Has("the daemon can't look for newer versions")
 	r.Daemon.Fail("CheckVersions", nil)
-	r.Click("Look for newer coding agents on " + forms.Here())
+	r.Click("Look for newer versions on " + forms.Here())
 	r.Settle()
 	r.Hasnt("3.1.4", "can't look for newer versions")
 
@@ -396,5 +396,5 @@ func TestVersions(t *testing.T) {
 		v.Versions = nil
 		m.Machines["devbox"] = v
 	})
-	r.Hasnt("Coding agents", "Check now")
+	r.Hasnt("Versions", "Check now")
 }

@@ -216,24 +216,24 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 	}
-	version := hn.Plain(s.Toolchain.HarnessVersion)
+	version, sm := hn.Plain(s.Toolchain.HarnessVersion), ""
 	if b.cfg.HostTool != nil && b.unisolated(s) {
 		// Before the plan, which runs the harness it finds installed.
 		if version, err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {
 			return
 		}
 	}
-	b.mu.Lock()
-	a.version = version
-	b.mu.Unlock()
 	if b.cfg.VMTool != nil && b.inVM(s) {
 		// smolvm too: the plan names the program, and one made before the
 		// first start installed it wasn't the next one's, so the agent
 		// showed as changed since it started.
-		if err = b.cfg.VMTool(ctx, rep); err != nil {
+		if sm, err = b.cfg.VMTool(ctx, rep); err != nil {
 			return
 		}
 	}
+	b.mu.Lock()
+	a.version, a.smolvm = version, sm
+	b.mu.Unlock()
 	if b.cfg.LoginAgain != nil {
 		b.cfg.LoginAgain()
 	}

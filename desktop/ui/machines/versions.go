@@ -10,8 +10,8 @@ import (
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-// versions are the coding agents that the machine host's ("" this one)
-// agents run: which version, whether that's the newest, and a button that
+// versions are the coding agents, and the smolvm, that the machine host's
+// ("" this one) agents run: which version, whether that's the newest, and a button that
 // looks for newer ones now. Nothing for a machine without agents, or whose
 // agentyard is too old to say.
 func (f *feature) versions(host string, m *forms.Machine) {
@@ -23,7 +23,7 @@ func (f *feature) versions(host string, m *forms.Machine) {
 		return m.Get().Versions
 	}
 	ui.Show(func() bool { return len(all()) > 0 }, func() {
-		forms.Fact("Coding agents", func() {
+		forms.Fact("Versions", func() {
 			ui.For(all, func(v versions.Status) string { return v.Harness + "\x00" + v.Version + v.Text() }, func(v versions.Status) {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
 					ui.Text(v.Label + " " + harness.Plain(v.Version))
@@ -49,8 +49,8 @@ func (f *feature) versions(host string, m *forms.Machine) {
 			if host != "" {
 				where = host
 			}
-			b.Label("Look for newer coding agents on " + where)
-			kit.Tip(b, "Newer ones are tried here first, with a stand-in for the model. Agents get them at their next start or restart.", "")
+			b.Label("Look for newer versions on " + where)
+			kit.Tip(b, "Newer ones are tried on that machine first. Agents get them at their next start or restart.", "")
 			kit.ErrorBox(call.Err.Get)
 		})
 	})

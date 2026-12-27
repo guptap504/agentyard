@@ -161,10 +161,15 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		err = networkError(err)
 		f.msg, a.failure = err.Error(), startFailed+err.Error()
 	}
-	to := b.otherLayer(a, f, err, p)
+	to, said := b.otherLayer(a, f, err, p), ""
+	if to != "" {
+		said = notStarting(a, err.Error(), "", to)
+	} else if to = b.otherSmolvm(a, f, whole); to != "" {
+		said = "smolvm " + a.smolvm + " can't start its microVM here (" + oneLine(err.Error(), 200) + "): agents go back to " + to + ", and it's started again with that"
+	}
 	if to != "" {
 		f.permanent, f.reason = false, ""
-		err = errors.New(notStarting(a, err.Error(), "", to))
+		err = errors.New(said)
 		whole = err
 		f.msg, a.failure = err.Error(), startFailed+err.Error()
 	}
@@ -276,6 +281,22 @@ func (b *Broker) otherLayer(a *agent, f *startFail, err error, p *spec.Plan) str
 		return ""
 	}
 	return b.otherVersion(a, err.Error())
+}
+
+// smolvmTool is smolvm's name where versions are looked after.
+const smolvmTool = "smolvm"
+
+// otherSmolvm says that smolvm couldn't make or start a's microVM twice in a
+// row, and returns the version agents use instead now: "" if the reason isn't
+// the version's (the network, the disk, the memory), or there's none.
+// Callers hold mu.
+func (b *Broker) otherSmolvm(a *agent, f *startFail, err error) string {
+	prev := a.startFail
+	if b.cfg.Versions == nil || a.smolvm == "" || f.permanent || f.step != progress.StepVM || prev == nil || prev.step != f.step ||
+		ofNetwork(err) || disk.IsNoSpace(err) {
+		return ""
+	}
+	return b.cfg.Versions.StartFailed(smolvmTool, a.smolvm, err.Error())
 }
 
 // loginRefused reports whether the agent's launch ended because the login

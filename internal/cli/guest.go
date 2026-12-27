@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/guest"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/relay"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/userns"
 )
@@ -116,11 +117,11 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		}
 		return exitOK
 	case "check":
-		if len(args) != 3 {
+		if len(args) != 3 && (len(args) != 5 || args[1] != setup.Smolvm) {
 			fmt.Fprint(env.Stderr, guestUsage)
 			return exitUsage
 		}
-		return runCheck(ctx, args[1], args[2], env)
+		return runCheck(ctx, args[1], args[2], args[3:], env)
 	case "reclaim":
 		if len(args) < 2 {
 			fmt.Fprint(env.Stderr, guestUsage)

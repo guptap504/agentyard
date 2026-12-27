@@ -419,7 +419,7 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil || !m2.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up") {
 		t.Errorf("setup with an old smolvm: %v %+v", err, m2.events)
 	}
-	if _, err := EnsureSmolvm(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard is tested with") {
+	if _, err := EnsureSmolvm(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard uses") {
 		t.Errorf("old smolvm: %v %+v", err, m2.events)
 	}
 }

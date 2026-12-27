@@ -59,6 +59,9 @@ type Card struct {
 	// Held is what its repo spec asks for that it starts (or runs) without
 	// until the user allows it, in short words: "egress +evil.example".
 	Held []string `json:"held,omitempty"`
+	// Update is the version of its harness that its next start has, when
+	// the one running is another.
+	Update string `json:"update,omitempty"`
 	// OwnLogin, SignIn and LoginEnded: see Live.
 	OwnLogin   bool   `json:"own_login,omitempty"`
 	SignIn     string `json:"sign_in,omitempty"`
@@ -128,6 +131,9 @@ type Live struct {
 	Changes []string `json:"changes,omitempty"`
 	NewVM   string   `json:"new_vm,omitempty"`
 	Held    []string `json:"held,omitempty"`
+	// Update is the version of its harness that a restart would bring, if
+	// it runs another.
+	Update string `json:"update,omitempty"`
 	// As is set with Held: what it starts (or runs) as without that, which
 	// a reader of its repo spec can't tell.
 	As *RunsAs `json:"as,omitempty"`
@@ -298,7 +304,7 @@ func (c Card) WithLive(l Live) Card {
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
 	c.StartError, c.Allows = l.StartError, l.Allows
-	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded
+	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded, c.Update = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded, l.Update
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
 	}

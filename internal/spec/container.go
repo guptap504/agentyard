@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -192,6 +191,9 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Runs, err = s.runsLayer(env, tools); err != nil {
+		return nil, err
+	}
 	p.Template.Layers = containerLayerPlans(env.Dir, s.VMPrefix, image, c, tools)
 
 	// 2. The harness's config. Credentials: the daemon's swap proxy swaps
@@ -353,15 +355,6 @@ func (s *Spec) dockerfile(hash string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", hash)
 	fmt.Fprintf(&b, "FROM %s\n", s.Toolchain.Image)
-	baked := s.bakedEnv()
-	if s.HarnessLayered() {
-		baked = nil
-	}
-	if len(baked) > 0 {
-		env := append([]string(nil), baked...)
-		sort.Strings(env)
-		b.WriteString("ENV " + strings.Join(env, " ") + "\n")
-	}
 	b.WriteString("COPY init.sh /agentyard-build/init.sh\n")
 	b.WriteString("RUN sh /agentyard-build/init.sh && rm -rf /agentyard-build\n")
 	b.WriteString("WORKDIR /workspace\n")

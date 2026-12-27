@@ -10,6 +10,8 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
+	toollayer "github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
 // Adapter is the harness adapter of s's harness (ErrNoAdapter if
@@ -109,7 +111,7 @@ func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 		HookExe:       harness.ShellQuote(guestBinary),
 		UnopenedProxy: unopenedProxy(iso),
 		Apart:         iso == IsolationNone && config.SpaceID(env.Dir) != "",
-		ToolsHome:     config.ToolsHome(env.Dir, env.UserHome),
+		ToolsHome:     config.InstallHome(env.Dir),
 		// The state dir holds a conversation: session: resume continues it.
 		HasConversation: env.HasConversation,
 		Auth: harness.AuthInput{
@@ -250,31 +252,38 @@ func runs(s *Spec, iso string) bool {
 	return err == nil && harness.Runs(a, iso)
 }
 
-// install is how s's harness installs at its version.
-func (s *Spec) install() (harness.Install, error) {
-	a, err := s.Adapter()
-	if err != nil {
-		return harness.Install{}, err
-	}
-	return a.Install(harness.InstallInput{Version: s.Toolchain.HarnessVersion})
-}
+// guestBin is a folder on a sandbox's PATH, in the agent's state: the
+// program in it runs the harness's layer (Plan.Runs), so another version
+// needs no other sandbox.
+const guestBin = "/state/bin"
 
-// bakedEnv is the env a template bakes in for s's harness, so it never
-// updates itself away from its pin.
-func (s *Spec) bakedEnv() []string {
-	ins, _ := s.install()
-	return ins.Env
-}
-
-// cleanup is what every template build removes when it's done: what each
-// harness's install leaves in a home.
-func cleanup() []string {
+// RunsLayers are the keys of the layers that the programs in an agent's
+// state dir run (runsLayer).
+func RunsLayers(stateDir string) []string {
 	var out []string
-	for _, a := range harness.All() {
-		ins, _ := a.Install(harness.InstallInput{})
-		out = append(out, ins.Cleanup...)
+	files, _ := os.ReadDir(filepath.Join(stateDir, "bin"))
+	for _, f := range files {
+		b, _ := projectfs.ReadSmall(stateDir, "bin/"+f.Name(), 4<<10) // the agent may have changed it
+		if _, rest, ok := strings.Cut(string(b), "exec "+toollayer.Mount+"/"); ok {
+			key, _, _ := strings.Cut(rest, "/")
+			out = append(out, key)
+		}
 	}
 	return out
+}
+
+// runsLayer is the program in guestBin that runs tools' first layer, the
+// harness's.
+func (s *Spec) runsLayer(env Env, tools []toollayer.Layer) (*RenderedFile, error) {
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
+	}
+	name := a.Info().Binary
+	return &RenderedFile{
+		Path: filepath.Join(s.StateDir(env.Dir), "bin", name), Purpose: "runs " + tools[0].Title,
+		Content: "#!/bin/sh\nexec " + tools[0].Guest() + "/" + tools[0].Bin[0] + "/" + name + " \"$@\"\n",
+	}, nil
 }
 
 // forwards reports whether a harness has a login that agents reuse, so that

@@ -22,8 +22,8 @@ toolchain  template f353c3eb5ebf
   image              ghcr.io/agentyard/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
-  harness_version    2.1.351  [built-in]
-  layers             Claude Code 2.1.351 (shared, read-only at /opt/layers; not in the template)
+  harness_version    2.1.358  [built-in]
+  layers             Claude Code 2.1.358 (shared, read-only at /opt/layers; not in the template)
 
 resources  (create-time; a change recreates the instance, not the template)
   cpus               (smolvm's default)

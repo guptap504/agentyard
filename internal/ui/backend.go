@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/versions"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/backup"
@@ -171,6 +172,10 @@ type Backend interface {
 	// use, now: its own binary with the user's own login there. Its
 	// default isn't in them.
 	Models(ctx context.Context, host, harness string) ([]Choice, error)
+	// CheckVersions has host ("" = this machine) look for newer versions of
+	// its agents' harnesses now, and try them: Machine.Versions says how
+	// that goes.
+	CheckVersions(ctx context.Context, host string) error
 	// Backup is agentyard's settings, to save in a file, with the app's own
 	// choices beside them. ImportPlan says what importing one changes here,
 	// and Import does it: takeID when this computer takes the place of the
@@ -318,9 +323,6 @@ type Machine struct {
 	// Asks is how each harness that runs with no sandbox asks before it
 	// uses a tool there ("pi asks … before each tool that writes or runs").
 	Asks map[string]string
-	// HarnessMounts are the sandbox paths the harnesses reserve
-	// (config.ReservedMountPaths has them after agentyard's first seven).
-	HarnessMounts []string
 	// ProjectSettings is the default harness's project settings file.
 	ProjectSettings string
 	// Space is this computer's own folder on the machine, "" with none (see
@@ -329,6 +331,9 @@ type Machine struct {
 	Space  string
 	Others []OtherSpace
 	Owner  bool
+	// Versions are the harnesses' that its agents have (nil from an older
+	// agentyard).
+	Versions []versions.Status
 }
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).
@@ -403,6 +408,8 @@ type Snapshot struct {
 	Paused *control.PauseInfo
 	Links  []control.LinkInfo
 	Git    []gitguard.Warning
+	// Versions are the harnesses' that this machine's agents have.
+	Versions []versions.Status
 }
 
 // LogLine is one audit entry, worded as `agentyard log` words it.

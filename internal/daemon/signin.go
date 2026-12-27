@@ -870,5 +870,9 @@ func (d *Daemon) ensureHostHarness(ctx context.Context, name string, rep *progre
 	if d.o.Drivers != nil {
 		return "", errors.New("it isn't installed")
 	}
-	return setup.EnsureHostHarness(ctx, setup.Options{Home: d.o.Dir, User: d.o.UserHome}, rep, name)
+	t, err := setup.EnsureHostHarness(ctx, setup.Options{Home: d.o.Dir, User: d.o.UserHome}, rep, name)
+	if err != nil {
+		return "", err
+	}
+	return t.Path, nil
 }

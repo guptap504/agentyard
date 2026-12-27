@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/agy"
 )
 
@@ -280,49 +281,61 @@ func TestAgyContinue(t *testing.T) {
 	}
 }
 
-func TestAgyTemplate(t *testing.T) {
-	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, harness: agy }\n  c: { path: $ROOT/c }\n", map[string]string{"a": "", "c": ""})
-	a, c := mustResolve(t, m, "a"), mustResolve(t, m, "c")
-	if a.TemplateHash() == c.TemplateHash() {
-		t.Error("agy and claude share a template")
-	}
-	in := a.TemplateInputs()
-	if in.Harness != "agy" || in.HarnessVersion != agy.Version {
-		t.Errorf("inputs %+v", in)
-	}
-	b := *a
-	b.Toolchain.HarnessVersion = "1.5.33-1"
-	if b.TemplateHash() == a.TemplateHash() {
-		t.Error("the version isn't in the hash")
-	}
-	script, err := a.InitScript()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{
-		"x86_64|amd64) f=cli_linux_x64.tar.gz u=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz sha=" + agy.Tarball(agy.Version, "amd64") + " ;;",
-		"aarch64|arm64) f=cli_linux_arm64.tar.gz u=https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz sha=" + agy.Tarball(agy.Version, "arm64") + " ;;",
-		"tar=/agentyard-agy/$f",
-		"echo \"$sha  $tar\" | sha256sum -c -",
-		"AGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"",
-		"su - agent -c 'agy --version' | grep -F 1.6.1",
-		"su - agent -c 'agy --gemini_dir=/tmp/agentyard-agy-probe --version'",
-		"ln -s /state/gemini /home/agent/.gemini",
-		"harness=$(su - agent -c 'agy --version')",
-	} {
-		if !strings.Contains(script, want) {
-			t.Errorf("init.sh lacks %q:\n%s", want, script)
+// A harness is a layer of its own, run through guestBin, so agents of every
+// one share a template, and another version changes neither that nor their
+// sandbox: only what the next start runs.
+func TestHarnessIsALayer(t *testing.T) {
+	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, harness: agy }\n  c: { path: $ROOT/c }\n  o: { path: $ROOT/o, harness: opencode }\n", map[string]string{"a": "", "c": "", "o": ""})
+	plain := mustResolve(t, m, "c").TemplateHash()
+	for _, n := range []string{"a", "c", "o"} {
+		dir := t.TempDir()
+		s := mustResolve(t, m, n)
+		a, _ := s.Adapter()
+		in := a.Info()
+		if s.TemplateHash() != plain {
+			t.Errorf("%s has a template of its own", in.Name)
 		}
-	}
-	if strings.Contains(script, "claude.ai/install.sh") {
-		t.Error("the agy template installs claude")
-	}
-	if sf := a.Smolfile("/b"); !strings.Contains(sf, `"AGY_CLI_DISABLE_AUTO_UPDATE=true"`) || strings.Contains(sf, "DISABLE_AUTOUPDATER") {
-		t.Errorf("Smolfile:\n%s", sf)
-	}
-	b.Toolchain.HarnessVersion = "9.9.9"
-	if _, err := b.InitScript(); err == nil || !strings.Contains(err.Error(), "no pinned Linux build of agy 9.9.9") {
-		t.Errorf("unknown version: %v", err)
+		p, err := PlanSpawn(s, Env{Dir: dir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l := p.Template.Layers[0]
+		if l.Layer.Name != in.Name || l.Layer.Version != in.Version {
+			t.Errorf("%s's layers: %+v", in.Name, p.Template.Layers)
+		}
+		if p.Runs == nil || p.Runs.Path != filepath.Join(s.StateDir(dir), "bin", in.Binary) || !strings.Contains(p.Runs.Content, "exec "+l.Guest()+"/bin/"+in.Binary+" ") {
+			t.Fatalf("%s runs %+v", in.Name, p.Runs)
+		}
+		if create := strings.Join(createOf(p), " "); !strings.Contains(create, "-e PATH="+guestBin+":") || strings.Contains(create, l.Key) {
+			t.Errorf("%s's sandbox: %s", in.Name, create)
+		}
+		os.MkdirAll(filepath.Dir(p.Runs.Path), 0o700)
+		os.WriteFile(p.Runs.Path, []byte(p.Runs.Content), 0o755)
+		if got := RunsLayers(s.StateDir(dir)); !slices.Equal(got, []string{l.Key}) {
+			t.Errorf("RunsLayers: %v, want %s", got, l.Key)
+		}
+
+		sums := map[string]string{}
+		for _, pl := range []string{"linux/amd64", "linux/arm64"} {
+			sums[pl] = strings.Repeat("a", 64)
+		}
+		harness.Know(in.Name, harness.Release{Version: "99.1.2", Sums: sums})
+		harness.Use(in.Name, "99.1.2")
+		s2 := mustResolve(t, m, n)
+		p2, err := PlanSpawn(s2, Env{Dir: dir})
+		harness.Use(in.Name, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s2.Toolchain.HarnessVersion != "99.1.2" || p2.Template.Hash != p.Template.Hash || p2.Instance.Labels[LabelCreate] != p.Instance.Labels[LabelCreate] ||
+			p2.Template.Layers[0].Key == l.Key || p2.Runs.Content == p.Runs.Content {
+			t.Errorf("%s's next version: %s, template %s (was %s), layer %s (was %s)", in.Name, s2.Toolchain.HarnessVersion, p2.Template.Hash, p.Template.Hash, p2.Template.Layers[0].Key, l.Key)
+		}
+		// One whose checksum isn't known can't be installed.
+		s2.Toolchain.HarnessVersion = "9.9.9"
+		if _, err := PlanSpawn(s2, Env{Dir: dir}); in.Name != "claude" && (err == nil || !strings.Contains(err.Error(), "9.9.9")) { // Anthropic's installer has any
+			t.Errorf("%s 9.9.9: %v", in.Name, err)
+		}
 	}
 }
 

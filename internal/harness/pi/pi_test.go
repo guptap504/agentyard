@@ -170,7 +170,7 @@ func TestPins(t *testing.T) {
 		t.Fatalf("info %s %v", in.Version, in.Artifacts)
 	}
 	for pl, a := range in.Artifacts[pi.Version] {
-		if !strings.HasPrefix(a.URL, "https://github.com/earendil-works/pi/releases/download/v1.10.0/pi-") || len(a.SHA256) != 64 || !strings.HasSuffix(a.URL, a.Name) {
+		if !strings.HasPrefix(a.URL, "https://github.com/earendil-works/pi/releases/download/v"+pi.Version+"/pi-") || len(a.Sum) != 64 || !strings.HasSuffix(a.URL, a.Name) {
 			t.Errorf("%s: %+v", pl, a)
 		}
 	}
@@ -178,16 +178,20 @@ func TestPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"sha256sum -c", "pi-linux-x64.tar.gz", "pi-linux-arm64.tar.gz", "PI_OFFLINE=1", "fd-find", "grep -Fx 1.10.0"} {
-		if !strings.Contains(ins.Template, want) {
-			t.Errorf("template lacks %q:\n%s", want, ins.Template)
+	fill := ins.Layer.Fill(pi.Version, "amd64")
+	for _, want := range []string{"sha256sum -c", "pi-linux-x64.tar.gz", "PI_OFFLINE=\"1\"", "grep -F " + pi.Version} {
+		if !strings.Contains(fill, want) {
+			t.Errorf("the layer's install lacks %q:\n%s", want, fill)
 		}
 	}
-	if ins.Host == nil || !strings.Contains(ins.Host.Script, "shasum -a 256") || !strings.Contains(ins.Host.WinScript, "Get-FileHash") {
+	if !slices.Contains(ins.Packages, "fd-find") { // Pi downloads it at its start otherwise
+		t.Errorf("packages %v", ins.Packages)
+	}
+	if ins.Host == nil || !strings.Contains(ins.Host.Script, "shasum -a $n") || !strings.Contains(ins.Host.WinScript, "Get-FileHash") {
 		t.Errorf("host install %+v", ins.Host)
 	}
-	if _, err := (pi.Adapter{}).Install(harness.InstallInput{Version: "0.1.0"}); err == nil {
-		t.Error("an unpinned version installed")
+	if ins.Layer.Known("0.1.0") {
+		t.Error("a version whose checksum isn't known installs")
 	}
 }
 
@@ -244,7 +248,7 @@ func TestRenderReuse(t *testing.T) {
 			if b, _ := os.ReadFile(path); strings.Contains(string(b), "REAL-token") {
 				t.Errorf("%s holds the token", path)
 			}
-			if testkit.UnixModes && fi.Mode().Perm() != 0o600 {
+			if testkit.UnixModes && fi.Mode().Perm() != 0o600 && filepath.Base(filepath.Dir(path)) != "bin" {
 				t.Errorf("%s mode %v", path, fi.Mode())
 			}
 		}

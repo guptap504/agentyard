@@ -165,6 +165,7 @@ type Card struct {
 	OwnLogin         bool       `json:"own_login,omitempty"`
 	SignIn           string     `json:"sign_in,omitempty"`
 	LoginEnded       string     `json:"login_ended,omitempty"`
+	Update           string     `json:"update,omitempty"`
 	Stale            *bool      `json:"stale,omitempty"`
 	Inbox            *Inbox     `json:"inbox,omitempty"`
 	Task             *TaskRef   `json:"task,omitempty"`

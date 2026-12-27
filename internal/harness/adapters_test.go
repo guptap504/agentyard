@@ -28,10 +28,8 @@ func TestAdaptersSayEverything(t *testing.T) {
 		need("Context.Interrupt", a.Context().Interrupt)
 		if ins, _ := a.Install(harness.InstallInput{}); ins.Host != nil {
 			need("Install.Host.SignIn", ins.Host.SignIn)
-			// One rule for every adapter: a minimum that is the pin itself
-			// means agentyard depends on that exact version.
-			if line := in.MinVersion != "" && in.MinVersion == ins.Host.Version; ins.Host.SameLine != line {
-				t.Errorf("%s: Install.Host.SameLine is %v, but MinVersion %q and the host pin %q say %v", in.Name, ins.Host.SameLine, in.MinVersion, ins.Host.Version, line)
+			if harness.Older(in.Version, in.MinVersion) {
+				t.Errorf("%s: version %s is older than its minimum, %s", in.Name, in.Version, in.MinVersion)
 			}
 		}
 		st := a.Status()

@@ -88,7 +88,7 @@ func TestFillFailureLeavesNothing(t *testing.T) {
 	vm := &fakeVM{failOn: "agentyard-layer"}
 	b := &Builder{VM: vm}
 	err := b.Build(context.Background(), tp)
-	if err == nil || !strings.Contains(err.Error(), "layer claude@2.1.351, step 1") {
+	if err == nil || !strings.Contains(err.Error(), "layer claude@2.1.358, step 1") {
 		t.Fatalf("err = %v", err)
 	}
 	l := tp.Layers[0]

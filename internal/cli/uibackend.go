@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/update"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -137,6 +138,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		Home:     config.AbbrevPath(env.dir(), env.UserHome),
 		Peers:    map[string][]string{},
 	}
+	versions.Load(env.dir()) // the daemon may have found newer ones
 	m, err := config.LoadMesh(b.meshFile(), env.UserHome)
 	if err != nil {
 		s.Err = err
@@ -188,7 +190,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 				break
 			}
 			live = status.Live
-			s.Daemon, s.Tasks, s.Paused, s.Links, s.Git = status.Daemon, status.Tasks, status.Paused, status.Links, status.GitGuard
+			s.Daemon, s.Tasks, s.Paused, s.Links, s.Git, s.Versions = status.Daemon, status.Tasks, status.Paused, status.Links, status.GitGuard, status.Versions
 			if s.Daemon == nil { // an older daemon: it runs, details unknown
 				s.Daemon = &control.DaemonInfo{}
 			}

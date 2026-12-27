@@ -92,6 +92,22 @@ func trust(exe, hooksPath string) map[string]any {
 	return st
 }
 
+// seenAt is path as Codex names it: with the links on its way followed (an
+// agentyard home behind one), else it asks about hooks that agentyard trusts.
+// What isn't there yet has none.
+func seenAt(in harness.Input, path string) string {
+	if in.Isolation != harness.IsolationNone {
+		return path
+	}
+	for dir, rest := path, ""; ; dir, rest = filepath.Dir(dir), filepath.Join(filepath.Base(dir), rest) {
+		if p, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(p, rest)
+		} else if dir == filepath.Dir(dir) {
+			return path
+		}
+	}
+}
+
 // keepModel are the newer models Codex's own catalogue (models.json) offers
 // in place of older ones, as Codex notes that its user has seen the offer:
 // it asks at the first start ("Try new model"), before it takes a task, and
@@ -140,7 +156,7 @@ func config(in harness.Input, home string) map[string]any {
 		},
 		"projects":    map[string]any{in.Workdir: map[string]any{"trust_level": "trusted"}},
 		"mcp_servers": servers(in),
-		"hooks":       map[string]any{"state": trust(in.HookExe, homeFile(in, home, HooksFile))},
+		"hooks":       map[string]any{"state": trust(in.HookExe, seenAt(in, homeFile(in, home, HooksFile)))},
 	}
 	if in.Model != "" {
 		c["model"] = in.Model

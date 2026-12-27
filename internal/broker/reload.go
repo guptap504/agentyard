@@ -39,6 +39,9 @@ func planPrint(p *spec.Plan) string {
 		put(f.Path)
 		put(f.Content)
 	}
+	if p.Runs != nil {
+		put(p.Runs.Content)
+	}
 	for _, a := range p.Launch.Fresh(p.Rex.NewWindow.Argv) {
 		put(a)
 	}
@@ -73,6 +76,7 @@ func wantedOf(p *spec.Plan) wanted {
 // restart still says what changed.
 type specSummary struct {
 	Harness     string   `json:"harness,omitempty"` // "" in one of an older agentyard: how it ran isn't known
+	Version     string   `json:"version,omitempty"` // the harness's that ran, not set by summarize: a spec may only say "the newest"
 	Isolation   string   `json:"isolation,omitempty"`
 	Login       string   `json:"login,omitempty"`
 	Model       string   `json:"model,omitempty"`
@@ -150,6 +154,9 @@ func changes(old, new *specSummary) []string {
 	}
 	if old.Harness != "" {
 		val("harness", old.Harness, new.Harness)
+		if old.Harness == new.Harness && old.Version != "" && new.Version != "" {
+			val("version", old.Version, new.Version)
+		}
 		val("isolation", old.Isolation, new.Isolation)
 		val("login", old.Login, new.Login)
 	}
@@ -342,7 +349,11 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		b.note(addr, progress.OpState, progress.StepState, msg, map[string]any{"change": "removed"})
 	}
 	for _, addr := range ch.Stale {
-		b.note(addr, progress.OpState, progress.StepState, "stale (spec changed): it runs the spec it started with; agentyard restart "+addr+" applies the new one", map[string]any{"change": "stale"})
+		msg, a := "stale (spec changed): it runs the spec it started with; agentyard restart "+addr+" applies the new one", b.agents[addr]
+		if v := a.update(); v != "" && len(a.changes()) == 1 {
+			msg = "there's a newer " + adapterOf(a.want).Info().Label + ": it runs " + a.spawned.Version + "; agentyard restart " + addr + " starts it with " + v
+		}
+		b.note(addr, progress.OpState, progress.StepState, msg, map[string]any{"change": "stale"})
 	}
 	if old != m { // after the adds and removals it follows from
 		b.auditMeshChange(old, m)

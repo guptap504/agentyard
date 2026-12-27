@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -238,46 +239,62 @@ func mb(n int64) string {
 	return fmt.Sprintf("%d MB", (n+500_000)/1_000_000)
 }
 
-// ensureClaude finds this account's Claude Code (the harness unisolated
-// agents run by default: the PATH, then ~/.local/bin, where its installer
-// puts it), else runs that installer as the user for ClaudeVersion.
-// runtime/bin/<its link> links it.
-func ensureClaude(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
-	return ensureHost(ctx, o, rep, install, hostHarness())
-}
-
-// ensureHost finds this account's own binary of harness a (the PATH, then
-// where its host install puts it), one that's at least its MinVersion and
-// takes its Probe, else installs it as the user (Install.Host: its
-// installer, or a pinned build). runtime/bin/<its link> links it.
+// ensureHost finds the program of harness a that unisolated agents run now,
+// and has runtime/bin/<its link> link it: the user's own (on the PATH, or
+// where its installer puts it) if it's as new as the version agents use
+// (harness.VersionOf) and can be used, else that version, which agentyard
+// installs beside it in this home (config.InstallHome). When that can't be
+// installed, agents go on with what they ran before, or with the user's own
+// older one, and rep says so. It never goes back from a newer one of the
+// user's own to an older one.
 func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install bool, a harness.Adapter) (*Tool, error) {
-	ins, _ := a.Install(harness.InstallInput{})
-	h := ins.Host
-	in := a.Info()
+	version := harness.VersionOf(a)
+	ins, _ := a.Install(harness.InstallInput{Version: version})
+	h, in := ins.Host, a.Info()
 	step := in.Name
 	if h == nil {
 		return nil, fmt.Errorf("%s has no host install", in.Label)
 	}
 	rep.Begin(step)
-	ctx = o.atHome(ctx)
-	version := func(path string) string { return o.hostVersion(ctx, path) }
-	usable := func(path, v string) bool { return o.usableHost(ctx, in, h, path, v) }
-	local := filepath.Join(o.tools(), h.Local, exe(o.GOOS, in.Binary))
-	into := config.AbbrevPath(filepath.Join(o.tools(), h.Local), o.User)
-	for _, p := range o.hostCandidates(in, h) {
+	linked, _ := filepath.EvalSymlinks(toolPath(o.GOOS, o.Home, h.Link))
+	was := ""
+	if linked != "" {
+		if was = o.installedAt(linked); was == "" {
+			was = o.hostVersion(ctx, linked)
+		}
+	}
+	goOn := was != "" && !harness.Avoided(in.Name, was) && !(in.MinVersion != "" && harness.Older(was, in.MinVersion))
+	use := func(target, v, source, say string, args ...any) (*Tool, error) {
+		if target != linked {
+			if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
+				return nil, err
+			}
+			rep.OK(step, fmt.Sprintf(say, args...), map[string]any{"path": target})
+		}
+		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: source}, nil
+	}
+	type found struct{ path, target, version string }
+	var older *found
+	for _, p := range o.ownHosts(in, h) {
 		target, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			continue
 		}
-		v := version(target)
+		v := o.hostVersion(ctx, target)
 		if v == "" {
 			continue
 		}
-		if !usable(target, v) {
-			why := fmt.Sprintf("is too old or lacks what agentyard needs (at least %s)", cmpOr(in.MinVersion, h.Version))
-			if h.SameLine {
-				why = "isn't " + releaseLine(h.Version) + ".x at or above the " + h.Version + " agentyard pins (its hooks, config and plugins were checked on that release line only)"
+		if goOn && target != linked && !o.ours(linked) && harness.Older(v, was) {
+			break // never back to an older one: what's linked is looked at below
+		}
+		why := o.unusable(ctx, in, h, target, v)
+		if why == "" && harness.Older(v, version) {
+			why = "is older than " + version
+			if older == nil {
+				older = &found{p, target, v}
 			}
+		}
+		if why != "" {
 			rep.Info(step, fmt.Sprintf("%s %s at %s %s: agentyard installs its own, for agents only", in.Label, v, p, why), nil)
 			continue
 		}
@@ -285,65 +302,234 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 			rep.Info(step, in.Label+" "+v+" at "+p+": agents will use it", nil)
 			return nil, ErrMissing
 		}
-		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
-			return nil, err
+		if was != "" {
+			return use(target, v, p, "%s %s, which you updated to since (agents used %s)", in.Label, v, was)
 		}
-		rep.OK(step, in.Label+" "+v+", already installed at "+p+" (agents use your own "+in.Short+": "+cmpOr(h.Shares, "its login, each agent with its own settings and history")+")", map[string]any{"path": target})
-		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
+		return use(target, v, p, "%s %s, already installed at %s (agents use your own %s: %s)", in.Label, v, p, in.Short, cmpOr(h.Shares, "its login, each agent with its own settings and history"))
+	}
+	if goOn && !o.ours(linked) && !harness.Older(was, version) {
+		return use(linked, was, linked, "")
+	}
+	local := filepath.Join(o.installs(), h.Local, exe(o.GOOS, in.Binary))
+	if fileExists(local) && fileExists(o.installed(in.Name, version)) {
+		if target, err := filepath.EvalSymlinks(local); err == nil {
+			return use(target, harness.Plain(version), installedByAgentyard, "%s %s, which agentyard installed", in.Label, version)
+		}
 	}
 	if !install {
-		rep.Info(step, in.Label+" "+h.Version+" will be installed with "+h.Via+", into "+into, nil)
+		rep.Info(step, in.Label+" "+version+" will be installed with "+h.Via+", into "+config.AbbrevPath(filepath.Join(o.installs(), h.Local), o.User), nil)
 		return nil, ErrMissing
 	}
-	// An installer that runs out of space says "Download failed", or less.
-	if _, err := (&disk.Check{Paths: []string{o.User, o.Home}, Free: o.Free}).Need(ctx, "install "+in.Label, installRoom, 0); err != nil {
-		return nil, err
+	target, v, err := installHost(ctx, o, rep, a, version)
+	if err == nil {
+		return use(target, v, installedByAgentyard, "%s %s installed; %s", in.Label, v, o.signIn(in, h))
 	}
-	failed := "installing " + in.Label + " failed: %w"
-	stop := watchDownload(ctx, o, rep, step, "downloading "+in.Label+" "+h.Version, h)
+	// Its agents can still start: with the one before, or the user's own.
+	if goOn {
+		rep.Warn(step, fmt.Sprintf("%s: agents go on with %s", err, was), map[string]any{"path": linked})
+		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: was, Source: sourceOf(o.Home, linked)}, nil
+	}
+	if older != nil {
+		rep.Warn(step, fmt.Sprintf("%s: agents use your own %s", err, older.version), nil)
+		return use(older.target, older.version, older.path, "%s %s, already installed at %s", in.Label, older.version, older.path)
+	}
+	return nil, err
+}
+
+// signIn is what's said of signing in once a harness is installed.
+func (o Options) signIn(in harness.Info, h *harness.HostInstall) string {
+	switch {
+	case config.SpaceID(o.Home) != "":
+		return "for agents here only, with settings and history of their own"
+	case h.SignIn == "":
+		return "log in once in an agent's window (" + in.Binary + " asks)"
+	}
+	return h.SignIn
+}
+
+// installs is the folder of this home's own copies of harnesses.
+func (o *Options) installs() string { return config.InstallHome(o.Home) }
+
+// installed is the file that's there once version of harness name is
+// installed whole: an install that was cut short lacks it, and starts over.
+func (o *Options) installed(name, version string) string {
+	return filepath.Join(o.installs(), harness.InstallDir(name, version), ".installed")
+}
+
+// installedAt is the version of the copy that agentyard installed whose
+// program is target ("": it's none).
+func (o *Options) installedAt(target string) string {
+	dir := o.installs()
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	rel, err := filepath.Rel(dir, target)
+	if err != nil {
+		return ""
+	}
+	top, _, _ := strings.Cut(rel, string(filepath.Separator))
+	b, _ := os.ReadFile(filepath.Join(dir, top, ".installed"))
+	return harness.Plain(strings.TrimSpace(string(b)))
+}
+
+// InstallVersion gets version of harness name into this home, beside those
+// that are there, and returns its program. Agents go on with theirs: nothing
+// links it until it's the version they use (harness.Use).
+func InstallVersion(ctx context.Context, o Options, rep *progress.Reporter, name, version string) (string, error) {
+	a, ok := harness.Get(name)
+	if !ok {
+		return "", fmt.Errorf("no harness %s", name)
+	}
+	name = a.Info().Name
+	done, err := oneInstall(ctx, o.Home, name)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	o.fill()
+	ins, _ := a.Install(harness.InstallInput{Version: version})
+	if ins.Host != nil && fileExists(o.installed(name, version)) {
+		if bin, err := filepath.EvalSymlinks(filepath.Join(o.installs(), ins.Host.Local, exe(o.GOOS, a.Info().Binary))); err == nil {
+			return bin, nil
+		}
+	}
+	rep.Begin(name)
+	bin, _, err := installHost(ctx, o, rep, a, version)
+	return bin, err
+}
+
+// RemoveVersions removes agentyard's own copies of harness name that aren't
+// one of keep, nor what agents without a sandbox are linked to.
+func RemoveVersions(o Options, name string, keep []string) {
+	a, ok := harness.Get(name)
+	if !ok {
+		return
+	}
+	o.fill()
+	done, err := oneInstall(context.Background(), o.Home, name)
+	if err != nil {
+		return
+	}
+	defer done()
+	if h := hostInstallOf(a); h != nil {
+		keep = append(slices.Clone(keep), o.installedAt(linkedTarget(o.GOOS, o.Home, h.Link)))
+	}
+	dirs, _ := filepath.Glob(filepath.Join(o.installs(), name+"-*"))
+	for _, dir := range dirs {
+		v := strings.TrimPrefix(filepath.Base(dir), name+"-")
+		if !slices.ContainsFunc(keep, func(k string) bool { return k != "" && harness.Plain(k) == harness.Plain(v) }) {
+			_ = os.RemoveAll(dir) // on Windows one that still runs stays, until the next time
+		}
+	}
+}
+
+func hostInstallOf(a harness.Adapter) *harness.HostInstall {
+	ins, _ := a.Install(harness.InstallInput{})
+	return ins.Host
+}
+
+// installHost installs version of harness a in this home, and returns its
+// program and the version that says it is. It starts nothing else, and links
+// nothing.
+func installHost(ctx context.Context, o Options, rep *progress.Reporter, a harness.Adapter, version string) (bin, v string, err error) {
+	ins, _ := a.Install(harness.InstallInput{Version: version})
+	h, in := ins.Host, a.Info()
+	if h == nil {
+		return "", "", fmt.Errorf("%s has no host install", in.Label)
+	}
+	step := in.Name
+	local := filepath.Join(o.installs(), h.Local, exe(o.GOOS, in.Binary))
+	into := config.AbbrevPath(filepath.Join(o.installs(), h.Local), o.User)
+	// An installer that runs out of space says "Download failed", or less.
+	if _, err := (&disk.Check{Paths: []string{o.Home}, Free: o.Free}).Need(ctx, "install "+in.Label, installRoom, 0); err != nil {
+		return "", "", err
+	}
+	dir := filepath.Join(o.installs(), harness.InstallDir(in.Name, version))
+	if err := os.RemoveAll(dir); err != nil { // what an install that was cut short left
+		return "", "", err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	whole := false
+	defer func() {
+		if !whole {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	failed := "installing " + in.Label + " " + version + " failed: %w"
+	stop := watchDownload(ctx, o, rep, step, "downloading "+in.Label+" "+version, h)
 	defer stop()
+	ctx = context.WithValue(ctx, homeKey{}, o.installs())
 	if o.GOOS == "windows" {
-		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.WinVia+", as you, into "+into, nil)
+		rep.Start(step, "installing "+in.Label+" "+version+" with "+h.WinVia+", as you, into "+into, nil)
 		// No progress drawing: in a hidden console nobody sees it, in a
 		// terminal it draws over agentyard's own lines, and Windows
 		// PowerShell downloads far slower while it draws. (Never
 		// -WindowStyle Hidden: see internal/sys.)
-		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + h.Version
+		ps := "$ProgressPreference = 'SilentlyContinue'; " + h.WinScript + version
 		if _, err := o.Run(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", ps); err != nil {
-			return nil, fmt.Errorf(failed, said(err))
+			return "", "", fmt.Errorf(failed, said(err))
 		}
 	} else {
-		rep.Start(step, "installing "+in.Label+" "+h.Version+" with "+h.Via+", as you, into "+into, nil)
-		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, h.Version); err != nil {
-			return nil, fmt.Errorf(failed, said(err))
+		rep.Start(step, "installing "+in.Label+" "+version+" with "+h.Via+", as you, into "+into, nil)
+		if _, err := o.Run(ctx, "sh", "-c", h.Script, "install-"+in.Binary, version); err != nil {
+			return "", "", fmt.Errorf(failed, said(err))
 		}
 	}
 	stop()
-	v := version(local)
-	if v == "" {
-		return nil, fmt.Errorf("the installer ran, but %s doesn't run", local)
+	if bin, err = filepath.EvalSymlinks(local); err != nil { // the script ran it
+		return "", "", fmt.Errorf("the installer ran, but %s isn't there", local)
 	}
-	if err := link(o.GOOS, o.Home, h.Link, local); err != nil {
-		return nil, err
+	if err := writeFile(o.installed(in.Name, version), []byte(version+"\n"), 0o600); err != nil {
+		return "", "", err
 	}
-	signIn := h.SignIn
-	if config.SpaceID(o.Home) != "" {
-		signIn = "for agents here only, with settings and history of their own"
-	} else if signIn == "" {
-		signIn = "log in once in an agent's window (" + in.Binary + " asks)"
-	}
-	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: installedByAgentyard}, nil
+	whole = true
+	return bin, harness.Plain(version), nil
 }
 
-// hostCandidates are where the account's own binary of a harness may be: on
-// the PATH, then where its installer puts it.
-func (o Options) hostCandidates(in harness.Info, h *harness.HostInstall) []string {
-	var out []string
-	if p, err := o.LookPath(in.Binary); err == nil {
-		out = append(out, p)
+// ours reports whether target is a program agentyard installed.
+func (o *Options) ours(target string) bool {
+	for _, dir := range []string{Dir(o.Home), o.installs()} {
+		if d, err := filepath.EvalSymlinks(dir); err == nil {
+			dir = d
+		}
+		if target == dir || strings.HasPrefix(target, dir+string(filepath.Separator)) {
+			return true
+		}
 	}
-	return append(out, filepath.Join(o.tools(), h.Local, exe(o.GOOS, in.Binary)))
+	return false
+}
+
+// ownHosts are where the user's own program of a harness may be: on the
+// PATH, which has agentyard's own link first (UsePath), then where its
+// installer puts it.
+func (o *Options) ownHosts(in harness.Info, h *harness.HostInstall) []string {
+	var out []string
+	if p, err := o.LookPath(in.Binary); err == nil && !o.ourDir(filepath.Dir(p)) {
+		out = append(out, p)
+	} else if err == nil {
+		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+			if dir == "" || o.ourDir(dir) {
+				continue
+			}
+			if p, err := exec.LookPath(filepath.Join(dir, in.Binary)); err == nil {
+				out = append(out, p)
+				break
+			}
+		}
+	}
+	if h.Own != "" && config.SpaceID(o.Home) == "" { // a space's account is somebody else's
+		out = append(out, filepath.Join(o.User, h.Own, exe(o.GOOS, in.Binary)))
+	}
+	return out
+}
+
+func (o *Options) ourDir(dir string) bool {
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
+	return o.ours(dir)
 }
 
 // hostVersion is the version of the harness binary at path ("": it doesn't
@@ -356,61 +542,23 @@ func (o Options) hostVersion(ctx context.Context, path string) string {
 	return versionWord(firstLine(string(out)))
 }
 
-// usableHost reports whether agents can run the harness binary at path,
-// which is version v.
-func (o Options) usableHost(ctx context.Context, in harness.Info, h *harness.HostInstall, path, v string) bool {
-	if h.SameLine && !onLine(v, h.Version) {
-		return false // another line, a newer one too: what agentyard relies on was checked on this one only
-	}
-	if in.MinVersion != "" && olderThan(v, in.MinVersion) {
-		return false
+// unusable says why agents can't run the user's own harness program at
+// path, which is version v ("": they can).
+func (o Options) unusable(ctx context.Context, in harness.Info, h *harness.HostInstall, path, v string) string {
+	switch {
+	case harness.Avoided(in.Name, v):
+		return "didn't pass agentyard's checks"
+	case h.SameLine && releaseLine(v) != releaseLine(h.Version) && !harness.Older(v, h.Version):
+		return "is newer than any agentyard has checked"
+	case in.MinVersion != "" && harness.Older(v, in.MinVersion):
+		return "is too old (agents need at least " + in.MinVersion + ")"
 	}
 	if len(h.Probe) > 0 {
 		if _, err := o.Run(ctx, path, h.Probe...); err != nil {
-			return false
+			return "lacks what agentyard needs"
 		}
 	}
-	return true
-}
-
-// follow has runtime/bin's link of harness a go along with the account's own
-// binary, which was updated since: installers put each version in a file of
-// its own, and move the command to it. It returns nil while that's the one
-// linked, or no newer than it. It installs nothing.
-func (o Options) follow(ctx context.Context, rep *progress.Reporter, a harness.Adapter) (*Tool, error) {
-	ins, _ := a.Install(harness.InstallInput{})
-	in, h := a.Info(), ins.Host
-	if h == nil {
-		return nil, nil
-	}
-	linked, err := filepath.EvalSymlinks(toolPath(o.GOOS, o.Home, h.Link))
-	if err != nil {
-		return nil, nil
-	}
-	ctx = o.atHome(ctx)
-	for _, p := range o.hostCandidates(in, h) {
-		target, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			continue
-		}
-		if target == linked {
-			return nil, nil
-		}
-		v := o.hostVersion(ctx, target)
-		if v == "" || !o.usableHost(ctx, in, h, target, v) {
-			continue
-		}
-		was := o.hostVersion(ctx, linked)
-		if was != "" && !olderThan(was, v) {
-			return nil, nil
-		}
-		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
-			return nil, err
-		}
-		rep.OK(in.Name, in.Label+" "+v+", which you updated to since (agents used "+cmpOr(was, "one that no longer runs")+")", map[string]any{"path": target})
-		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
-	}
-	return nil, nil
+	return ""
 }
 
 // installRoom is what a harness's download and what it unpacks to take.
@@ -451,14 +599,6 @@ func versionWord(line string) string {
 	return ""
 }
 
-// olderThan reports whether dotted version v is older than min (the parts
-// before any "-" compared as numbers; one that doesn't parse is older).
-// onLine reports whether v is on pin's release line: the same major.minor,
-// and not older than pin (2.6.7 and 2.6.6 for 2.6.6; not 2.7.0 or 2.6.5).
-func onLine(v, pin string) bool {
-	return releaseLine(v) != "" && releaseLine(v) == releaseLine(pin) && !olderThan(strings.TrimPrefix(v, "v"), pin)
-}
-
 // releaseLine is v's major.minor ("2.6" of "2.6.7-beta"; "" if it has none).
 func releaseLine(v string) string {
 	v, _, _ = strings.Cut(strings.TrimPrefix(v, "v"), "-")
@@ -472,38 +612,6 @@ func releaseLine(v string) string {
 		}
 	}
 	return parts[0] + "." + parts[1]
-}
-
-func olderThan(v, min string) bool {
-	num := func(s string) []int {
-		s, _, _ = strings.Cut(s, "-")
-		var out []int
-		for _, p := range strings.Split(s, ".") {
-			n, err := strconv.Atoi(p)
-			if err != nil {
-				return nil
-			}
-			out = append(out, n)
-		}
-		return out
-	}
-	a, b := num(v), num(min)
-	if a == nil {
-		return true
-	}
-	for i := range max(len(a), len(b)) {
-		x, y := 0, 0
-		if i < len(a) {
-			x = a[i]
-		}
-		if i < len(b) {
-			y = b[i]
-		}
-		if x != y {
-			return x < y
-		}
-	}
-	return false
 }
 
 func cmpOr(a, b string) string {
@@ -521,7 +629,7 @@ func watchDownload(ctx context.Context, o Options, rep *progress.Reporter, step,
 	if h.Download == "" || rep == nil {
 		return func() {}
 	}
-	glob := filepath.Join(o.tools(), h.Download)
+	glob := filepath.Join(o.installs(), h.Download)
 	var total int64
 	if h.Package != nil {
 		if u := h.Package(o.platform()); u != "" {

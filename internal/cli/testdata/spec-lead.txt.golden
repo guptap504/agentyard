@@ -19,8 +19,8 @@ toolchain  template f353c3eb5ebf
   image              ghcr.io/agentyard/agent-base:latest  [defaults]
   init               -
   mcp_packages       -
-  harness_version    2.1.351  [built-in]
-  layers             Claude Code 2.1.351 (shared, read-only at /opt/layers; not in the template)
+  harness_version    2.1.358  [built-in]
+  layers             Claude Code 2.1.358 (shared, read-only at /opt/layers; not in the template)
 
 resources  (create-time; a change recreates the instance, not the template)
   cpus               (smolvm's default)
@@ -37,7 +37,7 @@ spawn plan (what starting this agent from stopped would run)
 1. template ~/.agentyard/templates/f353c3eb5ebf.smolmachine
    if it doesn't exist, build it (a few minutes; the message waits, the sender sees building):
      write ~/.agentyard/templates/build/f353c3eb5ebf/Smolfile  (build machine: image, init)
-     write ~/.agentyard/templates/build/f353c3eb5ebf/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.351 is a layer))
+     write ~/.agentyard/templates/build/f353c3eb5ebf/init.sh  (toolchain install: base packages, spec init, MCP packages (claude 2.1.358 is a layer))
      $ smolvm machine create \
          --name agentyard-build-f353c3eb5ebf \
          --smolfile $HOME/.agentyard/templates/build/f353c3eb5ebf/Smolfile
@@ -48,28 +48,28 @@ spawn plan (what starting this agent from stopped would run)
          --from-vm agentyard-build-f353c3eb5ebf \
          -o $HOME/.agentyard/templates/f353c3eb5ebf
      $ smolvm machine delete --name agentyard-build-f353c3eb5ebf -f
-   layer Claude Code 2.1.351  ~/.agentyard/layers/claude-2.1.351-arm64-b122f105
-   if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.351-arm64-b122f105):
+   layer Claude Code 2.1.358  ~/.agentyard/layers/claude-2.1.358-arm64-9affa0ff
+   if it doesn't exist, fill it once (seconds plus the download from claude.ai, downloads.claude.ai; shared, read-only at /opt/layers/claude-2.1.358-arm64-9affa0ff):
      $ smolvm machine create \
-         --name agentyard-layer-claude-2-1-351-arm64-b122f105 \
+         --name agentyard-layer-claude-2-1-358-arm64-9affa0ff \
          --from $HOME/.agentyard/templates/f353c3eb5ebf.smolmachine \
          -u root \
-         -v $HOME/.agentyard/layers/.fill-claude-2.1.351-arm64-b122f105:/out \
+         -v $HOME/.agentyard/layers/.fill-claude-2.1.358-arm64-9affa0ff:/out \
          -v $HOME/.agentyard/layers:/opt/layers:ro \
          --allow-host claude.ai \
          --allow-host downloads.claude.ai
-     $ smolvm machine start --name agentyard-layer-claude-2-1-351-arm64-b122f105
+     $ smolvm machine start --name agentyard-layer-claude-2-1-358-arm64-9affa0ff
      $ smolvm machine exec \
-         --name agentyard-layer-claude-2-1-351-arm64-b122f105 \
+         --name agentyard-layer-claude-2-1-358-arm64-9affa0ff \
          -u root \
          -- sh -c '<install, then copy to /out and compare file by file>'
-     $ smolvm machine delete --name agentyard-layer-claude-2-1-351-arm64-b122f105 -f
+     $ smolvm machine delete --name agentyard-layer-claude-2-1-358-arm64-9affa0ff -f
      the install:
        export HOME=/tmp/claude-home DISABLE_AUTOUPDATER=1
        mkdir -p "$HOME" "$L/bin"
-       curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.351
+       curl -fsSL https://claude.ai/install.sh | bash -s -- 2.1.358
        cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
-       "$L/bin/claude" --version | grep -F 2.1.351
+       "$L/bin/claude" --version | grep -F 2.1.358
 2. instance lead-agent
    if it exists with labels agentyard.agent=lead, agentyard.template=f353c3eb5ebf, agentyard.create=<create-hash>:
      $ smolvm machine start --name lead-agent
@@ -83,8 +83,8 @@ spawn plan (what starting this agent from stopped would run)
          -v $HOME/.agentyard/state/lead:/state \
          -v $HOME/.agentyard/guest:/opt/agentyard:ro \
          -v $HOME/.agentyard/layers:/opt/layers:ro \
-         -e PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-         -e AGENTYARD_PATH=/opt/layers/claude-2.1.351-arm64-b122f105/bin \
+         -e PATH=/state/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+         -e AGENTYARD_PATH=/state/bin \
          -e CLAUDE_CONFIG_DIR=/state/claude \
          -e USER=agent \
          -e AGENTYARD_AGENT=lead \

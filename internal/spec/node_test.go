@@ -105,9 +105,7 @@ projects:
 		case tc.name == "layer":
 			want = []string{"node@24.24.0"}
 		}
-		if s.HarnessLayered() {
-			want = append([]string{s.Harness + "@" + s.Toolchain.HarnessVersion}, want...)
-		}
+		want = append([]string{s.Harness + "@" + s.Toolchain.HarnessVersion}, want...)
 		if strings.Join(refs, ",") != strings.Join(want, ",") {
 			t.Errorf("%s: layers %q, want %q", tc.name, refs, want)
 		}

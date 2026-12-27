@@ -83,6 +83,19 @@ func (o *Options) defaults() {
 	}
 }
 
+// Versions keeps harnesses at their newest version that works on this
+// machine (internal/versions). It's called with the broker's lock held but
+// for First.
+type Versions interface {
+	// First is asked before the first start of a new agent.
+	First(ctx context.Context, harness string, rep *progress.Reporter)
+	// Started: an agent runs version. StartFailed: one couldn't, for a reason
+	// that may be the version's; it returns what agents use instead from now
+	// on ("": the same).
+	Started(harness, version string)
+	StartFailed(harness, version, why string) string
+}
+
 // Config is what a broker needs.
 type Config struct {
 	Dir  string       // agentyard home: agents/, state/, templates/
@@ -99,7 +112,10 @@ type Config struct {
 	// HostTool gets an unisolated agent's harness onto this machine
 	// before its start (nil: it's there): a sandboxed machine has none
 	// until an agent sets isolation: none.
-	HostTool func(ctx context.Context, harness string, rep *progress.Reporter) error
+	// It returns the version that runs.
+	HostTool func(ctx context.Context, harness string, rep *progress.Reporter) (string, error)
+	// Versions looks after the versions of harnesses (nil: nothing does).
+	Versions Versions
 	// Login says what's wrong with the login an agent is about to start
 	// with (nil: nothing). It's asked once, before any driver, whatever the
 	// agent's isolation. AtSignIn says whether what p starts begins at its
@@ -617,7 +633,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if stale, known := a.stale(); st != state.Stopped && known {
 		l.Stale = &stale
 		if stale {
-			l.Changes, l.NewVM = changes(a.spawned, summarize(a.want)), a.newVM()
+			l.Update, l.Changes, l.NewVM = a.update(), a.changes(), a.newVM()
 		}
 	}
 	if a.want != nil {
@@ -636,11 +652,31 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && a.Update == b.Update && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 
 func vmName(s *spec.Spec) string { return s.VMName() }
+
+// HarnessVersions are the harnesses this machine's agents have, each with
+// the versions that run now.
+func (b *Broker) HarnessVersions() map[string][]string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := map[string][]string{}
+	for _, a := range b.agentList() {
+		if a.want != nil && !a.removed {
+			out[a.want.Harness] = append(out[a.want.Harness], []string{}...)
+		}
+		if a.spawned != nil && a.block.ID != "" && a.spawned.Version != "" {
+			out[a.spawned.Harness] = append(out[a.spawned.Harness], a.spawned.Version)
+		}
+		if a.spawning && a.spec != nil && a.version != "" {
+			out[a.spec.Harness] = append(out[a.spec.Harness], a.version)
+		}
+	}
+	return out
+}
 
 // planEnv is the spec.Env every plan of this broker's starts from.
 func (b *Broker) planEnv() spec.Env {

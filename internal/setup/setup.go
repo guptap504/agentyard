@@ -280,13 +280,13 @@ func (o *Options) apart() {
 	}
 }
 
-// tools is the home folder harnesses are installed under for unisolated
-// agents.
+// tools is the home folder harnesses run with for agentyard itself (which
+// models they have): the user's, in a space its own.
 func (o *Options) tools() string { return config.ToolsHome(o.Home, o.User) }
 
 type homeKey struct{}
 
-// atHome runs harnesses and their installers with o.tools() as their home
+// atHome runs harnesses with o.tools() as their home
 // folder (Run), where it isn't the user's.
 func (o *Options) atHome(ctx context.Context) context.Context {
 	if o.tools() == o.User {
@@ -483,33 +483,6 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 	return run(ctx, o, rep, false)
 }
 
-// EnsureHostClaude links (or installs, as the user) the Claude Code that
-// unisolated agents run, on a machine whose agents are otherwise
-// sandboxed: setup leaves it out there until an agent sets isolation:
-// none. It records it in the manifest and returns its path.
-func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
-	o.fill()
-	if t, err := o.follow(ctx, rep, hostHarness()); err != nil {
-		return "", err
-	} else if t != nil {
-		return t.Path, o.record(func(m *Manifest) { m.Claude = t })
-	}
-	if m, ok := o.load(); ok && m.Claude != nil && fileExists(m.Claude.Path) {
-		return m.Claude.Path, nil
-	}
-	if p := toolPath(o.GOOS, o.Home, hostTool().Link); p != "" && fileExists(p) {
-		return p, nil
-	}
-	c, err := ensureClaude(ctx, o, rep, true)
-	if err != nil {
-		return "", err
-	}
-	if err := o.record(func(m *Manifest) { m.Claude = c }); err != nil {
-		return "", err
-	}
-	return c.Path, nil
-}
-
 // EnsureSmolvm gets smolvm ready for an agent that runs in a microVM, and
 // returns the path to run it by: setup leaves it out until one does. It
 // links the pinned version if it's installed (Homebrew's), else downloads
@@ -558,61 +531,48 @@ func smolvmLater(ctx context.Context, o Options) string {
 	return "smolvm " + SmolvmVersion + ": " + when
 }
 
-// EnsureHostHarness is EnsureHostClaude for the harness named name: the
-// default one's is EnsureHostClaude; another's is recorded in the
-// manifest's HostHarnesses.
-func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, name string) (string, error) {
+// EnsureHostHarness gets the program of harness name that unisolated agents
+// run ready for a start (ensureHost), records it in the manifest, and
+// returns its link and its version. Setup leaves it out until an agent needs
+// it.
+func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, name string) (*Tool, error) {
 	a, ok := harness.Get(name)
 	if !ok {
-		return "", fmt.Errorf("no harness %s", name)
+		return nil, fmt.Errorf("no harness %s", name)
 	}
-	done, err := oneInstall(ctx, o.Home, a.Info().Name)
+	name = a.Info().Name
+	done, err := oneInstall(ctx, o.Home, name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer done()
-	if a.Info().Name == hostHarness().Info().Name {
-		return EnsureHostClaude(ctx, o, rep)
-	}
 	o.fill()
-	ins, _ := a.Install(harness.InstallInput{})
-	if ins.Host == nil {
-		return "", fmt.Errorf("%s has no host install", a.Info().Label)
-	}
-	record := func(t *Tool) error {
-		return o.record(func(m *Manifest) {
-			if m.HostHarnesses == nil {
-				m.HostHarnesses = map[string]*Tool{}
-			}
-			m.HostHarnesses[name] = t
-		})
-	}
-	if t, err := o.follow(ctx, rep, a); err != nil {
-		return "", err
-	} else if t != nil {
-		return t.Path, record(t)
-	}
-	// A pinned line is used only on it: a link to another version (the
-	// user's own, or an older agentyard's pin) is looked at again.
-	// The pinned copy agentyard installed gives way to one of the user's
-	// own on the line once they have one (its version is looked at then).
-	line := ins.Host.SameLine
-	if m, ok := o.load(); ok && m.HostHarnesses[name] != nil && fileExists(m.HostHarnesses[name].Path) &&
-		(!line || onLine(m.HostHarnesses[name].Version, ins.Host.Version)) &&
-		!(line && m.HostHarnesses[name].Source == installedByAgentyard && hasOwn(o, a.Info().Binary, ins.Host.Local)) {
-		return m.HostHarnesses[name].Path, nil
-	}
-	if p := toolPath(o.GOOS, o.Home, ins.Host.Link); !line && p != "" && fileExists(p) {
-		return p, nil
-	}
 	t, err := ensureHost(ctx, o, rep, true, a)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	if err := record(t); err != nil {
-		return "", err
+	if m, ok := o.load(); ok && m.hostTool(name) != nil && *m.hostTool(name) == *t {
+		return t, nil
 	}
-	return t.Path, nil
+	return t, o.record(func(m *Manifest) {
+		if name == hostHarness().Info().Name {
+			m.Claude = t
+			return
+		}
+		if m.HostHarnesses == nil {
+			m.HostHarnesses = map[string]*Tool{}
+		}
+		m.HostHarnesses[name] = t
+	})
+}
+
+// hostTool is what unisolated agents run of harness name (nil: none did
+// yet).
+func (m Manifest) hostTool(name string) *Tool {
+	if name == hostHarness().Info().Name {
+		return m.Claude
+	}
+	return m.HostHarnesses[name]
 }
 
 // HostBinary is the harness binary that runs as the user here, without
@@ -630,11 +590,8 @@ func HostBinary(o Options, name string) (string, error) {
 		return p, nil
 	}
 	if m, ok := o.load(); ok {
-		if t := m.HostHarnesses[in.Name]; t != nil && fileExists(t.Path) {
+		if t := m.hostTool(in.Name); t != nil && fileExists(t.Path) {
 			return t.Path, nil
-		}
-		if in.Name == hostHarness().Info().Name && m.Claude != nil && fileExists(m.Claude.Path) {
-			return m.Claude.Path, nil
 		}
 	}
 	return "", fmt.Errorf("%s isn't installed on this machine (agentyard installs its own at an unisolated agent's first start)", in.Label)
@@ -642,21 +599,6 @@ func HostBinary(o Options, name string) (string, error) {
 
 // installedByAgentyard is a Tool's Source when setup installed it.
 const installedByAgentyard = "installed by agentyard"
-
-// hasOwn reports whether the user has a binary of their own on the PATH:
-// not the copy agentyard installed under local.
-func hasOwn(o Options, binary, local string) bool {
-	p, err := o.LookPath(binary)
-	if err != nil {
-		return false
-	}
-	r, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		return false
-	}
-	ours, _ := filepath.EvalSymlinks(filepath.Join(o.tools(), local))
-	return ours == "" || !strings.HasPrefix(r, ours+string(filepath.Separator))
-}
 
 // ErrMissing is Check's error when something would be installed.
 var ErrMissing = errors.New("setup needed: run agentyard setup")
@@ -879,6 +821,9 @@ func link(goos, home, name, target string) error {
 	}
 	return os.Rename(tmp, dst)
 }
+
+// Link has runtime/bin's name lead to the program target.
+func Link(home, name, target string) error { return link(runtime.GOOS, home, name, target) }
 
 func writeFile(path string, b []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

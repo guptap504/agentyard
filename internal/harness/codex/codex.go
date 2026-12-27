@@ -32,11 +32,9 @@
 package codex
 
 import (
-	"fmt"
-	"maps"
+	"context"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -53,7 +51,7 @@ var _ harness.Adapter = Adapter{}
 const Name = "codex"
 
 // Version is the pinned Codex CLI (its release tag is rust-v<Version>).
-const Version = "0.179.0"
+const Version = "0.180.0"
 
 // MinVersion is the oldest Codex agentyard runs: its config keys, hook
 // trust hashes and title are as checked for this version.
@@ -77,6 +75,14 @@ var triples = map[string]string{
 // GitHub's asset digests). The package is what Codex's own installers
 // install: bin/codex and its helpers.
 var Pins = map[string]map[string]string{
+	"0.180.0": {
+		"linux/amd64":   "2cb8bcc392ab7d5a18e767bbd7350fbd88d499ada25d6ba7baaf33dc10b70cb2",
+		"linux/arm64":   "bb96fb69894e0047233cb116a231cb14048c48245dd3a78cc4133925e5c580d8",
+		"darwin/arm64":  "5f97f7d00c22de7823bfd2da5561a0f76c444749b7b0917fd6ffaa33831934b1",
+		"darwin/amd64":  "e3f772f590c2faf3bfee44c96b3c24f6491cc5b142356a32a567110afede27de",
+		"windows/amd64": "d2a45511115ca306fe7827d55e202af3ac25a200962a6ac4cdbb35a621dcfa8b",
+		"windows/arm64": "9cffd269f31e71f7910ce3f1517a272a931cd9a57fedc087a6e31dbae67130bd",
+	},
 	"0.179.0": {
 		"linux/amd64":   "415bdd1152999b6d54c36986fb8f0b6fcf0ed6dfd1fdeab6f3137273cf1eb3cf",
 		"linux/arm64":   "2e03124a73bd05e332fca1d82beccdcdc05890ec3629fba919aa4044bec7d179",
@@ -89,17 +95,22 @@ var Pins = map[string]map[string]string{
 
 // Package is Codex's pinned package of version for platform ("os/arch").
 func Package(version, platform string) (harness.Artifact, bool) {
-	sha, ok := Pins[version][platform]
-	if !ok || triples[platform] == "" {
+	sum := harness.SumOf(Name, Pins, version, platform)
+	if sum == "" || triples[platform] == "" {
 		return harness.Artifact{}, false
 	}
 	name := "codex-package-" + triples[platform] + ".tar.gz"
-	return harness.Artifact{URL: releases + version + "/" + name, Name: name, SHA256: sha}, true
+	return harness.Artifact{URL: releases + version + "/" + name, Name: name, Sum: sum}, true
 }
 
-// downloadHosts are where a build downloads the package from: GitHub and
-// its release-asset CDN.
-var downloadHosts = []string{"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
+// newest is the newest Codex out.
+func newest(ctx context.Context, get harness.Fetch) (harness.Release, error) {
+	files := map[string]string{}
+	for p, t := range triples {
+		files[p] = "codex-package-" + t + ".tar.gz"
+	}
+	return harness.GitHubRelease(ctx, get, "openai/codex", "rust-v", files)
+}
 
 // HomeEnv points Codex at its config home.
 const HomeEnv = "CODEX_HOME"
@@ -151,19 +162,13 @@ const mcpTimeout = 3720
 const ModelHint = "gpt-5.5-codex"
 
 func (Adapter) Info() harness.Info {
-	arts := map[string]map[string]harness.Artifact{}
-	for v, byPlatform := range Pins {
-		arts[v] = map[string]harness.Artifact{}
-		for pl := range byPlatform {
-			arts[v][pl], _ = Package(v, pl)
-		}
-	}
 	return harness.Info{
 		Name: Name, Label: "Codex CLI", Short: "Codex", Binary: "codex",
 		Detail: "OpenAI's coding agent", Vendor: "OpenAI",
-		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: arts, ModelHint: ModelHint,
+		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: harness.ArtifactsOf(Pins, Package), ModelHint: ModelHint,
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the Codex CLI's own default for your plan"}},
-		ListModels: listModels,
+		ListModels: listModels, Newest: newest,
+		Check:      harness.Check{Key: "sk-proj-made-up-for-the-check-0000000000000000000000", Model: "gpt-5.5"},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
@@ -180,97 +185,10 @@ func (Adapter) Info() harness.Info {
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{
-		Layer: &harness.Layer{
-			Title: "Codex CLI", Version: versionRE(), Bin: []string{"bin"}, Hosts: downloadHosts,
-			Fill: func(v, arch string) string { return layerFill(v, arch) },
-		},
-		Host: hostInstall(),
-	}
-	script, err := TemplateScript(in.Version)
-	if err != nil {
-		return out, err
-	}
-	out.Template = script
-	return out, nil
-}
-
-// versionRE matches the versions agentyard has pins for: only those can
-// be tool layers.
-func versionRE() string {
-	var vs []string
-	for v := range Pins {
-		vs = append(vs, strings.ReplaceAll(v, ".", `\.`))
-	}
-	slices.Sort(vs)
-	return "^(" + strings.Join(vs, "|") + ")$"
-}
-
-// linuxCase is the sh case statement picking the Linux package for this
-// machine's architecture (from $arch, uname -m or a GOARCH), setting u
-// (its URL), f (its name) and sha.
-func linuxCase(version, on string) (string, error) {
-	var b strings.Builder
-	fmt.Fprintf(&b, "case %s in\n", on)
-	n := 0
-	for _, arch := range []string{"amd64", "arm64"} {
-		art, ok := Package(version, "linux/"+arch)
-		if !ok {
-			continue
-		}
-		n++
-		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) u=%s f=%s sha=%s ;;\n", m, art.URL, art.Name, art.SHA256)
-	}
-	if n == 0 {
-		return "", fmt.Errorf("codex: agentyard has no pinned Linux build of Codex %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
-	}
-	b.WriteString("*) echo \"agentyard has no pinned Codex " + version + " for this architecture\" >&2; exit 1 ;;\nesac\n")
-	return b.String(), nil
-}
-
-// TemplateScript is the init.sh part that installs Codex when it isn't a
-// tool layer: the pinned package for the build's architecture,
-// sha-checked, unpacked to /opt/codex, and codex on the PATH. It runs as
-// root.
-func TemplateScript(version string) (string, error) {
-	if version == "" {
-		version = Version
-	}
-	sel, err := linuxCase(version, `"$(uname -m)"`)
-	if err != nil {
-		return "", err
-	}
-	var b strings.Builder
-	b.WriteString("# Codex CLI " + version + " for Linux: the pinned package for this machine's architecture, sha-checked.\n")
-	b.WriteString(sel)
-	b.WriteString(`curl -fsSL -o "/tmp/$f" "$u"
-echo "$sha  /tmp/$f" | sha256sum -c -
-mkdir -p /opt/codex
-tar -xzf "/tmp/$f" -C /opt/codex --exclude=codex-resources/voice
-rm -f "/tmp/$f"
-ln -sf /opt/codex/bin/codex /usr/local/bin/codex
-`)
-	fmt.Fprintf(&b, "su - agent -c 'codex --version' | grep -F %s\n", harness.ShellQuote(version))
-	// What a run leaves in a home (its own clean-up, so other harnesses'
-	// templates don't change).
-	b.WriteString("rm -rf /home/agent/.codex /root/.codex\n")
-	return b.String(), nil
-}
-
-// layerFill fills Codex's tool layer: the pinned package for arch,
-// sha-checked and unpacked into $L (bin/codex and its helpers).
-func layerFill(version, arch string) string {
-	sel, err := linuxCase(version, `"$ARCH"`)
-	if err != nil {
-		return "echo " + harness.ShellQuote(err.Error()) + " >&2; exit 1"
-	}
-	_ = arch // the case reads $ARCH
-	return sel + `curl -fsSL -o "/tmp/$f" "$u"
-echo "$sha  /tmp/$f" | sha256sum -c -
-tar -xzf "/tmp/$f" -C "$L" --exclude=codex-resources/voice
-rm -f "/tmp/$f"
-"$L/bin/codex" --version | grep -F ` + harness.ShellQuote(version)
+	return harness.Install{
+		Layer: harness.Linux{Title: "Codex CLI", Binary: "codex", Artifact: Package, Program: "bin/codex", Exclude: "codex-resources/voice"}.Layer(),
+		Host:  hostInstall(cmp(in.Version, Version)),
+	}, nil
 }
 
 // --- Configure ---

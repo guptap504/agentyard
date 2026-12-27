@@ -56,6 +56,7 @@ import (
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/template"
 	"github.com/guptap504/agentyard/internal/update"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -169,6 +170,7 @@ type Daemon struct {
 	quit       context.CancelFunc
 	ctx        context.Context // the daemon's; ends at shutdown
 
+	versions *versions.Manager       // of harnesses (nil with test drivers, and before setup)
 	storeErr *atomic.Pointer[string] // why the log and the tasks can't be written now (nil: they can)
 
 	mu           sync.Mutex
@@ -247,6 +249,9 @@ func Run(ctx context.Context, o Options) error {
 	}
 	for _, w := range mesh.Warnings {
 		lg.Warn("mesh.yaml: " + w)
+	}
+	if o.Drivers == nil {
+		versions.Load(o.Dir) // which the plans name
 	}
 	if _, err := spec.ResolveAll(mesh); err != nil {
 		return err
@@ -454,13 +459,16 @@ func Run(ctx context.Context, o Options) error {
 		// Sandboxed agents bring their own harness; an unisolated one gets
 		// this account's, installed on its first start (setup installs
 		// only the default harness on a machine with no sandbox).
-		bcfg.HostTool = func(ctx context.Context, name string, rep *progress.Reporter) error {
+		bcfg.HostTool = func(ctx context.Context, name string, rep *progress.Reporter) (string, error) {
 			a, ok := harness.Get(name)
 			if !ok || !harness.Runs(a, spec.IsolationNone) {
-				return nil
+				return "", nil
 			}
-			_, err := setup.EnsureHostHarness(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep, name)
-			return err
+			t, err := setup.EnsureHostHarness(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep, name)
+			if err != nil {
+				return "", err
+			}
+			return t.Version, nil
 		}
 	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxSmolvm {
@@ -514,6 +522,19 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.GVisorTemplates = &template.Builder{VM: gv, Disk: check}
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.GVisorEnv = ge
+	}
+	if _, ok := setup.Load(o.Dir); o.Drivers == nil && ok {
+		d.versions = d.newVersions(func() clean.Inputs {
+			var ctrs []clean.Containers
+			if ctr != nil {
+				ctrs = append(ctrs, ctr.ForClean())
+			}
+			if gv != nil {
+				ctrs = append(ctrs, gv.ForClean())
+			}
+			return d.cleanInputs(vm, smolvm.CacheDir(), ctrs)
+		})
+		bcfg.Versions = d.versions
 	}
 	// Agents an older agentyard started on another server (your default
 	// one, which it used) are followed there until they stop.
@@ -618,6 +639,9 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	go d.watchMesh(ctx)
+	if d.versions != nil {
+		go d.versions.Run(ctx)
+	}
 	if o.Drivers == nil || o.CheckLogins {
 		go d.oldSignIns(ctx)
 		go d.watchLogins(ctx)

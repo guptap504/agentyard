@@ -9,6 +9,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 )
 
@@ -131,5 +132,43 @@ func TestCleanGVisorSandboxTakesItsBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(spec.GVisorDir(home, "a-agent")); err != nil {
 		t.Error("a mesh agent's bundle went")
+	}
+}
+
+// Agents start with another version of their harness from now on: the layer
+// of the one before it goes, but not while a sandbox still runs it.
+func TestRunningSandboxKeepsItsHarness(t *testing.T) {
+	home := t.TempDir()
+	m, err := config.ParseMesh("mesh.yaml", []byte("version: 1\nprojects:\n  a: { path: /a, isolation: devcontainer }\n"), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, "state", "a")
+	os.MkdirAll(filepath.Join(state, "bin"), 0o755)
+	for _, k := range []string{"claude-1.0.0-arm64-aaaa", "claude-1.0.1-arm64-bbbb"} {
+		os.MkdirAll(filepath.Join(home, "layers", k), 0o755)
+	}
+	os.WriteFile(filepath.Join(state, "bin", "claude"), []byte("#!/bin/sh\nexec "+layer.Mount+"/claude-1.0.1-arm64-bbbb/bin/claude \"$@\"\n"), 0o755)
+	for _, running := range []bool{true, false} {
+		fc := &fakeContainers{ms: []driver.Machine{{Name: "a-agent", Exists: true, Running: running,
+			Labels: map[string]string{spec.LabelAgent: "a", spec.LabelHome: spec.HomeID(home)},
+			Mounts: []driver.Mount{{Host: state, Guest: "/state"}}}}}
+		p, err := Make(context.Background(), Inputs{Home: home, Mesh: m, Containers: []Containers{fc}, NoSmolvm: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rm []string
+		for _, it := range p.Remove {
+			if it.Kind == KindLayer {
+				rm = append(rm, it.Name)
+			}
+		}
+		want := []string{"claude-1.0.0-arm64-aaaa"}
+		if !running {
+			want = append(want, "claude-1.0.1-arm64-bbbb")
+		}
+		if !slices.Equal(rm, want) {
+			t.Errorf("running %v: removes %v, want %v", running, rm, want)
+		}
 	}
 }

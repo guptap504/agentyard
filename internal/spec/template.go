@@ -30,14 +30,16 @@ import (
 const TemplateFormat = 9
 
 // TemplateInputs is everything that goes into a template, and so into its
-// hash: the toolchain section plus the harness and its pinned version.
-// Model, MCP servers, permissions, mounts, egress and credentials are not
-// inputs: they're rendered at every start (§2.1). Nor are cpus and memory
-// (create-time) or the agentyard guest binary (mounted at /opt/agentyard).
+// hash: the toolchain section. The harness isn't one: it's a tool layer
+// (ToolLayers), so every agent with this image and init shares a template,
+// and another version of it leaves the template as it is. Neither are model,
+// MCP servers, permissions, mounts, egress and credentials: they're rendered
+// at every start (§2.1). Nor are cpus and memory (create-time) or the
+// agentyard guest binary (mounted at /opt/agentyard).
 type TemplateInputs struct {
 	Format         int      `json:"format"`
-	Harness        string   `json:"harness"`
-	HarnessVersion string   `json:"harness_version"`
+	Harness        string   `json:"harness"`         // always "": from when the hash had them
+	HarnessVersion string   `json:"harness_version"` // the same
 	Image          string   `json:"image"`
 	Init           []string `json:"init"`
 	MCPPackages    []string `json:"mcp_packages"`
@@ -48,20 +50,7 @@ type TemplateInputs struct {
 
 // TemplateInputs returns the template's inputs.
 func (s *Spec) TemplateInputs() TemplateInputs {
-	if s.HarnessLayered() {
-		// The harness is a layer: the template is harness-free, so every
-		// agent with this image and init shares it.
-		return TemplateInputs{Format: TemplateFormat, Image: s.Toolchain.Image, Init: s.initSteps(), MCPPackages: s.Toolchain.MCPPackages, Rex: s.Toolchain.RexVersion}
-	}
-	return TemplateInputs{
-		Format:         TemplateFormat,
-		Harness:        s.Harness,
-		HarnessVersion: s.Toolchain.HarnessVersion,
-		Image:          s.Toolchain.Image,
-		Init:           s.initSteps(),
-		MCPPackages:    s.Toolchain.MCPPackages,
-		Rex:            s.Toolchain.RexVersion,
-	}
+	return TemplateInputs{Format: TemplateFormat, Image: s.Toolchain.Image, Init: s.initSteps(), MCPPackages: s.Toolchain.MCPPackages, Rex: s.Toolchain.RexVersion}
 }
 
 // initSteps are the spec's init steps that add something to the base: an
@@ -73,6 +62,11 @@ func (s *Spec) initSteps() []string {
 	for _, step := range s.Toolchain.Init {
 		if !toollayer.OnlyBase(step) {
 			out = append(out, step)
+		}
+	}
+	if a, err := s.Adapter(); err == nil {
+		if ins, _ := a.Install(harness.InstallInput{}); len(ins.Packages) > 0 {
+			out = append(out, "if command -v apt-get >/dev/null 2>&1; then apt-get install -yqq --no-install-recommends "+strings.Join(ins.Packages, " ")+" >/dev/null; fi")
 		}
 	}
 	return out
@@ -114,17 +108,6 @@ func (s *Spec) Smolfile(buildDir string) string {
 	fmt.Fprintf(&b, "# agentyard template %s: toolchain only, no secrets, no logins.\n", s.TemplateHash())
 	fmt.Fprintf(&b, "image = %s\n", tomlString(s.Toolchain.Image))
 	b.WriteString("net = true  # for init only; every instance gets an explicit egress allowlist\n")
-	baked := s.bakedEnv()
-	if s.HarnessLayered() {
-		baked = nil // a layer can't update itself (read-only); its env is set at create
-	}
-	env := make([]string, len(baked))
-	for i, e := range baked {
-		env[i] = tomlString(e)
-	}
-	if len(env) > 0 {
-		fmt.Fprintf(&b, "env = [%s]  # baked in too, so the harness never updates itself away from its pin\n", strings.Join(env, ", "))
-	}
 	b.WriteString("workdir = \"/workspace\"\n\n[dev]\n")
 	fmt.Fprintf(&b, "volumes = [%s]\n", tomlString(buildDir+":/agentyard-build:ro"))
 	b.WriteString("init = [\"sh /agentyard-build/init.sh\"]\n")
@@ -132,12 +115,10 @@ func (s *Spec) Smolfile(buildDir string) string {
 }
 
 // InitScript renders init.sh, which runs once as root on the build
-// machine's first start: base tools, the spec's init, the harness at its
-// pinned version (its adapter's install), MCP packages and, for rex: vm,
-// Rex.
+// machine's first start: base tools, the spec's init, MCP packages and, for
+// rex: vm, Rex.
 func (s *Spec) InitScript() (string, error) {
-	a, err := s.Adapter()
-	if err != nil {
+	if _, err := s.Adapter(); err != nil {
 		return "", err
 	}
 	var b strings.Builder
@@ -157,13 +138,6 @@ func (s *Spec) InitScript() (string, error) {
 	for _, step := range s.initSteps() {
 		b.WriteString(step + "\n")
 	}
-	if !s.HarnessLayered() { // a layer is mounted from <home>/layers at every start (ToolLayers)
-		ins, err := s.install()
-		if err != nil {
-			return "", err
-		}
-		b.WriteString(ins.Template)
-	}
 	if len(s.Toolchain.MCPPackages) > 0 {
 		args := make([]string, len(s.Toolchain.MCPPackages))
 		for i, p := range s.Toolchain.MCPPackages {
@@ -181,16 +155,13 @@ func (s *Spec) InitScript() (string, error) {
 	b.WriteString(toollayer.RetryEnd)
 	b.WriteString("git config --system --add safe.directory '*'\n")
 	b.WriteString("cat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
-	marker := `echo "harness=$(su - agent -c '` + a.Info().Binary + ` --version')"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
-	if s.HarnessLayered() {
-		marker = `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
-	}
+	marker := `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	if s.Toolchain.RexVersion != "" {
 		marker += `; echo "rex=$(rex version | head -1)"`
 	}
 	b.WriteString("{ " + marker + "; } > /etc/agentyard-template\n")
 	b.WriteString("if command -v apt-get >/dev/null 2>&1; then apt-get clean; rm -rf /var/lib/apt/lists/*; fi\n")
-	b.WriteString("rm -rf " + strings.Join(append(cleanup(), "/tmp/*", "/root/.cache", "/home/agent/.cache", "/root/.config/go"), " ") + "\n")
+	b.WriteString("rm -rf /tmp/* /root/.cache /home/agent/.cache /root/.config/go\n")
 	return b.String(), nil
 }
 

@@ -151,6 +151,7 @@ func (f *feature) here() {
 		kit.ErrorBox(func() string { return f.a.Snap.Get().DaemonStartError })
 		forms.Facts(96, func() {
 			f.offers(m, func() string { return f.a.Core.Info().Version })
+			f.versions("", m)
 			forms.Fact("Agents", func() {
 				ui.Text(func() string {
 					n := map[string]int{}
@@ -292,6 +293,7 @@ func (f *feature) host(h core.Host) {
 		forms.Facts(96, func() {
 			ui.Show(up, func() {
 				f.offers(m, func() string { l, _ := f.link(h.Name); return or(l.Version, "older than build stamps") })
+				f.versions(h.Name, m)
 			})
 			forms.Fact("Agents", func() { f.agents(h) })
 			forms.Fact("Login", func() {

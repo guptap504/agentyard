@@ -62,29 +62,6 @@ func TestOpencodeInAVM(t *testing.T) {
 	}
 }
 
-// A template installs the pinned tarball for its architecture, and links
-// the agent's data and state into /state.
-func TestOpencodeTemplate(t *testing.T) {
-	m, _ := setup(t, "projects:\n  a: { path: $ROOT/a, harness: opencode }\n  c: { path: $ROOT/c }\n", map[string]string{"a": "", "c": ""})
-	a, c := mustResolve(t, m, "a"), mustResolve(t, m, "c")
-	if a.TemplateHash() == c.TemplateHash() || a.Toolchain.HarnessVersion != opencode.Version {
-		t.Errorf("template %s %s", a.TemplateHash(), a.Toolchain.HarnessVersion)
-	}
-	script, err := a.InitScript()
-	if err != nil {
-		t.Fatal(err)
-	}
-	art, _ := opencode.Build(opencode.Version, "linux/amd64")
-	for _, want := range []string{"u=" + art.URL + " sha=" + art.SHA256, "sha256sum -c -", "exec /opt/opencode/opencode", "ln -s /state/opencode/data/opencode /home/agent/.local/share/opencode"} {
-		if !strings.Contains(script, want) {
-			t.Errorf("init.sh lacks %q", want)
-		}
-	}
-	if strings.Contains(script, "claude.ai/install.sh") {
-		t.Error("the opencode template installs claude")
-	}
-}
-
 // In a dev container and in gVisor the key is a placeholder shaped like
 // the provider's, from the env file, which the swap proxy replaces.
 func TestOpencodeInContainers(t *testing.T) {

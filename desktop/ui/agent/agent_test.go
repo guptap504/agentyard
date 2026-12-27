@@ -1049,3 +1049,28 @@ func TestTerminalOverADrop(t *testing.T) {
 	becomes(state.Stopped, "")
 	r.Has("Start infra")
 }
+
+// A newer version of its harness works here: a restart has it, and nothing
+// else about the agent is said to have changed.
+func TestRestartForAVersion(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	stale := true
+	set := func(changes []string, vm string) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c := card(m, "web")
+			c.Stale, c.Update, c.Changes, c.NewVM = &stale, "3.2.1", changes, vm
+		})
+		r.Refresh()
+	}
+	set([]string{"version 3.1.4 → 3.2.1"}, "")
+	r.Has("3.2.1 is ready", "goes on with its conversation")
+	r.Hasnt("Changed since it started:")
+	r.Shots("agent-update")
+	r.Click("Restart for 3.2.1")
+	r.Called("Restart web")
+	set([]string{"model opus → sonnet", "version 3.1.4 → 3.2.1"}, "")
+	r.Has("Changed since it started:", "model opus → sonnet, version 3.1.4 → 3.2.1", "Restart for 3.2.1")
+	set([]string{"memory 4096 → 8192", "version 3.1.4 → 3.2.1"}, "its memory changed")
+	r.Has("Restart with a new VM…")
+}

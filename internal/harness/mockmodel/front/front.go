@@ -84,6 +84,7 @@ type Front struct {
 	Before func(*http.Request)
 
 	models map[string]*httputil.ReverseProxy // by the key's name
+	asks   map[string]*mockmodel.Server
 	certs  func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	mu     sync.Mutex
 	out    *os.File
@@ -91,7 +92,7 @@ type Front struct {
 
 // Start makes the CA and the models. Call it once, before Serve.
 func (f *Front) Start() error {
-	f.models = map[string]*httputil.ReverseProxy{}
+	f.models, f.asks = map[string]*httputil.ReverseProxy{}, map[string]*mockmodel.Server{}
 	for _, name := range f.Keys { // a model each: one's turns aren't another's
 		if f.models[name] != nil {
 			continue
@@ -103,7 +104,7 @@ func (f *Front) Start() error {
 		mu, _ := url.Parse(mm.URL())
 		to := httputil.NewSingleHostReverseProxy(mu)
 		to.FlushInterval = -1
-		f.models[name] = to
+		f.models[name], f.asks[name] = to, mm
 		go f.asked(name, mm, f.Dir)
 	}
 	var err error
@@ -113,6 +114,9 @@ func (f *Front) Start() error {
 	f.certs, err = authority(f.Dir)
 	return err
 }
+
+// Asked are the questions to the model of the login named name so far.
+func (f *Front) Asked(name string) []mockmodel.Request { return f.asks[name].Requests() }
 
 // Serve takes ln's connections until it closes: TLS, as the provider its
 // client names, or a proxy's CONNECT.

@@ -13,32 +13,19 @@ import (
 	"github.com/guptap504/agentyard/internal/testkit"
 )
 
-// pinMachine is a sandboxed machine whose sh runs a's pinned host
-// install: the installed binary reports its pinned version.
-func pinMachine(t *testing.T, a harness.Adapter) *machine {
+// pinMachine is a sandboxed machine.
+func pinMachine(t *testing.T) *machine {
 	m := newMachine(t, false, debOf(t, []entry{{name: "./usr/bin/rex", body: "#!/bin/sh\n"}}))
 	m.o.GVisorAssets, m.o.Run = gvisorAssetsFor(t, m.o.Run)
-	in := a.Info()
-	ins, _ := a.Install(harness.InstallInput{})
-	fake := m.o.Run
-	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-		if name == "sh" && len(args) > 3 && args[2] == "install-"+in.Binary {
-			m.installed = append(m.installed, args[3])
-			bin := filepath.Join(m.o.User, ins.Host.Local, in.Binary)
-			os.MkdirAll(filepath.Dir(bin), 0o755)
-			m.version[bin] = ins.Host.Version + "\n"
-			return nil, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
-		}
-		return fake(ctx, name, args...)
-	}
 	return m
 }
 
-// An adapter pinned to its release line (Install.Host.SameLine) never runs
-// the user's own binary of another line, a newer one included: setup
-// installs the pin beside it, says why, and says how agents sign in
-// (Install.Host.SignIn). The user's own at the pin, or a patch release
-// above it on the same major.minor, is used as it is; an older patch isn't.
+// An adapter that depends on its release line (Install.Host.SameLine) doesn't
+// run the user's own binary of a newer line until agentyard's own version is
+// of that line, having passed its checks here: setup installs that beside
+// theirs, says why, and says how agents sign in (Install.Host.SignIn). The
+// user's own at agentyard's version, or a patch release above it, is used as
+// it is; an older one isn't.
 func TestEnsureHostPinnedLine(t *testing.T) {
 	testkit.NeedSymlinks(t)
 	n := 0
@@ -50,7 +37,7 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 		n++
 		in := a.Info()
 		t.Run(in.Name, func(t *testing.T) {
-			m := pinMachine(t, a)
+			m := pinMachine(t)
 			if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
 				t.Fatal(err)
 			}
@@ -63,10 +50,10 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 			if err != nil || len(m.installed) != 1 || m.installed[0] != ins.Host.Version {
 				t.Fatalf("%q %v, installs %v", p, err, m.installed)
 			}
-			if r, _ := filepath.EvalSymlinks(p); r == ownReal {
+			if r, _ := filepath.EvalSymlinks(p.Path); r == ownReal {
 				t.Errorf("links the user's own %s", own)
 			}
-			if !m.said(progress.Info, in.Name, "at or above the "+ins.Host.Version+" agentyard pins") {
+			if !m.said(progress.Info, in.Name, "is newer than any agentyard has checked") {
 				t.Errorf("no reason given: %+v", m.events)
 			}
 			if ins.Host.SignIn == "" || !m.said(progress.OK, in.Name, ins.Host.SignIn) {
@@ -77,11 +64,22 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 			_, upd := bumpPatch(ins.Host.Version, +1)
 			m.version[own] = upd + "\n"
 			p, err = EnsureHostHarness(context.Background(), m.o, m.rep(), in.Name)
-			if r, _ := filepath.EvalSymlinks(p); err != nil || r != ownReal || len(m.installed) != 1 {
+			if r, _ := filepath.EvalSymlinks(p.Path); err != nil || r != ownReal || len(m.installed) != 1 {
 				t.Errorf("after the user's update to %s: %s %v, installs %v", upd, p, err, m.installed)
 			}
 
-			m2 := pinMachine(t, a)
+			// Agentyard's own has reached the user's line: theirs is used.
+			harness.Know(in.Name, harness.Release{Version: "99.0.0", Sums: map[string]string{"linux/amd64": strings.Repeat("a", 64)}})
+			harness.Use(in.Name, "99.0.0")
+			m0 := pinMachine(t)
+			m0.onPath[in.Binary], m0.version[own] = own, "99.0.0\n"
+			p, err = EnsureHostHarness(context.Background(), m0.o, m0.rep(), in.Name)
+			harness.Use(in.Name, "")
+			if err != nil || p.Version != "99.0.0" || len(m0.installed) != 0 {
+				t.Errorf("the user's own on the line that passed: %+v %v, installs %v", p, err, m0.installed)
+			}
+
+			m2 := pinMachine(t)
 			if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil {
 				t.Fatal(err)
 			}
@@ -93,20 +91,20 @@ func TestEnsureHostPinnedLine(t *testing.T) {
 
 			// A patch release above the pin, on its line: the user's own.
 			line, patch := bumpPatch(ins.Host.Version, +1)
-			m3 := pinMachine(t, a)
+			m3 := pinMachine(t)
 			if _, err := Ensure(context.Background(), m3.o, m3.rep()); err != nil {
 				t.Fatal(err)
 			}
 			m3.onPath[in.Binary] = own
 			m3.version[own] = patch + "\n"
 			p, err = EnsureHostHarness(context.Background(), m3.o, m3.rep(), in.Name)
-			if r, _ := filepath.EvalSymlinks(p); err != nil || len(m3.installed) != 0 || r != ownReal {
+			if r, _ := filepath.EvalSymlinks(p.Path); err != nil || len(m3.installed) != 0 || r != ownReal {
 				t.Errorf("%s %s, the user's own on the pin's line %s: %s %v, installs %v", in.Name, patch, line, p, err, m3.installed)
 			}
 
 			// An older patch on the line isn't the pin's.
 			if _, older := bumpPatch(ins.Host.Version, -1); older != "" {
-				m4 := pinMachine(t, a)
+				m4 := pinMachine(t)
 				if _, err := Ensure(context.Background(), m4.o, m4.rep()); err != nil {
 					t.Fatal(err)
 				}
@@ -132,14 +130,6 @@ func bumpPatch(v string, d int) (line, out string) {
 		return parts[0] + "." + parts[1], ""
 	}
 	return parts[0] + "." + parts[1], parts[0] + "." + parts[1] + "." + strconv.Itoa(n+d)
-}
-
-func TestOnLine(t *testing.T) {
-	for v, want := range map[string]bool{"2.6.6": true, "2.6.7": true, "v2.6.10": true, "2.6.7-beta": true, "2.6.5": false, "2.7.0": false, "3.6.6": false, "2.6": false, "x.y": false} {
-		if got := onLine(v, "2.6.6"); got != want {
-			t.Errorf("onLine(%q, 2.6.6) = %v", v, got)
-		}
-	}
 }
 
 // Every host install says how its agents sign in, in its own terms: no

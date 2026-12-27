@@ -7,6 +7,7 @@ package core
 import (
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -157,6 +159,31 @@ func (c *Core) Machine(host string) (Machine, error) { return c.b.Machine(c.ctx,
 // now, with the login there: the model picker's last choice.
 func (c *Core) Models(host, harness string) ([]Choice, error) {
 	return c.b.Models(c.ctx, host, harness)
+}
+
+// CheckVersions has host ("" = this machine) look for newer versions of its
+// agents' harnesses now and try them, and returns how that ended.
+func (c *Core) CheckVersions(host string) ([]versions.Status, error) {
+	ctx, cancel := c.call(30 * time.Minute)
+	defer cancel()
+	if err := c.b.CheckVersions(ctx, host); err != nil {
+		return nil, err
+	}
+	for {
+		m, err := c.b.Machine(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(m.Versions, func(v versions.Status) bool { return v.State == versions.Checking }) {
+			c.forceRefresh()
+			return m.Versions, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+	}
 }
 
 // Fallback is what the forms offer while (or if) a machine can't say, from

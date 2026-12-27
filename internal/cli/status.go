@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/update"
+	"github.com/guptap504/agentyard/internal/versions"
 	"io"
 	"maps"
 	"path/filepath"
@@ -162,11 +164,19 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 		}
 		st.Live[s.Address()] = l
 	}
+	used := map[string][]string{}
+	for _, s := range specs {
+		if s.Local() {
+			used[s.Harness] = nil
+		}
+	}
+	st.Versions = versions.Read(env.dir(), used)
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})
 	}
 	fmt.Fprintln(env.Stdout, "daemon: not running (it starts on demand: agentyard up, open or restart)")
 	writeDisk(env.Stdout, du)
+	writeVersions(env.Stdout, st.Versions)
 	if len(specs) == 0 {
 		fmt.Fprintln(env.Stdout, "\nno agents yet: agentyard add <path>")
 		return nil
@@ -215,6 +225,7 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		fmt.Fprintln(w, "daemon: running")
 	}
 	writeDisk(w, du)
+	writeVersions(w, st.Versions)
 	writeLinks(w, st.Links, time.Now())
 	writePaused(w, st.Paused)
 	writeGitGuard(w, st.GitGuard, home)
@@ -226,6 +237,20 @@ func writeStatus(w io.Writer, st control.Status, du *diskUsage, home string) {
 		return
 	}
 	writeTasks(w, st)
+}
+
+// writeVersions is each harness's version here, and whether it's the newest.
+func writeVersions(w io.Writer, vs []versions.Status) {
+	for i, v := range vs {
+		head := "agents:"
+		if i > 0 {
+			head = "       "
+		}
+		fmt.Fprintf(w, "%s %s %s (%s)\n", head, v.Label, harness.Plain(v.Version), v.Text())
+		if v.State == versions.Refused && v.Failed.Why != "" {
+			fmt.Fprintf(w, "          %s\n", oneLineOf(v.Failed.Why))
+		}
+	}
 }
 
 // writePaused says what agentyard pause holds, first thing: an emergency
@@ -289,7 +314,9 @@ func writeAgents(w io.Writer, st control.Status) {
 			s += " (" + string(l.StateReason) + ")"
 		}
 		if l.Stale != nil && *l.Stale {
-			if len(l.Changes) > 0 {
+			if l.Update != "" && len(l.Changes) < 2 {
+				s += " (restart for " + l.Update + ")"
+			} else if len(l.Changes) > 0 {
 				s += " stale (spec changed: " + strings.Join(l.Changes, ", ") + ")"
 			} else {
 				s += " stale (spec changed)"

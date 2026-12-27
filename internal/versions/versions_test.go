@@ -1,0 +1,520 @@
+package versions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
+)
+
+// fake is a harness whose newest version a test says.
+type fake struct {
+	harness.Adapter
+	name string
+}
+
+var (
+	outMu sync.Mutex
+	out   = map[string]func() (harness.Release, error){} // what the publisher answers
+)
+
+func (f fake) Info() harness.Info {
+	return harness.Info{Name: f.name, Label: "The " + f.name, Version: "1.0.0", Artifacts: map[string]map[string]harness.Artifact{"1.0.0": {"linux/amd64": {Sum: strings.Repeat("b", 64)}}}, Newest: func(ctx context.Context, _ harness.Fetch) (harness.Release, error) {
+		outMu.Lock()
+		get := out[f.name]
+		outMu.Unlock()
+		return get()
+	}}
+}
+
+func init() {
+	harness.Register(fake{name: "one"})
+	harness.Register(fake{name: "two"})
+}
+
+func release(v string) harness.Release {
+	return harness.Release{Version: v, Sums: map[string]string{"linux/amd64": strings.Repeat("a", 64)}}
+}
+
+// publish has name's publisher answer v, or err.
+func publish(name, v string, err error) {
+	outMu.Lock()
+	defer outMu.Unlock()
+	out[name] = func() (harness.Release, error) {
+		if err != nil {
+			return harness.Release{}, err
+		}
+		return release(v), nil
+	}
+}
+
+type world struct {
+	t    *testing.T
+	home string
+	c    Config
+	m    *Manager
+
+	mu      sync.Mutex
+	agents  map[string][]string
+	bad     map[string]Result // by "name version"
+	broken  error             // what trying anything fails with
+	noRoom  error             // what installing fails with
+	hold    string
+	did     []string
+	changed int
+	at      int // tries at once
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, home: t.TempDir(), agents: map[string][]string{"one": nil}, bad: map[string]Result{}}
+	publish("one", "1.0.0", nil)
+	publish("two", "1.0.0", nil)
+	w.c = Config{Home: w.home, Log: slog.New(slog.DiscardHandler),
+		Agents: func() map[string][]string { w.mu.Lock(); defer w.mu.Unlock(); return maps.Clone(w.agents) },
+		Install: func(_ context.Context, _ *progress.Reporter, name, v string) (string, error) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			w.did = append(w.did, "install "+name+" "+v)
+			return name + " " + v, w.noRoom
+		},
+		Try: func(ctx context.Context, name, bin string) (Result, error) {
+			w.mu.Lock()
+			w.at++
+			if w.at > 1 {
+				t.Error("two are tried at once")
+			}
+			w.did = append(w.did, "try "+bin)
+			res, err := w.bad[bin], w.broken
+			w.mu.Unlock()
+			select {
+			case <-time.After(10 * time.Second):
+			case <-ctx.Done():
+				err = ctx.Err()
+			}
+			w.mu.Lock()
+			w.at--
+			w.mu.Unlock()
+			return res, err
+		},
+		Hold:    func() string { w.mu.Lock(); defer w.mu.Unlock(); return w.hold },
+		Changed: func() { w.mu.Lock(); w.changed++; w.mu.Unlock() },
+		Prune: func(name string, keep []string) {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			slices.Sort(keep)
+			w.did = append(w.did, "keep "+name+" "+strings.Join(slices.Compact(keep), ","))
+		},
+	}
+	t.Cleanup(func() {
+		for _, n := range []string{"one", "two"} {
+			harness.Use(n, "")
+			harness.Avoid(n, "")
+		}
+	})
+	w.m = New(w.c)
+	return w
+}
+
+func (w *world) run() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { w.m.Run(ctx); close(done) }()
+	synctest.Wait()
+	return func() { cancel(); <-done }
+}
+
+// tries are the versions tried since the last call, and pruning left out.
+func (w *world) tries() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	var got []string
+	for _, d := range w.did {
+		if v, ok := strings.CutPrefix(d, "try "); ok {
+			got = append(got, v)
+		}
+	}
+	w.did = nil
+	return strings.Join(got, ", ")
+}
+
+func (w *world) is(name, version, state, text string) {
+	w.t.Helper()
+	for _, s := range w.m.Status() {
+		if s.Harness == name {
+			if s.Version != version || s.State != state || !strings.Contains(s.Text(), text) {
+				w.t.Errorf("%s is %s %s (%s), want %s %s (%s)", name, s.Version, s.State, s.Text(), version, state, text)
+			}
+			if a, _ := harness.Get(name); harness.VersionOf(a) != version {
+				w.t.Errorf("%s's agents use %s, want %s", name, harness.VersionOf(a), version)
+			}
+			return
+		}
+	}
+	w.t.Errorf("%s has no status", name)
+}
+
+// A newer version is tried a day after the last look at most, and used once
+// it passed. One that fails isn't, nor tried again before the next one is
+// out or the user asks.
+func TestNewestThatPasses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		stop := w.run()
+		w.is("one", "1.0.0", Checking, "checking 1.1.0")
+		time.Sleep(time.Minute)
+		w.is("one", "1.1.0", Current, "up to date")
+		if got := w.tries(); got != "one 1.1.0" || w.changed != 1 {
+			t.Errorf("tried %s, told %d times", got, w.changed)
+		}
+
+		w.bad["one 1.2.0"] = Result{Failed: "a message in, and its reply back", Why: "no reply"}
+		publish("one", "1.2.0", nil)
+		time.Sleep(20 * time.Hour)
+		w.is("one", "1.1.0", Current, "up to date")
+		time.Sleep(5 * time.Hour)
+		w.is("one", "1.1.0", Refused, "1.2.0 didn't pass: a message in, and its reply back; agents stay on 1.1.0")
+		if got := w.tries(); got != "one 1.2.0, one 1.2.0, one 1.1.0" { // twice, then whether it's this machine
+			t.Errorf("tried %s", got)
+		}
+		time.Sleep(72 * time.Hour)
+		if got := w.tries(); got != "" {
+			t.Errorf("tried again: %s", got)
+		}
+		delete(w.bad, "one 1.2.0")
+		if err := w.m.Ask(""); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		w.is("one", "1.2.0", Current, "up to date")
+
+		w.bad["one 1.3.0"] = Result{Failed: "x"}
+		publish("one", "1.3.0", nil)
+		time.Sleep(25 * time.Hour)
+		w.is("one", "1.2.0", Refused, "1.3.0")
+		publish("one", "1.3.1", nil)
+		time.Sleep(25 * time.Hour)
+		w.is("one", "1.3.1", Current, "up to date")
+		stop()
+
+		// It outlives the daemon, and an agentyard that has a newer one
+		// built in uses that.
+		harness.Use("one", "")
+		w.m = New(w.c)
+		w.is("one", "1.3.1", Current, "up to date")
+		if got := Read(w.home, map[string][]string{"one": nil}); len(got) != 1 || got[0].Version != "1.3.1" {
+			t.Errorf("without a daemon: %+v", got)
+		}
+		r := &record{InUse: release("1.3.1")}
+		r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+		if got := harness.InUse("one", "2.0.0"); got != "2.0.0" {
+			t.Errorf("after an update of agentyard with 2.0.0: %s", got)
+		}
+		r = &record{InUse: release("1.3.1"), Failed: &Failed{Version: "2.0.0"}}
+		r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+		if got := harness.InUse("one", "2.0.0"); got != "1.3.1" {
+			t.Errorf("after one with 2.0.0, which failed here: %s", got)
+		}
+	})
+}
+
+// An agentyard that has the version which failed here built in doesn't bring
+// it back.
+func TestFailedThenBuiltIn(t *testing.T) {
+	for _, atStart := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			w := newWorld(t)
+			publish("one", "2.0.0", nil)
+			if !atStart {
+				w.bad["one 2.0.0"] = Result{Failed: "it starts"}
+			}
+			stop := w.run()
+			time.Sleep(time.Minute)
+			if atStart {
+				w.m.StartFailed("one", "2.0.0", "x")
+			}
+			w.is("one", "1.0.0", Refused, "2.0.0")
+			stop()
+			r := read(w.home)["one"]
+			r.apply(harness.Info{Name: "one", Version: "2.0.0"})
+			if got := harness.InUse("one", "2.0.0"); got != "1.0.0" {
+				t.Errorf("it uses %s", got)
+			}
+			r.apply(harness.Info{Name: "one", Version: "2.0.1"})
+			if got := harness.InUse("one", "2.0.1"); got != "2.0.1" {
+				t.Errorf("with the one after it built in: %s", got)
+			}
+		})
+	}
+}
+
+// What can't be looked for, got or tried changes nothing but the note.
+func TestKeepsWhatItHas(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		set  func(w *world)
+		says string
+		next time.Duration // when it's tried again
+	}{
+		{"offline", func(w *world) { publish("one", "", errors.New("dial tcp: no such host")) }, "couldn't look for a newer one: dial tcp: no such host", time.Hour},
+		{"rate limited", func(w *world) { publish("one", "", &StatusError{Host: "api.example.com", Status: "403 rate limit"}) }, "api.example.com answered 403 rate limit", 24 * time.Hour},
+		{"no checksum", func(w *world) {
+			outMu.Lock()
+			out["one"] = func() (harness.Release, error) { return harness.Release{Version: "1.1.0"}, nil }
+			outMu.Unlock()
+		}, "couldn't look for a newer one: 1.1.0 has no checksums", time.Hour},
+		{"a version that's a path", func(w *world) { publish("one", "../../x", nil) }, "couldn't look for a newer one", time.Hour},
+		{"disk full, or a bad checksum", func(w *world) { w.noRoom = errors.New("no space left on device") }, "couldn't install 1.1.0: no space left on device", 24 * time.Hour},
+		{"on battery", func(w *world) { w.hold = "this computer's battery is low" }, "1.1.0 waits: this computer's battery is low", time.Hour},
+		{"it can't be tried", func(w *world) { w.broken = errors.New("no rex") }, "couldn't try 1.1.0: no rex", 24 * time.Hour},
+		{"the machine fails the one in use too", func(w *world) {
+			w.bad["one 1.1.0"], w.bad["one 1.0.0"] = Result{Failed: "it starts"}, Result{Failed: "it starts", Why: "too slow"}
+		}, "couldn't try 1.1.0: 1.0.0 doesn't pass here now either: it starts: too slow", 24 * time.Hour},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				w := newWorld(t)
+				publish("one", "1.1.0", nil)
+				c.set(w)
+				defer w.run()()
+				time.Sleep(2 * time.Minute)
+				w.is("one", "1.0.0", Waiting, c.says)
+				if w.changed != 0 {
+					t.Error("agents were told of another version")
+				}
+				// It goes away.
+				w.mu.Lock()
+				w.hold, w.noRoom, w.broken = "", nil, nil
+				clear(w.bad)
+				w.mu.Unlock()
+				publish("one", "1.1.0", nil)
+				time.Sleep(c.next - 10*time.Minute)
+				w.is("one", "1.0.0", Waiting, c.says)
+				time.Sleep(20 * time.Minute)
+				w.is("one", "1.1.0", Current, "up to date")
+			})
+		})
+	}
+}
+
+// Two harnesses are tried one after the other; one that no agent has isn't
+// looked at until one does.
+func TestOneAtATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.agents["two"] = []string{"0.9.0"}
+		publish("one", "1.1.0", nil)
+		publish("two", "1.1.0", nil)
+		stop := w.run()
+		w.m.Ask("")
+		w.m.Ask("two")
+		time.Sleep(time.Minute)
+		w.is("one", "1.1.0", Current, "up to date")
+		w.is("two", "1.1.0", Current, "up to date")
+		if !slices.Contains(w.did, "keep two 0.9.0,1.0.0,1.1.0") {
+			t.Errorf("a version that an agent runs may be removed: %q", w.did)
+		}
+		if got := w.tries(); got != "one 1.1.0, two 1.1.0" {
+			t.Errorf("tried %s", got)
+		}
+		stop()
+
+		w = newWorld(t)
+		harness.Use("two", "")
+		publish("two", "1.2.0", nil)
+		defer w.run()()
+		time.Sleep(time.Hour)
+		if got := w.tries(); got != "" {
+			t.Errorf("tried %s", got)
+		}
+		w.mu.Lock()
+		w.agents["two"] = nil
+		w.mu.Unlock()
+		w.m.Kick()
+		time.Sleep(time.Minute)
+		w.is("two", "1.2.0", Current, "up to date")
+	})
+}
+
+// A new agent's first start waits for the newest version, but not for long.
+func TestFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		delete(w.agents, "one")
+		defer w.run()()
+		start := time.Now()
+		w.m.First(t.Context(), "one", nil)
+		if d := time.Since(start); d != 10*time.Second || harness.InUse("one", "1.0.0") != "1.1.0" {
+			t.Errorf("after %s it's %s", d, harness.InUse("one", "1.0.0"))
+		}
+		start = time.Now()
+		w.m.First(t.Context(), "one", nil) // just looked
+		if d := time.Since(start); d != 0 {
+			t.Errorf("waited %s again", d)
+		}
+		time.Sleep(time.Hour)
+		slow := make(chan struct{})
+		defer close(slow)
+		outMu.Lock()
+		out["one"] = func() (harness.Release, error) { <-slow; return harness.Release{}, errors.New("late") }
+		outMu.Unlock()
+		start = time.Now()
+		w.m.First(t.Context(), "one", nil)
+		if d := time.Since(start); d != waitFor {
+			t.Errorf("waited %s for a publisher that's slow", d)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		start = time.Now()
+		w.m.First(ctx, "one", nil) // the user stopped it
+		if d := time.Since(start); d != time.Second {
+			t.Errorf("waited %s for a start that ended", d)
+		}
+	})
+}
+
+// A version that passed and can't start for real is left once, for the one
+// before it. One that has started here isn't.
+func TestStartFailed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		defer w.run()()
+		time.Sleep(time.Minute)
+		if to := w.m.StartFailed("one", "1.1.0", "Segmentation fault"); to != "1.0.0" {
+			t.Errorf("goes back to %q", to)
+		}
+		w.is("one", "1.0.0", Refused, "1.1.0 didn't start here; agents stay on 1.0.0")
+		if to := w.m.StartFailed("one", "1.0.0", "x"); to != "" {
+			t.Errorf("the one before it fails too, and it goes to %q", to)
+		}
+		time.Sleep(72 * time.Hour)
+		w.is("one", "1.0.0", Refused, "1.1.0 didn't start here")
+
+		publish("one", "1.2.0", nil)
+		time.Sleep(25 * time.Hour)
+		w.is("one", "1.2.0", Current, "")
+		w.m.Started("one", "1.2.0")
+		if to := w.m.StartFailed("one", "1.2.0", "x"); to != "" {
+			t.Errorf("a version that has started here goes back to %q", to)
+		}
+		// The user's own newer one: agentyard's is there.
+		if to := w.m.StartFailed("one", "1.9.0", "x"); to != "1.2.0" || !harness.Avoided("one", "1.9.0") {
+			t.Errorf("the user's own 1.9.0 gives way to %q", to)
+		}
+		if to := w.m.StartFailed("none", "1", "x") + w.m.StartFailed("one", "", "x"); to != "" {
+			t.Errorf("%q", to)
+		}
+	})
+}
+
+// The daemon is stopped while it tries one: the next one tries it first.
+func TestStoppedWhileTrying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		stop := w.run()
+		time.Sleep(time.Second)
+		stop()
+		w.tries()
+		w.m = New(w.c)
+		defer w.run()()
+		w.is("one", "1.0.0", Checking, "checking 1.1.0")
+		time.Sleep(time.Minute)
+		w.is("one", "1.1.0", Current, "up to date")
+	})
+}
+
+// The daemon is killed while it tries one: the next one goes on with the
+// version in use, and doesn't start with the same try.
+func TestKilledWhileTrying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		stop := w.run()
+		time.Sleep(time.Second)
+		rec, err := os.ReadFile(filepath.Join(w.home, File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		os.WriteFile(filepath.Join(w.home, File), rec, 0o600) // killed, not stopped
+		dir := filepath.Join(t.TempDir(), "aycheck-1")
+		os.MkdirAll(dir, 0o755)
+		os.MkdirAll(filepath.Join(w.home, "runtime"), 0o755)
+		os.WriteFile(filepath.Join(w.home, "runtime", tryNote), []byte(dir), 0o600)
+		w.tries()
+		w.m = New(w.c)
+		defer w.run()()
+		w.is("one", "1.0.0", Waiting, "1.1.0 is out")
+		if _, err := os.Stat(dir); err == nil {
+			t.Error("the try's folder is still there")
+		}
+		time.Sleep(30 * time.Minute)
+		if got := w.tries(); got != "" {
+			t.Errorf("tried %s at once", got)
+		}
+		time.Sleep(time.Hour)
+		w.is("one", "1.1.0", Current, "up to date")
+	})
+}
+
+// A record that isn't one, or names what can't be installed, counts for
+// nothing.
+func TestDamagedRecord(t *testing.T) {
+	w := newWorld(t)
+	for _, s := range []string{"", "{", "[]", `{"one": null, "gone": {}}`, `{"one": {"in_use": {"version": "../../../x"}}}`, `{"one": {"in_use": {"version": "9.0.0"}}}`} {
+		os.WriteFile(filepath.Join(w.home, File), []byte(s), 0o600)
+		w.m = New(w.c)
+		w.is("one", "1.0.0", Current, "not looked for a newer one yet")
+	}
+	w.m.Started("one", "1.0.0")
+	var recs map[string]*record
+	if b, err := os.ReadFile(filepath.Join(w.home, File)); err != nil || json.Unmarshal(b, &recs) != nil || recs["one"].Worked[0] != "1.0.0" {
+		t.Errorf("%s %v", b, err)
+	}
+	if err := w.m.Ask("gone"); err == nil {
+		t.Error("asked for a harness there is none of")
+	}
+}
+
+// A folder that a note names, and that no try made, stays.
+func TestSweepOnlyItsOwn(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(home, "runtime"), 0o755)
+	note := filepath.Join(home, "runtime", tryNote)
+	os.WriteFile(note, []byte(dir), 0o600)
+	Sweep(t.Context(), home)
+	if _, err := os.Stat(dir); err != nil {
+		t.Error("removed a folder that isn't a try's")
+	}
+	if _, err := os.Stat(note); err == nil {
+		t.Error("the note stays")
+	}
+}
+
+// What a try is started with has nothing of the user's.
+func TestTryEnv(t *testing.T) {
+	got := tryEnv("/tmp/aycheck-1", []string{"PATH=/bin", "HOME=/home/me", "SOME_API_KEY=x", "XDG_CONFIG_HOME=/home/me/.config", "LC_ALL=C", "AGENTYARD_HOME=/home/me/.agentyard"})
+	for _, kv := range got {
+		if strings.Contains(kv, "/home/me") || strings.Contains(kv, "KEY") {
+			t.Errorf("it gets %s", kv)
+		}
+	}
+	if !slices.Contains(got, "PATH=/bin") || !slices.Contains(got, "HOME=/tmp/aycheck-1") || !slices.Contains(got, "LC_ALL=C") {
+		t.Errorf("%q", got)
+	}
+}

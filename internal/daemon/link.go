@@ -558,6 +558,12 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return mi, err
 	case control.ManageUseLogins:
 		return struct{}{}, l.d.useLogins(host)
+	case control.MethodVersions:
+		var vp control.VersionsParams
+		if err := json.Unmarshal(p.Params, &vp); err != nil {
+			return nil, err
+		}
+		return struct{}{}, l.d.CheckVersions(ctx, control.VersionsParams{Harness: vp.Harness})
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {
@@ -699,7 +705,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if p := c.Peers; p != nil {
 			lc.Peers = &link.CardPeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}
@@ -722,7 +728,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if p := c.Peers; p != nil {
 			rc.Peers = &broker.RemotePeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}
@@ -784,7 +790,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx)
 		return mi, nil
 	}
-	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true}
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus()}
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := d.macPerms(ctx)
 		mi.MacPerms = &st

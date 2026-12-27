@@ -98,6 +98,16 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 		return err
 	}
 	defer root.Close()
+	if f := p.Runs; f != nil {
+		bin, err := OpenHome(filepath.Dir(f.Path))
+		if err != nil {
+			return err
+		}
+		defer bin.Close()
+		if err := sys.WriteAtomicIn(bin, filepath.Base(f.Path), []byte(f.Content), 0o755); err != nil {
+			return err
+		}
+	}
 	now := time.Now
 	if r.Now != nil {
 		now = r.Now

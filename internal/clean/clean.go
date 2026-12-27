@@ -623,7 +623,15 @@ func (p *Plan) planFillVM(m smolvm.MachineInfo) {
 func (p *Plan) planLayers(machines []smolvm.MachineInfo, ag agents, listed bool) {
 	dir := p.in.layers()
 	unknown := ""
+	running := map[string]string{} // of a harness's version that agents don't start with any more, by the VM that still runs it
 	for _, m := range machines {
+		for _, f := range m.Folders {
+			if m.Running() {
+				for _, key := range spec.RunsLayers(f.Host) {
+					running[key] = m.Name
+				}
+			}
+		}
 		agent := m.Labels[spec.LabelAgent]
 		if m.Running() && agent != "" && (!ag.names[agent] || slices.Contains(ag.broken, agent)) {
 			unknown = m.Name
@@ -651,6 +659,11 @@ func (p *Plan) planLayers(machines []smolvm.MachineInfo, ag agents, listed bool)
 		}
 		it := disk.Item{Kind: KindLayer, Name: name, Path: path, Bytes: p.in.size(path)}
 		users := ag.layers[name]
+		if m := running[name]; m != "" && len(users) == 0 {
+			it.Why = "a running VM (" + m + ") uses it"
+			p.Kept = append(p.Kept, it)
+			continue
+		}
 		slices.Sort(users)
 		switch {
 		case len(users) > 0:

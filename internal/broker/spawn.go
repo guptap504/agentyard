@@ -150,6 +150,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.setWant(s, wantedOf(p))
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
+	a.spawned.Version = a.version
 	a.block, a.badge, a.unsent, a.stoppedByUser, a.ended = blk, "", false, false, false
 	b.byBlock[blk.ID] = a
 	b.clk.AfterFunc(0, func() { b.lookAtLaunch(a, blk, 5) })
@@ -205,12 +206,26 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			b.repoHeld(owner, s, rep)
 		}
 	}
-	if b.cfg.HostTool != nil && b.unisolated(s) {
-		// Before the plan, which runs the harness it finds installed.
-		if err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {
+	b.mu.Lock()
+	before := a.spawned
+	b.mu.Unlock()
+	if b.cfg.Versions != nil && before == nil && a.worker == nil && s.NewestHarness() {
+		b.cfg.Versions.First(ctx, s.Harness, rep)
+		rep.Begin(progress.StepSpec)
+		if s, ok, err = b.resolveStart(a); err != nil { // with that version
 			return
 		}
 	}
+	version := hn.Plain(s.Toolchain.HarnessVersion)
+	if b.cfg.HostTool != nil && b.unisolated(s) {
+		// Before the plan, which runs the harness it finds installed.
+		if version, err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {
+			return
+		}
+	}
+	b.mu.Lock()
+	a.version = version
+	b.mu.Unlock()
 	if b.cfg.VMTool != nil && b.inVM(s) {
 		// smolvm too: the plan names the program, and one made before the
 		// first start installed it wasn't the next one's, so the agent
@@ -226,12 +241,11 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	if p, err = spec.PlanSpawn(s, b.planEnvWith(func(e *spec.Env) { e.HasConversation = has; e.GitObjects = b.gitObjectsOf(a) })); err != nil {
 		return
 	}
-	b.mu.Lock()
-	before := a.spawned
-	b.mu.Unlock()
 	sdetail := specDetail(s, p)
 	msg := specMsg(s, p)
-	if ch := changes(before, summarize(s)); len(ch) > 0 {
+	runs := summarize(s)
+	runs.Version = version
+	if ch := changes(before, runs); len(ch) > 0 {
 		msg += " (changed since its last start: " + strings.Join(ch, ", ") + ")"
 		sdetail["changed"] = ch
 	}

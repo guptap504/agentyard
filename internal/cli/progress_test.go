@@ -405,7 +405,7 @@ func TestBuildCached(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.seedCached(t, s)
-	if code := f.run("build", "backend"); code != 0 || !strings.Contains(f.out.String(), "built without what its .agentyard.yaml asks for") || !strings.HasSuffix(f.out.String(), "\nbackend  ✓ template  template "+s.TemplateHash()+" and its layer (Claude Code 2.1.351) are cached: nothing to build\n") {
+	if code := f.run("build", "backend"); code != 0 || !strings.Contains(f.out.String(), "built without what its .agentyard.yaml asks for") || !strings.HasSuffix(f.out.String(), "\nbackend  ✓ template  template "+s.TemplateHash()+" and its layer (Claude Code 2.1.358) are cached: nothing to build\n") {
 		t.Errorf("build: %d %q %q", code, f.out, f.err)
 	}
 	if code := f.run("build", "--json", "backend"); code != 0 || !strings.Contains(f.out.String(), `"op":"build","step":"template","status":"ok"`) {

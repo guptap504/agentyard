@@ -46,6 +46,11 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
                                 agentyard home; --list only prints the agents that run
   agentyard guest end PIDFILE    end the harness a launch --replace PIDFILE started (and what it
                                 started), if it still runs
+  agentyard guest check HARNESS PROGRAM
+                                (on the host, run by the daemon before agents use a new version)
+                                try the program as an agent, with a stand-in for its provider, in
+                                the empty home folder it's started with; what it found is JSON on
+                                stdout, and it ends when stdin does
   agentyard guest login-env-dump  (run by launch's login shell) hand its environment back
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
@@ -110,6 +115,12 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			return exitFail
 		}
 		return exitOK
+	case "check":
+		if len(args) != 3 {
+			fmt.Fprint(env.Stderr, guestUsage)
+			return exitUsage
+		}
+		return runCheck(ctx, args[1], args[2], env)
 	case "reclaim":
 		if len(args) < 2 {
 			fmt.Fprint(env.Stderr, guestUsage)

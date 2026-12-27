@@ -113,6 +113,13 @@ peers:
 	if _, err := a.d.Models(ctx, control.ModelsParams{Host: "nowhere", Harness: harness.DefaultName()}); err == nil {
 		t.Error("models on a host mesh.yaml doesn't have")
 	}
+	// Looking for newer harnesses goes to B too, which says it can't yet.
+	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "b"}); err == nil || !strings.Contains(err.Error(), "isn't set up yet") {
+		t.Errorf("newer versions on b: %v", err)
+	}
+	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "nowhere"}); err == nil {
+		t.Error("newer versions on a host mesh.yaml doesn't have")
+	}
 	testFilesOverTheLink(t, ctx, a.d, b.d, filepath.Join(tmp, "repo"))
 	if err := a.d.Broker.Up("x"); err != nil {
 		t.Fatal(err)

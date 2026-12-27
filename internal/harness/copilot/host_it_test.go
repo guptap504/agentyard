@@ -86,7 +86,7 @@ func TestITCopilotHost(t *testing.T) {
 	home := testkit.ShortDir(t)
 	// Its package unpacked once, where the agent's launch looks (UserHome).
 	warm := exec.Command(bin, "--version")
-	warm.Env = append(os.Environ(), "COPILOT_AUTO_UPDATE=false", "COPILOT_HOME="+filepath.Join(home, "probe"), "COPILOT_CACHE_HOME="+filepath.Join(home, copilot.HostCache))
+	warm.Env = append(os.Environ(), "COPILOT_AUTO_UPDATE=false", "COPILOT_HOME="+filepath.Join(home, "probe"), "COPILOT_CACHE_HOME="+filepath.Join(home, copilot.HostCache(copilot.Version)))
 	if out, err := warm.Output(); err != nil || !strings.Contains(string(out), copilot.Version) {
 		t.Fatalf("%s is %q (%v), not the pinned %s", bin, out, err, copilot.Version)
 	}

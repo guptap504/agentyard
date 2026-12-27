@@ -19,6 +19,7 @@
 package claude
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -42,7 +43,7 @@ var _ harness.Adapter = Adapter{}
 const Name = "claude"
 
 // Version is the pinned Claude Code (tested in Phase 0/1).
-const Version = "2.1.351"
+const Version = "2.1.358"
 
 // APIHost is where Claude sends inference (and its credentials).
 const APIHost = "api.anthropic.com"
@@ -113,7 +114,9 @@ func (Adapter) Info() harness.Info {
 	return harness.Info{
 		Name: Name, Label: "Claude Code", Short: "Claude", Binary: "claude",
 		Detail: "Anthropic's coding agent", Vendor: "Anthropic",
-		Rank: 0, Version: Version, Models: Models, ModelHint: ModelHint,
+		Rank: 0, Version: Version, Artifacts: harness.ArtifactsOf(Pins, Build), Models: Models, ModelHint: ModelHint, Newest: newest,
+		Check: harness.Check{Key: "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", Model: "claude-sonnet-5-5",
+			Seed: checkSeed},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
@@ -128,22 +131,20 @@ func (Adapter) Info() harness.Info {
 	}
 }
 
+// checkSeed is the ~/.claude.json of somebody who has used it before and
+// trusts project (which it names with / on Windows too).
+func checkSeed(project string) map[string]string {
+	trusted := map[string]any{"hasTrustDialogAccepted": true}
+	b, _ := json.Marshal(map[string]any{"hasCompletedOnboarding": true, "theme": "dark", "numStartups": 3, "autoUpdates": false,
+		"projects": map[string]any{project: trusted, filepath.ToSlash(project): trusted}})
+	return map[string]string{ClaudeJSON: string(b)}
+}
+
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	v := in.Version
-	var b strings.Builder
-	fmt.Fprintf(&b, "su - agent -c 'curl -fsSL https://claude.ai/install.sh | bash -s -- %s'\n", harness.ShellQuote(v))
-	b.WriteString("ln -sf /home/agent/.local/bin/claude /usr/local/bin/claude\n")
-	if v != "" && v != "latest" && v != "stable" {
-		// A pinned version that didn't install fails the build here, not
-		// at the first spawn.
-		fmt.Fprintf(&b, "su - agent -c 'claude --version' | grep -F %s\n", harness.ShellQuote(v))
-	}
+	host := cmp.Or(in.Version, Version)
 	return harness.Install{
-		Template: b.String(),
-		Env:      Env,
-		Cleanup:  []string{"/home/agent/.claude", "/home/agent/.claude.json", "/root/.claude", "/root/.claude.json"},
 		Layer: &harness.Layer{
 			Title: "Claude Code", Version: `^\d+\.\d+\.\d+$`, Bin: []string{"bin"},
 			// The official installer, as the agent user would run it, into a
@@ -158,13 +159,15 @@ cp -L "$HOME/.local/bin/claude" "$L/bin/claude"
 			Hosts: []string{"claude.ai", "downloads.claude.ai"},
 		},
 		Host: &harness.HostInstall{
-			Version: Version,
-			// Not curl | bash: that succeeds when curl fails, and hides why.
-			Script:    `s=$(curl -fsSL https://claude.ai/install.sh) && printf '%s\n' "$s" | bash -s -- "$1"`,
-			WinScript: `& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) `,
-			Via:       "Anthropic's installer (claude.ai/install.sh)",
-			WinVia:    "Anthropic's installer (claude.ai/install.ps1)",
-			Local:     filepath.Join(".local", "bin"),
+			Version:   host,
+			Script:    hostScript(host),
+			WinScript: winScript(host),
+			Via:       "Anthropic's build (checked against its published checksum)",
+			WinVia:    "Anthropic's build (checked against its published checksum)",
+			Own:       filepath.Join(".local", "bin"),
+			Local:     harness.InstallDir(Name, host),
+			Download:  filepath.Join(harness.InstallDir(Name, host), "*download*"),
+			Package:   harness.PackageURL(Build, host),
 			Link:      "claude",
 			Shares:    "its login and settings",
 			SignIn:    "agents use this account's own Claude login: log in once in an agent's window (claude asks), or forward one from the machine you work on",

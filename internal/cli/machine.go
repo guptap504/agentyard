@@ -41,8 +41,6 @@ func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 				}
 			}
 		}
-		ins, _ := a.Install(harness.InstallInput{})
-		m.HarnessMounts = append(m.HarnessMounts, ins.Reserved...)
 		c := ui.Choice{ID: in.Name, Label: in.Label, Detail: in.Detail, Available: fallback}
 		if fallback {
 			m.Harnesses = append(m.Harnesses, c)
@@ -96,6 +94,7 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 					m.Logins[0] = *l
 				}
 				m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+				m.Versions = mi.Versions
 			}
 		}
 	}
@@ -129,6 +128,26 @@ func defaultLogin(ls []control.HarnessLogin) *ui.Login {
 // modelLister is a daemon connection that asks harnesses for models.
 type modelLister interface {
 	Models(ctx context.Context, host, harness string) (control.ModelsResult, error)
+}
+
+// versionChecker is a daemon connection that looks for newer harnesses.
+type versionChecker interface {
+	CheckVersions(ctx context.Context, host, harness string) error
+}
+
+func (b *uiBackend) CheckVersions(ctx context.Context, host string) error {
+	src, err := b.src(ctx)
+	if err != nil {
+		return err
+	}
+	vc, ok := src.(versionChecker)
+	if !ok {
+		return errors.New("the daemon can't look for newer versions")
+	}
+	if err = vc.CheckVersions(ctx, host, ""); err != nil && strings.Contains(err.Error(), "unknown method") {
+		return errors.New("the daemon here is older than this app: agentyard daemon restart")
+	}
+	return err
 }
 
 func (b *uiBackend) Models(ctx context.Context, host, harness string) ([]ui.Choice, error) {
@@ -195,7 +214,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if l := defaultLogin(mi.Logins); l != nil {
 		m.Logins[0] = *l
 	}
-	m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
+	m.Logins, m.Versions = append(m.Logins, otherLogins(mi.Logins)...), mi.Versions
 	if mi.Space != nil {
 		for i := range m.Logins {
 			m.Logins[i].Theirs, m.Logins[i].Here = m.Logins[i].Here, false

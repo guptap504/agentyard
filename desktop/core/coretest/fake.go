@@ -31,6 +31,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/vcs"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -72,8 +73,9 @@ type Mesh struct {
 	SSH          sshagent.Status
 	SetupNeeded  bool
 	Models       []ui.Choice
-	Folders      map[string]ui.Dirs // by path
-	HostSteps    []progress.Event   // what AddHost reports, before it waits where Hold says
+	NewVersions  map[string][]versions.Status // what looking for newer harnesses on a machine finds
+	Folders      map[string]ui.Dirs           // by path
+	HostSteps    []progress.Event             // what AddHost reports, before it waits where Hold says
 	// Recheck, unless nil, is what setting this machine up again changes,
 	// and says.
 	Recheck func(m *Mesh) string
@@ -1138,6 +1140,21 @@ func (f *Fake) Models(ctx context.Context, host, harness string) ([]ui.Choice, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Mesh.Models, nil
+}
+
+// CheckVersions finds NewVersions[host], if a test has any.
+func (f *Fake) CheckVersions(ctx context.Context, host string) error {
+	return f.do(ctx, "CheckVersions", host, func(m *Mesh) error {
+		if vs, ok := m.NewVersions[host]; ok {
+			v := m.Machines[host]
+			v.Versions = vs
+			m.Machines[host] = v
+			if host == "" {
+				m.Snap.Versions = vs
+			}
+		}
+		return nil
+	})
 }
 
 func (f *Fake) ForwardLogin(host string, on bool) error {

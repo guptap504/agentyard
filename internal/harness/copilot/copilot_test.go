@@ -48,7 +48,7 @@ func setup(t *testing.T, entry string) (*spec.Spec, *spec.Plan, string) {
 func TestPins(t *testing.T) {
 	for _, pl := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64", "windows/arm64"} {
 		a, ok := copilot.Build(copilot.Version, pl)
-		if !ok || len(a.SHA256) != 64 || a.URL != "https://github.com/github/copilot-cli/releases/download/v"+copilot.Version+"/"+a.Name {
+		if !ok || len(a.Sum) != 64 || a.URL != "https://github.com/github/copilot-cli/releases/download/v"+copilot.Version+"/"+a.Name {
 			t.Errorf("%s: %+v %v", pl, a, ok)
 		}
 	}
@@ -61,27 +61,25 @@ func TestPins(t *testing.T) {
 	}
 }
 
-func TestLayerScript(t *testing.T) {
-	s, err := copilot.LayerScript(copilot.Version)
+func TestInstallScripts(t *testing.T) {
+	ins, err := copilot.Adapter{}.Install(harness.InstallInput{Version: copilot.Version})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"copilot-linux-x64.tar.gz sha=b505a3226876543e5f24a20fe00916b80ece8d349a78e7ab6d37dcb368bddf87",
-		"copilot-linux-arm64.tar.gz sha=cf54443fc1a324fa72eb1a5a94f22f622252b54bf43af7c9d8e892f155ea6701",
-		"sha256sum -c -", "COPILOT_AUTO_UPDATE=false", "COPILOT_CACHE_HOME=\"${COPILOT_CACHE_HOME:-/opt/copilot/cache}\"",
-		"chown -R agent:agent /opt/copilot/cache", "copilot --version' | grep -F 1.0.129",
-	} {
-		if !strings.Contains(s, want) {
-			t.Errorf("layer script lacks %q:\n%s", want, s)
+	for _, arch := range []string{"amd64", "arm64"} {
+		art, _ := copilot.Build(copilot.Version, "linux/"+arch)
+		s := ins.Layer.Fill(copilot.Version, arch)
+		for _, want := range []string{art.URL, art.Sum, "sha256sum -c -", "COPILOT_AUTO_UPDATE=\"false\"", "COPILOT_CACHE_HOME=\"$L/cache\"", "grep -F 1.0.129"} {
+			if !strings.Contains(s, want) {
+				t.Errorf("the layer's install lacks %q:\n%s", want, s)
+			}
 		}
 	}
-	if _, err := copilot.LayerScript("0.0.1"); err == nil {
-		t.Error("a version with no pin")
+	if ins.Layer.Known("0.0.1") {
+		t.Error("a version whose checksum isn't known installs")
 	}
-	ins, err := copilot.Adapter{}.Install(harness.InstallInput{Version: copilot.Version})
-	if err != nil || ins.Host == nil || !strings.Contains(ins.Host.Script, "shasum -a 256") || !strings.Contains(ins.Host.WinScript, "Get-FileHash") || len(ins.Cleanup) != 0 {
-		t.Errorf("install %+v %v", ins, err)
+	if ins.Host == nil || !strings.Contains(ins.Host.Script, "shasum -a $n") || !strings.Contains(ins.Host.WinScript, "Get-FileHash") {
+		t.Errorf("install %+v", ins.Host)
 	}
 }
 

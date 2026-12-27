@@ -40,8 +40,8 @@ func codexConfig(t *testing.T, p *Plan) map[string]any {
 func TestCodexPlanVM(t *testing.T) {
 	dir := t.TempDir()
 	s, p := agyPlan(t, "projects:\n  a: { path: $ROOT/a, harness: codex, model: gpt-5.5-codex, instructions: Be brief., auth: { codex: { mode: reuse } } }\n", "", Env{Dir: dir})
-	if s.Toolchain.HarnessVersion != codex.Version || !s.HarnessLayered() {
-		t.Errorf("version %s layered %v", s.Toolchain.HarnessVersion, s.HarnessLayered())
+	if s.Toolchain.HarnessVersion != codex.Version {
+		t.Errorf("version %s", s.Toolchain.HarnessVersion)
 	}
 	if p.AuthMode != AuthReuse {
 		t.Errorf("auth %s", p.AuthMode)
@@ -224,7 +224,8 @@ func TestCodexUnisolated(t *testing.T) {
 	if c["approval_policy"] != "on-request" || c["sandbox_mode"] != "workspace-write" {
 		t.Errorf("unisolated permissions %v %v", c["approval_policy"], c["sandbox_mode"])
 	}
-	if _, ok := c["hooks"].(map[string]any)["state"].(map[string]any)[filepath.Join(home, "hooks.json")+":stop:0:0"]; !ok {
+	real, _ := filepath.EvalSymlinks(dir)
+	if _, ok := c["hooks"].(map[string]any)["state"].(map[string]any)[filepath.Join(real, strings.TrimPrefix(home, dir), "hooks.json")+":stop:0:0"]; !ok { // Codex follows links
 		t.Errorf("hook trust keys %v", c["hooks"])
 	}
 	if hk := codexFile(t, p, codex.HooksFile).Content; !strings.Contains(hk, "/opt/sm/agentyard guest hook --harness codex Stop") {

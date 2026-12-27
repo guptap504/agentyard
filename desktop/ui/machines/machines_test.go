@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
@@ -16,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 func rig(t *testing.T, change ...func(*coretest.Mesh)) *uitest.Rig {
@@ -352,4 +354,47 @@ func TestSheetLentByAnother(t *testing.T) {
 	r.Hasnt("Use this computer's instead", "How should its agents sign in?")
 	r.Click("Lend " + forms.Here() + "'s logins too")
 	r.Called("ForwardLogin devbox true")
+}
+
+// Each machine's coding agents: their version, whether it's the newest that
+// works there, and a look for newer ones now.
+func TestVersions(t *testing.T) {
+	r := rig(t)
+	all := core.HarnessChoices()
+	r.Has(all[0].Label+" 3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
+		"3.2.0 didn't pass: a message in, and its reply back; agents stay on 3.1.4")
+	r.Shots("machines-versions")
+	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
+	r.Daemon.Update(func(m *coretest.Mesh) { m.NewVersions = map[string][]versions.Status{"devbox": newer, "": newer} })
+	release := r.Daemon.Hold("CheckVersions")
+	_ = r.Tester.Click("Look for newer coding agents on devbox")
+	for range 5 {
+		r.App.Drain()
+		r.Frame()
+	}
+	r.Has("checking")
+	if !r.Off("Look for newer coding agents on devbox") || r.Off("Look for newer coding agents on "+forms.Here()) {
+		t.Error("the button pressed isn't the one that's busy")
+	}
+	release()
+	r.Settle()
+	r.Called("CheckVersions devbox")
+	r.Has(all[0].Label+" 3.2.1", all[0].Label+" 3.1.4")
+	r.Hasnt("didn't pass", "checking")
+	r.Daemon.Fail("CheckVersions", errors.New("the daemon can't look for newer versions"))
+	r.Click("Look for newer coding agents on " + forms.Here())
+	r.Has("the daemon can't look for newer versions")
+	r.Daemon.Fail("CheckVersions", nil)
+	r.Click("Look for newer coding agents on " + forms.Here())
+	r.Settle()
+	r.Hasnt("3.1.4", "can't look for newer versions")
+
+	// An agentyard that's too old to say, or a machine without agents.
+	r = rig(t, func(m *coretest.Mesh) {
+		m.Snap.Versions = nil
+		v := m.Machines["devbox"]
+		v.Versions = nil
+		m.Machines["devbox"] = v
+	})
+	r.Hasnt("Coding agents", "Check now")
 }

@@ -1,12 +1,14 @@
 package broker
 
 import (
+	"cmp"
 	"context"
 	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -193,8 +195,9 @@ type agent struct {
 	// before it's up: a first run's, or its update's (state.ReasonAsks).
 	asks        bool
 	vmReset     bool
-	launchFails int  // launches in a row that died before SessionStart
-	continued   bool // the last launch passed --continue
+	version     string // of its harness, that the last start runs
+	launchFails int    // launches in a row that died before SessionStart
+	continued   bool   // the last launch passed --continue
 	// fresh: the next launch starts a new conversation (no --continue),
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
@@ -268,7 +271,38 @@ func (a *agent) stale() (stale, known bool) {
 	if a.spawnPrint == "" || a.wantPrint == "" {
 		return false, false
 	}
-	return a.spawnPrint != a.wantPrint, true
+	return a.spawnPrint != a.wantPrint || a.update() != "", true
+}
+
+// update is the version of its harness that its next start would run ("":
+// the one that runs, or not known). One without a sandbox may run the
+// user's own, newer than agentyard's.
+func (a *agent) update() string {
+	if a.spawned == nil || a.spawned.Version == "" || a.want == nil || a.want.Harness != a.spawned.Harness {
+		return ""
+	}
+	v := hn.Plain(a.want.Toolchain.HarnessVersion)
+	if a.ranIn == config.IsolationNone {
+		if ad := adapterOf(a.want); ad != nil {
+			v = hn.Plain(hn.VersionOf(ad))
+		}
+		if !hn.Older(a.spawned.Version, v) {
+			return ""
+		}
+	}
+	if v == a.spawned.Version {
+		return ""
+	}
+	return v
+}
+
+// changes is what its next start would have different, in short words.
+func (a *agent) changes() []string {
+	want := summarize(a.want)
+	if a.spawned != nil && want != nil {
+		want.Version = cmp.Or(a.update(), a.spawned.Version)
+	}
+	return changes(a.spawned, want)
 }
 
 // inbox counts what's waiting for the agent (§8.1 inbox column).

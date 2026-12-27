@@ -108,11 +108,14 @@ const EnvelopeArg = harness.Envelope
 // Plan is what spawning a stopped agent would run (§2.1 spawn sequence).
 // Nothing in it is a secret: credentials appear only as references.
 type Plan struct {
-	Address     string         `json:"address"`
-	Template    TemplatePlan   `json:"template"`
-	Instance    InstancePlan   `json:"instance"`
-	Render      []RenderedFile `json:"render"`
-	Credentials []Credential   `json:"credentials"`
+	Address  string         `json:"address"`
+	Template TemplatePlan   `json:"template"`
+	Instance InstancePlan   `json:"instance"`
+	Render   []RenderedFile `json:"render"`
+	// Runs is the program a sandbox's PATH has for the harness, written at
+	// spawn: it runs the layer of the version agents use (nil: no sandbox).
+	Runs        *RenderedFile `json:"runs,omitempty"`
+	Credentials []Credential  `json:"credentials"`
 	// HostEnv is the file an unisolated agent's launch sources first (0600,
 	// written at spawn): each credential's env var as its swap proxy
 	// placeholder, the proxy settings, and HostUnset unset. "" = none.
@@ -441,6 +444,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if err != nil {
 		return nil, err
 	}
+	if p.Runs, err = s.runsLayer(env, tools); err != nil {
+		return nil, err
+	}
 	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, buildMemory(s), tools)
 
 	// 2. The harness's config (§6 credentials: reuse the host login
@@ -744,10 +750,7 @@ const ReportDir = `PROMPT_COMMAND=printf '\033]7;file://%s%s\033\\' "${HOSTNAME:
 
 // initPurpose says what a template's init.sh installs.
 func initPurpose(s *Spec) string {
-	if s.HarnessLayered() {
-		return "toolchain install: base packages, spec init, MCP packages (" + s.Harness + " " + s.Toolchain.HarnessVersion + " is a layer)"
-	}
-	return "toolchain install: spec init, " + s.Harness + " " + s.Toolchain.HarnessVersion + ", MCP packages"
+	return "toolchain install: base packages, spec init, MCP packages (" + s.Harness + " " + s.Toolchain.HarnessVersion + " is a layer)"
 }
 
 // Missing says what a build of t would make: the template itself (tpl),

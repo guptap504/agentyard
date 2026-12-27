@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -309,6 +310,25 @@ func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (clos
 		b.exited(a)
 		return closeIt
 	}
+	to := ""
+	if !stuck && code > 0 && !slices.Contains([]int{129, 130, 137, 143}, code) { // not ended by the user, nor killed
+		to = b.otherVersion(a, reason)
+	}
+	if to != "" {
+		a.freshTried, a.fresh, a.relaunch = false, false, true
+		op := a.op
+		if op == "" {
+			op = progress.OpRecover
+		}
+		if rep := a.ready; rep != nil {
+			op = rep.Op()
+			a.rep = rep
+		}
+		a.op, a.ready = op, nil
+		b.note(a.addr, op, progress.StepRecover, notStarting(a, reason, a.launchExit, to), map[string]any{"window": reason, "action": "other_version", "version": to})
+		b.exited(a)
+		return closeIt
+	}
 	b.exited(a)
 	// A message the exit re-queued would start it again at once, and a
 	// launch that dies every time would loop: back off as for any failed
@@ -325,6 +345,29 @@ func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (clos
 	f.short = "its harness exits at launch (" + oneLine(msg, 120) + "); retrying in " + waitText(f.retryIn)
 	a.startFail, a.retryAfter = f, now.Add(f.retryIn)
 	return closeIt
+}
+
+// otherVersion says that a's harness can't start, for reason, and returns the
+// version its agents use instead now: "" if the reason isn't the version's
+// (its login, the network, the disk), or there's none. Callers hold mu.
+func (b *Broker) otherVersion(a *agent, reason string) string {
+	if b.cfg.Versions == nil || a.spec == nil || !a.spec.NewestHarness() || a.loginRefused() || ofNetwork(errors.New(reason)) || disk.IsNoSpace(errors.New(reason)) {
+		return ""
+	}
+	return b.cfg.Versions.StartFailed(a.spec.Harness, a.version, reason)
+}
+
+// notStarting says that a's harness didn't start and which version does now.
+func notStarting(a *agent, reason, exit, to string) string {
+	label := a.spec.Harness
+	if ad := adapterOf(a.spec); ad != nil {
+		label = ad.Info().Label
+	}
+	msg := label + " " + a.version + " doesn't start here" + exit
+	if reason != "" {
+		msg += " (" + oneLine(reason, 200) + ")"
+	}
+	return msg + ": agents go back to " + hn.Plain(to) + ", and it's started again with that"
 }
 
 func (b *Broker) closeLaunch(rex driver.Rex, blk driver.Block) {

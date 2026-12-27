@@ -22,7 +22,7 @@ func TestFollowsTheUsersUpdates(t *testing.T) {
 		}
 		in := a.Info()
 		t.Run(in.Name, func(t *testing.T) {
-			m := pinMachine(t, a)
+			m := pinMachine(t)
 			if _, err := Ensure(context.Background(), m.o, m.rep()); err != nil {
 				t.Fatal(err)
 			}
@@ -49,7 +49,7 @@ func TestFollowsTheUsersUpdates(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if got, _ := filepath.EvalSymlinks(p); got != want {
+				if got, _ := filepath.EvalSymlinks(p.Path); got != want {
 					t.Errorf("runs %s, want %s", got, want)
 				}
 				if len(m.installed) != 0 {

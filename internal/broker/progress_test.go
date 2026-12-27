@@ -203,7 +203,7 @@ func TestProgressWarmStart(t *testing.T) {
 	h.up("backend")
 	evs := log.take("backend")
 	checkSteps(t, evs, []string{"spec ok", "template ok", "vm ok", "vm info", "vm info", "render ok", "rex ok", "harness start", "harness ok", "ready ok"})
-	if e := find(t, evs, progress.StepTemplate, progress.OK); !strings.HasSuffix(e.Msg, " is cached, with Claude Code 2.1.351") || e.Detail["cached"] != true {
+	if e := find(t, evs, progress.StepTemplate, progress.OK); !strings.HasSuffix(e.Msg, " is cached, with Claude Code 2.1.358") || e.Detail["cached"] != true {
 		t.Errorf("template: %q %v", e.Msg, e.Detail)
 	}
 	if e := find(t, evs, progress.StepVM, progress.OK); e.Msg != "started backend-agent (it was stopped; same template and create args as the plan)" || e.Detail["action"] != "started" {

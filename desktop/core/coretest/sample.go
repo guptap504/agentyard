@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/vcs"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -61,9 +62,19 @@ func Sample() *Mesh {
 		return time.Now().Add(-time.Duration(min) * time.Minute).UTC().Format(time.RFC3339)
 	}
 	now := time.Now()
+	have := func(refused bool) []versions.Status {
+		all := cli.FallbackMachine().Harnesses
+		one := versions.Status{Harness: all[0].ID, Label: all[0].Label, Version: "3.1.4", State: versions.Current, Looked: now.Add(-3 * time.Hour)}
+		if refused {
+			one.State, one.Newest = versions.Refused, "3.2.0"
+			one.Failed = &versions.Failed{Version: "3.2.0", Check: "a message in, and its reply back", Why: "it showed no reply in 60 s", At: now.Add(-3 * time.Hour)}
+		}
+		return []versions.Status{one, {Harness: all[1].ID, Label: all[1].Label, Version: "0.9.1", State: versions.Waiting, Newest: "0.9.2", Note: "0.9.2 waits: this computer's battery is low"}}
+	}
 	machine := func(host, platform, os string) ui.Machine {
 		m := cli.FallbackMachine()
 		m.Host, m.Platform, m.OS = host, platform, os
+		m.Versions = have(host != "")
 		m.Sandboxes = []ui.Sandbox{
 			{ID: "vm", Label: "smolvm microVM", Detail: "Its own Linux kernel in a small VM.", Available: true, Isolated: true},
 			{ID: "devcontainer", Label: "Dev container", Detail: "The folder's devcontainer.json.", Why: "the folder has no devcontainer.json", Isolated: true},
@@ -89,8 +100,9 @@ func Sample() *Mesh {
 	return &Mesh{
 		Snap: ui.Snapshot{
 			MeshFile: "~/.agentyard/mesh.yaml", Home: "~/.agentyard",
-			Daemon: &control.DaemonInfo{PID: 4242, Started: now.Add(-3 * time.Hour), Build: "daemonbuild1", MeshLoaded: now.Add(-3 * time.Hour)},
-			Cards:  []registry.Card{lead, web, api, docs, billing, mobile, infra, etl},
+			Versions: have(false),
+			Daemon:   &control.DaemonInfo{PID: 4242, Started: now.Add(-3 * time.Hour), Build: "daemonbuild1", MeshLoaded: now.Add(-3 * time.Hour)},
+			Cards:    []registry.Card{lead, web, api, docs, billing, mobile, infra, etl},
 			Peers: map[string][]string{"lead": {"web", "api", "docs"}, "web": {"api"}, "api": {"web"},
 				"infra@devbox": {"api"}}, // an orchestrator takes tasks only from the user
 			Tasks: []wire.Task{

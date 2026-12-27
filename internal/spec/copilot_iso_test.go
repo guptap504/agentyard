@@ -41,7 +41,7 @@ func TestCopilotInAVM(t *testing.T) {
 		"--secret-file AGENTYARD_COPILOT_TOKEN=" + tok + ".header",
 		"--credential copilot=AGENTYARD_COPILOT_TOKEN@" + strings.Join(copilot.APIHosts, ",") + ":set-header=Authorization",
 		"-e COPILOT_HOME=/state/copilot", "-e COPILOT_GITHUB_TOKEN=" + copilot.VMToken, "-e COPILOT_AUTO_UPDATE=false",
-		"-e COPILOT_CACHE_HOME=" + copilot.GuestCache, "-e AGENTYARD_HARNESS=copilot",
+		"-e AGENTYARD_HARNESS=copilot",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("create lacks %q: %s", want, joined)

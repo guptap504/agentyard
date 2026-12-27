@@ -86,7 +86,7 @@ projects:
 		{"a", "session", func(s *Spec) any { return s.Session }, "resume", FromBuiltin},
 		{"a", "land", func(s *Spec) any { return s.Land }, "current", FromBuiltin},
 		{"a", "cpus", func(s *Spec) any { return s.Resources.CPUs }, 2, FromDefaults},
-		{"a", "harness_version", func(s *Spec) any { return s.Toolchain.HarnessVersion }, "2.1.351", FromBuiltin},
+		{"a", "harness_version", func(s *Spec) any { return s.Toolchain.HarnessVersion }, "2.1.358", FromBuiltin},
 		{"a", "idle_timeout", func(s *Spec) any { return s.IdleTimeout.String() }, "off", FromBuiltin},
 	} {
 		s := mustResolve(t, m, tc.name)
@@ -183,7 +183,7 @@ func TestWarnings(t *testing.T) {
 	if w := mustResolve(t, m, "gone").Warnings; len(w) != 1 || !strings.Contains(w[0], "is missing") {
 		t.Errorf("gone warnings = %v", w)
 	}
-	if x := mustResolve(t, m, "x"); x.Toolchain.HarnessVersion != "latest" || len(x.Warnings) != 0 {
+	if x := mustResolve(t, m, "x"); x.Toolchain.HarnessVersion != "2.1.358" || len(x.Warnings) != 0 {
 		t.Errorf("x = %s %v", x.Toolchain.HarnessVersion, x.Warnings)
 	}
 	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != agy.Version || len(y.Warnings) != 0 || !y.Auth.Default {
@@ -218,10 +218,9 @@ func TestTemplateHash(t *testing.T) {
 		{"init", "toolchain: { init: [apk add go, apk add jq] }\n", "", true},
 		{"init order", "toolchain: { init: [apk add jq, apk add go] }\n", "", true},
 		{"image", base + "", ", image: debian:trixie", true},
-		// A pinned Claude is a tool layer, not part of the template; an
-		// unpinned one is still installed into it.
+		// The harness is a tool layer, not part of the template.
 		{"harness version", "toolchain: { init: [apk add go], harness_version: 2.2.0 }\n", "", false},
-		{"harness unpinned", "toolchain: { init: [apk add go], harness_version: stable }\n", "", true},
+		{"harness unpinned", "toolchain: { init: [apk add go], harness_version: stable }\n", "", false},
 		{"tool layers", "toolchain: { init: [apk add go], layers: [go@1.27.5] }\n", "", false},
 		{"resources", base + "resources: { cpus: 8, memory: 8192 }\n", "", false},
 		{"egress_remove", base, ", egress_remove: [github.com]", false},
@@ -432,12 +431,7 @@ func TestSmolfileAndInit(t *testing.T) {
 		}
 	}
 	if strings.Contains(init, "claude.ai/install.sh") || strings.Contains(sf, "DISABLE_AUTOUPDATER") {
-		t.Errorf("a pinned Claude is a layer, not installed into the template:\n%s\n%s", sf, init)
-	}
-	m2, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { harness_version: stable }\n"})
-	init2, _ := mustResolve(t, m2, "a").InitScript()
-	if !strings.Contains(init2, "bash -s -- stable") {
-		t.Errorf("an unpinned Claude is installed into the template:\n%s", init2)
+		t.Errorf("Claude is a layer, not installed into the template:\n%s\n%s", sf, init)
 	}
 	if strings.Contains(init, "agentyard-build/agentyard") {
 		t.Errorf("init.sh installs the guest binary; it's mounted instead:\n%s", init)
@@ -578,7 +572,7 @@ func TestPlanToolLayers(t *testing.T) {
 	}
 	c, n, pn := p.Template.Layers[0], p.Template.Layers[1], p.Template.Layers[2]
 	create := testkit.Unix(ShellJoin(p.Instance.Recreate[1].Argv))
-	dirs := c.Guest() + "/bin:" + n.Guest() + "/bin:" + pn.Guest() + "/bin"
+	dirs := guestBin + ":" + n.Guest() + "/bin:" + pn.Guest() + "/bin"
 	for _, want := range []string{
 		"-v /sm/layers:/opt/layers:ro",
 		"-e PATH=" + dirs + ":/usr/local/sbin:",
@@ -606,14 +600,14 @@ func TestPlanToolLayers(t *testing.T) {
 	if _, err := PlanSpawn(s2, Env{Dir: testkit.Abs("/sm")}); err == nil {
 		t.Error("a plan with an unknown layer")
 	}
-	// Without layers beyond the harness, an unpinned Claude has none at all.
+	// "stable" and "latest" are the version agents use too: a layer.
 	m3, _ := setup(t, "projects:\n  a: { path: $ROOT/a }\n", map[string]string{"a": "toolchain: { harness_version: stable }\n"})
 	p3, err := PlanSpawn(mustResolve(t, m3, "a"), Env{Dir: testkit.Abs("/sm")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p3.Template.Layers) != 0 || strings.Contains(ShellJoin(p3.Instance.Recreate[1].Argv), "/opt/layers") {
-		t.Errorf("unpinned claude has layers: %+v", p3.Template.Layers)
+	if len(p3.Template.Layers) != 1 || p3.Template.Layers[0].Key != c.Key {
+		t.Errorf("stable's layers: %+v", p3.Template.Layers)
 	}
 }
 
@@ -708,8 +702,8 @@ projects:
 
 // config.ReservedMountPaths names every path agentyard mounts in a sandbox.
 func TestReservedMountPaths(t *testing.T) {
-	own := config.ReservedMountPaths[:9]
-	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, agy.TarMount, RexDebMount, OrchestratorWorkdir} {
+	own := config.ReservedMountPaths[:8]
+	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, RexDebMount, OrchestratorWorkdir} {
 		if !slices.Contains(own, p) && !slices.Contains(config.ReservedMountPaths, p) {
 			t.Errorf("%s isn't reserved", p)
 		}

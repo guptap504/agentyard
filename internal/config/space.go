@@ -256,6 +256,11 @@ func ToolsHome(dir, userHome string) string {
 	return filepath.Join(dir, "tools")
 }
 
+// InstallHome is the folder that agentyard's own copies of harnesses are
+// installed in for this agentyard home's unisolated agents, a folder for
+// each version: never the user's own, and no other home's agents use them.
+func InstallHome(dir string) string { return filepath.Join(dir, "tools") }
+
 // ReadSpace reads the file of the space dir is. It never follows a link: a
 // folder or a file that is one isn't a space.
 func ReadSpace(dir string) (Space, error) {

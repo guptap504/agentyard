@@ -51,7 +51,8 @@ type Info struct {
 	Vendor string // whose it is, for hints
 	// Rank orders the registry: the lowest is the default harness.
 	Rank int
-	// Version is the pinned version a spec gets when it names none;
+	// Version is the one agentyard is built with, which agents get until
+	// a newer one has passed its checks on their machine;
 	// MinVersion the oldest agentyard runs ("": any).
 	Version, MinVersion string
 	// Artifacts are its pinned downloads by version, then "os/arch".
@@ -61,6 +62,11 @@ type Info struct {
 	// ListModels asks the harness itself which models it can use (nil:
 	// it can't say, and Models are the answer).
 	ListModels *ModelLister
+	// Newest asks the publisher for the newest version out and its builds'
+	// checksums (nil: only the built-in version is ever used).
+	Newest func(ctx context.Context, get Fetch) (Release, error)
+	// Check is how agentyard tries a version of it before agents use it.
+	Check Check
 	// Isolations it runs in (IsolationVM, …); HostOS are the operating
 	// systems it runs on unisolated.
 	Isolations []string
@@ -80,6 +86,18 @@ type Info struct {
 	// Permissions says what each of mesh.yaml's permission modes makes
 	// the harness do (`agentyard spec` shows it; PLAN.md §2.2's table).
 	Permissions PermissionText
+}
+
+// Check is what trying a version of a harness takes that differs by harness
+// (internal/selfcheck): it runs as an unisolated agent does, in a home of
+// its own, and a stand-in plays its provider.
+type Check struct {
+	Key   string // a made-up API key of the shape it expects
+	Model string // the agent's model ("": its own default)
+	// Seed are files that somebody who has used it before has in their
+	// home, by path, once they trust the folder project: what it asks once
+	// of a new user isn't a fault.
+	Seed func(project string) map[string]string
 }
 
 // PermissionText is what each permission mode means for one harness, a
@@ -106,9 +124,9 @@ func (p PermissionText) Of(mode string) string {
 
 // Artifact is one pinned download.
 type Artifact struct {
-	URL    string
-	Name   string // its file name
-	SHA256 string
+	URL  string
+	Name string // its file name
+	Sum  string // its publisher's SHA-256, or SHA-512, in hex
 }
 
 // Model is one choice of model.
@@ -142,20 +160,11 @@ type InstallInput struct {
 
 // Install says how the harness gets into a sandbox or onto a host.
 type Install struct {
-	// Template is the init.sh part (sh, as root, once) that installs it
-	// into a template ("" when it can't be).
-	Template string
-	// Env is baked into the template and set at create: self-update and
-	// telemetry off, so it never moves from its pin.
-	Env []string
-	// Cleanup are paths a template build removes when it's done (what an
-	// install leaves in a home).
-	Cleanup []string
-	// Reserved are sandbox paths the install mounts or uses: no spec
-	// mount may take them.
-	Reserved []string
-	// Layer is its tool layer, when an exact version can be one.
+	// Layer is its tool layer for sandboxes.
 	Layer *Layer
+	// Packages are Debian packages that it needs beside its layer: part of
+	// its agents' template.
+	Packages []string
 	// Host installs it on a host for unisolated agents (setup).
 	Host *HostInstall
 }
@@ -165,10 +174,11 @@ type Install struct {
 type Layer struct {
 	Title   string
 	Version string // a regexp an exact version matches
-	Fill    func(version, arch string) string
-	Bin     []string
-	Env     []string
-	Hosts   []string
+	// Known says which of those have a layer (nil: all).
+	Known func(version string) bool
+	Fill  func(version, arch string) string
+	Bin   []string
+	Hosts []string
 }
 
 // HostInstall is setup's install of the harness for agents that run on
@@ -179,7 +189,11 @@ type HostInstall struct {
 	// version; PowerShell); Via names the installer in messages.
 	Script, WinScript string
 	Via, WinVia       string
-	// Local is where its installer puts it, under the user's home.
+	// Own is where the user's own installer of it puts it, under their
+	// home, beside the PATH ("": only the PATH says).
+	Own string
+	// Local is where the install puts the binary: under InstallDir, in the
+	// home folder the scripts run with (config.InstallHome).
 	Local string
 	// Link is how setup names it in runtime/bin.
 	Link string
@@ -188,12 +202,11 @@ type HostInstall struct {
 	// install (nil: any that runs --version).
 	Probe []string
 	// SameLine: agentyard depends on this version's release line (a hook
-	// trust hash, config keys or a plugin API checked only on it), so a
-	// binary the user has is used only on the pin's major.minor, at or
-	// above the pin (a patch release: OpenCode 2.6.7 for 2.6.6); another,
-	// a newer minor included, isn't: the pinned one is installed beside
-	// it, and unisolated agents run that. Otherwise one at least
-	// Info.MinVersion is used.
+	// trust hash, config keys or a plugin API that may be another on the
+	// next), so a binary of the user's own on a newer major.minor than
+	// Version isn't used until agentyard's version, which is tried first
+	// (internal/versions), is of that line too. Otherwise one at least as new
+	// as Version is.
 	SameLine bool
 	// SignIn is what setup says about signing in once it has installed
 	// it ("": log in once in an agent's window).
@@ -203,7 +216,7 @@ type HostInstall struct {
 	// keeping its own settings and history).
 	Shares string
 	// Download is where the install downloads its package to, a glob
-	// under the user's home ("": not known, as with an installer that
+	// under the same folder ("": not known, as with an installer that
 	// picks its own place): setup counts the bytes landing there, so the
 	// install shows how far its download is.
 	Download string
@@ -262,7 +275,7 @@ type Input struct {
 	// home of the agent's own, with none of the account's login, settings,
 	// hooks, MCP servers or history, and leaves none of its own there.
 	Apart bool
-	// ToolsHome is the home folder the unisolated harness was installed
+	// ToolsHome is the folder the unisolated harness was installed
 	// under (HostInstall): UserHome, unless Apart.
 	ToolsHome string
 	// HasConversation: the state dir holds a conversation (spec's

@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -41,7 +42,8 @@ type Snapshot struct {
 	Paused      *control.PauseInfo
 	Links       []control.LinkInfo
 	Git         []gitguard.Warning
-	Update      UpdateInfo // the app's self-updater
+	Versions    []versions.Status // of the harnesses that this machine's agents have
+	Update      UpdateInfo        // the app's self-updater
 }
 
 // Agent is one agent: its card, plus what the app adds.
@@ -104,7 +106,7 @@ func (c *Core) refresh(force bool) Snapshot {
 	}
 	snap := Snapshot{
 		At: raw.At, MeshFile: raw.MeshFile, Home: raw.Home, Warnings: raw.Warnings, Daemon: raw.Daemon,
-		DaemonOlder: raw.DaemonOlder, Peers: raw.Peers, Tasks: raw.Tasks, Paused: raw.Paused, Links: raw.Links, Git: raw.Git,
+		DaemonOlder: raw.DaemonOlder, Peers: raw.Peers, Tasks: raw.Tasks, Paused: raw.Paused, Links: raw.Links, Git: raw.Git, Versions: raw.Versions,
 		Update: c.Update(),
 	}
 	if raw.Err != nil {

@@ -120,12 +120,12 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 func TestWatchDownload(t *testing.T) {
 	body := bytes.Repeat([]byte("x"), 4000)
 	srv := serve(t, map[string][]byte{"/pkg": body})
-	o := Options{User: t.TempDir(), GOOS: "linux", GOARCH: "amd64", HTTP: offline(srv)}
+	o := Options{Home: t.TempDir(), GOOS: "linux", GOARCH: "amd64", HTTP: offline(srv)}
 	var mu sync.Mutex
 	var got []progress.Event
 	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { mu.Lock(); got = append(got, e); mu.Unlock() }), "a", progress.OpUp, nil)
 	h := &harness.HostInstall{Download: filepath.Join("pkgdir", "*download*"), Package: func(string) string { return srv.URL + "/pkg" }}
-	dir := filepath.Join(o.User, "pkgdir")
+	dir := filepath.Join(o.installs(), "pkgdir")
 	os.MkdirAll(dir, 0o755)
 	stop := watchDownload(context.Background(), o, rep, "thing", "downloading thing", h)
 	if err := os.WriteFile(filepath.Join(dir, "download.tar.gz"), body[:3000], 0o644); err != nil {
@@ -299,15 +299,10 @@ func newMachine(t *testing.T, kvm bool, rexDeb []byte) *machine {
 			return "", errors.New("not found")
 		},
 		Run: func(_ context.Context, name string, args ...string) ([]byte, error) {
-			if name == "sh" && len(args) > 2 && args[2] == "install-claude" { // Anthropic's installer
-				m.installed = append(m.installed, args[3])
-				bin := filepath.Join(m.o.User, ".local", "bin", "claude")
-				if err := os.MkdirAll(filepath.Dir(bin), 0o755); err != nil {
-					return nil, err
-				}
-				m.version[bin] = args[3] + " (Claude Code)\n"
-				return nil, os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755)
+			if name == "sh" && len(args) > 3 && strings.HasPrefix(args[2], "install-") {
+				return nil, m.installs(strings.TrimPrefix(args[2], "install-"), args[3])
 			}
+
 			p, _ := filepath.EvalSymlinks(name)
 			for _, k := range []string{name, p} {
 				if out, ok := m.version[k]; ok {
@@ -469,12 +464,9 @@ func windowsMachine(t *testing.T, whp, symlinks bool) *machine {
 			return []byte("smolvm " + SmolvmVersion + "\n"), nil
 		case strings.HasSuffix(name, filepath.Join("rex-"+RexVersion, "rex.exe")):
 			return []byte("rex " + RexVersion + "\ncommit: " + RexCommit + "\n"), nil
-		case name == "powershell": // Anthropic's installer
-			m.installed = append(m.installed, args[len(args)-1])
-			bin := filepath.Join(m.o.User, ".local", "bin", "claude.exe")
-			os.MkdirAll(filepath.Dir(bin), 0o755)
-			m.version[bin] = ClaudeVersion + " (Claude Code)\n"
-			return nil, os.WriteFile(bin, []byte("MZ"), 0o755)
+		case name == "powershell":
+			_, v, _ := strings.Cut(args[len(args)-1], "\n} ") // the script's argument
+			return nil, m.installs("claude", v)
 		}
 		return fake(ctx, name, args...)
 	}
@@ -562,8 +554,8 @@ func TestWindowsAdminSteps(t *testing.T) {
 			t.Errorf("setup installed a harness: %+v %v", man.Claude, m.installed)
 		}
 		if p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
-			t.Errorf("an agent's Claude: %s %v %v", p, err, m.installed)
-		} else if man, _ := m.o.load(); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join(".local", "bin", "claude.exe")) {
+			t.Errorf("an agent's Claude: %+v %v %v", p, err, m.installed)
+		} else if man, _ := m.o.load(); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join("claude-"+ClaudeVersion, "claude.exe")) {
 			t.Errorf("an agent's Claude: %+v", man.Claude)
 		}
 	}
@@ -656,9 +648,9 @@ func TestNoSandboxInstallsNoHarness(t *testing.T) {
 	if len(m.installed) != 1 || m.installed[0] != ClaudeVersion {
 		t.Errorf("installer runs %v", m.installed)
 	}
-	want, _ := filepath.EvalSymlinks(filepath.Join(m.o.User, ".local", "bin", "claude"))
-	if target, _ := filepath.EvalSymlinks(p); target != want {
-		t.Errorf("%s -> %q, want %q", p, target, want)
+	want, _ := filepath.EvalSymlinks(filepath.Join(m.o.installs(), "claude-"+ClaudeVersion, "claude"))
+	if target, _ := filepath.EvalSymlinks(p.Path); target != want {
+		t.Errorf("%s -> %q, want %q", p.Path, target, want)
 	}
 }
 
@@ -683,7 +675,7 @@ func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
 		t.Errorf("installed %v over the user's own", m.installed)
 	}
 	if man, _ := Load(m.o.Home); man.Claude == nil || man.Claude.Version != "2.1.400" || man.Claude.Source != own {
-		t.Errorf("claude %+v (path %s)", man.Claude, p)
+		t.Errorf("claude %+v (%+v)", man.Claude, p)
 	}
 }
 
@@ -709,14 +701,33 @@ func TestEnsureHostClaudeOnASandboxedMachine(t *testing.T) {
 	if man.Sandbox != SandboxGVisor || man.Claude != nil || len(m.installed) != 0 {
 		t.Fatalf("setup installed Claude on a sandboxed machine: %+v", man.Claude)
 	}
-	p, err := EnsureHostClaude(context.Background(), m.o, m.rep())
-	if err != nil || p == "" || len(m.installed) != 1 {
-		t.Fatalf("%q %v, installer runs %v", p, err, m.installed)
+	p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude")
+	if err != nil || p.Version != ClaudeVersion || len(m.installed) != 1 {
+		t.Fatalf("%+v %v, installer runs %v", p, err, m.installed)
 	}
 	if man, _ = Load(m.o.Home); man.Claude == nil {
 		t.Error("the manifest doesn't record it")
 	}
-	if _, err := EnsureHostClaude(context.Background(), m.o, m.rep()); err != nil || len(m.installed) != 1 {
+	if _, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
 		t.Errorf("second call: %v, installer runs %v", err, m.installed)
 	}
+}
+
+// installs is what the install script of the harness whose program is binary
+// leaves behind: version of it, in this home's folder for that.
+func (m *machine) installs(binary, version string) error {
+	for _, a := range harness.All() {
+		ins, _ := a.Install(harness.InstallInput{Version: version})
+		if a.Info().Binary != binary || ins.Host == nil {
+			continue
+		}
+		m.installed = append(m.installed, version)
+		bin := filepath.Join(m.o.installs(), ins.Host.Local, exe(m.o.GOOS, binary))
+		m.version[bin] = harness.Plain(version) + "\n"
+		if r, err := filepath.EvalSymlinks(m.o.Home); err == nil { // macOS's /var is /private/var
+			m.version[filepath.Join(r, strings.TrimPrefix(bin, m.o.Home))] = m.version[bin]
+		}
+		return errors.Join(os.MkdirAll(filepath.Dir(bin), 0o755), os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755))
+	}
+	return fmt.Errorf("no harness runs %s", binary)
 }

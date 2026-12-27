@@ -2,12 +2,11 @@ package copilot
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,56 +16,13 @@ import (
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{
-		Env:  append(append([]string{}, Env...), CacheEnv+"="+GuestCache),
-		Host: hostInstall(),
-	}
-	script, err := LayerScript(in.Version)
-	if err != nil {
-		return out, err
-	}
-	out.Template = script
-	return out, nil
-}
-
-// LayerScript is the init.sh part that installs Copilot: the pinned Linux
-// archive for the build's architecture, sha-checked, unpacked to
-// /opt/copilot, a wrapper that never updates, and its package unpacked
-// once into the image (GuestCache), so an agent's first start doesn't
-// unpack 381 MB. It runs as root.
-func LayerScript(version string) (string, error) {
-	if version == "" || version == "latest" || version == "stable" {
-		version = Version
-	}
-	var arches []string
-	for _, arch := range []string{"amd64", "arm64"} {
-		if Pins[version]["linux/"+arch] != "" {
-			arches = append(arches, arch)
-		}
-	}
-	if len(arches) == 0 {
-		return "", fmt.Errorf("copilot: agentyard has no pinned Linux build of the Copilot CLI %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
-	}
-	var b strings.Builder
-	b.WriteString("# GitHub Copilot CLI " + version + " for Linux: the pinned archive for this machine's architecture, sha-checked.\n")
-	b.WriteString("case \"$(uname -m)\" in\n")
-	for _, arch := range arches {
-		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s sha=%s ;;\n", m, tarball(arch), Pins[version]["linux/"+arch])
-	}
-	b.WriteString("*) echo \"agentyard has no pinned Copilot CLI " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
-	fmt.Fprintf(&b, "curl -fsSL -o \"/tmp/$f\" %s\"$f\"\n", harness.ShellQuote(releases+version+"/"))
-	b.WriteString("echo \"$sha  /tmp/$f\" | sha256sum -c -\n")
-	fmt.Fprintf(&b, "mkdir -p %s %s\ntar -xzf \"/tmp/$f\" -C %s\nrm -f \"/tmp/$f\"\nchmod 755 %s/copilot\n", guestBin, GuestCache, guestBin, guestBin)
-	fmt.Fprintf(&b, "cat > /usr/local/bin/copilot <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update; its package is unpacked in the image.\n"+
-		"COPILOT_AUTO_UPDATE=false COPILOT_CACHE_HOME=\"${COPILOT_CACHE_HOME:-%s}\" exec %s/copilot \"$@\"\nAGENTYARD_EOF\n", GuestCache, guestBin)
-	b.WriteString("chmod 755 /usr/local/bin/copilot\n")
-	fmt.Fprintf(&b, "chown -R agent:agent %s\n", GuestCache)
-	// The first run of a version unpacks its package into the cache: once,
-	// here, as the agent, with a throwaway home.
-	fmt.Fprintf(&b, "su - agent -c 'COPILOT_HOME=/tmp/agentyard-copilot-probe copilot --version' | grep -F %s\n", harness.ShellQuote(version))
-	b.WriteString("rm -rf /tmp/agentyard-copilot-probe\n")
-	return b.String(), nil
+	return harness.Install{
+		// The first run of a version unpacks its 381 MB package into its
+		// cache: the install's own check does, into the layer.
+		Layer: harness.Linux{Title: "GitHub Copilot CLI", Binary: "copilot", Artifact: Build, Program: "copilot",
+			Env: []string{"COPILOT_AUTO_UPDATE=false", CacheEnv + "=$L/cache"}}.Layer(),
+		Host: hostInstall(cmp.Or(in.Version, Version)),
+	}, nil
 }
 
 // --- Auth ---

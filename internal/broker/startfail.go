@@ -71,7 +71,8 @@ var errNoFolder = errors.New("its project folder isn't there")
 
 // networkMarks are what programs say when the network is away, or a proxy or
 // a server on it is.
-var networkMarks = []string{"no such host", "dial tcp", "network is unreachable", "network is down", "no route to host", "could not resolve host", "temporary failure in name resolution", "tls handshake", "bad gateway", "service unavailable", "gateway time"}
+var networkMarks = []string{"no such host", "dial tcp", "network is unreachable", "network is down", "no route to host", "could not resolve host", "temporary failure in name resolution", "tls handshake", "bad gateway", "service unavailable", "gateway time",
+	"enotfound", "econnrefused", "econnreset", "etimedout", "eai_again", "enetunreach", "fetch failed"} // Node's
 
 func ofNetwork(err error) bool {
 	msg := strings.ToLower(err.Error())
@@ -160,6 +161,13 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		err = networkError(err)
 		f.msg, a.failure = err.Error(), startFailed+err.Error()
 	}
+	to := b.otherLayer(a, f, err, p)
+	if to != "" {
+		f.permanent, f.reason = false, ""
+		err = errors.New(notStarting(a, err.Error(), "", to))
+		whole = err
+		f.msg, a.failure = err.Error(), startFailed+err.Error()
+	}
 	if p != nil {
 		if strings.HasPrefix(step, progress.StepTemplate) {
 			t := p.Template
@@ -233,6 +241,9 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 			f.attempts = prev.attempts + 1
 		}
 		f.retryIn = backoff(f.attempts)
+		if to != "" {
+			f.retryIn = time.Second // with the other version
+		}
 		a.retryAfter = now.Add(f.retryIn)
 		f.short = "its start failed (" + oneLine(err.Error(), 120) + "); retrying in " + waitText(f.retryIn)
 		detail["retry_in_ms"], detail["attempt"] = f.retryIn.Milliseconds(), f.attempts
@@ -253,6 +264,18 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		b.taskEvent(a.addr, t, progress.StepTaskQueued, progress.Info, fmt.Sprintf("%s from %s waits: %s can't start: %s", t.ID, t.From, a.addr, f.short),
 			map[string]any{"reason": string(f.reason), progress.DetailState: string(state.Error), "retry": !f.permanent, progress.DetailHint: f.hint}, 0)
 	}
+}
+
+// otherLayer is otherVersion for a start whose sandbox couldn't get its
+// harness's layer, for a reason that trying again doesn't change.
+func (b *Broker) otherLayer(a *agent, f *startFail, err error, p *spec.Plan) string {
+	if !f.permanent || f.reason != state.ReasonStartFailed || !strings.HasPrefix(f.step, progress.StepTemplate) || p == nil || errors.As(err, new(*sys.ErrNoMemory)) {
+		return ""
+	}
+	if tpl, layers := p.Template.Missing(); tpl || len(layers) == 0 || layers[0] != p.Template.Layers[0].Title {
+		return ""
+	}
+	return b.otherVersion(a, err.Error())
 }
 
 // loginRefused reports whether the agent's launch ended because the login

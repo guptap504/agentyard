@@ -136,6 +136,9 @@ func (d *Daemon) ReloadConfig() {
 	d.log.Info("mesh.yaml reloaded", "added", ch.Added, "removed", ch.Removed, "stale", ch.Stale, "errors", ch.Errors)
 	d.ensureLogins(d.local())
 	d.lookAtKeyCopies()
+	if d.versions != nil {
+		d.versions.Kick() // it may have an agent of a harness that none had
+	}
 	if mgr := d.links.Load(); mgr != nil {
 		go mgr.ForwardsChanged() // hosts.<h>.forward_login may have
 	}

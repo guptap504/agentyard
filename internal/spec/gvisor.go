@@ -109,13 +109,6 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	}
 	build := []string{"gvisor", "run", "--net", "host", "-v", buildDir + ":/agentyard-build:ro", "-v", rootfs + ".new:/out"}
-	if !s.HarnessLayered() {
-		env := append([]string(nil), s.bakedEnv()...)
-		sort.Strings(env)
-		for _, e := range env {
-			build = append(build, "-e", e)
-		}
-	}
 	build = append(build, rootfs+".base", "--", "sh", "-c", "sh /agentyard-build/init.sh && sh /agentyard-build/export.sh")
 	p.Template = TemplatePlan{
 		Hash: hash, Image: rootfs,
@@ -134,6 +127,9 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	}
 	tools, err := s.ToolLayers()
 	if err != nil {
+		return nil, err
+	}
+	if p.Runs, err = s.runsLayer(env, tools); err != nil {
 		return nil, err
 	}
 	p.Template.Layers = gvisorLayerPlans(env.Dir, rootfs, tools)

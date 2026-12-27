@@ -341,20 +341,20 @@ func TestInstallScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{ins.Template, ins.Layer.Fill(codex.Version, "amd64"), ins.Host.Script, ins.Host.WinScript} {
-		for _, pl := range []string{"linux/amd64", "linux/arm64"} {
-			art, _ := codex.Package(codex.Version, pl)
-			if s != ins.Host.WinScript && !strings.Contains(s, art.SHA256) {
-				t.Errorf("no pin for %s in\n%s", pl, s)
+	for _, arch := range []string{"amd64", "arm64"} {
+		art, _ := codex.Package(codex.Version, "linux/"+arch)
+		for _, s := range []string{ins.Layer.Fill(codex.Version, arch), ins.Host.Script} {
+			if !strings.Contains(s, art.Sum) || !strings.Contains(s, art.URL) {
+				t.Errorf("no pin for %s in\n%s", arch, s)
 			}
 		}
 	}
 	art, _ := codex.Package(codex.Version, "windows/amd64")
-	if !strings.Contains(ins.Host.WinScript, art.SHA256) || !strings.Contains(ins.Host.WinScript, art.URL) {
+	if !strings.Contains(ins.Host.WinScript, art.Sum) || !strings.Contains(ins.Host.WinScript, art.URL) {
 		t.Errorf("windows script %s", ins.Host.WinScript)
 	}
-	if _, err := (codex.Adapter{}).Install(harness.InstallInput{Version: "0.1.0"}); err == nil {
-		t.Error("an unpinned version installed")
+	if ins.Layer.Known("0.1.0") {
+		t.Error("a version whose checksum isn't known installs")
 	}
 	if in := (codex.Adapter{}).Info(); len(in.Artifacts[codex.Version]) != 6 {
 		t.Errorf("artifacts %v", in.Artifacts)
@@ -426,5 +426,27 @@ func TestReuseHostAPIKey(t *testing.T) {
 	}
 	if len(c.Credentials) != 1 || c.Credentials[0].Hosts[0] != codex.APIHost || c.Credentials[0].Prefix != "sk-" || len(c.Credentials[0].Paths) != 0 {
 		t.Errorf("unisolated credentials %+v", c.Credentials)
+	}
+}
+
+// Codex names its files with links followed, and trusts agentyard's hooks by
+// that name: with an agentyard home behind a link it asked about them.
+func TestHooksTrustedBehindALink(t *testing.T) {
+	testkit.NeedSymlinks(t)
+	real, _ := filepath.EvalSymlinks(t.TempDir())
+	home := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(real, home); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(home, "state", "a") // not made yet
+	c, err := codex.Adapter{}.Configure(harness.Input{Isolation: harness.IsolationNone, StateDir: state, HookExe: "/x", Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"/x"}}, Auth: harness.AuthInput{Mode: harness.AuthAPIKey, APIKey: "env:X"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(real, "state", "a", "codex", codex.HooksFile) + ":stop:0:0"
+	for _, f := range c.Files {
+		if f.Rel == codex.ConfigFile && !strings.Contains(f.Content, want) {
+			t.Errorf("no trust for %s in\n%s", want, f.Content)
+		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/sshagent"
+	"github.com/guptap504/agentyard/internal/versions"
 	"io"
 	"net"
 	"path/filepath"
@@ -61,6 +62,7 @@ const (
 	MethodReset      = "reset"       // AgentParams → ResetResult (a Resetter daemon only)
 	MethodShell      = "shell"       // ShellParams → ShellResult (a Sheller daemon only)
 	MethodMachine    = "machine"     // MachineParams → MachineInfo (a Describer daemon only)
+	MethodVersions   = "versions"    // VersionsParams → {}: look for newer versions of harnesses now (a VersionChecker daemon only)
 	MethodModels     = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
 	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
 	MethodSignIn     = "signin"      // SignInParams → SignInResult (a SignInner daemon only)
@@ -98,6 +100,8 @@ type Status struct {
 	// snapshot (step git.guard): changes named, values cut (nil: none, or
 	// an older daemon).
 	GitGuard []gitguard.Warning `json:"git_guard,omitempty"`
+	// Versions are the harnesses' that this machine's agents have.
+	Versions []versions.Status `json:"versions,omitempty"`
 }
 
 // LinkInfo is one link to another host.
@@ -470,6 +474,9 @@ type MachineInfo struct {
 	SSH *sshagent.Status `json:"ssh,omitempty"`
 	// Space is set for a machine whose agentyard is a space (config.Space).
 	Space *SpaceInfo `json:"space,omitempty"`
+	// Versions are the harnesses' that its agents have (nil from a daemon
+	// that doesn't keep them).
+	Versions []versions.Status `json:"versions,omitempty"`
 }
 
 // SpaceInfo is a space, and what else is on its account.
@@ -570,6 +577,21 @@ type RepoAnswerParams struct {
 	Agent string   `json:"agent"`
 	Allow bool     `json:"allow"`
 	Shown []string `json:"shown"`
+}
+
+// VersionChecker is a daemon that keeps harnesses at their newest version
+// that works on its machine: it looks for newer ones now, and tries them.
+type VersionChecker interface {
+	CheckVersions(ctx context.Context, p VersionsParams) error
+	// HarnessStatus is this machine's harnesses', now.
+	HarnessStatus() []versions.Status
+}
+
+// VersionsParams names the machine (empty for this one) and the harness
+// (empty: all that its agents have).
+type VersionsParams struct {
+	Host    string `json:"host,omitempty"`
+	Harness string `json:"harness,omitempty"`
 }
 
 // ModelLister is a daemon that asks a harness on a machine which models it
@@ -698,6 +720,9 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		if l, ok := d.(Linker); ok {
 			st.Links = l.Links()
+		}
+		if v, ok := d.(VersionChecker); ok {
+			st.Versions = v.HarnessStatus()
 		}
 		if g, ok := d.(GitGuard); ok {
 			if ws := g.GitWarnings(); len(ws) > 0 {
@@ -911,6 +936,16 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return ra.RepoSpec(ctx, p.Agent)
 		}
 		return ra.RepoAnswer(ctx, p)
+	case MethodVersions:
+		vc, ok := d.(VersionChecker)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p VersionsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, vc.CheckVersions(ctx, p)
 	case MethodModels:
 		ml, ok := d.(ModelLister)
 		if !ok {
@@ -1240,6 +1275,12 @@ func (c *Client) Models(ctx context.Context, host, harness string) (ModelsResult
 	var r ModelsResult
 	err := c.call(ctx, MethodModels, ModelsParams{Host: host, Harness: harness}, &r)
 	return r, err
+}
+
+// CheckVersions has the daemon on host (empty: this machine) look for newer
+// versions of harness (empty: all its agents have) now.
+func (c *Client) CheckVersions(ctx context.Context, host, harness string) error {
+	return c.call(ctx, MethodVersions, VersionsParams{Host: host, Harness: harness}, nil)
 }
 
 func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) {

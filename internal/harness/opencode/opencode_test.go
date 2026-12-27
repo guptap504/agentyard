@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -446,26 +447,27 @@ func TestInstallScripts(t *testing.T) {
 	}
 	for _, arch := range []string{"amd64", "arm64"} {
 		art, _ := Build(Version, "linux/"+arch)
-		if !strings.Contains(ins.Template, art.SHA256) || !strings.Contains(ins.Template, art.URL) {
-			t.Errorf("template lacks linux/%s", arch)
+		fill := ins.Layer.Fill(Version, arch)
+		if !strings.Contains(fill, art.Sum) || !strings.Contains(fill, art.URL) || !strings.Contains(fill, "grep -F "+Version) {
+			t.Errorf("linux/%s: %s", arch, fill)
+		}
+		if !strings.Contains(fill, "/state/opencode/data/opencode") {
+			t.Errorf("a shell in the sandbox doesn't see the agent's sessions:\n%s", fill)
 		}
 	}
-	if !strings.Contains(ins.Template, "ln -s /state/opencode/data/opencode /home/agent/.local/share/opencode") || !strings.Contains(ins.Template, "grep -F v"+Version) {
-		t.Errorf("template:\n%s", ins.Template)
-	}
-	if _, err := (Adapter{}).Install(harness.InstallInput{Version: "0.0.1"}); err == nil {
-		t.Error("an unpinned version installs")
+	if ins.Layer.Known("0.0.1") {
+		t.Error("a version whose checksum isn't known installs")
 	}
 	h := ins.Host
 	for _, pl := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64"} {
 		art, _ := Build(Version, pl)
-		if !strings.Contains(h.Script, art.SHA256) {
+		if !strings.Contains(h.Script, art.Sum) {
 			t.Errorf("host script lacks %s", pl)
 		}
 	}
 	for _, pl := range []string{"windows/amd64", "windows/arm64"} {
 		art, _ := Build(Version, pl)
-		if !strings.Contains(h.WinScript, art.SHA256) || !strings.Contains(h.WinScript, art.URL) {
+		if !strings.Contains(h.WinScript, art.Sum) || !strings.Contains(h.WinScript, art.URL) {
 			t.Errorf("windows script lacks %s", pl)
 		}
 	}
@@ -539,5 +541,43 @@ func TestApartReadsNoConfigOfTheOwner(t *testing.T) {
 		if own != apart || slices.Contains(c.Launch.Keep, "XDG_CONFIG_HOME") != apart {
 			t.Errorf("apart %v: %q, keeps %q", apart, c.Env, c.Launch.Keep)
 		}
+	}
+}
+
+// Where a layer is filled there is no agent, whose data the wrapper links to:
+// a link that leads nowhere keeps opencode from starting, so there is none.
+func TestWrapperWithoutAnAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a wrapper of Linux sandboxes")
+	}
+	ins, err := Adapter{}.Install(harness.InstallInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, _ := strings.Cut(ins.Layer.Fill(Version, "arm64"), "<<'AGENTYARD_EOF'\n")
+	wrapper, _, ok := strings.Cut(rest, "exec \"$L/app/")
+	if !ok || !strings.Contains(wrapper, ".local/share/opencode") {
+		t.Fatalf("the wrapper:\n%s", wrapper)
+	}
+	home := t.TempDir()
+	run := func(script string) {
+		cmd := exec.Command("/bin/sh", "-c", script)
+		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	link := filepath.Join(home, ".local", "share", "opencode")
+	run(strings.ReplaceAll(wrapper, GuestHome, filepath.Join(home, "none")) + "\ntrue")
+	if _, err := os.Lstat(link); err == nil {
+		t.Error("linked with no agent")
+	}
+	state := filepath.Join(home, "state")
+	if err := os.Mkdir(state, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(strings.ReplaceAll(wrapper, GuestHome, state) + "\ntrue")
+	if fi, err := os.Stat(link); err != nil || !fi.IsDir() {
+		t.Errorf("an agent's data isn't linked: %v", err)
 	}
 }

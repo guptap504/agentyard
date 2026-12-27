@@ -149,25 +149,15 @@ func (s SSH) On() bool { return len(s.Keys) > 0 }
 
 // ReservedMountPaths are the sandbox paths agentyard mounts itself, or
 // that a folder may not hide: At may not be one of them, or inside the
-// agentyard ones (the first nine), or above any. spec checks they match
+// agentyard ones (the first eight), or above any. spec checks they match
 // its own mounts.
 var ReservedMountPaths = slices.Concat(
 	[]string{"/workspace", "/state", "/peers", "/out", "/opt/agentyard", "/opt/agentyard-trust", "/opt/layers"},
-	harnessMounts, []string{"/agentyard-rex"},
+	[]string{"/agentyard-rex"},
 	[]string{"/", "/bin", "/boot", "/dev", "/etc", "/home", "/home/agent", "/lib", "/lib64", "/opt", "/proc", "/root", "/run", "/sbin", "/sys", "/tmp", "/usr", "/var"})
 
-// harnessMounts are the paths the harnesses' installs reserve.
-var harnessMounts = func() []string {
-	var out []string
-	for _, a := range harness.All() {
-		ins, _ := a.Install(harness.InstallInput{})
-		out = append(out, ins.Reserved...)
-	}
-	return out
-}()
-
 // agentyardMounts is how many of ReservedMountPaths are agentyard's own.
-var agentyardMounts = 8 + len(harnessMounts)
+const agentyardMounts = 8
 
 // MountAtProblem says what's wrong with at as a mount's place in the
 // sandbox ("" if nothing): it must be an absolute Linux path, and not

@@ -254,16 +254,19 @@ func (s *Spec) RexWindow() string {
 // version can't be read.
 const DefaultRexVersion = "1.0.1"
 
-// HarnessVersion is the version each template installs of a harness (its
-// adapter's pin), so the template hash changes when agentyard moves to a
-// new tested version. A spec can pin its own with
-// toolchain.harness_version.
+// NewestHarness reports whether s runs the version of its harness that
+// agents use (HarnessVersion), not one of its own.
+func (s *Spec) NewestHarness() bool { return s.Sources["harness_version"] == FromBuiltin }
+
+// HarnessVersion is the version agents use of a harness: the newest that
+// passed its checks on this machine, else the built-in one. A spec can
+// name its own with toolchain.harness_version.
 func HarnessVersion(name string) (string, bool) {
 	a, ok := harness.Get(name)
 	if !ok || a.Info().Version == "" {
 		return "", false
 	}
-	return a.Info().Version, true
+	return harness.VersionOf(a), true
 }
 
 // Builtin is the bottom layer: agentyard's own defaults.
@@ -464,7 +467,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		CPUs:   get(s, layers, "cpus", func(l *config.Layer) config.Opt[int] { return l.CPUs }),
 		Memory: get(s, layers, "memory", func(l *config.Layer) config.Opt[int] { return l.Memory }),
 	}
-	if s.Toolchain.HarnessVersion == "" {
+	if v := s.Toolchain.HarnessVersion; v == "" || v == "latest" || v == "stable" { // the newest that works here
 		if v, ok := HarnessVersion(s.Harness); ok {
 			s.Toolchain.HarnessVersion = v
 			s.Sources["harness_version"] = FromBuiltin
@@ -710,24 +713,13 @@ func containsStr(list []string, s string) bool {
 	return slices.Contains(list, s)
 }
 
-// HarnessLayered reports whether the harness is a tool layer instead of
-// part of the template: one whose adapter has a layer, at an exact
-// version. Others, and those at latest or stable, are installed into the
-// template.
-func (s *Spec) HarnessLayered() bool {
-	return toollayer.Has(s.Harness) && toollayer.Exact(s.Harness, s.Toolchain.HarnessVersion)
-}
-
-// ToolLayers are the agent's layers, in PATH order: the harness's (when
-// layered), the spec's, then the node layer added for npx (After). A
-// spec that lists the harness itself keeps harness_version's.
+// ToolLayers are the agent's layers, in PATH order: the harness's, the
+// spec's, then the node layer added for npx (After). A spec that lists the
+// harness itself keeps harness_version's.
 func (s *Spec) ToolLayers() ([]toollayer.Layer, error) {
-	var refs []string
-	if s.HarnessLayered() {
-		refs = append(refs, s.Harness+"@"+s.Toolchain.HarnessVersion)
-	}
+	refs := []string{s.Harness + "@" + s.Toolchain.HarnessVersion}
 	for _, r := range s.Toolchain.Layers {
-		if s.HarnessLayered() && layerName(r) == s.Harness {
+		if layerName(r) == s.Harness {
 			continue
 		}
 		refs = append(refs, r)
@@ -736,8 +728,12 @@ func (s *Spec) ToolLayers() ([]toollayer.Layer, error) {
 		refs = append(refs, s.Toolchain.NodeLayer)
 	}
 	ls, err := toollayer.Resolve(refs, toollayer.GuestArch())
-	if err == nil && s.Toolchain.NodeLayer != "" {
+	if err != nil {
+		return nil, err
+	}
+	ls[0].Via = guestBin
+	if s.Toolchain.NodeLayer != "" {
 		ls[len(ls)-1].After = true // added for npx, not listed: the image's own node wins
 	}
-	return ls, err
+	return ls, nil
 }

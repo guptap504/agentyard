@@ -46,6 +46,7 @@ package copilot
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"path"
 	"path/filepath"
@@ -100,11 +101,16 @@ var Pins = map[string]map[string]string{
 
 // Build is Copilot's pinned download of version for platform ("os/arch").
 func Build(version, platform string) (harness.Artifact, bool) {
-	sha, ok := Pins[version][platform]
-	if !ok || builds[platform] == "" {
+	sum := harness.SumOf(Name, Pins, version, platform)
+	if sum == "" || builds[platform] == "" {
 		return harness.Artifact{}, false
 	}
-	return harness.Artifact{URL: releases + version + "/" + builds[platform], Name: builds[platform], SHA256: sha}, true
+	return harness.Artifact{URL: releases + version + "/" + builds[platform], Name: builds[platform], Sum: sum}, true
+}
+
+// newest is the newest Copilot CLI out.
+func newest(ctx context.Context, get harness.Fetch) (harness.Release, error) {
+	return harness.GitHubRelease(ctx, get, "github/copilot-cli", "v", builds)
 }
 
 // Config home and its files, relative to it.
@@ -121,14 +127,9 @@ const (
 // ConfigDir is the agent's Copilot home on the host: <state>/copilot.
 func ConfigDir(stateDir string) string { return filepath.Join(stateDir, "copilot") }
 
-// CacheEnv and GuestCache: Copilot unpacks its 381 MB package into its
-// cache at the first run of a version; a template does that once, here
-// (outside the home folder a build clears).
-const (
-	CacheEnv   = "COPILOT_CACHE_HOME"
-	GuestCache = "/opt/copilot/cache"
-	guestBin   = "/opt/copilot/bin"
-)
+// CacheEnv is where Copilot unpacks its 381 MB package at the first run of
+// a version.
+const CacheEnv = "COPILOT_CACHE_HOME"
 
 // Hosts.
 const (
@@ -235,17 +236,11 @@ var AuthVars = []string{TokenEnv, "GH_TOKEN", "GITHUB_TOKEN", ConfigEnv, "COPILO
 const ModelHint = "claude-sonnet-4.6"
 
 func (Adapter) Info() harness.Info {
-	arts := map[string]map[string]harness.Artifact{}
-	for v, byPlatform := range Pins {
-		arts[v] = map[string]harness.Artifact{}
-		for pl := range byPlatform {
-			arts[v][pl], _ = Build(v, pl)
-		}
-	}
 	return harness.Info{
 		Name: Name, Label: "GitHub Copilot CLI", Short: "Copilot", Binary: "copilot",
 		Detail: "GitHub's coding agent, on your Copilot plan", Vendor: "GitHub",
-		Rank: 30, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: ModelHint,
+		Rank: 30, Version: Version, MinVersion: MinVersion, Artifacts: harness.ArtifactsOf(Pins, Build), PromptFlag: PromptFlag, ModelHint: ModelHint, Newest: newest,
+		Check:      harness.Check{Key: "github_pat_madeUpForTheCheck0000000000000000", Model: "claude-haiku-4.5"},
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "Copilot's own default for your plan"}},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
@@ -257,7 +252,7 @@ func (Adapter) Info() harness.Info {
 		HomeVars: []string{ConfigEnv, CacheEnv},
 		Tokens: []string{Name, ".copilot", "copilot-cli", ConfigEnv, CacheEnv, TokenEnv, vmTokenEnv, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
 			"COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", EnvLoginFile, APIIndividual, apiBusiness, apiEnterprise, apiGeneric,
-			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, GuestCache, "copilotUrl", GHHostEnv, GHHost, APIURLEnv},
+			"githubcopilot.com", "copilot_internal", TokenFile, KeyFile, VMToken, "copilotUrl", GHHostEnv, GHHost, APIURLEnv},
 	}
 }
 
@@ -275,11 +270,10 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		c.Env = append(c.Env, ConfigEnv+"="+cfg)
 		if home := cmp.Or(in.ToolsHome, in.UserHome); home != "" {
 			// Where setup unpacked its package: the user's own cache stays theirs.
-			c.Env = append(c.Env, CacheEnv+"="+filepath.Join(home, HostCache))
+			c.Env = append(c.Env, CacheEnv+"="+filepath.Join(home, HostCache(harness.InUse(Name, Version))))
 		}
 	} else {
 		c.Home.Env = ConfigEnv + "=" + home
-		c.Env = append(c.Env, CacheEnv+"="+GuestCache)
 	}
 	c.AuthMode = in.Auth.Mode
 	if c.AuthMode == "" {

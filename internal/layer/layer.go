@@ -53,6 +53,9 @@ type Layer struct {
 	// Env is KEY=VALUE set in the agent's VM; $LAYER is the layer's guest
 	// folder.
 	Env []string `json:"env,omitempty"`
+	// Via is the guest folder that goes on the PATH instead of Bin ("":
+	// Bin): one that stays the same whatever the version.
+	Via string `json:"via,omitempty"`
 	// Needs are layers (by ref) the recipe runs with, e.g. pnpm needs
 	// node's npm. An agent listing this layer gets them too.
 	Needs []string `json:"needs,omitempty"`
@@ -85,8 +88,11 @@ func (l Layer) Ref() string { return l.Name + "@" + l.Version }
 // Guest is the layer's folder in the VM.
 func (l Layer) Guest() string { return Mount + "/" + l.Key() }
 
-// PathDirs are the layer's Bin folders in the VM.
+// PathDirs are the folders the layer puts on the PATH in the VM.
 func (l Layer) PathDirs() []string {
+	if l.Via != "" {
+		return []string{l.Via}
+	}
 	out := make([]string, len(l.Bin))
 	for i, b := range l.Bin {
 		out[i] = l.Guest() + "/" + b
@@ -150,6 +156,11 @@ type recipe struct {
 	// version checks a version (layers need an exact one).
 	version *regexp.Regexp
 	make    func(version, arch string) Layer
+	known   func(version string) bool // which of those there are (nil: any)
+}
+
+func (r recipe) has(version string) bool {
+	return r.version.MatchString(version) && (r.known == nil || r.known(version))
 }
 
 var (
@@ -177,7 +188,7 @@ var PyenvBuildDeps = []string{"libssl-dev", "zlib1g-dev", "libbz2-dev", "libread
 const uvFill = "0.13.17"
 
 var recipes = map[string]recipe{
-	"go": {"Go", semver, func(v, arch string) Layer {
+	"go": {title: "Go", version: semver, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"bin"},
 			Fill: fmt.Sprintf(`curl -fsSL https://go.dev/dl/go%s.linux-$ARCH.tar.gz | tar -C "$L" --strip-components=1 -xz
@@ -186,7 +197,7 @@ var recipes = map[string]recipe{
 			Hosts: []string{"go.dev", "dl.google.com"},
 		}
 	}},
-	"node": {"Node", semver, func(v, arch string) Layer {
+	"node": {title: "Node", version: semver, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"bin"},
 			Fill: fmt.Sprintf(`a=$ARCH; [ "$a" = amd64 ] && a=x64
@@ -197,7 +208,7 @@ curl -fsSL https://nodejs.org/dist/v%s/node-v%s-linux-$a.tar.gz | tar -C "$L" --
 			Hosts: []string{"nodejs.org"},
 		}
 	}},
-	"rust": {"Rust", semver, func(v, arch string) Layer {
+	"rust": {title: "Rust", version: semver, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"rust/bin"},
 			// rustup's minimal profile with rustfmt and clippy, into a
@@ -213,7 +224,7 @@ mv /tmp/rustup/toolchains/%s-* "$L/rust"
 			Hosts: []string{"sh.rustup.rs", "static.rust-lang.org"},
 		}
 	}},
-	"python": {"Python", pyVer, func(v, arch string) Layer {
+	"python": {title: "Python", version: pyVer, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"python/bin"},
 			// A standalone CPython (python-build-standalone), installed by
@@ -232,7 +243,7 @@ for d in "$L"/python/lib/python3.*/; do printf '[externally-managed]\nError=This
 			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		}
 	}},
-	"pyenv": {"Python (pyenv)", pyVer, func(v, arch string) Layer {
+	"pyenv": {title: "Python (pyenv)", version: pyVer, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"pyenv/bin", "pyenv/shims"},
 			Env: []string{"PYENV_ROOT=$LAYER/pyenv"},
@@ -255,7 +266,7 @@ for d in "$PYENV_ROOT"/versions/*/lib/python3.*/; do printf '[externally-managed
 			Fixed: true,
 		}
 	}},
-	"conda": {"conda (Miniforge)", condaVer, func(v, arch string) Layer {
+	"conda": {title: "conda (Miniforge)", version: condaVer, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"conda/condabin"},
 			// The base env is read-only: environments and the package cache
@@ -272,7 +283,7 @@ rm -rf "$L/conda/share/terminfo"
 			Fixed: true,
 		}
 	}},
-	"uv": {"uv", semver, func(v, arch string) Layer {
+	"uv": {title: "uv", version: semver, make: func(v, arch string) Layer {
 		return Layer{
 			Bin: []string{"bin"},
 			Fill: fmt.Sprintf(`t=x86_64; [ "$ARCH" = arm64 ] && t=aarch64
@@ -282,10 +293,10 @@ curl -fsSL https://github.com/astral-sh/uv/releases/download/%s/uv-$t-unknown-li
 			Hosts: []string{"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"},
 		}
 	}},
-	"pnpm": {"pnpm", npmVer, func(v, arch string) Layer {
+	"pnpm": {title: "pnpm", version: npmVer, make: func(v, arch string) Layer {
 		return npmTool("pnpm", v)
 	}},
-	"yarn": {"yarn", npmVer, func(v, arch string) Layer {
+	"yarn": {title: "yarn", version: npmVer, make: func(v, arch string) Layer {
 		pkg := "yarn"
 		if !strings.HasPrefix(v, "1.") && v != "1" {
 			pkg = "@yarnpkg/cli-dist" // yarn 2 and later
@@ -342,8 +353,8 @@ func buildCatalogue() map[string]recipe {
 			ver = regexp.MustCompile(hl.Version)
 		}
 		out[a.Info().Name] = recipe{hl.Title, ver, func(v, arch string) Layer {
-			return Layer{Bin: hl.Bin, Env: hl.Env, Hosts: hl.Hosts, Fill: hl.Fill(v, arch)}
-		}}
+			return Layer{Bin: hl.Bin, Hosts: hl.Hosts, Fill: hl.Fill(v, arch)}
+		}, hl.Known}
 	}
 	maps.Copy(out, recipes)
 	return out
@@ -366,7 +377,7 @@ func Has(name string) bool { _, ok := catalogue()[name]; return ok }
 // Exact reports whether version is one a layer of name can be cached by.
 func Exact(name, version string) bool {
 	r, ok := catalogue()[name]
-	return ok && r.version.MatchString(version)
+	return ok && r.has(version)
 }
 
 // Parse splits "name@version".
@@ -381,6 +392,9 @@ func Parse(ref string) (name, version string, err error) {
 	}
 	if !r.version.MatchString(version) {
 		return "", "", fmt.Errorf("layer %q: %s needs an exact version (like %s), since layers are cached by it", ref, name, map[bool]string{true: "1.27.5", false: "9"}[r.version == semver])
+	}
+	if !r.has(version) {
+		return "", "", fmt.Errorf("layer %q: agentyard has no checksum of %s %s's builds, so it can't install it", ref, r.title, version)
 	}
 	return name, version, nil
 }

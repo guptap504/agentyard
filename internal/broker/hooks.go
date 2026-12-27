@@ -129,6 +129,9 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 		a.tty = tty
 	}
 	a.exiting, a.launchErr, a.asks, a.vmReset, a.launchFails = false, "", false, false, 0
+	if b.cfg.Versions != nil && a.spec != nil && a.version != "" {
+		b.cfg.Versions.Started(a.spec.Harness, a.version)
+	}
 	a.fresh, a.freshTried, a.upAt = false, false, at
 	b.loginEnvNote(a)
 	if a.ready != nil {

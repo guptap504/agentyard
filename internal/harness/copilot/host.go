@@ -9,36 +9,36 @@ import (
 // HostDir is where setup installs the pinned Copilot for unisolated
 // agents, under the user's home: user-level, never root. Its package is
 // unpacked into HostCache beside it (never the user's own cache).
-var (
-	HostDir   = filepath.Join(".local", "share", "agentyard", "copilot-"+Version)
-	HostCache = filepath.Join(HostDir, "cache")
-)
+func HostDir(version string) string { return harness.InstallDir(Name, version) }
+
+// HostCache is where version's package is unpacked.
+func HostCache(version string) string { return filepath.Join(HostDir(version), "cache") }
 
 // hostInstall is setup's install of Copilot for agents with no isolation:
 // the pinned build for this OS and architecture, sha-checked, into HostDir
 // as the user, its package unpacked once. A copilot the user has already
 // (on the PATH) is used instead only when it's on Version's release line
 // (SameLine).
-func hostInstall() *harness.HostInstall {
+func hostInstall(version string) *harness.HostInstall {
 	return &harness.HostInstall{
-		Version:   Version,
-		Script:    hostScript(),
-		WinScript: winScript(),
-		Via:       "the pinned build from GitHub's releases (sha256-checked)",
-		WinVia:    "the pinned build from GitHub's releases (sha256-checked)",
-		Local:     HostDir,
+		Version:   version,
+		Script:    hostScript(version),
+		WinScript: winScript(version),
+		Via:       "the build from GitHub's releases (checked against its published checksum)",
+		WinVia:    "the build from GitHub's releases (checked against its published checksum)",
+		Local:     HostDir(version),
 		Link:      "copilot",
 		SameLine:  true,
 		SignIn:    "agents reuse this machine's Copilot login (copilot's /login, or gh auth login, once), or set auth: { copilot: { api_key: keychain:<service> } }",
-		Download:  filepath.Join(HostDir, "*download*"), // the scripts download to download*, or <name>.download
-		Package:   harness.PackageURL(Build, Version),
+		Download:  filepath.Join(HostDir(version), "*download*"), // the scripts download to download*, or <name>.download
+		Package:   harness.PackageURL(Build, version),
 	}
 }
 
 // hostScript installs the pinned Copilot on macOS or Linux (sh, $1 the
 // version).
-func hostScript() string {
-	head := pinned().Sh(filepath.ToSlash(HostDir), `"$d/cache"`, "download.tar.gz")
+func hostScript(version string) string {
+	head := pinned(version).Sh(filepath.ToSlash(HostDir(version)), `"$d/cache"`, "download.tar.gz")
 	rest := `tar -xzf "$t" -C "$d"
 rm -f "$t"
 chmod 755 "$d/copilot"
@@ -51,11 +51,11 @@ rm -rf "$d/.probe"
 
 // winScript installs the pinned Copilot on Windows: PowerShell, a script
 // block the version is appended to as its argument.
-func winScript() string {
-	return pinned().PowerShell(HostDir, true) + `New-Item -ItemType Directory -Force -Path (Join-Path $d 'cache') | Out-Null
+func winScript(version string) string {
+	return pinned(version).PowerShell(HostDir(version), true) + `New-Item -ItemType Directory -Force -Path (Join-Path $d 'cache') | Out-Null
 $z = Join-Path $d 'download.zip'
 Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $z
-if ((Get-FileHash -Algorithm SHA256 $z).Hash.ToLower() -ne $sha) { Remove-Item $z; throw 'the Copilot CLI download does not match its pinned sha256' }
+if ((Get-FileHash -Algorithm $alg $z).Hash.ToLower() -ne $sha) { Remove-Item $z; throw 'the Copilot CLI download does not match its checksum' }
 Expand-Archive -Force -Path $z -DestinationPath $d
 Remove-Item $z
 Unblock-File (Join-Path $d 'copilot.exe')
@@ -67,6 +67,6 @@ Remove-Item -Recurse -Force (Join-Path $d '.probe') -ErrorAction SilentlyContinu
 }
 
 // pinned is the build these scripts install.
-func pinned() harness.Pinned {
-	return harness.Pinned{Pins: "the Copilot CLI", Name: "Copilot CLI", Version: Version, Artifact: Build}
+func pinned(version string) harness.Pinned {
+	return harness.Pinned{Pins: "the Copilot CLI", Name: "Copilot CLI", Version: version, Artifact: Build}
 }

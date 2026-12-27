@@ -94,7 +94,7 @@ func TestRenderReuse(t *testing.T) {
 			if b, _ := os.ReadFile(path); strings.Contains(string(b), "ya29.real") {
 				t.Errorf("%s holds the token", path)
 			}
-			if testkit.UnixModes && fi.Mode().Perm() != 0o600 {
+			if testkit.UnixModes && fi.Mode().Perm() != 0o600 && filepath.Base(filepath.Dir(path)) != "bin" {
 				t.Errorf("%s mode %v", path, fi.Mode())
 			}
 		}
@@ -157,7 +157,7 @@ func TestRenderSessionSettings(t *testing.T) {
 func TestPins(t *testing.T) {
 	for _, pl := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64", "windows/amd64", "windows/arm64"} {
 		a, ok := agy.Build(agy.Version, pl)
-		if !ok || len(a.SHA256) != 64 || !strings.HasPrefix(a.URL, "https://storage.googleapis.com/antigravity-public/antigravity-cli/"+agy.Version+"/") {
+		if !ok || len(a.Sum) != 128 || !strings.HasPrefix(a.URL, "https://storage.googleapis.com/antigravity-public/antigravity-cli/"+agy.Version+"/") {
 			t.Errorf("%s: %+v %v", pl, a, ok)
 		}
 	}
@@ -165,7 +165,7 @@ func TestPins(t *testing.T) {
 		t.Error("a build for a platform agy has none for")
 	}
 	in := agy.Adapter{}.Info()
-	if in.MinVersion != "1.5.30" || !strings.HasPrefix(in.Version, "1.6.1-") || len(in.Artifacts[agy.Version]) != 6 {
+	if in.MinVersion != "1.5.30" || !strings.HasPrefix(in.Version, "1.6.4-") || len(in.Artifacts[agy.Version]) != 6 {
 		t.Errorf("info %s %s %v", in.Version, in.MinVersion, in.Artifacts[agy.Version])
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
 	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 // Version is set at build time with -ldflags "-X …/cli.Version=…".
@@ -328,6 +329,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 func (env Env) dir() string { return config.Dir(env.Getenv, env.UserHome) }
 
 func (env Env) loadMesh() (*config.Mesh, error) {
+	versions.Load(env.dir()) // which its agents' plans name
 	m, err := config.LoadMesh(config.MeshFile(env.dir()), env.UserHome)
 	if err != nil {
 		return nil, err

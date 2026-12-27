@@ -359,12 +359,16 @@ func elsewhere(x *core.Agent) string {
 func (v *view) strip(agent string) {
 	v.heldStrip(agent)
 	v.loginStrip(agent)
-	type change struct{ what, vm, harness string }
+	type change struct{ what, vm, harness, update string }
 	ui.DynamicOn(app.OfAgent(v.a, agent, func(x *core.Agent) change {
 		if x.Stale == nil || !*x.Stale || !x.Running {
 			return change{}
 		}
-		return change{changedSpec(x.Changes), x.NewVM, app.HarnessName(x.Harness)}
+		c := change{changedSpec(x.Changes), x.NewVM, app.HarnessName(x.Harness), x.Update}
+		if x.Update != "" && len(x.Changes) < 2 {
+			c.what = ""
+		}
+		return c
 	}), func(c change) {
 		if c == (change{}) {
 			return
@@ -383,9 +387,16 @@ func (v *view) strip(agent string) {
 			tone, button = kit.Info, "Restart "+c.harness
 			then = "A restart applies it: " + c.harness + " moves there with a new conversation, and its other tabs open as new shells. Change it back and the old conversation is there again."
 		}
+		if c.update != "" && c.vm == "" {
+			button = "Restart for " + c.update
+		}
 		kit.Strip(tone, func() {
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 				ui.Row().Style(kit.Row, s.Gap(4), s.Align(s.Start), kit.Wide).Children(func() {
+					if c.what == "" {
+						ui.Text(c.harness+" "+c.update+" is ready").Style(kit.Grow, s.FontWeight(s.Medium), s.MaxLines(3))
+						return
+					}
 					ui.Text("Changed since it started:").Style(s.FontWeight(s.Medium), s.NoShrink(true))
 					ui.Text(c.what).Style(kit.Mono, kit.Grow, s.MaxLines(3)).TooltipTruncated()
 				})

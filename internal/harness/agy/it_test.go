@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,7 +21,6 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -37,9 +34,7 @@ import (
 // (GOOGLE_GEMINI_BASE_URL), and its API key a fake one bound with
 // --secret-file/--credential as in api_key mode.
 //
-//   - template: the plan's agy layer (agy.LayerScript: the pinned
-//     tarball, sha-checked) on the shared IT template, closed and packed
-//     as the plan's template;
+//   - its template and agy's layer are built by its first start;
 //   - the broker on the real smolvm and a throwaway Rex server, with the
 //     agy renderer;
 //   - a task sent to the stopped agent spawns it with the envelope as -i:
@@ -50,8 +45,6 @@ import (
 //     and confirmed the same way.
 //
 // It cleans up its VMs, the pack and the storage seed smolvm made from it.
-// AGENTYARD_IT_AGY_TAR_DIR may hold the tarball already (else it's
-// downloaded, 116 MB).
 func TestITAgy(t *testing.T) {
 	testkit.RequireIT(t)
 	if _, err := exec.LookPath("rex"); err != nil {
@@ -87,7 +80,15 @@ peers:
 	if p.AuthMode != spec.AuthAPIKey {
 		t.Fatalf("auth mode %s", p.AuthMode)
 	}
-	itAgyTemplate(t, p.Template, agyTarDir(t))
+	before := seeds()
+	t.Cleanup(func() { // the storage seeds smolvm makes for this test's template
+		for _, d := range seeds() {
+			if !slices.Contains(before, d) {
+				os.RemoveAll(d)
+				os.Remove(d + ".lock")
+			}
+		}
+	})
 
 	rx := startITRex(t)
 	vm := smolvm.New(home)
@@ -185,7 +186,7 @@ peers:
 	if t1.TaskID != "t-1" {
 		t.Fatalf("send_task = %+v", t1)
 	}
-	got := waitTask("t-1", 4*time.Minute)
+	got := waitTask("t-1", 8*time.Minute)
 	t.Logf("t-1 %s in %s: %q", got.Status, time.Since(t0).Round(time.Millisecond), got.Summary)
 	if got.Status != wire.TaskCompleted || !strings.Contains(got.Summary, "done from agy") {
 		t.Fatalf("t-1 = %+v", got)
@@ -302,87 +303,6 @@ func fakeGeminiSrc(t *testing.T, src string) string {
 	os.WriteFile(filepath.Join(dir, "main.go"), []byte(strings.Replace(string(b), old, repl, 1)), 0o644)
 	os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module fakegemini\n\ngo 1.24\n"), 0o644)
 	return dir
-}
-
-// agyTarDir is a host dir holding the pinned tarball, checked.
-func agyTarDir(t *testing.T) string {
-	t.Helper()
-	dir := os.Getenv("AGENTYARD_IT_AGY_TAR_DIR")
-	if dir == "" {
-		dir = t.TempDir()
-	}
-	arch := runtime.GOARCH // smolvm's guest is the host's architecture
-	path := filepath.Join(dir, agy.TarballName(arch))
-	if _, err := os.Stat(path); err != nil {
-		t.Logf("downloading agy %s (116 MB)", agy.Version)
-		resp, err := http.Get(agy.TarballURL(agy.Version, arch))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		f, err := os.Create(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.Copy(f, resp.Body); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
-	}
-	sum, err := testkit.FileSHA256(path)
-	if err != nil || sum != agy.Tarball(agy.Version, arch) {
-		t.Fatalf("%s: sha256 %s (%v)", path, sum, err)
-	}
-	return dir
-}
-
-// itAgyTemplate layers agy (agy.LayerScript, the tarball from tarDir)
-// onto the shared IT template, closes it to the network and packs it as
-// the plan's template: the template build's agy step, minus the base.
-func itAgyTemplate(t *testing.T, p spec.TemplatePlan, tarDir string) {
-	t.Helper()
-	have, _ := filepath.Glob(filepath.Join(testkit.ITHome(t), "templates", "*.smolmachine"))
-	if len(have) == 0 {
-		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
-	}
-	script, err := agy.LayerScript(agy.Version)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seedsBefore := seeds()
-	const build = "smtest-agy-tb"
-	sm := func(args ...string) {
-		t.Helper()
-		start := time.Now()
-		out, err := exec.Command("smolvm", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("smolvm %s: %v\n%s", strings.Join(args, " "), err, out)
-		}
-		t.Logf("smolvm %s (%s)", strings.Join(args[:min(len(args), 2)], " "), time.Since(start).Round(time.Millisecond))
-	}
-	exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run()
-	t.Cleanup(func() {
-		exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run()
-		// The pack and the storage seeds smolvm made for this test (the
-		// base's, if it had none, and the pack's); never one that was
-		// there before.
-		os.Remove(p.Path)
-		for _, d := range seeds() {
-			if !slices.Contains(seedsBefore, d) {
-				os.RemoveAll(d)
-				os.Remove(d + ".lock")
-			}
-		}
-	})
-	sm("machine", "create", "--name", build, "--from", have[0], "-u", "root", "-v", tarDir+":"+agy.TarMount+":ro")
-	sm("machine", "start", "--name", build)
-	sm("machine", "exec", "--name", build, "-u", "root", "--", "sh", "-euc", script)
-	sm("machine", "stop", "--name", build)
-	sm("machine", "update", "--name", build, "--no-net")
-	os.MkdirAll(filepath.Dir(p.Path), 0o700)
-	sm("pack", "create", "--from-vm", build, "-o", strings.TrimSuffix(p.Path, ".smolmachine"))
-	os.WriteFile(template.ClosedMark(p.Path), []byte("no-net\n"), 0o644) // packed closed: a cached template
-	sm("machine", "delete", "--name", build, "-f")
 }
 
 func seeds() []string {

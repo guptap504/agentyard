@@ -1,0 +1,114 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/guptap504/agentyard/internal/clean"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/sys"
+	"github.com/guptap504/agentyard/internal/versions"
+)
+
+// tryRoom is the disk space that getting and trying a newer version of a
+// harness needs left: the biggest unpacks to 600 MB, twice while it's tried.
+const tryRoom = 2 * disk.GB
+
+// newVersions is what keeps this machine's harnesses at their newest
+// versions that work here (internal/versions). sandboxes are the drivers
+// that list the sandboxes running now, for what may be removed.
+func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
+	so := setup.Options{Home: d.o.Dir, User: d.o.UserHome}
+	return versions.New(versions.Config{
+		Home: d.o.Dir, Log: d.log, Fetch: versions.Fetch,
+		Agents: func() map[string][]string {
+			if d.Broker == nil {
+				return nil
+			}
+			return d.Broker.HarnessVersions()
+		},
+		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
+			return setup.InstallVersion(ctx, so, rep, name, version)
+		},
+		Try: func(ctx context.Context, name, bin string) (versions.Result, error) {
+			exe, err := os.Executable()
+			if err != nil {
+				return versions.Result{}, err
+			}
+			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin)
+			d.log.Debug("tried "+bin, "said", said)
+			return res, err
+		},
+		Hold: func() string {
+			if free, err := disk.Free(d.o.Dir); err == nil && free < tryRoom {
+				return fmt.Sprintf("trying it needs %s of free disk space, and there's %s", disk.Human(tryRoom), disk.Human(free))
+			}
+			if sys.LowBattery() {
+				return "this computer's battery is low"
+			}
+			return ""
+		},
+		Changed: func() { // the caller may hold the broker's lock
+			go func() { d.logSpecChange(d.Broker.Refresh()) }()
+		},
+		Prune: func(name string, keep []string) {
+			setup.RemoveVersions(so, name, keep)
+			in := sandboxes()
+			in.Size = func(string) int64 { return 0 } // nobody asks
+			p, err := clean.Make(d.ctx, in)
+			if err != nil {
+				return
+			}
+			p.Only(func(it disk.Item) bool {
+				return it.Kind == clean.KindLayer && strings.HasPrefix(it.Name, name+"-") &&
+					!slices.ContainsFunc(keep, func(v string) bool { return v != "" && strings.HasPrefix(it.Name, name+"-"+v+"-") })
+			}).Do(d.ctx)
+		},
+	})
+}
+
+// cleanInputs is what clean looks at on this daemon's machine.
+func (d *Daemon) cleanInputs(vms clean.VMs, cache string, ctrs []clean.Containers) clean.Inputs {
+	in := clean.Inputs{Home: d.o.Dir, UserHome: d.o.UserHome, Mesh: d.Broker.Mesh(), VMs: vms, Cache: cache, Containers: ctrs}
+	if m, ok := setup.Load(d.o.Dir); ok && m.Smolvm == nil {
+		in.VMs, in.NoSmolvm = nil, true
+	}
+	return in
+}
+
+// CheckVersions looks for newer versions of the harnesses on this machine,
+// or on a host it dials, now (control.VersionChecker).
+func (d *Daemon) CheckVersions(ctx context.Context, p control.VersionsParams) error {
+	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
+		if d.Broker.Mesh().Host(p.Host) == nil {
+			return fmt.Errorf("mesh.yaml has no host named %s", p.Host)
+		}
+		err := d.control(ctx, p.Host, control.MethodVersions, control.VersionsParams{Harness: p.Harness}, nil)
+		if err != nil && strings.Contains(err.Error(), "unknown control method") {
+			return fmt.Errorf("%s's agentyard is older than this one: update it in Machines (or agentyard host add %s again)", p.Host, p.Host)
+		}
+		return err
+	}
+	if d.versions == nil {
+		return fmt.Errorf("agentyard on %s isn't set up yet", config.AbbrevPath(filepath.Clean(d.o.Dir), d.o.UserHome))
+	}
+	return d.versions.Ask(p.Harness)
+}
+
+// HarnessStatus is this machine's harnesses' (nil: nothing looks after them).
+func (d *Daemon) HarnessStatus() []versions.Status {
+	if d.versions == nil {
+		return nil
+	}
+	return d.versions.Status()
+}
+
+var _ control.VersionChecker = (*Daemon)(nil)

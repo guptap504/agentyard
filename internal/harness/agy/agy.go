@@ -32,11 +32,14 @@ package agy
 
 import (
 	"bytes"
+	"cmp"
+	"context"
+	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -56,7 +59,7 @@ const Name = "agy"
 
 // Version is the pinned agy: the Homebrew cask's "<version>,<build>"
 // pair with the comma as a dash, as in its download URL.
-const Version = "1.6.1-5833254750781440"
+const Version = "1.6.4-4620199824064512"
 
 // MinVersion is the oldest agy agentyard runs: before 1.5.30 a PreToolUse
 // hook printing {} (as agentyard's does) denied the tool.
@@ -82,6 +85,14 @@ var builds = map[string]string{
 // checked against the auto-updater manifest's SHA-512 (Windows builds are
 // also Authenticode-signed by Google LLC, which the host install checks).
 var Pins = map[string]map[string]string{
+	"1.6.4-4620199824064512": {
+		"linux/amd64":   "ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272",
+		"linux/arm64":   "4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265",
+		"darwin/arm64":  "e250fdfbb7203499e66f1516668378a42695ce4500808cfc2bed571579c0f567d66fd7918c60782021685642cf4ac1ccb371f8785e5b3c69b6ea97b6b43c31e9",
+		"darwin/amd64":  "722eef2cb110c311eda0ea161cc87234d87591f52c3af3c87f4f1c64071fd4cbcf273ac4f4670f06d2f17dfc2dfaa493c0eccf3b672d58e97453da4eddc68d3e",
+		"windows/amd64": "23a63ac81eac53b55b62f41638b684a38c80a961a875999e71a14279e6e338582264a270c1fa09871006522839c3af8dd1e22a980f14e6e6728c90fced14bb2c",
+		"windows/arm64": "341f64047dc01d631ff023af9f739989812cd476f9d5137e1e986a286154308f57fdf298b05fe659db6fb5d92cc0cde8ef722db683bce0fc1a2c5f8f05a6ab2d",
+	},
 	"1.6.1-5833254750781440": {
 		"linux/amd64":   "773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b",
 		"linux/arm64":   "ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa",
@@ -101,28 +112,42 @@ var Pins = map[string]map[string]string{
 
 // Build is agy's pinned download of version for platform ("os/arch").
 func Build(version, platform string) (harness.Artifact, bool) {
-	sha, ok := Pins[version][platform]
-	if !ok || builds[platform] == "" {
+	sum := harness.SumOf(Name, Pins, version, platform)
+	if sum == "" || builds[platform] == "" {
 		return harness.Artifact{}, false
 	}
-	return harness.Artifact{URL: bucket + version + "/" + builds[platform], Name: path.Base(builds[platform]), SHA256: sha}, true
+	return harness.Artifact{URL: bucket + version + "/" + builds[platform], Name: path.Base(builds[platform]), Sum: sum}, true
 }
 
-// TarballURL is where a Linux sandbox's build downloads agy for arch (its
-// GOARCH; build egress: storage.googleapis.com only).
-func TarballURL(version, arch string) string { return bucket + version + "/" + builds["linux/"+arch] }
+// updates is where agy's own updater looks: a manifest per platform.
+const updates = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/"
 
-// TarballName is the Linux tarball's file name for arch.
-func TarballName(arch string) string { return path.Base(builds["linux/"+arch]) }
-
-// Tarball is the pinned SHA-256 of the Linux tarball of version for arch
-// ("" when there's none).
-func Tarball(version, arch string) string { return Pins[version]["linux/"+arch] }
-
-// TarMount is where a build may find the tarball already downloaded (a
-// read-only mount of a host dir holding TarballName); without it the
-// build downloads it from TarballURL.
-const TarMount = "/agentyard-agy"
+// newest is the newest agy out for this machine and the sandboxes on it, as
+// its updater's manifests say: they have a SHA-512, and the build's number
+// only in the address.
+func newest(ctx context.Context, get harness.Fetch) (harness.Release, error) {
+	r := harness.Release{Sums: map[string]string{}}
+	for _, platform := range slices.Compact([]string{runtime.GOOS + "/" + runtime.GOARCH, "linux/" + runtime.GOARCH}) {
+		b, err := get(ctx, updates+strings.ReplaceAll(platform, "/", "_")+".json")
+		if err != nil {
+			return harness.Release{}, err
+		}
+		var m struct{ Version, URL, SHA512 string }
+		if err := json.Unmarshal(b, &m); err != nil {
+			return harness.Release{}, fmt.Errorf("agy's update manifest: %w", err)
+		}
+		rest, ok := strings.CutPrefix(m.URL, bucket)
+		version, file, _ := strings.Cut(rest, "/")
+		if !ok || file != builds[platform] || !strings.HasPrefix(version, m.Version+"-") {
+			return harness.Release{}, fmt.Errorf("agy's update manifest names a build where agentyard knows none: %.200s", m.URL)
+		}
+		if r.Version != "" && r.Version != version {
+			return harness.Release{}, fmt.Errorf("agy's %s is out for some platforms only", version)
+		}
+		r.Version, r.Sums[platform] = version, m.SHA512
+	}
+	return r, r.Check()
+}
 
 // GuestHome is agy's config dir in a sandbox: GuestStateDir, in the
 // mounted agent state, where --gemini_dir points it (and the template
@@ -198,19 +223,13 @@ const mcpTimeout = -1
 func ToolName(tool string) string { return "mcp_agentyard_" + tool }
 
 func (Adapter) Info() harness.Info {
-	arts := map[string]map[string]harness.Artifact{}
-	for v, byPlatform := range Pins {
-		arts[v] = map[string]harness.Artifact{}
-		for pl := range byPlatform {
-			arts[v][pl], _ = Build(v, pl)
-		}
-	}
 	return harness.Info{
 		Name: Name, Label: "Antigravity CLI", Short: "agy", Binary: "agy",
 		Detail: "Google's coding agent", Vendor: "Google",
-		Rank: 10, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
+		Rank: 10, Version: Version, MinVersion: MinVersion, Artifacts: harness.ArtifactsOf(Pins, Build), PromptFlag: PromptFlag, ModelHint: "gemini-3.6-flash-low",
 		Models:     []harness.Model{{ID: "", Label: "Default", Detail: "the agy CLI's own default"}},
-		ListModels: listModels,
+		ListModels: listModels, Newest: newest,
+		Check:      harness.Check{Key: "AIzaMadeUpForTheCheck000000000000000000"},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
@@ -219,7 +238,7 @@ func (Adapter) Info() harness.Info {
 			Skip:    "--dangerously-skip-permissions: it asks for nothing",
 		},
 		Tokens: []string{Name, "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGENTYARD_AGY_TOKEN",
-			"AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501", "AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, TarMount, "agy-access-token", KeyFile,
+			"AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501", "AGENTYARD_AGY_LOGIN_FILE", APIKeyHost, oauthAPI, oauthCfg, tokenHost, "agy-access-token", KeyFile,
 			"antigravity.google/conversation_id", "mcp_agentyard_"},
 	}
 }
@@ -227,51 +246,18 @@ func (Adapter) Info() harness.Info {
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{Env: Env, Reserved: []string{TarMount}, Host: hostInstall()}
-	script, err := LayerScript(in.Version)
-	if err != nil {
-		return out, err
-	}
-	out.Template = script
-	return out, nil
-}
-
-// LayerScript is the init.sh part that installs agy: the pinned Linux
-// tarball for the build's architecture, sha-checked, unpacked to /opt/agy,
-// a wrapper with auto-update off, a check that it takes --gemini_dir, and
-// ~/.gemini as a symlink into the agent state. It runs as root.
-func LayerScript(version string) (string, error) {
-	var arches []string
-	for _, arch := range []string{"amd64", "arm64"} {
-		if Tarball(version, arch) != "" {
-			arches = append(arches, arch)
-		}
-	}
-	if len(arches) == 0 {
-		return "", fmt.Errorf("agy: agentyard has no pinned Linux build of agy %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
-	}
-	plain, _, _ := strings.Cut(version, "-")
-	var b strings.Builder
-	b.WriteString("# agy (Antigravity CLI) " + version + " for Linux: the pinned tarball for this machine's architecture, sha-checked.\n")
-	b.WriteString("case \"$(uname -m)\" in\n")
-	for _, arch := range arches {
-		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, TarballName(arch), harness.ShellQuote(TarballURL(version, arch)), Tarball(version, arch))
-	}
-	b.WriteString("*) echo \"agentyard has no pinned agy " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
-	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
-	b.WriteString("if [ ! -f \"$tar\" ]; then tar=/tmp/$f; curl -fsSL -o \"$tar\" \"$u\"; fi\n")
-	b.WriteString("echo \"$sha  $tar\" | sha256sum -c -\n")
-	b.WriteString("mkdir -p /opt/agy\ntar -xzf \"$tar\" -C /opt/agy\nrm -f \"/tmp/$f\"\nchmod 755 /opt/agy/antigravity\n")
-	b.WriteString("cat > /usr/local/bin/agy <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\nAGY_CLI_DISABLE_AUTO_UPDATE=true exec /opt/agy/antigravity \"$@\"\nAGENTYARD_EOF\n")
-	b.WriteString("chmod 755 /usr/local/bin/agy\n")
-	fmt.Fprintf(&b, "su - agent -c 'agy --version' | grep -F %s\n", harness.ShellQuote(plain))
-	// agentyard points agy at its home with this hidden flag: a build
-	// whose agy lacks it fails here, saying so, not at the first start.
-	b.WriteString("su - agent -c 'agy --gemini_dir=/tmp/agentyard-agy-probe --version' >/dev/null 2>&1 || { echo \"agy " + version + " doesn't take --gemini_dir, which agentyard needs\" >&2; exit 1; }\n")
-	// A shell that runs agy by hand sees the agent's agy home too.
-	fmt.Fprintf(&b, "rm -rf %s /root/.gemini\nln -s %s %s\nln -s %s /root/.gemini\n", GuestHome, GuestStateDir, GuestHome, GuestStateDir)
-	return b.String(), nil
+	return harness.Install{
+		Layer: harness.Linux{Title: "Antigravity CLI", Binary: "agy", Artifact: Build, Program: "antigravity", Hosts: []string{"storage.googleapis.com"},
+			Env: []string{"AGY_CLI_DISABLE_AUTO_UPDATE=true"},
+			// A shell that runs agy by hand sees the agent's agy home too.
+			Before: "[ -e \"$HOME/.gemini\" ] || ln -s " + GuestStateDir + " \"$HOME/.gemini\" 2>/dev/null\n",
+			Says:   func(v string) string { v, _, _ = strings.Cut(v, "-"); return v },
+			// agentyard points agy at its home with this hidden flag: a build
+			// that lacks it fails here, saying so, not at the first start.
+			Check: `"$L/bin/agy" --gemini_dir=/tmp/agentyard-agy-probe --version >/dev/null 2>&1 || { echo "this agy doesn't take --gemini_dir, which agentyard needs" >&2; exit 1; }`,
+		}.Layer(),
+		Host: hostInstall(cmp.Or(in.Version, Version)),
+	}, nil
 }
 
 // --- Configure ---

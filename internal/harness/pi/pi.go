@@ -31,13 +31,11 @@
 package pi
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
-	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -57,7 +55,7 @@ const Name = "pi"
 // Version is the pinned pi; MinVersion the oldest agentyard runs (the
 // extension events and MCP exposure it relies on were checked on it).
 const (
-	Version    = "1.10.0"
+	Version    = "1.12.0"
 	MinVersion = "1.10.0"
 )
 
@@ -78,6 +76,14 @@ var builds = map[string]string{
 // "os/arch": the release's SHA256SUMS (it has no signature, so they're
 // pinned here; linux-x64 and windows-x64 were checked against a download).
 var Pins = map[string]map[string]string{
+	"1.12.0": {
+		"linux/amd64":   "993e539ef8b49a0b90e6ea2bf343521af1f340917e4bbeef66c30b71711a0966",
+		"linux/arm64":   "5c3c02ebf6df79153b7dba9642b57f42868e00bc6439f43c258b80bb6ac270b7",
+		"darwin/arm64":  "fbf4a8baf545d3f020c75f69bc4a4222ccad5c30a526c17d54716d7c7069f208",
+		"darwin/amd64":  "9f80ba641a765dbc97279397f41b635e0a2888094fca70031c132852756e6bcb",
+		"windows/amd64": "e5a6085dabaeb534bf3893efab2976c56513dc14b61434e8e70c62af624950ee",
+		"windows/arm64": "db7358c9f332f7e722cc9fc5a28c399e9943cecac97562cb0a96e956890a29c1",
+	},
 	"1.10.0": {
 		"linux/amd64":   "9d3ab63c88f9974b74526b206592f50b2ef6e5858a5016d174a0234b28a6bd82",
 		"linux/arm64":   "8a481b3a167f8442813e2263b1f6025a99480ac39b1d02f841b4627a8b2aaaba",
@@ -90,17 +96,17 @@ var Pins = map[string]map[string]string{
 
 // Build is pi's pinned download of version for platform ("os/arch").
 func Build(version, platform string) (harness.Artifact, bool) {
-	sha, ok := Pins[version][platform]
-	if !ok || builds[platform] == "" {
+	sum := harness.SumOf(Name, Pins, version, platform)
+	if sum == "" || builds[platform] == "" {
 		return harness.Artifact{}, false
 	}
-	return harness.Artifact{URL: release + "v" + version + "/" + builds[platform], Name: builds[platform], SHA256: sha}, true
+	return harness.Artifact{URL: release + "v" + version + "/" + builds[platform], Name: builds[platform], Sum: sum}, true
 }
 
-// TarMount is where a template build may find pi's Linux archive already
-// downloaded (a read-only mount of a host dir holding it); without it the
-// build downloads it.
-const TarMount = "/agentyard-pi"
+// newest is the newest pi out.
+func newest(ctx context.Context, get harness.Fetch) (harness.Release, error) {
+	return harness.GitHubRelease(ctx, get, "earendil-works/pi", "v", builds)
+}
 
 // GuestStateDir is pi's agent dir in a sandbox, in the mounted state.
 const GuestStateDir = "/state/pi"
@@ -233,20 +239,15 @@ var Models = []harness.Model{
 }
 
 func (Adapter) Info() harness.Info {
-	arts := map[string]map[string]harness.Artifact{}
-	for v, byPlatform := range Pins {
-		arts[v] = map[string]harness.Artifact{}
-		for pl := range byPlatform {
-			arts[v][pl], _ = Build(v, pl)
-		}
-	}
 	toks := []string{Name, ".pi", HomeEnv, "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_PROGRAM_STATUS", "PI_SELF_UPDATE_COMMAND", TokenEnv, EnvLoginFile,
-		TokenFile, KeyFile, TarMount, updateHost, "earendil-works", "mcp__agentyard__", briefTypeName}
+		TokenFile, KeyFile, updateHost, "earendil-works", "mcp__agentyard__", briefTypeName}
 	return harness.Info{
 		Name: Name, Label: "pi", Short: "pi", Binary: "pi",
 		Detail: "a minimal coding agent for many model providers", Vendor: "Earendil Works",
-		Rank: 30, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "anthropic/claude-sonnet-5-5",
+		Rank: 30, Version: Version, MinVersion: MinVersion, Artifacts: harness.ArtifactsOf(Pins, Build), PromptFlag: PromptFlag, ModelHint: "anthropic/claude-sonnet-5-5",
 		Models:     Models,
+		Newest:     newest,
+		Check:      harness.Check{Key: "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", Model: "anthropic/claude-sonnet-5-5"},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
@@ -262,56 +263,14 @@ func (Adapter) Info() harness.Info {
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{
-		Env:      Env,
-		Reserved: []string{TarMount},
-		Host:     hostInstall(),
-	}
-	script, err := LayerScript(cmpOr(in.Version, Version))
-	if err != nil {
-		return out, err
-	}
-	out.Template = script
-	return out, nil
-}
-
-// LayerScript is the init.sh part that installs pi: the pinned Linux
-// archive for the build's architecture, sha-checked, unpacked to /opt/pi
-// (the binary needs the files beside it), a wrapper that keeps it
-// offline at startup, and fd (pi's file finder; ripgrep is in the base).
-// It runs as root.
-func LayerScript(version string) (string, error) {
-	var arches []string
-	for _, arch := range []string{"amd64", "arm64"} {
-		if _, ok := Build(version, "linux/"+arch); ok {
-			arches = append(arches, arch)
-		}
-	}
-	if len(arches) == 0 {
-		return "", fmt.Errorf("pi: agentyard has no pinned Linux build of pi %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
-	}
-	var b strings.Builder
-	b.WriteString("# pi " + version + " for Linux: the pinned archive for this machine's architecture, sha-checked.\n")
-	b.WriteString("case \"$(uname -m)\" in\n")
-	for _, arch := range arches {
-		art, _ := Build(version, "linux/"+arch)
-		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, harness.ShellQuote(art.URL), art.SHA256)
-	}
-	b.WriteString("*) echo \"agentyard has no pinned pi " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
-	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
-	b.WriteString("if [ ! -f \"$tar\" ]; then tar=/tmp/$f; curl -fsSL -o \"$tar\" \"$u\"; fi\n")
-	b.WriteString("echo \"$sha  $tar\" | sha256sum -c -\n")
-	b.WriteString("rm -rf /opt/pi\ntar -xzf \"$tar\" -C /opt\nrm -f \"/tmp/$f\"\nchmod 755 /opt/pi/pi\n")
-	b.WriteString("cat > /usr/local/bin/pi <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash; nothing at startup goes to the network.\nPI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 exec /opt/pi/pi \"$@\"\nAGENTYARD_EOF\n")
-	b.WriteString("chmod 755 /usr/local/bin/pi\n")
-	// pi finds files with fd (Debian names it fdfind, which pi takes) and
-	// would download it from github.com otherwise.
-	b.WriteString("if command -v apt-get >/dev/null 2>&1 && ! command -v fdfind >/dev/null 2>&1 && ! command -v fd >/dev/null 2>&1; then apt-get install -yqq --no-install-recommends fd-find >/dev/null; fi\n")
-	fmt.Fprintf(&b, "su - agent -c 'pi --version' | grep -Fx %s\n", harness.ShellQuote(version))
-	// Whatever a first run left in a home (agents' pi uses /state/pi).
-	b.WriteString("rm -rf /home/agent/.pi /root/.pi\n")
-	return b.String(), nil
+	return harness.Install{
+		Layer: harness.Linux{Title: "pi", Binary: "pi", Artifact: Build, Program: "pi/pi", // it needs the files beside it
+			Env: []string{"PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1"}}.Layer(),
+		// pi finds files with fd (Debian names it fdfind, which pi takes)
+		// and would download it from github.com otherwise.
+		Packages: []string{"fd-find"},
+		Host:     hostInstall(cmpOr(in.Version, Version)),
+	}, nil
 }
 
 // --- Configure ---

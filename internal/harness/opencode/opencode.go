@@ -39,8 +39,9 @@
 package opencode
 
 import (
+	"cmp"
+	"context"
 	"fmt"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -62,7 +63,7 @@ var _ harness.Adapter = Adapter{}
 const Name = "opencode"
 
 // Version is the pinned OpenCode.
-const Version = "2.6.6"
+const Version = "2.6.7"
 
 // MinVersion is the oldest OpenCode agentyard runs: its config, plugin and
 // session ids are 2.6's (the plugin API is still marked experimental, so
@@ -87,6 +88,14 @@ var assets = map[string]string{
 // "os/arch", from the release's SHA256SUMS (there's no signature for
 // Linux; the host install also checks the download against it).
 var Pins = map[string]map[string]string{
+	"2.6.7": {
+		"linux/amd64":   "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
+		"linux/arm64":   "0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184",
+		"darwin/arm64":  "d9e33dc8611784f98bfdf290a43fa3cd08c6c3da81e241bea583fe09c728ce51",
+		"darwin/amd64":  "f903b6fc3554c1531b8425da925681b14f29a489ca35858851731ed85d7754f1",
+		"windows/amd64": "3c983d26dba540fd984ba5c49af219ac5dc59067ee45ed3b293e500b6dbd3ea6",
+		"windows/arm64": "bef0125416678332c391f9ef3f806b4b83961350572017f8639c6ded2660c385",
+	},
 	"2.6.6": {
 		"linux/amd64":   "66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e",
 		"linux/arm64":   "503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2",
@@ -99,21 +108,17 @@ var Pins = map[string]map[string]string{
 
 // Build is OpenCode's pinned download of version for platform ("os/arch").
 func Build(version, platform string) (harness.Artifact, bool) {
-	sha, ok := Pins[version][platform]
-	if !ok || assets[platform] == "" {
+	sum := harness.SumOf(Name, Pins, version, platform)
+	if sum == "" || assets[platform] == "" {
 		return harness.Artifact{}, false
 	}
-	return harness.Artifact{URL: release + version + "/" + assets[platform], Name: assets[platform], SHA256: sha}, true
+	return harness.Artifact{URL: release + version + "/" + assets[platform], Name: assets[platform], Sum: sum}, true
 }
 
-// DownloadHosts are the hosts a build fetches OpenCode from (GitHub
-// redirects release downloads to its asset host).
-var DownloadHosts = []string{"github.com", "release-assets.githubusercontent.com"}
-
-// TarMount is where a build may find the tarball already downloaded (a
-// read-only mount of a host dir holding it); without it the build
-// downloads it.
-const TarMount = "/agentyard-opencode"
+// newest is the newest OpenCode out.
+func newest(ctx context.Context, get harness.Fetch) (harness.Release, error) {
+	return harness.GitHubRelease(ctx, get, "anomalyco/opencode", "v", assets)
+}
 
 // The agent's OpenCode home, in the sandbox and under the state dir.
 const (
@@ -202,17 +207,10 @@ var Tools = []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTa
 func ToolName(tool string) string { return "agentyard_" + tool }
 
 func (Adapter) Info() harness.Info {
-	arts := map[string]map[string]harness.Artifact{}
-	for v, byPlatform := range Pins {
-		arts[v] = map[string]harness.Artifact{}
-		for pl := range byPlatform {
-			arts[v][pl], _ = Build(v, pl)
-		}
-	}
 	toks := []string{Name, "OpenCode", ".opencode", "opencode.json", "opencode.db", ConfigDirEnv, "OPENCODE_DB", "OPENCODE_CONFIG",
 		"OPENCODE_CONFIG_CONTENT", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_CLAUDE_CODE",
 		"OPENCODE_DISABLE_FREE_MODELS", "AGENTYARD_OPENCODE_LOGIN_FILE", "ai.opencode/sessionID", "opencode.ai", "models.opencode.ai",
-		"anomalyco", TarMount, TokenFile, KeyFile}
+		"anomalyco", TokenFile, KeyFile}
 	toks = append(toks, tokenEnv)
 	for _, p := range Providers {
 		if p.Env != "" && !slices.Contains(toks, p.Env) {
@@ -222,9 +220,10 @@ func (Adapter) Info() harness.Info {
 	return harness.Info{
 		Name: Name, Label: "OpenCode", Short: "OpenCode", Binary: "opencode",
 		Detail: "the open-source coding agent, with the model provider you sign in to", Vendor: "Anomaly",
-		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: arts, PromptFlag: PromptFlag, ModelHint: "anthropic/claude-sonnet-5-5",
+		Rank: 20, Version: Version, MinVersion: MinVersion, Artifacts: harness.ArtifactsOf(Pins, Build), PromptFlag: PromptFlag, ModelHint: "anthropic/claude-sonnet-5-5",
 		Models:     Models,
-		ListModels: listModels,
+		ListModels: listModels, Newest: newest,
+		Check:      harness.Check{Key: "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", Model: "anthropic/claude-sonnet-5-5"},
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
@@ -240,58 +239,23 @@ func (Adapter) Info() harness.Info {
 // --- Install ---
 
 func (Adapter) Install(in harness.InstallInput) (harness.Install, error) {
-	out := harness.Install{
-		Env: Env, Reserved: []string{TarMount}, Host: hostInstall(),
-	}
-	script, err := TemplateScript(in.Version)
-	if err != nil {
-		return out, err
-	}
-	out.Template = script
-	return out, nil
+	return harness.Install{
+		Layer: harness.Linux{Title: "OpenCode", Binary: "opencode", Artifact: Build, Program: "opencode",
+			Env: []string{"OPENCODE_DISABLE_AUTOUPDATE=1"}, Before: ownData}.Layer(),
+		Host: hostInstall(cmp.Or(in.Version, Version)),
+	}, nil
 }
 
-// TemplateScript is the init.sh part that installs OpenCode: the pinned
-// Linux tarball for the build's architecture, sha-checked, unpacked to
-// /opt/opencode, a wrapper with self-update off, a warm-up run (it unpacks
-// its helpers into the agent's cache once, at build time), and the
-// agent's data and state dirs as links into the agent state. It runs as
-// root.
-func TemplateScript(version string) (string, error) {
-	var arches []string
-	for _, arch := range []string{"amd64", "arm64"} {
-		if Pins[version]["linux/"+arch] != "" {
-			arches = append(arches, arch)
-		}
-	}
-	if len(arches) == 0 {
-		return "", fmt.Errorf("opencode: agentyard has no pinned Linux build of OpenCode %s (it knows %s)", version, strings.Join(slices.Sorted(maps.Keys(Pins)), ", "))
-	}
+// ownData has a shell that runs opencode by hand use the agent's data too.
+// Where there is no agent (its layer being filled) it leaves the home as it
+// is: opencode can't start with a link that leads nowhere.
+var ownData = func() string {
 	var b strings.Builder
-	b.WriteString("# OpenCode " + version + " for Linux: the pinned tarball for this machine's architecture, sha-checked.\n")
-	b.WriteString("case \"$(uname -m)\" in\n")
-	for _, arch := range arches {
-		art, _ := Build(version, "linux/"+arch)
-		m := map[string]string{"amd64": "x86_64|amd64", "arm64": "aarch64|arm64"}[arch]
-		fmt.Fprintf(&b, "%s) f=%s u=%s sha=%s ;;\n", m, art.Name, harness.ShellQuote(art.URL), art.SHA256)
-	}
-	b.WriteString("*) echo \"agentyard has no pinned OpenCode " + version + " for $(uname -m)\" >&2; exit 1 ;;\nesac\n")
-	fmt.Fprintf(&b, "tar=%s/$f\n", TarMount)
-	b.WriteString("if [ ! -f \"$tar\" ]; then tar=/tmp/$f; curl -fsSL -o \"$tar\" \"$u\"; fi\n")
-	b.WriteString("echo \"$sha  $tar\" | sha256sum -c -\n")
-	b.WriteString("mkdir -p /opt/opencode\ntar -xzf \"$tar\" -C /opt/opencode\nrm -f \"/tmp/$f\"\nchmod 755 /opt/opencode/opencode\n")
-	b.WriteString("cat > /usr/local/bin/opencode <<'AGENTYARD_EOF'\n#!/bin/sh\n# agentyard: the version is pinned by the template hash, so never update.\n" +
-		"OPENCODE_DISABLE_AUTOUPDATE=1 exec /opt/opencode/opencode \"$@\"\nAGENTYARD_EOF\n")
-	b.WriteString("chmod 755 /usr/local/bin/opencode\n")
-	fmt.Fprintf(&b, "su - agent -c 'opencode --version' | grep -F %s\n", harness.ShellQuote("v"+version))
-	// A shell that runs opencode by hand uses the agent's own data too.
 	for _, d := range []struct{ local, state string }{{"share", "data"}, {"state", "state"}} {
-		fmt.Fprintf(&b, "mkdir -p /home/agent/.local/%s && rm -rf /home/agent/.local/%s/opencode && ln -s %s/%s/opencode /home/agent/.local/%s/opencode\n",
-			d.local, d.local, GuestHome, d.state, d.local)
+		fmt.Fprintf(&b, "[ ! -d %[2]s ] || [ -e \"$HOME/.local/%[1]s/opencode\" ] || { mkdir -p \"$HOME/.local/%[1]s\" %[2]s/%[3]s/opencode && ln -s %[2]s/%[3]s/opencode \"$HOME/.local/%[1]s/opencode\"; } 2>/dev/null\n", d.local, GuestHome, d.state)
 	}
-	b.WriteString("chown -R agent:agent /home/agent/.local\n")
-	return b.String(), nil
-}
+	return b.String()
+}()
 
 // --- Configure ---
 

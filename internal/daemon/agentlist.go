@@ -15,11 +15,10 @@ import (
 // and has it follow what the machine says it has: a new one is added, one
 // that's gone there is taken off.
 //
-// listedFile remembers, per machine, what it said before. So an agent that
-// was taken off this computer's list (agentyard remove --here, or by hand)
-// isn't new, and stays off; and an entry somebody wrote for an agent that
-// the machine never had isn't touched.
-const listedFile = "listed.json"
+// config.ListedFile remembers, per machine, what it said before. So an agent
+// that was taken off this computer's list (agentyard remove --here, or by
+// hand) isn't new, and stays off; and an entry somebody wrote for an agent
+// that the machine never had isn't touched.
 
 // hostAgents is what a machine said last. all: these are all it has; else
 // (an agentyard before 0.9.2) only those it shares, and that one is missing
@@ -49,7 +48,7 @@ func (d *Daemon) followAgents(host string) {
 	if h := m.Host(host); h == nil || !h.Dials() {
 		return
 	}
-	file := filepath.Join(d.o.Dir, listedFile)
+	file := filepath.Join(d.o.Dir, config.ListedFile)
 	said := map[string][]string{}
 	b, err := os.ReadFile(file)
 	if err == nil {

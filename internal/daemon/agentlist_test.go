@@ -89,7 +89,7 @@ func TestAgentsFollowTheirMachine(t *testing.T) {
 	wait("late", false)
 	remove("scripts")
 	waitUntil(t, "a to hear of it", 10*time.Second, func() bool {
-		b, err := os.ReadFile(filepath.Join(l.homeA, listedFile))
+		b, err := os.ReadFile(filepath.Join(l.homeA, config.ListedFile))
 		return err == nil && !strings.Contains(string(b), "scripts")
 	})
 	add("scripts") // another of that name is a new one

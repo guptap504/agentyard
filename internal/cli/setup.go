@@ -12,18 +12,31 @@ import (
 
 // runSetup is `agentyard setup [--check]`: install what agentyard runs on
 // (smolvm, Rex) as this user, or with --check only say what's there. Any
-// daemon start runs it first when it's needed, so it's rarely typed.
+// daemon start runs it first when it's needed, so it's rarely typed. With
+// --export or --import it's the user's settings that are set up, from one
+// file (backup.go), and nothing is installed.
 func runSetup(ctx context.Context, args []string, env Env) error {
-	fs := newFlagSet("setup", "setup [--check] [--json] [--color auto|always|never]", env)
+	fs := newFlagSet("setup", "setup [--check] [--json] [--color auto|always|never], setup --export FILE, or setup --import FILE [--id backup|own] [--yes]", env)
 	check := fs.Bool("check", false, "only report what's installed and what setup would do; change nothing")
+	export := fs.String("export", "", "back up agentyard's settings (agents, machines, links, this computer's id) to this file; no logins or keys")
+	from := fs.String("import", "", "put the settings of such a file in place of this computer's, after saying what that changes")
+	id := fs.String("id", "", "with --import: backup when this computer takes the place of the one it's from, own when both stay in use (unset: own if a machine knows this one already)")
+	yes := fs.Bool("yes", false, "with --import: don't ask")
 	var pf progressFlags
 	pf.register(fs)
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return flagErr(err)
 	}
-	if len(pos) > 0 {
-		return usagef("usage: agentyard setup [--check]")
+	switch {
+	case len(pos) > 0, *export != "" && *from != "", *check && *export+*from != "", *from == "" && (*id != "" || *yes):
+		return usagef("usage: agentyard setup [--check], agentyard setup --export FILE, or agentyard setup --import FILE [--id backup|own] [--yes]")
+	case *id != "" && *id != "backup" && *id != "own":
+		return usagef("--id is backup or own")
+	case *export != "":
+		return runExport(env, *export)
+	case *from != "":
+		return runImport(ctx, env, *from, *id, *yes)
 	}
 	r, err := pf.renderer(env, []string{"setup"}, false)
 	if err != nil {

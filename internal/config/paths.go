@@ -19,6 +19,14 @@ func Dir(getenv func(string) string, userHome string) string {
 // MeshFile is the mesh config inside the agentyard home.
 func MeshFile(dir string) string { return filepath.Join(dir, "mesh.yaml") }
 
+// ListedFile and ForwardsFile are the daemon's, in the agentyard home: what
+// each machine said last of its agents (daemon/agentlist.go), and the ports
+// you had forwarded (daemon/ports.go).
+const (
+	ListedFile   = "listed.json"
+	ForwardsFile = "forwards.json"
+)
+
 // SpecFileName is the per-project agent spec, checked into the repo.
 const SpecFileName = ".agentyard.yaml"
 

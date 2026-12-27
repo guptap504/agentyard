@@ -63,6 +63,45 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -o bin/linux-$a/agentyard ./cmd/agentyard
           done
 
+  # The check of a new devcontainer CLI (internal/devcheck), on real engines:
+  # an agent's container is made, taken over, stopped, started and removed by
+  # two versions of the CLI in turn.
+  devcontainers:
+    name: Dev containers (${{ matrix.engine }})
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker, podman]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ENGINE: ${{ matrix.engine }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Two versions of the CLI, and an image with an agent user
+        run: |
+          for v in 0.92.0 0.93.0; do npm install --no-audit --no-fund --prefix "$RUNNER_TEMP/cli-$v" "@devcontainers/cli@$v"; done
+          "$ENGINE" version
+          printf 'FROM docker.io/library/debian:trixie-slim\nRUN useradd -m -u 1000 -s /bin/bash agent && mkdir /workspace && chown agent /workspace\n' |
+            "$ENGINE" build -t localhost/aytemplate:1 -
+
+      - name: Test
+        run: |
+          cli=node_modules/@devcontainers/cli/devcontainer.js
+          export AGENTYARD_IT=1 AGENTYARD_IT_ENGINE="$ENGINE" AGENTYARD_IT_IMAGE=localhost/aytemplate:1 AGENTYARD_IT_NODE="$(command -v node)"
+          export AGENTYARD_IT_DEVC="$RUNNER_TEMP/cli-0.92.0/$cli" AGENTYARD_IT_DEVC_NEW="$RUNNER_TEMP/cli-0.93.0/$cli"
+          go test -count=1 -v -run ITCheck ./internal/devcheck | tee out.txt
+          grep -q -- '--- PASS: TestITCheck' out.txt # not skipped
+
   # The desktop app (desktop/, on MyGo). It needs no C compiler, and its tests
   # no display.
   desktop:

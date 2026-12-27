@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/setup"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
@@ -336,7 +335,9 @@ func TestKept(t *testing.T) {
 // AGENTYARD_IT_ENGINE (docker or podman) and AGENTYARD_IT_IMAGE (one with an
 // agent user, uid 1000) it's on that engine, else on the stand-in.
 func TestITCheck(t *testing.T) {
-	testkit.RequireIT(t)
+	if os.Getenv("AGENTYARD_IT") != "1" { // it needs no smolvm, as others do
+		t.Skip("set AGENTYARD_IT=1 to run it")
+	}
 	was := Tool{Node: os.Getenv("AGENTYARD_IT_NODE"), Script: os.Getenv("AGENTYARD_IT_DEVC")}
 	if was.Node == "" || was.Script == "" {
 		t.Skip("AGENTYARD_IT_NODE and AGENTYARD_IT_DEVC name no devcontainer CLI")

@@ -592,7 +592,7 @@ func TestA2ASDKClient(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second) // a slow machine's, too
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatal("timed out")

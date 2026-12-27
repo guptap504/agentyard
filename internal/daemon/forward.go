@@ -156,7 +156,7 @@ func (d *Daemon) newlyGiven(to, secret string) bool {
 // forwarded is the source of a harness's login on the computers that dial
 // this one.
 func (d *Daemon) forwarded(a harness.Adapter) creds.Forwarded {
-	return creds.Forwarded{Home: d.o.Dir, Adapter: a, Ask: func(ctx context.Context, account string, list bool) (creds.Login, []creds.Meta, error) {
+	return creds.Forwarded{Home: d.o.Dir, Adapter: a, Withdrawn: d.lendsNoMore, Ask: func(ctx context.Context, account string, list bool) (creds.Login, []creds.Meta, error) {
 		name := a.Info().Name
 		if list { // each plan of an agent asks
 			d.fwd.mu.Lock()
@@ -270,6 +270,12 @@ func (l *linkLocal) Forwarding(host string, on bool) {
 	if !on {
 		d.dropForwarded(func(c creds.ForwardedCopy) bool { return c.Via == host })
 		d.dropKeysOf(host)
+		// A start that had read a copy just before writes it back.
+		time.AfterFunc(lateLogin, func() {
+			if d.ctx.Err() == nil {
+				d.dropForwarded(d.notAllowed())
+			}
+		})
 	}
 	go func() { // it may ask over this very link
 		d.lookAtForwarded()

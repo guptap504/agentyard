@@ -527,6 +527,7 @@ func TestForwardedAsItsTurnedOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	time.Sleep(lateLogin + 500*time.Millisecond) // past the look that this login brings
 	l.mesh(l.homeA, "forward_login: true", "forward_login: false")
 	l.reload(l.a)
 	waitUntil(t, "b to know", 10*time.Second, func() bool { return !l.b.d.forwards() })
@@ -534,6 +535,40 @@ func TestForwardedAsItsTurnedOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.gone("turned off meanwhile")
+}
+
+// A copy isn't used from the moment its computer
+// says that it lends its logins no more, also when that's away right after.
+func TestForwardedCopyOnceWithdrawn(t *testing.T) {
+	l := newLender(t, true)
+	d := l.b.d
+	a, _ := harness.Get("copilot")
+	st := creds.StoreOf(l.homeB, a)
+	lg, err := d.srcs["copilot"].Login(l.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := creds.ProjectTo(l.ctx, fixed{lg}, st); err != nil {
+		t.Fatal(err)
+	}
+	away := d.forwarded(a)
+	away.Ask = func(context.Context, string, bool) (creds.Login, []creds.Meta, error) {
+		return creds.Login{}, nil, creds.ErrAway
+	}
+	if _, err := away.Login(l.ctx); err != nil {
+		t.Fatalf("away, its copy is used: %v", err)
+	}
+	said := func(on bool) {
+		d.fwd.mu.Lock()
+		defer d.fwd.mu.Unlock()
+		for h := range d.fwd.from {
+			d.fwd.from[h] = on
+		}
+	}
+	said(false) // and its copies aren't deleted yet
+	if lg, err := away.Login(l.ctx); !creds.IsMissing(err) {
+		t.Errorf("withdrawn, its copy is used: %q (%v)", lg.AccessToken, err)
+	}
 }
 
 type fixed struct{ l creds.Login }

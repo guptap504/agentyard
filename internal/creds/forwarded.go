@@ -33,6 +33,13 @@ type Forwarded struct {
 	// with list for the list of accounts. Its error is ErrAway when nobody
 	// was there to answer.
 	Ask func(ctx context.Context, account string, list bool) (Login, []Meta, error)
+	// Withdrawn reports whether computer said that it lends its logins no
+	// more: a copy of one that's still here, about to be deleted, isn't used.
+	Withdrawn func(computer string) bool
+}
+
+func (f Forwarded) usable(m Meta) bool {
+	return m.Via != "" && (f.Withdrawn == nil || !f.Withdrawn(m.Via))
 }
 
 func (f Forwarded) Login(ctx context.Context) (Login, error) {
@@ -52,7 +59,7 @@ func (f Forwarded) Login(ctx context.Context) (Login, error) {
 // copy is the forwarded login that's here.
 func (f Forwarded) copy(st Store) (Login, bool) {
 	m, ok, err := ReadMetaAt(st)
-	if err != nil || !ok || m.Via == "" {
+	if err != nil || !ok || !f.usable(m) {
 		return Login{}, false
 	}
 	b, err := sys.ReadAtomic(st.Token)
@@ -71,7 +78,7 @@ func (f Forwarded) Accounts(ctx context.Context) ([]Meta, error) {
 	}
 	if errors.Is(err, ErrAway) {
 		for _, st := range accountStores(StoreOf(f.Home, f.Adapter)) {
-			if m, ok, err := ReadMetaAt(st); err == nil && ok && m.Via != "" {
+			if m, ok, err := ReadMetaAt(st); err == nil && ok && f.usable(m) {
 				ms = append(ms, m)
 			}
 		}

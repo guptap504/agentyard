@@ -136,6 +136,44 @@ func TestAnotherSessionsEndIsNoStop(t *testing.T) {
 	}
 }
 
+// A conversation that Claude Code moved to its background has the agent's
+// hooks. The agent's state is its window's all the same, it takes tasks
+// there, and that session still gets its brief.
+func TestABackgroundSessionIsNotTheWindow(t *testing.T) {
+	h := newHarness(t)
+	h.up("frontend")
+	be := h.up("backend")
+	h.rex.Status(be.block, "idle", "")
+	hook := func(event, source string) string {
+		res, err := h.b.Hook("backend", wire.HookParams{Event: event, Events: []hn.Event{{Kind: map[string]hn.EventKind{
+			"SessionStart": hn.SessionStart, "PreToolUse": hn.ToolStart, "SessionEnd": hn.SessionEnd}[event], Name: event, Source: source, SessionID: "s-bg", Detached: true, UserExit: true}}}, h.clk.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Stdout
+	}
+	if hook("SessionStart", "fork") == "" {
+		t.Error("no brief")
+	}
+	for range 5 {
+		hook("PreToolUse", "")
+		h.advance(3 * time.Second)
+		if st := h.state("backend"); st != state.Idle {
+			t.Fatalf("it's %s", st)
+		}
+	}
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(3 * time.Second)
+	if tk := h.task("t-1"); tk["status"] != wire.TaskWorking {
+		t.Errorf("t-1 = %v", tk)
+	}
+	hook("SessionEnd", "")
+	h.advance(time.Second)
+	if n := h.launchesOf("backend-agent"); n != 1 || h.state("backend") != state.Working {
+		t.Errorf("%d launches, %s", n, h.state("backend"))
+	}
+}
+
 // A child_exited 0 without /exit before it is still a crash: recovery.
 func TestExitZeroWithoutSessionEndRecovers(t *testing.T) {
 	h := newHarness(t)

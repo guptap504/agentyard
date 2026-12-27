@@ -25,6 +25,7 @@ type hookEnv struct {
 	sock  string
 	state string
 	tty   string
+	job   string // CLAUDE_JOB_DIR
 }
 
 func newHookEnv(t *testing.T) *hookEnv {
@@ -44,6 +45,8 @@ func (e *hookEnv) getenv(k string) string {
 		return e.state
 	case "AGENTYARD_AGENT":
 		return "frontend"
+	case "CLAUDE_JOB_DIR":
+		return e.job
 	}
 	return ""
 }
@@ -88,6 +91,21 @@ func spoolEvents(ps []wire.HookParams) []string {
 		out = append(out, p.Event)
 	}
 	return out
+}
+
+// A hook of a session Claude Code keeps in the background says so.
+func TestHookOfABackgroundSession(t *testing.T) {
+	e := newHookEnv(t)
+	b := newFakeBroker(t, e.dir)
+	b.handle(wire.MethodHook, func(*fakeCall) (any, *wire.Error) { return wire.HookResult{}, nil })
+	e.run("Stop", `{"session_id":"s1"}`)
+	e.job = "/home/agent/.claude/jobs/s2"
+	e.run("Stop", `{"session_id":"s2"}`)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.hooks) != 2 || b.hooks[0].Events[0].Detached || !b.hooks[1].Events[0].Detached {
+		t.Errorf("hooks = %+v", b.hooks)
+	}
 }
 
 func TestHookAckedAndBrief(t *testing.T) {

@@ -104,7 +104,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			// Only from the window the agent has: a restart's close of the
 			// old one has the harness say so too (Copilot), and that
 			// window is gone already; its exit would hold every start.
-			a.exiting = e.UserExit && a.block.ID != ""
+			a.exiting = e.UserExit && !e.Detached && a.block.ID != ""
 			if blk := a.block.ID; a.exiting {
 				b.clk.AfterFunc(exitWithin, func() {
 					b.mu.Lock()
@@ -116,7 +116,9 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 				})
 			}
 		case hn.SessionStart:
-			b.sessionStarted(a, e.Source, p.TTY, at)
+			if !e.Detached {
+				b.sessionStarted(a, e.Source, p.TTY, at)
+			}
 			res.Stdout = b.harnessBrief(a)
 			a.briefed = b.brief(a)
 			if contextOf(a.spec).InstructionsByHook {

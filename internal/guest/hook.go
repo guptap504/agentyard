@@ -110,6 +110,11 @@ func Hook(ctx context.Context, o HookOptions) {
 		debug("no event name")
 		return
 	}
+	if hev.Detached != nil && hev.Detached(o.Getenv) {
+		for i := range evs {
+			evs[i].Detached = true
+		}
+	}
 	sock := envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock)
 	if _, err := os.Stat(sock); err != nil {
 		debug("no agent socket: %v", err) // not in an agentyard VM: nothing to report to

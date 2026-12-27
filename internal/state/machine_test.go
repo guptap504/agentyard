@@ -21,6 +21,13 @@ type step struct {
 func hk(event, input string) func(time.Time) Signal {
 	return func(t time.Time) Signal { return Hook{Event: event, Input: json.RawMessage(input), At: t} }
 }
+func detached(event, session string) func(time.Time) Signal {
+	return func(t time.Time) Signal {
+		evs := harness.OldDialect(event, json.RawMessage(`{"source":"fork","session_id":"`+session+`"}`))
+		evs[0].Detached = true
+		return Event{Event: evs[0], At: t}
+	}
+}
 func osc(s string) func(time.Time) Signal {
 	return func(t time.Time) Signal { return OSC{State: s, At: t} }
 }
@@ -57,16 +64,15 @@ func TestStateRules(t *testing.T) {
 		// no hook since the broker (re)started: Claude's own status, read
 		// at adoption, says; nothing at all is unknown
 		{"OSC alone says (adopted)", []step{{0, osc("working")}}, 1000, Working},
-		// another session has the agent's hooks too (Claude Code's background
-		// ones): what the window's own says is the agent's state
-		{"another session works", []step{start, {5, osc("idle")}, {10, hk("PreToolUse", `{"session_id":"s2"}`)}}, 5000, Idle},
-		{"another session ends its turn", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, hk("Stop", `{"session_id":"s2"}`)}}, 5000, Working},
-		{"another session ends", []step{start, {5, osc("idle")}, {10, hk("SessionEnd", `{"session_id":"s2","reason":"other"}`)}}, 5000, Idle},
-		{"another session starts beside it", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, hk("SessionStart", `{"session_id":"s2","source":"startup"}`)}}, 5000, Working},
-		{"the window shows another that works", []step{start, {5, osc("idle")}, {10, hk("UserPromptSubmit", `{"session_id":"s2"}`)}, {20, osc("working")}}, 5000, Working},
-		{"the window is another's from now on", []step{start, {5, osc("idle")}, {10, hk("SessionStart", `{"session_id":"s2","source":"fork"}`)}, {20, hk("UserPromptSubmit", `{"session_id":"s2"}`)}, {30, osc("working")}}, 5000, Working},
-		{"another session, and the window has no status", []step{start, {10, hk("UserPromptSubmit", `{"session_id":"s2"}`)}}, 5000, Working},
-		{"started anew", []step{start, {5, osc("idle")}, {10, spawned}, {20, hk("SessionStart", `{"session_id":"s2","source":"startup"}`)}}, 5000, Idle},
+		// Claude Code's background sessions have the agent's hooks too: the
+		// window's own status is the agent's state
+		{"a background session works", []step{start, {5, osc("idle")}, {10, detached("PreToolUse", "s2")}}, 5000, Idle},
+		{"a background session ends its turn", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, detached("Stop", "s2")}}, 5000, Working},
+		{"a background session ends", []step{start, {5, osc("idle")}, {10, detached("SessionEnd", "s2")}}, 5000, Idle},
+		{"a background session, and the window asks", []step{start, {5, osc("idle")}, prompt(10), {15, osc("working")}, {20, hk("PermissionRequest", `{}`)}, {30, detached("PreToolUse", "s2")}}, 40, Blocked},
+		{"mid-turn to the background, a new one at its prompt", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, detached("SessionStart", "s2")}, {40, osc("idle")}, {50, detached("PreToolUse", "s2")}}, 5000, Idle},
+		{"to the background, and the window shows it", []step{start, {5, osc("idle")}, {30, detached("SessionStart", "s2")}, {40, osc("working")}, {50, detached("PreToolUse", "s2")}}, 5000, Working},
+		{"a background session while it starts", []step{{0, spawned}, {10, detached("SessionStart", "s2")}}, 20, Starting},
 
 		{"broker restart forgets", []step{start, prompt(10), {20, restart}}, 1000, Unknown},
 		{"broker restart then OSC", []step{start, {20, restart}, {30, osc("idle")}}, 1000, Idle},
@@ -407,5 +413,14 @@ func TestLastOfAFailedRequest(t *testing.T) {
 	}
 	if s := n.State(at(62000)); s != Idle || !n.StableIdle(at(62000)) {
 		t.Errorf("a minute later: %s", s)
+	}
+}
+
+// A conversation that went to the background mid-turn doesn't keep its window
+// from taking a task.
+func TestStableIdleAfterMovedToBackground(t *testing.T) {
+	m := run([]step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {40, osc("idle")}, {50, detached("Stop", "s1")}, {60, detached("UserPromptSubmit", "s1")}})
+	if !m.StableIdle(at(20000)) {
+		t.Errorf("not at its prompt: %s", m.State(at(20000)))
 	}
 }

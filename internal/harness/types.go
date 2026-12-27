@@ -894,7 +894,10 @@ type Event struct {
 	// Name is the harness's own name for it, for the audit log.
 	Name string `json:"name"`
 	// Subagent: it's a subagent's, which never changes the main state.
-	Subagent  bool   `json:"subagent,omitempty"`
+	Subagent bool `json:"subagent,omitempty"`
+	// Detached: it's of a session the harness keeps in the background, not
+	// of the one in the agent's window (Events.Detached).
+	Detached  bool   `json:"detached,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	// Source is how a session started: startup, resume, clear, compact,
 	// osc (by its status).
@@ -929,6 +932,10 @@ type Events struct {
 	// OldDialect: Translate reads the wire's old dialect, in which an
 	// older guest sent every harness's hooks (OldDialect finds it).
 	OldDialect bool
+	// Detached reports, from a hook's environment, whether its session is
+	// one the harness keeps in the background, with no window (nil: it
+	// keeps none).
+	Detached func(getenv func(string) string) bool
 	// Reply is what a hook prints, given the broker's brief and
 	// instructions ("" when none); Always: it prints even when the broker
 	// can't be reached (a hook that must answer).

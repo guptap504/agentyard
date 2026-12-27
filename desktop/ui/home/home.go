@@ -201,7 +201,7 @@ func row(a *app.App, addr string) {
 		})
 		ui.Text(of(func(x core.Agent) string { return app.About(a.Snap.Get(), x) })).
 			Style(s.Basis(0), s.Grow(5), s.MinWidth(0), s.FontSize(13), kit.Muted, s.TextAlign(s.Start), s.MaxLines(3)).TooltipTruncated()
-		ui.Row().Style(kit.Row, s.Width(72), s.NoShrink(true), s.Justify(s.End)).Children(func() {
+		ui.Row().Style(kit.Row, s.MinWidth(72), s.NoShrink(true), s.Justify(s.End)).Children(func() {
 			app.StateText(stateOf(a, addr)).Style(s.FontSize(12))
 		})
 	})

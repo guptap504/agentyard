@@ -112,8 +112,12 @@ func (Adapter) Events() harness.Events {
 		Waits:     []string{"SessionStart"},
 		Hooks:     Hooks,
 		Translate: Translate,
-		Reply:     func(_, brief, _ string) string { return brief },
-		Command:   hookCommand,
+		// Claude Code can move a conversation to its background (← in its
+		// window, claude agents, claude --bg). That session has the
+		// window's settings, so its hooks, and a folder of its own.
+		Detached: func(getenv func(string) string) bool { return getenv("CLAUDE_JOB_DIR") != "" },
+		Reply:    func(_, brief, _ string) string { return brief },
+		Command:  hookCommand,
 		// Claude's hooks are the wire's old dialect as they are: an older
 		// guest sent every harness's hooks in it.
 		OldDialect: true,

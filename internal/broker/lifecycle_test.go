@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -100,6 +101,39 @@ func TestExitIsStop(t *testing.T) {
 	h.advance(time.Second) // nothing respawns between the hook and the exit
 	h.rex.ExitWith(be.block, 0)
 	stoppedBack(t, h)
+}
+
+// Another session that has the agent's hooks ends (one of Claude Code's
+// background ones, or a Claude in another tab): the agent, whose window runs
+// on, isn't stopped, opening it starts no second one, and what's sent to it
+// is delivered.
+func TestAnotherSessionsEndIsNoStop(t *testing.T) {
+	for _, reason := range []string{"other", "prompt_input_exit"} {
+		t.Run(reason, func(t *testing.T) {
+			h := newHarness(t)
+			h.up("frontend")
+			be := h.up("backend")
+			h.hookAt("backend", "SessionEnd", map[string]any{"reason": reason})
+			if st := h.state("backend"); st != state.Idle {
+				t.Errorf("it's %s at once", st)
+			}
+			if err := h.b.UpFor("backend", progress.OpOpen); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(exitWithin + time.Second)
+			sendNoWait(h, "frontend", "backend", "do it")
+			h.advance(3 * time.Second)
+			if n := h.launchesOf("backend-agent"); n != 1 || h.state("backend") != state.Working {
+				t.Errorf("%d launches, %s", n, h.state("backend"))
+			}
+			// Its own process then ends with 0, with no /exit: a crash.
+			h.rex.ExitWith(be.block, 0)
+			h.advance(3 * time.Second)
+			if n := h.launchesOf("backend-agent"); n != 2 {
+				t.Errorf("%d launches after its own end, want a recovery", n)
+			}
+		})
+	}
 }
 
 // A child_exited 0 without /exit before it is still a crash: recovery.

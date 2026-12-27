@@ -17,6 +17,9 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+// exitWithin is how soon after a /exit the harness's process has ended.
+const exitWithin = 10 * time.Second
+
 // errClosed: the daemon is ending, and has written down what it heard.
 var errClosed = errors.New("the daemon is ending")
 
@@ -57,7 +60,13 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	var source, reason string
 	audited, was := p.Replayed, a.m.Last(statusOf(a.spec).HooksOnly())
 	for _, e := range evs {
-		a.m.Apply(state.Event{Event: e, At: at})
+		// The end of a session isn't the agent's end while its own window
+		// runs: that one's exit says so, right after. Else it was another
+		// session's that has the agent's hooks too: one that Claude Code
+		// keeps in the background, or in another tab.
+		if e.Kind != hn.SessionEnd || a.block.ID == "" {
+			a.m.Apply(state.Event{Event: e, At: at})
+		}
 		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)
 		switch e.Kind {
 		case hn.SessionStart, hn.SessionEnd, hn.Error:
@@ -96,6 +105,16 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			// old one has the harness say so too (Copilot), and that
 			// window is gone already; its exit would hold every start.
 			a.exiting = e.UserExit && a.block.ID != ""
+			if blk := a.block.ID; a.exiting {
+				b.clk.AfterFunc(exitWithin, func() {
+					b.mu.Lock()
+					if a.block.ID == blk {
+						a.exiting = false // it runs on: another session's /exit
+					}
+					b.mu.Unlock()
+					b.kick(a)
+				})
+			}
 		case hn.SessionStart:
 			b.sessionStarted(a, e.Source, p.TTY, at)
 			res.Stdout = b.harnessBrief(a)

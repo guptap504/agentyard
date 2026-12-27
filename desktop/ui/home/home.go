@@ -36,7 +36,7 @@ func view(a *app.App) {
 	empty := func() bool { m := a.Snap.Get(); return a.Loaded.Get() && len(m.Agents) == 0 && m.Error == "" }
 	kit.Scroll(func() {
 		ui.Column().Style(kit.Wide, s.Grow(1), s.Align(s.Center), s.Padding(24, 24, 40, 24)).Children(func() {
-			ui.Column().Style(kit.Wide, s.Grow(1), s.MaxWidth(720), s.Gap(32)).Children(func() {
+			ui.Column().Style(kit.Wide, s.Grow(1), s.MaxWidth(880), s.Gap(32)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
 					ui.Text("Agents").Role(ui.RoleHeading).Style(s.FontSize(20), s.FontWeight(s.Semibold))
 					ui.Text(func() string { return count(a.Loaded.Get(), a.Snap.Get()) }).Style(s.FontSize(14), kit.Muted)
@@ -150,7 +150,7 @@ func group(a *app.App, host string) {
 	}
 	ui.Column().Role(ui.RoleGroup).Label("Agents on "+label).Style(kit.Wide, s.Gap(8)).Children(func() {
 		ui.Text(label).Role(ui.RoleHeading).Style(title)
-		ui.Box().Style(kit.Wide, s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Children(func() {
+		ui.Column().Style(kit.Wide, s.Radius(10), s.BorderWidth(1), s.BorderColor(kit.Hairline), s.Background(kit.InputFill), s.Overflow(s.Clip)).Children(func() {
 			ui.For(func() []string {
 				var out []string
 				for _, g := range app.Groups(a.Snap.Get()) {
@@ -161,24 +161,49 @@ func group(a *app.App, host string) {
 					}
 				}
 				return out
-			}, func(x string) string { return x }, func(addr string) { card(a, addr) })
+			}, func(x string) string { return x }, func(addr string) { row(a, addr) })
 		})
 	})
 }
 
-func card(a *app.App, addr string) {
+// row is an agent in its machine's table: who it is and what it runs, what
+// it's for, and how it is.
+func row(a *app.App, addr string) {
+	of := func(fn func(core.Agent) string) func() string {
+		return app.OfAgent(a, addr, func(x *core.Agent) string { return fn(*x) })
+	}
+	first := func() bool {
+		for _, g := range app.Groups(a.Snap.Get()) {
+			if len(g.Agents) > 0 && g.Agents[0].Address == addr {
+				return true
+			}
+		}
+		return false
+	}
 	ui.ButtonBase().Label("Open "+addr).OnClick(func() { a.ShowAgent(addr) }).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).
-		Style(s.Direction(s.Vertical), s.Align(s.Stretch), kit.Wide, s.Gap(4), s.Padding(12), s.Radius(10), s.BorderWidth(1), s.BorderColor(kit.Hairline), s.Background(kit.InputFill), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
-			app.StateDot(8, stateOf(a, addr))
-			ui.Text(name(a, addr)).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium))
-			ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
-				kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")
+		Style(kit.Wide, s.Direction(s.Horizontal), s.Justify(s.Start), s.Align(s.Start), s.Gap(16), s.Padding(10, 12), s.BorderColor(kit.Hairline), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
+			if first() {
+				return s.BorderWidth(0)
+			}
+			return s.BorderWidth(1, 0, 0, 0)
+		})).Children(func() {
+		ui.Row().Style(kit.Row, s.Align(s.Start), s.Gap(8), s.Basis(0), s.Grow(2), s.MinWidth(0)).Children(func() {
+			ui.Box().Style(s.NoShrink(true), s.Padding(6, 0, 0, 0)).Children(func() { app.StateDot(8, stateOf(a, addr)) })
+			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
+				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+					ui.Text(name(a, addr)).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium)).TooltipTruncated()
+					ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
+						kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")
+					})
+				})
+				ui.Text(of(func(x core.Agent) string { return app.RunsOn(x, "") })).Style(kit.One, kit.Small).TooltipTruncated()
 			})
-			ui.Spacer()
+		})
+		ui.Text(of(func(x core.Agent) string { return app.About(a.Snap.Get(), x) })).
+			Style(s.Basis(0), s.Grow(5), s.MinWidth(0), s.FontSize(13), kit.Muted, s.TextAlign(s.Start), s.MaxLines(3)).TooltipTruncated()
+		ui.Row().Style(kit.Row, s.Width(72), s.NoShrink(true), s.Justify(s.End)).Children(func() {
 			app.StateText(stateOf(a, addr)).Style(s.FontSize(12))
 		})
-		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return app.Subtitle(a.Snap.Get(), *x, "") })).Style(kit.One, kit.Small)
 	})
 }
 

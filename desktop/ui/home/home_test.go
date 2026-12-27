@@ -2,7 +2,9 @@ package home_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -57,7 +59,7 @@ func TestWithoutIsolation(t *testing.T) {
 		{ID: "none", Label: "No isolation", Available: true},
 	}
 	m.Machines[""] = here
-	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1800})
 	r.Has("run with no isolation", "You can't use /dev/kvm yet", "sudo usermod -aG kvm $USER", "Log out and back in", "Or: How to get gVisor on "+forms.Here())
 	r.Hasnt("sudo install-runsc")
 	r.Click("Or: How to get gVisor on " + forms.Here())
@@ -74,4 +76,28 @@ func TestCountsNothingUnknown(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Mesh: m, Before: func(r *uitest.Rig) { r.Daemon.Fail("Snapshot", errors.New("something else answers")) }})
 	r.Has("8 agents", "something else answers")
 	r.Hasnt("of 8 running")
+}
+
+// A long description takes a few lines of its row, and is whole in a tooltip.
+func TestLongDescription(t *testing.T) {
+	m := coretest.Sample()
+	long := strings.TrimSpace(strings.Repeat("Plans the releases of every project and hands out the work. ", 8))
+	for i, c := range m.Snap.Cards {
+		if c.Address == "web" {
+			m.Snap.Cards[i].Description = &long
+		}
+	}
+	for _, width := range []float32{1320, 760} {
+		r := uitest.New(t, uitest.Options{Mesh: m, Width: width, Height: 1500})
+		r.Shots("home-long")
+		tips := func() int { return strings.Count(strings.Join(r.Texts(), "\n"), long) }
+		before := tips()
+		if err := r.Hover(long); err != nil {
+			t.Fatal(err)
+		}
+		r.Advance(2 * time.Second)
+		if tips() <= before {
+			t.Errorf("%v wide: no tooltip shows the whole description", width)
+		}
+	}
 }

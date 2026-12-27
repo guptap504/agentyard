@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"regexp"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -114,11 +113,13 @@ func (x *sheet) heading() {
 		if host := x.was.Host; host != "" {
 			file = host + "'s mesh.yaml"
 		}
-		ui.Text("What's at Default follows the project's .agentyard.yaml and your own defaults. The rest is kept in "+file+".").Style(s.FontSize(14), kit.Muted)
+		follows := "the project's .agentyard.yaml and your own defaults"
+		if x.was.Coordinates != nil {
+			follows = "your own defaults"
+		}
+		ui.Text("What's at Default follows "+follows+". The rest is kept in "+file+".").Style(s.FontSize(14), kit.Muted)
 	})
 }
-
-var orchestratorSays = regexp.MustCompile(`^.*? is an orchestrator: `)
 
 func (x *sheet) body() {
 	ui.DynamicOn(func() string {
@@ -136,14 +137,7 @@ func (x *sheet) body() {
 		case "reading":
 			ui.Row().Role(ui.RoleStatus).Label("Reading its settings").Children(func() { kit.Spinner(18) })
 		case "failed":
-			// An orchestrator has no entry of its own: what core says is
-			// where its settings are, not that something broke.
-			why := x.read.Err.Peek()
-			if g := x.a.PeekAgent(x.agent); g != nil && g.Kind == "orchestrator" && orchestratorSays.MatchString(why) {
-				kit.Note(kit.Info, icon.SlidersHorizontal, x.agent+" is an orchestrator", upper(orchestratorSays.ReplaceAllString(why, ""))+".")
-				return
-			}
-			kit.ErrorBox(func() string { return why })
+			kit.ErrorBox(x.read.Err.Peek)
 		case "away":
 			host := x.read.Value.Peek().Host
 			if host == "" {

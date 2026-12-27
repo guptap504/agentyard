@@ -645,14 +645,12 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	}
 	f, err := config.ProjectEntry(b.meshFile(), b.env.UserHome, agent)
 	if err != nil {
-		if m, merr := config.LoadMesh(b.meshFile(), b.env.UserHome); merr == nil && m.Orchestrator(agent) != nil {
-			return ui.Settings{}, fmt.Errorf("%s is an orchestrator: change its projects in Peers (a link from it makes a project its own); its agent, model and isolation are under orchestrator.%s in %s", agent, agent, config.AbbrevPath(b.meshFile(), b.env.UserHome))
-		}
 		return ui.Settings{}, err
 	}
 	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
+		Coordinates: f.Coordinates,
 	}
 	if f.ApprovalRequired != nil {
 		s.Approval = strconv.FormatBool(*f.ApprovalRequired)
@@ -671,6 +669,9 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s.Isolation = f.Isolation
 	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
 	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
+	if f.Coordinates != nil { // it has no folder to look at for others
+		s.Python, s.Toolchains = "", nil
+	}
 	harness := f.Harness
 	if harness == "" {
 		harness = loginHarness().Info().Name // the default
@@ -796,6 +797,10 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
+	if s.Coordinates != nil {
+		of := s.Coordinates
+		u.Coordinates, u.Reads = &of, nil
+	}
 	mounts, err := mountsOf(s.Mounts)
 	if err != nil {
 		return err
@@ -905,6 +910,7 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	list(&u.Egress, s.Egress, was.Egress)
 	list(&u.Init, s.Init, was.Init)
 	list(&u.Reads, s.Reads, was.Reads)
+	list(&u.Coordinates, s.Coordinates, was.Coordinates)
 	list(&u.Ports, s.Ports, was.Ports)
 	if s.CPUs == was.CPUs {
 		u.CPUs = nil

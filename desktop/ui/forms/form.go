@@ -41,6 +41,8 @@ type Form struct {
 	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
 	Allow, Toolchains                         *ui.Signal[[]string]
+	Coordinates                               *ui.Signal[[]string] // an orchestrator's projects
+	lead                                      bool                 // it's an orchestrator's
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
 	more                                      *ui.Signal[bool] // a new agent's "More options" show
 	mounts                                    *ui.Signal[[]*mount]
@@ -68,7 +70,7 @@ func New(a *app.App) *Form {
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
 		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
-		Allow: list(), Toolchains: list(), layers: list(),
+		Allow: list(), Toolchains: list(), Coordinates: list(), layers: list(),
 		useSSH: ui.NewSignal(false), hasTools: ui.NewSignal(false), tookKey: ui.NewSignal(false), more: ui.NewSignal(false),
 		mounts: ui.NewSignalFunc([]*mount(nil), nil), servers: ui.NewSignalFunc([]*server(nil), nil),
 		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
@@ -87,6 +89,8 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.more.Set(false)
 	f.Machine.At(host)
 	f.from = v
+	f.lead = v.Coordinates != nil
+	f.Coordinates.Set(slices.Clone(v.Coordinates))
 	f.Harness.Set(v.Harness)
 	f.Model.Set(v.Model)
 	f.Description.Set(v.Description)
@@ -195,6 +199,10 @@ func (f *Form) Settings() core.Settings {
 		v.SSHKeys = slices.Clone(f.SSHKeys.Peek())
 	}
 	v.Allow = slices.Clone(f.Allow.Peek())
+	v.Coordinates = nil
+	if f.lead {
+		v.Coordinates = append([]string{}, f.Coordinates.Peek()...)
+	}
 	v.Toolchains = nil
 	if f.hasTools.Peek() {
 		v.Toolchains = append([]string{}, f.Toolchains.Peek()...)
@@ -279,6 +287,8 @@ func (f *Form) problem() (tab int, at any, why string) {
 	}
 	trim := func(x *ui.Signal[string]) string { return strings.TrimSpace(x.Get()) }
 	switch {
+	case f.lead && len(f.Coordinates.Get()) == 0:
+		return TabAgent, f.Coordinates, "Pick at least one project for it."
 	case strings.ContainsAny(trim(f.Model), " \t"):
 		return TabAgent, f.Model, "Its model ID has a space in it."
 	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":
@@ -398,7 +408,13 @@ func (f *Form) Tabs(o Options) {
 			o.Lead()
 			f.moreOptions(o)
 		})},
-		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(f.IsolationAndLogin)},
+		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(func() {
+			if f.lead {
+				f.Contained(AlwaysContained+" A change takes effect on its next start.", InPlaceOfFolder)
+				return
+			}
+			f.IsolationAndLogin()
+		})},
 		{Label: "Access", Icon: icon.Network, Mark: at(TabAccess, nil), View: page(f.accessTab)},
 		{Label: "Tools & MCP", Icon: icon.Wrench, Mark: at(TabTools, nil), Count: func() int { return len(f.servers.Get()) }, View: page(f.toolsTab)},
 		{Label: "Advanced", Icon: icon.SlidersHorizontal, Mark: at(TabAdvanced, nil), View: page(func() { f.advancedTab() })},
@@ -606,27 +622,37 @@ func (f *Form) agentTab(o Options) {
 	if o.Peers != nil {
 		o.Peers()
 	}
+	if f.lead {
+		f.Coordinated()
+	}
+	about, instructions := "what this project is", "Extra text for its system prompt. The repo's own instructions are still read as usual."
+	if f.lead {
+		about, instructions = "e.g. Plans releases across the web app and its API", "Extra text for its system prompt."
+	}
 	kit.Section(icon.Agent, "Who it is", "", func() {
 		if o.Lead == nil {
 			f.harness()
 		}
 		f.model()
 		kit.Field{Label: "Description", Icon: icon.FileText, Hint: "Shown to other agents in their peer list, so they know what to ask it."}.Show(func() {
-			kit.TextField(f.Description, "Description", "what this project is")
+			kit.TextField(f.Description, "Description", about)
 		})
-		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: "Extra text for its system prompt. The repo's own instructions are still read as usual."}.Show(func() {
+		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: instructions}.Show(func() {
 			kit.TextArea(f.Instructions, "Instructions", "e.g. Run make test before you reply.", 3)
 		})
 	})
 	if o.Tools != nil {
 		o.Tools()
 	}
+	always := kit.Option{Value: "resident", Label: "Always on", Detail: "never stopped for being idle; Start the always-on agents starts them all (lifecycle: resident)", Icon: icon.Power}
+	onDemand := kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap}
 	kit.Section(icon.Messages, "How it takes work", "", func() {
 		kit.Field{Label: "Runs", Icon: icon.Power, Error: f.runsProblem}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
-				return pick("on demand, unless the project or your defaults say otherwise",
-					kit.Option{Value: "resident", Label: "Always on", Detail: "never stopped for being idle; Start the always-on agents starts them all (lifecycle: resident)", Icon: icon.Power},
-					kit.Option{Value: "on-demand", Label: "On demand", Detail: "starts when a task arrives; stops after its idle timeout", Icon: icon.Zap},
+				if f.lead {
+					return pick("on demand, unless your defaults say otherwise", always, onDemand)()
+				}
+				return pick("on demand, unless the project or your defaults say otherwise", always, onDemand,
 					kit.Option{Value: "ephemeral", Label: "Ephemeral", Detail: "a fresh VM and clone for each task, thrown away after (VM only)", Icon: icon.Worker, Disabled: noWorkers(f.iso())},
 				)()
 			})
@@ -668,14 +694,20 @@ func (f *Form) accessTab() {
 		kit.Note(kit.Warn, icon.AlertTriangle, "These apply only in a sandbox",
 			"With no isolation the agent reaches whatever your account can: any host, any folder, any port. They're kept for when it runs isolated again.")
 	})
-	kit.Field{Label: "Network", Icon: icon.Globe, Why: f.only(vmOnly), Hint: "Hosts it may reach, besides its model's API, the project's own list and what detection found."}.Show(func() {
+	reach := "Hosts it may reach, besides its model's API, the project's own list and what detection found."
+	if f.lead {
+		reach = "Hosts it may reach, besides its model's API."
+	}
+	kit.Field{Label: "Network", Icon: icon.Globe, Why: f.only(vmOnly), Hint: reach}.Show(func() {
 		kit.Chips{Values: f.Egress, Label: "Allowed hosts", Placeholder: "type a host, then Enter", Suggestions: func() []string { return hostsOffered }, Check: hostProblem}.Show()
 	})
-	kit.Field{Label: "Reads", Icon: icon.FolderSymlink, Why: f.only(vmOnly), Hint: "Other projects mounted read-only at /peers/<name>, to read their code without asking them. Its own folder is /workspace."}.Show(func() {
-		ui.Show(func() bool { return len(f.others())+len(f.Reads.Get()) > 0 }, func() { kit.PickChips(f.Reads, "Reads", f.others) }, func() {
-			ui.Text(func() string { return "No other projects on " + Where(f.Machine.Host()) + " yet." }).Style(kit.Muted, s.FontSize(14), s.Padding(6, 0))
+	if !f.lead { // it asks its projects' agents
+		kit.Field{Label: "Reads", Icon: icon.FolderSymlink, Why: f.only(vmOnly), Hint: "Other projects mounted read-only at /peers/<name>, to read their code without asking them. Its own folder is /workspace."}.Show(func() {
+			ui.Show(func() bool { return len(f.others())+len(f.Reads.Get()) > 0 }, func() { kit.PickChips(f.Reads, "Reads", f.others) }, func() {
+				ui.Text(func() string { return "No other projects on " + Where(f.Machine.Host()) + " yet." }).Style(kit.Muted, s.FontSize(14), s.Padding(6, 0))
+			})
 		})
-	})
+	}
 	kit.Field{Label: "Folders", Icon: icon.FolderTree, Why: f.only("With no isolation it already reaches your folders at their own paths."), HintOf: func() string {
 		return "Folders of " + Where(f.Machine.Host()) + " it can use, at the path you choose inside the sandbox. Read-only unless you make one writable. A change applies at its next start, which recreates its " + f.Box() + "."
 	}}.Show(f.folders)
@@ -706,7 +738,7 @@ func (f *Form) toolsTab() {
 	kit.Section(icon.Wrench, "Permissions", "", func() {
 		ui.Text(func() string {
 			t := "Whether it asks before using a tool."
-			if file := f.Machine.Get().ProjectSettings; file != "" {
+			if file := f.Machine.Get().ProjectSettings; file != "" && !f.lead {
 				t += " The repo's own " + file + " applies as well."
 			}
 			return t
@@ -735,6 +767,9 @@ func (f *Form) toolsTab() {
 	kit.Section(icon.Plug, "MCP servers", "", func() {
 		ui.Text(func() string {
 			t := "On top of the repo's own .mcp.json; agentyard's own (messages to peers) is always there. "
+			if f.lead {
+				t = "agentyard's own (its projects, and messages to them) is always there. "
+			}
 			if f.iso() == "none" {
 				return t + "A command runs on " + Where(f.Machine.Host()) + ", as you."
 			}

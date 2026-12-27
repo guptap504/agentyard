@@ -886,6 +886,15 @@ func HarnessName(name string) string {
 // orchestrator what it coordinates, or how it runs; model stands for an
 // unset one.
 func Subtitle(s core.Snapshot, x core.Agent, model string) string {
+	if t := About(s, x); t != "" {
+		return t
+	}
+	return RunsOn(x, model)
+}
+
+// About is what an agent is for: its description, or for an orchestrator what
+// it coordinates; "" where nothing says.
+func About(s core.Snapshot, x core.Agent) string {
 	if x.Description != nil && *x.Description != "" {
 		return kit.Calm(cut(*x.Description, 500))
 	}
@@ -895,6 +904,11 @@ func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 		}
 		return "orchestrator · coordinates no projects yet"
 	}
+	return ""
+}
+
+// RunsOn is an agent's harness and model; model stands for an unset one.
+func RunsOn(x core.Agent, model string) string {
 	if x.Model != nil && *x.Model != "" {
 		model = *x.Model
 	}

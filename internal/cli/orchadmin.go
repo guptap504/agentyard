@@ -153,6 +153,9 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 	if s.Remote {
 		return fmt.Errorf("%s's machine (%s) can't be reached to change its settings", agent, s.Host)
 	}
+	if s.Coordinates != nil {
+		return fmt.Errorf("%s is an orchestrator: only the user changes its settings, in the app or mesh.yaml", agent)
+	}
 	raw, err := json.Marshal(s)
 	if err != nil {
 		return err

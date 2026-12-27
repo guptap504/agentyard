@@ -237,6 +237,37 @@ func TestSaveSettingsOverAHandEdit(t *testing.T) {
 	}
 }
 
+// The settings of an orchestrator are read and saved like a project's, with
+// the projects it coordinates.
+func TestOrchestratorSettings(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	os.WriteFile(path, []byte("version: 1\nprojects:\n  backend: { path: ~/code/backend }\n  web: { path: ~/code/web }\n# mine\norchestrator:\n  lead: { coordinates: [backend], model: opus, layers: [go@1.27.5] } # plans\n"), 0o600)
+	was, err := b.Settings("lead")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(was.Coordinates, []string{"backend"}) || was.Model != "opus" || was.Toolchains != nil {
+		t.Errorf("%+v", was)
+	}
+	next := was
+	next.Was, next.Coordinates, next.Model, next.Egress = &was, []string{"backend", "web"}, "sonnet", []string{"github.com"}
+	if err := b.SaveSettings("lead", next); err != nil {
+		t.Fatal(err)
+	}
+	text, _ := os.ReadFile(path)
+	for _, want := range []string{"# mine", "coordinates: [backend, web]", "model: sonnet", "layers: [go@1.27.5]", "egress: [github.com]", "# plans"} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("no %q in\n%s", want, text)
+		}
+	}
+	next.Was, next.Isolation = &was, "none"
+	if err := b.SaveSettings("lead", next); err == nil || !strings.Contains(err.Error(), "always has a sandbox") {
+		t.Errorf("no isolation: %v", err)
+	}
+}
+
 // A project whose folder was moved is told where it is now; what else its
 // entry has stays.
 func TestMoveFolder(t *testing.T) {

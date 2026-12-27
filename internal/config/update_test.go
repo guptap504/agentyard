@@ -215,11 +215,26 @@ func TestProjectEntry(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"nope": `no agent "nope"`,
-		"lead": "lead is an orchestrator, not a project",
 	} {
 		if _, err := ProjectEntry(path, home, name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ProjectEntry(%s) = %v, want %q", name, err, want)
 		}
+	}
+	if got, err = ProjectEntry(path, home, "lead"); err != nil || !reflect.DeepEqual(got.Coordinates, []string{"backend", "infra"}) || got.Other != nil {
+		t.Errorf("lead = %+v, %v", got, err)
+	}
+}
+
+// An orchestrator's entry is edited like a project's: only its own lines
+// change, and it always has a project and a sandbox.
+func TestUpdateOrchestrator(t *testing.T) {
+	path := writeMesh(t, updateMesh)
+	if err := UpdateProject(path, home, "lead", ProjectUpdate{Model: ptr("opus"), Coordinates: &[]string{"docs", "trainer@devbox"}}); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Replace(updateMesh, "{ coordinates: [backend, infra] }", "{ coordinates: [docs, trainer@devbox], model: opus }", 1)
+	if got := string(mustRead(t, path)); got != want {
+		t.Errorf("got\n%s", got)
 	}
 }
 
@@ -234,7 +249,11 @@ func TestUpdateProjectRefusals(t *testing.T) {
 		{"remote", "trainer", ProjectUpdate{Model: ptr("x")}, "trainer@devbox runs on host devbox: change its settings in the mesh.yaml on devbox"},
 		{"remote address", "trainer@devbox", ProjectUpdate{Model: ptr("x")}, "runs on host devbox"},
 		{"wrong host", "docs@devbox", ProjectUpdate{Model: ptr("x")}, `no agent "docs@devbox"`},
-		{"orchestrator", "lead", ProjectUpdate{Model: ptr("x")}, "lead is an orchestrator, not a project: edit orchestrator.lead in"},
+		{"orchestrator of none", "lead", ProjectUpdate{Coordinates: &[]string{}}, "needs at least one project"},
+		{"orchestrator of itself", "lead", ProjectUpdate{Coordinates: &[]string{"lead"}}, "lead"},
+		{"orchestrator without a sandbox", "lead", ProjectUpdate{Isolation: ptr("none")}, "it always has a sandbox"},
+		{"orchestrator that reads", "lead", ProjectUpdate{Reads: &[]string{"docs"}}, "it has no project folder"},
+		{"project that coordinates", "docs", ProjectUpdate{Coordinates: &[]string{"web"}}, "only an orchestrator coordinates"},
 		{"approval both ways", "docs", ProjectUpdate{ApprovalRequired: ptr(true), ClearApprovalRequired: true}, "set it or clear it, not both"},
 
 		// values the parser refuses

@@ -781,17 +781,49 @@ func TestSettingsErrors(t *testing.T) {
 	r.Hasnt("Save")
 	r.App.AgentSettings.Set(nil)
 	r.Settle()
-	r.Daemon.Fail("Settings", errors.New("lead is an orchestrator: change its projects in Peers"))
-	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
-	r.Settle()
-	r.Has("lead is an orchestrator", "Change its projects in Peers.")
-	r.App.AgentSettings.Set(nil)
-	r.Settle()
 	r.Daemon.Fail("Settings", errors.New("the daemon didn't answer")) // that is an error
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
 	r.Settle()
 	r.Has("the daemon didn't answer")
-	r.Hasnt("lead is an orchestrator")
+}
+
+// An orchestrator has the same settings as a project's agent but what needs a
+// folder of its own, and the projects it coordinates.
+func TestOrchestratorSettings(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
+	r.Settle()
+	r.Has("Its projects", "What's at Default follows your own defaults", "How it takes work", "Save")
+	r.Hasnt(".agentyard.yaml", "The repo's own instructions")
+	r.Shots("settings-orchestrator")
+	for _, x := range []string{"web", "api", "docs"} {
+		r.Click(x)
+	}
+	r.Has("Pick at least one project for it.")
+	r.Click("billing")
+	r.Hasnt("Pick at least one project for it.")
+	r.Click("Isolation & login")
+	r.Has("It runs in a sandbox of its own, always")
+	r.Hasnt("Your files, your account")
+	r.Click("Access")
+	r.Has("Allowed hosts")
+	r.Hasnt("Reads", "the project's own list")
+	r.Click("Advanced")
+	r.Has("VM resources", "Template setup")
+	r.Hasnt("Toolchains")
+	r.Click("Save")
+	got := r.Daemon.Mesh.Settings["lead"]
+	if !slices.Equal(got.Coordinates, []string{"billing"}) || got.Model != "opus" || got.Was == nil || !slices.Equal(got.Was.Coordinates, []string{"web", "api", "docs"}) {
+		t.Errorf("saved %+v", got)
+	}
+	// A project's has none of it.
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Hasnt("Its projects")
+	r.Click("Save")
+	if got := r.Daemon.Mesh.Settings["web"]; got.Coordinates != nil {
+		t.Errorf("a project coordinates %q", got.Coordinates)
+	}
 }
 
 // A key in an agent's settings is never on screen; one that's there already

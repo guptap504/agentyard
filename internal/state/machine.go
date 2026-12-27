@@ -254,13 +254,26 @@ func (m *Machine) Apply(sig Signal) {
 	}
 }
 
+// another reports whether e is another session's than the one in the agent's
+// window: Claude Code runs some in the background, with the agent's hooks.
+// Not where the window has no status of its own: then hooks are all there is,
+// and that session may be the one it shows.
+func (m *Machine) another(e harness.Event) bool {
+	if m.osc == "" || !m.seenHook || m.exited || m.phase != "" || m.sessionID == "" || e.SessionID == "" || e.SessionID == m.sessionID {
+		return false
+	}
+	// One that takes the window over starts from the one before (/clear, a
+	// resume, a fork).
+	return e.Kind != harness.SessionStart || e.Source == "startup"
+}
+
 func (m *Machine) clearOSC() { m.osc, m.oscSince, m.oscMsg, m.oscKind = "", time.Time{}, "", "" }
 
 // applyEvent is the P3 event → state map (for Claude Code 2.1.351, spike
 // P3 "Event → state"), in neutral events.
 func (m *Machine) applyEvent(e harness.Event, at time.Time) {
 	// Rule 0: a subagent's events don't change the main state.
-	if e.Subagent {
+	if e.Subagent || m.another(e) {
 		return
 	}
 
@@ -393,6 +406,7 @@ func (m *Machine) StartLate(now time.Time) bool {
 
 // State returns the combined state at now (PLAN §3):
 //
+//  0. While the window has a status, another session's hooks don't count.
 //  1. A child_exited since the last hook or spawn → stopped.
 //  2. The broker's own phases, building and starting, until the first hook;
 //     starting for StartLimit with no SessionStart → error.

@@ -41,6 +41,13 @@ func TestOrchAdminSettings(t *testing.T) {
 	if err := o.SetSettings(ctx, "frontend", map[string]json.RawMessage{"model": json.RawMessage(`"opus"`), "approval_required": json.RawMessage(`true`), "description": json.RawMessage(`"The CLI."`)}); err != nil {
 		t.Fatal(err)
 	}
+	// Nor does any agent change an orchestrator's, its own least of all.
+	if err := config.SetOrchestrator(config.MeshFile(f.env.dir()), f.home, "boss", config.OrchestratorEntry{New: true, Coordinates: []string{"frontend"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.SetSettings(ctx, "boss", map[string]json.RawMessage{"model": json.RawMessage(`"opus"`)}); err == nil || !strings.Contains(err.Error(), "only the user changes its settings") {
+		t.Errorf("an orchestrator's settings: %v", err)
+	}
 	e, err := config.ProjectEntry(config.MeshFile(f.env.dir()), f.home, "frontend")
 	if err != nil {
 		t.Fatal(err)

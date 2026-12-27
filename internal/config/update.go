@@ -42,6 +42,7 @@ type ProjectUpdate struct {
 	Init   *[]string // init: commands, added to the spec's (one per line)
 	Layers *[]string // layers: tool layers (name@version), written as [a, b]
 
+	Coordinates  *[]string // coordinates: an orchestrator's projects, at least one
 	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
 	Mounts       *[]Mount  // mounts: this machine's folders in the sandbox
 	SSH          *SSH      // ssh: keys and hosts; no keys removes it
@@ -69,6 +70,7 @@ type ProjectFields struct {
 	CPUs, Memory                                    int
 	Egress, Init, Layers                            []string // empty but not nil: set to []
 
+	Coordinates  []string // an orchestrator's projects (nil: it's a project)
 	Reads, Ports []string
 	Mounts       []Mount
 	SSH          SSH
@@ -89,7 +91,7 @@ const entryWidth = 80
 var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
-// (name or name@local). It refuses an unknown name, an orchestrator, and a
+// (name or name@local), or of an orchestrator. It refuses an unknown name and a
 // project on another host (that host's mesh.yaml configures it).
 //
 // The edit goes through the node tree, so comments and key order survive,
@@ -127,26 +129,47 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	if err != nil {
 		return err
 	}
-	p, err := m.entryProject(name)
+	e, err := m.entryOf(name)
 	if err != nil {
 		return err
 	}
-	if p.Host != "" && !remote {
-		return fmt.Errorf("%s runs on host %s: change its settings in the mesh.yaml on %s", p.Address(), p.Host, p.Host)
+	if e.host != "" && !remote {
+		return fmt.Errorf("%s runs on host %s: change its settings in the mesh.yaml on %s", Address{Name: e.name, Host: e.host}, e.host, e.host)
+	}
+	if e.section == "orchestrator" {
+		switch {
+		case u.Path != nil || u.Reads != nil && len(*u.Reads) > 0:
+			return fmt.Errorf("%s is an orchestrator: it has no project folder, and reads no other's", name)
+		case u.Isolation != nil && *u.Isolation == "none":
+			return fmt.Errorf("%s is an orchestrator: it manages agentyard for you, so it always has a sandbox", name)
+		}
+	}
+	if u.Coordinates != nil {
+		if e.section != "orchestrator" {
+			return fmt.Errorf("%s is a project: only an orchestrator coordinates others", name)
+		}
+		of, err := m.coordinateAddresses(*u.Coordinates)
+		if err != nil {
+			return err
+		}
+		if len(of) == 0 {
+			return fmt.Errorf("orchestrator %s needs at least one project to coordinate", name)
+		}
+		u.Coordinates = &of
 	}
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return err
 	}
 	root := resolve(doc.Content[0])
-	projects := resolve(mapValue(root, "projects"))
-	idx := keyIndex(projects, p.Key)
+	projects := resolve(mapValue(root, e.section))
+	idx := keyIndex(projects, e.key)
 	if idx < 0 {
 		return m.NoAgent(name) // can't happen: the parser found it
 	}
 	key, entry := projects.Content[idx], projects.Content[idx+1]
 	if entry.Kind != yaml.MappingNode || entry.Anchor != "" {
-		return fmt.Errorf("projects.%s in %s is an alias or anchor: edit it by hand", p.Key, m.File)
+		return fmt.Errorf("%s.%s in %s is an alias or anchor: edit it by hand", e.section, e.key, m.File)
 	}
 	if !u.apply(entry) {
 		return nil
@@ -167,7 +190,8 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	return replaceMesh(path, was, out)
 }
 
-// ProjectEntry returns what project name's mesh.yaml entry sets, as
+// ProjectEntry returns what the mesh.yaml entry of name, a project or an
+// orchestrator, sets, as
 // written, so a form can show it. A project on another host is returned
 // too (Host set), though UpdateProject won't edit it.
 func ProjectEntry(path, home, name string) (ProjectFields, error) {
@@ -175,7 +199,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if err != nil {
 		return ProjectFields{}, err
 	}
-	p, err := m.entryProject(name)
+	e, err := m.entryOf(name)
 	if err != nil {
 		return ProjectFields{}, err
 	}
@@ -183,10 +207,11 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if err := yaml.Unmarshal(data, &doc); err != nil {
 		return ProjectFields{}, err
 	}
-	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], "projects")), p.Key))
-	o := p.Overrides
+	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], e.section)), e.key))
+	o := e.overrides
 	f := ProjectFields{
-		Host:        p.Host,
+		Host:        e.host,
+		Coordinates: e.coordinates,
 		Harness:     o.Harness.V,
 		Model:       o.Model.V,
 		Description: o.Description.V,
@@ -245,7 +270,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if entry != nil {
 		for i := 0; i+1 < len(entry.Content); i += 2 {
 			k := entry.Content[i].Value
-			if k != "path" && k != "host" && !slices.Contains(updateKeys, k) {
+			if k != "path" && k != "host" && k != "coordinates" && !slices.Contains(updateKeys, k) {
 				f.Other = append(f.Other, k)
 			}
 		}
@@ -268,16 +293,29 @@ func readMeshForEdit(path, home string) (data, was []byte, m *Mesh, err error) {
 	return data, was, m, nil
 }
 
-// entryProject finds the project whose mesh.yaml entry name means: an
-// address, or a name as FindProject reads one.
-func (m *Mesh) entryProject(name string) (*Project, error) {
-	if p, err := m.FindProject(name); p != nil || err != nil {
-		return p, err
+// agentEntry is where an agent's settings are in mesh.yaml, and what they
+// are.
+type agentEntry struct {
+	section, key string // projects or orchestrator, and its key there
+	name, host   string // its address
+	overrides    Layer
+	coordinates  []string // an orchestrator's
+}
+
+// entryOf finds the agent whose mesh.yaml entry name means: a project's
+// address, or its name as FindProject reads one, or an orchestrator's name.
+func (m *Mesh) entryOf(name string) (agentEntry, error) {
+	p, err := m.FindProject(name)
+	if err != nil {
+		return agentEntry{}, err
 	}
-	if m.Orchestrator(name) != nil {
-		return nil, fmt.Errorf("%s is an orchestrator, not a project: edit orchestrator.%s in %s", name, name, m.File)
+	if p != nil {
+		return agentEntry{section: "projects", key: p.Key, name: p.Name, host: p.Host, overrides: p.Overrides}, nil
 	}
-	return nil, m.NoAgent(name)
+	if o := m.Orchestrator(name); o != nil {
+		return agentEntry{section: "orchestrator", key: o.Name, name: o.Name, overrides: o.Overrides, coordinates: slices.Clone(o.Coordinates)}, nil
+	}
+	return agentEntry{}, m.NoAgent(name)
 }
 
 // apply makes u's changes to entry and reports whether anything changed.
@@ -334,6 +372,7 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	list("init", u.Init, 0)
 	list("layers", u.Layers, yaml.FlowStyle)
 	list("reads", u.Reads, yaml.FlowStyle)
+	list("coordinates", u.Coordinates, yaml.FlowStyle)
 	if u.Mounts != nil {
 		if len(*u.Mounts) == 0 {
 			changed = deleteMapKey(entry, "mounts") || changed

@@ -57,6 +57,17 @@ func TestStateRules(t *testing.T) {
 		// no hook since the broker (re)started: Claude's own status, read
 		// at adoption, says; nothing at all is unknown
 		{"OSC alone says (adopted)", []step{{0, osc("working")}}, 1000, Working},
+		// another session has the agent's hooks too (Claude Code's background
+		// ones): what the window's own says is the agent's state
+		{"another session works", []step{start, {5, osc("idle")}, {10, hk("PreToolUse", `{"session_id":"s2"}`)}}, 5000, Idle},
+		{"another session ends its turn", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, hk("Stop", `{"session_id":"s2"}`)}}, 5000, Working},
+		{"another session ends", []step{start, {5, osc("idle")}, {10, hk("SessionEnd", `{"session_id":"s2","reason":"other"}`)}}, 5000, Idle},
+		{"another session starts beside it", []step{start, {5, osc("idle")}, prompt(10), {20, osc("working")}, {30, hk("SessionStart", `{"session_id":"s2","source":"startup"}`)}}, 5000, Working},
+		{"the window shows another that works", []step{start, {5, osc("idle")}, {10, hk("UserPromptSubmit", `{"session_id":"s2"}`)}, {20, osc("working")}}, 5000, Working},
+		{"the window is another's from now on", []step{start, {5, osc("idle")}, {10, hk("SessionStart", `{"session_id":"s2","source":"fork"}`)}, {20, hk("UserPromptSubmit", `{"session_id":"s2"}`)}, {30, osc("working")}}, 5000, Working},
+		{"another session, and the window has no status", []step{start, {10, hk("UserPromptSubmit", `{"session_id":"s2"}`)}}, 5000, Working},
+		{"started anew", []step{start, {5, osc("idle")}, {10, spawned}, {20, hk("SessionStart", `{"session_id":"s2","source":"startup"}`)}}, 5000, Idle},
+
 		{"broker restart forgets", []step{start, prompt(10), {20, restart}}, 1000, Unknown},
 		{"broker restart then OSC", []step{start, {20, restart}, {30, osc("idle")}}, 1000, Idle},
 		{"broker restart then OSC blocked", []step{start, {20, restart}, {30, osc("blocked")}}, 1000, Blocked},

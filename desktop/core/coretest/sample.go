@@ -149,6 +149,7 @@ func Sample() *Mesh {
 			"web":          {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
 			"docs":         {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
 			"infra@devbox": {Host: "devbox"},
+			"lead":         {Harness: harness, Model: "opus", Description: "Plans the release and hands out the work", Isolation: "vm", Auth: "reuse", Coordinates: []string{"web", "api", "docs"}},
 		},
 		Machines: map[string]ui.Machine{"": machine("", "macOS on arm64", "darwin"), "devbox": machine("devbox", "Ubuntu 26.04 on amd64", "linux")},
 		Hosts:    []ui.Host{{Name: "devbox", Target: "me@devbox.example.com", Agents: []string{"infra@devbox", "etl@devbox"}}},

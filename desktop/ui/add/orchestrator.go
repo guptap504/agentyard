@@ -19,18 +19,17 @@ import (
 // own that plans across the projects it coordinates and manages them for the
 // user.
 type orchestrator struct {
-	a      *app.App
-	form   *forms.Form
-	name   *ui.Signal[string]
-	coords *ui.Signal[[]string] // addresses
-	job    *job
-	run    int
-	shut   func()
-	was    [2]string // the name and projects it opened with
+	a    *app.App
+	form *forms.Form
+	name *ui.Signal[string]
+	job  *job
+	run  int
+	shut func()
+	was  string // the name it opened with
 }
 
 func newOrchestrator(a *app.App) *orchestrator {
-	return &orchestrator{a: a, form: forms.New(a), name: ui.NewSignal(""), coords: ui.NewSignalFunc([]string(nil), nil), job: newJob()}
+	return &orchestrator{a: a, form: forms.New(a), name: ui.NewSignal(""), job: newJob()}
 }
 
 // reset is a fresh form: a name that's free, and every project of this
@@ -44,15 +43,14 @@ func (o *orchestrator) reset() {
 		name = "lead-" + strconv.Itoa(i)
 	}
 	o.name.Set(name)
-	var all []string
+	all := []string{}
 	for _, x := range snap.Agents {
 		if x.Kind == "project" && app.Host(x.Card) == "" {
 			all = append(all, x.Address)
 		}
 	}
-	o.coords.Set(all)
-	o.was = [2]string{name, strings.Join(all, ",")}
-	o.form.Open("", "", core.Settings{})
+	o.was = name
+	o.form.Open("", "", core.Settings{Coordinates: all})
 }
 
 // taken says that an agent of this computer or a machine has the name: an
@@ -88,7 +86,7 @@ func (o *orchestrator) blocked() string {
 	switch why := o.nameProblem(); {
 	case why != "":
 		return why
-	case len(o.coords.Get()) == 0:
+	case len(o.form.Coordinates.Get()) == 0:
 		return "Pick at least one project for it."
 	case !o.form.Machine.Loaded():
 		return ""
@@ -106,7 +104,7 @@ func (o *orchestrator) submit() {
 		return
 	}
 	v := o.form.Settings()
-	r := core.OrchestratorRequest{Name: strings.TrimSpace(o.name.Peek()), Description: v.Description, Coordinates: slices.Clone(o.coords.Peek()),
+	r := core.OrchestratorRequest{Name: strings.TrimSpace(o.name.Peek()), Description: v.Description, Coordinates: v.Coordinates,
 		Harness: v.Harness, Model: v.Model, Isolation: v.Isolation, Auth: v.Auth, APIKey: v.APIKey}
 	j.busy.Set(true)
 	j.err.Set("")
@@ -130,7 +128,7 @@ func (o *orchestrator) submit() {
 
 func (o *orchestrator) dialog() {
 	keep, shut := forms.Keep(o.a, o.a.AddOrchestrator, "Discard this orchestrator?", "What you chose for it isn't kept.", func() bool {
-		return !o.job.busy.Peek() && (o.form.Changed() || o.was != [2]string{o.name.Peek(), strings.Join(o.coords.Peek(), ",")})
+		return !o.job.busy.Peek() && (o.form.Changed() || o.was != o.name.Peek())
 	})
 	o.shut = shut
 	kit.Dialog{Title: "Add an orchestrator", Icon: icon.Lead, Width: 780, Keep: keep, DescriptionOf: func() string {
@@ -140,20 +138,8 @@ func (o *orchestrator) dialog() {
 	}, Footer: o.footer}.Show(o.a.AddOrchestrator)
 }
 
-func (o *orchestrator) projects() []core.Agent {
-	return slices.DeleteFunc(slices.Clone(o.a.Snap.Get().Agents), func(x core.Agent) bool { return x.Kind != "project" })
-}
-
 func (o *orchestrator) body() {
-	kit.Section(icon.Lead, "Its projects", "It asks their agents about their code, sends them tasks, and may start, stop and restart them, on this computer or another. It gets no copy of their folders, so it can't change them itself.", func() {
-		ui.Show(func() bool { return len(o.projects()) == 0 }, func() {
-			ui.Text("Add a project first: an orchestrator coordinates projects.").Style(kit.Muted, s.FontSize(14))
-		}, func() {
-			ui.Box().Role(ui.RoleGroup).Label("Its projects").Style(kit.Wide, s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8)).Children(func() {
-				ui.For(o.projects, func(x core.Agent) string { return x.Address }, o.project)
-			})
-		})
-	})
+	o.form.Coordinated()
 	kit.Section(icon.Harness, "Who it is", "", func() {
 		kit.Field{Label: "Name", Icon: icon.Tag, Error: o.nameProblem, Hint: "How you, the command line and its window name it."}.Show(func() {
 			kit.TextField(o.name, "Name", "lead").OnSubmit(o.submit).AutoFocus()
@@ -163,7 +149,7 @@ func (o *orchestrator) body() {
 		})
 		o.form.Who()
 	})
-	o.form.Contained("It runs in a sandbox of its own, always: it can change agentyard for you, so never without isolation.", "no project folders (it asks their agents)")
+	o.form.Contained(forms.AlwaysContained, forms.InPlaceOfFolder)
 	ui.Show(o.noSandbox, func() {
 		kit.Note(kit.Warn, icon.AlertTriangle, "No sandbox on this computer yet", "An orchestrator needs a microVM, gVisor or a dev container. The steps under Isolation set one up.")
 	})
@@ -181,36 +167,6 @@ func (o *orchestrator) body() {
 		}
 		ui.Text("Everything it does is in Activity, under its name, with its reason.").Style(kit.Small)
 	})
-}
-
-// project is one to coordinate or not.
-func (o *orchestrator) project(x core.Agent) {
-	on := ui.NewSignal(slices.Contains(o.coords.Peek(), x.Address))
-	ui.Watch(on.Get, func(v, _ bool) {
-		have := o.coords.Peek()
-		if v == slices.Contains(have, x.Address) {
-			return
-		}
-		rest := slices.DeleteFunc(slices.Clone(have), func(t string) bool { return t == x.Address })
-		if v {
-			rest = append(rest, x.Address)
-		}
-		o.coords.Set(rest)
-	})
-	where := app.Host(x.Card)
-	if where == "" {
-		where = "here"
-	}
-	detail := where
-	if x.Description != nil {
-		detail += " · " + *x.Description
-	}
-	ui.Column().Style(kit.Wide, s.Padding(10), s.BorderWidth(1), s.Radius(10), s.Dynamic(func() s.Attr {
-		if on.Get() {
-			return s.Of(s.BorderColor(s.Hex("#0ea5e999")), s.Background(s.Hex("#0ea5e91a")))
-		}
-		return s.BorderColor(s.Palette.Border)
-	})).Children(func() { kit.Checkbox(on, x.Name, detail).Label(x.Address) })
 }
 
 func (o *orchestrator) footer() {

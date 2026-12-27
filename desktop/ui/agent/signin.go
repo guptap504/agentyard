@@ -183,7 +183,7 @@ func installing(a *app.App, q *app.SignIn) {
 			ui.Dynamic(func() {
 				var steps forms.Steps
 				for _, e := range a.Progress.Get() {
-					if e.Agent == n.Label && e.Op == progress.OpSetup && e.Time.After(began) {
+					if e.Agent == n.Label && e.Op == progress.OpSetup && !e.Time.Before(began) {
 						steps = steps.With(e)
 					}
 				}

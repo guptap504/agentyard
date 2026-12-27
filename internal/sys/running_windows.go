@@ -2,15 +2,29 @@ package sys
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 )
 
-// Running reports whether a program in dir runs now: Windows doesn't let its
-// folder be renamed then.
-func Running(_ context.Context, dir string) (bool, error) {
-	away := dir + ".unused"
-	if err := os.Rename(dir, away); err != nil {
-		return true, nil
-	}
-	return false, os.Rename(away, dir)
+// Running reports whether a program in dir runs now: Windows lets nobody
+// write to a program or a library that's in use. (Its folder can be renamed.)
+func Running(ctx context.Context, dir string) (used bool, err error) {
+	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil {
+			return errors.Join(err, ctx.Err())
+		}
+		if ext := strings.ToLower(filepath.Ext(p)); !e.Type().IsRegular() || ext != ".exe" && ext != ".dll" {
+			return nil
+		}
+		f, err := os.OpenFile(p, os.O_RDWR, 0)
+		if err != nil {
+			used = true
+			return fs.SkipAll
+		}
+		return f.Close()
+	})
+	return used, err
 }

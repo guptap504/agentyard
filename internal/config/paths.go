@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -93,12 +94,15 @@ func AbbrevPath(p, home string) string {
 	if home == "" || home == "/" {
 		return p
 	}
-	if p == home {
+	// On Windows C:/Users/Me is c:\users\me too.
+	is := func(a, b string) bool { return a == b || runtime.GOOS == "windows" && strings.EqualFold(a, b) }
+	sep := string(filepath.Separator)
+	q, h := filepath.FromSlash(p), strings.TrimSuffix(filepath.FromSlash(home), sep)
+	if is(q, h) {
 		return "~"
 	}
-	sep := string(filepath.Separator)
-	if rel, ok := strings.CutPrefix(p, strings.TrimSuffix(home, sep)+sep); ok {
-		return "~/" + filepath.ToSlash(rel) // ~/ on Windows too: mesh.yaml's form
+	if len(q) > len(h) && is(q[:len(h)+1], h+sep) {
+		return "~/" + filepath.ToSlash(q[len(h)+1:]) // ~/ on Windows too: mesh.yaml's form
 	}
 	return p
 }

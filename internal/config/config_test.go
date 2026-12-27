@@ -5,6 +5,7 @@ import (
 	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
+	"runtime"
 	"reflect"
 	"sort"
 	"strings"
@@ -272,6 +273,13 @@ func TestPathsAndAddresses(t *testing.T) {
 		got, err := ExpandPath(tc.in, home)
 		if got != tc.want || (err == nil) != (tc.err == "") || (err != nil && !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("ExpandPath(%q) = %q, %v", tc.in, got, err)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		for p, want := range map[string]string{`C:/Users/Me/code/x`: "~/code/x", `c:\users\me`: "~", `C:/Users/Meow/x`: `C:/Users/Meow/x`} {
+			if got := AbbrevPath(p, `C:\Users\Me`); got != want {
+				t.Errorf("%s is %s, not %s", p, got, want)
+			}
 		}
 	}
 	if AbbrevPath(testkit.Abs("/home/me/code/x"), home) != "~/code/x" || AbbrevPath(testkit.Abs("/home/meow"), home) != testkit.Abs("/home/meow") || AbbrevPath(home, home) != "~" {

@@ -444,6 +444,7 @@ func TestHooksTrustedBehindALink(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(real, "state", "a", "codex", codex.HooksFile) + ":stop:0:0"
+	want = strings.ReplaceAll(want, `\`, `\\`) // as TOML has them
 	for _, f := range c.Files {
 		if f.Rel == codex.ConfigFile && !strings.Contains(f.Content, want) {
 			t.Errorf("no trust for %s in\n%s", want, f.Content)

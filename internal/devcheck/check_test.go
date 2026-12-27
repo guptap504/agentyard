@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -353,15 +354,18 @@ func TestITCheck(t *testing.T) {
 	o := w.options(t, is)
 	o.Working = was
 	if e := os.Getenv("AGENTYARD_IT_ENGINE"); e != "" {
-		so := setup.Options{Home: t.TempDir(), User: os.Getenv("HOME"), LookPath: func(name string) (string, error) {
-			if name == filepath.Base(e) {
-				return exec.LookPath(e)
-			}
-			return "", exec.ErrNotFound
-		}}
+		p, err := exec.LookPath(e)
+		if err != nil {
+			t.Skip(err)
+		}
+		so := setup.Options{Home: t.TempDir(), User: os.Getenv("HOME"), LookPath: func(string) (string, error) { return "", exec.ErrNotFound }}
 		o.Engine, o.Image = *setup.DetectContainer(t.Context(), so), os.Getenv("AGENTYARD_IT_IMAGE")
-		if o.Engine.Kind != filepath.Base(e) || o.Image == "" {
-			t.Skipf("no %s that answers, or no AGENTYARD_IT_IMAGE: %+v", e, o.Engine)
+		if kind := filepath.Base(p); o.Engine.Kind != kind { // a machine with both, where setup prefers the rootless one
+			o.Engine = setup.Container{Engine: p, Kind: kind, InVM: runtime.GOOS == "darwin"}
+		}
+		o.Engine.Why = "" // its CLI is the test's, not setup's
+		if o.Image == "" {
+			t.Skip("no AGENTYARD_IT_IMAGE")
 		}
 	}
 	res, err := Run(t.Context(), o)

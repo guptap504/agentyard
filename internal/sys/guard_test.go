@@ -16,6 +16,7 @@ import (
 // tiny: under its rule an interactive child (one handed this process's
 // terminal) is never hidden, so interactive children need no entry.
 var allowed = map[string]string{
+	"examples/client/main.go": "a sample of its own: only the standard library, and run in a terminal",
 	// The rule itself.
 	"internal/sys/proc.go": "the helper",
 }

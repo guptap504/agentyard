@@ -169,6 +169,12 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	for _, s := range specs {
 		if s.Local() {
 			used[s.Harness] = nil
+			if s.Isolation == config.IsolationContainer {
+				used[setup.Devcontainer] = nil
+				if setup.RunsOwnNode(env.dir()) {
+					used[setup.Node] = nil
+				}
+			}
 		}
 	}
 	if setup.ToolPath(env.dir(), setup.Smolvm) != "" {

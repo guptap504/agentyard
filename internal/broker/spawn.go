@@ -216,7 +216,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			return
 		}
 	}
-	version, sm := hn.Plain(s.Toolchain.HarnessVersion), ""
+	version, tools := hn.Plain(s.Toolchain.HarnessVersion), []Tool(nil)
 	if b.cfg.HostTool != nil && b.unisolated(s) {
 		// Before the plan, which runs the harness it finds installed.
 		if version, err = b.cfg.HostTool(ctx, s.Harness, rep); err != nil {
@@ -227,12 +227,14 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		// smolvm too: the plan names the program, and one made before the
 		// first start installed it wasn't the next one's, so the agent
 		// showed as changed since it started.
-		if sm, err = b.cfg.VMTool(ctx, rep); err != nil {
+		var v string
+		if v, err = b.cfg.VMTool(ctx, rep); err != nil {
 			return
 		}
+		tools = []Tool{{smolvmTool, v}}
 	}
 	b.mu.Lock()
-	a.version, a.smolvm = version, sm
+	a.version, a.tools = version, tools
 	b.mu.Unlock()
 	if b.cfg.LoginAgain != nil {
 		b.cfg.LoginAgain()
@@ -400,6 +402,16 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 				err = fe // D2: never delete another home's (or a hand-made) VM
 				return
 			}
+			if b.cfg.ContainerTool != nil && p.Isolation == spec.IsolationContainer {
+				var tools []Tool
+				if tools, err = b.cfg.ContainerTool(ctx, rep); err != nil {
+					return
+				}
+				b.mu.Lock()
+				a.tools = tools
+				b.mu.Unlock()
+				rep.Begin(progress.StepVM)
+			}
 			if m.Exists {
 				vdetail["action"] = "recreated"
 				vmMsg = "recreated " + name + ": " + why
@@ -420,6 +432,9 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			}
 			if err = vmd.Create(ctx, create); err != nil {
 				return
+			}
+			if p.Isolation == spec.IsolationContainer {
+				b.madeContainer(a)
 			}
 			err = vmd.Start(ctx, name)
 			created = true

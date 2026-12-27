@@ -5,5 +5,5 @@ import (
 	"os/exec"
 )
 
-// onTerminal isn't done on Windows: an agent's window is a console there.
-func onTerminal(*exec.Cmd) ([]byte, error) { return nil, errors.ErrUnsupported }
+// OnTerminal isn't done on Windows: an agent's window is a console there.
+func OnTerminal(*exec.Cmd) ([]byte, error) { return nil, errors.ErrUnsupported }

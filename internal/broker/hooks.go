@@ -132,8 +132,10 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	if b.cfg.Versions != nil && a.spec != nil && a.version != "" {
 		b.cfg.Versions.Started(a.spec.Harness, a.version)
 	}
-	if b.cfg.Versions != nil && a.smolvm != "" {
-		b.cfg.Versions.Started(smolvmTool, a.smolvm)
+	if b.cfg.Versions != nil {
+		for _, t := range a.tools {
+			b.cfg.Versions.Started(t.Name, t.Version)
+		}
 	}
 	a.fresh, a.freshTried, a.upAt = false, false, at
 	b.loginEnvNote(a)

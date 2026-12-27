@@ -8,6 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -53,7 +54,10 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string, cnt *progre
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
+	h, algo := sha256.New(), "SHA-256"
+	if len(a.SHA) == 128 {
+		h, algo = sha512.New(), "SHA-512"
+	}
 	_, err = io.Copy(io.MultiWriter(f, h, cnt), resp.Body)
 	if cerr := f.Close(); err == nil {
 		err = cerr
@@ -65,7 +69,7 @@ func fetch(ctx context.Context, c *http.Client, a asset, dir string, cnt *progre
 	cnt.SetTotal(cnt.Progress().Done) // all of it: whatever size was expected
 	if got := hex.EncodeToString(h.Sum(nil)); got != a.SHA {
 		os.Remove(f.Name())
-		return "", fmt.Errorf("%s isn't the file agentyard pins: its SHA-256 is %s, not %s", a.URL, got, a.SHA)
+		return "", fmt.Errorf("%s isn't the file agentyard pins: its %s is %s, not %s", a.URL, algo, got, a.SHA)
 	}
 	return f.Name(), nil
 }

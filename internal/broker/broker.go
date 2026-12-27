@@ -83,6 +83,10 @@ func (o *Options) defaults() {
 	}
 }
 
+// Tool is a program that sandboxes are run with, by its name where versions
+// are looked after, and the version that ran.
+type Tool struct{ Name, Version string }
+
 // Versions keeps harnesses at their newest version that works on this
 // machine (internal/versions). It's called with the broker's lock held but
 // for First.
@@ -130,6 +134,10 @@ type Config struct {
 	// in a microVM (setup leaves it out until one does); nil: it's there.
 	// It returns the version that runs.
 	VMTool func(ctx context.Context, rep *progress.Reporter) (string, error)
+	// ContainerTool gets what makes a dev container onto this machine, before
+	// one is made, and returns the versions that make it (nil: Container has
+	// it). One that's there already needs none.
+	ContainerTool func(ctx context.Context, rep *progress.Reporter) ([]Tool, error)
 	// OwnLogin says whether this account has a login of the harness of
 	// its own, which an unisolated agent uses itself (nil: it has).
 	OwnLogin func(harness string) bool
@@ -685,6 +693,14 @@ func (b *Broker) RunsVMs() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && b.inVM(a.want) })
+}
+
+// RunsContainers reports whether an agent of this machine's runs in a dev
+// container, or would.
+func (b *Broker) RunsContainers() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.ContainsFunc(b.agentList(), func(a *agent) bool { return a.want != nil && !a.removed && b.inContainer(a.want) })
 }
 
 // planEnv is the spec.Env every plan of this broker's starts from.

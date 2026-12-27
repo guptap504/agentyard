@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/guptap504/agentyard/internal/devcheck"
 	"github.com/guptap504/agentyard/internal/selfcheck"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
@@ -33,10 +34,24 @@ func runCheck(ctx context.Context, name, bin string, more []string, env Env) int
 	}()
 	var res versions.Result
 	var err error
-	if name == setup.Smolvm {
+	switch name {
+	case setup.Devcontainer, setup.Node:
+		o := devcheck.Options{}
+		if err := json.Unmarshal([]byte(more[0]), &o); err != nil {
+			return fail(err)
+		}
+		// The engine is the user's: it's found by their own home folder.
+		for k, v := range o.Env {
+			if err := os.Setenv(k, v); err != nil {
+				return fail(err)
+			}
+		}
+		o.Dir, o.Log = home, func(s string) { fmt.Fprintln(env.Stderr, s) }
+		res, err = devcheck.Run(ctx, o)
+	case setup.Smolvm:
 		res, err = smolvmcheck.Run(ctx, smolvmcheck.Options{New: bin, Working: more[0], Template: more[1], Dir: home,
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
-	} else {
+	default:
 		var exe string
 		if exe, err = selfcheck.Exe(); err != nil {
 			return fail(err)

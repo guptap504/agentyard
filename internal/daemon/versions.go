@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/disk"
+	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
@@ -26,9 +27,11 @@ const tryRoom = 2 * disk.GB
 
 // newVersions is what keeps this machine's harnesses at their newest
 // versions that work here (internal/versions). sandboxes are the drivers
-// that list the sandboxes running now, for what may be removed.
-func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
+// that list the sandboxes running now, for what may be removed; ctr is this
+// machine's container engine (nil: none).
+func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) *versions.Manager {
 	so := setup.Options{Home: d.o.Dir, User: d.o.UserHome}
+	dev := devTools{so, ctr}
 	return versions.New(versions.Config{
 		Home: d.o.Dir, Log: d.log, Fetch: versions.Fetch,
 		Agents: func() map[string][]string {
@@ -39,11 +42,17 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 			if setup.ToolPath(d.o.Dir, setup.Smolvm) != "" && d.Broker.RunsVMs() {
 				used[setup.Smolvm] = nil // what a microVM runs under is seen as it's removed
 			}
+			for _, name := range dev.used(d.Broker.RunsContainers()) {
+				used[name] = nil
+			}
 			return used
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
 			if name == setup.Smolvm {
 				return setup.InstallSmolvm(ctx, so, rep, version)
+			}
+			if isDevTool(name) {
+				return dev.install(ctx, rep, name, version)
 			}
 			return setup.InstallVersion(ctx, so, rep, name, version)
 		},
@@ -60,6 +69,13 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 				}
 				more = []string{working, d.anyTemplate()}
 			}
+			if isDevTool(name) {
+				opts, err := dev.try(ctx, name, bin)
+				if err != nil {
+					return versions.Result{}, err
+				}
+				more = []string{opts}
+			}
 			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin, more...)
 			d.log.Debug("tried "+bin, "said", said)
 			return res, err
@@ -67,6 +83,11 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 		Hold: func(name string) string {
 			if name == setup.Smolvm {
 				if why := smolvmcheck.Hold(d.anyTemplate(), d.o.Dir); why != "" {
+					return why
+				}
+			}
+			if isDevTool(name) {
+				if why := dev.hold(d.ctx); why != "" {
 					return why
 				}
 			}
@@ -84,6 +105,10 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs) *versions.Manager {
 		Prune: func(name string, keep []string) {
 			if name == setup.Smolvm {
 				setup.RemoveSmolvm(d.ctx, so, keep)
+				return
+			}
+			if isDevTool(name) {
+				setup.RemoveDevcontainers(d.ctx, so, name, keep)
 				return
 			}
 			setup.RemoveVersions(so, name, keep)

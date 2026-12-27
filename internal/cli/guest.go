@@ -117,7 +117,14 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		}
 		return exitOK
 	case "check":
-		if len(args) != 3 && (len(args) != 5 || args[1] != setup.Smolvm) {
+		want := 3
+		switch {
+		case len(args) > 1 && args[1] == setup.Smolvm:
+			want = 5
+		case len(args) > 1 && (args[1] == setup.Devcontainer || args[1] == setup.Node):
+			want = 4
+		}
+		if len(args) != want {
 			fmt.Fprint(env.Stderr, guestUsage)
 			return exitUsage
 		}

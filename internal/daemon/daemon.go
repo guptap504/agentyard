@@ -512,6 +512,18 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.ContainerTemplates = &template.Builder{VM: ctr, Disk: check}
 		bcfg.ContainerHarness = sandboxHarness
 		bcfg.ContainerEnv = container.EnvOf(c)
+		bcfg.ContainerTool = func(ctx context.Context, rep *progress.Reporter) ([]broker.Tool, error) {
+			t, err := setup.EnsureDevcontainer(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
+			if err != nil {
+				return nil, fmt.Errorf("setting up the devcontainer CLI: %w", err)
+			}
+			ctr.Use(t.Node, t.Script)
+			tools := []broker.Tool{{Name: setup.Devcontainer, Version: t.Version}}
+			if t.NodeVersion != "" {
+				tools = append(tools, broker.Tool{Name: setup.Node, Version: t.NodeVersion})
+			}
+			return tools, nil
+		}
 	}
 	// isolation: gvisor, when setup installed it and a sandbox runs (P16).
 	var gv *gvisor.CLI
@@ -533,7 +545,7 @@ func Run(ctx context.Context, o Options) error {
 				ctrs = append(ctrs, gv.ForClean())
 			}
 			return d.cleanInputs(vm, smolvm.CacheDir(), ctrs)
-		})
+		}, ctr)
 		bcfg.Versions = d.versions
 	}
 	// Agents an older agentyard started on another server (your default

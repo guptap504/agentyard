@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/driver/fake"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -234,11 +235,74 @@ func TestNewSmolvmDoesntStart(t *testing.T) {
 			}
 			said := false
 			for _, e := range log.take("backend") {
-				said = said || strings.Contains(e.Msg, "smolvm 1.46.0 can't start its microVM here") && strings.Contains(e.Msg, "agents go back to 1.45.1")
+				said = said || strings.Contains(e.Msg, "smolvm 1.46.0 can't start its sandbox here") && strings.Contains(e.Msg, "agents go back to 1.45.1")
 			}
 			if !said {
 				t.Error("it doesn't say so")
 			}
 		})
+	}
+}
+
+// A new devcontainer CLI that can't make an agent's container, twice in a
+// row, gives way to the one before it, and what's said to have started is
+// the one that made it. A start of a container that's there says nothing of
+// either: none made it.
+func TestNewDevcontainerCLIDoesntStart(t *testing.T) {
+	var log eventLog
+	f := &fakeVersions{back: "0.93.0"}
+	t.Cleanup(func() { hn.Use("devcontainer", "") })
+	hn.Use("devcontainer", "0.94.0")
+	ctr, tpl, chn := fake.NewVM(), fake.NewTemplates(), &fake.Harness{}
+	asked := 0
+	h := newHarness(t, withEvents(&log), withContainers(ctr, tpl, chn),
+		withMesh(strings.Replace(testMesh, "backend:  { path: $ROOT/backend", "backend:  { isolation: devcontainer, path: $ROOT/backend", 1)),
+		withVersions(t, f), func(_ *harness, cfg *Config) {
+			cfg.ContainerTool = func(context.Context, *progress.Reporter) ([]Tool, error) {
+				asked++
+				return []Tool{{"devcontainer", hn.InUse("devcontainer", "0.93.0")}, {"node", "26.15.1"}}, nil
+			}
+		})
+	if !h.b.RunsContainers() {
+		t.Error("an agent's in a dev container")
+	}
+	s := h.b.specOf("backend")
+	tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
+	why := errors.New("devcontainer up: SyntaxError: Unexpected token")
+	ctr.Fail["create"] = why // once
+	if err := h.b.Up("backend"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "a failed start", func() bool { h.advance(200 * time.Millisecond); return len(ctr.Creates()) == 1 })
+	if _, failed := f.did(); len(failed) != 0 {
+		t.Fatalf("one failure is the version's: %q", failed)
+	}
+	ctr.Fail["create"] = why
+	h.advance(35 * time.Second)
+	eventually(t, "going back", func() bool { h.advance(200 * time.Millisecond); _, failed := f.did(); return len(failed) == 1 })
+	eventually(t, "idle", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Idle })
+	started, failed := f.did()
+	if !strings.HasPrefix(failed[0], "0.94.0: ") || !slices.Contains(started, "devcontainer 0.93.0") || !slices.Contains(started, "node 26.15.1") || slices.Contains(started, "devcontainer 0.94.0") {
+		t.Errorf("failed %q, started %q", failed, started)
+	}
+	said := false
+	for _, e := range log.take("backend") {
+		said = said || strings.Contains(e.Msg, "devcontainer 0.94.0 can't start its sandbox here") && strings.Contains(e.Msg, "agents go back to 0.93.0")
+	}
+	if !said {
+		t.Error("it doesn't say so")
+	}
+
+	// The container that's there is started without them, and a failure
+	// isn't theirs.
+	was, n := asked, len(started)
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(time.Second)
+	h.up("backend")
+	started, _ = f.did()
+	if asked != was || slices.ContainsFunc(started[n:], func(s string) bool { return strings.HasPrefix(s, "devcontainer") }) {
+		t.Errorf("asked %d times more, started %q", asked-was, started[n:])
 	}
 }

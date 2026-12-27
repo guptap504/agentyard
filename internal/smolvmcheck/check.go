@@ -404,7 +404,7 @@ func (t *try) terminal(m string) error {
 	return t.do("a command gets a terminal", func(ctx context.Context) error {
 		cmd := sys.CommandContext(ctx, t.sm, "machine", "exec", "-it", "--name", m, "--", "sh", "-c", `test -t 0 && test -t 1 && echo "on $(tty)"`)
 		cmd.Env, cmd.Dir = t.env(), t.dir
-		out, err := onTerminal(cmd)
+		out, err := OnTerminal(cmd)
 		if errors.Is(err, errors.ErrUnsupported) {
 			return nil
 		}

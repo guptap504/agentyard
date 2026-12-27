@@ -9,8 +9,8 @@ import (
 	"github.com/creack/pty"
 )
 
-// onTerminal runs cmd on a terminal and returns what it showed.
-func onTerminal(cmd *exec.Cmd) ([]byte, error) {
+// OnTerminal runs cmd on a terminal and returns what it showed.
+func OnTerminal(cmd *exec.Cmd) ([]byte, error) {
 	f, err := pty.Start(cmd)
 	if err != nil {
 		return nil, err

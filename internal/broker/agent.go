@@ -196,7 +196,7 @@ type agent struct {
 	asks        bool
 	vmReset     bool
 	version     string // of its harness, that the last start runs
-	smolvm      string // the one that the last start began with ("": no microVM)
+	tools       []Tool // what the last start ran its sandbox with (none: a dev container that was there, or once it's made)
 	launchFails int    // launches in a row that died before SessionStart
 	continued   bool   // the last launch passed --continue
 	// fresh: the next launch starts a new conversation (no --continue),

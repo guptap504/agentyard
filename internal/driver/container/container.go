@@ -38,8 +38,10 @@ import (
 type CLI struct {
 	Home   string
 	Engine string // the docker or podman binary
-	// Node and Script run the devcontainer CLI (setup installs it).
+	// Node and Script run the devcontainer CLI (setup installs it; Use has
+	// another version of it used).
 	Node, Script string
+	tool         sync.Mutex
 	// Egress is the swap proxy the relays serve egress with. Only the
 	// daemon's driver has one, and only it brings a running sandbox's
 	// relay up: a command's own (status, build, clean) leaves it to the
@@ -79,6 +81,13 @@ func (c *CLI) log() *slog.Logger {
 	return c.Log
 }
 
+// Use has the next containers made with this devcontainer CLI.
+func (c *CLI) Use(node, script string) {
+	c.tool.Lock()
+	defer c.tool.Unlock()
+	c.Node, c.Script = node, script
+}
+
 // run runs the engine, returning stdout; an error carries stderr's gist.
 func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 	return c.runArgv(ctx, append([]string{c.Engine}, args...), nil)
@@ -86,10 +95,13 @@ func (c *CLI) run(ctx context.Context, args ...string) ([]byte, error) {
 
 func (c *CLI) runArgv(ctx context.Context, argv []string, line func(string)) ([]byte, error) {
 	if len(argv) > 0 && argv[0] == "devcontainer" {
-		if c.Node == "" || c.Script == "" {
+		c.tool.Lock()
+		node, script := c.Node, c.Script
+		c.tool.Unlock()
+		if node == "" || script == "" {
 			return nil, errors.New("the devcontainer CLI isn't installed: run agentyard setup (it needs Node.js and npm)")
 		}
-		argv = append([]string{c.Node, c.Script}, argv[1:]...)
+		argv = append([]string{node, script}, argv[1:]...)
 	}
 	cmd := sys.CommandContext(ctx, argv[0], argv[1:]...)
 	var out, errb bytes.Buffer
@@ -228,21 +240,27 @@ func (c *CLI) Create(ctx context.Context, argv []string) error {
 
 // Start starts a container and its relay, and waits for the relay.
 func (c *CLI) Start(ctx context.Context, name string) error {
-	out, err := c.run(ctx, "inspect", "--type", "container", "--format", "{{index .Config.Labels \""+spec.LabelAgent+"\"}}", name)
+	agent, err := c.StartAlone(ctx, name)
 	if err != nil {
 		return err
 	}
-	agent := strings.TrimSpace(string(out))
-	if agent != "" {
+	return c.ensureRelay(name, agent).Wait(ctx, name, 20*time.Second)
+}
+
+// StartAlone starts a container without its relay, and returns its agent.
+func (c *CLI) StartAlone(ctx context.Context, name string) (agent string, err error) {
+	out, err := c.run(ctx, "inspect", "--type", "container", "--format", "{{index .Config.Labels \""+spec.LabelAgent+"\"}}", name)
+	if err != nil {
+		return "", err
+	}
+	if agent = strings.TrimSpace(string(out)); agent != "" {
 		// Rootless Docker: what came into its folders since is shared too.
 		if err := share(ctx, readShared(spec.ContainerDir(c.Home, agent))); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if _, err := c.run(ctx, "start", name); err != nil {
-		return err
-	}
-	return c.ensureRelay(name, agent).Wait(ctx, name, 20*time.Second)
+	_, err = c.run(ctx, "start", name)
+	return agent, err
 }
 
 // share gives a rootless Docker agent's uid its folders (sh nil: none).

@@ -164,8 +164,8 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	to, said := b.otherLayer(a, f, err, p), ""
 	if to != "" {
 		said = notStarting(a, err.Error(), "", to)
-	} else if to = b.otherSmolvm(a, f, whole); to != "" {
-		said = "smolvm " + a.smolvm + " can't start its microVM here (" + oneLine(err.Error(), 200) + "): agents go back to " + to + ", and it's started again with that"
+	} else if t := b.otherTool(a, f, whole); t.Version != "" {
+		to, said = t.Version, t.Name+" "+versionIn(a.tools, t.Name)+" can't start its sandbox here ("+oneLine(err.Error(), 200)+"): agents go back to "+t.Version+", and it's started again with that"
 	}
 	if to != "" {
 		f.permanent, f.reason = false, ""
@@ -283,20 +283,49 @@ func (b *Broker) otherLayer(a *agent, f *startFail, err error, p *spec.Plan) str
 	return b.otherVersion(a, err.Error())
 }
 
-// smolvmTool is smolvm's name where versions are looked after.
+// smolvmTool is smolvm's name where versions are looked after (setup.Smolvm).
 const smolvmTool = "smolvm"
 
-// otherSmolvm says that smolvm couldn't make or start a's microVM twice in a
-// row, and returns the version agents use instead now: "" if the reason isn't
-// the version's (the network, the disk, the memory), or there's none.
-// Callers hold mu.
-func (b *Broker) otherSmolvm(a *agent, f *startFail, err error) string {
-	prev := a.startFail
-	if b.cfg.Versions == nil || a.smolvm == "" || f.permanent || f.step != progress.StepVM || prev == nil || prev.step != f.step ||
-		ofNetwork(err) || disk.IsNoSpace(err) {
-		return ""
+// madeContainer says that what makes dev containers works: it made a's, and
+// has no part in what comes after.
+func (b *Broker) madeContainer(a *agent) {
+	b.mu.Lock()
+	tools := a.tools
+	a.tools = nil
+	b.mu.Unlock()
+	if b.cfg.Versions == nil {
+		return
 	}
-	return b.cfg.Versions.StartFailed(smolvmTool, a.smolvm, err.Error())
+	for _, t := range tools {
+		b.cfg.Versions.Started(t.Name, t.Version)
+	}
+}
+
+// otherTool says that what runs a's sandbox couldn't make or start it twice
+// in a row, and returns the tool whose version agents use instead now: none
+// if the reason isn't a version's (the network, the disk, the memory), or
+// there's no other. Callers hold mu.
+func (b *Broker) otherTool(a *agent, f *startFail, err error) Tool {
+	prev := a.startFail
+	if b.cfg.Versions == nil || f.permanent || f.step != progress.StepVM || prev == nil || prev.step != f.step ||
+		ofNetwork(err) || disk.IsNoSpace(err) {
+		return Tool{}
+	}
+	for _, t := range a.tools {
+		if to := b.cfg.Versions.StartFailed(t.Name, t.Version, err.Error()); to != "" {
+			return Tool{t.Name, to}
+		}
+	}
+	return Tool{}
+}
+
+func versionIn(tools []Tool, name string) string {
+	for _, t := range tools {
+		if t.Name == name {
+			return t.Version
+		}
+	}
+	return ""
 }
 
 // loginRefused reports whether the agent's launch ended because the login

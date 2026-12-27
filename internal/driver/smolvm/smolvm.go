@@ -98,6 +98,8 @@ type CLI struct {
 	// since smolvm refuses a missing mount source. Other mounts (the
 	// project folder) must exist already.
 	Home string
+	// Env is what smolvm runs with; nil is this process's environment.
+	Env []string
 	// Run replaces the real process runner in tests.
 	Run Runner
 	// Disk, if set, is the free-space preflight Create runs first: too
@@ -212,7 +214,7 @@ func (c *CLI) invoke(ctx context.Context, nargs int, args []string, stdin []byte
 
 func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []byte, int, error) {
 	args, dir := socketArgs(runtime.GOOS, args)
-	var env []string // nil: this process's
+	env := c.Env
 	if TestHook != nil {
 		args, env = TestHook(args, os.Environ())
 	}

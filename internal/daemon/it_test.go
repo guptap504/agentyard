@@ -9,11 +9,13 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -21,14 +23,32 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/testkit"
 )
 
+// The daemon starts its own program for an agent's window (agentyard guest
+// window). Here that's this test's binary, which would run every test again,
+// each with a daemon of its own: it's the agentyard AGENTYARD_IT_EXE names.
+func init() {
+	if len(os.Args) < 2 || os.Args[1] != "guest" {
+		return
+	}
+	c := exec.Command(cmp.Or(os.Getenv("AGENTYARD_IT_EXE"), "false"), os.Args[1:]...)
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	_ = c.Run()
+	os.Exit(c.ProcessState.ExitCode() & 0xff)
+}
+
 func TestITLifecycle(t *testing.T) {
 	testkit.RequireIT(t)
+	if os.Getenv("AGENTYARD_IT_EXE") == "" {
+		t.Skip("AGENTYARD_IT_EXE names no agentyard for this machine")
+	}
 	if os.Getenv(claude.EnvTokenFile) == "" {
 		t.Skip("set " + claude.EnvTokenFile)
 	}
@@ -48,7 +68,7 @@ func TestITLifecycle(t *testing.T) {
 	// own that links the shared templates.
 	dir := testkit.ShortDir(t)
 	os.Symlink(filepath.Join(home, "templates"), filepath.Join(dir, "templates"))
-	os.WriteFile(filepath.Join(dir, "mesh.yaml"), []byte("projects:\n  "+name+": { path: "+ws+", model: haiku, windows: { shell: {} } }\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "mesh.yaml"), []byte("projects:\n  "+name+": { path: "+ws+", model: haiku, memory: 2048, windows: { shell: {} } }\n"), 0o600)
 
 	rexDir, _ := os.MkdirTemp("", "smdr-")
 	t.Cleanup(func() { os.RemoveAll(rexDir) })
@@ -66,7 +86,18 @@ func TestITLifecycle(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(rex("api", "call", "server.status"), "instance_id") })
 
 	vm := smolvm.New(dir)
-	t.Cleanup(func() { vm.Delete(context.Background(), name+"-agent") })
+	running := func() bool { // its machine, whose name has this home's prefix
+		ms, _ := vm.List(context.Background())
+		return slices.ContainsFunc(ms, func(m driver.Machine) bool { return m.Labels[spec.LabelAgent] == name && m.Running })
+	}
+	t.Cleanup(func() {
+		ms, _ := vm.List(context.Background())
+		for _, m := range ms {
+			if m.Labels[spec.LabelAgent] == name {
+				vm.Delete(context.Background(), m.Name)
+			}
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
@@ -77,7 +108,15 @@ func TestITLifecycle(t *testing.T) {
 		go func() {
 			done <- Run(dctx, Options{Dir: dir, UserHome: os.Getenv("HOME"), RexServer: addr, TZ: "UTC", Getenv: os.Getenv, Log: &logBuf, GuestBinary: guest})
 		}()
-		waitLong(t, 20*time.Second, func() bool { _, err := control.Dial(ctx, dir); return err == nil })
+		waitLong(t, 20*time.Second, func() bool {
+			select {
+			case err := <-done:
+				t.Fatalf("daemon: %v\n%s", err, logBuf.String())
+			default:
+			}
+			_, err := control.Dial(ctx, dir)
+			return err == nil
+		})
 		return func() {
 			dcancel()
 			if err := <-done; err != nil {
@@ -125,7 +164,7 @@ func TestITLifecycle(t *testing.T) {
 	if st := live[name].State; st != state.Unknown && st != state.Idle {
 		t.Errorf("after a daemon restart: %s", st)
 	}
-	if m, _ := vm.Machine(ctx, name+"-agent"); !m.Running {
+	if !running() {
 		t.Error("the daemon restart stopped the VM")
 	}
 
@@ -134,7 +173,7 @@ func TestITLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	stateIs(state.Stopped, 30*time.Second)
-	if m, _ := vm.Machine(ctx, name+"-agent"); m.Running {
+	if running() {
 		t.Error("stop left the VM running")
 	}
 	if strings.Contains(rex("window", "ls", "-s", name), "agent") {

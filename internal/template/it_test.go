@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/testkit"
 )
@@ -53,23 +55,30 @@ func TestITBuildDefault(t *testing.T) {
 		t.Fatalf("no template: %v", err)
 	}
 
-	// An instance of it has the pinned harness, the agent user and the
-	// baked env, and no login.
+	// An instance of it, with the shared layers, has the harness, the agent
+	// user, and no login.
 	name := fmt.Sprintf("smtest-a-tpl-%d", os.Getpid())
 	t.Cleanup(func() { vm.Delete(context.Background(), name) })
-	if err := vm.Create(ctx, []string{"smolvm", "machine", "create", "--name", name, "--from", p.Template.Path, "-u", "agent", "--allow-host", "api.anthropic.com"}); err != nil {
+	tools, err := s.ToolLayers() // the harness is one, mounted
+	if err != nil {
+		t.Fatal(err)
+	}
+	path, _, _ := layer.PathEnv(tools)
+	argv := []string{"smolvm", "machine", "create", "--name", name, "--from", p.Template.Path, "-u", "agent", "--allow-host", "api.anthropic.com",
+		"-v", filepath.Join(home, layer.Dir) + ":" + layer.Mount + ":ro", "-e", "PATH=" + path}
+	if err := vm.Create(ctx, argv); err != nil {
 		t.Fatal(err)
 	}
 	if err := vm.Start(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	out, err := vm.Output(ctx, name, smolvm.ExecOpts{}, []string{"sh", "-c", `id -un; claude --version; echo "$DISABLE_AUTOUPDATER"; cat ` + Marker + `; ls -a ~ | grep -c claude || true`})
+	out, err := vm.Output(ctx, name, smolvm.ExecOpts{}, []string{"sh", "-c", `id -un; claude --version; cat ` + Marker + `; ls -a ~ | grep -c claude || true`})
 	if err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	t.Logf("instance: %q", lines)
-	if len(lines) < 4 || lines[0] != "agent" || !strings.Contains(lines[1], s.Toolchain.HarnessVersion) || lines[2] != "1" || !strings.HasPrefix(lines[3], "harness=") {
+	if len(lines) < 3 || lines[0] != "agent" || !strings.Contains(lines[1], s.Toolchain.HarnessVersion) || !strings.HasPrefix(lines[2], "harness=") {
 		t.Errorf("instance = %q", lines)
 	}
 	if last := lines[len(lines)-1]; last != "0" {

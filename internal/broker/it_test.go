@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/template"
 	"github.com/guptap504/agentyard/internal/testkit"
@@ -68,6 +70,37 @@ func itTemplate(t *testing.T, p spec.TemplatePlan) {
 	if err := os.Link(have[0], p.Path); err != nil && !os.IsExist(err) {
 		t.Fatal(err)
 	}
+	os.WriteFile(template.ClosedMark(p.Path), []byte("no-net\n"), 0o644) // else it's built again
+	itGuest(t, filepath.Dir(filepath.Dir(p.Path)))
+	layers := filepath.Join(filepath.Dir(filepath.Dir(p.Path)), layer.Dir)
+	if err := os.Symlink(filepath.Join(testkit.ITHome(t), layer.Dir), layers); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
+}
+
+// itGuest puts the guest build in home, where VMs find it.
+func itGuest(t *testing.T, home string) {
+	t.Helper()
+	built, _ := filepath.Abs(filepath.Join("..", "..", "bin", "linux-"+runtime.GOARCH, "agentyard"))
+	os.MkdirAll(filepath.Join(home, "guest"), 0o700)
+	if b, err := os.ReadFile(built); err != nil {
+		t.Skip("no guest build: make guest")
+	} else if err := os.WriteFile(filepath.Join(home, "guest", "agentyard"), b, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// itLauncher has windows run through the agentyard AGENTYARD_IT_EXE names:
+// this test's binary isn't one.
+func itLauncher(t *testing.T) {
+	t.Helper()
+	exe := os.Getenv("AGENTYARD_IT_EXE")
+	if exe == "" {
+		t.Skip("AGENTYARD_IT_EXE names no agentyard for this machine")
+	}
+	prev := spec.HostLauncher
+	spec.HostLauncher = exe
+	t.Cleanup(func() { spec.HostLauncher = prev })
 }
 
 // shellForHarness puts bash where the harness would run.
@@ -80,6 +113,7 @@ func shellForHarness(argv []string) []string {
 
 func TestITTabs(t *testing.T) {
 	testkit.RequireIT(t)
+	itLauncher(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}
@@ -365,6 +399,7 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 	if len(have) == 0 {
 		t.Skip("no template in the IT home: run another IT test first (go test -run IT ./internal/template)")
 	}
+	itGuest(t, filepath.Dir(filepath.Dir(p.Path)))
 	script, err := spec.RexLayerScript(version)
 	if err != nil {
 		t.Fatal(err)
@@ -381,7 +416,7 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 	}
 	exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run()
 	t.Cleanup(func() { exec.Command("smolvm", "machine", "delete", "--name", build, "-f").Run() })
-	create := []string{"machine", "create", "--name", build, "--from", have[0], "-u", "root"}
+	create := []string{"machine", "create", "--name", build, "--from", have[0], "-u", "root", "--allow-host", "pkgs.superlogical.com", "--allow-host", "dl.superlogical.com"}
 	if d := os.Getenv("AGENTYARD_IT_REX_DEB_DIR"); d != "" {
 		create = append(create, "-v", d+":"+spec.RexDebMount+":ro")
 	}
@@ -417,6 +452,7 @@ func itRexTemplate(t *testing.T, p spec.TemplatePlan, version string) {
 // in the restored session with the cut-off block closed.
 func TestITRexVM(t *testing.T) {
 	testkit.RequireIT(t)
+	itLauncher(t)
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}

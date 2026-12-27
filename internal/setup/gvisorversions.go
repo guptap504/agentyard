@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/gvisorcheck"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -33,7 +34,8 @@ func gvisorURL(version, platform string) string {
 
 func init() {
 	t := versions.Tool{Name: spec.GVisorTool, Label: "gVisor", BuiltIn: harness.Release{Version: GVisorVersion, Sums: map[string]string{}},
-		Newest: newestGVisor, How: "with a sandbox made for it", Sure: true, End: gvisorcheck.End}
+		Newest: newestGVisor, Every: 7 * 24 * time.Hour, // there's one every day, of 65 MB
+		How: "with a sandbox made for it", Sure: true, End: gvisorcheck.End}
 	for p, a := range gvisorAssets {
 		t.BuiltIn.Sums[p] = a.SHA
 	}

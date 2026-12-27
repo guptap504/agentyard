@@ -789,3 +789,26 @@ func TestBuiltInAfterAnUpdate(t *testing.T) {
 		}
 	})
 }
+
+// One that's released more often than it's worth is asked for less often.
+func TestAskedWeekly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		asked := 0
+		had := tools
+		defer func() { tools = had }()
+		Keep(Tool{Name: "slow", Label: "Slow", BuiltIn: release("1.0.0"), Every: 7 * 24 * time.Hour,
+			Newest: func(context.Context, harness.Fetch) (harness.Release, error) { asked++; return release("1.0.0"), nil }})
+		w.agents = map[string][]string{"slow": nil}
+		stop := w.run()
+		time.Sleep(6 * 24 * time.Hour)
+		if asked != 1 {
+			t.Errorf("asked %d times in six days", asked)
+		}
+		time.Sleep(2 * 24 * time.Hour)
+		if asked != 2 {
+			t.Errorf("asked %d times in eight days", asked)
+		}
+		stop()
+	})
+}

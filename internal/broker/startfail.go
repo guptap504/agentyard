@@ -183,7 +183,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	if s == nil {
 		s = b.specOf(a.addr)
 	}
-	f.hint = failHint(s, step, a.addr, err)
+	f.hint = failHint(s, step, a.addr, b.inVM(s), err)
 	var ns *disk.ErrNoSpace
 	var nm *sys.ErrNoMemory
 	var fe *foreignVMError

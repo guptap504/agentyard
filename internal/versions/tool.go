@@ -2,6 +2,7 @@ package versions
 
 import (
 	"context"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -16,6 +17,8 @@ type Tool struct {
 	Min     string
 	// Newest asks its publisher (nil: it stays at the built-in version).
 	Newest func(ctx context.Context, get harness.Fetch) (harness.Release, error)
+	// Every is how often it's asked (0: daily).
+	Every time.Duration
 	// How it's tried, for people.
 	How string
 	// Then is when a version that passed is used ("": from agents' next start).
@@ -65,6 +68,13 @@ func (t Tool) then() string {
 		return "agents use it from their next start"
 	}
 	return t.Then
+}
+
+func (t Tool) every() time.Duration {
+	if t.Every == 0 {
+		return lookEvery
+	}
+	return t.Every
 }
 
 // inUse is the version agents use of t.

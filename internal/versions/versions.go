@@ -463,11 +463,11 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		m.change(name, func(r *record) { r.Next, r.Note = now.Add(next), note })
 	}
 	if failed || kept || !harness.Older(use, rel.Version) {
-		wait(lookEvery, "")
+		wait(in.every(), "")
 		return
 	}
 	if passed { // once is enough
-		m.change(name, func(r *record) { r.use(in, rel); r.Next = now.Add(lookEvery) })
+		m.change(name, func(r *record) { r.use(in, rel); r.Next = now.Add(in.every()) })
 		m.prune(name)
 		return
 	}
@@ -515,13 +515,13 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 			if r.InUse.Version == "" { // the next agentyard may have rel built in
 				r.InUse = in.BuiltIn
 			}
-			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(lookEvery)
+			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(in.every())
 		})
 	default:
 		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: "+in.then(), "took", res.Took.Round(time.Second).String())
 		q.report().OK(name, in.Label+" "+v+" passed its checks here: "+in.then(), nil)
 		m.change(name, func(r *record) {
-			r.Failed, r.Next = nil, now.Add(lookEvery)
+			r.Failed, r.Next = nil, now.Add(in.every())
 			r.remember(rel)
 			if !r.Kept { // the user may have chosen one meanwhile
 				r.use(in, rel)

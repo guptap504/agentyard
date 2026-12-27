@@ -118,6 +118,10 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	a := b.agents[addr]
 	inVM := a != nil && a.vmRex != nil
 	host := a != nil && b.unisolated(a.spec)
+	hint := "agentyard log --agent " + addr
+	if a == nil || b.inVM(a.spec) {
+		hint = "smolvm machine ls shows the VM; smolvm machine stop --name " + vm + " stops it"
+	}
 	b.mu.Unlock()
 	if inVM {
 		// rex: vm: the session lives on the VM's own server, so look at it
@@ -196,7 +200,7 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	}
 	rep := progress.NewReporter(b.sink(), addr, progress.OpStop, b.clk.Now)
 	if err != nil {
-		rep.Fail(progress.StepStopped, msg, err, "smolvm machine ls shows the VM; smolvm machine stop --name "+vm+" stops it", detail)
+		rep.Fail(progress.StepStopped, msg, err, hint, detail)
 	} else {
 		rep.OK(progress.StepStopped, msg, detail)
 	}

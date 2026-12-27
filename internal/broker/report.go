@@ -165,8 +165,9 @@ func egressMsg(hosts []string) string {
 	return fmt.Sprintf("egress: %s and %d more", strings.Join(hosts[:4], ", "), len(hosts)-4)
 }
 
-// failHint is the next command to run after a start failed at step.
-func failHint(s *spec.Spec, step, addr string, err error) string {
+// failHint is the next command to run after a start failed at step; vm: in
+// a microVM.
+func failHint(s *spec.Spec, step, addr string, vm bool, err error) string {
 	switch {
 	case errors.Is(err, creds.ErrNoLogin):
 		return statusText(s, func(t hn.StatusText) string { return t.NoLoginHint }, "log in to its harness on the host once (agentyard reuses that login)") + ", then agentyard up " + addr
@@ -179,7 +180,9 @@ func failHint(s *spec.Spec, step, addr string, err error) string {
 	case progress.StepCreds:
 		return "check auth in mesh.yaml (agentyard spec " + addr + "); agentyard log --agent " + addr
 	case progress.StepVM:
-		return "agentyard log --agent " + addr + "; smolvm machine ls shows the VM"
+		if vm {
+			return "agentyard log --agent " + addr + "; smolvm machine ls shows the VM"
+		}
 	case progress.StepRex:
 		if err != nil && strings.Contains(err.Error(), "limit reached") { // Rex's own words: 64 windows in a session
 			return "close some of its tabs: Rex has room for no more windows in its session"

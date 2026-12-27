@@ -139,14 +139,18 @@ func TestPartsBreakAlone(t *testing.T) {
 		show func(*Rig)
 		say  string
 	}{
-		"pane":     {func(r *Rig) { r.Go("api"); r.App.ShowPane("api", app.Canvas) }, "The canvas hit a bug and stopped."},
-		"screen":   {func(r *Rig) { r.App.Show(app.View{Kind: app.Peers}) }, "The peers view hit a bug and stopped."},
-		"header":   {func(r *Rig) { r.App.Show(app.View{Kind: app.Peers}) }, "The peers view hit a bug"},
-		"strip":    {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
-		"tools":    {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
-		"over":     {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
-		"foot":     {func(*Rig) {}, "The peers view hit a bug"},
-		"settings": {func(r *Rig) { r.App.Settings.Set(true) }, "This section hit a bug and stopped."},
+		"pane":   {func(r *Rig) { r.Go("api"); r.App.ShowPane("api", app.Canvas) }, "The canvas hit a bug and stopped."},
+		"screen": {func(r *Rig) { r.App.Show(app.View{Kind: app.Peers}) }, "The peers view hit a bug and stopped."},
+		"header": {func(r *Rig) { r.App.Show(app.View{Kind: app.Peers}) }, "The peers view hit a bug"},
+		"strip":  {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
+		"tools":  {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
+		"over":   {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
+		"foot":   {func(*Rig) {}, "The peers view hit a bug"},
+		"settings": {func(r *Rig) {
+			r.App.Settings.Set(true)
+			r.Settle()
+			r.Scroll(ui.Point{X: 660, Y: 420}, 0, 5000) // the features' own are the last
+		}, "This section hit a bug and stopped."},
 	}
 	for name, p := range places {
 		for _, how := range []string{"binding", "draw", "measure", "later", "after frame", "making"} {

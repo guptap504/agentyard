@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -23,9 +24,7 @@ import (
 // It changes when a computer's user says so (useLogins), or when the one
 // it was stops forwarding or is removed.
 
-// lendersFile keeps it over restarts.
-const lendersFile = "lenders.json"
-
+// config.LendersFile keeps it over restarts.
 type lenders struct {
 	// Computer is the one a user chose for every harness it has a login of
 	// ("": none did).
@@ -39,7 +38,7 @@ func (d *Daemon) withLenders(do func(l *lenders)) {
 	m := d.Broker.Mesh()
 	d.fwd.mu.Lock()
 	defer d.fwd.mu.Unlock()
-	file := filepath.Join(d.o.Dir, lendersFile)
+	file := filepath.Join(d.o.Dir, config.LendersFile)
 	l := d.fwd.lenders
 	if l == nil {
 		l = &lenders{}

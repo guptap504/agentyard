@@ -171,7 +171,7 @@ func TestLenderFromBefore(t *testing.T) {
 	}
 	l.stopB()
 	time.Sleep(300 * time.Millisecond)
-	if err := os.Remove(filepath.Join(l.homeB, lendersFile)); err != nil {
+	if err := os.Remove(filepath.Join(l.homeB, config.LendersFile)); err != nil {
 		t.Fatal(err)
 	}
 	l.startB()

@@ -328,7 +328,7 @@ func (a *App) Requests(feature string) []Request {
 	case "system":
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":
-		return []Request{Asked(a.Settings)}
+		return []Request{Asked(a.Settings), Asked(a.ImportSettings)}
 	case "editor":
 		return []Request{Asked(a.Recovered)}
 	}

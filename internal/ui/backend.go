@@ -6,10 +6,12 @@ package ui
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/backup"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/gitguard"
@@ -169,6 +171,13 @@ type Backend interface {
 	// use, now: its own binary with the user's own login there. Its
 	// default isn't in them.
 	Models(ctx context.Context, host, harness string) ([]Choice, error)
+	// Backup is agentyard's settings, to save in a file, with the app's own
+	// choices beside them. ImportPlan says what importing one changes here,
+	// and Import does it: takeID when this computer takes the place of the
+	// one it's from (package backup). app is kept with what it replaces.
+	Backup(app json.RawMessage) (*backup.Backup, error)
+	ImportPlan(ctx context.Context, b *backup.Backup) (backup.Plan, error)
+	Import(ctx context.Context, b *backup.Backup, takeID bool, app json.RawMessage) (backup.Done, error)
 	// ForwardLogin turns forwarding this machine's logins to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error

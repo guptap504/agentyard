@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/backup"
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -97,6 +99,9 @@ type Mesh struct {
 	// Removals is what removing each agent takes with it.
 	Removals map[string]ui.Removal
 	Seen     string // where logins are, as last written (SignInSeen)
+	// Dir is a user's home folder on the disk whose .agentyard the settings
+	// that are backed up and imported are in; "": they can't be.
+	Dir string
 }
 
 var (
@@ -501,6 +506,35 @@ func (f *Fake) RestartDaemon(ctx context.Context) (string, error) {
 		return nil
 	})
 	return "restarted the daemon; agents kept running", err
+}
+
+func (f *Fake) Backup(app json.RawMessage) (b *backup.Backup, err error) {
+	return b, f.do(context.Background(), "Backup", "", func(m *Mesh) error {
+		if m.Dir == "" {
+			return errors.New("mesh.yaml can't be read")
+		}
+		b, err = backup.Make(backup.Source{Home: filepath.Join(m.Dir, ".agentyard"), UserHome: m.Dir, Version: "1.0.0", Computer: "old-mac", App: app}, time.Now())
+		return err
+	})
+}
+
+func (f *Fake) ImportPlan(ctx context.Context, b *backup.Backup) (p backup.Plan, err error) {
+	return p, f.do(ctx, "ImportPlan", "", func(m *Mesh) error {
+		p, err = b.Plan(filepath.Join(m.Dir, ".agentyard"), m.Dir)
+		for _, c := range m.Snap.Cards {
+			if c.Host == nil && ui.Running(c) {
+				p.Running = append(p.Running, c.Address)
+			}
+		}
+		return err
+	})
+}
+
+func (f *Fake) Import(ctx context.Context, b *backup.Backup, takeID bool, app json.RawMessage) (d backup.Done, err error) {
+	return d, f.do(ctx, "Import", fmt.Sprint(takeID), func(m *Mesh) error {
+		d, err = b.Import(filepath.Join(m.Dir, ".agentyard"), m.Dir, takeID, app, time.Now())
+		return err
+	})
 }
 
 func (f *Fake) Recheck(ctx context.Context) (string, error) {

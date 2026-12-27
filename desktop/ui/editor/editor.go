@@ -66,6 +66,11 @@ func New(a *app.App, git Side) app.Feature {
 		left: ui.NewSignalFunc[[]*lost](nil, nil)}
 	e.offer()
 	app.On(a, func(ev core.SnapshotChanged) { e.took(ev.Snapshot) })
+	app.On(a, func(core.PrefsChanged) {
+		e.setWrap(core.Pref(a.Core, "editor-wrap", false))
+		e.minimap.Set(core.Pref(a.Core, "editor-minimap", false))
+		e.side.Set(core.Pref(a.Core, "editor-side", float32(sideWidth)))
+	})
 	return app.Feature{
 		Name: "editor",
 		Panes: map[app.Pane]app.PaneOf{app.Editor: {

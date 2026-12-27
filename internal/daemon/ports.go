@@ -50,6 +50,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/ports"
@@ -755,7 +756,7 @@ type savedForward struct {
 	Local int    `json:"local"`
 }
 
-func (m *portsMgr) file() string { return filepath.Join(m.d.o.Dir, "forwards.json") }
+func (m *portsMgr) file() string { return filepath.Join(m.d.o.Dir, config.ForwardsFile) }
 
 func (m *portsMgr) load() {
 	b, err := os.ReadFile(m.file())

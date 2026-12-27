@@ -47,6 +47,7 @@ func NewComputer(a *app.App, m *Machine) {
 					}
 				})
 				kit.Button(kit.Outline, kit.MD, icon.AddMachine, "Use another machine…", func() { a.AddMachine.Set(&app.AddMachine{}) })
+				kit.Button(kit.Outline, kit.MD, icon.FolderOpen, "Import settings…", a.PickBackup).Tooltip("From a backup that Settings made, on this computer or another")
 			})
 		})
 		ui.Dynamic(func() {

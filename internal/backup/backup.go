@@ -269,7 +269,7 @@ func open(path string) (*Backup, error) {
 	if json.Unmarshal(m, &b.Manifest) != nil {
 		return nil, errNone
 	}
-	b.Agentyard, b.Computer = oneWord(b.Agentyard), config.CleanName(b.Computer)
+	b.Agentyard, b.Computer = oneWord(b.Agentyard), cmp.Or(config.CleanName(b.Computer), "another computer")
 	for j, f := range z.File {
 		if j == i {
 			continue

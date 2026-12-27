@@ -37,8 +37,15 @@ type Changes struct {
 
 // New is the pane.
 func New(a *app.App) *Changes {
-	return &Changes{a: a, repos: map[string]*repo{}, drafts: map[string]string{},
-		unified: ui.NewSignal(core.Pref(a.Core, "diff-unified", false)), wrap: ui.NewSignal(core.Pref(a.Core, "diff-wrap", false))}
+	c := &Changes{a: a, repos: map[string]*repo{}, drafts: map[string]string{}, unified: ui.NewSignal(false), wrap: ui.NewSignal(false)}
+	c.readPrefs()
+	app.On(a, func(core.PrefsChanged) { c.readPrefs() })
+	return c
+}
+
+func (c *Changes) readPrefs() {
+	c.unified.Set(core.Pref(c.a.Core, "diff-unified", false))
+	c.wrap.Set(core.Pref(c.a.Core, "diff-wrap", false))
 }
 
 // selection is the diff on screen: a file's staged change (HEAD to the

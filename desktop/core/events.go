@@ -52,6 +52,9 @@ type (
 		Mode   KeepAwake
 		Reason string
 	}
+	// PrefsChanged: an import put other choices in place of the app's: read
+	// each Pref again.
+	PrefsChanged struct{}
 )
 
 func (SnapshotChanged) event() {}
@@ -66,6 +69,7 @@ func (HostProgress) event()    {}
 func (Stopping) event()        {}
 func (UpdateChanged) event()   {}
 func (AwakeChanged) event()    {}
+func (PrefsChanged) event()    {}
 
 type subscribers struct {
 	mu   sync.Mutex

@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -95,6 +96,7 @@ type App struct {
 	StopAgentyard   *ui.Signal[bool]           // system
 	Shortcuts       *ui.Signal[bool]           // system
 	Settings        *ui.Signal[bool]           // settings: the app's own
+	ImportSettings  *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
 	Palette         *ui.Signal[bool]           // the shell
 	Switcher        *ui.Signal[bool]           // the shell
 	Files           *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
@@ -213,15 +215,15 @@ func New(o Options) *App {
 		Core: c, Sys: c.System(), Keys: o.Keys, opts: o,
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
-		Dark: ui.NewSignal(false), Theme: ui.NewSignal(c.Theme()), TermDark: ui.NewSignal(core.Pref(c, "terminal-dark", false)),
-		TermSize: ui.NewSignal(min(MaxTermSize, max(MinTermSize, core.Pref(c, "terminal-size", TermSize)))), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil),
-		Sidebar: ui.NewSignal(core.Pref(c, "sidebar", true)), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
-		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"})),
+		Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil),
+		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake()}),
+		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
+	a.readPrefs()
 	a.Recovered, a.Recovery = ui.NewSignal(false), o.Recovery
 	if a.Recovery == nil {
 		a.Recovery = recovery.Open("")
@@ -236,6 +238,47 @@ func New(o Options) *App {
 	return a
 }
 
+// readPrefs takes the user's choices as they're kept, at first and after an
+// import.
+func (a *App) readPrefs() {
+	c := a.Core
+	a.Theme.Set(c.Theme())
+	a.TermDark.Set(core.Pref(c, "terminal-dark", false))
+	a.TermSize.Set(min(MaxTermSize, max(MinTermSize, core.Pref(c, "terminal-size", TermSize))))
+	a.Sidebar.Set(core.Pref(c, "sidebar", true))
+	a.Launcher.Set(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"}))
+}
+
+// Import is a backup of settings that was read, and what importing it would
+// do.
+type Import struct {
+	From *core.Backup
+	Plan core.ImportPlan
+}
+
+// PickBackup asks for a backup's file, and then whether to import it.
+func (a *App) PickBackup() {
+	over := kit.TopDialog()
+	Go(a, func() (*Import, error) {
+		files, err := a.Sys.PickFiles("A backup of agentyard's settings", "", false)
+		if err != nil || len(files) == 0 {
+			return nil, err
+		}
+		b, p, err := a.Core.OpenBackup(files[0])
+		return &Import{b, p}, err
+	}, func(i *Import, err error) {
+		if err != nil {
+			a.Fail("Importing settings", err)
+		} else if i != nil {
+			a.CloseToast("act:Importing settings")
+			a.question(over, "import", "A backup to import", func() {
+				a.Settings.Set(false) // one dialog at a time
+				a.ImportSettings.Set(i)
+			}, func() {})
+		}
+	})
+}
+
 // Start follows core's events and starts the features. Core's Run may come
 // before or after.
 func (a *App) Start() {
@@ -245,6 +288,7 @@ func (a *App) Start() {
 	On(a, func(e core.TabStateChanged) { a.soon("tabs ", e.Agent, a.readTabs) })
 	On(a, func(e core.AwakeChanged) { a.Awake.Set(e) })
 	On(a, func(e core.UpdateChanged) { a.Update.Set(e.Update) })
+	On(a, func(core.PrefsChanged) { a.readPrefs() })
 	for _, f := range a.Features {
 		if f.Start != nil {
 			f.Start()

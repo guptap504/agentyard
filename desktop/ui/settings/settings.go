@@ -7,6 +7,7 @@ import (
 	"errors"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -18,6 +19,12 @@ import (
 func New(a *app.App) app.Feature {
 	return app.Feature{Name: "settings", Overlay: func() {
 		kit.Dialog{Title: "Settings", Width: 560, Body: func() { body(a) }}.Show(a.Settings)
+		importDialog(a)
+	}, Commands: func() []app.Command {
+		return []app.Command{
+			{ID: "backup", Title: "Back up settings…", Words: "export save copy agents machines file", Icon: icon.Save, Run: func() { back(a) }},
+			{ID: "import", Title: "Import settings…", Words: "restore backup load new computer file", Icon: icon.FolderOpen, Run: a.PickBackup},
+		}
 	}}
 }
 
@@ -106,6 +113,12 @@ func body(a *app.App) {
 			rec.Label("The launcher's shortcut")
 		})
 	})
+	section(a, icon.Save, "Backup", "Your agents, machines, links and the choices here in one file, for when this computer is erased or you get another. Not in it: "+core.NotInBackup+".", func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(8)).Children(func() {
+			kit.Button(kit.Outline, kit.SM, icon.Save, "Back up settings…", func() { back(a) })
+			kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "Import settings…", a.PickBackup)
+		})
+	})
 	for _, f := range a.Features {
 		if f.Settings != nil {
 			a.Part("This section", app.RoomSection, f.Settings)
@@ -115,23 +128,23 @@ func body(a *app.App) {
 
 // line says where the updater is.
 func line(u core.UpdateInfo, now time.Time) string {
-	s := "This is agentyard " + u.Current
+	out := "This is agentyard " + u.Current
 	switch {
 	case u.Installed:
-		return s + "; a newer one runs once the app restarts."
+		return out + "; a newer one runs once the app restarts."
 	case u.Available != "":
-		return s + "; " + u.Available + " is available."
+		return out + "; " + u.Available + " is available."
 	case u.Checked.IsZero():
-		return s + "."
+		return out + "."
 	}
 	d := now.Sub(u.Checked)
 	switch {
 	case d < 2*time.Minute:
-		return s + ", the latest as of now."
+		return out + ", the latest as of now."
 	case d < 2*time.Hour:
-		return s + ", the latest " + kit.Plural(int(d/time.Minute), "minute") + " ago."
+		return out + ", the latest " + kit.Plural(int(d/time.Minute), "minute") + " ago."
 	case d < 48*time.Hour:
-		return s + ", the latest " + kit.Plural(int(d/time.Hour), "hour") + " ago."
+		return out + ", the latest " + kit.Plural(int(d/time.Hour), "hour") + " ago."
 	}
-	return s + ", the latest on " + u.Checked.Format("2 January") + "."
+	return out + ", the latest on " + u.Checked.Format("2 January") + "."
 }

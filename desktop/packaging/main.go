@@ -6,6 +6,7 @@
 //	go run ./packaging check-version v0.9.0      a release's tag
 //	go run ./packaging check-release 0.9.0 DIR   a release's files, before they go out
 //	go run ./packaging sign agentyard.app        mygo.json's macos.signCommand
+//	go run ./packaging update                    newest Go, modules and actions (make update)
 //
 // build compiles the agentyard command for the app and for the machines and
 // VMs it sets up, puts them where the app and the daemon look for them, and
@@ -61,13 +62,15 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: packaging build|check-version|check-release|sign …")
+		return errors.New("usage: packaging build|check-version|check-release|sign|update …")
 	}
 	switch cmd, a := args[0], args[1:]; {
 	case cmd == "build":
 		return build(a)
 	case cmd == "sign" && len(a) == 1:
 		return sign(a[0])
+	case cmd == "update" && len(a) == 0:
+		return toNewest("..", fetch)
 	case cmd == "check-version" && len(a) == 1:
 		return checkVersion(a[0], os.DirFS(".."))
 	case cmd == "check-release" && len(a) == 2:

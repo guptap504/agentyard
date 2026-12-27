@@ -6,15 +6,15 @@ require (
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/BurntSushi/toml v1.6.0
 	github.com/a2aproject/a2a-go/v2 v2.9.0
-	github.com/coder/websocket v1.8.14
+	github.com/coder/websocket v1.8.17
 	github.com/creack/pty v1.1.24
 	github.com/google/go-containerregistry v0.22.1
 	github.com/hashicorp/yamux v0.1.2
-	github.com/klauspost/compress v1.19.2
+	github.com/klauspost/compress v1.21.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/ulikunitz/xz v0.5.18
-	go.yaml.in/yaml/v3 v3.0.4
-	golang.org/x/crypto v0.57.0
+	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/crypto v0.62.0
 	golang.org/x/crypto/x509roots/fallback v0.0.0-20261222204925-9fdfd382df7f
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0

@@ -140,7 +140,6 @@ func TestTwoComputersForwardTheirLogins(t *testing.T) {
 
 	// Over a restart, with the first there before it.
 	l.stopB()
-	time.Sleep(300 * time.Millisecond)
 	l.startB()
 	l.link(true)
 	if v := l.ask("copilot"); v != "0c" {
@@ -170,7 +169,6 @@ func TestLenderFromBefore(t *testing.T) {
 		t.Fatal(err)
 	}
 	l.stopB()
-	time.Sleep(300 * time.Millisecond)
 	if err := os.Remove(filepath.Join(l.homeB, config.LendersFile)); err != nil {
 		t.Fatal(err)
 	}

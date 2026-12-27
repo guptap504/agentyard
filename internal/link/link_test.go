@@ -690,6 +690,25 @@ func TestCardsAndLinkState(t *testing.T) {
 	}
 }
 
+func TestNoSessionAfterTheEnd(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	p.cancel()
+	waitUntil(t, 5*time.Second, "both to stop", func() bool {
+		a, _ := p.a.Up("b")
+		b, _ := p.b.Up("a")
+		return !a && !b
+	})
+	// One that's on its way in as b stops: a took it for a link.
+	ended := make(chan struct{})
+	go func() { _, _ = p.a.dialOnce(context.Background(), p.a.peer("b")); close(ended) }()
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("a session with one that stopped goes on")
+	}
+}
+
 func TestNewestHelloWins(t *testing.T) {
 	p := newPair(t, nil, nil)
 	p.up(t)

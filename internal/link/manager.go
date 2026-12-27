@@ -126,6 +126,8 @@ func (o *Options) defaults() {
 	}
 }
 
+var errStopping = errors.New("the daemon is shutting down")
+
 // Manager keeps this daemon's links: one dial loop per host with a URL,
 // sessions the other hosts open, and each host's outbox.
 type Manager struct {
@@ -136,6 +138,7 @@ type Manager struct {
 	cardsKick   chan struct{}
 
 	mu    sync.Mutex
+	over  bool // Run ended: no session starts any more
 	peers map[string]*peer
 	ids   map[string]string // host name → host id, as last seen
 
@@ -211,6 +214,7 @@ func (m *Manager) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			m.mu.Lock()
+			m.over = true
 			var open []*session
 			for _, p := range m.peers {
 				if p.cur != nil {
@@ -219,7 +223,7 @@ func (m *Manager) Run(ctx context.Context) {
 			}
 			m.mu.Unlock()
 			for _, s := range open {
-				s.close(errors.New("the daemon is shutting down"))
+				s.close(errStopping)
 			}
 			return
 		case <-t.C:
@@ -615,6 +619,11 @@ func (m *Manager) dialer(h Hello) (p *peer, other bool) {
 // then starts its keepalive and outbox pump and sends our cards.
 func (m *Manager) register(p *peer, s *session, hostID, inc, theirName string, b Build) {
 	m.mu.Lock()
+	if m.over { // it said hello as we stopped: nobody would close it, and the other end took it for a link
+		m.mu.Unlock()
+		s.close(errStopping)
+		return
+	}
 	old := p.cur
 	p.cur, p.since, p.lastErr, p.build = s, time.Now(), "", b
 	p.sessions++

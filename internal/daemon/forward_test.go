@@ -34,7 +34,7 @@ type lender struct {
 	tmp          string
 	homeA, homeB string
 	a, b         *testDaemon
-	stopB        context.CancelFunc
+	stopB        func()
 
 	mu   sync.Mutex
 	env  map[string]string // the user's environment on a
@@ -118,13 +118,23 @@ func (l *lender) reload(d *testDaemon) {
 
 func (l *lender) startB() {
 	ctx, cancel := context.WithCancel(l.ctx)
-	l.stopB = cancel
 	user := filepath.Join(l.tmp, "user-b")
 	l.b = startTestDaemonWith(l.t, ctx, l.tmp, l.homeB, LinkOptions{}, func(o *Options) {
 		o.UserHome, o.Run = user, noKeychain
 		o.UserEnv = func(string) string { return "" }
 		o.Getenv = o.UserEnv
 	}, fake.NewRex())
+	ended := l.b.ended
+	l.stopB = func() {
+		l.t.Helper()
+		cancel()
+		select {
+		case <-ended:
+		case <-time.After(15 * time.Second):
+			l.t.Fatal("b doesn't stop")
+		}
+	}
+	l.t.Cleanup(cancel)
 }
 
 // noKeychain is a machine whose Keychain, gh and shells have nothing.

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,7 +29,11 @@ func TestMain(m *testing.M) {
 	case engineDir() != "":
 		err = engine(os.Args[1:])
 	default:
-		os.Exit(m.Run())
+		code := m.Run()
+		if built != "" {
+			_ = os.RemoveAll(built)
+		}
+		os.Exit(code)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -135,8 +140,33 @@ type world struct {
 	dir, engine, node string
 }
 
-func newWorld(t *testing.T) *world {
+// withRace: these tests run with the race detector.
+var withRace bool
+
+// standIn is this test's program, which plays the CLI and the engine: a check
+// starts them hundreds of times, and with the race detector in it each start
+// takes a second. So those are built without.
+var standIn = sync.OnceValues(func() (string, error) {
 	self, err := os.Executable()
+	if err != nil || !withRace {
+		return self, err
+	}
+	dir, err := os.MkdirTemp("", "devcheck-*")
+	if err != nil {
+		return "", err
+	}
+	built = dir
+	bin := filepath.Join(dir, "standin")
+	if out, err := exec.Command("go", "test", "-race=false", "-c", "-o", bin, ".").CombinedOutput(); err != nil {
+		return "", fmt.Errorf("building the stand-in: %w: %s", err, out)
+	}
+	return bin, nil
+})
+
+var built string // standIn's folder
+
+func newWorld(t *testing.T) *world {
+	self, err := standIn()
 	if err != nil {
 		t.Fatal(err)
 	}

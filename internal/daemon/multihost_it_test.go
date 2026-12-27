@@ -395,6 +395,7 @@ type testDaemon struct {
 	d      *Daemon
 	log    *syncBuffer
 	agents *autoAgents
+	ended  chan struct{} // closed once Run returned
 }
 
 // startTestDaemon runs a daemon on home with fake drivers and auto-playing
@@ -423,7 +424,7 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 			tpl.Build(context.Background(), spec.TemplatePlan{Hash: s.TemplateHash()})
 		}
 	}
-	td := &testDaemon{log: &syncBuffer{}}
+	td := &testDaemon{log: &syncBuffer{}, ended: make(chan struct{})}
 	ready := make(chan *Daemon, 1)
 	td.agents = &autoAgents{t: t, ctx: ctx, rex: rex, blocks: map[string]string{}, hold: map[string]bool{}, held: map[string][]chan struct{}{}, prompts: map[string][]string{}}
 	rex.OnLaunch = td.agents.onLaunch
@@ -439,7 +440,9 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 			Started: func(d *Daemon) { ready <- d },
 		}
 		set(&o)
-		done <- Run(dctx, o)
+		err := Run(dctx, o)
+		close(td.ended)
+		done <- err
 	}()
 	select {
 	case td.d = <-ready:

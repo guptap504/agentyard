@@ -4,6 +4,8 @@
 #            make linux windows            the builds `agentyard host add` copies
 #            make desktop                  the app, to run from here (desktop-run)
 #   package  cd desktop && go run ./packaging build -version 0.9.0   (desktop/README.md)
+#   update   make update                   newest Go, Go modules and actions, tested:
+#            once a month or so, then a release
 #   release  push a tag v<version>: .github/workflows/release.yml packages
 #            every platform, signs, tests the Windows setup and publishes
 #
@@ -15,7 +17,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check canvas canvas-check test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check canvas canvas-check update test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -71,6 +73,14 @@ desktop-check: canvas
 	cd desktop && for t in darwin/arm64 linux/amd64 windows/amd64; do \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go build -o /dev/null ./... && \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go vet . ./ui/shell ./native && echo "$$t ok" || exit 1; done
+
+# What agentyard is built from, at its newest, and tested. The rest (coding
+# agents, smolvm, gVisor, Rex, the devcontainer CLI) looks after itself on each
+# machine. It leaves changed files, to look at and commit.
+update:
+	cd desktop && go run ./packaging update
+	$(MAKE) vet test desktop-check
+	git status --short
 
 vet:
 	go vet ./...

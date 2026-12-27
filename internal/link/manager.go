@@ -17,6 +17,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/listen"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -57,6 +58,12 @@ type Local interface {
 	// PeerCards is the host's shared cards (Trace.Local and Task.Local
 	// filled in), after every snapshot and change.
 	PeerCards(host string, cards []Card)
+	// Agents are the names of this host's own agents, which a host that
+	// dialled in is told; PeerAgents those of one this host dials, after
+	// every snapshot. all is false for a host too old to say: those are
+	// the ones it shares.
+	Agents() []string
+	PeerAgents(host string, names []string, all bool)
 	// LinkChanged says a host's link came up or went down.
 	LinkChanged(host string, up bool)
 	// Acked is a durable message's ack; Failed is one the host refused
@@ -161,9 +168,10 @@ type peer struct {
 	inVer int64
 	in    map[string]Card
 
-	outVer   int64 // ours, as last sent on cur
-	sent     map[string]string
-	snapping bool
+	sentAgents []string // ours, as last sent on cur
+	outVer     int64    // ours, as last sent on cur
+	sent       map[string]string
+	snapping   bool
 }
 
 // New makes a Manager; Run and Serve start it.
@@ -1152,7 +1160,7 @@ func (m *Manager) outCards(p *peer) []Card {
 
 // snapshotFor is the full set for p, recorded as sent.
 func (m *Manager) snapshotFor(p *peer, s *session) Cards {
-	cards := m.outCards(p)
+	cards, agents := m.outCards(p), m.outAgents(s)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if p.cur == s {
@@ -1161,8 +1169,20 @@ func (m *Manager) snapshotFor(p *peer, s *session) Cards {
 		for _, c := range cards {
 			p.sent[c.Name] = cardJSON(c)
 		}
+		p.sentAgents = agents
 	}
-	return Cards{Incarnation: m.incarnation, Version: p.outVer, Cards: orCards(cards)}
+	return Cards{Incarnation: m.incarnation, Version: p.outVer, Cards: orCards(cards), Agents: agents}
+}
+
+// outAgents are the names of our agents for the other end of s, if that is
+// this host's own user.
+func (m *Manager) outAgents(s *session) []string {
+	if s == nil || s.dialed {
+		return nil
+	}
+	names := append([]string{}, m.o.Local.Agents()...)
+	slices.Sort(names)
+	return names
 }
 
 func orCards(c []Card) []Card {
@@ -1194,13 +1214,13 @@ func (m *Manager) sendChanges(p *peer) {
 	if s == nil {
 		return
 	}
-	cards := m.outCards(p)
+	cards, agents := m.outCards(p), m.outAgents(s)
 	m.mu.Lock()
 	if p.cur != s {
 		m.mu.Unlock()
 		return
 	}
-	same := p.sent != nil && len(p.sent) == len(cards)
+	same := p.sent != nil && len(p.sent) == len(cards) && slices.Equal(p.sentAgents, agents)
 	for _, c := range cards {
 		if _, ok := p.sent[c.Name]; !ok {
 			same = false
@@ -1269,8 +1289,21 @@ func (m *Manager) applySnapshot(p *peer, c Cards) {
 		p.in[card.Name] = card
 	}
 	cards := m.inCards(p)
+	dialed := p.cur != nil && p.cur.dialed
 	m.mu.Unlock()
 	m.o.Local.PeerCards(p.name, cards)
+	if !dialed {
+		return
+	}
+	names, all := c.Agents, c.Agents != nil
+	if !all {
+		for _, card := range c.Cards {
+			if card.Kind == string(spec.KindProject) {
+				names = append(names, card.Name)
+			}
+		}
+	}
+	m.o.Local.PeerAgents(p.name, names, all)
 }
 
 func (m *Manager) applyChange(p *peer, s *session, c CardChange) {

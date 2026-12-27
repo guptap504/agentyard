@@ -188,6 +188,10 @@ type Cards struct {
 	Incarnation string `json:"incarnation"`
 	Version     int64  `json:"version"`
 	Cards       []Card `json:"cards"`
+	// Agents are all the host's own agents, also one whose settings don't
+	// resolve and which has no card: for the host's own user only (null:
+	// not said).
+	Agents []string `json:"agents"`
 }
 
 // CardChange is one change (MethodCard).

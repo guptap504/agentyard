@@ -46,6 +46,8 @@ type fakeLocal struct {
 	steps     []string      // host: agent step status
 	noLogin   bool          // Login refuses, and Forwards says no
 	slowYes   time.Duration // Forwards takes this long to say yes
+	agents    []string      // this host has
+	has       []string      // host: what it said it has (PeerAgents)
 	asked     int           // how often Forwards was called
 	told      []string      // host: what it said of its logins (Forwarding)
 	cards     []Card
@@ -174,6 +176,18 @@ func (f *fakeLocal) PeerCards(host string, cards []Card) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.peerCards[host] = cards
+}
+
+func (f *fakeLocal) Agents() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.agents)
+}
+
+func (f *fakeLocal) PeerAgents(host string, names []string, all bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.has = append(f.has, fmt.Sprint(host, " ", names, " ", all))
 }
 
 func (f *fakeLocal) LinkChanged(host string, up bool) {
@@ -899,6 +913,39 @@ func TestAttachSSHArgs(t *testing.T) {
 	args, _ = AttachSSHArgs(config.Host{Name: "d", URL: "ssh://d"}, "x", "", false, `ctrl-\`)
 	if got := args[len(args)-1]; got != "agentyard attach x" {
 		t.Errorf("defaults: remote command %q", got)
+	}
+}
+
+// The host's own user is told all of its agents, also when only that list
+// changes; the host that was dialled is told none.
+func TestAgentsForTheDialer(t *testing.T) {
+	p := newPair(t, nil, nil)
+	set := func(names ...string) {
+		p.lb.mu.Lock()
+		p.lb.agents = names
+		p.lb.mu.Unlock()
+		p.b.CardsChanged()
+	}
+	last := func(want string) {
+		t.Helper()
+		waitUntil(t, 5*time.Second, "a told "+want, func() bool {
+			p.la.mu.Lock()
+			defer p.la.mu.Unlock()
+			return len(p.la.has) > 0 && p.la.has[len(p.la.has)-1] == want
+		})
+	}
+	p.up(t)
+	last("b [] true")
+	set("web", "api")
+	last("b [api web] true")
+	set("web")
+	last("b [web] true")
+	set()
+	last("b [] true")
+	p.lb.mu.Lock()
+	defer p.lb.mu.Unlock()
+	if len(p.lb.has) > 0 {
+		t.Errorf("the host that was dialled is told %v", p.lb.has)
 	}
 }
 

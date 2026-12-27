@@ -183,6 +183,8 @@ type Daemon struct {
 	unused       chan struct{} // keepForwarded is to look
 	fwd          forwarding
 	refill       sync.Mutex              // refillKeys
+	listing      sync.Mutex              // followAgents
+	saidAgents   sync.Map                // host → hostAgents
 	own          map[string]creds.Source // per harness: this machine's own login, which it forwards (never a forwarded one)
 	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
 	hostEnv      *creds.Host

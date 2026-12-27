@@ -260,35 +260,11 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	}
 	rep.Begin(step)
 	ctx = o.atHome(ctx)
-	version := func(path string) string {
-		out, err := o.Run(ctx, path, "--version")
-		if err != nil {
-			return ""
-		}
-		return versionWord(firstLine(string(out)))
-	}
-	usable := func(path, v string) bool {
-		if h.SameLine && !onLine(v, h.Version) {
-			return false // another line, a newer one too: what agentyard relies on was checked on this one only
-		}
-		if in.MinVersion != "" && olderThan(v, in.MinVersion) {
-			return false
-		}
-		if len(h.Probe) > 0 {
-			if _, err := o.Run(ctx, path, h.Probe...); err != nil {
-				return false
-			}
-		}
-		return true
-	}
-	var candidates []string
-	if p, err := o.LookPath(in.Binary); err == nil {
-		candidates = append(candidates, p)
-	}
+	version := func(path string) string { return o.hostVersion(ctx, path) }
+	usable := func(path, v string) bool { return o.usableHost(ctx, in, h, path, v) }
 	local := filepath.Join(o.tools(), h.Local, exe(o.GOOS, in.Binary))
 	into := config.AbbrevPath(filepath.Join(o.tools(), h.Local), o.User)
-	candidates = append(candidates, local)
-	for _, p := range candidates {
+	for _, p := range o.hostCandidates(in, h) {
 		target, err := filepath.EvalSymlinks(p)
 		if err != nil {
 			continue
@@ -358,6 +334,83 @@ func ensureHost(ctx context.Context, o Options, rep *progress.Reporter, install 
 	}
 	rep.OK(step, in.Label+" "+v+" installed in "+into+"; "+signIn, map[string]any{"path": local})
 	return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: installedByAgentyard}, nil
+}
+
+// hostCandidates are where the account's own binary of a harness may be: on
+// the PATH, then where its installer puts it.
+func (o Options) hostCandidates(in harness.Info, h *harness.HostInstall) []string {
+	var out []string
+	if p, err := o.LookPath(in.Binary); err == nil {
+		out = append(out, p)
+	}
+	return append(out, filepath.Join(o.tools(), h.Local, exe(o.GOOS, in.Binary)))
+}
+
+// hostVersion is the version of the harness binary at path ("": it doesn't
+// run).
+func (o Options) hostVersion(ctx context.Context, path string) string {
+	out, err := o.Run(ctx, path, "--version")
+	if err != nil {
+		return ""
+	}
+	return versionWord(firstLine(string(out)))
+}
+
+// usableHost reports whether agents can run the harness binary at path,
+// which is version v.
+func (o Options) usableHost(ctx context.Context, in harness.Info, h *harness.HostInstall, path, v string) bool {
+	if h.SameLine && !onLine(v, h.Version) {
+		return false // another line, a newer one too: what agentyard relies on was checked on this one only
+	}
+	if in.MinVersion != "" && olderThan(v, in.MinVersion) {
+		return false
+	}
+	if len(h.Probe) > 0 {
+		if _, err := o.Run(ctx, path, h.Probe...); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// follow has runtime/bin's link of harness a go along with the account's own
+// binary, which was updated since: installers put each version in a file of
+// its own, and move the command to it. It returns nil while that's the one
+// linked, or no newer than it. It installs nothing.
+func (o Options) follow(ctx context.Context, rep *progress.Reporter, a harness.Adapter) (*Tool, error) {
+	ins, _ := a.Install(harness.InstallInput{})
+	in, h := a.Info(), ins.Host
+	if h == nil {
+		return nil, nil
+	}
+	linked, err := filepath.EvalSymlinks(toolPath(o.GOOS, o.Home, h.Link))
+	if err != nil {
+		return nil, nil
+	}
+	ctx = o.atHome(ctx)
+	for _, p := range o.hostCandidates(in, h) {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		if target == linked {
+			return nil, nil
+		}
+		v := o.hostVersion(ctx, target)
+		if v == "" || !o.usableHost(ctx, in, h, target, v) {
+			continue
+		}
+		was := o.hostVersion(ctx, linked)
+		if was != "" && !olderThan(was, v) {
+			return nil, nil
+		}
+		if err := link(o.GOOS, o.Home, h.Link, target); err != nil {
+			return nil, err
+		}
+		rep.OK(in.Name, in.Label+" "+v+", which you updated to since (agents used "+cmpOr(was, "one that no longer runs")+")", map[string]any{"path": target})
+		return &Tool{Path: toolPath(o.GOOS, o.Home, h.Link), Version: v, Source: p}, nil
+	}
+	return nil, nil
 }
 
 // installRoom is what a harness's download and what it unpacks to take.

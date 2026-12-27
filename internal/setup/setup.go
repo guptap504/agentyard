@@ -489,6 +489,11 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 // none. It records it in the manifest and returns its path.
 func EnsureHostClaude(ctx context.Context, o Options, rep *progress.Reporter) (string, error) {
 	o.fill()
+	if t, err := o.follow(ctx, rep, hostHarness()); err != nil {
+		return "", err
+	} else if t != nil {
+		return t.Path, o.record(func(m *Manifest) { m.Claude = t })
+	}
 	if m, ok := o.load(); ok && m.Claude != nil && fileExists(m.Claude.Path) {
 		return m.Claude.Path, nil
 	}
@@ -574,6 +579,19 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if ins.Host == nil {
 		return "", fmt.Errorf("%s has no host install", a.Info().Label)
 	}
+	record := func(t *Tool) error {
+		return o.record(func(m *Manifest) {
+			if m.HostHarnesses == nil {
+				m.HostHarnesses = map[string]*Tool{}
+			}
+			m.HostHarnesses[name] = t
+		})
+	}
+	if t, err := o.follow(ctx, rep, a); err != nil {
+		return "", err
+	} else if t != nil {
+		return t.Path, record(t)
+	}
 	// A pinned line is used only on it: a link to another version (the
 	// user's own, or an older agentyard's pin) is looked at again.
 	// The pinned copy agentyard installed gives way to one of the user's
@@ -591,12 +609,7 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if err != nil {
 		return "", err
 	}
-	if err := o.record(func(m *Manifest) {
-		if m.HostHarnesses == nil {
-			m.HostHarnesses = map[string]*Tool{}
-		}
-		m.HostHarnesses[name] = t
-	}); err != nil {
+	if err := record(t); err != nil {
 		return "", err
 	}
 	return t.Path, nil

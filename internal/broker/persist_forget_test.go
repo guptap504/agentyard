@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
@@ -46,13 +47,27 @@ func TestThousandsOfTasks(t *testing.T) {
 	h.b.nTask = 20000
 	h.b.persistLocked()
 	h.b.mu.Unlock()
-	start := time.Now()
-	for range 100 {
-		h.b.mu.Lock()
-		h.b.persistLocked()
-		h.b.mu.Unlock()
+	least := func(fn func()) time.Duration {
+		d := time.Hour
+		for range 20 {
+			h.b.mu.Lock()
+			start := time.Now()
+			fn()
+			d = min(d, time.Since(start))
+			h.b.mu.Unlock()
+		}
+		return d
 	}
-	if d := time.Since(start) / 100; d > 150*time.Millisecond { // a few ms; the race detector's 50
-		t.Errorf("%s for each", d)
+	// Against what it took once, each time: to encode every task. How fast
+	// this machine is, and what else runs on it, says nothing.
+	each := least(h.b.persistLocked)
+	encode := least(func() {
+		for _, t := range h.b.tasks {
+			_, _ = json.Marshal(t.record())
+		}
+	})
+	t.Logf("%s for each, %s to encode them all", each, encode)
+	if each > encode/2 {
+		t.Errorf("%s for each: it takes %s to encode them all", each, encode)
 	}
 }

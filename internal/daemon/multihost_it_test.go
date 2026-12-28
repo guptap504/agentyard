@@ -427,6 +427,11 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 	td := &testDaemon{log: &syncBuffer{}, ended: make(chan struct{})}
 	ready := make(chan *Daemon, 1)
 	td.agents = &autoAgents{t: t, ctx: ctx, rex: rex, blocks: map[string]string{}, hold: map[string]bool{}, held: map[string][]chan struct{}{}, prompts: map[string][]string{}}
+	t.Cleanup(func() {
+		td.agents.mu.Lock()
+		td.agents.over = true
+		td.agents.mu.Unlock()
+	})
 	rex.OnLaunch = td.agents.onLaunch
 	rex.OnWrite = td.agents.onWrite
 	dctx, dcancel := context.WithCancel(ctx)
@@ -477,6 +482,7 @@ type autoAgents struct {
 	held    map[string][]chan struct{}
 	prompts map[string][]string
 	cancels map[string]int
+	over    bool // the test has ended
 }
 
 var envelope = regexp.MustCompile(`^\[a2a(?: (cancel|reply))? · from (\S+) · task (t-\d+)\]`)
@@ -549,7 +555,7 @@ func (g *autoAgents) turn(name, block, text string) {
 		}
 		raw, _ := json.Marshal(map[string]any{"task_id": mm[3], "summary": name + " did it: " + mm[3]})
 		if _, err := g.b.Broker.Call(g.ctx, name, wire.MethodReply, raw, nil); err != nil {
-			g.t.Logf("%s: a2a_reply %s: %v", name, mm[3], err) // a cancelled task refuses it
+			g.logf("%s: a2a_reply %s: %v", name, mm[3], err) // a cancelled task refuses it
 		}
 	} else if mm != nil && mm[1] == "cancel" {
 		g.mu.Lock()
@@ -568,7 +574,16 @@ func (g *autoAgents) turn(name, block, text string) {
 func (g *autoAgents) hook(name, event string, input map[string]any) {
 	raw, _ := json.Marshal(input)
 	if _, err := g.b.Broker.Hook(name, wire.HookParams{Event: event, Input: raw}, time.Now()); err != nil {
-		g.t.Logf("hook %s %s: %v", name, event, err)
+		g.logf("hook %s %s: %v", name, event, err)
+	}
+}
+
+// logf is the test's Logf until it ends: a turn may outlast it.
+func (g *autoAgents) logf(format string, args ...any) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.over {
+		g.t.Logf(format, args...)
 	}
 }
 

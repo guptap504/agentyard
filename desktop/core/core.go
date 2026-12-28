@@ -314,6 +314,9 @@ func (c *Core) Info() Info {
 	return Info{Version: c.opts.Version, CLI: c.opts.CLIPath, CLIBuild: c.opts.CLIBuild, OS: runtime.GOOS}
 }
 
+// StateDir is the folder the app keeps its own choices in, "" for none.
+func (c *Core) StateDir() string { return c.opts.StateDir }
+
 // OpenURL opens a link in the user's browser: http and https alone, since
 // agents write links too.
 func (c *Core) OpenURL(raw string) error {

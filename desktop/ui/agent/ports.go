@@ -98,6 +98,12 @@ func (v *view) port(agent string, p wire.Port, st func() wire.TabState, close fu
 			kit.IconButton(kit.SM, icon.ExternalLink, "Open "+p.URL+" in your browser", "", func() {
 				a.Act("Opening "+p.URL, func() error { return a.Core.OpenPort(p.URL) })
 			})
+			if a.CanBrowse(agent) {
+				kit.IconButton(kit.SM, icon.Globe, "Open "+p.URL+" in agentyard's browser", "", func() {
+					close()
+					a.Browse(agent, p.URL)
+				})
+			}
 		}
 		if f != nil {
 			kit.IconButton(kit.SM, icon.Unplug, "Stop forwarding it here", "", forward("Closing the forward of", a.Core.Unforward))

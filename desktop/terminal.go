@@ -53,7 +53,7 @@ func attachTerminal(o app.TerminalOptions, attach func(context.Context, rexattac
 		Attach: attach,
 	}
 	if o.Menu != nil {
-		opts.ContextMenu = kit.Menu(o.Menu)
+		opts.ContextMenu = func(m *ui.Menu, link string) { kit.Menu(func() []kit.MenuItem { return o.Menu(link) })(m) }
 	}
 	t, err := term.New(opts)
 	if err != nil {

@@ -696,6 +696,7 @@ type Terminal struct {
 
 	draw     atomic.Pointer[func()] // asks for a frame of the view
 	resting  atomic.Bool            // Rest (agentyard)
+	menuLink string                 // MenuLink (agentyard)
 	done     chan struct{}
 	doneOnce sync.Once
 	code     atomic.Int64

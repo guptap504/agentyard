@@ -121,8 +121,9 @@ type Options struct {
 	// OnZoom gets the wheel with ⌘ (Ctrl elsewhere): steps up or down, for
 	// the app to change every terminal's size (SetFontSize).
 	OnZoom func(steps int)
-	// ContextMenu adds items after the terminal's own.
-	ContextMenu func(m *ui.Menu)
+	// ContextMenu adds items after the terminal's own; link is the web link
+	// that was clicked, or "".
+	ContextMenu func(m *ui.Menu, link string)
 	// Typed sees what's typed into the window (rexattach.Typing.Keys).
 	Typed func(b []byte)
 
@@ -188,7 +189,7 @@ func New(o Options) (*Terminal, error) {
 		Padding: terminal.Padding{X: 8, Y: 5}, Scrollback: scrollback, OptionAsAlt: true,
 		NoDefaultKeybinds: true, Keybinds: keybinds(runtime.GOOS), OnKey: t.key,
 		NoClipboardWrite: true, // until it shows: OSC 52 is the terminal on screen's alone
-		OpenLink:         t.open, ContextMenu: o.ContextMenu,
+		OpenLink:         t.open, ContextMenu: t.menu,
 		OnTitle: t.setTitle, OnBell: o.OnBell, OnNotify: o.OnNotify,
 		OnZoom: func(z terminal.Zoom) bool {
 			if o.OnZoom != nil && z.Steps != 0 {

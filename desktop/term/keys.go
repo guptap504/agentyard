@@ -61,6 +61,13 @@ func (t *Terminal) open(link string) bool {
 	return true
 }
 
+// menu adds the app's items to the context menu.
+func (t *Terminal) menu(m *ui.Menu) {
+	if t.o.ContextMenu != nil {
+		t.o.ContextMenu(m, openable(t.term.MenuLink()))
+	}
+}
+
 // openable is link when it's one of the web or mail, else "".
 func openable(link string) string {
 	u, err := url.Parse(link)

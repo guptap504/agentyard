@@ -1,6 +1,7 @@
 package app
 
 import (
+	"net/url"
 	"os"
 	pathpkg "path"
 	"regexp"
@@ -98,8 +99,9 @@ type TerminalOptions struct {
 	// OnHover gets the link under the pointer, "" once there is none.
 	OnHover func(link string)
 	OnZoom  func(steps int)
-	// Menu is what the app adds to its context menu; nil adds nothing.
-	Menu func() []kit.MenuItem
+	// Menu is what the app adds to its context menu, for the link that was
+	// clicked ("" none); nil adds nothing.
+	Menu func(link string) []kit.MenuItem
 }
 
 // Term is a terminal with what the app knows of it.
@@ -137,7 +139,7 @@ func (a *App) NewTerminal(agent, window string) *Term {
 		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
 		OnHover:  t.Link.Set,
 		OnZoom:   a.ZoomTerm,
-		Menu:     func() []kit.MenuItem { return a.termMenu(agent, window) },
+		Menu:     func(link string) []kit.MenuItem { return a.termMenu(agent, window, link) },
 	})
 	t.SetFront(a.Core.Front())
 	return t
@@ -198,17 +200,25 @@ func (a *App) ZoomTerm(steps int) {
 
 // termMenu is what a terminal's context menu has after Copy, Paste, Select
 // All and Clear.
-func (a *App) termMenu(agent, window string) []kit.MenuItem {
+// link is the one that was clicked, or "".
+func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
 	item := func(text string, act keys.Action) kit.MenuItem {
 		mods, key := a.Keys.Of(act)
 		return kit.MenuItem{Text: text, Mods: mods, Key: key, Run: func() { a.Do(act) }}
 	}
 	usual := item("Usual", keys.TextUsual)
 	usual.Disabled = a.TermSize.Peek() == TermSize
-	out := []kit.MenuItem{{}, item("Find…", keys.Find),
+	var out []kit.MenuItem
+	if u, err := url.Parse(link); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
+		out = append(out, kit.MenuItem{}, kit.MenuItem{Text: "Open in your browser", Run: func() { a.OpenLink(link) }})
+		if a.CanBrowse(agent) {
+			out = append(out, kit.MenuItem{Text: BrowseLabel, Run: func() { a.Browse(agent, link) }})
+		}
+	}
+	out = append(out, []kit.MenuItem{{}, item("Find…", keys.Find),
 		{Text: "Text Size", Items: []kit.MenuItem{
 			item("Larger", keys.TextLarger), item("Smaller", keys.TextSmaller), usual,
-		}}, {}}
+		}}, {}}...)
 	if x := a.PeekAgent(agent); x != nil && x.Kind != "worker" {
 		out = append(out, item("New Shell", keys.NewShell))
 	}

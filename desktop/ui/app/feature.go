@@ -83,6 +83,9 @@ type PaneOf struct {
 	Words string // others that find it in the palette
 	Icon  *ui.SVG
 	View  func(agent string)
+	// Missing says that this computer can't have the pane: then it isn't
+	// offered, and one that's open says why. Nil: it can.
+	Missing func() bool
 	// Focus gives the pane the keyboard as its tab comes on screen.
 	Focus func(agent string)
 	// Do does an app shortcut (Find, CloseWindow) while the pane is on

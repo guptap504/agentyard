@@ -158,6 +158,25 @@ func (a *App) Engine() Engine {
 	return a.opts.Engine
 }
 
+// OpenPage is an address to open in an agent's browser.
+type OpenPage struct{ Agent, URL string }
+
+// CanBrowse says whether an agent can have a browser pane here.
+func (a *App) CanBrowse(agent string) bool {
+	x := a.PeekAgent(agent)
+	return x != nil && x.Kind != "worker" && !errors.Is(a.Engine().Ready(), ErrNoBrowser)
+}
+
+// BrowseLabel is what a menu calls Browse, beside the user's own browser.
+const BrowseLabel = "Open in agentyard's browser"
+
+// Browse opens an address in a new tab of an agent's browser: http and https
+// only, as OpenLink.
+func (a *App) Browse(agent, url string) {
+	a.ShowPane(agent, Browser)
+	a.OpenPage.Set(&OpenPage{agent, url})
+}
+
 type noEngine struct{}
 
 func (noEngine) Ready() error                                { return ErrNoBrowser }

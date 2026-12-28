@@ -48,6 +48,7 @@ type Rig struct {
 	Sys    *nativetest.Fake
 	Terms  []*Term // every terminal made
 	Webs   []*Web  // every web page made
+	Engine *Engine // the browser's, with every page it made
 	Fronts int     // how often the window was brought to the front
 	Quits  int
 }
@@ -67,6 +68,7 @@ type Options struct {
 	Version       string         // the app's, 1.0.0 by default
 	CLIPath       string         // the agentyard command: "agentyard", which isn't there, by default
 	NoWebView     bool           // the computer has none
+	NoBrowser     error          // why the browser has no engine: app.ErrNoEngine, app.ErrNoBrowser
 	// Terminal makes the terminals, unless nil, in place of the fake ones
 	// (which Terms and Showing are).
 	Terminal func(app.TerminalOptions) app.Terminal
@@ -105,7 +107,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 		o.Version = "1.0.0"
 	}
 	kit.RegisterFonts()
-	r := &Rig{T: t, Daemon: coretest.Of(o.Mesh), Sys: &nativetest.Fake{}}
+	r := &Rig{T: t, Daemon: coretest.Of(o.Mesh), Sys: &nativetest.Fake{}, Engine: &Engine{Missing: o.NoBrowser}}
 	if o.Before != nil {
 		o.Before(r)
 	}
@@ -118,7 +120,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 	if o.CatchBugs {
 		broken = nil
 	}
-	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, OnBroken: broken, Bugs: bugs.Open(o.StateDir, o.Version), Recovery: recovery.Open(o.StateDir), ToFront: func() { r.Fronts++ },
+	r.App = app.New(app.Options{Core: r.Core, Keys: o.Keys, Quit: quit, OnBroken: broken, Bugs: bugs.Open(o.StateDir, o.Version), Recovery: recovery.Open(o.StateDir), ToFront: func() { r.Fronts++ }, Engine: r.Engine,
 		Terminal: func(to app.TerminalOptions) app.Terminal {
 			if o.Terminal != nil {
 				return o.Terminal(to)
@@ -135,6 +137,7 @@ func New(t testing.TB, opts ...Options) *Rig {
 			r.Webs = append(r.Webs, x)
 			return x, nil
 		}})
+	r.Engine.post = r.App.Post
 	r.App.Features = features.All(r.App)
 	if o.Features != nil {
 		r.App.Features = o.Features(r.App, r.App.Features)
@@ -378,6 +381,7 @@ type Term struct {
 	Options app.TerminalOptions
 	Theme   *ui.Signal[kit.TermColors]
 	Text    string
+	Link    string           // the one a right click is on
 	Keys    []ui.KeyShortcut // those the program got
 	Size    float32
 	Front   bool     // the app is in front
@@ -405,7 +409,7 @@ func (t *Term) View() {
 		if t.Options.Menu == nil {                  // a sign-in's
 			return own
 		}
-		return append(own, t.Options.Menu()...)
+		return append(own, t.Options.Menu(t.Link)...)
 	})).Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
 		OnKey(func(e ui.KeyEvent) bool {
 			if !t.Options.Key(e.Mods, e.Key) {

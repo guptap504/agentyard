@@ -1242,9 +1242,13 @@ func (v *view) menu(m *ui.Menu, press bool) {
 		tracking = t.term != nil && t.term.MouseTracking() && v.c.Modifiers()&ui.Shift == 0
 	}
 	text, selected, alt := "", false, false
+	t.menuLink = ""
 	if t.term != nil && !tracking && action == RightClickContextMenu {
 		text, selected = t.selectionTextLocked()
 		alt = t.term.AltScreen()
+		if link, path, _ := v.linkAt(v.cellAt(v.pointer[0], v.pointer[1])); press && !path { // (agentyard)
+			t.menuLink = link
+		}
 	}
 	t.mu.Unlock()
 	if tracking {
@@ -2624,4 +2628,14 @@ func shiftedText(k ui.Key, unshifted rune) string {
 		return string(unshifted - 'a' + 'A')
 	}
 	return string(unshifted)
+}
+
+// MenuLink is the link that was clicked with the secondary button as the
+// context menu opened, "" for none: Options.ContextMenu can offer what else
+// there is to do with it. HoveredLink has one only while Command is held
+// (agentyard).
+func (t *Terminal) MenuLink() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.menuLink
 }

@@ -16,8 +16,8 @@ import (
 )
 
 // orchestrator is the dialog that adds one: an agent with no project of its
-// own that plans across the projects it coordinates and manages them for the
-// user.
+// own that manages agentyard and other agents for the user, and plans across
+// their projects. It may have none yet.
 type orchestrator struct {
 	a    *app.App
 	form *forms.Form
@@ -86,8 +86,6 @@ func (o *orchestrator) blocked() string {
 	switch why := o.nameProblem(); {
 	case why != "":
 		return why
-	case len(o.form.Coordinates.Get()) == 0:
-		return "Pick at least one project for it."
 	case !o.form.Machine.Loaded():
 		return ""
 	case o.noSandbox():
@@ -132,14 +130,13 @@ func (o *orchestrator) dialog() {
 	})
 	o.shut = shut
 	kit.Dialog{Title: "Add an orchestrator", Icon: icon.Lead, Width: 780, Keep: keep, DescriptionOf: func() string {
-		return "An agent with no project of its own: it asks the agents it coordinates about their projects, plans across them and sends each its part. It also manages agentyard for you. It goes in " + meshFile(o.a.Snap.Get()) + "."
+		return "An agent with no project of its own: it manages agentyard and your other agents for you, plans work across their projects and sends each its part. It goes in " + meshFile(o.a.Snap.Get()) + "."
 	}, Body: func() {
 		ui.Column().Style(kit.Wide, s.Gap(24)).Children(o.body)
 	}, Footer: o.footer}.Show(o.a.AddOrchestrator)
 }
 
 func (o *orchestrator) body() {
-	o.form.Coordinated()
 	kit.Section(icon.Harness, "Who it is", "", func() {
 		kit.Field{Label: "Name", Icon: icon.Tag, Error: o.nameProblem, Hint: "How you, the command line and its window name it."}.Show(func() {
 			kit.TextField(o.name, "Name", "lead").OnSubmit(o.submit).AutoFocus()
@@ -149,15 +146,16 @@ func (o *orchestrator) body() {
 		})
 		o.form.Who()
 	})
+	o.form.Coordinated()
 	o.form.Contained(forms.AlwaysContained, forms.InPlaceOfFolder)
 	ui.Show(o.noSandbox, func() {
 		kit.Note(kit.Warn, icon.AlertTriangle, "No sandbox on this computer yet", "An orchestrator needs a microVM, gVisor or a dev container. The steps under Isolation set one up.")
 	})
 	kit.Section(icon.ShieldCheck, "What it may do", "", func() {
 		for _, t := range []string{
-			"Send its projects tasks, and start, stop and restart their agents, even ones you stopped.",
+			"Send the agents it manages tasks, and start, stop and restart them, even ones you stopped.",
 			"Add and remove projects, change their settings, link agents, and pause or resume delivery.",
-			"Ask first, in Messages: deleting an agent's VM and history, a restart that replaces a VM, and anything with no isolation. You approve or deny each.",
+			"Ask first, in Messages: a new project, an agent it doesn't manage yet, settings that let an agent reach or do more, deleting an agent's VM and history, a restart that replaces a VM, and anything with no isolation. You approve or deny each.",
 			"Never: manage itself, your machines, the daemon, or anyone's login.",
 		} {
 			ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(8), s.FontSize(14), kit.Muted).Children(func() {

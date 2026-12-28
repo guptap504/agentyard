@@ -813,15 +813,15 @@ func TestOrchestratorSettings(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
 	r.Settle()
-	r.Has("Its projects", "What's at Default follows your own defaults", "How it takes work", "Save")
+	r.Has("Agents it manages", "What's at Default follows your own defaults", "How it takes work", "Save")
 	r.Hasnt(".agentyard.yaml", "The repo's own instructions")
 	r.Shots("settings-orchestrator")
 	for _, x := range []string{"web", "api", "docs"} {
 		r.Click(x)
 	}
-	r.Has("Pick at least one project for it.")
+	r.Has("None picked: it starts on its own.")
 	r.Click("billing")
-	r.Hasnt("Pick at least one project for it.")
+	r.Hasnt("None picked")
 	r.Click("Isolation & login")
 	r.Has("It runs in a sandbox of its own, always")
 	r.Hasnt("Your files, your account")

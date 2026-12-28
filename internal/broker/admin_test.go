@@ -70,6 +70,44 @@ func (f *fakeAdmin) CloseTab(_ context.Context, p wire.TabParams) (wire.Tab, err
 
 func withAdmin(f *fakeAdmin) option { return func(_ *harness, c *Config) { c.Admin = f } }
 
+// One with no projects is told how to get some, sees every agent, and asks
+// the user for the first as for any other. It manages none until then.
+func TestOrchestratorOfNoProjects(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f))
+	was := "coordinates: [frontend, backend]"
+	if !strings.Contains(testMesh, was) {
+		t.Fatalf("the test's mesh has no %q", was)
+	}
+	h.b.SetMesh(parseMesh(t, h.root, strings.Replace(testMesh, was, "coordinates: []", 1)))
+	raw, _ := json.Marshal(map[string]any{"source": "startup"})
+	res, err := h.b.Hook("lead", wire.HookParams{Event: "SessionStart", Input: raw}, h.clk.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"You have no projects yet", "agentyard_add_project", "agentyard_link", "You also manage agentyard for the user", "a2a_reply"} {
+		if !strings.Contains(res.Stdout, want) {
+			t.Errorf("its brief lacks %q:\n%s", want, res.Stdout)
+		}
+	}
+	if strings.Contains(res.Stdout, "no one to delegate to") {
+		t.Errorf("its brief says it's no use:\n%s", res.Stdout)
+	}
+	if s := fmt.Sprint(h.mustCall("lead", wire.MethodStatus, nil)); !strings.Contains(s, "frontend") || !strings.Contains(s, "infra") {
+		t.Errorf("status = %s", s)
+	}
+	if _, err := h.call("lead", wire.MethodStop, map[string]any{"agent": "backend", "reason": "r"}); err == nil || !strings.Contains(err.Error(), "Yours: none") {
+		t.Errorf("stopping one that isn't its own: %v", err)
+	}
+	r := h.mustCall("lead", wire.MethodLink, map[string]any{"from": "lead", "to": "backend", "one_way": true, "reason": "take it on"})
+	if r["status"] != wire.TaskAwaitingApproval {
+		t.Errorf("link = %v", r)
+	}
+	if got := f.calls(); len(got) != 0 {
+		t.Errorf("done without the user: %v", got)
+	}
+}
+
 // An orchestrator manages the projects it coordinates and agentyard
 // itself; a project agent manages only itself (TestAdminSelf), and
 // nobody changes its own settings.

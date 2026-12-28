@@ -149,7 +149,6 @@ func TestMeshErrors(t *testing.T) {
 		{"reads self", "projects:\n  a: { path: /a, reads: [a] }\n", []string{"projects.a.reads[0]: a project can't read itself"}},
 		{"reads remote", "hosts: { d: ssh://d }\nprojects:\n  a: { path: /a, reads: [t@d] }\n  t: { path: /t, host: d }\n", []string{"projects.a.reads[0]: read-only mounts work only between projects on the same host"}},
 		{"reads in defaults", "defaults:\n  reads: [a]\n", []string{`defaults: unknown key "reads": reads is per project`}},
-		{"orchestrator no coordinates", "orchestrator:\n  lead: { model: opus }\n", []string{"orchestrator.lead: missing coordinates"}},
 		{"orchestrator bad coordinate", "projects:\n  a: { path: /a }\norchestrator:\n  lead: { coordinates: [a, nope] }\n", []string{`orchestrator.lead.coordinates[1]: unknown agent "nope"`}},
 		{"orchestrator reads", "projects:\n  a: { path: /a }\norchestrator:\n  lead: { coordinates: [a], reads: [a] }\n", []string{`orchestrator.lead: unknown key "reads": an orchestrator reads the projects in its coordinates list`}},
 		{"name clash", "projects:\n  a: { path: /a }\norchestrator:\n  a: { coordinates: [a] }\n", []string{`orchestrator.a: the name "a" is already used by another agent`}},

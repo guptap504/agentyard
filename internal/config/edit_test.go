@@ -126,11 +126,18 @@ func TestRemoveProjectRefusals(t *testing.T) {
 	for name, want := range map[string]string{
 		"nope": `no agent "nope" (agents: a, lead; see agentyard list)`,
 		"lead": "lead is an orchestrator",
-		"a":    "orchestrator lead coordinates only a",
 	} {
 		if _, err := RemoveProject(path, home, name); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("RemoveProject(%s) = %v, want %q", name, err, want)
 		}
+	}
+	// An orchestrator's only project may go: the orchestrator stays.
+	if _, err := RemoveProject(path, home, "a"); err != nil {
+		t.Fatal(err)
+	}
+	m, err := LoadMesh(path, home)
+	if err != nil || m.Orchestrator("lead") == nil || len(m.PeersOf("lead")) != 0 {
+		t.Errorf("after its only project went: %v\n%s", err, mustRead(t, path))
 	}
 }
 

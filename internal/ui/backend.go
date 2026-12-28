@@ -492,9 +492,9 @@ type Settings struct {
 	Remote                      bool   // on another host, which can't be reached to set it
 	Host                        string // the machine it's on and configured on ("" = this one)
 
-	// Coordinates are an orchestrator's projects, at least one. nil: it's a
+	// Coordinates are an orchestrator's projects, maybe none. nil: it's a
 	// project's agent.
-	Coordinates []string `json:",omitempty"`
+	Coordinates []string `json:",omitzero"`
 
 	// Access, tools and MCP.
 	Reads  []string // projects mounted read-only at /peers/<name>

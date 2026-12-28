@@ -305,11 +305,6 @@ func RemoveHost(path, home, name string) ([]string, error) {
 			return fmt.Errorf("%s has no host named %s", m.File, name)
 		}
 		there := func(addr string) bool { return strings.HasSuffix(addr, "@"+name) }
-		for _, o := range m.Orchestrators {
-			if len(o.Coordinates) > 0 && !slices.ContainsFunc(o.Coordinates, func(a string) bool { return !there(a) }) {
-				return fmt.Errorf("orchestrator %s coordinates only agents on %s: remove or change %s first", o.Name, name, o.Name)
-			}
-		}
 		projects := resolve(mapValue(root, "projects"))
 		for _, p := range m.Projects {
 			if p.Host == name && deleteMapKey(projects, p.Key) {

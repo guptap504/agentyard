@@ -45,9 +45,6 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 		if why := m.HostNameTaken(name); o == nil && why != "" {
 			return errors.New(why)
 		}
-		if o == nil && len(e.Coordinates) == 0 {
-			return fmt.Errorf("orchestrator %s needs at least one project to coordinate", name)
-		}
 		coords, err := m.coordinateAddresses(e.Coordinates)
 		if err != nil {
 			return err
@@ -59,7 +56,7 @@ func SetOrchestrator(path, home, name string, e OrchestratorEntry) error {
 			setMapValue(orch, name, entry)
 		}
 		entry.Style = 0
-		if len(coords) > 0 {
+		if len(coords) > 0 || o == nil { // a new one may have none yet
 			setMapValue(entry, "coordinates", seqNode(coords, yaml.FlowStyle))
 		}
 		for _, kv := range [][2]string{{"description", e.Description}, {"harness", e.Harness}, {"model", e.Model}, {"isolation", e.Isolation}, {"instructions", e.Instructions}} {
@@ -96,8 +93,7 @@ func RemoveOrchestrator(path, home, name string) error {
 }
 
 // Coordinate adds project to orchestrator name's coordinates, or with
-// add false takes it out. An orchestrator keeps at least one. It reports
-// whether anything changed.
+// add false takes it out. It reports whether anything changed.
 func Coordinate(path, home, name, project string, add bool) (bool, error) {
 	changed := false
 	err := editMesh(path, home, coordinate(name, project, add, &changed))
@@ -122,9 +118,6 @@ func coordinate(name, project string, add bool, changed *bool) func(m *Mesh, roo
 		case add:
 			list = append(list, addr)
 		default:
-			if len(list) == 1 {
-				return fmt.Errorf("%s coordinates only %s: an orchestrator needs at least one project (remove the orchestrator instead)", name, addr)
-			}
 			list = without(list, addr)
 		}
 		*changed = true

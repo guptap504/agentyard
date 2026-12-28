@@ -18,18 +18,22 @@ const (
 	InPlaceOfFolder = "no project folders (it asks their agents)"
 )
 
-// Coordinated chooses an orchestrator's projects.
+// Coordinated chooses the agents an orchestrator manages: its projects, in
+// mesh.yaml its coordinates. None is fine, it can take some on later.
 func (f *Form) Coordinated() {
 	projects := func() []core.Agent {
 		return slices.DeleteFunc(slices.Clone(f.a.Snap.Get().Agents), func(x core.Agent) bool { return x.Kind != "project" })
 	}
-	kit.Section(icon.Lead, "Its projects", "It asks their agents about their code, sends them tasks, and may start, stop and restart them, on this computer or another. It gets no copy of their folders, so it can't change them itself.", func() {
+	kit.Section(icon.Lead, "Agents it manages", "Optional. It sends them tasks, asks them about their code, and may start, stop and restart them, on this computer or another. It gets no copy of their folders, so it can't change them itself.", func() {
 		ui.Show(func() bool { return len(projects()) == 0 }, func() {
-			ui.Text("Add a project first: an orchestrator coordinates projects.").Style(kit.Muted, s.FontSize(14))
+			ui.Text("There are no agents yet. It can add them for you: ask it to, once it runs.").Style(kit.Muted, s.FontSize(14))
 		}, func() {
-			box := ui.Box().Role(ui.RoleGroup).Label("Its projects").Style(kit.Wide, s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8))
+			box := ui.Box().Role(ui.RoleGroup).Label("Agents it manages").Style(kit.Wide, s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8))
 			box.Children(func() {
 				ui.For(projects, func(x core.Agent) string { return x.Address }, f.coordinate)
+			})
+			ui.Show(func() bool { return len(f.Coordinates.Get()) == 0 }, func() {
+				ui.Text("None picked: it starts on its own. Pick some in its settings later, or ask it to add or take on agents; you approve each in Messages.").Style(kit.Small)
 			})
 		})
 	})

@@ -500,7 +500,7 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 			d.errorf(k, "%s: %v", what, err)
 			return
 		}
-		o := &Orchestrator{Name: name, Line: k.Line}
+		o := &Orchestrator{Name: name, Line: k.Line, Coordinates: []string{}} // none is a list too: a project's is nil
 		var coordNode *yaml.Node
 		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
 			switch {
@@ -517,11 +517,8 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 			}
 		})
 		if coordNode == nil {
-			d.errorf(k, "%s: missing coordinates (the projects it coordinates)", what)
+			// None yet: it may add projects itself.
 		} else if list, ok := d.strList(coordNode, what+".coordinates"); ok {
-			if len(list) == 0 {
-				d.errorf(coordNode, "%s.coordinates: must name at least one project", what)
-			}
 			for i, s := range list {
 				item := resolve(coordNode).Content[i]
 				a, err := m.lookupAddress(s)

@@ -43,7 +43,7 @@ type ProjectUpdate struct {
 	Init   *[]string // init: commands, added to the spec's (one per line)
 	Layers *[]string // layers: tool layers (name@version), written as [a, b]
 
-	Coordinates  *[]string // coordinates: an orchestrator's projects, at least one
+	Coordinates  *[]string // coordinates: an orchestrator's projects
 	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
 	Mounts       *[]Mount  // mounts: this machine's folders in the sandbox
 	SSH          *SSH      // ssh: keys and hosts; no keys removes it
@@ -153,9 +153,6 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 		of, err := m.coordinateAddresses(*u.Coordinates)
 		if err != nil {
 			return err
-		}
-		if len(of) == 0 {
-			return fmt.Errorf("orchestrator %s needs at least one project to coordinate", name)
 		}
 		u.Coordinates = &of
 	}

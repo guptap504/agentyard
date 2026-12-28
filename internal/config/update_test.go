@@ -251,7 +251,6 @@ func TestUpdateProjectRefusals(t *testing.T) {
 		{"remote", "trainer", ProjectUpdate{Model: ptr("x")}, "trainer@devbox runs on host devbox: change its settings in the mesh.yaml on devbox"},
 		{"remote address", "trainer@devbox", ProjectUpdate{Model: ptr("x")}, "runs on host devbox"},
 		{"wrong host", "docs@devbox", ProjectUpdate{Model: ptr("x")}, `no agent "docs@devbox"`},
-		{"orchestrator of none", "lead", ProjectUpdate{Coordinates: &[]string{}}, "needs at least one project"},
 		{"orchestrator of itself", "lead", ProjectUpdate{Coordinates: &[]string{"lead"}}, "lead"},
 		{"orchestrator without a sandbox", "lead", ProjectUpdate{Isolation: ptr("none")}, "it always has a sandbox"},
 		{"orchestrator that reads", "lead", ProjectUpdate{Reads: &[]string{"docs"}}, "it has no project folder"},
@@ -531,6 +530,8 @@ projects:
 peers:
   a: [trainer@orb]
   trainer@orb: [a]
+orchestrator:
+  lead: { coordinates: [trainer@orb] }
 `)
 	refs, err := RemoveHost(path, testkit.Abs("/home/me"), "orb")
 	if err != nil {
@@ -544,8 +545,11 @@ peers:
 	if m.Host("orb") != nil || m.Host("wtt") == nil || m.ProjectAt(Address{Name: "trainer", Host: "orb"}) != nil || len(m.Projects) != 1 || m.Project("a") == nil || len(m.Peers["a"]) != 0 || !strings.Contains(string(b), "# mine") {
 		t.Errorf("after:\n%s", b)
 	}
-	if !slices.Equal(refs, []string{"projects.trainer", "peers.a", "peers.trainer@orb"}) {
+	if !slices.Equal(refs, []string{"projects.trainer", "orchestrator.lead.coordinates", "peers.a", "peers.trainer@orb"}) {
 		t.Errorf("refs = %q", refs)
+	}
+	if m.Orchestrator("lead") == nil || len(m.PeersOf("lead")) != 0 {
+		t.Errorf("an orchestrator of agents there only:\n%s", b)
 	}
 	if _, err := RemoveHost(path, testkit.Abs("/home/me"), "orb"); err == nil {
 		t.Error("removed a host that isn't there")

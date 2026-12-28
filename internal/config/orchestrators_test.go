@@ -9,7 +9,7 @@ import (
 )
 
 // An orchestrator made, linked to and from, and removed by agentyard: a
-// link from it is its coordinates, it keeps one, and a project can't
+// link from it is its coordinates, it may have none, and a project can't
 // send it tasks.
 func TestOrchestratorEdits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mesh.yaml")
@@ -22,8 +22,20 @@ func TestOrchestratorEdits(t *testing.T) {
 		}
 		return m
 	}
-	if err := SetOrchestrator(path, home, "lead", OrchestratorEntry{}); err == nil || !strings.Contains(err.Error(), "at least one project") {
-		t.Errorf("no coordinates: %v", err)
+	if err := SetOrchestrator(path, home, "alone", OrchestratorEntry{New: true}); err != nil {
+		t.Fatal(err)
+	}
+	if o := load().Orchestrator("alone"); o == nil || o.Coordinates == nil || len(o.Coordinates) != 0 {
+		t.Errorf("one with no projects: %+v\n%s", o, mustRead(t, path))
+	}
+	if _, err := Peer(path, home, "alone", "a", true); err != nil { // and takes one on
+		t.Fatal(err)
+	}
+	if got := load().PeersOf("alone"); !slices.Equal(got, []string{"a"}) {
+		t.Errorf("alone's after a link = %v", got)
+	}
+	if err := RemoveOrchestrator(path, home, "alone"); err != nil {
+		t.Fatal(err)
 	}
 	if err := SetOrchestrator(path, home, "a", OrchestratorEntry{Coordinates: []string{"b"}}); err == nil || !strings.Contains(err.Error(), "already a project's name") {
 		t.Errorf("a project's name: %v", err)
@@ -49,11 +61,21 @@ func TestOrchestratorEdits(t *testing.T) {
 	if _, err := Unpeer(path, home, "lead", "b", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Unpeer(path, home, "lead", "c", false); err == nil || !strings.Contains(err.Error(), "at least one project") {
-		t.Errorf("the last one: %v", err)
+	if _, err := Unpeer(path, home, "lead", "c", false); err != nil {
+		t.Fatal(err)
 	}
-	if got := load().PeersOf("lead"); !slices.Equal(got, []string{"c"}) {
+	if got := load().PeersOf("lead"); len(got) != 0 {
 		t.Errorf("coordinates after unlinks = %v", got)
+	}
+	// Saved in the form with one, then with none again.
+	for _, of := range [][]string{{"b"}, {}} {
+		if err := UpdateProject(path, home, "lead", ProjectUpdate{Coordinates: &of}); err != nil {
+			t.Fatal(err)
+		}
+		f, err := ProjectEntry(path, home, "lead")
+		if err != nil || f.Coordinates == nil || !slices.Equal(f.Coordinates, of) {
+			t.Errorf("coordinates set to %v = %#v, %v", of, f.Coordinates, err)
+		}
 	}
 	if err := RemoveOrchestrator(path, home, "lead"); err != nil {
 		t.Fatal(err)

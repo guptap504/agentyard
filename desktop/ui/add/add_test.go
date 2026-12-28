@@ -550,12 +550,35 @@ func TestOrchestratorProblems(t *testing.T) {
 	r.Has("Lowercase letters")
 }
 
-// Without projects there is nothing to coordinate.
+// It needs no project: it can be the first agent there is, and it can have
+// none of those there are.
 func TestOrchestratorAlone(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards = nil })
 	r.App.AddOrchestrator.Set(true)
 	r.Settle()
-	r.Has("Add a project first", "Pick at least one project for it.")
+	r.Has("There are no agents yet. It can add them for you")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator lead")
+	if of := r.Daemon.Mesh.Settings["lead"].Coordinates; of == nil || len(of) != 0 {
+		t.Errorf("its projects: %#v, want none", of)
+	}
+}
+
+func TestOrchestratorOfNone(t *testing.T) {
+	r := rig(t)
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Hasnt("None picked")
+	for _, x := range []string{"web", "api", "docs", "billing", "mobile"} {
+		r.Click(x)
+	}
+	r.Has("None picked: it starts on its own.")
+	r.Shots("orchestrator-of-none")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator lead-2")
+	if of := r.Daemon.Mesh.Settings["lead-2"].Coordinates; of == nil || len(of) != 0 {
+		t.Errorf("its projects: %#v, want none", of)
+	}
 }
 
 // Adding that fails says why, and pressing it again tries again.

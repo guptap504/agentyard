@@ -290,8 +290,6 @@ func (f *Form) problem() (tab int, at any, why string) {
 	}
 	trim := func(x *ui.Signal[string]) string { return strings.TrimSpace(x.Get()) }
 	switch {
-	case f.lead && len(f.Coordinates.Get()) == 0:
-		return TabAgent, f.Coordinates, "Pick at least one project for it."
 	case strings.ContainsAny(trim(f.Model), " \t"):
 		return TabAgent, f.Model, "Its model ID has a space in it."
 	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":

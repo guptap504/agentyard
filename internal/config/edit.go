@@ -378,11 +378,6 @@ func RemoveProject(path, home, addr string) ([]string, error) {
 			return m.NoAgent(addr)
 		}
 		addr := p.Address().String()
-		for _, o := range m.Orchestrators {
-			if contains(o.Coordinates, addr) && len(o.Coordinates) == 1 {
-				return fmt.Errorf("orchestrator %s coordinates only %s: remove or change %s first", o.Name, addr, o.Name)
-			}
-		}
 		projects := resolve(mapValue(root, "projects"))
 		deleteMapKey(projects, p.Key)
 		for i := 0; p.Host == "" && i+1 < len(projects.Content); i += 2 { // reads name this machine's projects only

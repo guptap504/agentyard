@@ -341,12 +341,12 @@ func hostTools(b *uiBackend) []hostTool {
 				"tasks and may start, stop and restart them. It always runs in a sandbox.",
 			obj(map[string]any{
 				"name":        str("Its name ([a-z0-9-], unique). Default: lead."),
-				"coordinates": strs("The projects it coordinates, by address."),
+				"coordinates": strs("The projects it coordinates, by address. Default: none yet."),
 				"description": str("What it's for, in a line."),
 				"harness":     str(harnessList("(the default)") + "."),
 				"model":       str("The model. Default: the harness's."),
 				"isolation":   str("vm, gvisor or container. Default: the machine's best sandbox."),
-			}, "coordinates"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
+			}), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct {
 					Name, Description, Harness, Model, Isolation string
 					Coordinates                                  []string

@@ -1118,6 +1118,24 @@ P7 ssh link               deferred until just before Phase 4
 - Harness and toolchains mounted read-only from host folders run at the same speed as on the VM's disk, and each is stored once.
 - OrbStack: faster, shares layers, but one kernel for every agent. Apple `container`: flattens images like smolvm, with no egress or credential support. Keep smolvm.
 
+#### P15: a browser pane with CEF (trial done on macOS arm64; Windows and Linux not tried)
+- **Question:** can agentyard show Chromium pages in its own window, from plain Go, with the engine downloaded and updated apart from releases?
+- **Shape that works:** an engine program of ours (Go, `CGO_ENABLED=0`, 5 MB) loads CEF through purego and runs apart from the app. The app shows its pages in a `ui.NativeView`. Struct offsets come from CEF's C headers through clang (`-fdump-record-layouts`), so one generator serves every platform.
+- **Versions:** built for CEF's stable API 14600, the same program ran on 156.0.34 and 156.0.35 with the interface's hash as published. Minimal builds: 105 MB to download on macOS arm64, 342 MB unpacked.
+- **Sandbox:** on in the GPU, network, storage and page processes (`sandbox_check`), which can't read the home folder. The helper must start `libcef_sandbox.dylib` before it loads CEF.
+- **Pictures:** CEF paints into an IOSurface that it takes back when `on_accelerated_paint` returns. Copy it with Metal (2–4 ms, 6 at worst) into one of three of ours, pass each once as a Mach port, then a small message per frame (0.3 ms to the app). `CALayerHost` was tried first: private, and blank in a covered window.
+- **Measured:** 60 frames a second at 3200×2000 pixels with no frame over 25 ms; the first page 0.5 s after the engine starts. Memory (`phys_footprint`): empty 156 MB, 1 page 477, 5 pages 945, 15 pages 2.4 GB, 30 pages 5.2 GB (hidden pages keep theirs); closing back to 5 gives 1.2 GB. So only a few pages stay loaded; the others are closed and load again when chosen.
+- **Works:** typing, clicks, wheel scrolling, the page's own drop-downs, our UI over the page, rounded corners, resizing as the sidebar moves. Killing the engine leaves the app running. Google's and GitHub's sign-in pages load; nobody signed in, so Google may still refuse at the next step.
+- **Must do:**
+  - `--use-mock-keychain`, or macOS may ask about "Chromium Safe Storage" (API 15600 has `keychain_service_name`).
+  - Close every page, then `cef_shutdown`, before exit.
+  - Call `NSApplication`'s `sendEvent:` by its class: AppKit swaps the object's class, and purego's `SendSuper` then recurses.
+  - An idle engine still contacts Google's update servers; the four usual switches didn't stop it.
+- **Off-screen pages lack** pinch zoom and swipe to go back; input methods, drag and drop, context menus, file dialogs, downloads, permissions and VoiceOver are ours to connect.
+- **Not tried:** copy and paste (it would replace the user's clipboard), Intel Macs, displays over 60 Hz, video calls, a signed app.
+- **Windows:** the sandbox needs CEF's `bootstrap.exe` with our engine as a DLL, which Go builds only with cgo. Try Go's `c-shared` with Zig as the C compiler, for the engine alone. Pages would go through DirectComposition, which `NativeView` takes.
+- **Linux:** MyGo's `NativeView` shows nothing there: it needs a patch, or drawing the page's picture in the window's own content.
+
 #### Gate: review the plan
 After P1–P6:
 - Fold the findings into §2–§6.

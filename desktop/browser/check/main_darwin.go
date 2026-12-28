@@ -104,6 +104,10 @@ func (p *seenPage) options(url string) app.PageOptions {
 		},
 		Ask: func(q app.PageQuestion, answer func(bool, string, string)) {
 			p.say("ask", fmt.Sprintf("%s %q first=%q", q.Kind, q.Text, q.First))
+			if q.Kind == "allow" { // never the clipboard, which is the user's
+				go answer(strings.Contains(q.Text, "fonts"), "", "")
+				return
+			}
 			go answers[q.Kind](answer)
 		},
 		Files: func(title string, multiple, folder bool, answer func([]string)) { answer([]string{upload}) },
@@ -215,6 +219,10 @@ func main() {
 
 const head = `<!DOCTYPE html><meta charset=utf-8><link rel=icon href=/icon.png><style>*{margin:0;font:16px sans-serif}button,a,input,select{position:absolute;left:20px;width:200px;height:30px;display:block}</style><script>const $=i=>document.getElementById(i),t=v=>document.title=v</script>`
 
+// painted has a page say its title once it's on the screen: like Chrome,
+// Chromium drops what a page is sent before its first paint.
+const painted = `<script>const shown=v=>requestAnimationFrame(()=>requestAnimationFrame(()=>setTimeout(()=>t(v))))</script>`
+
 var pages = map[string]string{
 	"/one": head + `<title>one</title><body style="background:#008080"><button style="top:20px" onclick="t('clicked '+event.detail)">Press</button>
 <a style="top:70px" href=/two target=_blank>two in a tab</a><a style="top:120px" href=/two>two here</a>
@@ -223,16 +231,18 @@ var pages = map[string]string{
 <a style="top:270px" href=/file.txt download>save</a>
 <input type=file id=f style="top:320px" onchange="t('file '+this.files[0].name+' '+this.files[0].size)">
 <script>onmessage=e=>t('child said '+e.data)</script>`,
-	"/two":    head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
-	"/child":  head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
-	"/type":   head + `<title>type</title><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
-	"/keys":   head + `<title>keys</title><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey,e.shiftKey].join())</script>`,
-	"/sound":  head + `<title>sound</title><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
-	"/dark":   head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
-	"/leave":  head + `<title>leave</title><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
+	"/two":   head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
+	"/child": head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
+	"/type":  head + painted + `<title>…</title><script>shown('type')</script><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
+	"/keys":  head + painted + `<title>…</title><script>shown('keys')</script><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey,e.shiftKey].join())</script>`,
+	"/sound": head + painted + `<title>…</title><script>shown('sound')</script><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
+	"/dark":  head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
+	"/leave": head + painted + `<title>…</title><script>shown('leave')</script><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
+	"/allow": head + painted + `<title>…</title><script>shown('allow')</script><button style="top:20px" onclick="navigator.clipboard.readText().then(()=>t('read'),e=>t(e.name))">copied</button>
+<button style="top:70px" onclick="queryLocalFonts().then(f=>t('fonts '+(f.length>0)),e=>t(e.name))">fonts</button>`,
 	"/width":  head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
 	"/frame":  head + `<title>frame</title><iframe src=/type style="border:0;width:400px;height:200px"></iframe>`,
-	"/closes": head + `<title>closes</title><button style="top:20px" onclick="window.close()">close</button>`,
+	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
 }
 
 func site() http.Handler {
@@ -437,6 +447,13 @@ func rest(u func(string) string, secure, dir string) {
 	do(func() { p.Load(u("/secret")) })
 	p.title("a name and a password", "in")
 	p.told("who wants it", "ask", `login "the vault" first=""`)
+	do(func() { p.Load(u("/allow")) })
+	p.title("a page that wants more", "allow")
+	click(p, 60, 35, 0)
+	p.title("the clipboard is refused", "NotAllowedError")
+	p.told("reading it is asked", "ask", `allow "read what you copied" first=""`)
+	click(p, 60, 85, 0)
+	p.title("the fonts are allowed", "fonts true")
 	do(func() { p.Load(secure + "/two") })
 	p.title("this computer's own certificate", "two")
 	do(func() { p.Load("http://127.0.0.1:1/") })

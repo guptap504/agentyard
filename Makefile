@@ -17,7 +17,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check canvas canvas-check update test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check browser-check canvas canvas-check update test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -70,6 +70,14 @@ canvas-check: canvas
 	cd desktop && go run -tags e2e ./ui/canvas/check
 
 # Vet, tests, and a build for each platform (Windows without a console).
+# The browser's pages in a real window, against a site of its own: needs a
+# desktop, and CEF as FRAMEWORK=<Chromium Embedded Framework.framework>.
+browser-check: desktop
+	cd desktop && CGO_ENABLED=0 go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check
+	@d=$$(mktemp -d); for p in links text rest; do mkdir -p $$d/$$p; \
+	  (CHECK_PART=$$p bin/browser-check bin/agentyard-browser "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
+	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
+
 desktop-check: canvas
 	cd desktop && go vet ./... && go vet -tags e2e . ./ui/canvas/check && go test ./...
 	cd desktop && for t in darwin/arm64 linux/amd64 windows/amd64; do \

@@ -125,9 +125,9 @@ type PageOptions struct {
 
 // PageQuestion is a question a page asks.
 type PageQuestion struct {
-	Kind  string // "alert", "confirm", "prompt", "leave", "login"
+	Kind  string // "alert", "confirm", "prompt", "leave", "login", "allow"
 	From  string // the site that asks
-	Text  string
+	Text  string // of "allow", what the site wants to do: "read what you copied"
 	First string // a prompt's first answer
 }
 

@@ -30,7 +30,7 @@ type Options struct {
 	Window func() *mygo.Window
 }
 
-const (
+var ( // tests shorten them
 	// linger is how long the engine stays with no page open, as one is often
 	// opened right after.
 	linger = 10 * time.Second

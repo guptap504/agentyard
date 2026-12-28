@@ -1,0 +1,205 @@
+package browser
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ebitengine/purego"
+	"github.com/guptap504/agentyard/desktop/browser/wire"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+)
+
+// The tests' program is the engine too: it does what the framework's name says.
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "run" {
+		standIn(filepath.Base(os.Args[3]), os.Args[5])
+		return
+	}
+	for _, f := range []string{"AppKit", "QuartzCore"} { // the app has them loaded
+		if _, err := purego.Dlopen("/System/Library/Frameworks/"+f+".framework/"+f, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
+			panic(err)
+		}
+	}
+	linger, leave = 50*time.Millisecond, 300*time.Millisecond
+	os.Exit(m.Run())
+}
+
+func standIn(how, data string) {
+	log, _ := os.OpenFile(filepath.Join(data, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	note := func(s string) { fmt.Fprintln(log, s) }
+	lock := filepath.Join(data, "lock")
+	if f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL, 0o600); err != nil {
+		note("TWO AT ONCE")
+	} else {
+		f.Close()
+	}
+	defer os.Remove(lock)
+	note("start")
+	if os.Getenv("SECRET_KEY") != "" {
+		note("LEAKED")
+	}
+	if how == "broken" {
+		fmt.Fprintln(os.Stderr, "Chromium: noise\nagentyard-browser: the disk is full\nChromium: more noise")
+		os.Remove(lock)
+		os.Exit(1)
+	}
+	out := json.NewEncoder(os.Stdout)
+	in := bufio.NewScanner(os.Stdin)
+	fmt.Println("not JSON")
+	for in.Scan() {
+		var k wire.Command
+		_ = json.Unmarshal(in.Bytes(), &k)
+		if k.Do == wire.Move {
+			continue
+		}
+		note(strings.TrimSpace(fmt.Sprint(k.Do, " ", k.Page, " ", k.URL)))
+		switch {
+		case k.Do == wire.Open || k.Do == wire.Load:
+			if k.URL == "crash:" {
+				os.Remove(lock)
+				os.Exit(3)
+			}
+			_ = out.Encode(wire.Event{Ev: wire.Changed, Page: k.Page, State: &wire.State{URL: k.URL, Title: "seen"}})
+		case k.Do == wire.Quit && how != "hangs":
+			time.Sleep(50 * time.Millisecond)
+			note("end")
+			return
+		case k.Do == wire.Quit:
+			os.Remove(lock)
+			time.Sleep(time.Minute)
+		}
+	}
+}
+
+// world is an app's main thread with an engine.
+type world struct {
+	t    *testing.T
+	e    *engine
+	post chan func()
+	data string
+}
+
+func newWorld(t *testing.T, how string) *world {
+	w := &world{t: t, post: make(chan func(), 4096), data: t.TempDir()}
+	w.e = New(Options{
+		Program:   os.Executable,
+		Framework: func() (string, bool) { return filepath.Join("/", how), how != "" },
+		Data:      w.data, Post: func(f func()) { w.post <- f },
+	}).(*engine)
+	return w
+}
+
+func (w *world) until(what string, ok func() bool) {
+	w.t.Helper()
+	end := time.After(10 * time.Second)
+	for !ok() {
+		select {
+		case f := <-w.post:
+			f()
+		case <-time.After(5 * time.Millisecond):
+		case <-end:
+			w.t.Fatalf("not %s; the engine's log:\n%s", what, w.log())
+		}
+	}
+}
+
+func (w *world) log() string {
+	b, _ := os.ReadFile(filepath.Join(w.data, "log"))
+	return string(b)
+}
+
+func (w *world) open(url string) (app.Page, *app.PageState, *string) {
+	w.t.Helper()
+	state, gone := &app.PageState{}, new(string)
+	p, err := w.e.NewPage(app.PageOptions{URL: url, OnState: func(s app.PageState) { *state = s }, OnGone: func(why string) { *gone += why }})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return p, state, gone
+}
+
+func TestLife(t *testing.T) {
+	t.Setenv("SECRET_KEY", "x")
+	w := newWorld(t, "fine")
+	p, state, gone := w.open("https://a.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" && state.URL == "https://a.dev" })
+	p.Close()
+	p.Close()
+	p.Load("https://after.closing")
+	q, state, _ := w.open("https://b.dev") // before it has ended
+	w.until("loaded", func() bool { return state.URL == "https://b.dev" })
+	if n := strings.Count(w.log(), "start"); n != 1 {
+		t.Errorf("%d engines", n)
+	}
+	q.Close()
+	w.until("ended", func() bool { return strings.Contains(w.log(), "end\n") && w.e.old == nil })
+	if w.e.run != nil || strings.Contains(w.log(), "after.closing") || *gone != "" {
+		t.Error(w.log(), *gone)
+	}
+	// One opened as the last engine is ending waits for it.
+	r, _, _ := w.open("https://c.dev")
+	r.Close()
+	w.until("told to end", func() bool { return w.e.old != nil })
+	_, state, _ = w.open("https://d.dev")
+	w.until("loaded", func() bool { return state.URL == "https://d.dev" })
+	w.e.Close()
+	if s := w.log(); strings.Contains(s, "TWO") || strings.Contains(s, "LEAKED") || strings.Count(s, "end\n") != strings.Count(s, "start\n") {
+		t.Error(s)
+	}
+	if _, err := w.e.NewPage(app.PageOptions{}); err == nil {
+		t.Error("a page after the end")
+	}
+}
+
+func TestCrash(t *testing.T) {
+	w := newWorld(t, "fine")
+	_, state, gone := w.open("https://a.dev")
+	p, _, gone2 := w.open("https://b.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" })
+	p.Load("crash:")
+	w.until("gone", func() bool { return *gone != "" && *gone2 != "" })
+	if !strings.HasPrefix(*gone, "The browser stopped") {
+		t.Error(*gone)
+	}
+	p.Load("https://nobody.hears") // no harm
+	_, state, gone = w.open("https://c.dev")
+	w.until("loaded again", func() bool { return state.Title == "seen" })
+	if *gone != "" || strings.Contains(w.log(), "nobody") {
+		t.Error(*gone, w.log())
+	}
+	w.e.Close()
+}
+
+func TestBroken(t *testing.T) {
+	w := newWorld(t, "broken")
+	_, _, gone := w.open("https://a.dev")
+	w.until("gone", func() bool { return *gone != "" })
+	if *gone != "The browser stopped: the disk is full" {
+		t.Error(*gone)
+	}
+	if w = newWorld(t, ""); w.e.Ready() != app.ErrNoEngine {
+		t.Error("ready without an engine")
+	}
+	if _, err := w.e.NewPage(app.PageOptions{}); err != app.ErrNoEngine {
+		t.Error(err)
+	}
+}
+
+func TestHangs(t *testing.T) {
+	w := newWorld(t, "hangs")
+	p, state, _ := w.open("https://a.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" })
+	p.Close()
+	w.until("ended", func() bool { return w.e.run == nil && w.e.old == nil && strings.Contains(w.log(), "quit") })
+	begin := time.Now()
+	w.e.Close()
+	if d := time.Since(begin); d > time.Second {
+		t.Error("quitting took", d)
+	}
+}

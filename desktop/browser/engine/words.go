@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -79,6 +80,35 @@ func site(address string) string {
 		return u.Host
 	}
 	return address
+}
+
+// wants says what a site asks to be allowed, in CEF's bits. ok is whether
+// that's the user's to say: the rest has no use or no way here, as
+// notifications and the camera, and is refused.
+func wants(bits uint32) (what string, ok bool) {
+	var all []string
+	for _, w := range []struct {
+		bit  uint32
+		what string
+	}{
+		{1 << 4, "read what you copied"},
+		{1 << 5, "use its cookies inside other sites"},
+		{1 << 7, "see the fonts on this computer"},
+		{1 << 14, "download several files"},
+		{1 << 20, "use its cookies inside other sites"},
+		{1 << 24, "change files you choose"},
+		{1 << 25, "reach devices on your network"},
+		{1 << 26, "reach devices on your network"},
+		{1 << 27, "reach programs on this computer"},
+	} {
+		if bits&w.bit != 0 {
+			bits &^= w.bit
+			if !slices.Contains(all, w.what) {
+				all = append(all, w.what)
+			}
+		}
+	}
+	return strings.Join(all, " and "), bits == 0 && len(all) > 0
 }
 
 // free is where name goes in dir without replacing a file. taken tells what's

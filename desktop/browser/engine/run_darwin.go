@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -134,6 +135,7 @@ func run(o options) error {
 	e.client = e.handlers()
 	result := error(nil)
 	if o.check {
+		e.out = json.NewEncoder(io.Discard) // nobody listens
 		e.check(func(err error) { result = err; e.quit() })
 	} else {
 		e.tell(wire.Event{Ev: wire.Ready, Text: version})
@@ -164,6 +166,14 @@ func (e *engine) initialize(o options, app string) error {
 		} {
 			c.WithString(s, func(s c.P) { c.Call(line, c.CefCommandLine_AppendSwitch, s) })
 		}
+		// Chromium's own errands to Google, of no use without its interface:
+		// the time, hints for pages, models, Cast devices and whether search
+		// has an AI mode. Only the update service is left.
+		off := "NetworkTimeServiceQuerying,OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter," +
+			"AimServerRequestOnStartupEnabled,AimServerEligibilityEnabled,AimEnabled"
+		c.WithString("disable-features", func(n c.P) {
+			c.WithString(off, func(v c.P) { c.Call(line, c.CefCommandLine_AppendSwitchWithValue, n, v) })
+		})
 		c.Release(line)
 		return 0
 	})

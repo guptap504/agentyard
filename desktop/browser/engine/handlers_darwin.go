@@ -44,6 +44,12 @@ func (e *engine) answer(k wire.Command) {
 		c.WithString(k.Text, func(name c.P) {
 			c.WithString(k.Secret, func(secret c.P) { c.Call(q.callback, c.CefAuthCallback_Cont, name, secret) })
 		})
+	case "allow":
+		how := 1 // CEF_PERMISSION_RESULT_DENY
+		if k.On {
+			how = 0
+		}
+		c.Call(q.callback, c.CefPermissionPromptCallback_Cont, uintptr(how))
 	case "pick":
 		if len(k.Files) == 0 {
 			c.Call(q.callback, c.CefFileDialogCallback_Cancel)
@@ -78,7 +84,7 @@ func (e *engine) handlers() c.P {
 		c.CefClient_GetRenderHandler: e.render(), c.CefClient_GetLoadHandler: e.loads(), c.CefClient_GetDisplayHandler: e.display(),
 		c.CefClient_GetLifeSpanHandler: e.life(), c.CefClient_GetRequestHandler: e.requests(), c.CefClient_GetJsdialogHandler: e.dialogs(),
 		c.CefClient_GetDialogHandler: e.files(), c.CefClient_GetDownloadHandler: e.saves(), c.CefClient_GetContextMenuHandler: e.menus(),
-		c.CefClient_GetFindHandler: e.finds(),
+		c.CefClient_GetFindHandler: e.finds(), c.CefClient_GetPermissionHandler: e.permissions(),
 	} {
 		c.Gives(client, at, h)
 	}
@@ -460,6 +466,24 @@ func (e *engine) dialogs() c.P {
 			return 0
 		}
 		e.ask(p, callback, wire.Event{Ev: wire.Asks, Kind: "leave", From: site(p.state.URL), Text: "Changes you made may not be saved."})
+		return 1
+	})
+	return h
+}
+
+// permissions is what a site may do only when the user lets it. Without an
+// answer from here Chromium asks in a window of Chrome's, which isn't there.
+func (e *engine) permissions() c.P {
+	h := c.Handler(c.SizeofCefPermissionHandler)
+	c.On(h, c.CefPermissionHandler_OnShowPermissionPrompt, func(_, b c.P, id uint64, origin c.P, bits uint32, callback c.P) uintptr {
+		p := e.of(b)
+		what, ok := wants(bits)
+		if p == nil || !ok {
+			c.Call(callback, c.CefPermissionPromptCallback_Cont, 1)
+			c.Release(callback)
+			return 1
+		}
+		e.ask(p, callback, wire.Event{Ev: wire.Asks, Kind: "allow", From: site(c.GoString(origin)), Text: what})
 		return 1
 	})
 	return h

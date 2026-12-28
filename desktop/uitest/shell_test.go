@@ -579,7 +579,8 @@ func TestSettingsAndAwake(t *testing.T) {
 	r := New(t)
 	r.Hasnt("Keeping this computer awake")
 	r.Press(keys.Settings)
-	r.Has("Appearance", "Keep this computer awake", "closing the lid", "Updates", "Launcher")
+	r.Has("Appearance", "Keep this computer awake", "Updates", "Launcher")
+	r.Hasnt("closing the lid", "Also with the lid closed") // it isn't kept awake at all
 	r.Shots("settings")
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
@@ -594,6 +595,25 @@ func TestSettingsAndAwake(t *testing.T) {
 	if !r.App.Settings.Peek() {
 		t.Error("the line didn't open the setting")
 	}
+	r.Shots("settings-awake")
+	r.Click("Also with the lid closed")
+	if !r.Core.KeepAwakeClosed() || r.Sys.LidHolds() != 1 {
+		t.Errorf("chosen: %v, the lid is held %d times", r.Core.KeepAwakeClosed(), r.Sys.LidHolds())
+	}
+	r.Click("Also with the lid closed")
+	if r.Sys.LidHolds() != 0 {
+		t.Error("the lid is still held")
+	}
+}
+
+// A computer with no lid, or on which it can't be held, isn't offered it.
+func TestSettingsNoLid(t *testing.T) {
+	r := New(t)
+	r.Sys.NoLid = true
+	r.Core.SetKeepAwake(core.AwakeAlways)
+	r.Press(keys.Settings)
+	r.Has("closing the lid can still put the computer to sleep")
+	r.Hasnt("Also with the lid closed")
 }
 
 func TestShortcutsSheet(t *testing.T) {

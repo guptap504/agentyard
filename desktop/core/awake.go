@@ -10,8 +10,8 @@ import (
 )
 
 // KeepAwake is when the app keeps this computer from going to sleep by
-// itself. The display may still turn off, and closing the lid can still put
-// it to sleep (say so under the setting).
+// itself. The display may still turn off, and closing the lid puts it to
+// sleep unless the user chose otherwise (SetKeepAwakeClosed).
 type KeepAwake string
 
 const (
@@ -45,6 +45,8 @@ type awake struct {
 	reason  string
 	stop    func() // the linger's end, nil while none runs
 	linger  int    // which linger: an ended one's timer may still come
+	lid     bool   // the user's choice: also with the lid closed
+	lidFree func() // nil: a closed lid isn't held
 	closed  bool
 }
 
@@ -80,6 +82,21 @@ func (c *Core) SetKeepAwake(m KeepAwake) {
 	})
 }
 
+// KeepAwakeClosed is the user's choice whether the computer, while it's kept
+// awake, is so with its lid closed too; HasLid is whether it can be.
+func (c *Core) KeepAwakeClosed() bool {
+	c.awake.mu.Lock()
+	defer c.awake.mu.Unlock()
+	return c.awake.lid
+}
+
+func (c *Core) HasLid() bool { return c.sys.HasLid() }
+
+func (c *Core) SetKeepAwakeClosed(on bool) {
+	SetPref(c, "keep-awake-lid", on)
+	c.changeAwake(func(a *awake) { a.lid = on })
+}
+
 // agentsWorking takes the agents' states from a snapshot. An agent whose
 // state is unknown (the daemon is away) doesn't count as working; nor does
 // one that waits, whose background work may go on for days.
@@ -108,7 +125,7 @@ func (c *Core) awakeNow(change func(*awake)) (e AwakeChanged, changed bool) {
 	a := &c.awake
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	reason, mode := a.reason, a.mode
+	reason, mode, lid := a.reason, a.mode, a.lid
 	change(a)
 	want := ""
 	switch {
@@ -143,7 +160,14 @@ func (c *Core) awakeNow(change func(*awake)) (e AwakeChanged, changed bool) {
 			a.release, a.reason = c.sys.KeepAwake(want), want
 		}
 	}
-	return AwakeChanged{Mode: a.mode, Reason: a.reason}, a.reason != reason || a.mode != mode
+	switch hold := a.lid && a.release != nil && c.sys.HasLid(); {
+	case hold && a.lidFree == nil:
+		a.lidFree = c.sys.KeepAwakeClosed()
+	case !hold && a.lidFree != nil:
+		a.lidFree()
+		a.lidFree = nil
+	}
+	return AwakeChanged{Mode: a.mode, Reason: a.reason, Closed: a.lid}, a.reason != reason || a.mode != mode || a.lid != lid
 }
 
 func (a *awake) endLinger() {

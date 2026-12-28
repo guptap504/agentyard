@@ -23,7 +23,7 @@ var BackupName = backup.Name
 // carried are the choices of prefs.json that go in a backup. The others are
 // where the user was, on this computer: stay.
 var (
-	carried = []string{"theme", "sidebar", "terminal-dark", "terminal-size", "launcher", "keep-awake",
+	carried = []string{"theme", "sidebar", "terminal-dark", "terminal-size", "launcher", "keep-awake", "keep-awake-lid",
 		"diff-unified", "diff-wrap", "editor-minimap", "editor-wrap", "editor-side"}
 	stay = []string{"last-agent", "panes", "own-login", lastVersion}
 )
@@ -75,6 +75,7 @@ func (c *Core) takeChoices(raw json.RawMessage) {
 		c.prefs.save()
 	}
 	c.SetKeepAwake(Pref(c, "keep-awake", AwakeOff))
+	c.SetKeepAwakeClosed(Pref(c, "keep-awake-lid", false))
 	if u := v.Updates; u != nil {
 		c.SetAutoUpdate(u.Check, u.Download)
 	}

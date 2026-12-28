@@ -38,6 +38,9 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) == 2 && os.Args[1] == native.HoldLidArg {
+		return native.HoldLid()
+	}
 	mygo.App.SetName("agentyard")
 	mygo.App.SetVersion(cli.Version)
 	// Another folder for the app's own state (window, preferences, the

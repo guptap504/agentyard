@@ -23,6 +23,7 @@ type Fake struct {
 	text                            string
 	wake, change, installed, folder listeners
 	holds                           []string
+	lidHolds                        int
 	watched                         []string
 	available                       string
 	checked                         time.Time
@@ -48,6 +49,7 @@ type Fake struct {
 	Settings []native.Permission // the pages OpenPrivacySettings opened
 
 	Undone      string // RolledBack's, once
+	NoLid       bool   // HasLid says no
 	WatchErr    error
 	ShortcutErr error    // GlobalShortcut's
 	Taken       []string // the shortcuts another app has
@@ -152,6 +154,21 @@ func (f *Fake) KeepAwake(reason string) (release func()) {
 		f.holds = slices.Delete(f.holds, i, i+1)
 	})
 }
+
+// KeepAwakeClosed holds the lid; LidHolds is how often it's held now.
+func (f *Fake) KeepAwakeClosed() (release func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lidHolds++
+	return sync.OnceFunc(func() {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.lidHolds--
+	})
+}
+
+func (f *Fake) HasLid() bool  { return !f.NoLid }
+func (f *Fake) LidHolds() int { return locked(f, &f.lidHolds) }
 
 func (f *Fake) Holds() []string { return slices.Clone(locked(f, &f.holds)) }
 

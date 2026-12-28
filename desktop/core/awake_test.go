@@ -121,6 +121,44 @@ func TestKeepAwake(t *testing.T) {
 	}
 }
 
+// The lid is held only while the computer is kept awake, once whatever the
+// reason, and only if the user chose so.
+func TestKeepAwakeClosed(t *testing.T) {
+	clock := &fakeClock{}
+	r := start(t, func(o *Options) { o.Clock = clock })
+	held := func(when string, want int) {
+		t.Helper()
+		r.Snapshot()
+		if n := r.sys.LidHolds(); n != want {
+			t.Errorf("%s: the lid is held %d times, want %d", when, n, want)
+		}
+	}
+	r.SetKeepAwake(AwakeWorking)
+	r.daemon.SetState("web", state.Working, "")
+	held("not chosen", 0)
+	r.SetKeepAwakeClosed(true)
+	held("chosen", 1)
+	r.daemon.SetState("infra@devbox", state.Working, "")
+	held("another reason", 1)
+	r.daemon.SetState("infra@devbox", state.Idle, "")
+	r.daemon.SetState("web", state.Idle, "")
+	held("the last one just stopped", 1)
+	clock.advance(awakeLinger)
+	held("2 minutes on", 0)
+	r.SetKeepAwake(AwakeAlways)
+	held("always", 1)
+	r.SetKeepAwakeClosed(false)
+	held("no longer chosen", 0)
+	r.SetKeepAwakeClosed(true)
+	r.SetKeepAwake(AwakeOff)
+	held("off", 0)
+	r.SetKeepAwake(AwakeAlways)
+	r.Close()
+	if n := r.sys.LidHolds(); n != 0 {
+		t.Errorf("held after quitting: %d", n)
+	}
+}
+
 // The choice lasts, and "always" holds from the next start on.
 func TestKeepAwakeKept(t *testing.T) {
 	dir := t.TempDir()

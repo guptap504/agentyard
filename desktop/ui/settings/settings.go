@@ -41,7 +41,12 @@ func body(a *app.App) {
 		})
 		kit.Switch(kit.Bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
 	})
-	section(a, icon.Coffee, "Keep this computer awake", "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep.", func() {
+	lid := a.Core.HasLid()
+	awake := "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep."
+	if lid {
+		awake = "So that agents go on while you're away. The display may still turn off."
+	}
+	section(a, icon.Coffee, "Keep this computer awake", awake, func() {
 		mode := kit.Bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })
 		kit.Select(mode, "Keep this computer awake", func() []kit.Option {
 			return []kit.Option{
@@ -49,6 +54,10 @@ func body(a *app.App) {
 				{Value: string(core.AwakeWorking), Label: "While agents are working", Detail: "On any machine, and 2 minutes after the last one stops. One that's blocked or idle doesn't count."},
 				{Value: string(core.AwakeAlways), Label: "Always while agentyard is open"},
 			}
+		})
+		ui.Show(func() bool { return lid && a.Awake.Get().Mode != core.AwakeOff }, func() {
+			kit.Switch(kit.Bind(func() bool { return a.Awake.Get().Closed }, a.Core.SetKeepAwakeClosed), "Also with the lid closed",
+				"Don't carry it in a bag like that: it gets hot. On battery, it goes to sleep once 20% is left.")
 		})
 		ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
 			if why != "" {

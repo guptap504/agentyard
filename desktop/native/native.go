@@ -59,6 +59,12 @@ type System interface {
 	// the display may turn off. The system shows people the reason. Only
 	// core's awake.go uses it.
 	KeepAwake(reason string) (release func())
+	// HasLid reports whether this computer has a lid and KeepAwakeClosed
+	// works here. KeepAwakeClosed keeps a closed lid from putting it to
+	// sleep until release, or the app's end; not while it runs on a battery
+	// that's low.
+	HasLid() bool
+	KeepAwakeClosed() (release func())
 
 	// WatchFolder calls changed when something in or under dir may have
 	// changed (not what), and once as the watch is up. It blocks until ctx

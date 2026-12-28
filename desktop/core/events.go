@@ -47,10 +47,12 @@ type (
 	// UpdateChanged: the self-updater went on (it's in the snapshot too).
 	UpdateChanged struct{ Update UpdateInfo }
 	// AwakeChanged: the computer is kept awake now for Reason ("" = it
-	// isn't), or the user chose another Mode.
+	// isn't), or the user chose another Mode, or Closed: also with the lid
+	// closed.
 	AwakeChanged struct {
 		Mode   KeepAwake
 		Reason string
+		Closed bool
 	}
 	// PrefsChanged: an import put other choices in place of the app's: read
 	// each Pref again.

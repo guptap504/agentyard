@@ -157,7 +157,7 @@ func New(o Options) *Core {
 	c.every = timing{time.Second, 3 * time.Second, 2 * time.Second, 2 * time.Second, 2500 * time.Millisecond, time.Minute}
 	c.front.Store(true)
 	c.prefs.open(o.StateDir)
-	c.awake.mode = Pref(c, "keep-awake", AwakeOff)
+	c.awake.mode, c.awake.lid = Pref(c, "keep-awake", AwakeOff), Pref(c, "keep-awake-lid", false)
 	if c.clock = o.Clock; c.clock == nil {
 		c.clock = realClock{}
 	}

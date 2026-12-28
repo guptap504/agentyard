@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/testkit"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -116,6 +117,13 @@ peers:
 	// Looking for newer harnesses goes to B too, which says it can't yet.
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "b"}); err == nil || !strings.Contains(err.Error(), "isn't set up yet") {
 		t.Errorf("newer versions on b: %v", err)
+	}
+	b.d.versions = versions.New(versions.Config{Home: t.TempDir(), Log: b.d.log, Agents: func() map[string][]string { return nil }})
+	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "b"}); err != nil {
+		t.Errorf("newer versions on b, which looks: %v", err)
+	}
+	if err := a.d.UseVersion(ctx, control.VersionsParams{Host: "b", Harness: harness.DefaultName()}); err != nil {
+		t.Errorf("b follows the newest: %v", err)
 	}
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "nowhere"}); err == nil {
 		t.Error("newer versions on a host mesh.yaml doesn't have")

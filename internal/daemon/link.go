@@ -268,6 +268,9 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	if err != nil {
 		return fmt.Errorf("%s: %w", host, err)
 	}
+	if result == nil { // an answer that says nothing but that it's done
+		return nil
+	}
 	return json.Unmarshal(res, result)
 }
 

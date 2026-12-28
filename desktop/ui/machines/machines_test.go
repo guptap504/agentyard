@@ -361,6 +361,13 @@ func TestSheetLentByAnother(t *testing.T) {
 func TestVersions(t *testing.T) {
 	r := rig(t)
 	all := core.HarnessChoices()
+	// A line each at first, with what's wrong if anything is.
+	r.Hasnt("Newest that works", "Check now")
+	r.Has("didn't pass")
+	r.Shots("machines-versions-closed")
+	r.Click("Versions on " + forms.Here())
+	r.Has("Check now")
+	r.Click("Versions on devbox")
 	r.Has(all[0].Label, "Newest that works", "3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
 		"3.2.0 didn't pass: a message in, and its reply back; agents stay on 3.1.4")
 	r.Shots("machines-versions")
@@ -391,6 +398,8 @@ func TestVersions(t *testing.T) {
 
 	// One to stay on, and back; a refusal leaves the menu as it was.
 	r = rig(t)
+	r.Click("Versions on " + forms.Here())
+	r.Click("Versions on devbox")
 	menu := all[0].Label + "'s version on " + forms.Here()
 	r.Click(menu)
 	r.Has("the one agents use now")

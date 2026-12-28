@@ -208,6 +208,13 @@ func TestLinksFromATerminal(t *testing.T) {
 }
 
 func TestShortcuts(t *testing.T) {
+	t.Run("here", shortcuts)
+	notMac = true
+	defer func() { notMac = false }()
+	t.Run("not on macOS", shortcuts)
+}
+
+func shortcuts(t *testing.T) {
 	r := browse(t)
 	p := five(r)
 	r.key(keys.PageNext) // round
@@ -318,6 +325,19 @@ func TestKeysInAPage(t *testing.T) {
 	r.Settle()
 	if !r.App.Palette.Peek() {
 		t.Error("the palette isn't open")
+	}
+	// The key that leaves a terminal leaves a page too, for its own Tab.
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	p.Focus()
+	r.Settle()
+	if !r.Focused("Web page") {
+		t.Fatal("the page doesn't have the keyboard")
+	}
+	p.Key(r.App.Keys.Of(keys.Controls))
+	r.Settle()
+	if r.Focused("Web page") {
+		t.Error("the keyboard doesn't leave a page")
 	}
 }
 
@@ -1135,6 +1155,28 @@ func TestPageMenu(t *testing.T) {
 	run(app.PageClick{Selection: " some\n words"}, "Search the web for “some words”")
 	if r.address() != "https://www.google.com/search?q=some+words" {
 		t.Errorf("at %s", r.address())
+	}
+}
+
+// Both sheets of keys say what the pane's are.
+func TestSheet(t *testing.T) {
+	r := start(t)
+	r.Press(keys.Shortcuts)
+	r.Settle()
+	r.Has("Browser", "New tab, close it, open the closed one again", r.App.Keys.PageLabel(keys.PageAddress))
+}
+
+func TestCommands(t *testing.T) {
+	r := browse(t)
+	five(r)
+	r.App.ShowTab("web", app.Tab{})
+	r.Settle()
+	r.Press(keys.Palette)
+	r.Type("find a tab")
+	r.Key(0, ui.KeyEnter)
+	r.Settle()
+	if r.App.PeekTabs("web").Pane != app.Browser || !r.Focused("Search tabs") {
+		t.Error("the search of the tabs doesn't have the keyboard")
 	}
 }
 

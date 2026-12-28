@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"fmt"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -184,14 +185,23 @@ func (b *browser) line(d *download) {
 	})
 }
 
+// size keeps megabytes to a gigabyte: disk.Human's 0.1 GB says too little of
+// a download.
+func size(n int64) string {
+	if n >= disk.GB/10 && n < disk.GB {
+		return fmt.Sprintf("%d MB", n/(disk.GB/1000))
+	}
+	return disk.Human(n)
+}
+
 func progress(d app.Download) string {
 	switch {
 	case d.Err != "":
 		return "Not downloaded: " + d.Err
 	case d.Done:
-		return disk.Human(max(d.Got, d.All))
+		return size(max(d.Got, d.All))
 	case d.All > 0:
-		return disk.Human(d.Got) + " of " + disk.Human(d.All)
+		return size(d.Got) + " of " + size(d.All)
 	}
-	return disk.Human(d.Got) + " so far"
+	return size(d.Got) + " so far"
 }

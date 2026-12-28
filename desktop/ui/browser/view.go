@@ -221,7 +221,7 @@ func (t *tabs) sorry(title string, why func() string, again string, x *tab) {
 				ui.Text(why).Role(ui.RoleAlert).Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center)).Selectable()
 				ui.Text(func() string { return cut(short(x.at.Get().URL), 200) }).Style(kit.Small, s.MaxWidth(440), s.TextAlign(s.Center))
 			})
-			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
+			ui.Row().Style(kit.Row, s.Gap(8), s.Wrap(true), s.Justify(s.Center)).Children(func() {
 				kit.Button(kit.Default, kit.MD, icon.RotateCw, again, func() { t.reload(x, false); t.focus(toPage) })
 				kit.Button(kit.Outline, kit.MD, icon.ExternalLink, "Open in your browser", func() { t.b.a.OpenLink(x.at.Peek().URL) })
 			})

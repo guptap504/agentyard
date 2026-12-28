@@ -104,8 +104,8 @@ type PageOptions struct {
 	// OnGone: its process ended (it crashed, or ran out of memory). Loading
 	// it again takes a new Page.
 	OnGone func(why string)
-	// OnClose: a script closed the page (window.close), or it's gone with the
-	// engine. Close it.
+	// OnClose: a script closed the page (window.close). Close it. One that's
+	// gone with the engine is OnGone's.
 	OnClose func()
 	// OnDownload tells how a download goes, again and again until it's Done
 	// or has an Err.

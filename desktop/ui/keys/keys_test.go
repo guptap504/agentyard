@@ -155,3 +155,37 @@ func TestSheetHasTheTextSize(t *testing.T) {
 		t.Error("the canvas keeps the app's keys")
 	}
 }
+
+// The browser pane's keys: each does one thing, a page's own typing isn't
+// among them, and the menu bar leaves the ones that mean another thing there.
+func TestPageKeys(t *testing.T) {
+	for _, m := range []Map{{Mac: true}, {}} {
+		seen := map[[2]int]Action{}
+		m.EachPage(func(a Action, mods ui.Modifiers, key ui.Key) {
+			at := [2]int{int(mods), int(key)}
+			if was := seen[at]; was != "" {
+				t.Errorf("mac %v: one key for %s and %s", m.Mac, was, a)
+			}
+			seen[at] = a
+			if got := m.PageActionOf(mods, key); got != a {
+				t.Errorf("mac %v: %s's key does %q", m.Mac, a, got)
+			}
+			if m.PageLabel(a) == "" {
+				t.Errorf("%s has no label", a)
+			}
+			if mods == 0 && (key < ui.KeyF1 || key > ui.KeyF12) {
+				t.Errorf("mac %v: %s is a key without ⌘ or Ctrl", m.Mac, a)
+			}
+			// What the menu bar would take first must come to the same.
+			same := map[Action]Action{NewShell: PageNew, CloseWindow: PageClose, Find: PageFind, TextLarger: PageLarger, TextSmaller: PageSmaller, TextUsual: PageUsual}
+			if x := m.ActionOf(mods, key); x != "" && m.Accelerator(x) != "" && same[x] != a {
+				t.Errorf("mac %v: the menu bar has %s's key for %s", m.Mac, a, x)
+			}
+		})
+		for _, x := range []ui.Key{ui.KeyA, ui.KeyC, ui.KeyV, ui.KeyX, ui.KeyZ} {
+			if a := m.PageActionOf(ui.Cmd, x); a != "" {
+				t.Errorf("mac %v: %s takes an editing key of the page's", m.Mac, a)
+			}
+		}
+	}
+}

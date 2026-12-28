@@ -102,9 +102,15 @@ func (p *Page) View() {
 		panic("uitest: a closed page is shown")
 	}
 	p.el = ui.WebView(&p.view).Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
+	ui.OnCleanup(func() { p.el = ui.Element{} })
 }
 
-func (p *Page) Focus() { p.Focuses++; p.el.Focus() }
+func (p *Page) Focus() {
+	p.Focuses++
+	if p.el != (ui.Element{}) {
+		p.el.Focus()
+	}
+}
 
 func (p *Page) did(what string) {
 	if p.Closed {

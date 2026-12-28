@@ -78,7 +78,7 @@ func (t *tabs) side() {
 		list.OnKey(func(e ui.KeyEvent) bool { return t.listKey(e, rows.Peek()) })
 		list.OnDrop(func(r row, _ ui.Point) { t.drop(r, row{}, below) }) // under the last one
 		ui.Watch(func() rowKey { return t.at.Get() }, func(k, _ rowKey) {
-			ui.AfterFrame(func() {
+			kit.NextFrame(func() {
 				if !list.Valid() {
 					return
 				}

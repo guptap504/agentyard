@@ -8,6 +8,7 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/browser"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -32,6 +33,9 @@ func start(t *testing.T, opts ...uitest.Options) *rig {
 		o = opts[0]
 	}
 	o.Features = func(a *app.App, all []app.Feature) []app.Feature {
+		if notMac {
+			a.Keys = keys.Map{}
+		}
 		i := slices.IndexFunc(all, func(f app.Feature) bool { return f.Name == "browser" })
 		all[i] = browser.NewAt(a, func() time.Time { return r.now }, r.after)
 		return all
@@ -68,6 +72,9 @@ func (r *rig) Pass(d time.Duration) {
 		r.Settle()
 	}
 }
+
+// notMac has the keys be Windows' and Linux's.
+var notMac bool
 
 // browse is the app with web's browser on screen.
 func browse(t *testing.T, o ...uitest.Options) *rig {

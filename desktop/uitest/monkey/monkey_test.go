@@ -359,7 +359,7 @@ func next(r *rand.Rand, w *world, v view) Step {
 	case n < 99:
 		return Step{Do: "terminal", N: r.IntN(9), What: pickOne(hostile)}
 	}
-	return Step{Do: []string{"advance", "window", "page", "go", "pane"}[r.IntN(5)], N: r.IntN(64)}
+	return Step{Do: []string{"advance", "window", "page", "go", "pane", "browser"}[r.IntN(6)], N: r.IntN(64)}
 }
 
 // do does a step, and says whether there was something to do it to.
@@ -515,12 +515,59 @@ func (w *world) do(s Step) bool {
 		}
 		x.Post(q[0], q[1])
 	case "pane":
-		w.App.ShowPane([]string{"web", "api"}[s.N/2%2], []app.Pane{app.Editor, app.Canvas}[s.N%2])
+		w.App.ShowPane([]string{"web", "api"}[s.N/3%2], []app.Pane{app.Editor, app.Canvas, app.Browser}[s.N%3])
+	case "browser":
+		return w.browser(s.N)
 	case "go":
 		w.App.Go([]app.Target{{Agent: "web"}, {Agent: "gone"}, {Task: "t-15"}, {Task: "t-gone"}, {Agent: "web", Window: "sh-web"}, {Agent: "web", Window: "gone"}, {}}[s.N%7])
 	}
 	return true
 }
+
+// browser has a page of the agents' browsers do something, as pages do by
+// themselves; the first ways open one.
+func (w *world) browser(n int) bool {
+	how, n := n%browserSteps, n/browserSteps
+	url := fmt.Sprintf("https://%d.example.com/", n)
+	if how == 0 {
+		w.App.Browse([]string{"web", "api"}[n%2], url)
+		return true
+	}
+	live := w.Engine.Live()
+	if len(live) == 0 {
+		return false
+	}
+	p := live[n%len(live)]
+	switch how {
+	case 1:
+		p.Set(func(s *app.PageState) { s.Audible, s.Edited = !s.Audible, n%2 == 0 })
+	case 2:
+		p.Set(func(s *app.PageState) { s.Error, s.Title = "It can't be found.", strings.Repeat("long ", 80) })
+	case 3:
+		p.Crash("it ran out of memory")
+	case 4, 5:
+		p.Open(url, how == 4)
+	case 6:
+		p.Options.OnClose()
+	case 7:
+		p.Ask(app.PageQuestion{Kind: []string{"alert", "confirm", "prompt", "leave", "login"}[n%5], From: "example.com", Text: "Sure?"})
+	case 8, 9:
+		p.Options.OnDownload(app.Download{ID: n % 3, Name: "a.zip", Path: "/tmp/a.zip", Got: 5e6, All: 2e7, Done: how == 9})
+	case 10:
+		p.Options.OnHover([]string{url, ""}[n%2])
+	case 11:
+		p.Options.Files("Upload", true, n%2 == 0, func([]string) {})
+	case 12:
+		if items := p.Options.Menu(app.PageClick{Link: url, Selection: "some text", Editable: n%2 == 0}); len(items) > 0 {
+			if x := items[n%len(items)]; x.Run != nil && !x.Disabled {
+				x.Run()
+			}
+		}
+	}
+	return true
+}
+
+const browserSteps = 13
 
 // terminal has the terminal on screen say something.
 func (w *world) terminal(s Step) bool {

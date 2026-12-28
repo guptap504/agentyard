@@ -365,6 +365,11 @@ func TestFind(t *testing.T) {
 	}
 	p.Options.OnFind(app.TermFind{Query: "go", Active: 2, Count: 7}) // too late
 	r.key(keys.PageFind)
+	r.Type("stop") // in place of what was searched for
+	r.Settle()
+	if p.Did[len(p.Did)-1] != "find stop" {
+		t.Errorf("did %q", p.Did)
+	}
 	r.key(keys.PageNext) // it goes with the page
 	if _, ok := r.AccessNamed("Find on the page"); ok {
 		t.Error("the find bar stays for another page")

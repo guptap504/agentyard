@@ -59,12 +59,17 @@ func (a *App) FindBar(f FindBar) {
 		in := ui.TextInput(f.Text)
 		in.Label("Find").Placeholder("Find").Style(s.Width(200), s.Height(26), s.Padding(0, 6), s.Radius(5), s.FontSize(12), s.BorderWidth(1), s.BorderColor(kit.Input), s.Background(kit.InputFill),
 			s.PlaceholderColor(s.Palette.TextMuted), s.Focused(s.BorderColor(kit.InputRing)))
-		a.TakeFocus(in.Valid, func() bool { in.Focus(); return true }) // made again after a bug, a dialog may be over it
+		// What was searched for last is there, and typing replaces it.
+		focus := func() bool {
+			in.Focus()
+			in.SetTextSelection(0, len([]rune(f.Text.Peek())))
+			return true
+		}
+		a.TakeFocus(in.Valid, focus) // made again after a bug, a dialog may be over it
 		made := false
 		ui.Watch(f.Again.Get, func(int, int) {
 			if made {
-				in.Focus()
-				in.SetTextSelection(0, len([]rune(f.Text.Peek())))
+				focus()
 			}
 			made = true
 		})

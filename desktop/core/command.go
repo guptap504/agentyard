@@ -14,8 +14,9 @@ import (
 	"github.com/guptap504/agentyard/internal/guest"
 )
 
-// The agentyard command in the user's terminals, on macOS and Linux (on
-// Windows the setup puts it on the PATH). It's a link to the app's own in
+// The agentyard command in the user's terminals. On Windows the setup puts it
+// on the PATH at a first install, and AddCommand does where an older one
+// didn't. On macOS and Linux it's a link to the app's own in
 // ~/.local/bin, so it's always the app's version. Each start of an installed
 // app sees to the link; the shell's own files change only when the user asks
 // (AddCommand), as ~/.local/bin isn't on every PATH.
@@ -81,12 +82,12 @@ func (c *Core) linkCommand() {
 	}
 }
 
-// HasCommand reports whether AddCommand is for this computer.
-func (c *Core) HasCommand() bool { return runtime.GOOS != "windows" }
-
 // AddCommand has agentyard work in the user's terminals. file is the shell
-// file it added a line to, "" if the PATH had it already.
+// file it added a line to, "" if it needed none.
 func (c *Core) AddCommand() (file string, err error) {
+	if runtime.GOOS == "windows" {
+		return "", addUserPath(c.opts.CLIPath)
+	}
 	m, err := c.command()
 	if err != nil {
 		return "", err

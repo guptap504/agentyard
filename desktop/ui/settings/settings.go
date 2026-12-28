@@ -110,13 +110,11 @@ func body(a *app.App) {
 			rec.Label("The launcher's shortcut")
 		})
 	})
-	if a.Core.HasCommand() {
-		section(a, icon.Terminal, "Command line", "The agentyard command, in your own terminal.", func() {
-			ui.Row().Style(kit.Row, kit.Wide).Children(func() {
-				kit.Button(kit.Outline, kit.SM, nil, "Add agentyard to PATH", func() { addCommand(a) })
-			})
+	section(a, icon.Terminal, "Command line", "The agentyard command, in your own terminal.", func() {
+		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+			kit.Button(kit.Outline, kit.SM, nil, "Add agentyard to PATH", func() { addCommand(a) })
 		})
-	}
+	})
 	section(a, icon.Save, "Backup", "Your agents, machines, links and the choices here in one file, for when this computer is erased or you get another. Not in it: "+core.NotInBackup+".", func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(8)).Children(func() {
 			kit.Button(kit.Outline, kit.SM, icon.Save, "Back up settings…", func() { back(a) })
@@ -139,7 +137,7 @@ func addCommand(a *app.App) {
 			return
 		}
 		a.CloseToast("act:" + doing)
-		t := ui.Toast{ID: "command", Type: "success", Title: "agentyard is on your PATH", Description: "Type agentyard in a terminal."}
+		t := ui.Toast{ID: "command", Type: "success", Title: "agentyard is on your PATH", Description: "Type agentyard in a new terminal."}
 		if file != "" {
 			t.Description = "Added to " + file + ". Open a new terminal to use it."
 		}

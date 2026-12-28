@@ -143,8 +143,8 @@ func (h *H) view(v func()) {
 func (h *H) calibrate() {
 	h.Send("\x1b[?25l\x1b[H\x1b[48;2;1;254;3m \x1b[0m\x1b[H")
 	im := h.Shot()
-	for range 100 { // term shows the old picture until a resize is redrawn
-		if h.rex == nil || slices.Contains(chunk(im.Pix), [4]byte{1, 254, 3, 255}) {
+	for range 100 { // the old picture shows until a resize is redrawn
+		if slices.Contains(chunk(im.Pix), [4]byte{1, 254, 3, 255}) {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)

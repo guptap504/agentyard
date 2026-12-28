@@ -201,7 +201,12 @@ func TestInstallBrowser(t *testing.T) {
 	// Newer ones by themselves, and one that's chosen though it's gone.
 	ran := make(chan struct{})
 	go func() { d.versions.Run(ctx); close(ran) }()
-	defer func() { cancel(); <-ran }()
+	defer func() {
+		cancel()
+		<-ran
+		d.browser.Lock()   // keepBrowser, which Run doesn't wait for, is done too
+		d.browser.Unlock() //nolint:staticcheck // that's all
+	}()
 	newest := func(v string) {
 		t.Helper()
 		server.set(func() { server.works[v] = "works" })

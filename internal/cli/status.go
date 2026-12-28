@@ -382,15 +382,24 @@ func writeAgents(w io.Writer, st control.Status) {
 		case l.OwnLogin:
 			fmt.Fprintf(w, "\n%s: it was signed in to in its window, and no other agent gets that login; to keep it for %s alone, set its auth to { mode: login } in mesh.yaml\n", n, n)
 		}
-		if l := st.Live[n]; l.State == state.Error && l.StateReason == state.ReasonNone && l.StartError != "" {
-			fmt.Fprintf(w, "\n%s: its last turn failed: %s (agentyard open %s)\n", n, l.StartError, n)
-		} else if l.StartError != "" && l.StateReason == state.ReasonLoginRefused {
+		if l := st.Live[n]; l.StartError != "" && l.StateReason == state.ReasonLoginRefused {
 			fmt.Fprintf(w, "  %s\n", l.StartError)
 		} else if l.StartError != "" {
-			fmt.Fprintf(w, "\n%s: start failed, not retried until that's fixed (agentyard up %s tries now): %s\n", n, n, l.StartError)
+			fmt.Fprintln(w, "\n"+whyDown(n, l.State, l.StateReason, l.StartError))
 		}
 	}
 	fmt.Fprintf(w, "\nload: %d of %d agents active on the shared subscription\n", active, len(names))
+}
+
+// whyDown is why agent n doesn't run, or its last turn failed, and what to do.
+func whyDown(n string, st state.State, reason state.Reason, why string) string {
+	switch {
+	case st == state.Stopped:
+		return n + ": its last start failed (agentyard up " + n + " tries again now): " + why
+	case st == state.Error && reason == state.ReasonNone:
+		return n + ": its last turn failed: " + why + " (agentyard open " + n + ")"
+	}
+	return n + ": start failed, not retried until that's fixed (agentyard up " + n + " tries now): " + why
 }
 
 // writeTasks is status's task table and the active traces.

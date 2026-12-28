@@ -186,7 +186,7 @@ func runUp(ctx context.Context, args []string, env Env) error {
 	if st == nil {
 		return waitUp(ctx, env, src, starting)
 	}
-	return waitEvents(ctx, st, r, starting)
+	return waitEvents(ctx, src, st, r, starting)
 }
 
 // waitUp waits until each agent has left stopped/building/starting.
@@ -220,6 +220,9 @@ func waitUp(ctx context.Context, env Env, src registry.Source, agents []string) 
 			if l.StateReason != "" {
 				s += " (" + string(l.StateReason) + ")"
 			}
+			if l.StartError != "" {
+				s += ": " + l.StartError
+			}
 			fmt.Fprintf(env.Stdout, "%s: %s (%.1f s)\n", a, s, time.Since(start).Seconds())
 		}
 		left = still
@@ -232,7 +235,7 @@ func waitUp(ctx context.Context, env Env, src registry.Source, agents []string) 
 		}
 	}
 	if len(failed) > 0 {
-		return fmt.Errorf("%s didn't come up cleanly: see agentyard status and agentyard log --agent %s", strings.Join(failed, ", "), failed[0])
+		return notUp(failed)
 	}
 	return nil
 }
@@ -333,7 +336,7 @@ func runRestart(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
-	return waitEvents(ctx, st, r, pos)
+	return waitEvents(ctx, src, st, r, pos)
 }
 
 // runOpen is `agentyard open <project>`: the project's Rex session with its

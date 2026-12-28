@@ -604,6 +604,11 @@ func TestSettingsAndAwake(t *testing.T) {
 	r.Hasnt("Keeping this computer awake")
 	r.Press(keys.Settings)
 	r.Has("Appearance", "Keep this computer awake", "Updates", "Launcher")
+	if r.Core.HasCommand() {
+		r.Has("Command line", "Add agentyard to PATH")
+		r.Click("Add agentyard to PATH")
+		r.Has("isn't installed") // a test's app
+	}
 	r.Hasnt("closing the lid", "Also with the lid closed") // it isn't kept awake at all
 	r.Shots("settings")
 	r.Key(0, ui.KeyEscape)

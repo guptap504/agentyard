@@ -887,6 +887,9 @@ func installGuest(o Options) error {
 		if err != nil {
 			return err
 		}
+		if exe, err = filepath.EvalSymlinks(exe); err != nil { // macOS gives a link's path
+			return err
+		}
 		src = guestBeside(exe)
 	}
 	want, err := os.ReadFile(src)

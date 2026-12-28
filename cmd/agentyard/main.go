@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/guptap504/agentyard/internal/cli"
@@ -22,6 +23,13 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Beside the file itself are the builds for other machines, not beside a
+	// link to it (macOS gives the link's path).
+	if to, err := os.Readlink(exe); err == nil && to != "" {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+	}
 	code := cli.Run(ctx, os.Args[1:], cli.HostEnv(exe, os.Stdin, os.Stdout, os.Stderr))
 	sys.EndTied()
 	os.Exit(code)

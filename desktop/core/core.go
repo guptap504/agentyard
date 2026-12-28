@@ -213,6 +213,7 @@ func (c *Core) Run() {
 	off := c.sys.OnWake(c.Wake)
 	context.AfterFunc(c.ctx, func() { crash.Run(off) })
 	crash.Go(c.autostart)
+	crash.Go(c.linkCommand)
 	go crash.Keep(c.ctx, c.pollSnapshots)
 	go crash.Keep(c.ctx, c.followProgress)
 }

@@ -71,6 +71,25 @@ func TestEditOverAHandEdit(t *testing.T) {
 	}
 }
 
+// One saved once the edit is written out, but isn't in its place yet, is kept
+// too.
+func TestHandEditAtTheLastMoment(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "mesh.yaml")
+	os.WriteFile(f, []byte("old"), 0o600)
+	err := writeFileAtomicIf(f, []byte("new"), func() error {
+		if left, _ := filepath.Glob(filepath.Join(filepath.Dir(f), ".mesh.yaml.tmp-*")); len(left) != 1 {
+			t.Errorf("asked before the new file was ready: %q", left)
+		}
+		os.WriteFile(f, []byte("by hand"), 0o600)
+		return errMeshChanged
+	})
+	got, _ := os.ReadFile(f)
+	left, _ := filepath.Glob(filepath.Join(filepath.Dir(f), ".mesh.yaml.tmp-*"))
+	if err != errMeshChanged || string(got) != "by hand" || len(left) != 0 {
+		t.Errorf("%v: %q, left over %q", err, got, left)
+	}
+}
+
 // What's after a document's end isn't read, so nothing is added there.
 func TestAddBeforeDocumentEnd(t *testing.T) {
 	f := filepath.Join(t.TempDir(), "mesh.yaml")

@@ -138,8 +138,15 @@ func TestThreeDaemonsOnOneAccount(t *testing.T) {
 	// The computer lends none any more: then there's none, and the owner's
 	// isn't taken.
 	mesh := filepath.Join(tmp, "mac1", "mesh.yaml")
-	b, _ := os.ReadFile(mesh)
-	put(mesh, strings.Replace(string(b), "forward_login: true", "forward_login: false", 1))
+	m, err := config.LoadMesh(mesh, tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := *m.Host("box")
+	box.ForwardLogin = false
+	if err := config.SetHost(mesh, tmp, box); err != nil { // as the app does: the daemon lists the agents of box there meanwhile
+		t.Fatal(err)
+	}
 	people[1].near.d.ReloadConfig()
 	waitUntil(t, "the login to be withdrawn", 10*time.Second, func() bool {
 		if people[1].far.d.forwards() {

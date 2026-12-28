@@ -470,6 +470,12 @@ func encodeDoc(doc *yaml.Node) ([]byte, error) {
 // than the os.Rename here, and may treat a mesh.yaml that an editor has
 // open differently.
 func WriteFileAtomic(path string, data []byte) error {
+	return writeFileAtomicIf(path, data, func() error { return nil })
+}
+
+// writeFileAtomicIf is WriteFileAtomic unless ok, asked once the new file is
+// ready to take path's place, returns an error.
+func writeFileAtomicIf(path string, data []byte, ok func() error) error {
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
 	}
@@ -502,7 +508,7 @@ func WriteFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return sys.ReplaceFile(tmp, path)
+	return sys.ReplaceFileIf(tmp, path, ok)
 }
 
 func scalar(s string) *yaml.Node {

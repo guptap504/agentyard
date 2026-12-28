@@ -110,20 +110,29 @@ func lockMeshFile(path string) (func(), error) {
 	return nil, errors.New("another agentyard is editing mesh.yaml and hasn't finished: try again")
 }
 
-// replaceMesh writes out over path if it still holds was (nil: no file).
+// replaceMesh writes out over path if it still holds was (nil: no file). It
+// looks right before out takes the file's place: writing out takes a while,
+// and on Windows so does waiting for an editor that has the file open, which
+// may be saving it.
 func replaceMesh(path string, was, out []byte) error {
-	now, err := readEdited(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	if (err == nil) != (was != nil) || !bytes.Equal(now, was) {
-		return errMeshChanged
-	}
-	if meshBatch != nil {
-		meshBatch.data, meshBatch.have = out, true
+	same := func() error {
+		now, err := readEdited(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if (err == nil) != (was != nil) || !bytes.Equal(now, was) {
+			return errMeshChanged
+		}
 		return nil
 	}
-	return WriteFileAtomic(path, out)
+	if meshBatch == nil {
+		return writeFileAtomicIf(path, out, same)
+	}
+	if err := same(); err != nil {
+		return err
+	}
+	meshBatch.data, meshBatch.have = out, true
+	return nil
 }
 
 // readMesh reads the mesh file: data to edit (a missing file is an empty

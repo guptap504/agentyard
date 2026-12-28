@@ -29,15 +29,22 @@ type fileStamp struct {
 	sum     [sha256.Size]byte
 }
 
+// stampOf reads the file and stamps what it read. The mtime and size are from
+// before that: a write in between then shows as a change at the next look
+// (from after, it would pass for what was read, and never be loaded).
 func stampOf(path string) (fileStamp, []byte, error) {
-	data, err := config.ReadMeshFile(path)
+	return stampWith(path, config.ReadMeshFile)
+}
+
+func stampWith(path string, read func(string) ([]byte, error)) (fileStamp, []byte, error) {
+	fi, err := os.Stat(path)
+	var data []byte
+	if err == nil {
+		data, err = read(path)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return fileStamp{missing: true}, nil, nil
 	}
-	if err != nil {
-		return fileStamp{}, nil, err
-	}
-	fi, err := os.Stat(path)
 	if err != nil {
 		return fileStamp{}, nil, err
 	}

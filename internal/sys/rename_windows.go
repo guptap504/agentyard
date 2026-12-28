@@ -19,8 +19,17 @@ func rename(root *os.Root, from, to string) error {
 }
 
 // ReplaceFile is os.Rename over a file that another program may have open.
-func ReplaceFile(from, to string) error {
-	return whenFree(func() error { return os.Rename(from, to) }, func() (os.FileInfo, error) { return os.Stat(to) }, to)
+func ReplaceFile(from, to string) error { return ReplaceFileIf(from, to, func() error { return nil }) }
+
+// ReplaceFileIf is ReplaceFile unless ok, asked just before each try, returns
+// an error: who has the file open may be writing it.
+func ReplaceFileIf(from, to string, ok func() error) error {
+	return whenFree(func() error {
+		if err := ok(); err != nil {
+			return err
+		}
+		return os.Rename(from, to)
+	}, func() (os.FileInfo, error) { return os.Stat(to) }, to)
 }
 
 func whenFree(rename func() error, stat func() (os.FileInfo, error), to string) error {

@@ -1118,7 +1118,7 @@ P7 ssh link               deferred until just before Phase 4
 - Harness and toolchains mounted read-only from host folders run at the same speed as on the VM's disk, and each is stored once.
 - OrbStack: faster, shares layers, but one kernel for every agent. Apple `container`: flattens images like smolvm, with no egress or credential support. Keep smolvm.
 
-#### P15: a browser pane with CEF (trial done on macOS arm64; Windows and Linux not tried)
+#### P15: a browser pane with CEF (built on macOS arm64; Windows and Linux not yet)
 - **Question:** can agentyard show Chromium pages in its own window, from plain Go, with the engine downloaded and updated apart from releases?
 - **Shape that works:** an engine program of ours (Go, `CGO_ENABLED=0`, 5 MB) loads CEF through purego and runs apart from the app. The app shows its pages in a `ui.NativeView`. Struct offsets come from CEF's C headers through clang (`-fdump-record-layouts`), so one generator serves every platform.
 - **Versions:** built for CEF's stable API 14600, the same program ran on 156.0.34 and 156.0.35 with the interface's hash as published. Minimal builds: 105 MB to download on macOS arm64, 342 MB unpacked.
@@ -1138,6 +1138,12 @@ P7 ssh link               deferred until just before Phase 4
   - Call `NSApplication`'s `sendEvent:` by its class: AppKit swaps the object's class, and purego's `SendSuper` then recurses.
   - An idle engine still contacts Google's update servers; the four usual switches didn't stop it.
 - **Off-screen pages lack** pinch zoom and swipe to go back; input methods, drag and drop, context menus, file dialogs, downloads, permissions and VoiceOver are ours to connect.
+- **Built** (`desktop/browser`, `desktop/ui/browser`, `internal/browseproxy`, `internal/daemon/browse.go`): the pane with its list of tabs, search and folders; the engine installed on first use and kept at the newest that passes its check; agents' four tools.
+  - **Agents' pages:** a request context of their own in memory, with a fixed proxy that the daemon runs per agent (`<-loopback>` in the bypass list, or localhost would go around it; WebRTC without UDP outside it). The proxy decides by the sandbox's allowed hosts and looks at the address as it connects; localhost is the agent's machine, through its sandbox's relay or a port forward. No debugging port: the engine takes a short list of DevTools calls, for agents' pages alone, since `Target`, `Browser` and `Storage` reach the user's.
+  - **Checked for real:** an agent without isolation, one in a microVM, one on another machine over ssh, two at once, and hostile pages (alerts without end, endless scripts, 60,000 buttons, tabs without end, `file:` and `chrome:` addresses).
+  - **Learned:** Chromium ignores clicks before a page's first paint, and an unseen page never paints: an agent's pages stay awake at 15 frames a second and scale 1 for 20 s after a call. A line longer than the app reads made the engine wait for good: results are limited at both ends. Chromium hides why a proxy refused, so the daemon adds it. Failed requests are only in DevTools' `Log`, not in CEF's console messages. A covered window's first screenshot is a frame old.
+  - **Memory:** two agents with 8 pages of real sites took 973 MB; at scale 1 and 3 pages kept each, 625, and 450 after a rest.
+  - **Not there:** camera, microphone, location, notifications; `mailto:` and other schemes; dragging out of a page; pinch zoom; spelling suggestions; VoiceOver; frames within a page for agents, and their uploads and downloads. A page put away loses its history and scroll position. An engine that passes its check and then fails in use doesn't fall back by itself. Cookies are protected by file permissions alone (mock keychain).
 - **Not tried:** copy and paste (it would replace the user's clipboard), Intel Macs, displays over 60 Hz, video calls, a signed app.
 - **Windows:** the sandbox needs CEF's `bootstrap.exe` with our engine as a DLL, which Go builds only with cgo. Try Go's `c-shared` with Zig as the C compiler, for the engine alone. Pages would go through DirectComposition, which `NativeView` takes.
 - **Linux:** MyGo's `NativeView` shows nothing there: it needs a patch, or drawing the page's picture in the window's own content.

@@ -70,6 +70,7 @@ func (e *engine) page(id int, o app.PageOptions) *page {
 	p := &page{e: e, id: id, o: o, on: e.run}
 	p.state.URL = o.URL
 	p.view = newView(p)
+	p.view.bare(e.dark)
 	e.pages[id] = p
 	return p
 }
@@ -77,6 +78,9 @@ func (e *engine) page(id int, o app.PageOptions) *page {
 // SetDark tells pages, those open too, which look the user prefers.
 func (e *engine) SetDark(dark bool) {
 	e.dark = dark
+	for _, p := range e.pages {
+		p.view.bare(dark)
+	}
 	if e.run != nil {
 		e.run.send(wire.Command{Do: wire.Dark, On: dark})
 	}

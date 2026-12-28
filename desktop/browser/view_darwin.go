@@ -110,6 +110,22 @@ func newView(p *page) *view {
 	return v
 }
 
+// bare sets what's there before the page's first picture, and where the view
+// is larger than the last one: white, or the app's dark. It would be a hole
+// in the window's content otherwise.
+func (v *view) bare(dark bool) {
+	if v.v == 0 {
+		return
+	}
+	white := 1.0
+	if dark {
+		white = 10.0 / 255
+	}
+	still(func() {
+		send(send(v.v, "layer"), "setBackgroundColor:", send(send(class("NSColor"), "colorWithSRGBRed:green:blue:alpha:", white, white, white, 1.0), "CGColor"))
+	})
+}
+
 // NativeView is for ui.NativeView.
 func (v *view) NativeView() uintptr { return uintptr(v.v) }
 

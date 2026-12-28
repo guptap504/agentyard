@@ -1,0 +1,365 @@
+package browser
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/guptap504/agentyard/desktop/browser/wire"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/internal/crash"
+)
+
+// New is the browser's engine, or nil on a computer that can't have it.
+func New(o Options) app.Engine {
+	return &engine{o: o, pages: map[int]*page{}}
+}
+
+// engine's fields are the main thread's.
+type engine struct {
+	o     Options
+	pages map[int]*page
+	last  int // the last page's number
+	run   *process
+	old   *process // the one before, while it ends
+	idle  *time.Timer
+	dark  bool
+	ended bool
+}
+
+func (e *engine) Ready() error {
+	if _, ok := e.o.Framework(); !ok {
+		return app.ErrNoEngine
+	}
+	return nil
+}
+
+func (e *engine) Install(ctx context.Context, say func(string)) error { return e.o.Install(ctx, say) }
+
+func (e *engine) NewPage(o app.PageOptions) (app.Page, error) {
+	if e.ended {
+		return nil, errors.New("agentyard is quitting")
+	}
+	if err := e.start(); err != nil {
+		return nil, err
+	}
+	if o.Dark != e.dark {
+		e.SetDark(o.Dark)
+	}
+	e.last++
+	p := e.page(e.last, o)
+	k := p.shape(wire.Open)
+	k.URL = o.URL
+	e.run.send(k)
+	return p, nil
+}
+
+func (e *engine) page(id int, o app.PageOptions) *page {
+	p := &page{e: e, id: id, o: o, on: e.run}
+	p.state.URL = o.URL
+	p.view = newView(p)
+	e.pages[id] = p
+	return p
+}
+
+// SetDark tells pages, those open too, which look the user prefers.
+func (e *engine) SetDark(dark bool) {
+	e.dark = dark
+	if e.run != nil {
+		e.run.send(wire.Command{Do: wire.Dark, On: dark})
+	}
+}
+
+// Close ends the engine as the app quits.
+func (e *engine) Close() {
+	e.ended = true
+	for _, p := range e.pages {
+		p.Close()
+	}
+	if e.run != nil {
+		e.stop()
+	}
+	if e.old != nil {
+		select {
+		case <-e.old.done: // so that what the pages kept is on the disk
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// closed is when a page was closed.
+func (e *engine) closed(p *page) {
+	delete(e.pages, p.id)
+	if len(e.pages) > 0 || e.run == nil || e.idle != nil || e.ended {
+		return
+	}
+	e.idle = crash.AfterFunc(linger, func() {
+		e.o.Post(func() {
+			if e.idle = nil; len(e.pages) == 0 && e.run != nil {
+				e.stop()
+			}
+		})
+	})
+}
+
+func (e *engine) stop() {
+	r := e.run
+	e.run, e.old = nil, r
+	r.leaving = true
+	r.send(wire.Command{Do: wire.Quit})
+	crash.AfterFunc(leave, r.kill)
+}
+
+// start runs the engine unless it runs. It returns before it's up: what it's
+// told waits.
+func (e *engine) start() error {
+	if e.idle != nil {
+		e.idle.Stop()
+		e.idle = nil
+	}
+	if e.run != nil {
+		return nil
+	}
+	framework, ok := e.o.Framework()
+	if !ok {
+		return app.ErrNoEngine
+	}
+	r := &process{e: e, more: make(chan struct{}, 1), done: make(chan struct{})}
+	before := e.old
+	e.run = r
+	r.send(wire.Command{Do: wire.Dark, On: e.dark})
+	crash.Go(func() {
+		defer close(r.done)
+		if before != nil { // two can't have one profile
+			<-before.done
+		}
+		why := r.life(e.o.Program, framework, e.o.Data)
+		e.o.Post(func() { e.over(r, why) })
+	})
+	return nil
+}
+
+// over is when an engine ended.
+func (e *engine) over(r *process, why error) {
+	if e.old == r {
+		e.old = nil
+	}
+	if e.run == r {
+		e.run = nil
+	}
+	text := "The browser stopped."
+	if why != nil {
+		text = "The browser stopped: " + why.Error()
+	}
+	for _, p := range e.pages {
+		if p.on == r {
+			p.gone(text)
+		}
+	}
+}
+
+// process is an engine that runs.
+type process struct {
+	e       *engine
+	leaving bool // main thread
+
+	mu    sync.Mutex
+	queue []wire.Command
+	more  chan struct{} // holds one: there's something in queue
+	cmd   *exec.Cmd
+	dead  bool
+
+	done chan struct{}
+}
+
+// send never blocks: an engine that hangs mustn't hold the window.
+func (r *process) send(k wire.Command) {
+	r.mu.Lock()
+	// Of moves in a row only the last matters.
+	if n := len(r.queue); n > 0 && k.Do == wire.Move && r.queue[n-1].Do == wire.Move && r.queue[n-1].Page == k.Page {
+		r.queue[n-1] = k
+	} else {
+		r.queue = append(r.queue, k)
+	}
+	r.mu.Unlock()
+	select {
+	case r.more <- struct{}{}:
+	default:
+	}
+}
+
+func (r *process) kill() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.cmd != nil && !r.dead {
+		_ = r.cmd.Process.Kill()
+	}
+}
+
+// environment is what the engine gets of the app's: nothing it has no use for,
+// as keys the app was started with.
+func environment() []string {
+	var out []string
+	for _, n := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "__CF_USER_TEXT_ENCODING"} {
+		if v, ok := os.LookupEnv(n); ok {
+			out = append(out, n+"="+v)
+		}
+	}
+	return out
+}
+
+// life runs the program until it ends.
+func (r *process) life(program, framework, data string) error {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	name := "dev.agentyard.browser." + hex.EncodeToString(b) // only the two of them know it
+	port, err := wire.Listen(name)
+	if err != nil {
+		return err
+	}
+	defer port.CloseListen()
+	cmd := exec.Command(program, "run", "--framework", framework, "--data", data, "--port", name)
+	cmd.Env = environment()
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	said := &tail{}
+	cmd.Stderr = said
+	// Its helpers have stderr too, and could outlive it.
+	cmd.WaitDelay = time.Second
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	r.cmd = cmd
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.dead = true
+		r.mu.Unlock()
+	}()
+
+	stop := make(chan struct{})
+	defer close(stop)
+	crash.Go(func() { r.write(in, stop) })
+	crash.Go(func() { r.frames(port) })
+	lines := bufio.NewScanner(out)
+	lines.Buffer(nil, 64<<20)
+	room := make(chan struct{}, events)
+	for lines.Scan() {
+		var ev wire.Event
+		if json.Unmarshal(lines.Bytes(), &ev) != nil {
+			continue
+		}
+		room <- struct{}{}
+		r.e.o.Post(func() {
+			<-room
+			r.e.hear(r, ev)
+		})
+	}
+	err = cmd.Wait()
+	if err != nil && said.last() != "" {
+		return errors.New(said.last())
+	}
+	return err
+}
+
+func (r *process) write(in io.WriteCloser, stop chan struct{}) {
+	defer in.Close()
+	w := bufio.NewWriter(in)
+	to := json.NewEncoder(w)
+	for {
+		select {
+		case <-stop:
+			return
+		case <-r.more:
+		}
+		r.mu.Lock()
+		q := r.queue
+		r.queue = nil
+		r.mu.Unlock()
+		for _, k := range q {
+			if to.Encode(k) != nil {
+				return
+			}
+		}
+		if w.Flush() != nil {
+			return
+		}
+	}
+}
+
+// frames shows what the engine paints as it comes. The main thread takes one
+// at a time, so an engine that's faster loses some.
+func (r *process) frames(port wire.Port) {
+	for {
+		f, picture, err := port.Receive()
+		if err != nil {
+			return // closed
+		}
+		mygo.RunOnMain(func() {
+			p := r.e.pages[int(f.Page)]
+			if p == nil || p.on != r {
+				release(picture)
+				return
+			}
+			p.view.frame(f, picture)
+		})
+	}
+}
+
+// hear is an event, on the main thread.
+func (e *engine) hear(r *process, ev wire.Event) {
+	p := e.pages[ev.Page]
+	if p == nil || p.on != r {
+		if ev.Ev == wire.Popup && ev.New != 0 { // nobody will show it
+			r.send(command(wire.Close, ev.New))
+		}
+		return
+	}
+	p.hear(ev)
+}
+
+// tail keeps the end of what a program says.
+type tail struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (t *tail) Write(b []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.b = append(t.b, b...)
+	if n := len(t.b) - 8<<10; n > 0 {
+		t.b = append([]byte(nil), t.b[n:]...)
+	}
+	return len(b), nil
+}
+
+// last is the engine's own last line: Chromium says much more.
+func (t *tail) last() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var last string
+	for l := range strings.Lines(string(t.b)) {
+		if x, ok := strings.CutPrefix(strings.TrimSpace(l), "agentyard-browser: "); ok {
+			last = x
+		}
+	}
+	return last
+}

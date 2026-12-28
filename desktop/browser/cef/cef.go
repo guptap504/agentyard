@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"unicode/utf16"
 	"unsafe"
 
@@ -30,7 +31,7 @@ var (
 	calloc  func(n, size uintptr) P
 	free    func(P)
 	lib     uintptr
-	symbols = map[string]uintptr{}
+	symbols sync.Map // by name: CEF calls back on threads of its own
 )
 
 func init() {
@@ -210,15 +211,16 @@ func Int(v int) uintptr { return uintptr(uint32(int32(v))) }
 
 // Fn calls one of CEF's own functions.
 func Fn(name string, args ...uintptr) uintptr {
-	a := symbols[name]
-	if a == 0 {
-		var err error
-		if a, err = purego.Dlsym(lib, name); err != nil {
+	a, ok := symbols.Load(name)
+	if !ok {
+		p, err := purego.Dlsym(lib, name)
+		if err != nil {
 			panic(err)
 		}
-		symbols[name] = a
+		a = p
+		symbols.Store(name, p)
 	}
-	r, _, _ := purego.SyscallN(a, args...)
+	r, _, _ := purego.SyscallN(a.(uintptr), args...)
 	return r
 }
 

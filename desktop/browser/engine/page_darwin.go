@@ -30,6 +30,8 @@ type page struct {
 	list   [4]int32       // where the open drop-down is
 	of     [2]pictures    // the page's, and its drop-down's
 	find   string
+	found  bool // find is at a match
+	sent   int  // messages of the DevTools protocol
 }
 
 func (e *engine) settings(p *page) (window, browser c.P) {
@@ -232,6 +234,10 @@ func (e *engine) do(k wire.Command) {
 			c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(k.DX), c.Int(k.DY))
 		})
 	case wire.Key:
+		if len(k.Commands) > 0 && k.On {
+			e.command(p, k)
+			return
+		}
 		ev := c.New(c.SizeofCefKeyEvent)
 		c.Set(ev, c.CefKeyEvent_Modifiers, k.Mods)
 		c.Set(ev, c.CefKeyEvent_NativeKeyCode, int32(k.Native))
@@ -297,15 +303,14 @@ func (e *engine) do(k wire.Command) {
 		c.Call(p.browser, c.CefBrowser_StopLoad)
 	case wire.Find:
 		if k.Text == "" {
-			p.find = ""
+			p.find, p.found = "", false
 			c.Call(p.host, c.CefBrowserHost_StopFinding, 1)
 			return
 		}
-		again := k.Text == p.find
-		p.find = k.Text
-		c.WithString(k.Text, func(s c.P) {
-			c.Call(p.host, c.CefBrowserHost_Find, s, c.Bool(!k.Back), 0, c.Bool(again))
-		})
+		if k.Text != p.find {
+			p.find, p.found = k.Text, false
+		}
+		p.next(k.Back, p.found)
 	case wire.Zoom:
 		if k.Zoom > 0 {
 			c.CallFloat(p.host, c.CefBrowserHost_SetZoomLevel, level(k.Zoom))
@@ -321,6 +326,12 @@ func (e *engine) do(k wire.Command) {
 	case wire.Drag:
 		e.drag(p, k, mouse)
 	}
+}
+
+// next goes to the next match. Without again it's a new search, which counts
+// the matches and goes to none.
+func (p *page) next(back, again bool) {
+	c.WithString(p.find, func(s c.P) { c.Call(p.host, c.CefBrowserHost_Find, s, c.Bool(!back), 0, c.Bool(again)) })
 }
 
 // drag is files dragged from elsewhere over the page.

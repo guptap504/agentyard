@@ -53,12 +53,12 @@ func parse(args []string) (options, error) {
 	f := flag.NewFlagSet("agentyard-browser", flag.ContinueOnError)
 	f.StringVar(&o.framework, "framework", "", "the Chromium Embedded Framework")
 	f.StringVar(&o.data, "data", "", "where the profile is kept")
-	f.StringVar(&o.port, "port", "", "where pictures go")
+	f.StringVar(&o.port, "port", "", "where pictures go; none are sent without it")
 	if err := f.Parse(args[1:]); err != nil {
 		return o, err
 	}
-	if o.framework == "" || o.data == "" || o.port == "" && !o.check {
-		return o, errors.New("it needs --framework, --data and, to run, --port")
+	if o.framework == "" || o.data == "" {
+		return o, errors.New("it needs --framework and --data")
 	}
 	return o, nil
 }

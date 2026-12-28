@@ -117,7 +117,7 @@ func png(image c.P) []byte {
 	var as func(self c.P, scale float32, transparent int32, w, h unsafe.Pointer) c.P
 	purego.RegisterFunc(&as, c.Get[uintptr](image, c.CefImage_GetAsPng))
 	var w, h int32
-	v := as(image, 2, 1, unsafe.Pointer(&w), unsafe.Pointer(&h))
+	v := as(image, 1, 1, unsafe.Pointer(&w), unsafe.Pointer(&h))
 	if v == 0 {
 		return nil
 	}
@@ -555,6 +555,12 @@ func (e *engine) finds() c.P {
 	h := c.Handler(c.SizeofCefFindHandler)
 	c.On(h, c.CefFindHandler_OnFindResult, func(_, b c.P, id, count int32, at c.P, active, final int32) uintptr {
 		if p := e.of(b); p != nil {
+			if final != 0 && active == 0 && count > 0 && !p.found && p.find != "" {
+				p.found = true
+				p.next(false, true)
+				return 0
+			}
+			p.found = p.found || active > 0
 			e.tell(wire.Event{Ev: wire.Found, Page: p.id, Count: int(count), Active: int(active), Done: final != 0})
 		}
 		return 0

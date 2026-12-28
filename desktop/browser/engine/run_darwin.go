@@ -157,6 +157,10 @@ func (e *engine) initialize(o options, app string) error {
 			// of this program. The profile is readable by the user only.
 			"use-mock-keychain",
 			"disable-background-networking", "disable-component-update", "disable-domain-reliability", "no-pings", "disable-breakpad", "no-first-run",
+			// A site's question for a name and a password comes to
+			// GetAuthCredentials, not to a dialog of Chrome's own, which
+			// has no window here.
+			"disable-chrome-login-prompt",
 		} {
 			c.WithString(s, func(s c.P) { c.Call(line, c.CefCommandLine_AppendSwitch, s) })
 		}

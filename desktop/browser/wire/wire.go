@@ -31,6 +31,8 @@ type Command struct {
 	Char   uint16 `json:",omitempty"`
 	Plain  uint16 `json:",omitempty"`
 	Typed  bool   `json:",omitempty"` // it types text, not only presses
+	// Commands are what the system has the key do in a text ("moveWordLeft").
+	Commands []string `json:",omitempty"`
 
 	// compose (Text so far, Start and Len the selection in it), commit,
 	// find, answer (Text and Secret), edit (Text is the command), file (Text

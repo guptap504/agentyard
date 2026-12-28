@@ -1,0 +1,466 @@
+//go:build e2e
+
+// Command check runs the browser pane's pages in the real engine, in a window
+// that takes no focus, against sites of its own, and checks what tests with a
+// stand-in for the engine can't. `make browser-check` runs it:
+//
+//	check <agentyard-browser> <Chromium Embedded Framework.framework> <folder for pictures>
+package main
+
+import (
+	"encoding/binary"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/browser"
+	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+var null = rect{math.Inf(1), math.Inf(1), 0, 0}
+
+// seenPage is a page and what was told of it.
+type seenPage struct {
+	app.Page
+	mu    sync.Mutex
+	state app.PageState
+	said  []string // events, in order
+	marks map[string]string
+}
+
+func (p *seenPage) say(what, value string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.said = append(p.said, what+" "+value)
+	if p.marks == nil {
+		p.marks = map[string]string{}
+	}
+	p.marks[what] = value
+}
+
+func (p *seenPage) at() app.PageState { p.mu.Lock(); defer p.mu.Unlock(); return p.state }
+func (p *seenPage) mark(w string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.marks[w]
+}
+
+var (
+	engine  app.Engine
+	win     *mygo.Window
+	shown   *ui.Signal[*seenPage]
+	opened  = make(chan *seenPage, 10)
+	failed  int
+	answers = map[string]func(answer func(bool, string, string)){
+		"alert":   func(a func(bool, string, string)) { a(true, "", "") },
+		"confirm": func(a func(bool, string, string)) { a(false, "", "") },
+		"prompt":  func(a func(bool, string, string)) { a(true, "typed", "") },
+		"login":   func(a func(bool, string, string)) { a(true, "me", "test-secret") },
+		"leave":   func(a func(bool, string, string)) { a(true, "", "") },
+	}
+	upload string
+)
+
+func (p *seenPage) options(url string) app.PageOptions {
+	return app.PageOptions{
+		URL:     url,
+		OnState: func(s app.PageState) { p.mu.Lock(); p.state = s; p.mu.Unlock() },
+		OnIcon:  func(b []byte) { p.say("icon", string(b[1:4])) },
+		OnHover: func(u string) { p.say("hover", u) },
+		OnFind: func(f app.TermFind) {
+			if !f.Searching {
+				p.say("find", fmt.Sprintf("%d of %d", f.Active, f.Count))
+			}
+		},
+		OnOpen: func(url string, behind bool, adopt func(app.PageOptions) app.Page) {
+			p.say("open", fmt.Sprint(filepath.Base(url), " behind:", behind))
+			x := &seenPage{}
+			x.Page = adopt(x.options(url))
+			opened <- x
+		},
+		OnGone:  func(why string) { p.say("gone", why) },
+		OnClose: func() { p.say("close", "") },
+		OnDownload: func(d app.Download) {
+			if d.Done || d.Err != "" {
+				p.say("download", fmt.Sprint(d.Name, " ", d.Got, " ", d.Err))
+				_ = os.Remove(d.Path)
+			}
+		},
+		Ask: func(q app.PageQuestion, answer func(bool, string, string)) {
+			p.say("ask", fmt.Sprintf("%s %q first=%q", q.Kind, q.Text, q.First))
+			go answers[q.Kind](answer)
+		},
+		Files: func(title string, multiple, folder bool, answer func([]string)) { answer([]string{upload}) },
+		Menu: func(c app.PageClick) []kit.MenuItem {
+			p.say("menu", fmt.Sprint(filepath.Base(c.Link), " editable:", c.Editable))
+			return nil
+		},
+	}
+}
+
+// open makes a page and shows it.
+func open(url string) *seenPage {
+	p := &seenPage{}
+	mygo.RunOnMain(func() {
+		var err error
+		if p.Page, err = engine.NewPage(p.options(url)); err != nil {
+			fmt.Println("NewPage:", err)
+			os.Exit(1)
+		}
+	})
+	show(p)
+	return p
+}
+
+func show(p *seenPage) {
+	win.Update(func() { shown.Set(p) })
+	if p != nil {
+		mygo.RunOnMain(p.Focus)
+	}
+}
+
+func do(f func()) { mygo.RunOnMain(f) }
+
+// within is how long the next check may take: the first page waits for the
+// engine's own first start.
+var within = 40 * time.Second
+
+func check(name string, ok func() bool, more func() string) {
+	end := time.Now().Add(within)
+	within = 6 * time.Second
+	for time.Now().Before(end) {
+		if ok() {
+			fmt.Println("ok   ", name)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	failed++
+	fmt.Println("FAIL ", name, "—", more())
+}
+
+func (p *seenPage) title(name, want string) {
+	check(name, func() bool { return p.at().Title == want }, func() string { return fmt.Sprintf("%+v, wanted the title %q", p.at(), want) })
+}
+
+func (p *seenPage) told(name, what, want string) {
+	check(name, func() bool { return p.mark(what) == want }, func() string { return fmt.Sprintf("%s was %q, wanted %q", what, p.mark(what), want) })
+}
+
+func main() {
+	if len(os.Args) != 4 {
+		fmt.Println("usage: check <agentyard-browser> <framework> <pictures>")
+		os.Exit(2)
+	}
+	program, framework, dir := os.Args[1], os.Args[2], os.Args[3]
+	data, err := os.MkdirTemp("", "ay-browser-")
+	if err != nil {
+		panic(err)
+	}
+	time.AfterFunc(100*time.Second, func() { fmt.Println("FAIL  it took over 100 seconds"); os.Exit(1) })
+	mygo.App.SetName("agentyard browser check")
+	mygo.App.OnReady(func() {
+		queue := make(chan func(), 10000)
+		engine = browser.New(browser.Options{
+			Program: program, Data: data, Framework: func() (string, bool) { return framework, true },
+			Post: func(f func()) { queue <- f }, Window: func() *mygo.Window { return win },
+		})
+		go func() {
+			for f := range queue {
+				win.Update(f)
+			}
+		}()
+		shown = ui.NewSignal[*seenPage](nil)
+		win = mygo.NewWindow(mygo.WindowOptions{Title: "agentyard browser check", Width: 900, Height: 640, DisableFocus: true, Content: ui.View(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(100), s.Height(s.Fill), s.Background(s.RGB(40, 44, 60)))
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
+					ui.DynamicOn(shown.Get, func(p *seenPage) {
+						if p != nil {
+							p.View()
+						}
+					})
+				})
+			})
+		})})
+		seen(win)
+		go func() {
+			all(data, dir)
+			do(engine.Close)
+			_ = os.RemoveAll(data)
+			fmt.Println(failed, "failed")
+			os.Exit(min(failed, 1))
+		}()
+	})
+	if err := mygo.App.Run(); err != nil {
+		fmt.Println(err)
+	}
+}
+
+const head = `<!DOCTYPE html><meta charset=utf-8><link rel=icon href=/icon.png><style>*{margin:0;font:16px sans-serif}button,a,input,select{position:absolute;left:20px;width:200px;height:30px;display:block}</style><script>const $=i=>document.getElementById(i),t=v=>document.title=v</script>`
+
+var pages = map[string]string{
+	"/one": head + `<title>one</title><body style="background:#008080"><button style="top:20px" onclick="t('clicked '+event.detail)">Press</button>
+<a style="top:70px" href=/two target=_blank>two in a tab</a><a style="top:120px" href=/two>two here</a>
+<button style="top:170px" onclick="window.open('/child')">child</button>
+<button style="top:220px" onclick="alert('hi');t('c:'+confirm('sure?')+' p:'+prompt('name?','x'))">questions</button>
+<a style="top:270px" href=/file.txt download>save</a>
+<input type=file id=f style="top:320px" onchange="t('file '+this.files[0].name+' '+this.files[0].size)">
+<script>onmessage=e=>t('child said '+e.data)</script>`,
+	"/two":    head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
+	"/child":  head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
+	"/type":   head + `<title>type</title><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
+	"/keys":   head + `<title>keys</title><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey,e.shiftKey].join())</script>`,
+	"/sound":  head + `<title>sound</title><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
+	"/dark":   head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
+	"/leave":  head + `<title>leave</title><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
+	"/width":  head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
+	"/frame":  head + `<title>frame</title><iframe src=/type style="border:0;width:400px;height:200px"></iframe>`,
+	"/closes": head + `<title>closes</title><button style="top:20px" onclick="window.close()">close</button>`,
+}
+
+func site() http.Handler {
+	m := http.NewServeMux()
+	for path, body := range pages {
+		m.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprint(w, body)
+		})
+	}
+	m.HandleFunc("/file.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="agentyard browser check.txt"`)
+		fmt.Fprint(w, "hello")
+	})
+	m.HandleFunc("/secret", func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "me" || p != "test-secret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="the vault"`)
+			w.WriteHeader(401)
+			return
+		}
+		fmt.Fprint(w, "<title>in</title>")
+	})
+	m.HandleFunc("/icon.png", func(w http.ResponseWriter, r *http.Request) {
+		m := image.NewRGBA(image.Rect(0, 0, 32, 32))
+		draw.Draw(m, m.Bounds(), image.NewUniform(color.RGBA{200, 30, 30, 255}), image.Point{}, draw.Src)
+		_ = png.Encode(w, m)
+	})
+	m.HandleFunc("/silence.wav", func(w http.ResponseWriter, r *http.Request) {
+		const n = 8000 * 2
+		b := []byte("RIFF\x00\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00")
+		binary.LittleEndian.PutUint32(b[4:], 36+n)
+		binary.LittleEndian.PutUint32(b[40:], n)
+		w.Header().Set("Content-Type", "audio/wav")
+		w.Write(append(b, make([]byte, n)...))
+	})
+	return m
+}
+
+// running says whether the engine that keeps its profile in data does.
+func running(data string) bool {
+	out, _ := exec.Command("ps", "-axww", "-o", "command").Output()
+	return strings.Contains(string(out), data)
+}
+
+func all(data, dir string) {
+	web := httptest.NewServer(site())
+	defer web.Close()
+	secure := httptest.NewTLSServer(site())
+	defer secure.Close()
+	upload = filepath.Join(data, "up.txt")
+	_ = os.WriteFile(upload, []byte("12345"), 0o600)
+	u := func(p string) string { return web.URL + p }
+
+	// The checks are in parts that can run at the same time, each in a
+	// process of its own: CHECK_PART.
+	for _, part := range []struct {
+		name string
+		run  func(u func(string) string, secure, dir string)
+	}{{"links", links}, {"text", typing}, {"rest", rest}} {
+		if only := os.Getenv("CHECK_PART"); only == "" || only == part.name {
+			part.run(u, secure.URL, dir)
+		}
+	}
+	show(nil)
+	time.Sleep(9 * time.Second) // it lingers
+	check("the engine ends once no page is open", func() bool { return !running(data) }, func() string { return "it still runs" })
+}
+
+func links(u func(string) string, _, dir string) {
+	begin := time.Now()
+	p := open(u("/one"))
+	defer func() { do(p.Close) }()
+	p.title("a page opens", "one")
+	fmt.Println("      first page after", time.Since(begin).Round(time.Millisecond))
+	p.told("its icon", "icon", "PNG")
+	check("it's painted", func() bool {
+		m := picture(win, filepath.Join(dir, "one.png"))
+		b := m.Bounds()
+		r, g, bl, _ := m.At(b.Dx()*3/4, b.Dy()*3/4).RGBA()
+		return r>>8 < 60 && g>>8 > 90 && bl>>8 > 90
+	}, func() string { return "see one.png" })
+	click(p, 60, 35, 0)
+	p.title("a click", "clicked 1")
+	hover(p, 60, 85)
+	p.told("the link under the pointer", "hover", u("/two"))
+	rightClick(p, 60, 85)
+	p.told("a right click on a link", "menu", "two editable:false")
+
+	click(p, 60, 85, 0)
+	x := <-opened
+	p.told("a link for a new tab", "open", "two behind:false")
+	x.title("the new tab loads", "two")
+	do(x.Close)
+	click(p, 60, 135, command)
+	x = <-opened
+	p.told("⌘-click", "open", "two behind:true")
+	x.title("the page behind loads", "two")
+	do(x.Close)
+	click(p, 60, 185, 0)
+	x = <-opened
+	p.title("a script's window talks to its opener", "child said hello")
+	do(x.Close)
+	click(p, 60, 235, 0)
+	p.title("alert, confirm and prompt", "c:false p:typed")
+	click(p, 60, 285, 0)
+	p.told("a download", "download", "agentyard browser check.txt 5 ")
+	click(p, 60, 335, 0)
+	p.title("a file to upload", "file up.txt 5")
+
+	click(p, 60, 135, 0)
+	p.title("a link here", "two")
+	check("there's a page to go back to", func() bool { return p.at().Back && !p.at().Loading }, func() string { return fmt.Sprint(p.at()) })
+	do(func() { p.Find("needle", false) })
+	p.told("find", "find", "1 of 3")
+	do(func() { p.Find("needle", false) })
+	p.told("find the next", "find", "2 of 3")
+	do(func() { p.Find("", false) })
+	do(p.Back)
+	p.title("back", "one")
+	do(p.Forward)
+	p.title("forward", "two")
+}
+
+func typing(u func(string) string, _, dir string) {
+	p := open(u("/type"))
+	defer func() { do(p.Close) }()
+	p.title("a form", "type")
+	check("nothing typed yet", func() bool { return !p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
+	click(p, 60, 35, 0)
+	types(p, "one two")
+	key(p, "é", "é", 0, 0)
+	p.title("typing", "one twoé")
+	check("something is typed", func() bool { return p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
+	key(p, "\x7f", "\x7f", 0x33, 0)
+	p.title("backspace", "one two")
+	key(p, "\uf702", "\uf702", 0x7b, option|1<<21)
+	types(p, "x")
+	p.title("⌥←", "one xtwo")
+	key(p, "\uf702", "\uf702", 0x7b, command|1<<21)
+	types(p, "y")
+	p.title("⌘←", "yone xtwo")
+	setMarked(p, "に")
+	setMarked(p, "日本")
+	insert(p, "日本")
+	p.title("an input method", "y日本one xtwo")
+	_ = picture(win, filepath.Join(dir, "typed.png"))
+	click(p, 60, 95, 0)
+	time.Sleep(400 * time.Millisecond)
+	_ = picture(win, filepath.Join(dir, "list.png"))
+	key(p, "\uf701", "\uf701", 0x7d, 1<<21)
+	key(p, "\r", "\r", 0x24, 0)
+	p.title("a drop-down", "chose b")
+	click(p, 60, 35, 0)
+	key(p, "\r", "\r", 0x24, 0)
+	p.title("Enter sends the form", "two")
+	check("nothing is typed any more", func() bool { return !p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
+
+	do(func() { p.Load(u("/keys")) })
+	p.title("load", "keys")
+	key(p, "k", "k", 0x28, command)
+	p.title("⌘K reaches the page", "k,KeyK,75,true,false")
+	key(p, "\x1b", "\x1b", 0x35, 0)
+	p.title("Escape too", "Escape,Escape,27,false,false")
+
+	do(func() { p.Load(u("/frame")) })
+	p.title("load", "frame")
+	time.Sleep(300 * time.Millisecond)
+	click(p, 60, 35, 0)
+	types(p, "z")
+	check("something is typed in a frame", func() bool { return p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
+
+	do(func() { p.Load(u("/leave")) })
+	p.title("load", "leave")
+	click(p, 60, 35, 0)
+	types(p, "q")
+	time.Sleep(200 * time.Millisecond)
+	do(func() { p.Load(u("/two")) })
+	p.title("leaving is asked", "two")
+}
+
+func rest(u func(string) string, secure, dir string) {
+	p := open(u("/sound"))
+	p.title("a page with sound", "sound")
+	click(p, 60, 35, 0)
+	check("sound", func() bool { return p.at().Audible }, func() string { return fmt.Sprint(p.at()) })
+	do(func() { p.Load(u("/width")) })
+	check("no sound any more", func() bool { return !p.at().Audible }, func() string { return fmt.Sprint(p.at()) })
+	p.title("the page's width", "800")
+	do(func() { p.Zoom(2) })
+	p.title("zoom", "400")
+	do(func() { p.Zoom(1) })
+	p.title("and back", "800")
+
+	do(func() { p.Load(u("/dark")) })
+	p.title("light", "light")
+	if d, ok := engine.(interface{ SetDark(bool) }); ok {
+		do(func() { d.SetDark(true) })
+		time.Sleep(200 * time.Millisecond)
+		do(func() { p.Reload(false) })
+		p.title("dark", "dark")
+	}
+	do(func() { p.Load(u("/secret")) })
+	p.title("a name and a password", "in")
+	p.told("who wants it", "ask", `login "the vault" first=""`)
+	do(func() { p.Load(secure + "/two") })
+	p.title("this computer's own certificate", "two")
+	do(func() { p.Load("http://127.0.0.1:1/") })
+	check("a refused connection", func() bool {
+		return strings.Contains(p.at().Error, "refused") || strings.Contains(p.at().Error, "didn't load")
+	}, func() string { return fmt.Sprint(p.at()) })
+	do(func() { p.Load(u("/two")) })
+	check("and then a good page", func() bool { return p.at().Error == "" && p.at().Title == "two" }, func() string { return fmt.Sprint(p.at()) })
+
+	q := open(u("/one"))
+	q.title("a second page", "one")
+	show(p)
+	check("the first is painted again", func() bool {
+		m := picture(win, filepath.Join(dir, "again.png"))
+		r, g, bl, _ := m.At(m.Bounds().Dx()*3/4, m.Bounds().Dy()*3/4).RGBA()
+		return r>>8 > 240 && g>>8 > 240 && bl>>8 > 240
+	}, func() string { return "see again.png" })
+	do(func() { q.Load("chrome://crash") })
+	q.told("a page that crashes", "gone", "The page crashed.")
+	do(q.Close)
+
+	do(func() { p.Close() })
+	show(nil)
+	p = open(u("/one"))
+	p.title("a page after the others", "one")
+	do(p.Close)
+}

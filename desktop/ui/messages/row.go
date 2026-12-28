@@ -82,6 +82,9 @@ func (v *view) row(id string) {
 					}
 				})
 			})
+			ui.Show(of(v, id, func(t core.Task) bool { return t.Queued == "reply" }), func() {
+				kit.Badge(kit.Neutral, "reply waits").Tooltip("It's typed into " + name(t.From) + " once that agent can take it.")
+			})
 			ui.Show(paused, func() {
 				kit.Badge(kit.Neutral, "trace paused").Style(s.Background(s.Transparent), s.BorderColor(s.Palette.Border)).Tooltip(whatTrace + " Nothing more is delivered in it until it's resumed.")
 			})
@@ -112,11 +115,38 @@ func (v *view) row(id string) {
 					return text
 				}).Style(s.SingleLine(true))
 			})
+			ui.Show(of(v, id, func(t core.Task) bool { return t.Queued != "" }), func() { v.sendNow(id) })
 			ui.Show(of(v, id, func(t core.Task) bool { return section(t) == finished }), func() {
 				kit.IconButton(kit.XS, icon.X, "Remove from the list", "", func() { v.forget(id) })
 			})
 		})
 		ui.Show(on, func() { v.detail(id) })
+	})
+}
+
+// sendNow is the button that types a queued message, or reply, in at once.
+func (v *view) sendNow(id string) {
+	busy := ui.NewSignal(false)
+	to := func() string {
+		if t := v.tasks.Get().by[id]; t.Queued == "reply" {
+			return t.From
+		} else {
+			return t.To
+		}
+	}
+	kit.BusyButton(kit.Outline, kit.XS, icon.Send, "Send now", busy, func() {
+		busy.Set(true)
+		app.Go(v.a, func() (string, error) { return v.a.Core.SendNow(id) }, func(note string, err error) {
+			busy.Set(false)
+			switch {
+			case err != nil:
+				v.a.Fail("Sending "+id+" now", err)
+			case note != "":
+				v.a.Hint("Sent "+id, note)
+			}
+		})
+	}).Label("Send " + id + " now").Style(s.NoShrink(true)).Tooltip(func() string {
+		return "Types it into " + to() + " now, even while that agent is busy. What you've left typed there goes with it."
 	})
 }
 

@@ -245,10 +245,10 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		b.spawn(a, nil)
 		return false
 	}
-	// Before typing into an idle agent, its pane is looked at: whether its
+	// Before typing into an agent, its pane is looked at: whether its
 	// program is still there, and whether you're at it. Its screen isn't
 	// read: the state is the harness's own signals.
-	look := a.block.ID != "" && d != nil && st == state.Idle
+	look := a.block.ID != "" && d != nil && (st == state.Idle || st == state.Waiting || d.forced)
 	if d == nil {
 		b.mu.Unlock()
 		return false
@@ -287,7 +287,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
 		Paused:           b.pausedFor(d),
-		CanSpawn:         a.spec.Local() && !a.removed && mayStart && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser),
+		CanSpawn:         a.spec.Local() && !a.removed && mayStart && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser || d.forced),
 		State:            st,
 		Reason:           why,
 		Policy:           policyFor(a, d),
@@ -296,7 +296,10 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Deferred:         d.deferred,
 		Away:             d.deferred && now.Sub(later(a.lastHuman, d.deferredAt)) >= b.cfg.Options.DeferQuiet,
 		Alive:            look && capErr == nil && !capt.Exited,
-		StableIdle:       a.m.StableIdle(now),
+		Free:             a.m.Free(now),
+		Forced:           d.forced,
+		Dialog:           a.m.AtDialog(now),
+		Settling:         now.Sub(a.upAt) < state.StableIdleFor,
 		Unsent:           b.unsentIn(a, now),
 	})
 	d.asked = act == actAsk
@@ -326,7 +329,8 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		a.queue = a.queue[1:]
 		a.inflight = d
 		d.attempts++
-		d.sentAt, d.launch = now, false
+		d.sentAt, d.launch, d.behind = now, false, st != state.Idle && st != state.Waiting
+		a.unsent = false // what you'd left there went with it
 		sp := a.spec
 		b.mu.Unlock()
 		err := typeInto(b.ctx, rex, block.ID, sp, paste(d.text))
@@ -381,6 +385,15 @@ func (b *Broker) armConfirm(a *agent, d *delivery, after time.Duration) {
 func (b *Broker) unconfirmed(a *agent, d *delivery) {
 	b.mu.Lock()
 	if a.inflight != d {
+		b.mu.Unlock()
+		return
+	}
+	if d.behind {
+		// The turn it was typed during may last hours. Once that's over, the
+		// harness has as long to say it took it as any other time.
+		st := a.m.State(b.clk.Now())
+		d.behind = st == state.Working || st == state.Blocked
+		b.armConfirm(a, d, b.cfg.Options.ConfirmTimeout)
 		b.mu.Unlock()
 		return
 	}

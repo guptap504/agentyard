@@ -36,6 +36,7 @@ type Backend interface {
 	Task(ctx context.Context, id string) (Task, error)
 	Accept(ctx context.Context, id string) error
 	Defer(ctx context.Context, id string) error
+	SendNow(ctx context.Context, id string) (Sent, error)
 	Approve(ctx context.Context, id string) error
 	Deny(ctx context.Context, id string) error
 
@@ -157,9 +158,13 @@ func init() { // not in the declaration: hello lists them
 			t, err := s.b.SendTask(ctx, p)
 			return t, s.changed(err)
 		}),
-		MethodTaskGet:     call(func(s *server, ctx context.Context, p TaskParams) (Task, error) { return s.b.Task(ctx, p.Task) }),
-		MethodTaskAccept:  act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Accept(ctx, p.Task)) }),
-		MethodTaskDefer:   act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Defer(ctx, p.Task)) }),
+		MethodTaskGet:    call(func(s *server, ctx context.Context, p TaskParams) (Task, error) { return s.b.Task(ctx, p.Task) }),
+		MethodTaskAccept: act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Accept(ctx, p.Task)) }),
+		MethodTaskDefer:  act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Defer(ctx, p.Task)) }),
+		MethodTaskSendNow: call(func(s *server, ctx context.Context, p TaskParams) (Sent, error) {
+			r, err := s.b.SendNow(ctx, p.Task)
+			return r, s.changed(err)
+		}),
 		MethodTaskApprove: act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Approve(ctx, p.Task)) }),
 		MethodTaskDeny:    act(func(s *server, ctx context.Context, p TaskParams) error { return s.changed(s.b.Deny(ctx, p.Task)) }),
 

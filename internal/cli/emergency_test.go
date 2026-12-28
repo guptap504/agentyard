@@ -76,6 +76,10 @@ func (d *phase3Daemon) Kill(tr string) ([]string, error) {
 	}
 	return []string{"t-4", "t-5"}, nil
 }
+func (d *phase3Daemon) SendNow(_ context.Context, t string) (string, error) {
+	d.note("send_now " + t)
+	return "", nil
+}
 func (d *phase3Daemon) Defer(t string) error { d.note("defer " + t); return nil }
 
 func servePhase3(t *testing.T, f *fixture) *phase3Daemon {

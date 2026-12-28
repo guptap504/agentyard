@@ -612,6 +612,106 @@ func (b *Broker) Accept(taskID string) error {
 	return b.notQueued(taskID)
 }
 
+// SendNow types a queued message in now, whatever its agent is doing: a task
+// into the agent it's for, or its reply into the one that sent it. It's the
+// user's to ask, never an agent's. The note says what it still waits for, if
+// it does.
+func (b *Broker) SendNow(taskID string) (note string, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, a := range b.agentList() {
+		if d := a.inflight; d != nil && taskID != "" && d.taskID() == taskID {
+			return a.addr + " has it already, and gets to it as soon as it can.", nil
+		}
+		i := slices.IndexFunc(a.queue, func(d *delivery) bool { return taskID != "" && d.taskID() == taskID && !obsolete(d) })
+		if i < 0 {
+			continue
+		}
+		d := a.queue[i]
+		if d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval {
+			return "", fmt.Errorf("%s needs your approval first", taskID)
+		}
+		if b.dispatches(a) {
+			return "", fmt.Errorf("%s waits for a worker of %s: each does one task at a time", taskID, a.addr)
+		}
+		a.queue = slices.Delete(a.queue, i, i+1)
+		first := 0
+		for first < len(a.queue) && a.queue[first].forced {
+			first++
+		}
+		a.queue = slices.Insert(a.queue, first, d)
+		d.forced, d.deferred, d.asked = true, false, false
+		a.startFail, a.retryAfter = nil, time.Time{} // you ask: try now, whatever failed before
+		b.audit(audit.Entry{Kind: "send_now", Agent: a.addr, Task: taskID, Trace: d.trace(), Detail: map[string]any{"kind": d.kind, "state": string(a.m.State(b.clk.Now()))}})
+		b.kick(a)
+		return b.forcedNote(a), nil
+	}
+	return "", b.notQueued(taskID)
+}
+
+// forcedNote is what a message you sent now waits for, or what its agent
+// does with it. Callers hold mu.
+func (b *Broker) forcedNote(a *agent) string {
+	now := b.clk.Now()
+	switch st := a.m.State(now); {
+	case a.m.AtDialog(now):
+		return a.addr + " has a question up in its window: the message goes in once you've answered it."
+	case a.inflight != nil:
+		return "The message goes in right after the one " + a.addr + " is taking."
+	case a.spawning, st == state.Building, st == state.Starting, a.m.Reason(now) == state.ReasonStartTimeout:
+		return a.addr + " is starting: the message goes in once it's up."
+	case st == state.Stopped:
+		return a.addr + " isn't running: this starts it with the message."
+	case st == state.Working:
+		return a.addr + " is in the middle of a turn: it has the message, and takes it up as soon as it can."
+	}
+	return ""
+}
+
+// queuedKind is the Queued field of a task in the task list: whether its
+// message or its reply still waits to be typed in, and may be sent now.
+// Callers hold mu.
+func (b *Broker) queuedKind(t *Task) string {
+	if t.Status == wire.TaskAwaitingApproval {
+		return ""
+	}
+	if a := b.agents[t.To]; a != nil && !b.dispatches(a) {
+		for _, d := range a.queue {
+			if d.task == t && d.kind == kindTask && !obsolete(d) {
+				return "message"
+			}
+		}
+	}
+	if a := b.agents[t.From]; a != nil && !b.dispatches(a) {
+		for _, d := range a.queue {
+			if d.task == t && d.kind == kindReply && !obsolete(d) {
+				return "reply"
+			}
+		}
+	}
+	if _, _, ok := b.queuedAfar(t); ok {
+		return "message"
+	}
+	return ""
+}
+
+// queuedAfar is a task still waiting on the machine it was sent to, which
+// queues it, and its id there. Callers hold mu.
+func (b *Broker) queuedAfar(t *Task) (host, id string, ok bool) {
+	host = hostOf(t.To)
+	return host, t.RemoteID, host != "" && b.rs != nil && b.rs.up[host] && t.RemoteID != "" && t.Status == wire.TaskSubmitted
+}
+
+// QueuedAfar is queuedAfar of a task's id.
+func (b *Broker) QueuedAfar(taskID string) (host, id string, ok bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t := b.tasks[taskID]; t != nil {
+		return b.queuedAfar(t)
+	}
+	return "", "", false
+}
+
 // notQueued is the error for accept or defer of a task with nothing
 // queued. Callers hold mu.
 func (b *Broker) notQueued(taskID string) error {

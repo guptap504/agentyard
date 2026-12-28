@@ -120,6 +120,9 @@ type Backend interface {
 	// Tasks and emergencies. An empty trace means every trace.
 	Accept(ctx context.Context, task string) error
 	Defer(ctx context.Context, task string) error
+	// SendNow types a queued message in now, whatever its agent is doing;
+	// the note says what it still waits for.
+	SendNow(ctx context.Context, task string) (note string, err error)
 	Approve(ctx context.Context, task string) error
 	Deny(ctx context.Context, task string) error
 	Pause(ctx context.Context, trace string) ([]string, error)

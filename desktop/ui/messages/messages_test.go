@@ -110,6 +110,38 @@ func TestSettleHeldTasks(t *testing.T) {
 	r.Until("it to be finished", func() bool { return r.HasText("Finished · 3") })
 }
 
+func buttons(r *uitest.Rig) (n int) {
+	for _, x := range r.Texts() {
+		if x == "Send now" {
+			n++
+		}
+	}
+	return n
+}
+
+// A message that's still queued, or a reply, can be sent now from its line.
+func TestSendNow(t *testing.T) {
+	m := coretest.Sample()
+	edit(m, "t-12", func(x *wire.Task) { x.Status, x.Queued, x.PeerState = "submitted", "message", "working" })
+	edit(m, "t-11", func(x *wire.Task) { x.Queued = "reply" })
+	edit(m, "t-14", func(x *wire.Task) { x.Held, x.Queued = "", "" })
+	r := open(t, tall(m))
+	r.Has("reply waits")
+	r.Shots("messages-queued")
+	r.Daemon.SentNote = "web is in the middle of a turn: it has the message, and takes it up as soon as it can."
+	r.Click("Send t-12 now")
+	r.Called("SendNow t-12")
+	r.Has("Sent t-12", "web is in the middle of a turn")
+	r.Until("only the reply to wait", func() bool { return buttons(r) == 1 })
+
+	r.Daemon.Fail("SendNow", errors.New("devbox's agentyard is older"))
+	r.Click("Send t-11 now")
+	r.Has("Sending t-11 now failed", "devbox's agentyard is older")
+	r.Daemon.Fail("SendNow", nil)
+	r.Click("Send t-11 now")
+	r.Until("the reply to be in", func() bool { return !r.HasText("reply waits") && buttons(r) == 0 })
+}
+
 // All of a held task is there to read before it can be approved.
 func TestHeldIsReadWhole(t *testing.T) {
 	m := coretest.Sample()

@@ -77,6 +77,7 @@ method task.defer
 method task.deny
 method task.get
 method task.send
+method task.send_now
 method terminal.ack
 method terminal.attach
 method terminal.detach
@@ -123,6 +124,7 @@ state params.tasks[].from string
 state params.tasks[].held string
 state params.tasks[].id string
 state params.tasks[].message string
+state params.tasks[].queued string
 state params.tasks[].reply string
 state params.tasks[].show_first bool
 state params.tasks[].status string
@@ -164,6 +166,7 @@ state.get result.tasks[].from string
 state.get result.tasks[].held string
 state.get result.tasks[].id string
 state.get result.tasks[].message string
+state.get result.tasks[].queued string
 state.get result.tasks[].reply string
 state.get result.tasks[].show_first bool
 state.get result.tasks[].status string
@@ -205,6 +208,7 @@ state.watch result.tasks[].from string
 state.watch result.tasks[].held string
 state.watch result.tasks[].id string
 state.watch result.tasks[].message string
+state.watch result.tasks[].queued string
 state.watch result.tasks[].reply string
 state.watch result.tasks[].show_first bool
 state.watch result.tasks[].status string
@@ -239,6 +243,7 @@ task.get result.from string
 task.get result.held string
 task.get result.id string
 task.get result.message string
+task.get result.queued string
 task.get result.reply string
 task.get result.show_first bool
 task.get result.status string
@@ -258,12 +263,15 @@ task.send result.from string
 task.send result.held string
 task.send result.id string
 task.send result.message string
+task.send result.queued string
 task.send result.reply string
 task.send result.show_first bool
 task.send result.status string
 task.send result.tests string
 task.send result.to string
 task.send result.updated string
+task.send_now params.task! string
+task.send_now result.note string
 terminal.ack params.bytes! number
 terminal.ack params.terminal! string
 terminal.attach params.agent! string

@@ -46,10 +46,13 @@ type decision struct {
 	// nobody is at the pane; Away says nobody has been for DeferQuiet.
 	Deferred bool
 	Away     bool
+	// Forced: you pressed Send now. Dialog says one may be up, and Settling
+	// that it has only just started: its input box may not be there yet.
+	Forced, Dialog, Settling bool
 
-	Alive      bool // the agent block hasn't exited (guard 1)
-	StableIdle bool // guard 2
-	Unsent     bool // you left text in its input box (guard 3: keys with no Enter after them)
+	Alive  bool // the agent block hasn't exited (guard 1)
+	Free   bool // at its prompt for 2 s, whatever runs in the background (guard 2)
+	Unsent bool // you left text in its input box (guard 3: keys with no Enter after them)
 }
 
 // decide applies the §3 target-state table, the inbound policy table and
@@ -60,6 +63,9 @@ func decide(d decision) (action, string) {
 	}
 	if d.AwaitingApproval {
 		return actHold, "awaiting agentyard approve"
+	}
+	if d.Forced {
+		return decideForced(d)
 	}
 	if d.Paused {
 		return actHold, pausedWhy
@@ -74,20 +80,18 @@ func decide(d decision) (action, string) {
 		return actHold, string(d.State)
 	case state.Working:
 		return actHold, "working: deliver at the next stable idle"
-	case state.Waiting:
-		return actHold, "waiting on background tasks: it will start a turn by itself"
 	case state.Blocked:
 		return actHold, "blocked: never type into a dialog"
 	case state.Error:
 		return actHold, "error: queued, badge raised"
 	case state.Unknown:
 		return actHold, "unknown (" + string(d.Reason) + "): hold until a hook settles it"
-	case state.Idle:
+	case state.Idle, state.Waiting: // at its prompt; waiting: background tasks run, which a message needn't wait for
 	default:
 		return actHold, "state " + string(d.State)
 	}
 
-	// Idle: the inbound policy, unless you handed it over (agentyard accept)
+	// At its prompt: the inbound policy, unless you handed it over (agentyard accept)
 	// or put it off (agentyard defer: typed once you've left the pane).
 	switch {
 	case d.Accepted:
@@ -108,12 +112,32 @@ func decide(d decision) (action, string) {
 	switch {
 	case !d.Alive:
 		return actHold, "the agent's pane has exited"
-	case !d.StableIdle:
-		return actHold, "not idle for 2 s yet (or background tasks are running)"
+	case !d.Free:
+		return actHold, "not idle for 2 s yet"
 	case d.Unsent:
 		return actHold, "you've typed in its window without sending it: held until you press Enter or Ctrl-C there, or for 5 minutes after your last key"
 	}
 	return actSend, "idle, guards passed"
+}
+
+// decideForced is Send now: past the pause, the policy and what the agent is
+// doing (a harness queues what's typed during a turn). Only what can't take
+// the message holds it: a dialog, which its Enter would answer, and an agent
+// that isn't up.
+func decideForced(d decision) (action, string) {
+	switch {
+	case d.State == state.Stopped && d.CanSpawn:
+		return actSpawn, "not running: start it with the message"
+	case d.State == state.Stopped:
+		return actHold, "stopped, and agentyard can't start this agent here"
+	case d.State == state.Building, d.State == state.Starting, d.Reason == state.ReasonStartTimeout, d.Settling:
+		return actHold, "sent by you: typed in once it has started"
+	case d.Dialog:
+		return actHold, "sent by you: typed in once the question in its window is answered"
+	case !d.Alive:
+		return actHold, "the agent's pane has exited"
+	}
+	return actSend, "sent by you"
 }
 
 // policyCell is the §3 inbound policy table.

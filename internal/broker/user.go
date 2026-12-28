@@ -146,6 +146,7 @@ func (b *Broker) listView(t *Task) wire.Task {
 		v.PeerState = b.peerState(t)
 		v.Held = b.heldKind(t)
 	}
+	v.Queued = b.queuedKind(t)
 	return v
 }
 

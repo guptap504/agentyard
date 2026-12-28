@@ -41,12 +41,13 @@ const (
 	MethodFolders = "folders.list"  // FoldersParams → Folders
 	MethodOptions = "agent.options" // OptionsParams → Options
 
-	MethodTaskSend    = "task.send"    // SendParams → Task
-	MethodTaskGet     = "task.get"     // TaskParams → Task
-	MethodTaskAccept  = "task.accept"  // TaskParams → {}
-	MethodTaskDefer   = "task.defer"   // TaskParams → {}
-	MethodTaskApprove = "task.approve" // TaskParams → {}
-	MethodTaskDeny    = "task.deny"    // TaskParams → {}
+	MethodTaskSend    = "task.send"     // SendParams → Task
+	MethodTaskGet     = "task.get"      // TaskParams → Task
+	MethodTaskAccept  = "task.accept"   // TaskParams → {}
+	MethodTaskDefer   = "task.defer"    // TaskParams → {}
+	MethodTaskSendNow = "task.send_now" // TaskParams → Sent
+	MethodTaskApprove = "task.approve"  // TaskParams → {}
+	MethodTaskDeny    = "task.deny"     // TaskParams → {}
 
 	MethodTabs     = "tab.list"        // AgentParams → Tabs
 	MethodTabOpen  = "tab.open"        // OpenTabParams → Tab
@@ -168,6 +169,9 @@ type Task struct {
 	// paused. approval is answered with task.approve or task.deny, accept
 	// with task.accept or task.defer.
 	Held string `json:"held,omitempty"`
+	// Queued: its "message" or its "reply" still waits to be typed into its
+	// agent. task.send_now sends it whatever that agent is doing.
+	Queued string `json:"queued,omitempty"`
 	// ShowFirst: approving it approves what its message says of a project's
 	// settings, so the app must show the whole message before.
 	ShowFirst  bool     `json:"show_first,omitempty"`
@@ -266,6 +270,12 @@ type Choice struct {
 type SendParams struct {
 	To      string `json:"to"`
 	Message string `json:"message"`
+}
+
+// Sent is a queued message sent now. Note says what it still waits for (a
+// question in its agent's window, a start), or what the agent does with it.
+type Sent struct {
+	Note string `json:"note,omitempty"`
 }
 
 // TaskParams names a task.

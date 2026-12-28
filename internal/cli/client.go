@@ -153,7 +153,7 @@ func str(s *string) string {
 
 func clientTask(t wire.Task) clientapi.Task {
 	out := clientapi.Task{ID: t.TaskID, Status: t.Status, From: t.From, To: t.To, Message: t.Message, Reply: t.Summary, Error: t.Error,
-		Held: t.Held, ShowFirst: t.RepoAsks, Created: t.Created, Updated: t.Updated}
+		Held: t.Held, Queued: t.Queued, ShowFirst: t.RepoAsks, Created: t.Created, Updated: t.Updated}
 	if a := t.Artifacts; a != nil {
 		out.Commit, out.Branch, out.Files, out.Tests, out.Deviations, out.Breaking = a.Commit, a.Branch, a.Files, a.Tests, a.Deviations, a.Breaking
 	}
@@ -244,8 +244,12 @@ func (c *clientBackend) Task(ctx context.Context, id string) (clientapi.Task, er
 	return clientTask(t), err
 }
 
-func (c *clientBackend) Accept(ctx context.Context, id string) error  { return c.b.Accept(ctx, id) }
-func (c *clientBackend) Defer(ctx context.Context, id string) error   { return c.b.Defer(ctx, id) }
+func (c *clientBackend) Accept(ctx context.Context, id string) error { return c.b.Accept(ctx, id) }
+func (c *clientBackend) Defer(ctx context.Context, id string) error  { return c.b.Defer(ctx, id) }
+func (c *clientBackend) SendNow(ctx context.Context, id string) (clientapi.Sent, error) {
+	note, err := c.b.SendNow(ctx, id)
+	return clientapi.Sent{Note: note}, err
+}
 func (c *clientBackend) Approve(ctx context.Context, id string) error { return c.b.Approve(ctx, id) }
 func (c *clientBackend) Deny(ctx context.Context, id string) error    { return c.b.Deny(ctx, id) }
 

@@ -13,7 +13,7 @@
 // has a line for each request (the host, the path, the answer's status) and
 // for each question to a model, with the key's name, never a key;
 // <dir>/body.<name> is its last one. A model answers "ping-one" with "pong
-// one", "peers-please" with a2a_list_peers, "ask-<peer>" with a waiting
+// one", "slow-one" after six seconds, "peers-please" with a2a_list_peers, "ask-<peer>" with a waiting
 // a2a_send_task to it, a task "[a2a · … · task t-N]" with a2a_reply, and
 // "refuse-<status>" with that status.
 package front
@@ -234,6 +234,7 @@ func script(name string, peers []string) mockmodel.Script {
 	}
 	for range 20 {
 		t = append(t, mockmodel.Say("pong one").On("ping-one"), mockmodel.Say("42").On("19 plus 23"),
+			mockmodel.Say("slow one").On("slow-one").After(6*time.Second),
 			mockmodel.Call("a2a_list_peers", args(map[string]any{})).On("peers-please"), mockmodel.Say("peers listed").On("peers-please"))
 		for _, p := range peers {
 			t = append(t, mockmodel.Call("a2a_send_task", args(map[string]any{"peer": p, "message": "hello from a peer", "wait": true})).On("ask-"+p), mockmodel.Say("asked "+p).On("ask-"+p))

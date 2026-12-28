@@ -46,8 +46,9 @@ type Fake struct {
 	fail     map[string]error
 	delay    map[string]chan struct{}
 	shells   int
-	gone     bool // Down: no daemon
-	died     bool // Kill: no daemon either
+	SentNote string // what SendNow says of a message
+	gone     bool   // Down: no daemon
+	died     bool   // Kill: no daemon either
 
 	// Gate, unless nil, is asked before each call is answered, and may wait
 	// or fail it. Set it before the app starts.
@@ -855,7 +856,18 @@ func (f *Fake) task(ctx context.Context, method, id string, fn func(t *wire.Task
 	})
 }
 
-func deliver(t *wire.Task) { t.Held, t.Status = "", "working" }
+func deliver(t *wire.Task) { t.Held, t.Queued, t.Status = "", "", "working" }
+
+// SendNow gives an agent its message; Note is what it says of it.
+func (f *Fake) SendNow(ctx context.Context, id string) (string, error) {
+	return f.SentNote, f.task(ctx, "SendNow", id, func(t *wire.Task) {
+		if t.Queued == "reply" {
+			t.Queued = ""
+		} else {
+			deliver(t)
+		}
+	})
+}
 
 func (f *Fake) Accept(ctx context.Context, id string) error {
 	return f.task(ctx, "Accept", id, deliver)
@@ -864,7 +876,7 @@ func (f *Fake) Approve(ctx context.Context, id string) error {
 	return f.task(ctx, "Approve", id, deliver)
 }
 func (f *Fake) Defer(ctx context.Context, id string) error {
-	return f.task(ctx, "Defer", id, func(t *wire.Task) { t.Held = "deferred" })
+	return f.task(ctx, "Defer", id, func(t *wire.Task) { t.Held, t.Queued = "deferred", "message" })
 }
 func (f *Fake) Deny(ctx context.Context, id string) error {
 	return f.task(ctx, "Deny", id, func(t *wire.Task) { t.Held, t.Status, t.Error = "", "failed", "you denied it" })

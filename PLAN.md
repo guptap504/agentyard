@@ -196,12 +196,16 @@ The broker owns every message. There are two ways to get one into an agent:
 | Target state | Human active in that pane? | Action |
 |---|---|---|
 | not running | n/a | Start it (§2.1) with the envelope as its first prompt |
-| `idle`, no background tasks | no | Send, after the guards below |
-| `idle` | yes, or the pane is just focused | Follow the agent's `inbound` policy (below) |
-| `working`, or `waiting` (idle at the prompt with background tasks still running) | either | Queue it, and deliver at the next stable `idle` |
+| `idle`, or `waiting` (at the prompt with background tasks still running) | no | Send, after the guards below |
+| `idle` or `waiting` | yes, or the pane is just focused | Follow the agent's `inbound` policy (below) |
+| `working` | either | Queue it, and deliver once it's at its prompt |
 | `blocked` (a permission prompt, a question, or a dialog, as its hooks or status say) | either | Queue it. **Never type into a dialog.** |
 | `error` | either | Queue it, and raise a badge. A turn that failed is over a minute later (`idle`): the next task may work, or fails with its own reason |
 | `unknown` (the broker just restarted, or the signals disagree) | either | Queue until the next hook settles it |
+
+**Waiting agents take messages** (since 0.9.5). They used to be held until the background tasks ended, which may be hours, or never: an agent waiting on a peer that had a question for it. A real Claude Code and agy take a prompt then like at any other time, and go back to waiting.
+
+**Send now** (Messages, on every queued message or reply; `Broker.SendNow`, `task.send_now` for client apps) types it in at once: past a pause, the `inbound` policy, the queue's order, unsent text and a turn that's under way. It's the user's alone, never an agent's. Only what can't take it holds it: a dialog (its Enter would answer it), an agent that isn't up yet, and one that needs your approval. A stopped agent is started with it. For an agent on another machine, that machine sends it. Every harness queues what's typed during a turn, but Codex, Copilot and agy say they took it only once the turn is over, so guard 6 waits for that instead of typing it again. The check of a new harness version tries it on each.
 
 `inbound` policies. "Human active" is defined below. An `ask` shows a Rex badge, and you accept with `agentyard accept` or a key binding.
 
@@ -213,7 +217,7 @@ The broker owns every message. There are two ways to get one into an agent:
 
 Guards on every send (P2: 100 scripted sends gave 0 corrupted prompts, 0 duplicates and 0 inputs into a dialog):
 1. **Alive:** the agent block hasn't exited. `rex send` to a dead pane still returns 0.
-2. **Stable idle:** for at least 2 s, the hook state is `idle` with `background_tasks == []` and Claude's own status is `idle`. Re-checked right before sending. This guard is required, not optional: the skeleton saw Claude start its own turn 26 ms after a `Stop` that listed no background tasks.
+2. **Stable idle:** for at least 2 s, the hook state is `idle` or `waiting`, and Claude's own status agrees. Re-checked right before sending. This guard is required, not optional: the skeleton saw Claude start its own turn 26 ms after a `Stop` that listed no background tasks.
 3. **Nothing unsent:** keys you typed in the agent's window with no Enter or Ctrl-C after them are text left in its box, and hold the send (for up to 5 minutes after your last key). Keys typed while it's blocked answer its dialog, so they leave nothing. This replaced reading the input box from `rex capture` (December 2026): every harness draws its box its own way and redraws it between releases (Codex's is a shaded block with no rules), so a box parser misread an idle agent as blocked. The screen is never read now.
 4. **Envelope:** every message starts with a fixed header, `[a2a · from frontend · task t-81] …`, so it can never begin with `/`, `!` or `#`. Control characters are stripped.
 5. **One step:** a single write of `ESC[200~ … ESC[201~` followed by `\r` (bracketed paste plus Enter). Claude submits it as exactly one message at every size tested, up to 100 KB. Use `rex send --submit` once Rex ships it; Rex 1.0.1 doesn't have it. About 30–50 ms between the last check and the write stays unavoidable.

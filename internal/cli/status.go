@@ -448,6 +448,7 @@ func inboxText(in *registry.Inbox) string {
 // deferrer is a daemon connection with agentyard defer.
 type deferrer interface {
 	Defer(ctx context.Context, task string) error
+	SendNow(ctx context.Context, task string) (note string, err error)
 }
 
 // runHandOver is `agentyard accept|defer|approve|deny <task>`.

@@ -34,23 +34,24 @@ import (
 
 // Methods.
 const (
-	MethodLive    = "live"    // → map[address]registry.Live
-	MethodWatch   = "watch"   // → a "changed" notification per change, until the connection closes
-	MethodChanged = "changed" // notification, daemon → CLI: Change
-	MethodStatus  = "status"  // → Status
-	MethodAccept  = "accept"  // TaskParams → {}
-	MethodApprove = "approve" // TaskParams → {}
-	MethodDeny    = "deny"    // TaskParams → {}
-	MethodEvents  = "events"  // AgentsParams → {} once subscribed; then an "event" notification per progress event, until the connection closes
-	MethodDefer   = "defer"   // TaskParams → {} (a Deferrer daemon only)
-	MethodPause   = "pause"   // TraceParams → TasksResult (an Emergency daemon only)
-	MethodResume  = "resume"  // TraceParams → TasksResult
-	MethodKill    = "kill"    // TraceParams → TasksResult
-	MethodEvent   = "event"   // notification, daemon → CLI: progress.Event
-	MethodTask    = "task"    // TaskParams → wire.Task in full (a Messenger daemon only)
-	MethodForget  = "forget"  // ForgetParams → ForgetResult
-	MethodSend    = "send"    // SendParams → wire.Task
-	MethodManage  = "manage"  // ManageParams → the host's answer (a HostManager daemon only)
+	MethodLive    = "live"     // → map[address]registry.Live
+	MethodWatch   = "watch"    // → a "changed" notification per change, until the connection closes
+	MethodChanged = "changed"  // notification, daemon → CLI: Change
+	MethodStatus  = "status"   // → Status
+	MethodAccept  = "accept"   // TaskParams → {}
+	MethodApprove = "approve"  // TaskParams → {}
+	MethodDeny    = "deny"     // TaskParams → {}
+	MethodEvents  = "events"   // AgentsParams → {} once subscribed; then an "event" notification per progress event, until the connection closes
+	MethodDefer   = "defer"    // TaskParams → {} (a Deferrer daemon only)
+	MethodSendNow = "send_now" // TaskParams → SentNow (a Deferrer daemon only)
+	MethodPause   = "pause"    // TraceParams → TasksResult (an Emergency daemon only)
+	MethodResume  = "resume"   // TraceParams → TasksResult
+	MethodKill    = "kill"     // TraceParams → TasksResult
+	MethodEvent   = "event"    // notification, daemon → CLI: progress.Event
+	MethodTask    = "task"     // TaskParams → wire.Task in full (a Messenger daemon only)
+	MethodForget  = "forget"   // ForgetParams → ForgetResult
+	MethodSend    = "send"     // SendParams → wire.Task
+	MethodManage  = "manage"   // ManageParams → the host's answer (a HostManager daemon only)
 
 	// Lifecycle (a Lifecycle daemon only).
 	MethodUp         = "up"          // AgentsParams → AgentsResult (empty: every resident agent)
@@ -159,9 +160,16 @@ type Emergency interface {
 	PauseState() (all bool, traces []string)
 }
 
-// Deferrer is a daemon with agentyard defer.
+// Deferrer is a daemon with agentyard defer, and Send now.
 type Deferrer interface {
 	Defer(task string) error
+	SendNow(ctx context.Context, task string) (note string, err error)
+}
+
+// SentNow is what a queued message you had sent now still waits for, or what
+// its agent does with it ("": it's in).
+type SentNow struct {
+	Note string `json:"note,omitempty"`
 }
 
 // Messenger is a daemon whose task list the user reads and writes: one
@@ -791,7 +799,7 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		}
 		f := map[string]func(string) error{MethodAccept: d.Accept, MethodApprove: d.Approve, MethodDeny: d.Deny}[m.Method]
 		return struct{}{}, f(p.TaskID)
-	case MethodDefer:
+	case MethodDefer, MethodSendNow:
 		df, ok := d.(Deferrer)
 		if !ok {
 			return nil, fmt.Errorf("unknown method %s", m.Method)
@@ -799,6 +807,10 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		var p TaskParams
 		if err := m.DecodeParams(&p); err != nil {
 			return nil, err
+		}
+		if m.Method == MethodSendNow {
+			note, err := df.SendNow(ctx, p.TaskID)
+			return SentNow{note}, err
 		}
 		return struct{}{}, df.Defer(p.TaskID)
 	case MethodManage:
@@ -1151,6 +1163,13 @@ func (c *Client) Deny(ctx context.Context, task string) error {
 // Defer puts a task waiting for accept back in the queue (agentyard defer).
 func (c *Client) Defer(ctx context.Context, task string) error {
 	return c.call(ctx, MethodDefer, TaskParams{TaskID: task}, nil)
+}
+
+// SendNow types a queued message in now, whatever its agent is doing.
+func (c *Client) SendNow(ctx context.Context, task string) (note string, err error) {
+	var r SentNow
+	err = c.call(ctx, MethodSendNow, TaskParams{TaskID: task}, &r)
+	return r.Note, err
 }
 
 // Pause holds delivery in a trace, or ("") everywhere.

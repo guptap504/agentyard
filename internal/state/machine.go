@@ -594,6 +594,20 @@ func (m *Machine) StableIdle(now time.Time) bool {
 	return now.Sub(last) >= StableIdleFor
 }
 
+// Free reports whether a message may be typed now: StableIdle, or as long at
+// the prompt with nothing but background work running. A harness takes a
+// prompt then as it does when idle, and that work may run for hours.
+func (m *Machine) Free(now time.Time) bool {
+	return m.StableIdle(now) || m.State(now) == Waiting && now.Sub(m.lastChange()) >= StableIdleFor
+}
+
+// AtDialog reports whether a dialog may be up: a key typed now could answer
+// it. Any signal that says so counts, whatever the others say.
+func (m *Machine) AtDialog(now time.Time) bool {
+	st := m.State(now)
+	return st == Blocked || st == Unknown && (m.hook == Blocked || m.osc == Blocked)
+}
+
 // BackgroundTasks is the number of background tasks (and session crons) the
 // last Stop listed. Non-zero means the agent is waiting.
 func (m *Machine) BackgroundTasks() int { return m.bg }

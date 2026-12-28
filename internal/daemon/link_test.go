@@ -46,6 +46,51 @@ type unixConn struct{ net.Conn }
 
 func (unixConn) Why() string { return "" }
 
+// testSendNowOverTheLink: B queues what's for y, as you've left text in its
+// window; A has it sent now, whether x or you sent it.
+func testSendNowOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
+	t.Helper()
+	left := func() {
+		if _, err := a.Keys(ctx, control.KeysParams{Agent: "y@b"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left()
+	raw, _ := json.Marshal(map[string]any{"peer": "y@b", "message": "And once more.", "wait": false})
+	res, err := a.Broker.Call(ctx, "x", wire.MethodSendTask, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, _ := json.Marshal(res)
+	var task struct {
+		ID string `json:"task_id"`
+	}
+	json.Unmarshal(out, &task)
+	mine := func() wire.Task { v, _ := a.TaskDetail(task.ID); return v }
+	waitUntil(t, "A to list it as queued", 10*time.Second, func() bool { return mine().Queued == "message" })
+	time.Sleep(3 * time.Second)
+	if v := mine(); v.Queued != "message" {
+		t.Fatalf("not held by your text: %+v", v)
+	}
+	if _, err := a.SendNow(ctx, task.ID); err != nil {
+		t.Fatalf("send %s now: %v", task.ID, err)
+	}
+	waitUntil(t, "x's task, sent now", 15*time.Second, func() bool { return mine().Status == wire.TaskCompleted })
+
+	left()
+	st, err := a.SendFromUser("y@b", "One from you.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SendNow(ctx, st.TaskID); err != nil {
+		t.Fatalf("send %s now: %v", st.TaskID, err)
+	}
+	waitUntil(t, "your task, sent now", 15*time.Second, func() bool { v, _ := a.TaskDetail(st.TaskID); return v.Status == wire.TaskWorking })
+	if _, err := a.SendNow(ctx, "t-999@b"); err == nil || !strings.Contains(err.Error(), "no task t-999") {
+		t.Errorf("one b doesn't have: %v", err)
+	}
+}
+
 // TestLinkedDaemons is the multi-host path without ssh (TestITMultiHost
 // has it over a real sshd): two daemons on fake drivers, A's link dialing
 // B's link socket. x on A sends y@b a task and gets the reply; each side
@@ -190,6 +235,7 @@ peers:
 	}
 	waitUntil(t, "the second task once you pressed Enter", 15*time.Second, func() bool { return second() == wire.TaskCompleted })
 
+	testSendNowOverTheLink(t, ctx, a.d, b.d)
 	testGitOverTheLink(t, ctx, a.d, b.d, filepath.Join(tmp, "repo"))
 
 	// open y@b: B opens it on its own Rex server.

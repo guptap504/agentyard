@@ -73,6 +73,9 @@ type Task struct {
 	// Held is why agentyard holds an undelivered task (agentyard status):
 	// approval, accept, deferred or paused.
 	Held string `json:"held,omitempty"`
+	// Queued, in the user's task list only: its "message" or its "reply"
+	// waits to be typed in, and the user can have it sent now.
+	Queued string `json:"queued,omitempty"`
 	// RepoAsks: approving it approves what Message shows of a repo spec, so
 	// Message must be shown before.
 	RepoAsks bool `json:"repo_asks,omitempty"`

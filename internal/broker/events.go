@@ -37,11 +37,11 @@ func holdKind(act action, why string, st state.State) string {
 	switch {
 	case act == actAsk, strings.HasPrefix(why, "inbound queue"):
 		return "held"
-	case strings.HasPrefix(why, "awaiting agentyard approve"), why == pausedWhy, strings.HasPrefix(why, "deferred by you"):
+	case strings.HasPrefix(why, "awaiting agentyard approve"), why == pausedWhy, strings.HasPrefix(why, "deferred by you"), strings.HasPrefix(why, "sent by you"):
 		return "held"
 	}
 	switch st {
-	case state.Working, state.Waiting, state.Blocked, state.Error, state.Unknown, state.Building, state.Starting, state.Stopped:
+	case state.Working, state.Blocked, state.Error, state.Unknown, state.Building, state.Starting, state.Stopped:
 		return "queued"
 	}
 	return ""
@@ -79,8 +79,6 @@ func (b *Broker) noteHold(a *agent, d *delivery, act action, why string, st stat
 		switch st {
 		case state.Working:
 			msg += "; it's typed in at its next stable idle"
-		case state.Waiting:
-			msg += " on background tasks; it's typed in once they're done"
 		case state.Blocked:
 			msg += " (a dialog or prompt is up); it's typed in once that's answered"
 		case state.Error:

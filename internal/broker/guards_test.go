@@ -50,8 +50,8 @@ func TestGuardStableIdle(t *testing.T) {
 	}
 }
 
-// Guard 2: background tasks running is waiting, not idle; the next turn
-// starts by itself.
+// Background tasks running is waiting, at its prompt: a message goes in then
+// too, once it's been there for 2 s, however long those tasks still run.
 func TestGuardBackgroundTasks(t *testing.T) {
 	h := newHarness(t)
 	h.up("frontend")
@@ -59,21 +59,31 @@ func TestGuardBackgroundTasks(t *testing.T) {
 	h.human("backend", "run the soak test in the background")
 	h.stop("backend", 1)
 	sendNoWait(h, "frontend", "backend", "do it")
-	h.advance(30 * time.Second)
+	h.advance(1900 * time.Millisecond)
 	if st := h.state("backend"); st != state.Waiting {
 		t.Fatalf("backend = %s", st)
 	}
 	if p := h.pastes("backend"); len(p) != 0 {
-		t.Fatalf("typed into a waiting agent: %q", p)
+		t.Fatalf("typed before it was at its prompt for 2 s: %q", p)
 	}
-	// The background task finishes: Claude's own turn, then a real idle.
+	h.advance(400 * time.Millisecond)
+	if p := h.pastes("backend"); len(p) != 1 {
+		t.Fatalf("not typed into a waiting agent: %q", p)
+	}
+	h.stop("backend", 1) // the message's turn ends; the task still runs
+	sendNoWait(h, "frontend", "backend", "and this")
+	h.advance(500 * time.Millisecond)
+	// It finishes just then: Claude's own turn, which the message waits for.
 	h.submit("backend", "<task-notification>done</task-notification>")
 	h.rex.Status(h.claude("backend").block, "working", "")
-	h.advance(5 * time.Second)
+	h.advance(20 * time.Second)
+	if p := h.pastes("backend"); len(p) != 1 {
+		t.Fatalf("typed during its turn: %q", p)
+	}
 	h.stop("backend", 0)
 	h.advance(3 * time.Second)
-	if p := h.pastes("backend"); len(p) != 1 {
-		t.Fatalf("not typed after the real idle: %q", p)
+	if p := h.pastes("backend"); len(p) != 2 {
+		t.Fatalf("not typed once it was idle: %q", p)
 	}
 }
 

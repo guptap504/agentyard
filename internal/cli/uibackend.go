@@ -500,6 +500,18 @@ func (b *uiBackend) Defer(ctx context.Context, task string) error {
 	return d.Defer(ctx, task)
 }
 
+func (b *uiBackend) SendNow(ctx context.Context, task string) (string, error) {
+	src, err := b.src(ctx)
+	if err != nil {
+		return "", err
+	}
+	d, ok := src.(deferrer)
+	if !ok {
+		return "", errors.New("this daemon can't send a queued message now")
+	}
+	return d.SendNow(ctx, task)
+}
+
 func (b *uiBackend) emergency(ctx context.Context, fn func(emergency) ([]string, error)) ([]string, error) {
 	src, err := b.src(ctx)
 	if err != nil {

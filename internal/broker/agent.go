@@ -347,8 +347,11 @@ type delivery struct {
 	// nobody has been at its pane for Options.DeferQuiet.
 	deferred   bool
 	deferredAt time.Time
-	redeliver  bool // re-delivery after the agent died mid-turn: start with --continue
-	launch     bool // it went in as a launch's first prompt, not typed
+	// forced: you pressed Send now. behind: it was typed during a turn, so
+	// the harness may only say it took it once that's over.
+	forced, behind bool
+	redeliver      bool // re-delivery after the agent died mid-turn: start with --continue
+	launch         bool // it went in as a launch's first prompt, not typed
 
 	// Progress: the hold last reported (task.held / task.queued) and when
 	// the current one began.

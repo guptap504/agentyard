@@ -46,6 +46,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/versions"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // The agent that's checked, and the one it can see.
@@ -106,6 +107,7 @@ var checks = []struct {
 	{"a message reaches it, and its answer is shown", (*world).answers},
 	{"its hooks say when it works and when it's done", (*world).reports},
 	{"it can use agentyard's tools", (*world).tools},
+	{"it takes a message in the middle of a turn, once", (*world).busy},
 	{"it goes on with its conversation after a restart, asking for nothing", (*world).resumes},
 }
 
@@ -122,7 +124,8 @@ type world struct {
 
 	mu   sync.Mutex
 	seen []state.State
-	last string // the last thing the broker said went wrong
+	took []string // the tasks its hooks said it took
+	last string   // the last thing the broker said went wrong
 }
 
 func newWorld(ctx context.Context, o Options) (w *world, err error) {
@@ -282,6 +285,11 @@ func (w *world) progress(e progress.Event) {
 		w.last = e.Msg
 		w.mu.Unlock()
 	}
+	if e.Step == progress.StepTaskDelivered && e.Status == progress.OK {
+		w.mu.Lock()
+		w.took = append(w.took, fmt.Sprint(e.Detail[progress.DetailTask]))
+		w.mu.Unlock()
+	}
 	if e.Status != progress.Start && !e.Verbose() {
 		w.o.Log("  %s %s: %s", e.Step, e.Status, e.Msg)
 	}
@@ -403,6 +411,41 @@ func (w *world) tools() string {
 		return "a call of one brought no answer"
 	}
 	return w.idle(30 * time.Second)
+}
+
+// busy sends it a message now (Send now), while its model is still answering
+// the one before.
+func (w *world) busy() string {
+	if why := w.say("slow-one"); why != "" {
+		return why
+	}
+	if !w.until(30*time.Second, func() bool {
+		return w.look().State == state.Working && w.asked(0, func(q mockmodel.Request) bool { return strings.Contains(q.UserText, "slow-one") }) != nil
+	}) {
+		return "the message never reached its model"
+	}
+	t, err := w.b.SendFromUser(agent, "one more thing")
+	if err == nil {
+		_, err = w.b.SendNow(t.TaskID)
+	}
+	if err != nil {
+		return err.Error()
+	}
+	if w.asked(45*time.Second, func(q mockmodel.Request) bool { return strings.Contains(q.UserText, "task "+t.TaskID+"]") }) == nil {
+		return "it never reached its model"
+	}
+	if !w.until(30*time.Second, func() bool { d, err := w.b.TaskDetail(t.TaskID); return err == nil && d.Status == wire.TaskCompleted }) {
+		return "it never answered it"
+	}
+	if why := w.idle(30 * time.Second); why != "" {
+		return why
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.took) != 1 || w.took[0] != t.TaskID {
+		return fmt.Sprintf("its hooks said it took %d messages, not one", len(w.took))
+	}
+	return ""
 }
 
 func (w *world) resumes() string {

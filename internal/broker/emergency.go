@@ -224,6 +224,8 @@ func (b *Broker) holdNote(t *Task) string {
 			continue
 		}
 		switch {
+		case d.forced:
+			return b.forcedNote(a)
 		case b.pausedFor(d):
 			return pausedWhy
 		case d.deferred:
@@ -256,6 +258,8 @@ func (b *Broker) heldKind(t *Task) string {
 			continue
 		}
 		switch {
+		case d.forced:
+			return ""
 		case b.pausedFor(d):
 			return "paused"
 		case d.deferred:

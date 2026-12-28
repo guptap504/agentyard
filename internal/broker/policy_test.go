@@ -9,11 +9,18 @@ import (
 
 // ready is an idle agent nobody is looking at, with every guard passing.
 func ready() decision {
-	return decision{CanSpawn: true, State: state.Idle, Policy: "auto", Presence: notFocused, Alive: true, StableIdle: true}
+	return decision{CanSpawn: true, State: state.Idle, Policy: "auto", Presence: notFocused, Alive: true, Free: true}
 }
 
 func with(f func(*decision)) decision {
 	d := ready()
+	f(&d)
+	return d
+}
+
+func forced(f func(*decision)) decision {
+	d := ready()
+	d.Forced = true
 	f(&d)
 	return d
 }
@@ -32,7 +39,24 @@ func TestDeliveryTable(t *testing.T) {
 		{"idle, human active → the inbound policy", with(func(d *decision) { d.Presence = humanActive }), actAsk, "asks first"},
 		{"idle, pane just focused → the inbound policy", with(func(d *decision) { d.Presence, d.Policy = focusedStill, "queue" }), actHold, "hand over"},
 		{"working → queue", with(func(d *decision) { d.State = state.Working }), actHold, "next stable idle"},
-		{"waiting (background tasks) → queue", with(func(d *decision) { d.State = state.Waiting }), actHold, "background tasks"},
+		{"waiting (background tasks) → send", with(func(d *decision) { d.State = state.Waiting }), actSend, "guards passed"},
+		{"waiting, human active → the inbound policy", with(func(d *decision) { d.State, d.Presence = state.Waiting, humanActive }), actAsk, "asks first"},
+		{"waiting, text left in its box → hold", with(func(d *decision) { d.State, d.Unsent = state.Waiting, true }), actHold, "without sending it"},
+		{"waiting for under 2 s → hold", with(func(d *decision) { d.State, d.Free = state.Waiting, false }), actHold, "2 s"},
+		// Send now
+		{"forced: working → send", forced(func(d *decision) { d.State, d.Free = state.Working, false }), actSend, "sent by you"},
+		{"forced: error → send", forced(func(d *decision) { d.State = state.Error }), actSend, "sent by you"},
+		{"forced: unknown → send", forced(func(d *decision) { d.State = state.Unknown }), actSend, "sent by you"},
+		{"forced: past the policy, the pause and your text", forced(func(d *decision) { d.Policy, d.Presence, d.Paused, d.Unsent = "queue", humanActive, true, true }), actSend, "sent by you"},
+		{"forced: a dialog still holds it", forced(func(d *decision) { d.State, d.Dialog = state.Blocked, true }), actHold, "answered"},
+		{"forced: a dialog under disagreeing signals too", forced(func(d *decision) { d.State, d.Dialog = state.Unknown, true }), actHold, "answered"},
+		{"forced: starting holds it", forced(func(d *decision) { d.State = state.Starting }), actHold, "started"},
+		{"forced: a start that takes too long, maybe at a question", forced(func(d *decision) { d.State, d.Reason = state.Error, state.ReasonStartTimeout }), actHold, "started"},
+		{"forced: just up", forced(func(d *decision) { d.Settling = true }), actHold, "started"},
+		{"forced: a dead pane", forced(func(d *decision) { d.Alive = false }), actHold, "exited"},
+		{"forced: stopped → start it", forced(func(d *decision) { d.State = state.Stopped }), actSpawn, "start it"},
+		{"forced: needs approval still", forced(func(d *decision) { d.AwaitingApproval = true }), actHold, "approve"},
+		{"forced: a reply already read → drop", forced(func(d *decision) { d.Seen = true }), actDrop, "already read"},
 		{"blocked → queue, never type into a dialog", with(func(d *decision) { d.State = state.Blocked }), actHold, "never type into a dialog"},
 		{"error → queue and badge", with(func(d *decision) { d.State = state.Error }), actHold, "badge"},
 		{"unknown (broker restart) → queue", with(func(d *decision) { d.State, d.Reason = state.Unknown, state.ReasonBrokerRestart }), actHold, "broker_restart"},
@@ -89,7 +113,7 @@ func TestSendGuards(t *testing.T) {
 		why  string
 	}{
 		{"1 alive: the pane has exited", func(d *decision) { d.Alive = false }, "exited"},
-		{"2 stable idle: under 2 s, or background tasks", func(d *decision) { d.StableIdle = false }, "2 s"},
+		{"2 stable idle: under 2 s, or background tasks", func(d *decision) { d.Free = false }, "2 s"},
 		{"3 unsent: you typed in its window and didn't send it", func(d *decision) { d.Unsent = true }, "without sending it"},
 	}
 	for _, c := range cases {

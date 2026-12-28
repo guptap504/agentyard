@@ -56,8 +56,12 @@ func (c *Core) Log(after int64, limit int) ([]LogLine, error) { return c.b.Log(c
 
 // ---- tasks and emergencies (trace "" = every trace)
 
-func (c *Core) Accept(task string) error  { defer c.forceRefresh(); return c.b.Accept(c.ctx, task) }
-func (c *Core) Defer(task string) error   { defer c.forceRefresh(); return c.b.Defer(c.ctx, task) }
+func (c *Core) Accept(task string) error { defer c.forceRefresh(); return c.b.Accept(c.ctx, task) }
+func (c *Core) Defer(task string) error  { defer c.forceRefresh(); return c.b.Defer(c.ctx, task) }
+func (c *Core) SendNow(task string) (note string, err error) {
+	defer c.forceRefresh()
+	return c.b.SendNow(c.ctx, task)
+}
 func (c *Core) Approve(task string) error { defer c.forceRefresh(); return c.b.Approve(c.ctx, task) }
 func (c *Core) Deny(task string) error    { defer c.forceRefresh(); return c.b.Deny(c.ctx, task) }
 

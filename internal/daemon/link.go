@@ -318,6 +318,25 @@ func (d *Daemon) TaskDetail(id string) (wire.Task, error) {
 	return t, nil
 }
 
+// SendNow types a queued message in now (broker.SendNow): here, or on the
+// machine that queues it, that of the agent it's for.
+func (d *Daemon) SendNow(ctx context.Context, id string) (string, error) {
+	tid, host, remote := strings.Cut(id, "@") // one you sent there yourself
+	if remote = remote && d.Broker.Mesh().Host(host) != nil; !remote {
+		if host, tid, remote = d.Broker.QueuedAfar(id); !remote {
+			return d.Broker.SendNow(id)
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var r control.SentNow
+	err := d.control(ctx, host, control.MethodSendNow, control.TaskParams{TaskID: tid}, &r)
+	if err != nil && strings.Contains(err.Error(), "unknown control method") {
+		return "", fmt.Errorf("%s's agentyard is older than this one and can't be told to send it now: update it in Machines", host)
+	}
+	return r.Note, err
+}
+
 // openRemote is agentyard open for an agent on another host: its daemon
 // opens the session there, on that host's Rex server.
 func (d *Daemon) openRemote(ctx context.Context, host, name string, start bool) (control.OpenResult, error) {
@@ -640,6 +659,17 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, errors.New("task from another host names a task of this one")
 		}
 		return l.d.Broker.TaskDetail(tp.TaskID)
+	case control.MethodSendNow:
+		var tp control.TaskParams
+		if err := json.Unmarshal(p.Params, &tp); err != nil {
+			return nil, err
+		}
+		if strings.Contains(tp.TaskID, "@") {
+			return nil, errors.New("send_now from another host names a task of this one")
+		}
+		l.d.log.Info("links: "+host+"'s user sends "+tp.TaskID+" now", "host", host)
+		note, err := l.d.Broker.SendNow(tp.TaskID)
+		return control.SentNow{Note: note}, err
 	case "stop", "restart":
 		var ap control.AgentParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {

@@ -255,7 +255,12 @@ func TestManyAtOnce(t *testing.T) {
 	if r := a.answer(fmt.Sprint(1 + maxCalls)); r.Error != nil {
 		t.Error(r.Error)
 	}
-	if r := a.call(MethodState, nil); r.Error != nil {
+	// A call is over just after its answer, so the next may still be too many.
+	r := a.call(MethodState, nil)
+	for end := time.Now().Add(10 * time.Second); r.Error != nil && kind(r) == KindBusy && time.Now().Before(end); r = a.call(MethodState, nil) {
+		time.Sleep(time.Millisecond)
+	}
+	if r.Error != nil {
 		t.Error(r.Error)
 	}
 }

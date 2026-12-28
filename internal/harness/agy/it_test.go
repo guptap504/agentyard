@@ -16,6 +16,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -103,7 +104,7 @@ peers:
 	r := &render.Renderer{VM: vm, Home: home, Creds: &creds.Projector{Home: home, Getenv: os.Getenv}}
 	b, err := broker.New(broker.Config{
 		Dir: home, Mesh: mesh, TZ: "UTC", VM: vm, Rex: rd, Templates: &template.Builder{VM: vm}, Harness: r,
-		Audit: aud, LaunchArgv: withFakeGemini, Checkpoints: noCheckpoints{},
+		Audit: aud, LaunchArgv: withFakeGemini, Checkpoints: checkpoint.None{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -242,10 +243,6 @@ type registry struct {
 	st  state.State
 	why string
 }
-
-type noCheckpoints struct{}
-
-func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
 
 // withFakeGemini starts fakegemini in the VM before agy and points agy at
 // it: the agy command after the exec's "--" runs under a small sh.

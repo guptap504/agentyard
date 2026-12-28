@@ -21,6 +21,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/daemon"
@@ -200,7 +201,7 @@ peers:
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	cfg := broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: checkpoint.None{},
 		HostExe: exe, UserHome: home, HostUser: os.Getenv("USER"), HostHarness: hh,
 		Progress: progress.SinkFunc(func(e progress.Event) {
 			if e.Status != progress.Start {

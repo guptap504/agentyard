@@ -31,6 +31,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
@@ -164,7 +165,7 @@ func TestITOpencodeReuse(t *testing.T) {
 	var progressMu sync.Mutex
 	var msgs []string
 	b, err := broker.New(broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: checkpoint.None{},
 		Isolation: spec.IsolationNone, HostExe: exe, UserHome: home, HostUser: os.Getenv("USER"),
 		HostHarness: hh, Harness: hh, VM: hostdrv.VM{}, Templates: hostdrv.Templates{},
 		HostLogins: creds.HostLoginsOf(srcs),

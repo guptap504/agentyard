@@ -28,6 +28,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/daemon"
@@ -245,7 +246,7 @@ func newWorld(ctx context.Context, o Options) (w *world, err error) {
 		Swap:   func(context.Context) (hostdrv.Swapper, error) { return px, nil },
 	}
 	w.b, err = broker.New(broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: w.rd, Audit: log, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: w.rd, Audit: log, Checkpoints: checkpoint.None{},
 		Isolation: spec.IsolationNone, HostExe: o.Exe, UserHome: user, HostUser: cmp.Or(os.Getenv("USER"), os.Getenv("USERNAME")),
 		HostHarness: hh, Harness: hh, VM: hostdrv.VM{}, Templates: hostdrv.Templates{},
 		OwnLogin: func(string) bool { return false },
@@ -274,11 +275,6 @@ func (w *world) close() {
 	}
 	w.ends = nil
 }
-
-type noCheckpoints struct{}
-
-func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
-func (noCheckpoints) Changed(context.Context, string, string) (bool, error)      { return false, nil }
 
 func (w *world) progress(e progress.Event) {
 	if e.Status == progress.Fail {

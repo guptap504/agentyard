@@ -17,6 +17,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
@@ -136,7 +137,7 @@ func TestITOpencodeVM(t *testing.T) {
 	vm := smolvm.New(home)
 	t.Cleanup(func() { vm.Delete(context.Background(), s.VMName()) })
 	b, err := broker.New(broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: checkpoint.None{},
 		HostExe: exe, UserHome: home, HostUser: os.Getenv("USER"), HostHarness: hostdrv.Harness{},
 		VM: vm, Templates: &template.Builder{VM: vm}, Harness: &render.Renderer{VM: vm, Home: home, Creds: proj2},
 		HostLogins: creds.HostLoginsOf(srcs),

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -32,12 +33,6 @@ peers:
   frontend: [backend]
   backend:  [frontend]
 `
-
-type noCheckpoints struct{}
-
-func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) {
-	return "0000000", nil
-}
 
 // startRealBroker runs a broker for frontend and backend in dir and returns
 // frontend's agent socket. It stops at the end of the test, or at stop.
@@ -68,7 +63,7 @@ func startRealBrokerAudited(t *testing.T, dir string, opts broker.Options, rec b
 	}
 	b, err := broker.New(broker.Config{
 		Dir: dir, Mesh: m, TZ: "UTC", VM: fake.NewVM(), Rex: fake.NewRex(), Templates: tpl, Harness: &fake.Harness{},
-		Checkpoints: noCheckpoints{}, Options: opts, Audit: rec,
+		Checkpoints: checkpoint.None{}, Options: opts, Audit: rec,
 	})
 	if err != nil {
 		t.Fatal(err)

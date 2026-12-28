@@ -15,6 +15,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
@@ -42,10 +43,6 @@ func (s stubSwap) BindRoutes(id, prefix, file string, _ []swapproxy.Route) (stri
 func (s stubSwap) URL() string                 { return "http://127.0.0.1:9" }
 func (s stubSwap) CAFile() string              { return filepath.Join(s.dir, "ca.pem") }
 func (s stubSwap) BundleFile() (string, error) { return "", fmt.Errorf("none") }
-
-type noCheckpoints struct{}
-
-func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
 
 // TestITPiHost runs the real pinned pi with no isolation, on this
 // machine, against internal/harness/mockmodel: a models.json in the
@@ -309,7 +306,7 @@ peers:
 		Swap:  func(context.Context) (hostdrv.Swapper, error) { return stubSwap{home}, nil },
 	}
 	it.b, err = broker.New(broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: it.rd, Audit: aud, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: it.rd, Audit: aud, Checkpoints: checkpoint.None{},
 		Isolation: spec.IsolationNone, HostExe: exe, UserHome: home, HostUser: os.Getenv("USER"),
 		HostHarness: hh, Harness: hh, VM: hostdrv.VM{}, Templates: hostdrv.Templates{},
 		Progress: progress.SinkFunc(func(e progress.Event) {

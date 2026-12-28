@@ -25,6 +25,12 @@ var ErrNotRepo = errors.New("not a git work tree")
 // Git takes checkpoints with the git CLI.
 type Git struct{}
 
+// None takes none: for a mesh whose folders hold nothing to go back to.
+type None struct{}
+
+func (None) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
+func (None) Changed(context.Context, string, string) (bool, error)      { return false, nil }
+
 // Ref is the checkpoint ref for a task.
 func Ref(task string) string { return RefPrefix + task }
 

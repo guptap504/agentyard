@@ -32,6 +32,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/daemon"
@@ -174,7 +175,7 @@ peers:
 		Swap: func(context.Context) (hostdrv.Swapper, error) { return px, nil },
 	}
 	b, err := broker.New(broker.Config{
-		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: noCheckpoints{},
+		Dir: home, Mesh: mesh, TZ: "UTC", Rex: rd, Audit: aud, Checkpoints: checkpoint.None{},
 		Isolation: spec.IsolationNone, HostExe: exe, UserHome: home, HostUser: os.Getenv("USER"),
 		HostHarness: hh, Harness: hh, VM: hostdrv.VM{}, Templates: hostdrv.Templates{},
 		LaunchArgv: func(argv []string) []string {
@@ -626,10 +627,6 @@ func dumpLogs(t *testing.T, home string) {
 		}
 	}
 }
-
-type noCheckpoints struct{}
-
-func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
 
 type itRex struct{ addr string }
 

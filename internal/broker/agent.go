@@ -90,7 +90,11 @@ type agent struct {
 	stoppedByUser bool
 	// ended: its harness was up and ended with nobody stopping it, and
 	// nothing starts it again by itself (state.ReasonEnded).
-	ended bool
+	ended   bool
+	endedAt time.Time
+	// waiting: it comes back by itself, once it's its turn (comeback.go);
+	// taken, that its turn is there and its start is about to begin.
+	waiting, taken bool
 
 	// Progress: op is why the next spawn happens (set by Up, Restart and
 	// the recovery paths; kept across retries); rep, if set, is the

@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,8 +49,8 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	if a.m.State(b.clk.Now()) == state.Stopped && !a.spawning {
 		b.startedBy(a)
-		a.relaunch, a.exiting = true, false // a /exit is over once it's stopped
-		a.forgetFailure()                   // a person asked: try now, whatever failed before
+		a.relaunch, a.exiting, a.waiting = true, false, false // a /exit is over once it's stopped
+		a.forgetFailure()                                     // a person asked: try now, whatever failed before
 		a.vmReset, a.freshTried, a.reopen = false, false, false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)
@@ -76,7 +77,7 @@ const spawnRetry = 30 * time.Second
 // without the lock; a.spawning keeps other pumps away.
 func (b *Broker) spawn(a *agent, d *delivery) {
 	b.mu.Lock()
-	a.spawning = true
+	a.spawning, a.waiting, a.taken = true, false, false
 	a.spawns++
 	a.launchErr, a.launchExit, a.asks, a.cutShort = "", "", false, false
 	if d != nil {
@@ -109,6 +110,7 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	a.spawnCancel, a.cancelSpawn = cancel, ""
 	a.startPrint = a.wantPrint
+	b.persistLocked() // should this start end the daemon, the next one doesn't try it by itself
 	b.mu.Unlock()
 
 	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)
@@ -799,7 +801,12 @@ func (b *Broker) onRexEvent(ev driver.Event) {
 // takes its agent block with it, and a Rex restart kills every agent's
 // harness while the VMs keep running.
 func (b *Broker) onServerEvent(ev driver.Event) {
+	instance := ""
+	if ev.Kind == driver.EventServerRestarted {
+		instance, _ = b.cfg.Rex.Instance(b.ctx)
+	}
 	b.mu.Lock()
+	b.instance = cmp.Or(instance, b.instance)
 	var resub, kicks, retab []*agent
 	var stale []driver.Block
 	for _, a := range b.agentList() {
@@ -839,8 +846,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 			if a.block.ID != "" {
 				retab = append(retab, a)
 				stale = append(stale, a.block)
-				a.relaunch = true // relaunch claude --continue (P1)
-				a.op = progress.OpRecover
+				a.comeBack() // relaunch claude --continue (P1)
 				b.exited(a)
 				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness: relaunching it to continue its conversation", nil)
 				kicks = append(kicks, a)
@@ -926,7 +932,7 @@ func (b *Broker) exited(a *agent) {
 			why = "the harness exited at launch (its window's reason is above)"
 		}
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+"; nothing was in flight, so it stays stopped until a message or agentyard up, and its VM is stopped", nil)
-		a.stopWhy, a.ended = "idle_exit", a.launchErr == "" && a.launchExit == ""
+		a.stopWhy, a.ended, a.endedAt = "idle_exit", a.launchErr == "" && a.launchExit == "", now
 		vm, addr := vmName(a.spec), a.addr
 		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })
 	}

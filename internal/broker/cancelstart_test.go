@@ -305,20 +305,40 @@ func TestRemovedWhileStarting(t *testing.T) {
 	}
 }
 
-// A daemon that ends while a template is built (its computer ran out of
-// memory, say) leaves an agent that says so, not one that's just stopped as
-// if nobody had started it. It isn't started again by itself.
-func TestStartCutShort(t *testing.T) {
+// A daemon that ends in order while a template is built (an update, say)
+// goes on with the start when it's back.
+func TestStartGoesOnAfterTheDaemon(t *testing.T) {
 	h := newHarness(t, withStore())
 	release, over := building(h, func() {
 		if err := h.b.Up("backend"); err != nil {
 			t.Fatal(err)
 		}
 	}, false)
-	h.advance(10 * time.Second) // it's written as time passes: a daemon that's killed writes nothing more
 	h.b.Close()
 	release()
 	<-over
+	h.restartBroker()
+	eventually(t, "it's up", func() bool {
+		h.advance(500 * time.Millisecond)
+		return h.state("backend") == state.Idle
+	})
+}
+
+// A daemon that's killed while a template is built (its computer ran out of
+// memory, say) leaves an agent that says so, not one that's just stopped as
+// if nobody had started it. It isn't started again by itself.
+func TestStartCutShort(t *testing.T) {
+	h := newHarness(t, withStore(), withKillStore())
+	release, over := building(h, func() {
+		if err := h.b.Up("backend"); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	h.advance(10 * time.Second)
+	h.killed()
+	release()
+	<-over
+	h.kill() // what that start came to is written by nobody
 	h.restartBroker()
 	for range 2 {
 		h.advance(time.Minute)

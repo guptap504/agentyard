@@ -240,7 +240,14 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	}
 	st, why := a.m.State(now), a.m.Reason(now)
 	mayStart := b.mayStart(a, now) // no failed start holds it back (startfail.go)
+	if st == state.Stopped && a.inflight == nil && !a.spawning && mayStart {
+		if a.waiting = b.waitsTurn(a, d, now); a.waiting {
+			b.mu.Unlock()
+			return false
+		}
+	}
 	if d == nil && a.relaunch && a.inflight == nil && !a.spawning && st == state.Stopped && mayStart {
+		a.taken = true
 		b.mu.Unlock()
 		b.spawn(a, nil)
 		return false
@@ -319,6 +326,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	switch act {
 	case actSpawn:
 		a.queue = a.queue[1:]
+		a.taken = true
 		b.mu.Unlock()
 		b.spawn(a, d)
 		return false

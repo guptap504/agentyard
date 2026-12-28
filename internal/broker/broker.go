@@ -230,6 +230,7 @@ type Broker struct {
 	closed     bool
 	matching   bool // Start is matching agents to their windows: a record written now would lack its own
 	stopRex    func()
+	instance   string            // of cfg.Rex, as last seen
 	notice     string            // a mesh-wide notice badge (SetNotice)
 	saved      map[string]string // what the Store holds, to write only changes
 	savedTasks map[string]taskRecord
@@ -353,7 +354,7 @@ func (b *Broker) Start() error {
 		return fmt.Errorf("broker: rex server: %w", err)
 	}
 	b.mu.Lock()
-	b.stopRex = stop
+	b.stopRex, b.instance = stop, instance
 	agents := b.agentList()
 	for _, a := range agents {
 		a.okRepo, a.deniedRepo = recs[a.addr].ApprovedRepo, recs[a.addr].DeniedRepo
@@ -444,6 +445,13 @@ func (b *Broker) tick() {
 	b.mu.Unlock()
 	for _, a := range agents {
 		b.idleCheck(a)
+		b.mu.Lock()
+		waiting := a.waiting
+		b.mu.Unlock()
+		if waiting {
+			b.kick(a) // a start may take minutes, and the others' messages don't wait for it
+			continue
+		}
 		b.pump(a)
 	}
 	b.workerTick()
@@ -593,7 +601,7 @@ func (b *Broker) publish() {
 // liveOf is one agent's live state. Callers hold mu.
 func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	st, why := a.m.State(now), a.m.Reason(now)
-	if a.spawning && st == state.Stopped {
+	if (a.spawning || a.waiting) && st == state.Stopped {
 		st, why = state.Starting, state.ReasonNone
 	}
 	var startErr string

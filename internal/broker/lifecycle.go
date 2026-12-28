@@ -304,7 +304,7 @@ func (b *Broker) Restart(addr string) error {
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)
 	b.startedBy(a)
-	a.relaunch, a.op = true, progress.OpRestart // set first: exited leaves the relaunch to us
+	a.relaunch, a.op, a.waiting = true, progress.OpRestart, false // set first: exited leaves the relaunch to us
 	if blk.ID != "" {
 		b.exited(a) // re-delivers the cut-off turn; the close is no longer the agent's
 	}
@@ -467,7 +467,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 		d.confirm.Stop()
 	}
 	a.block, a.badge, a.unsent, a.tty, a.exiting, a.workingOn = driver.Block{}, "", false, "", false, ""
-	a.inflight, a.turn, a.relaunch, a.current = nil, nil, false, ""
+	a.inflight, a.turn, a.relaunch, a.waiting, a.current = nil, nil, false, false, ""
 	a.op, a.rep = "", nil
 	a.startFail = nil // stopped: a failed start no longer shows; the next start tries afresh
 	if rep := a.ready; rep != nil {

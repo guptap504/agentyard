@@ -37,7 +37,7 @@ What agentyard is not: a terminal multiplexer (that's Rex) or a sandbox (that's 
 | `on-demand` (default) | Started when a message arrives or you open it, and then left running. Adding a project in the app starts it straight away (`agentyard add` doesn't). |
 | `ephemeral` (later) | A fresh VM copy per task, discarded afterwards. For parallel throwaway workers. |
 
-**agentyard never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`agentyard stop <project>`, or by closing its window):
+**agentyard never stops or restarts a running agent on its own.** Once an agent is up, whoever started it, it keeps running until you stop it (`agentyard stop <project>`, or by closing its window). One that a reboot ended is started again ("Stops and restarts" below):
 - **Spec or template changes** never restart a live agent. `agentyard status` marks it `stale (spec changed)`, and the change applies on the next start or `agentyard restart <project>`. While it's stale, its status lists the changes (`changes`) and says whether applying them needs a new VM (`new_vm`, with the reason); the app shows both above its terminal.
 - **A restart keeps the VM.** `restart` stops the harness and starts it again with `--continue` in the same VM, so its shells, servers and anything installed in it carry on. That covers model, permissions, instructions, MCP servers, session and auth. The VM is replaced only when the spec needs a different one:
   - **its template changed:** image, setup commands (`init`), `mcp_packages` or the harness version;
@@ -816,7 +816,13 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **`session: fresh`** applies at spawn only. A running agent keeps its conversation, and agentyard never types `/clear`.
 - **Stops and restarts** (e2e):
   - **A stopped agent restarts only for a new task.** That includes a user stop. A stop fails the in-flight tasks back to their senders, and nothing is retried on its own.
-  - **A block that vanished while the daemon was down counts as stopped,** not crashed. Its working task fails ("closed while the agentyard daemon was down"), its replies are held, and the agent waits for the next task: agentyard never starts an agent on its own.
+  - **A block that vanished while the daemon was down, but Rex wasn't, counts as stopped,** not crashed: you closed its window. Its working task fails ("closed while the agentyard daemon was down"), its replies are held, and the agent waits for the next task.
+  - **Agents come back after a reboot** (`internal/broker/comeback.go`). One that ran when the computer went down, or when its Rex server died, is started again as soon as a daemon runs, continuing its conversation; its working task goes on.
+    - **What tells a reboot from a closed window** is the Rex server's `instance_id`, recorded with each agent (`under`): a new one means all that ran in the old one has ended. A shutdown in order ends the harness first, so one that ended by itself within 15 s of the daemon counts as running.
+    - **What stays stopped:** whatever you stopped (`stop`, `down`, `/exit`, its window or session closed), what `idle_timeout` stopped, and what ended by itself earlier.
+    - **Two at a time:** an agent that comes back waits, shown as `starting`, while two others start. One that asks something, or is late past its limit, holds up nobody, and a start you ask for doesn't wait. The same goes for all agents after a Rex restart.
+    - **A failed start** is retried as any is, and still comes back if the daemon is restarted meanwhile. One that was under way when the daemon was killed isn't tried again by itself, as it may be what ended it: the agent says so.
+    - **Nothing new starts the daemon at login:** it runs once the app is opened, a command or another machine's link starts it, or at login with `agentyard service install`.
   - **A Rex session that disappears is a stop** (you closed it, or its last tab, in Rex.app). So is closing the agent's window. Both stop the VM and fail the in-flight tasks as stopped by user.
   - **A harness that exits idle stops its VM.** Nothing in flight means nothing to recover, and a running VM holds its memory (the user test found one left at 8 GB).
   - **Failures to stop a VM are logged and audited** (`vm_stop_failed`), never swallowed.

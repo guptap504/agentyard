@@ -141,10 +141,17 @@ func TestThreeDaemonsOnOneAccount(t *testing.T) {
 	b, _ := os.ReadFile(mesh)
 	put(mesh, strings.Replace(string(b), "forward_login: true", "forward_login: false", 1))
 	people[1].near.d.ReloadConfig()
-	waitUntil(t, "the login to be withdrawn", 10*time.Second, func() bool { return !people[1].far.d.forwards() })
-	if lg, err := people[1].far.d.srcs["codex"].Login(ctx); err == nil || !creds.IsMissing(err) {
-		t.Errorf("with none lent, agents use %q (%v)", lg.AccessToken, err)
-	}
+	waitUntil(t, "the login to be withdrawn", 10*time.Second, func() bool {
+		if people[1].far.d.forwards() {
+			return false
+		}
+		lg, err := people[1].far.d.srcs["codex"].Login(ctx) // deleted just after
+		if err == nil && lg.AccessToken != "sk-fake-of-user-1" {
+			t.Errorf("with none lent, agents use %q", lg.AccessToken)
+			return true
+		}
+		return creds.IsMissing(err)
+	})
 
 	// Two of them work in that folder at once.
 	for _, d := range []struct {

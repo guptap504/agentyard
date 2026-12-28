@@ -1,11 +1,8 @@
 package main
 
 import (
-	"encoding/json"
 	"strings"
-	"unsafe"
 
-	c "github.com/guptap504/agentyard/desktop/browser/cef"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 )
 
@@ -49,10 +46,5 @@ func (e *engine) command(p *page, k wire.Command) {
 			x.Code, x.Number = "Key"+up, int(up[0])
 		}
 	}
-	p.sent++
-	b, err := json.Marshal(map[string]any{"id": p.sent, "method": "Input.dispatchKeyEvent", "params": x})
-	if err != nil {
-		return
-	}
-	c.Call(p.host, c.CefBrowserHost_SendDevToolsMessage, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
+	p.send("Input.dispatchKeyEvent", x)
 }

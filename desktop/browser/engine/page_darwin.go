@@ -100,6 +100,7 @@ func (e *engine) begin(b c.P) {
 	e.pages[number], e.byID[p.id] = p, p
 	if p.own != "" {
 		p.watch = c.Call(host, c.CefBrowserHost_AddDevToolsMessageObserver, c.AddRef(e.tools))
+		p.send("Log.enable", nil) // for its console (failed)
 	}
 	if !p.shown {
 		c.Call(host, c.CefBrowserHost_WasHidden, 1)

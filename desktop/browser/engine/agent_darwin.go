@@ -140,17 +140,29 @@ func (e *engine) tool(p *page, k wire.Command) {
 		refuse(call.Method + " isn't for agents' pages")
 		return
 	}
-	p.sent++
-	call.ID = p.sent
-	b, _ := json.Marshal(call)
 	if p.calls == nil {
 		p.calls = map[int]int{}
 	}
-	p.calls[call.ID] = k.ID
-	if !c.CallBool(p.host, c.CefBrowserHost_SendDevToolsMessage, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b))) {
-		delete(p.calls, call.ID)
+	p.calls[p.sent+1] = k.ID
+	var params any
+	if len(call.Params) > 0 {
+		params = call.Params
+	}
+	if !p.send(call.Method, params) {
+		delete(p.calls, p.sent)
 		refuse("the page didn't take the call")
 	}
+}
+
+// send makes a call of the DevTools protocol, numbered p.sent.
+func (p *page) send(method string, params any) bool {
+	p.sent++
+	call := map[string]any{"id": p.sent, "method": method}
+	if params != nil {
+		call["params"] = params
+	}
+	b, err := json.Marshal(call)
+	return err == nil && c.CallBool(p.host, c.CefBrowserHost_SendDevToolsMessage, uintptr(unsafe.Pointer(&b[0])), uintptr(len(b)))
 }
 
 // watching hears the answers.
@@ -175,6 +187,14 @@ func (e *engine) watching() c.P {
 			ev.Kind = "error"
 		}
 		e.tell(ev)
+		return 0
+	})
+	c.On(h, c.CefDevToolsMessageObserver_OnDevToolsEvent, func(_, b, method, params c.P, size uintptr) uintptr {
+		p := e.of(b)
+		if p == nil || size > 1<<20 || c.GoString(method) != "Log.entryAdded" {
+			return 0
+		}
+		p.console.failed(c.Bytes(params, int(size)))
 		return 0
 	})
 	return h

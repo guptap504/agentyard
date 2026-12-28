@@ -93,6 +93,25 @@ func TestLocalhostIsTheAgents(t *testing.T) {
 	}
 }
 
+// The way into a sandbox opens also when nothing listens at its end.
+func TestNothingAnswers(t *testing.T) {
+	p, c := start(t, Rule{Own: func(context.Context, int) (net.Conn, error) {
+		us, them := net.Pipe()
+		go func() {
+			_, _ = them.Read(make([]byte, 1))
+			them.Close()
+		}()
+		return us, nil
+	}})
+	if got := get(c, "http://localhost:3000/"); got != "403 agentyard: localhost:3000: nothing answers there\n" {
+		t.Errorf("%q", got)
+	}
+	get(c, "https://localhost:3443/")
+	if got := strings.Join(p.Refused(), "|"); got != "localhost:3000: nothing answers there|localhost:3443: nothing answers there" {
+		t.Errorf("%q", got)
+	}
+}
+
 // Only the hosts a sandbox may reach, plain or not, and never by a name that
 // leads to the user's computer.
 func TestHosts(t *testing.T) {

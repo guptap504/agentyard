@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -73,8 +74,8 @@ func New(rule func() Rule) (*Proxy, error) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			status := http.StatusBadGateway
-			if errors.As(err, new(refusal)) {
-				status = http.StatusForbidden
+			if no, ok := errors.AsType[refusal](err); ok {
+				status, err = http.StatusForbidden, no
 			}
 			w.WriteHeader(status)
 			fmt.Fprintf(w, "agentyard: %v\n", err)
@@ -223,7 +224,7 @@ func (p *Proxy) dial(ctx context.Context, network, addr string) (net.Conn, error
 		if err != nil {
 			return nil, p.refuse(fmt.Sprintf("localhost:%d: %v", port, err))
 		}
-		return c, nil
+		return &own{Conn: c, silent: func() error { return p.refuse(fmt.Sprintf("localhost:%d: nothing answers there", port)) }}, nil
 	}
 	if err := rule.Check(host); err != nil {
 		return nil, p.refuse(err.Error())
@@ -242,6 +243,41 @@ func (p *Proxy) dial(ctx context.Context, network, addr string) (net.Conn, error
 		_ = p.refuse(host + ": " + reason(err))
 	}
 	return c, err
+}
+
+// own is a connection to a port of the agent's machine. The way into a sandbox
+// is there also when nothing listens at its end: it's closed without a word.
+type own struct {
+	net.Conn
+	silent func() error
+	heard  atomic.Bool
+}
+
+func (c *own) Read(b []byte) (int, error) {
+	n, err := c.Conn.Read(b)
+	if n > 0 {
+		c.heard.Store(true)
+	}
+	return n, c.why(err)
+}
+
+func (c *own) Write(b []byte) (int, error) {
+	n, err := c.Conn.Write(b)
+	return n, c.why(err)
+}
+
+func (c *own) why(err error) error {
+	if err == nil || c.heard.Load() || errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return c.silent()
+}
+
+func (c *own) CloseWrite() error {
+	if w, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return w.CloseWrite()
+	}
+	return c.Close()
 }
 
 // reason is why a host couldn't be connected to, without its addresses.

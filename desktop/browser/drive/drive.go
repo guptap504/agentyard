@@ -55,7 +55,10 @@ func Run(ctx context.Context, p Page, script string) (string, error) {
 	v, err := run(ctx, p, script, false)
 	if err != nil && strings.HasPrefix(err.Error(), "SyntaxError: await is only valid") {
 		// As in a console. It doesn't wait for a promise that's the result.
-		return run(ctx, p, script, true)
+		v, err = run(ctx, p, script, true)
+	}
+	if err != nil && strings.HasPrefix(err.Error(), "SyntaxError: Illegal return statement") {
+		return run(ctx, p, "(async () => {\n"+script+"\n})()", false)
 	}
 	return v, err
 }

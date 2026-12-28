@@ -91,10 +91,16 @@ func TestConsole(t *testing.T) {
 	if len(o.Lines) != 3 || o.Lines[0] != "hello (http://a.dev/x.js:3)" || o.Lines[1] != "warning: careful" || !strings.HasPrefix(o.Lines[2], "error: é") || len(o.Lines[2]) > maxLine+20 || !utf8.ValidString(o.Lines[2]) || o.Wrong != 1 {
 		t.Errorf("%+v", o)
 	}
+	o.failed([]byte(`{"entry":{"source":"network","level":"error","text":"Failed to load resource: 404","url":"https://a.dev/x.css"}}`))
+	o.failed([]byte(`{"entry":{"source":"security","level":"error","text":"twice"}}`))
+	o.failed([]byte(`{`))
+	if len(o.Lines) != 4 || o.Lines[3] != "error: Failed to load resource: 404 https://a.dev/x.css" || o.Wrong != 2 {
+		t.Errorf("%+v", o)
+	}
 	for range 500 {
 		o.add(4, "again", "", 0)
 	}
-	if len(o.Lines) != maxLines || o.Lost != 303 || o.Wrong != 501 {
+	if len(o.Lines) != maxLines || o.Lost != 304 || o.Wrong != 502 {
 		t.Error(len(o.Lines), o.Lost, o.Wrong)
 	}
 }

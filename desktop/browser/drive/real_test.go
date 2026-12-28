@@ -95,6 +95,8 @@ func start(t *testing.T) *real {
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
+		case "/none":
+			w.WriteHeader(404)
 		case "/two":
 			fmt.Fprint(w, "<title>two</title><p>The second page</p>")
 		case "/long":
@@ -112,6 +114,7 @@ func start(t *testing.T) *real {
 		}
 		defer res.Body.Close()
 		w.Header().Set("Content-Type", res.Header.Get("Content-Type"))
+		w.WriteHeader(res.StatusCode)
 		_, _ = io.Copy(w, res.Body)
 	}))
 	t.Cleanup(proxy.Close)
@@ -307,25 +310,31 @@ func TestRealConsole(t *testing.T) {
 	if err := Wait(ctx, r, "important", 20*time.Second); err != nil {
 		t.Fatal(err)
 	}
+	if v, err := Run(ctx, r, "const a = await 5; return a + 1 // six"); v != "6" || err != nil {
+		t.Error(v, err)
+	}
+	if v, err := Run(ctx, r, "return document.title"); v != `"start"` || err != nil {
+		t.Error(v, err)
+	}
 	_, before, err := Console(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Run(ctx, r, `console.log("plain", 5); console.warn("careful"); console.error("bad"); setTimeout(() => { throw new Error("thrown") }); 1`); err != nil {
+	if _, err := Run(ctx, r, `console.log("plain", 5); console.warn("careful"); console.error("bad"); setTimeout(() => { throw new Error("thrown") }); fetch("/none"); 1`); err != nil {
 		t.Fatal(err)
 	}
 	var lines string
 	var wrong int
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && wrong < before+2; time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && wrong < before+3; time.Sleep(20 * time.Millisecond) {
 		if lines, wrong, err = Console(ctx, r); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Log("\n" + lines)
-	if wrong != before+2 {
+	if wrong != before+3 {
 		t.Errorf("%d errors, %d before", wrong, before)
 	}
-	for _, yes := range []string{"plain 5", "warning: careful", "error: bad", "Error: thrown"} {
+	for _, yes := range []string{"plain 5", "warning: careful", "error: bad", "Error: thrown", "(Not Found) http://127.0.0.1", "/none"} {
 		if !strings.Contains(lines, yes) {
 			t.Errorf("it doesn't say %q", yes)
 		}

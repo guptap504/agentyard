@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"path/filepath"
@@ -194,4 +195,23 @@ func (o *console) add(level int, text, from string, line int) {
 		o.Lost++
 	}
 	o.Lines = append(o.Lines, kind+text)
+}
+
+// failed takes an entry of the DevTools protocol's log, for requests that
+// failed: the console's own messages don't have those.
+func (o *console) failed(params []byte) {
+	var r struct {
+		Entry struct{ Source, Level, Text, URL string }
+	}
+	if json.Unmarshal(params, &r) != nil || r.Entry.Source != "network" {
+		return
+	}
+	text, level := r.Entry.Text, 3
+	if r.Entry.Level == "error" {
+		level = 4
+	}
+	if u := r.Entry.URL; u != "" && len(u) <= 300 {
+		text += " " + u
+	}
+	o.add(level, text, "", 0)
 }

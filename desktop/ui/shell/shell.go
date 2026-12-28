@@ -106,7 +106,10 @@ func (sh *Shell) window() {
 	a, c := sh.a, ui.Current()
 	c.SetThemes(kit.Light, kit.Dark)
 	dark := func() bool { return c.Theme().Dark }
-	ui.Watch(dark, func(on, _ bool) { a.Dark.Set(on) })
+	ui.Watch(dark, func(on, _ bool) {
+		a.Dark.Set(on)
+		a.Engine().SetDark(on)
+	})
 	a.Post(func() { a.Dark.Set(ui.Untrack(dark)) }) // a view's body writes no signal
 	// The window's material shows behind the sidebar alone, where there is
 	// one (macOS, Windows 11).

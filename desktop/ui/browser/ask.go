@@ -88,6 +88,8 @@ func (q *question) title() string {
 		return "Leave " + from + "?"
 	case "login":
 		return from + " asks for a name and password"
+	case "allow":
+		return from + " wants to " + q.Text
 	}
 	return from + " says"
 }
@@ -179,8 +181,11 @@ func (b *browser) dialogs() {
 
 func (q *question) body(a *app.App, send func()) {
 	text := q.Text
-	if q.Kind == "leave" {
+	switch q.Kind {
+	case "leave":
 		text = "What you typed there may be lost."
+	case "allow": // the title says it
+		text = "The browser asks each time."
 	}
 	if text != "" {
 		kit.Long(kit.Calm(cut(text, 10_000)), kit.Wide)
@@ -212,10 +217,12 @@ func (q *question) buttons(end func(bool)) {
 		no, yes = "Stay", "Leave"
 	case "login":
 		yes = "Sign in"
+	case "allow":
+		no, yes = "Don't allow", "Allow"
 	}
 	if no != "" {
 		b := kit.Button(kit.Outline, kit.MD, nil, no, func() { end(false) })
-		if q.Kind == "leave" {
+		if q.Kind == "leave" || q.Kind == "allow" {
 			b.AutoFocus()
 		}
 	}

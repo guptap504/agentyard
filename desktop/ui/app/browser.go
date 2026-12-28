@@ -22,6 +22,8 @@ type Engine interface {
 	// NewPage opens a page, starting the engine first if it doesn't run. It
 	// returns at once: what comes of it is told to o.
 	NewPage(o PageOptions) (Page, error)
+	// SetDark tells the open pages which look the user prefers now.
+	SetDark(on bool)
 	// Close ends the engine with its pages.
 	Close()
 }
@@ -182,4 +184,5 @@ type noEngine struct{}
 func (noEngine) Ready() error                                { return ErrNoBrowser }
 func (noEngine) Install(context.Context, func(string)) error { return ErrNoBrowser }
 func (noEngine) NewPage(PageOptions) (Page, error)           { return nil, ErrNoBrowser }
+func (noEngine) SetDark(bool)                                {}
 func (noEngine) Close()                                      {}

@@ -23,6 +23,7 @@ type Engine struct {
 	Setup   func(ctx context.Context, say func(string)) error // what Install does; nil: it works
 	Pages   []*Page                                           // every page made
 	Closed  bool
+	Dark    bool
 
 	Installs int
 
@@ -68,6 +69,8 @@ func (e *Engine) page(o app.PageOptions) *Page {
 	e.Pages = append(e.Pages, p)
 	return p
 }
+
+func (e *Engine) SetDark(on bool) { e.Dark = on }
 
 func (e *Engine) Close() {
 	e.Closed = true

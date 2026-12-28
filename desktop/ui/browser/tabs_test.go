@@ -985,6 +985,20 @@ func TestQuestions(t *testing.T) {
 	if a.Text != "ann" || a.Secret != "sesame" {
 		t.Errorf("%+v", a)
 	}
+	a = e.Ask(app.PageQuestion{Kind: "allow", From: "e.com", Text: "read what you copied"})
+	r.Settle()
+	r.Has("e.com wants to read what you copied")
+	r.Key(0, ui.KeyEnter) // by accident
+	r.Settle()
+	if !a.Said || a.OK {
+		t.Errorf("%+v", a)
+	}
+	a = e.Ask(app.PageQuestion{Kind: "allow", From: "e.com", Text: "download several files"})
+	r.Settle()
+	r.Click("Allow")
+	if !a.OK {
+		t.Errorf("%+v", a)
+	}
 	// No more, but for what matters.
 	a = e.Ask(app.PageQuestion{Kind: "confirm", From: "e.com", Text: "Again?"})
 	r.Settle()

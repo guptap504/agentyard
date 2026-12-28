@@ -140,7 +140,7 @@ jobs:
 
       - name: Vet
         working-directory: desktop
-        run: go vet ./... && go vet -tags e2e . ./ui/canvas/check
+        run: go vet ./... && go vet -tags e2e . ./ui/canvas/check && go vet -tags mygo_noinspector,mygo_nodownload . # as mygo build has them
 
       # libghostty-vt, which the terminal's tests load. It comes from the
       # release that third_party/mygo/plugins/terminal/mygo-plugin.json names

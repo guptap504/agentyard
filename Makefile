@@ -78,10 +78,12 @@ browser-check: desktop
 	  (CHECK_PART=$$p bin/browser-check bin/agentyard-browser "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
 	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
 
+# The second build has the tags of a packaged app (mygo build).
 desktop-check: canvas
 	cd desktop && go vet ./... && go vet -tags e2e . ./ui/canvas/check && go test ./...
 	cd desktop && for t in darwin/arm64 linux/amd64 windows/amd64; do \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go build -o /dev/null ./... && \
+	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go build -tags mygo_noinspector,mygo_nodownload -o /dev/null . && \
 	  CGO_ENABLED=0 GOOS=$${t%/*} GOARCH=$${t#*/} go vet . ./ui/shell ./native && echo "$$t ok" || exit 1; done
 
 # What agentyard is built from, at its newest, and tested. The rest (coding

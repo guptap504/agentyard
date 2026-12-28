@@ -45,7 +45,7 @@ f='{{$d := .Dir}}{{range .GoFiles}}{{$d}}/{{.}}
 {{$d}}/NOTICE.md'
 for os in darwin windows linux; do
   for arch in amd64 arm64; do
-    for tags in none mygo_noinspector,mygo_updates,mygo_updates_pq; do
+    for tags in none mygo_noinspector,mygo_nodownload,mygo_updates,mygo_updates_pq; do
       (cd "$src" && GOWORK=off GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=$os GOARCH=$arch \
         go list -tags "$tags" -deps -f "{{if .Module}}{{if eq .Module.Path \"$mod\"}}$f{{end}}{{end}}" "${pkgs[@]}")
       [ ${#tests[@]} = 0 ] || (cd "$src" && GOWORK=off GOFLAGS=-mod=readonly CGO_ENABLED=0 GOOS=$os GOARCH=$arch \

@@ -1106,3 +1106,46 @@ func TestRestartForAVersion(t *testing.T) {
 	set([]string{"memory 4096 → 8192", "version 3.1.4 → 3.2.1"}, "its memory changed")
 	r.Has("Restart with a new VM…")
 }
+
+// The page of an agent on another machine says why it didn't start as a local
+// one's does, once, and names the machine; a link that's down is told as that.
+func TestFarStartFailed(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("etl@devbox")
+	set := func(s state.State, reason state.Reason, why string) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			c := card(m, "etl@devbox")
+			c.State, c.StateReason, c.StartError = s, nil, why
+			if reason != "" {
+				x := string(reason)
+				c.StateReason = &x
+			}
+		})
+		r.Refresh()
+	}
+	times := func(what string) int { return strings.Count(strings.Join(r.Texts(), "\n"), what) }
+
+	const net = "couldn't reach x.test: is devbox's network up?"
+	r.Daemon.Fail("Open", errors.New("etl@devbox: start failed: "+net+" (it tries again in 30s; on devbox, agentyard log --agent etl)"))
+	r.Click("Start etl")
+	set(state.Stopped, "", net)
+	r.Has("etl@devbox: start failed: "+net+" (it tries again in 30s)", "Start etl")
+	r.Hasnt("agentyard log")
+	if n := times(net); n != 1 {
+		t.Errorf("said %d times", n)
+	}
+	r.Shots("far-network")
+
+	set(state.Error, state.ReasonStartFailed, "step 3 (install): exit status 1")
+	r.Has("step 3 (install): exit status 1")
+	r.Hasnt(net)
+	set(state.Error, state.ReasonNoDiskSpace, "not enough disk space to build it: 1.1 GB free on the volume of /v, needs about 5.4 GB; on devbox, agentyard clean frees 2.1 GB")
+	r.Has("Not enough disk space on devbox", "agentyard clean, in a terminal on devbox, shows and removes it")
+	r.Shots("far-disk")
+	set(state.Error, state.ReasonNoLogin, "No Some Agent login was found on devbox. Looked in: ~/.some")
+	r.Has("No Some Agent login was found on devbox", "Sign in…")
+	set(state.Error, state.ReasonStartFailed, "") // an older agentyard there: what it says, no more
+	r.Has("start failed")
+	set(state.Unknown, state.ReasonLinkDown, "")
+	r.Hasnt("start failed", "exit status 1", net)
+}

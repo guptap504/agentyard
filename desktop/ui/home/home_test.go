@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -100,4 +101,33 @@ func TestLongDescription(t *testing.T) {
 			t.Errorf("%v wide: no tooltip shows the whole description", width)
 		}
 	}
+}
+
+// An agent that isn't up says why in its row, one on another machine as one
+// here does; one that nobody gave a reason for keeps what it's for.
+func TestWhyAnAgentIsntUp(t *testing.T) {
+	m := coretest.Sample()
+	set := func(agent string, s state.State, reason state.Reason, why string) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == agent {
+				c.State, c.StartError, c.StateReason = s, why, nil
+				if reason != "" {
+					r := string(reason)
+					c.StateReason = &r
+				}
+			}
+		}
+	}
+	const disk = "not enough disk space to build template 0123: 1.1 GB free on the volume of ~/.agentyard, needs about 5.4 GB; on devbox, agentyard clean frees 2.1 GB"
+	set("infra@devbox", state.Error, state.ReasonNoDiskSpace, disk)
+	set("etl@devbox", state.Stopped, "", "couldn't reach registry.example: is devbox's network up?")
+	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
+	r.Has(disk, "couldn't reach registry.example: is devbox's network up?", "the folder ~/code/mobile isn't there")
+	r.Hasnt("Terraform and deploys", "iOS and Android app")
+	r.Shots("home-why")
+	r.Daemon.Update(func(m *coretest.Mesh) { set("infra@devbox", state.Error, state.ReasonStartFailed, "") }) // an older agentyard there
+	r.Daemon.Update(func(m *coretest.Mesh) { set("etl@devbox", state.Unknown, state.ReasonLinkDown, "") })
+	r.Refresh()
+	r.Has("Terraform and deploys")
+	r.Hasnt(disk, "couldn't reach registry.example")
 }

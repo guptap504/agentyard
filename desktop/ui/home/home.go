@@ -199,8 +199,19 @@ func row(a *app.App, addr string) {
 				ui.Text(of(func(x core.Agent) string { return app.RunsOn(x, "") })).Style(kit.One, kit.Small).TooltipTruncated()
 			})
 		})
-		ui.Text(of(func(x core.Agent) string { return app.About(a.Snap.Get(), x) })).
-			Style(s.Basis(0), s.Grow(5), s.MinWidth(0), s.FontSize(13), kit.Muted, s.TextAlign(s.Start), s.MaxLines(3)).TooltipTruncated()
+		// What it's for, or why it isn't up.
+		trouble := of(app.Trouble)
+		ui.Text(of(func(x core.Agent) string {
+			if t := app.Trouble(x); t != "" {
+				return t
+			}
+			return app.About(a.Snap.Get(), x)
+		})).Style(s.Basis(0), s.Grow(5), s.MinWidth(0), s.FontSize(13), s.TextAlign(s.Start), s.MaxLines(3), s.Dynamic(func() s.Attr {
+			if trouble() != "" {
+				return s.TextColor(kit.Red)
+			}
+			return kit.Muted
+		})).TooltipTruncated()
 		ui.Row().Style(kit.Row, s.MinWidth(72), s.NoShrink(true), s.Justify(s.End)).Children(func() {
 			app.StateText(stateOf(a, addr)).Style(s.FontSize(12))
 		})

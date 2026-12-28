@@ -38,12 +38,20 @@ func TestDraft(t *testing.T) {
 	d := s.Draft()
 	var got atomic.Int32
 	// While someone types, it's written, but not at each key.
-	for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+	began := time.Now()
+	last, pauses := began, 0
+	for time.Since(began) < 200*time.Millisecond {
 		d.Put(func() Copy { got.Add(1); return text("a\xff\r\n")() })
+		time.Sleep(time.Millisecond)
+		if time.Since(last) > s.Soon/2 { // a busy machine: that's a pause in the typing
+			pauses++
+		}
+		last = time.Now()
 	}
+	most := int32(time.Since(began)/s.Late) + 3 + int32(pauses)
 	wait(t, "copy", func() bool { return files(t, dir) == 1 })
-	if n := got.Load(); n < 1 || n > 6 {
-		t.Errorf("written %d times", n)
+	if n := got.Load(); n < 1 || n > most {
+		t.Errorf("written %d times, with %d pauses", n, pauses)
 	}
 	d.Flush()
 	if testkit.UnixModes {

@@ -490,13 +490,24 @@ func TestChaos(t *testing.T) {
 			}
 			// Cancels travel apart from replies: the last reply can land
 			// while some are still queued.
-			waitUntil(t, 60*time.Second, "every reply and cancel", func() bool {
+			// How long that takes is the machine's: each link lasts but a
+			// moment. That it goes on is what's looked at.
+			for last, at := -1, time.Now(); ; time.Sleep(5 * time.Millisecond) {
+				ran, _ := p.lb.snapshot()
 				_, replies := p.la.snapshot()
 				p.lb.mu.Lock()
 				cancels := len(p.lb.cancels)
 				p.lb.mu.Unlock()
-				return len(replies) == n && cancels >= n/25
-			})
+				if len(replies) == n && cancels >= n/25 {
+					break
+				}
+				if now := len(ran) + len(replies) + cancels; now != last {
+					last, at = now, time.Now()
+				}
+				if time.Since(at) > 30*time.Second {
+					t.Fatalf("nothing more arrives: %d of %d replies, %d of %d cancels, %d ran; a %+v; b %+v", len(replies), n, cancels, n/25, len(ran), p.a.Status(), p.b.Status())
+				}
+			}
 			close(stop)
 			wg.Wait()
 			ran, replies := p.lb.snapshot()

@@ -1,0 +1,159 @@
+// Package wire is what the app and its browser engine tell each other: lines
+// of JSON on the engine's stdin and stdout, and, for what the pages look like,
+// messages between the two processes that hand over pictures without copying
+// them (frame_*.go).
+package wire
+
+// Command is one from the app. Do says which; the fields are its own.
+type Command struct {
+	Do   string
+	Page int `json:",omitempty"`
+
+	// open: a new page. size: it's shown at another. Points, not pixels.
+	URL   string  `json:",omitempty"` // load has it too
+	W     int     `json:",omitempty"`
+	H     int     `json:",omitempty"`
+	Scale float64 `json:",omitempty"` // pixels in a point
+	Hz    int     `json:",omitempty"` // the display's
+
+	// move, click, wheel, leave
+	X      int     `json:",omitempty"`
+	Y      int     `json:",omitempty"`
+	DX     int     `json:",omitempty"`
+	DY     int     `json:",omitempty"`
+	Mods   uint32  `json:",omitempty"` // CEF's flags; key has them too
+	Button int     `json:",omitempty"` // 0 left, 1 middle, 2 right
+	Clicks int     `json:",omitempty"`
+	Zoom   float64 `json:",omitempty"` // zoom: 1 is as made
+
+	// key: Char and Plain are what it types, with and without modifiers.
+	Native int    `json:",omitempty"`
+	Char   uint16 `json:",omitempty"`
+	Plain  uint16 `json:",omitempty"`
+	Typed  bool   `json:",omitempty"` // it types text, not only presses
+
+	// compose (Text so far, Start and Len the selection in it), commit,
+	// find, answer (Text and Secret), edit (Text is the command), file (Text
+	// is a dropped one's)
+	Text   string   `json:",omitempty"`
+	Secret string   `json:",omitempty"`
+	Start  int      `json:",omitempty"`
+	Len    int      `json:",omitempty"`
+	ID     int      `json:",omitempty"` // of what's answered or cancelled
+	Files  []string `json:",omitempty"`
+
+	// On: a button or key is down, a page is shown or has the keyboard, an
+	// answer is yes, the look is dark. Back: find and reload the other way.
+	On   bool `json:",omitempty"`
+	Back bool `json:",omitempty"`
+}
+
+// The commands.
+const (
+	Open     = "open"
+	Close    = "close"
+	Size     = "size"
+	Show     = "show"
+	Focus    = "focus"
+	Move     = "move"
+	Leave    = "leave"
+	Click    = "click"
+	Wheel    = "wheel"
+	Key      = "key"
+	Compose  = "compose"
+	Commit   = "commit"
+	Edit     = "edit"
+	Load     = "load"
+	Go       = "go" // back or forward
+	Reload   = "reload"
+	Stop     = "stop"
+	Find     = "find"
+	Zoom     = "zoom"
+	DevTools = "devtools"
+	Answer   = "answer"
+	Cancel   = "cancel" // a download
+	Dark     = "dark"
+	Drag     = "drag" // files over the page: Text enter, over, leave, drop
+	Quit     = "quit"
+)
+
+// Event is one from the engine.
+type Event struct {
+	Ev   string
+	Page int `json:",omitempty"`
+
+	State *State `json:",omitempty"`
+
+	ID   int    `json:",omitempty"` // of a question or a download
+	New  int    `json:",omitempty"` // popup: the page it made, 0 if none
+	URL  string `json:",omitempty"`
+	Text string `json:",omitempty"`
+	PNG  []byte `json:",omitempty"`
+
+	// ask
+	Kind, From, First string `json:",omitempty"`
+
+	// found
+	Active int  `json:",omitempty"`
+	Count  int  `json:",omitempty"`
+	Done   bool `json:",omitempty"`
+
+	// pick: files to upload. popup: Behind.
+	Multiple bool `json:",omitempty"`
+	Folder   bool `json:",omitempty"`
+	Behind   bool `json:",omitempty"`
+
+	Click    *Clicked  `json:",omitempty"`
+	Download *Download `json:",omitempty"`
+
+	Cursor int   `json:",omitempty"` // CEF's cef_cursor_type_t
+	Boxes  []Box `json:",omitempty"` // composed: where each character is
+}
+
+// The events.
+const (
+	Ready      = "ready" // Text is Chromium's version
+	Failed     = "failed"
+	Changed    = "state"
+	Icon       = "icon"
+	Hover      = "hover"
+	Tip        = "tip"
+	Pointer    = "pointer"
+	Found      = "found"
+	Popup      = "popup"
+	Gone       = "gone"
+	Closed     = "closed"
+	Asks       = "ask"
+	Pick       = "pick"
+	Menu       = "menu"
+	Downloaded = "download"
+	Composed   = "composed"
+)
+
+// State is what a page is at.
+type State struct {
+	URL, Title      string
+	Loading         bool
+	Back, Forward   bool
+	Audible, Edited bool
+	Error           string
+	Secure          bool
+}
+
+// Clicked is what a right click was on.
+type Clicked struct {
+	Link, Image, Selection                                string
+	Editable, CanUndo, CanRedo, CanCut, CanCopy, CanPaste bool
+}
+
+// Download is how one goes.
+type Download struct {
+	ID         int
+	Name, Path string
+	Got, All   int64
+	Done       bool
+	Err        string
+}
+
+// Box is a rectangle in points.
+type Box struct{ X, Y, W, H int }

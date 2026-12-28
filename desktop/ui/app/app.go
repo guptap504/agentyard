@@ -31,6 +31,8 @@ type Options struct {
 	Terminal func(TerminalOptions) Terminal
 	// Web makes a page in a web view (NewWeb).
 	Web func(WebOptions) (Web, error)
+	// Engine shows the web in the browser pane; nil has none.
+	Engine Engine
 	// Wake asks the main thread to run App.Drain, from any goroutine.
 	Wake func()
 	// ToFront shows the main window in front, making it again if it was

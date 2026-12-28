@@ -1,0 +1,166 @@
+package app
+
+import (
+	"context"
+	"errors"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+)
+
+// Engine shows web pages for the browser pane (desktop/browser): Chromium,
+// in processes of its own. It runs while it has a page, and ends soon after
+// its last one closed. Its methods run on the main thread, but for Install.
+type Engine interface {
+	// Ready says whether pages can be opened now: nil, ErrNoEngine until it's
+	// installed, or why this computer can't have it (ErrNoBrowser). It doesn't
+	// block.
+	Ready() error
+	// Install downloads the engine and checks that it works here, which takes
+	// a minute or so; say gets each step in plain words. It blocks.
+	Install(ctx context.Context, say func(step string)) error
+	// NewPage opens a page, starting the engine first if it doesn't run. It
+	// returns at once: what comes of it is told to o.
+	NewPage(o PageOptions) (Page, error)
+	// Close ends the engine with its pages.
+	Close()
+}
+
+var (
+	// ErrNoEngine: the engine isn't installed yet.
+	ErrNoEngine = errors.New("the browser isn't installed yet")
+	// ErrNoBrowser: there's no engine for this kind of computer.
+	ErrNoBrowser = errors.New("the browser pane isn't on this kind of computer yet")
+)
+
+// Page is a loaded page. Its methods run on the main thread and don't block.
+type Page interface {
+	// View shows the page, filling its parent. Only one element shows it at a
+	// time, but it may leave the window and come back: it keeps its state.
+	View()
+	Focus()
+
+	Load(url string)
+	Back()
+	Forward()
+	Reload(ignoreCache bool)
+	Stop()
+	// Edit does one of Undo, Redo, Cut, Copy, Paste, PastePlain, SelectAll.
+	Edit(what PageEdit)
+	// Find marks text in the page and goes to the next match, or the one
+	// before; "" ends it. OnFind tells how it goes.
+	Find(text string, back bool)
+	// Zoom sets the page's size: 1 is as made.
+	Zoom(factor float64)
+	// DevTools shows Chromium's developer tools, in a window of their own.
+	DevTools()
+	// Close frees the page and its processes. Nothing is told after it.
+	Close()
+}
+
+// PageEdit is an editing command.
+type PageEdit string
+
+const (
+	Undo       PageEdit = "undo"
+	Redo       PageEdit = "redo"
+	Cut        PageEdit = "cut"
+	Copy       PageEdit = "copy"
+	Paste      PageEdit = "paste"
+	PastePlain PageEdit = "paste_plain"
+	SelectAll  PageEdit = "select_all"
+)
+
+// PageState is what a page is at.
+type PageState struct {
+	URL, Title    string
+	Loading       bool
+	Back, Forward bool // there's a page to go to
+	// Audible: it plays sound. Edited: the user typed in a form of it that
+	// wasn't sent. Such a page isn't unloaded.
+	Audible, Edited bool
+	// Error is why URL didn't load, in plain words; "" while it's fine.
+	Error string
+	// Secure: it came over HTTPS with a good certificate.
+	Secure bool
+}
+
+// PageOptions is what a page is made with. The functions run on the main
+// thread; nil ones are for what isn't wanted.
+type PageOptions struct {
+	URL  string // http, https or about:blank
+	Dark bool   // what the page is told the user prefers
+
+	OnState func(PageState) // each time something of it changed
+	OnIcon  func(png []byte)
+	// OnHover gets the link under the pointer, "" once there is none.
+	OnHover func(url string)
+	OnFind  func(TermFind)
+	// OnOpen gets a page this one opened: a link for a new tab or a window
+	// from a script. It's made already and must be shown or closed; behind is
+	// for one that opens without coming on screen (⌘-click). The caller takes
+	// it with adopt, which gives it its own options.
+	OnOpen func(url string, behind bool, adopt func(PageOptions) Page)
+	// OnGone: its process ended (it crashed, or ran out of memory). Loading
+	// it again takes a new Page.
+	OnGone func(why string)
+	// OnClose: a script closed the page (window.close), or it's gone with the
+	// engine. Close it.
+	OnClose func()
+	// OnDownload tells how a download goes, again and again until it's Done
+	// or has an Err.
+	OnDownload func(Download)
+
+	// Ask is a question of the page's (alert, confirm, prompt, leaving with
+	// something unsaved, a server that wants a name and password). answer is
+	// called once, from any goroutine.
+	Ask func(q PageQuestion, answer func(ok bool, text, secret string))
+	// Files picks files to upload; nil to answer cancels.
+	Files func(title string, multiple, folder bool, answer func(paths []string))
+	// Menu is the menu of a right click.
+	Menu func(PageClick) []kit.MenuItem
+	// Key sees each key first: true means the app took it (App.Key).
+	Key func(mods ui.Modifiers, key ui.Key) bool
+}
+
+// PageQuestion is a question a page asks.
+type PageQuestion struct {
+	Kind  string // "alert", "confirm", "prompt", "leave", "login"
+	From  string // the site that asks
+	Text  string
+	First string // a prompt's first answer
+}
+
+// PageClick is what was right-clicked.
+type PageClick struct {
+	Link, Image                                 string // their addresses, or ""
+	Selection                                   string
+	Editable                                    bool
+	CanUndo, CanRedo, CanCut, CanCopy, CanPaste bool
+}
+
+// Download is a file a page downloads, into the user's Downloads folder.
+type Download struct {
+	ID       int
+	Name     string
+	Path     string // once it's known
+	Got, All int64  // bytes; All is 0 when it isn't known
+	Done     bool
+	Err      string
+	Cancel   func()
+}
+
+// Engine is the browser's engine; ErrNoBrowser's stand-in where there's none.
+func (a *App) Engine() Engine {
+	if a.opts.Engine == nil {
+		return noEngine{}
+	}
+	return a.opts.Engine
+}
+
+type noEngine struct{}
+
+func (noEngine) Ready() error                                { return ErrNoBrowser }
+func (noEngine) Install(context.Context, func(string)) error { return ErrNoBrowser }
+func (noEngine) NewPage(PageOptions) (Page, error)           { return nil, ErrNoBrowser }
+func (noEngine) Close()                                      {}

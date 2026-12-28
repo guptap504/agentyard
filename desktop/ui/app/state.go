@@ -40,12 +40,13 @@ type View struct {
 type Pane string
 
 const (
-	Canvas Pane = "canvas"
-	Editor Pane = "editor"
+	Canvas  Pane = "canvas"
+	Editor  Pane = "editor"
+	Browser Pane = "browser"
 )
 
 // Panes are all of them, in the tabs' order.
-var Panes = []Pane{Canvas, Editor}
+var Panes = []Pane{Canvas, Editor, Browser}
 
 // Open is the state of an agent's tabs.
 type Open struct {

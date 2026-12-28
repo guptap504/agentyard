@@ -80,6 +80,7 @@ func (e *engine) of(b c.P) *page {
 // handlers makes what Chromium tells and asks, the same for every page.
 func (e *engine) handlers() c.P {
 	client := c.Handler(c.SizeofCefClient)
+	e.tools = e.watching()
 	for at, h := range map[uintptr]c.P{
 		c.CefClient_GetRenderHandler: e.render(), c.CefClient_GetLoadHandler: e.loads(), c.CefClient_GetDisplayHandler: e.display(),
 		c.CefClient_GetLifeSpanHandler: e.life(), c.CefClient_GetRequestHandler: e.requests(), c.CefClient_GetJsdialogHandler: e.dialogs(),
@@ -348,7 +349,7 @@ func (e *engine) life() c.P {
 			return 1
 		}
 		e.made++
-		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, hz: p.hz}
+		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, hz: p.hz, own: p.own}
 		x.dress(window, settings)
 		e.coming = append(e.coming, x)
 		// Told once it's there (begin): the page keeps its opener, as signing
@@ -385,9 +386,17 @@ func (e *engine) requests() c.P {
 	h := c.Handler(c.SizeofCefRequestHandler)
 	c.On(h, c.CefRequestHandler_OnBeforeBrowse, func(_, b, frame, request c.P, byUser, redirect int32) uintptr {
 		defer c.Release(frame, request)
-		if p := e.of(b); p != nil && c.CallBool(frame, c.CefFrame_IsMain) && p.state.Error != "" {
+		p := e.of(b)
+		if p == nil {
+			return 0
+		}
+		to := c.Take(c.Call(request, c.CefRequest_GetUrl))
+		if p.own != "" && !web(to) {
+			return 1
+		}
+		if c.CallBool(frame, c.CefFrame_IsMain) && p.state.Error != "" {
 			p.state.Error = ""
-			p.state.URL = c.Take(c.Call(request, c.CefRequest_GetUrl))
+			p.state.URL = to
 			e.changed(p)
 		}
 		return 0

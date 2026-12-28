@@ -74,6 +74,22 @@ func local(address string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost") || h == "127.0.0.1" || h == "::1"
 }
 
+// web reports whether an address is one an agent's page may go to: not this
+// computer's files, nor Chromium's own pages.
+func web(address string) bool {
+	u, err := url.Parse(address)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "data", "blob":
+		return true
+	case "about":
+		return u.Opaque == "blank" || u.Opaque == "srcdoc"
+	}
+	return false
+}
+
 // site is who asks, for a question's title.
 func site(address string) string {
 	if u, err := url.Parse(address); err == nil && u.Host != "" {

@@ -15,6 +15,11 @@ type Command struct {
 	H     int     `json:",omitempty"`
 	Scale float64 `json:",omitempty"` // pixels in a point
 	Hz    int     `json:",omitempty"` // the display's
+	// open: Own names whose page it is, if not the user's: it shares cookies
+	// and sign-ins with that one's others alone, until the engine ends, and
+	// reaches everything, this computer too, through Proxy (host:port).
+	Own   string `json:",omitempty"`
+	Proxy string `json:",omitempty"`
 
 	// move, click, wheel, leave
 	X      int     `json:",omitempty"`
@@ -36,7 +41,8 @@ type Command struct {
 
 	// compose (Text so far, Start and Len the selection in it), commit,
 	// find, answer (Text and Secret), edit (Text is the command), file (Text
-	// is a dropped one's)
+	// is a dropped one's), tool (Text is a call of the DevTools protocol,
+	// {"method":…,"params":…}, answered with ID; only of a page with Own)
 	Text   string   `json:",omitempty"`
 	Secret string   `json:",omitempty"`
 	Start  int      `json:",omitempty"`
@@ -76,6 +82,7 @@ const (
 	Cancel   = "cancel" // a download
 	Dark     = "dark"
 	Drag     = "drag" // files over the page: Text enter, over, leave, drop
+	Tool     = "tool"
 	Quit     = "quit"
 )
 
@@ -130,6 +137,7 @@ const (
 	Menu       = "menu"
 	Downloaded = "download"
 	Composed   = "composed"
+	Told       = "told" // what tool gave: Text is its result, or with Kind "error" that
 )
 
 // State is what a page is at.

@@ -30,6 +30,8 @@ type engine struct {
 	made   int             // the last number the engine gave a page itself
 
 	client    c.P
+	tools     c.P // hears agents' pages
+	contexts  map[string]*context
 	icon      c.P
 	icons     map[string][]*page // whose icon is being fetched, by its address
 	questions map[int]question
@@ -101,7 +103,7 @@ func run(o options) error {
 	o.framework = frameworkPath(app)
 
 	e := &engine{
-		pages: map[int32]*page{}, byID: map[int]*page{}, made: ownIDs, icons: map[string][]*page{}, questions: map[int]question{},
+		pages: map[int32]*page{}, byID: map[int]*page{}, made: ownIDs, icons: map[string][]*page{}, contexts: map[string]*context{}, questions: map[int]question{},
 		downloads: map[int]c.P{}, paths: map[string]bool{}, out: json.NewEncoder(os.Stdout),
 	}
 	if err := errors.Join(frameworks(), startGPU()); err != nil {
@@ -247,7 +249,7 @@ func (e *engine) check(done func(error)) {
 	e.painted = func() { painted = true; look() }
 	e.titled = func(s string) { titled = titled || s == title; look() }
 	blank := `data:text/html,<body style="background:teal"><h1>ok</h1><script>requestAnimationFrame(() => { document.title = "` + title + `" })</script>`
-	e.open(&page{id: 1, url: blank, shown: true})
+	e.open(&page{id: 1, url: blank, shown: true}, "")
 	time.AfterFunc(40*time.Second, func() {
 		e.post(func() {
 			missing := []string{}

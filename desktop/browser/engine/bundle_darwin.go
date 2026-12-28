@@ -103,10 +103,8 @@ func assemble(exe, framework, data string) (string, error) {
 // part makes an app's Contents with a copy of exe.
 func part(contents, name, id, exe string) error {
 	mac := filepath.Join(contents, "MacOS")
-	for _, d := range []string{mac, filepath.Join(contents, "Resources")} { // Chromium complains without the second
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return err
-		}
+	if err := os.MkdirAll(mac, 0o700); err != nil {
+		return err
 	}
 	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

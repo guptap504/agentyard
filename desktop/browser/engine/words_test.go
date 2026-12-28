@@ -68,3 +68,16 @@ func TestFree(t *testing.T) {
 		}
 	}
 }
+
+func TestWeb(t *testing.T) {
+	for address, want := range map[string]bool{
+		"http://a.dev": true, "HTTPS://a.dev/x": true, "about:blank": true, "data:text/html,x": true, "blob:https://a.dev/1": true,
+		"file:///etc/hosts": false, "FILE:///etc/hosts": false, "view-source:file:///etc/hosts": false, "view-source:https://a.dev": false,
+		"chrome://settings": false, "devtools://x": false, "about:version": false, "chrome-extension://x/y": false, "": false, "%zz": false,
+		"filesystem:file:///x": false,
+	} {
+		if web(address) != want {
+			t.Errorf("web(%q) is %v", address, !want)
+		}
+	}
+}

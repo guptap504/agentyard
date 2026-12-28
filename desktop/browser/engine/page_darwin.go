@@ -30,8 +30,11 @@ type page struct {
 	list   [4]int32       // where the open drop-down is
 	of     [2]pictures    // the page's, and its drop-down's
 	find   string
-	found  bool // find is at a match
-	sent   int  // messages of the DevTools protocol
+	found  bool        // find is at a match
+	own    string      // whose page it is, "" for the user's
+	sent   int         // messages of the DevTools protocol
+	calls  map[int]int // the app's number of each that waits
+	watch  c.P         // what hears the answers, while it lives
 }
 
 func (e *engine) settings(p *page) (window, browser c.P) {
@@ -56,12 +59,17 @@ func (p *page) dress(window, browser c.P) {
 	c.Set(browser, c.CefBrowserSettings_BackgroundColor, uint32(0xffffffff)) // pages take white for granted
 }
 
-func (e *engine) open(p *page) {
+func (e *engine) open(p *page, proxy string) {
+	context, err := e.context(p.own, proxy)
+	if err != nil {
+		e.tell(wire.Event{Ev: wire.Gone, Page: p.id, Text: err.Error()})
+		return
+	}
 	e.coming = append(e.coming, p)
 	window, browser := e.settings(p)
 	var b c.P
 	c.WithString(p.url, func(url c.P) {
-		b = c.Fn("cef_browser_host_create_browser_sync", window, e.client, url, browser, 0, 0)
+		b = c.Fn("cef_browser_host_create_browser_sync", window, e.client, url, browser, 0, context)
 	})
 	c.Free(window)
 	c.Free(browser)
@@ -89,6 +97,9 @@ func (e *engine) begin(b c.P) {
 	}
 	p.number, p.browser, p.host, p.frames = number, c.AddRef(b), host, map[string]int{}
 	e.pages[number], e.byID[p.id] = p, p
+	if p.own != "" {
+		p.watch = c.Call(host, c.CefBrowserHost_AddDevToolsMessageObserver, c.AddRef(e.tools))
+	}
 	if !p.shown {
 		c.Call(host, c.CefBrowserHost_WasHidden, 1)
 	}
@@ -119,7 +130,7 @@ func (e *engine) end(p *page) {
 	p.of[0].free()
 	p.of[1].free()
 	e.tell(wire.Event{Ev: wire.Closed, Page: p.id})
-	c.Release(p.host, p.browser)
+	c.Release(p.watch, p.host, p.browser)
 	if e.quitting && len(e.pages) == 0 {
 		c.Fn("cef_quit_message_loop")
 	}
@@ -162,7 +173,7 @@ func (e *engine) do(k wire.Command) {
 	switch k.Do {
 	case wire.Open:
 		if !e.quitting {
-			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, hz: k.Hz})
+			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, hz: k.Hz, own: k.Own}, k.Proxy)
 		}
 		return
 	case wire.Dark:
@@ -233,6 +244,8 @@ func (e *engine) do(k wire.Command) {
 		mouse(func(at c.P) {
 			c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(k.DX), c.Int(k.DY))
 		})
+	case wire.Tool:
+		e.tool(p, k)
 	case wire.Key:
 		if len(k.Commands) > 0 && k.On {
 			e.command(p, k)

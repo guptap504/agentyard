@@ -11,8 +11,8 @@ import (
 
 // sign finishes a macOS bundle and signs it, inside out: mygo.json's
 // macos.signCommand, which runs once the bundle holds everything and before
-// the disk image and the update take it. The command goes beside the app's
-// program: mygo puts what ships with an app in Resources.
+// the disk image and the update take it. The programs go beside the app's
+// own: mygo puts what ships with an app in Resources.
 //
 // The signature is ad hoc unless AGENTYARD_CODESIGN_IDENTITY names an
 // identity of the keychain. macOS ties Screen Recording and Accessibility to
@@ -21,9 +21,13 @@ import (
 // making too, keeps them.
 func sign(app string) error {
 	contents := filepath.Join(app, "Contents")
-	cmd := filepath.Join(contents, "MacOS", program)
-	if err := os.Rename(filepath.Join(contents, "Resources", program), cmd); err != nil {
-		return err
+	var programs []string
+	for _, name := range []string{program, browser} {
+		p := filepath.Join(contents, "MacOS", name)
+		if err := os.Rename(filepath.Join(contents, "Resources", name), p); err != nil {
+			return err
+		}
+		programs = append(programs, p)
 	}
 	identity := os.Getenv("AGENTYARD_CODESIGN_IDENTITY")
 	if identity == "" {
@@ -33,7 +37,7 @@ func sign(app string) error {
 	if err != nil {
 		return err
 	}
-	for _, p := range append(libs, cmd, app) {
+	for _, p := range append(append(libs, programs...), app) {
 		if err := codesign("--force", "--sign", identity, p); err != nil {
 			return err
 		}

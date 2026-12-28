@@ -4,6 +4,7 @@
 package coretest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -77,6 +78,10 @@ type Mesh struct {
 	NewVersions  map[string][]versions.Status // what looking for newer harnesses on a machine finds
 	Folders      map[string]ui.Dirs           // by path
 	HostSteps    []progress.Event             // what AddHost reports, before it waits where Hold says
+	// Browser is the version of the browser that's installed ("": none), and
+	// BrowserSteps what InstallBrowser says, before it waits where Hold says.
+	Browser      string
+	BrowserSteps []string
 	// Recheck, unless nil, is what setting this machine up again changes,
 	// and says.
 	Recheck func(m *Mesh) string
@@ -1152,6 +1157,32 @@ func (f *Fake) Models(ctx context.Context, host, harness string) ([]ui.Choice, e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.Mesh.Models, nil
+}
+
+// InstallBrowser says BrowserSteps, and has Browser be installed.
+func (f *Fake) InstallBrowser(ctx context.Context, say func(string)) error {
+	f.mu.Lock()
+	steps := slices.Clone(f.Mesh.BrowserSteps)
+	f.mu.Unlock()
+	for _, s := range steps {
+		if say != nil {
+			say(s)
+		}
+	}
+	return f.do(ctx, "InstallBrowser", "", func(m *Mesh) error {
+		m.Browser = cmp.Or(m.Browser, "156.0.35")
+		return nil
+	})
+}
+
+// BrowserInstalled is Browser's, in a folder that isn't there.
+func (f *Fake) BrowserInstalled() (dir, version string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v := f.Mesh.Browser; v != "" {
+		return "/agentyard/runtime/browser/" + v, v, true
+	}
+	return "", "", false
 }
 
 // CheckVersions finds NewVersions[host], if a test has any.

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -77,7 +78,7 @@ func TestConfig(t *testing.T) {
 
 func TestShipped(t *testing.T) {
 	for target, want := range map[string]string{
-		"darwin/arm64":  "agentyard linux-amd64/agentyard linux-arm64/agentyard windows-amd64/agentyard.exe",
+		"darwin/arm64":  "agentyard agentyard-browser linux-amd64/agentyard linux-arm64/agentyard windows-amd64/agentyard.exe",
 		"windows/amd64": "agentyard.exe linux-amd64/agentyard linux-arm64/agentyard",
 		"linux/amd64":   "agentyard linux-arm64/agentyard windows-amd64/agentyard.exe",
 	} {
@@ -186,5 +187,36 @@ func TestGhosttyNotices(t *testing.T) {
 	}
 	if _, err := os.Stat(ghosttyRelease + "-LICENSES.txt"); err != nil {
 		t.Error(err)
+	}
+}
+
+// The programs end up beside the app's own, each signed.
+func TestSign(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("codesign is macOS's")
+	}
+	t.Setenv("AGENTYARD_CODESIGN_IDENTITY", "")
+	app := filepath.Join(t.TempDir(), "x.app")
+	bin, err := os.ReadFile("/usr/bin/true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string][]byte{"MacOS/agentyard-gui": bin, "Resources/agentyard": bin, "Resources/agentyard-browser": bin,
+		"Info.plist": []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>agentyard-gui</string><key>CFBundleIdentifier</key><string>x.y</string></dict></plist>`)} {
+		p := filepath.Join(app, "Contents", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, b, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := sign(app); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"agentyard", "agentyard-browser"} {
+		if err := codesign("--verify", "--strict", filepath.Join(app, "Contents", "MacOS", name)); err != nil {
+			t.Error(err)
+		}
 	}
 }

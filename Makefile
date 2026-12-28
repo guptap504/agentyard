@@ -46,6 +46,8 @@ DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
 desktop: host guest canvas
 	cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-desktop .
+	@# The browser pane's engine program, on macOS alone so far.
+	if [ "$$(go env GOOS)" = darwin ]; then cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-browser.new ./browser/engine && mv -f ../bin/agentyard-browser.new ../bin/agentyard-browser; fi
 
 desktop-run: desktop
 	mkdir -p $(DESK_HOME)/mesh $(DESK_HOME)/smolvm $(DESK_HOME)/app

@@ -187,7 +187,7 @@ func TestNewestThatPasses(t *testing.T) {
 		time.Sleep(20 * time.Hour)
 		w.is("one", "1.1.0", Current, "up to date")
 		time.Sleep(5 * time.Hour)
-		w.is("one", "1.1.0", Refused, "1.2.0 didn't pass: a message in, and its reply back; agents stay on 1.1.0")
+		w.is("one", "1.1.0", Refused, "1.2.0 didn't pass: a message in, and its reply back; 1.1.0 stays in use")
 		if got := w.tries(); got != "one 1.2.0, one 1.2.0, one 1.1.0" { // twice, then whether it's this machine
 			t.Errorf("tried %s", got)
 		}
@@ -406,7 +406,7 @@ func TestStartFailed(t *testing.T) {
 		if to := w.m.StartFailed("one", "1.1.0", "Segmentation fault"); to != "1.0.0" {
 			t.Errorf("goes back to %q", to)
 		}
-		w.is("one", "1.0.0", Refused, "1.1.0 didn't start here; agents stay on 1.0.0")
+		w.is("one", "1.0.0", Refused, "1.1.0 didn't start here; 1.0.0 stays in use")
 		if to := w.m.StartFailed("one", "1.0.0", "x"); to != "" {
 			t.Errorf("the one before it fails too, and it goes to %q", to)
 		}
@@ -742,7 +742,7 @@ func TestBackToTheLastThatWorked(t *testing.T) {
 		if to := w.m.StartFailed("one", "1.3.0", "x"); to != "1.1.0" {
 			t.Errorf("1.3.0 gives way to %q", to)
 		}
-		w.is("one", "1.1.0", Refused, "1.3.0 didn't start here; agents stay on 1.1.0")
+		w.is("one", "1.1.0", Refused, "1.3.0 didn't start here; 1.1.0 stays in use")
 		next("1.4.0", false)
 		if to := w.m.StartFailed("one", "1.4.0", "x"); to != "1.1.0" {
 			t.Errorf("1.4.0 gives way to %q", to)
@@ -814,5 +814,85 @@ func TestAskedWeekly(t *testing.T) {
 			t.Errorf("asked %d times in eight days", n)
 		}
 		stop()
+	})
+}
+
+// What the user asks for by itself is there when Get returns, at the newest
+// version that works, and while something else is tried only its own try
+// waits. What nobody asked for isn't looked at.
+func TestGet(t *testing.T) {
+	is := func(w *world, want string) {
+		t.Helper()
+		if got := harness.InUse("two", "1.0.0"); got != want {
+			t.Errorf("uses %s, want %s", got, want)
+		}
+	}
+	get := func(w *world, ctx context.Context) error { return w.m.Get(ctx, "two", nil) }
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		publish("one", "1.1.0", nil)
+		publish("two", "1.2.0", nil)
+		stop := w.run()
+		if err := get(w, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		is(w, "1.2.0")
+		if got := w.tries(); got != "one 1.1.0, two 1.2.0" {
+			t.Errorf("tried %s", got)
+		}
+		// Again, as when its folder is gone: the same one, whatever is out.
+		publish("two", "1.3.0", nil)
+		if err := get(w, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		is(w, "1.2.0")
+		time.Sleep(48 * time.Hour)
+		is(w, "1.2.0") // no agent has it, and it isn't said to be here
+		w.mu.Lock()
+		w.agents["two"] = nil
+		w.mu.Unlock()
+		time.Sleep(time.Hour)
+		w.is("two", "1.3.0", Current, "up to date")
+		stop()
+	})
+	synctest.Test(t, func(t *testing.T) { // the newest doesn't work
+		w := newWorld(t)
+		publish("two", "1.2.0", nil)
+		w.bad["two 1.2.0"] = Result{Failed: "it shows a page", Why: "blank"}
+		w.agents["two"] = nil
+		if err := get(w, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		w.is("two", "1.0.0", Refused, "1.2.0 didn't pass: it shows a page; 1.0.0 stays in use")
+	})
+	synctest.Test(t, func(t *testing.T) { // nothing does
+		w := newWorld(t)
+		publish("two", "", errors.New("away"))
+		w.bad["two 1.0.0"] = Result{Failed: "it shows a page", Why: "blank"}
+		if err := get(w, t.Context()); err == nil || !strings.Contains(err.Error(), "The two 1.0.0 doesn't work here: blank") {
+			t.Error(err)
+		}
+		w.noRoom = errors.New("no room")
+		if err := get(w, t.Context()); !errors.Is(err, w.noRoom) {
+			t.Error(err)
+		}
+		w.noRoom, w.bad = nil, nil
+		if err := get(w, t.Context()); err != nil {
+			t.Error(err)
+		}
+		is(w, "1.0.0")
+	})
+	synctest.Test(t, func(t *testing.T) { // whoever asked is gone
+		w := newWorld(t)
+		publish("two", "1.2.0", nil)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if err := get(w, ctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Error(err)
+		}
+		is(w, "1.0.0")
+		if err := w.m.Get(t.Context(), "three", nil); err == nil {
+			t.Error("got what there isn't")
+		}
 	})
 }

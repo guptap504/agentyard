@@ -1,0 +1,241 @@
+package setup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ulikunitz/xz"
+
+	"github.com/guptap504/agentyard/internal/browsercheck"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/sys"
+)
+
+const cefIndex = "https://cef-builds.spotifycdn.com/index.json"
+
+// cefPage is CEF's list, with each platform's builds: "channel version type".
+func cefPage(of map[string][]string) string {
+	var ps []string
+	for p, builds := range of {
+		var vs []string
+		for _, b := range builds {
+			f := strings.Fields(b)
+			vs = append(vs, `{"cef_version":"`+f[1]+`","channel":"`+f[0]+`","files":[{"type":"standard","name":"x"},{"type":"`+f[2]+`","name":"cef_binary_`+f[1]+`_`+p+`_minimal.tar.xz"}]}`)
+		}
+		ps = append(ps, `"`+p+`":{"versions":[`+strings.Join(vs, ",")+`]}`)
+	}
+	return "{" + strings.Join(ps, ",") + "}"
+}
+
+func TestNewestBrowser(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	at := func(v, p string) string {
+		return "https://cef-builds.spotifycdn.com/cef_binary_" + strings.ReplaceAll(v, "+", "%2B") + "_" + p + "_minimal.tar.xz.sha256"
+	}
+	const old, want = "150.0.26+g1111111+chromium-150.0.1.2", "156.0.35+g2222222+chromium-156.0.3.4"
+	list := map[string][]string{
+		"macosarm64": {"stable " + old + " minimal", "stable " + want + " minimal", "beta 157.0.1+g3+chromium-157.0.0.1 minimal",
+			"stable 156.0.36+g4+chromium-156.0.3.5 standard", "stable 156.0.9+g4+chromium-156.0.3.1 minimal", "stable 158.0.1+g5+chromium-158.0.0.1 minimal", "stable ../../9+g6 minimal"},
+		"macosx64":  {"stable " + old + " minimal", "stable " + want + " minimal", "stable 156.0.36+g4+chromium-156.0.3.5 minimal"},
+		"windows64": {"stable 199.0.1+g7 minimal"},
+	}
+	r, err := NewestBrowser(t.Context(), pages(map[string]string{cefIndex: cefPage(list), at(want, "macosarm64"): sum + "\n", at(want, "macosx64"): sum}))
+	if err != nil || r.Version != "156.0.35" || r.Build != "g2222222+chromium-156.0.3.4" || len(r.Sums) != 2 || r.Sums["darwin/arm64"] != sum {
+		t.Errorf("%+v %v", r, err)
+	}
+	if err := browserBuiltIn().Check(); err != nil {
+		t.Error(err)
+	}
+	for what, ps := range map[string]map[string]string{
+		"no json":             {cefIndex: "<html>"},
+		"nothing":             {cefIndex: "{}"},
+		"one platform":        {cefIndex: cefPage(map[string][]string{"macosx64": list["macosx64"]})},
+		"no sum":              {cefIndex: cefPage(list)},
+		"a sum that's a page": {cefIndex: cefPage(list), at(want, "macosarm64"): "<html>", at(want, "macosx64"): sum},
+		"a strange build": {cefIndex: cefPage(map[string][]string{"macosarm64": {"stable 1.2.3+a/../b minimal"}, "macosx64": {"stable 1.2.3+a/../b minimal"}}),
+			at("1.2.3+a%2F..%2Fb", "macosarm64"): sum, at("1.2.3+a%2F..%2Fb", "macosx64"): sum},
+	} {
+		if r, err := NewestBrowser(t.Context(), pages(ps)); err == nil {
+			t.Errorf("%s: %+v", what, r)
+		}
+	}
+}
+
+func xzOf(t *testing.T, b []byte) []byte {
+	var out bytes.Buffer
+	w, err := xz.NewWriter(&out)
+	if err == nil {
+		_, err = w.Write(b)
+	}
+	if err = errors.Join(err, w.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+// browserHome is a home on a Mac, and CEF's server with two versions. n is
+// how many downloads there were.
+func browserHome(t *testing.T) (o Options, files map[string][]byte, n *int) {
+	files, n = map[string][]byte{}, new(int)
+	for _, v := range []string{"9.8.6", "9.8.7"} {
+		top := "cef_binary_" + v + "+gabc_macosarm64_minimal/"
+		fw := top + "Release/" + browsercheck.Framework + "/"
+		b := xzOf(t, tarOf(t, []entry{
+			{name: top + "LICENSE.txt", body: "BSD"}, {name: top + "CREDITS.html", body: "<p>"}, {name: top + "README.txt", body: "x"},
+			{name: top + "include/cef_app.h", body: "x"}, {name: top + "Release/cef_sandbox.a", body: "x"},
+			{name: fw + "Chromium Embedded Framework", body: "engine " + v}, {name: fw + "Resources/en.lproj/locale.pak", body: "x"},
+		}))
+		files[browserURL(v, "gabc", "darwin/arm64")] = b
+		harness.Know(Browser, harness.Release{Version: v, Build: "gabc", Sums: map[string]string{"darwin/arm64": shaOf(b)}})
+	}
+	t.Cleanup(func() {
+		harness.Use(Browser, "")
+		harness.Avoid(Browser, "")
+	})
+	o = Options{Home: t.TempDir(), GOOS: "darwin", GOARCH: "arm64"}
+	o.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		*n++
+		b, ok := files[strings.ReplaceAll(r.URL.String(), "+", "%2B")]
+		if !ok {
+			return nil, errors.New("offline")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(b))}, nil
+	})}
+	return o, files, n
+}
+
+func TestInstallBrowser(t *testing.T) {
+	o, files, n := browserHome(t)
+	if _, _, ok := BrowserInstalled(o.Home); ok {
+		t.Error("installed in an empty home")
+	}
+	dir, err := InstallBrowser(t.Context(), o, nil, "9.8.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir != filepath.Join(o.Home, "runtime", "browser", "9.8.7") {
+		t.Error(dir)
+	}
+	var got []string
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, _ error) error {
+		if !d.IsDir() {
+			rel, _ := filepath.Rel(dir, p)
+			got = append(got, filepath.ToSlash(rel))
+		}
+		return nil
+	})
+	if fw := browsercheck.Framework; !slices.Equal(got, []string{"CREDITS.html", fw + "/Chromium Embedded Framework", fw + "/Resources/en.lproj/locale.pak", "LICENSE.txt"}) {
+		t.Errorf("unpacked %q", got)
+	}
+	if _, _, ok := BrowserInstalled(o.Home); ok {
+		t.Error("used before its check")
+	}
+	if err := PassBrowser(dir); err != nil {
+		t.Fatal(err)
+	}
+	is := func(want string) {
+		t.Helper()
+		d, v, ok := BrowserInstalled(o.Home)
+		if v != want || ok != (want != "") || ok && d != filepath.Join(browserDirs(o.Home), want) {
+			t.Errorf("%q %q %v, want %q", d, v, ok, want)
+		}
+	}
+	is("9.8.7") // the built-in one isn't here
+	if _, err := InstallBrowser(t.Context(), o, nil, "9.8.7"); err != nil || *n != 1 {
+		t.Errorf("again: %v, %d downloads", err, *n)
+	}
+	old, err := InstallBrowser(t.Context(), o, nil, "9.8.6")
+	if err != nil || PassBrowser(old) != nil {
+		t.Fatal(err)
+	}
+	is("9.8.7")
+	harness.Use(Browser, "9.8.6")
+	is("9.8.6")
+	harness.Use(Browser, "9.8.5")
+	is("9.8.7")
+	harness.Avoid(Browser, "9.8.7")
+	is("9.8.6")
+	harness.Avoid(Browser, "")
+
+	// What can't be had, or isn't what was published, leaves nothing.
+	if err := os.RemoveAll(old); err != nil {
+		t.Fatal(err)
+	}
+	at := browserURL("9.8.6", "gabc", "darwin/arm64")
+	good := files[at]
+	files[at] = append(slices.Clone(good), 0)
+	if _, err := InstallBrowser(t.Context(), o, nil, "9.8.6"); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Errorf("another file: %v", err)
+	}
+	for what, b := range map[string][]byte{"cut off": good[:len(good)/2], "no framework": xzOf(t, tarOf(t, []entry{{name: "x/LICENSE.txt", body: "x"}})),
+		"one that leaves": xzOf(t, tarOf(t, []entry{{name: "x/Release/" + browsercheck.Framework + "/../../../../y", body: "x"}}))} {
+		files[at] = b
+		harness.Know(Browser, harness.Release{Version: "9.8.6", Build: "gabc", Sums: map[string]string{"darwin/arm64": shaOf(b)}})
+		if d, err := InstallBrowser(t.Context(), o, nil, "9.8.6"); err == nil {
+			t.Errorf("%s: %s", what, d)
+		}
+	}
+	for _, v := range []string{"9.8.5", "../x", ""} {
+		if d, err := InstallBrowser(t.Context(), o, nil, v); err == nil {
+			t.Errorf("%q: %s", v, d)
+		}
+	}
+	if left, _ := filepath.Glob(filepath.Join(o.Home, "runtime", "*")); len(left) != 1 {
+		t.Errorf("left %q", left)
+	}
+	if left, _ := filepath.Glob(filepath.Join(browserDirs(o.Home), "*")); len(left) != 1 {
+		t.Errorf("left %q", left)
+	}
+	o.GOOS = "linux"
+	if _, err := InstallBrowser(t.Context(), o, nil, "9.8.7"); !errors.Is(err, ErrNoBrowser) {
+		t.Errorf("on Linux: %v", err)
+	}
+}
+
+// Old versions go, but for those to keep, what the browser starts with now,
+// and one that runs.
+func TestRemoveBrowsers(t *testing.T) {
+	o := Options{Home: t.TempDir()}
+	t.Cleanup(func() { harness.Use(Browser, "") })
+	for _, v := range []string{"1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4.new", "mine"} {
+		if err := os.MkdirAll(filepath.Join(browserDir(o.Home, v), browserFramework), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	harness.Use(Browser, "1.0.2")
+	if err := PassBrowser(browserDir(o.Home, "1.0.2")); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"1.0.1", "1.0.2", "mine"}
+	if runtime.GOOS != "windows" {
+		// The engine program is another one, told which framework to load.
+		cmd := sys.Command("/bin/sh", "-c", "read x", "sh", "--framework", filepath.Join(browserDir(o.Home, "1.0.3"), browserFramework))
+		in, err := cmd.StdinPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { in.Close(); _ = cmd.Wait() }()
+		want = []string{"1.0.1", "1.0.2", "1.0.3", "mine"}
+	}
+	RemoveBrowsers(context.Background(), o, []string{"1.0.1"})
+	var got []string
+	all, _ := filepath.Glob(filepath.Join(browserDirs(o.Home), "*"))
+	for _, d := range all {
+		got = append(got, filepath.Base(d))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q are left, want %q", got, want)
+	}
+}

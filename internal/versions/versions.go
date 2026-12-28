@@ -107,9 +107,9 @@ func (s Status) Text() string {
 		return "checking"
 	case Refused:
 		if s.Failed.Check == "" {
-			return fmt.Sprintf("%s didn't start here; agents stay on %s", harness.Plain(s.Failed.Version), harness.Plain(s.Version))
+			return fmt.Sprintf("%s didn't start here; %s stays in use", harness.Plain(s.Failed.Version), harness.Plain(s.Version))
 		}
-		return fmt.Sprintf("%s didn't pass: %s; agents stay on %s", harness.Plain(s.Failed.Version), s.Failed.Check, harness.Plain(s.Version))
+		return fmt.Sprintf("%s didn't pass: %s; %s stays in use", harness.Plain(s.Failed.Version), s.Failed.Check, harness.Plain(s.Version))
 	case Waiting:
 		return s.Note
 	}
@@ -272,6 +272,8 @@ type Config struct {
 type Manager struct {
 	c    Config
 	wake chan struct{}
+	// trying is held while a version is tried: one at a time (Try's note).
+	trying chan struct{}
 
 	mu    sync.Mutex
 	recs  map[string]*record
@@ -311,12 +313,15 @@ func New(c Config) *Manager {
 			r.Next = time.Time{}
 		}
 	}
-	return &Manager{c: c, wake: make(chan struct{}, 1), recs: recs, asked: map[string]*ask{}}
+	return &Manager{c: c, wake: make(chan struct{}, 1), trying: make(chan struct{}, 1), recs: recs, asked: map[string]*ask{}}
 }
 
 // Run looks at the harnesses that are due until ctx ends.
 func (m *Manager) Run(ctx context.Context) {
-	Sweep(ctx, m.c.Home)
+	if done, err := m.turn(ctx); err == nil {
+		Sweep(ctx, m.c.Home)
+		done()
+	}
 	for name := range m.c.Agents() {
 		m.prune(name)
 	}
@@ -509,7 +514,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		wait(lookEvery, "couldn't try "+v+": "+err.Error())
 	case res.Failed != "":
 		m.c.Log.Warn(in.Label+" "+rel.Version+" didn't pass: "+res.Failed, "why", res.Why)
-		q.report().Info(name, fmt.Sprintf("%s %s didn't pass: %s; agents stay on %s", in.Label, v, res.Failed, harness.Plain(use)), nil)
+		q.report().Info(name, fmt.Sprintf("%s %s didn't pass: %s; %s stays in use", in.Label, v, res.Failed, harness.Plain(use)), nil)
 		m.change(name, func(r *record) {
 			if r.InUse.Version == "" { // the next agentyard may have rel built in
 				r.InUse = in.BuiltIn
@@ -571,11 +576,97 @@ func (m *Manager) Choose(name, version string) error {
 
 // try tries a program, twice if it fails: a machine that's busy may be slow.
 func (m *Manager) try(ctx context.Context, t Tool, bin string) (Result, error) {
+	done, err := m.turn(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	defer done()
 	res, err := m.c.Try(ctx, t.Name, bin)
 	if ctx.Err() == nil && !t.Sure && (err != nil || res.Failed != "") {
 		res, err = m.c.Try(ctx, t.Name, bin)
 	}
 	return res, err
+}
+
+// turn waits until nothing is tried.
+func (m *Manager) turn(ctx context.Context) (done func(), err error) {
+	select {
+	case m.trying <- struct{}{}:
+		return func() { <-m.trying }, nil
+	case <-ctx.Done():
+		return nil, context.Cause(ctx)
+	}
+}
+
+// Get installs name because the user asked for it: the version in use, or
+// where it never was, the newest that works here. Unlike an agent's first
+// start it doesn't wait for what else is looked at, and ends with ctx. Its
+// error says why no version of it works here.
+func (m *Manager) Get(ctx context.Context, name string, rep *progress.Reporter) error {
+	t, ok := get(name)
+	if !ok || t.Newest == nil {
+		return fmt.Errorf("there's no %q for this computer", name)
+	}
+	m.mu.Lock()
+	r := m.rec(t.Name)
+	first := len(r.Worked) == 0 && !r.Kept
+	m.mu.Unlock()
+	use := t.inUse()
+	if first {
+		rep.Info(t.Name, "looking for the newest "+t.Label, nil)
+		rel, err := t.Newest(ctx, m.c.Fetch)
+		if err == nil {
+			err = rel.Check()
+		}
+		switch {
+		case ctx.Err() != nil:
+			return context.Cause(ctx)
+		case err != nil:
+			m.c.Log.Info("couldn't look for the newest "+t.Label, "error", err)
+		default:
+			now := m.c.Now()
+			m.change(t.Name, func(r *record) { r.Newest, r.Looked, r.Next, r.Note = rel, now, now.Add(t.every()), "" })
+			if harness.Older(use, rel.Version) {
+				res, err := m.getOne(ctx, t, rel.Version, rep)
+				if ctx.Err() != nil {
+					return context.Cause(ctx)
+				}
+				if err == nil && res.Failed == "" {
+					m.change(t.Name, func(r *record) { r.Failed = nil; r.remember(rel); r.use(t, rel) })
+					m.Started(t.Name, rel.Version)
+					return nil
+				}
+				m.c.Log.Warn("the newest "+t.Label+" can't be used", "version", rel.Version, "check", res.Failed, "why", res.Why, "error", err)
+				if err == nil {
+					m.change(t.Name, func(r *record) {
+						r.Failed = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}
+					})
+				}
+				rep.Info(t.Name, "the newest "+t.Label+" doesn't work here: getting "+harness.Plain(use), nil)
+			}
+		}
+	}
+	res, err := m.getOne(ctx, t, use, rep)
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	if err == nil && res.Failed != "" {
+		err = fmt.Errorf("%s %s doesn't work here: %s", t.Label, harness.Plain(use), res.Why)
+	}
+	if err != nil {
+		return err
+	}
+	m.Started(t.Name, use)
+	return nil
+}
+
+func (m *Manager) getOne(ctx context.Context, t Tool, version string, rep *progress.Reporter) (Result, error) {
+	bin, err := m.c.Install(ctx, rep, t.Name, version)
+	if err != nil {
+		return Result{}, err
+	}
+	rep.Start(t.Name, "checking that "+t.Label+" "+harness.Plain(version)+" works here", nil)
+	return m.try(ctx, t, bin)
 }
 
 // prune removes the versions of name that nothing uses.

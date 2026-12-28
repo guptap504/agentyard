@@ -369,7 +369,7 @@ func TestVersions(t *testing.T) {
 	r.Has("Check now")
 	r.Click("Versions on devbox")
 	r.Has(all[0].Label, "Newest that works", "3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
-		"3.2.0 didn't pass: a message in, and its reply back; agents stay on 3.1.4")
+		"3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use")
 	r.Shots("machines-versions")
 	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
 	r.Daemon.Update(func(m *coretest.Mesh) { m.NewVersions = map[string][]versions.Status{"devbox": newer, "": newer} })
@@ -402,7 +402,7 @@ func TestVersions(t *testing.T) {
 	r.Click("Versions on devbox")
 	menu := all[0].Label + "'s version on " + forms.Here()
 	r.Click(menu)
-	r.Has("the one agents use now")
+	r.Has("the one in use now")
 	r.Shots("machines-versions-menu")
 	r.Click("Stay on 3.1.2")
 	r.Called("UseVersion " + all[0].ID + " 3.1.2")

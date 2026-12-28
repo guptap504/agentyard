@@ -172,6 +172,7 @@ type Daemon struct {
 	ctx        context.Context // the daemon's; ends at shutdown
 
 	versions *versions.Manager       // of harnesses (nil with test drivers, and before setup)
+	browser  sync.Mutex              // held while the browser is installed (browser.go)
 	storeErr *atomic.Pointer[string] // why the log and the tasks can't be written now (nil: they can)
 
 	mu           sync.Mutex
@@ -663,6 +664,7 @@ func Run(ctx context.Context, o Options) error {
 	go d.watchMesh(ctx)
 	if d.versions != nil {
 		go d.versions.Run(ctx)
+		go d.keepBrowser(ctx)
 		go d.keepFresh(ctx, templates)
 	}
 	if o.Drivers == nil || o.CheckLogins {

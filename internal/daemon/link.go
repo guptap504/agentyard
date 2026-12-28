@@ -142,6 +142,7 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 				sp := link.StepParams{
 					Agent: e.Agent, Time: e.Time, Op: string(e.Op), Step: e.Step, Status: string(e.Status),
 					Msg: e.Msg, ElapsedMS: e.Elapsed.Milliseconds(),
+					Hint: e.Str(progress.DetailHint), Reason: e.Str("reason"),
 				}
 				if e.Bytes != nil {
 					sp.Bytes = &link.StepBytes{Done: e.Bytes.Done, Total: e.Bytes.Total}
@@ -275,6 +276,34 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 	return json.Unmarshal(res, result)
 }
 
+// farError is what another host answered about one of its agents, as it reads
+// here.
+type farError struct {
+	error
+	msg string
+}
+
+func (e farError) Error() string { return e.msg }
+func (e farError) Unwrap() error { return e.error }
+
+// controlAgent is control for one of host's agents: its error reads as one
+// about an agent here does, with name@host and which machine it means. A link
+// that's down is told as control tells it.
+func (d *Daemon) controlAgent(ctx context.Context, host, name, method string, params, result any) error {
+	return ofAgent(d.control(ctx, host, method, params, result), host, name)
+}
+
+func ofAgent(err error, host, name string) error {
+	if err == nil || errors.Is(err, link.ErrClosed) {
+		return err
+	}
+	msg := broker.OnHost(strings.TrimPrefix(err.Error(), host+": "), name, host)
+	if !strings.HasPrefix(msg, name+"@"+host) {
+		msg = host + ": " + msg
+	}
+	return farError{err, msg}
+}
+
 // SendFromUser is a task from you: to one of this host's agents, or to
 // one on a host this daemon dials, whose daemon takes it as from its
 // user (the link takes control calls only from the host that dials in).
@@ -312,6 +341,7 @@ func (d *Daemon) TaskDetail(id string) (wire.Task, error) {
 		return wire.Task{}, err
 	}
 	t.TaskID = id
+	t.PeerState, t.Error = broker.OnHost(t.PeerState, t.To, host), broker.OnHost(t.Error, t.To, host)
 	if t.To != "" && !strings.Contains(t.To, "@") {
 		t.To += "@" + host
 	}
@@ -346,8 +376,10 @@ func (d *Daemon) openRemote(ctx context.Context, host, name string, start bool) 
 			return res, err
 		}
 	}
-	if err := d.control(ctx, host, "open", control.AgentParams{Agent: name, Running: !start}, &res); err != nil || res.NotRunning {
-		return res, err
+	if err := d.controlAgent(ctx, host, name, "open", control.AgentParams{Agent: name, Running: !start}, &res); err != nil {
+		return res, d.whyNot(ctx, host, name, err)
+	} else if res.NotRunning {
+		return res, nil
 	}
 	res.RemoteHost, res.Started = host, false // its start's progress is on its host
 	if h := d.Broker.Mesh().Host(host); h != nil {
@@ -356,12 +388,24 @@ func (d *Daemon) openRemote(ctx context.Context, host, name string, start bool) 
 	return res, nil
 }
 
+// whyNot is err, or why name's start on host failed where err doesn't say: an
+// older agentyard there only says that it took too long.
+func (d *Daemon) whyNot(ctx context.Context, host, name string, err error) error {
+	addr := name + "@" + host
+	if live, _ := d.Live(ctx); strings.Contains(err.Error(), " didn't start within ") {
+		if l := live[addr]; l.State == state.Error && l.StartError != "" {
+			return farError{err, addr + ": start failed: " + l.StartError}
+		}
+	}
+	return err
+}
+
 // upRemote starts name on host if it's stopped, before a call that would
 // start it there: said as an agent's, since an agentyard from before
 // repo_spec takes a start of its user's as a yes to all the repo spec asks
 // for. Here the user says yes with RepoAnswer only.
 func (d *Daemon) upRemote(ctx context.Context, host, name string) error {
-	return d.control(ctx, host, "up", control.AgentsParams{Agents: []string{name}, By: control.ByAgent}, &control.AgentsResult{})
+	return d.controlAgent(ctx, host, name, "up", control.AgentsParams{Agents: []string{name}, By: control.ByAgent}, &control.AgentsResult{})
 }
 
 // RepoSpec is what agent's repo spec asks for beyond what the user
@@ -406,7 +450,7 @@ func (d *Daemon) tabsRemote(ctx context.Context, host string, p control.TabsPara
 			return err
 		}
 	}
-	err := d.control(ctx, host, "tabs", p, out)
+	err := d.controlAgent(ctx, host, p.Agent, "tabs", p, out)
 	if err != nil && strings.Contains(err.Error(), "unknown control method") {
 		return fmt.Errorf("%s's agentyard is older than this one, so its tabs can't be reached from here: update it in Machines (or agentyard host add %s again)", host, host)
 	}
@@ -421,8 +465,8 @@ func (d *Daemon) shellRemote(ctx context.Context, host, name string, p control.S
 			return res, err
 		}
 	}
-	if err := d.control(ctx, host, "shell", p, &res); err != nil {
-		return res, err
+	if err := d.controlAgent(ctx, host, name, "shell", p, &res); err != nil {
+		return res, d.whyNot(ctx, host, name, err)
 	}
 	res.RemoteHost, res.Started = host, false
 	if h := d.Broker.Mesh().Host(host); h != nil {
@@ -502,7 +546,15 @@ func (l *linkLocal) Step(host string, p link.StepParams) {
 	}
 	e := progress.Event{
 		Time: p.Time, Agent: p.Agent + "@" + host, Op: progress.Op(p.Op), Step: p.Step,
-		Status: progress.Status(p.Status), Msg: p.Msg, Elapsed: time.Duration(p.ElapsedMS) * time.Millisecond,
+		Status: progress.Status(p.Status), Msg: broker.OnHost(p.Msg, p.Agent, host), Elapsed: time.Duration(p.ElapsedMS) * time.Millisecond,
+	}
+	for k, v := range map[string]string{progress.DetailHint: broker.OnHost(p.Hint, p.Agent, host), "reason": p.Reason} {
+		if v != "" {
+			if e.Detail == nil {
+				e.Detail = map[string]any{}
+			}
+			e.Detail[k] = v
+		}
 	}
 	if p.Bytes != nil {
 		e.Bytes = &progress.Bytes{Done: p.Bytes.Done, Total: p.Bytes.Total}
@@ -766,7 +818,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range cards {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: broker.OnHost(c.StartError, c.Name, host), Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt}
 		if p := c.Peers; p != nil {
 			rc.Peers = &broker.RemotePeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}

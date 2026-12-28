@@ -154,7 +154,19 @@ func runList(ctx context.Context, args []string, env Env) error {
 	case len(cards) == 0:
 		return nil // the hint above says why; a bare header says nothing
 	default:
-		return writeTable(env.Stdout, cards, peers, useColor(env), env.Width)
+		if err := writeTable(env.Stdout, cards, peers, useColor(env), env.Width); err != nil {
+			return err
+		}
+		for _, c := range cards {
+			if c.StartError != "" {
+				reason := state.ReasonNone
+				if c.StateReason != nil {
+					reason = state.Reason(*c.StateReason)
+				}
+				fmt.Fprintln(env.Stderr, whyDown(c.Address, c.State, reason, c.StartError))
+			}
+		}
+		return nil
 	}
 }
 

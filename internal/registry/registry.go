@@ -48,7 +48,7 @@ type Card struct {
 	// Null otherwise, and when there's no daemon.
 	StateReason *string `json:"state_reason"`
 	// StartError is why its last start failed, in words, while it waits
-	// for that to be fixed ("" otherwise).
+	// for that to be fixed or for the next try ("" otherwise).
 	StartError string `json:"start_error,omitempty"`
 	// Changes are what its spec changed since it started, while it's
 	// stale ("model haiku → sonnet", "egress +github.com"). NewVM says
@@ -114,7 +114,8 @@ type Live struct {
 	Trace       *string      `json:"trace,omitempty"`
 	UpdatedAt   *time.Time   `json:"updated_at,omitempty"`
 	// StartError is why the last start failed, while the agent waits for
-	// that to be fixed (state error, reason start_failed or no_disk_space);
+	// that to be fixed (state error, reason start_failed or no_disk_space) or
+	// for the next try (state stopped);
 	// or, for one that's up (state error, no reason), what its harness said
 	// went wrong in its last turn, such as a limit reached.
 	StartError string `json:"start_error,omitempty"`

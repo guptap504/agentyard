@@ -445,7 +445,7 @@ func TestAlreadyUp(t *testing.T) {
 			t.Errorf("%+v:\n got %q\nwant %q", c.l, got, c.want)
 		}
 	}
-	if got := namedHere("already blocked: it waits for your answer: agentyard open web", "web", "far"); !strings.HasSuffix(got, "agentyard open web@far") {
+	if got := broker.OnHost("already blocked: it waits for your answer: agentyard open web", "web", "far"); !strings.HasSuffix(got, "agentyard open web@far") {
 		t.Errorf("on another machine: %q", got)
 	}
 }

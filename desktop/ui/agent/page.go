@@ -192,7 +192,7 @@ func (v *view) whyNot(agent string) {
 		}
 		text(app.OfAgent(a, agent, func(x *core.Agent) string {
 			switch {
-			case x.State != state.Error, ofLogin(x), reasonOf(x) == state.ReasonNoFolder, noRoom(x) != nil: // a note says it
+			case x.State != state.Error && x.State != state.Stopped, ofLogin(x), reasonOf(x) == state.ReasonNoFolder, noRoom(x) != nil: // a note says it
 				return ""
 			case below(x):
 				return ""
@@ -201,17 +201,20 @@ func (v *view) whyNot(agent string) {
 					return app.HarnessName(x.Harness) + " ended as it started" + rest
 				}
 				return x.StartError
-			case x.StateReason != nil:
+			case x.State == state.Error && x.StateReason != nil:
 				return strings.ReplaceAll(*x.StateReason, "_", " ")
 			}
 			return ""
 		}))
 		text(func() string {
 			o, x := a.Tabs(agent), a.Agent(agent)
-			if x != nil && x.State == state.Error && x.StartError != "" && !below(x) && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
+			if x != nil && (x.State == state.Error || x.State == state.Stopped) && x.StartError != "" && !below(x) && (!ofLogin(x) || strings.Contains(o.Error, x.StartError)) {
 				return "" // said above, or by a note, and what's here is an earlier try's
 			}
-			return strings.Replace(o.Error, "; agentyard log --agent "+agent+")", ")", 1) // its steps are below
+			if x != nil && x.Away && strings.Contains(o.Error, ": start failed: ") {
+				return "" // nobody knows how it is now: its machine isn't heard
+			}
+			return logHint.ReplaceAllLiteralString(o.Error, ")") // its steps are below
 		})
 		ui.DynamicOn(func() [2]string {
 			m := a.Snap.Get()
@@ -243,6 +246,10 @@ func (v *view) whyNot(agent string) {
 		})
 	})
 }
+
+// logHint ends an error that names the command for its agent's log, which for
+// one of another machine runs there.
+var logHint = regexp.MustCompile(`; (?:on \S+, )?agentyard log --agent \S+\)$`)
 
 // main is what the page's main button is for.
 type main struct {
@@ -299,7 +306,11 @@ func (v *view) roomNote(agent string) {
 		m := strings.Split(is, "\x00")
 		body := m[0] + " is free and " + x.Name + " needs about " + m[1] + " to start. Make room, then start it again."
 		if m[2] != "" {
-			body += " agentyard itself has " + m[2] + " that nothing uses: agentyard clean, in a terminal, shows and removes it."
+			on := ""
+			if h := app.Host(x.Card); h != "" {
+				on = " on " + h
+			}
+			body += " agentyard itself has " + m[2] + " that nothing uses: agentyard clean, in a terminal" + on + ", shows and removes it."
 		}
 		ui.Column().Style(kit.Wide, s.Margin(0, 0, 16, 0)).Children(func() {
 			kit.Note(kit.Warn, icon.TriangleAlert, "Not enough disk space on "+forms.Where(app.Host(x.Card)), body)

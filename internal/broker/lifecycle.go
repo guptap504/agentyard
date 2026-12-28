@@ -550,6 +550,11 @@ func (b *Broker) SpawnAttempt(addr string) (n int, spawning bool, failure string
 	}
 	if strings.HasPrefix(a.failure, startFailed) {
 		failure = a.failure
+	} else if a.block.ID == "" && !a.relaunch && (a.launchErr != "" || a.launchExit != "") {
+		// Its harness ended at launch, before anyone saw its window.
+		if l := b.liveOf(a, b.clk.Now()); l.State == state.Error && l.StartError != "" {
+			failure = startFailed + l.StartError
+		}
 	}
 	return a.spawns, a.spawning, failure
 }

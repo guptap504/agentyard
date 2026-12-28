@@ -907,6 +907,15 @@ func About(s core.Snapshot, x core.Agent) string {
 	return ""
 }
 
+// Trouble is why an agent doesn't run, or what its last turn ended with, on
+// its machine or another ("": nothing's wrong, or nobody said).
+func Trouble(x core.Agent) string {
+	if x.State != state.Error && x.State != state.Stopped {
+		return ""
+	}
+	return kit.Calm(cut(x.StartError, 500))
+}
+
 // RunsOn is an agent's harness and model; model stands for an unset one.
 func RunsOn(x core.Agent, model string) string {
 	if x.Model != nil && *x.Model != "" {

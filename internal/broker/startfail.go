@@ -493,7 +493,7 @@ func (a *agent) startNote(now time.Time) string {
 	case f.permanent:
 		return "can't start: " + f.short
 	case now.Before(a.retryAfter):
-		return "its start failed; retrying in " + waitText(a.retryAfter.Sub(now).Round(time.Second))
+		return "its start failed (" + oneLine(f.msg, 120) + "); retrying in " + waitText(a.retryAfter.Sub(now).Round(time.Second))
 	}
 	return ""
 }
@@ -506,7 +506,12 @@ func (b *Broker) RetryText(addr string) string {
 	if a == nil || a.startFail == nil {
 		return ""
 	}
-	if f := a.startFail; f.permanent {
+	switch f := a.startFail; {
+	case f.step == progress.StepReady: // its harness ended at launch
+		return f.hint
+	case f.permanent && f.hint == "":
+		return "it isn't retried until that's fixed"
+	case f.permanent:
 		return "it isn't retried until that's fixed: " + f.hint
 	}
 	return "it tries again in " + waitText(a.startFail.retryIn) + "; agentyard log --agent " + addr

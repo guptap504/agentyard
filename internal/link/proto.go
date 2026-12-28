@@ -275,6 +275,12 @@ type StepParams struct {
 	// ticks only. Added later: an older host leaves it out, and an older
 	// dialer ignores it.
 	Bytes *StepBytes `json:"bytes,omitempty"`
+	// Of a step that failed or warns: what to do about it, and the state's
+	// reason (progress.DetailHint, "reason"). Msg has the error in the
+	// user's words; the whole of it, which may be a screenful, stays in the
+	// sender's log. Added later, as Bytes was.
+	Hint   string `json:"hint,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // StepBytes is progress.Bytes on the wire: done of total bytes, total 0

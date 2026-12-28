@@ -528,7 +528,7 @@ func (b *Broker) RemoteReply(host string, r RemoteReply) error {
 		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "why": t.Error}})
 		b.taskEvent(t.To, t, progress.StepTaskCancelled, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, t.Error), map[string]any{"host": host}, 0)
 	default:
-		t.Status, t.Error = wire.TaskFailed, or(r.Error, "failed on "+host)
+		t.Status, t.Error = wire.TaskFailed, or(OnHost(r.Error, strings.TrimSuffix(t.To, "@"+host), host), "failed on "+host)
 		b.audit(audit.Entry{Kind: "task_failed", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "why": t.Error}})
 		b.taskEvent(t.To, t, progress.StepTaskFailed, progress.Fail, fmt.Sprintf("%s from %s failed on %s: %s", t.ID, t.From, host, t.Error), map[string]any{progress.DetailError: t.Error, "host": host}, 0)
 	}
@@ -588,7 +588,7 @@ func (b *Broker) RemoteProgress(host, taskID, status, msg string) {
 	if t == nil || hostOf(t.To) != host || !t.open() {
 		return
 	}
-	t.remoteNote = msg
+	t.remoteNote = OnHost(msg, strings.TrimSuffix(t.To, "@"+host), host)
 	if status == wire.TaskWorking || status == wire.TaskSubmitted {
 		t.Status = status
 	}

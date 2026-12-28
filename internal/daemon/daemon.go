@@ -1171,10 +1171,13 @@ func (d *Daemon) Up(ctx context.Context, agents []string) (map[string]string, er
 		}
 		// Whoever asks, no start approves its repo spec (upRemote).
 		if err := d.control(ctx, host, "up", control.AgentsParams{Agents: names, By: control.ByAgent}, &res); err != nil {
+			for _, n := range names {
+				err = ofAgent(err, host, n)
+			}
 			return out, err
 		}
 		for n, v := range res.Agents {
-			out[n+"@"+host] = namedHere(v, n, host)
+			out[n+"@"+host] = broker.OnHost(v, n, host)
 		}
 	}
 	if len(agents) > 0 && len(here) == 0 {
@@ -1232,15 +1235,6 @@ func alreadyUp(agent string, st state.State, l registry.Live) string {
 	return msg
 }
 
-// namedHere is alreadyUp's answer from the agent's own machine, with the
-// agent named in its commands as it is on this one.
-func namedHere(msg, agent, host string) string {
-	for _, cmd := range []string{"open", "restart"} {
-		msg = strings.ReplaceAll(msg, "agentyard "+cmd+" "+agent, "agentyard "+cmd+" "+agent+"@"+host)
-	}
-	return msg
-}
-
 // Down stops every local agent (removed ones still running too), then the
 // daemon.
 func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
@@ -1273,7 +1267,7 @@ func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 // Stop stops one agent, a removed one still running too.
 func (d *Daemon) Stop(ctx context.Context, agent string) error {
 	if host, name, ok := d.remoteAgent(agent); ok {
-		return d.control(ctx, host, "stop", control.AgentParams{Agent: name}, &struct{}{})
+		return d.controlAgent(ctx, host, name, "stop", control.AgentParams{Agent: name}, &struct{}{})
 	}
 	if !d.Has(agent) {
 		_, err := d.specOf(agent)
@@ -1287,7 +1281,7 @@ func (d *Daemon) Restart(ctx context.Context, agent string) error {
 	if host, name, ok := d.remoteAgent(agent); ok {
 		d.Broker.TakeAgentAsk(agent)
 		p := control.AgentParams{Agent: name, By: control.ByAgent} // whoever asks, no restart approves its repo spec (upRemote)
-		return d.control(ctx, host, "restart", p, &struct{}{})
+		return d.controlAgent(ctx, host, name, "restart", p, &struct{}{})
 	}
 	if _, err := d.specOf(agent); err != nil {
 		return err
@@ -1418,7 +1412,10 @@ func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.Op
 	if !start && d.stateOf(ctx, agent) == state.Stopped {
 		return control.OpenResult{NotRunning: true}, nil
 	}
-	n0, _, _ := d.SpawnAttempt(agent)
+	n0, starting, _ := d.SpawnAttempt(agent)
+	if starting {
+		n0-- // a start under way is the one it waits for, whoever asked for it
+	}
 	d.Broker.Touch(agent, "open") // a person asked for it: idle_timeout no longer stops it
 	if start && d.stateOf(ctx, agent) == state.Stopped {
 		if err := d.Broker.UpFor(agent, progress.OpOpen); err != nil {
@@ -1451,7 +1448,7 @@ func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.Op
 			}
 			return res, nil
 		}
-		if n, spawning, failure := d.SpawnAttempt(agent); started && n > n0 && !spawning && failure != "" {
+		if n, spawning, failure := d.SpawnAttempt(agent); start && n > n0 && !spawning && failure != "" {
 			return control.OpenResult{}, fmt.Errorf("%s: %s (%s)", agent, failure, d.RetryText(agent))
 		}
 		if !start && d.stateOf(ctx, agent) == state.Stopped {

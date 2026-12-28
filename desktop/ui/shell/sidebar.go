@@ -201,6 +201,8 @@ func (sh *Shell) agent(addr string) {
 		switch {
 		case x.Attention != "":
 			return x.Attention
+		case app.Trouble(*x) != "":
+			return app.Trouble(*x)
 		case x.Path != nil:
 			return *x.Path
 		}

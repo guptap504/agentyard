@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"encoding/json"
+	"errors"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -23,6 +25,8 @@ type page struct {
 	find   string
 	closed bool
 	lost   bool // its process or the engine ended
+	asked  int  // calls (Call) so far
+	calls  map[int]func([]byte, error)
 }
 
 func (p *page) send(k wire.Command) {
@@ -93,12 +97,68 @@ func (p *page) Zoom(factor float64) {
 
 func (p *page) DevTools() { p.send(command(wire.DevTools, p.id)) }
 
+func (p *page) Call(method string, params []byte, done func([]byte, error)) {
+	if p.closed || p.lost {
+		p.e.o.Post(func() { done(nil, errGone) })
+		return
+	}
+	p.asked++
+	if p.calls == nil {
+		p.calls = map[int]func([]byte, error){}
+	}
+	p.calls[p.asked] = done
+	b, _ := json.Marshal(struct {
+		Method string          `json:"method"`
+		Params json.RawMessage `json:"params,omitempty"`
+	}{method, params})
+	k := command(wire.Tool, p.id)
+	k.ID, k.Text = p.asked, string(b)
+	p.send(k)
+}
+
+var errGone = errors.New("the page was closed, or its process ended")
+
+// told ends a call.
+func (p *page) told(ev wire.Event) {
+	done := p.calls[ev.ID]
+	if done == nil {
+		return
+	}
+	delete(p.calls, ev.ID)
+	if ev.Kind != "error" {
+		done([]byte(ev.Text), nil)
+		return
+	}
+	var why struct{ Message string }
+	if json.Unmarshal([]byte(ev.Text), &why) != nil || why.Message == "" {
+		why.Message = "the page refused"
+	}
+	done(nil, errors.New(why.Message))
+}
+
+// silent fails the calls that nothing answers any more.
+func (p *page) silent() {
+	calls := p.calls
+	p.calls = nil
+	for _, done := range calls {
+		p.e.o.Post(func() { done(nil, errGone) })
+	}
+}
+
+func (p *page) Awake(on bool) {
+	if p.view.awake != on && !p.closed {
+		p.view.awake = on
+		p.view.look()
+	}
+}
+
 func (p *page) Close() {
 	if p.closed {
 		return
 	}
 	p.send(command(wire.Close, p.id))
 	p.closed = true
+	p.silent()
 	p.view.close()
 	p.e.closed(p)
 }
@@ -109,6 +169,7 @@ func (p *page) gone(why string) {
 		return
 	}
 	p.lost = true
+	p.silent()
 	p.view.blank()
 	if p.o.OnGone != nil {
 		p.o.OnGone(why)
@@ -145,6 +206,8 @@ func (p *page) hear(ev wire.Event) {
 		p.popup(ev)
 	case wire.Gone:
 		p.gone(ev.Text)
+	case wire.Told:
+		p.told(ev)
 	case wire.Closed:
 		if o.OnClose != nil {
 			o.OnClose()

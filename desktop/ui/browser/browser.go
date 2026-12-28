@@ -7,8 +7,8 @@
 // and for a while the ones before it (memory.go). The others are a line in
 // the list, and load again when they're chosen.
 //
-// The engine is behind app.Engine. The user alone opens pages and signs in on
-// them: no agent has a way in here.
+// The engine is behind app.Engine. An agent opens pages here too, with its
+// browser_* tools (agent.go), and has no way to the user's.
 package browser
 
 import (
@@ -16,6 +16,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -54,6 +55,9 @@ func with(a *app.App, c clock) app.Feature {
 		Sheet:    b.sheet,
 		Start: func() {
 			b.look()
+			if b.ready.Peek() != noBrowser {
+				a.Core.Browse(b.serve)
+			}
 			app.On(a, func(e core.SnapshotChanged) { b.dropGone(e.Snapshot) })
 		},
 		Discard: func(agent string) { b.of(agent).clear() },
@@ -82,6 +86,7 @@ type browser struct {
 	asking *ui.Signal[*question]
 	naming *ui.Signal[*naming]
 	downs  *ui.Signal[[]*download] // of this run of the app, the newest first
+	turns  sync.Map                // of each agent's calls: one at a time (chan struct{})
 	ended  bool
 	swept  bool // the files of agents removed while the app was closed are gone
 }
@@ -329,7 +334,7 @@ func (b *browser) mayClose(agent string, done func()) {
 		s.stopFind()
 		b.update()
 	}
-	typed := slices.DeleteFunc(slices.Clone(s.all.Peek()), func(t *tab) bool { return !t.at.Peek().Edited })
+	typed := slices.DeleteFunc(slices.Clone(s.all.Peek()), func(t *tab) bool { return !t.at.Peek().Edited || t.proxy != "" })
 	if len(typed) == 0 {
 		end()
 		return

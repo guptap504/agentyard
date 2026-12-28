@@ -48,8 +48,9 @@ type Fake struct {
 	delay    map[string]chan struct{}
 	shells   int
 	SentNote string // what SendNow says of a message
-	gone     bool   // Down: no daemon
-	died     bool   // Kill: no daemon either
+	browse   func(context.Context, wire.BrowseCall) wire.BrowseAnswer
+	gone     bool // Down: no daemon
+	died     bool // Kill: no daemon either
 
 	// Gate, unless nil, is asked before each call is answered, and may wait
 	// or fail it. Set it before the app starts.
@@ -1173,6 +1174,22 @@ func (f *Fake) InstallBrowser(ctx context.Context, say func(string)) error {
 		m.Browser = cmp.Or(m.Browser, "156.0.35")
 		return nil
 	})
+}
+
+// Browse keeps do, for Do.
+func (f *Fake) Browse(ctx context.Context, do func(context.Context, wire.BrowseCall) wire.BrowseAnswer) error {
+	f.mu.Lock()
+	f.browse = do
+	f.mu.Unlock()
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Do has the app do an agent's browser tool; nil until it's there for them.
+func (f *Fake) Do() func(context.Context, wire.BrowseCall) wire.BrowseAnswer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.browse
 }
 
 // BrowserInstalled is Browser's, in a folder that isn't there.

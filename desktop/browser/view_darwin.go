@@ -52,6 +52,7 @@ type view struct {
 	scale float64
 	hz    int
 	shown bool
+	awake bool // it paints though nobody sees it (page.Awake)
 
 	pictures map[int32]uintptr // by number
 	order    [2][]int32        // the page's and the list's, oldest first
@@ -197,6 +198,10 @@ func (v *view) blank() {
 	v.order = [2][]int32{}
 }
 
+// unseenHz is how often a page that nobody sees paints, for an agent that
+// uses it.
+const unseenHz = 15
+
 // look tells the engine whether the page is seen, and how large.
 func (v *view) look() {
 	if v.p == nil {
@@ -204,8 +209,13 @@ func (v *view) look() {
 	}
 	w := send(v.v, "window")
 	const visible = 1 << 1 // NSWindowOcclusionStateVisible
-	shown := w != 0 && objc.Send[uint64](w, sel("occlusionState"))&visible != 0
-	if w != 0 {
+	seen := w != 0 && objc.Send[uint64](w, sel("occlusionState"))&visible != 0
+	shown := seen || v.awake
+	if !seen && v.awake && (v.hz != unseenHz || v.scale != 1) {
+		v.hz, v.scale = unseenHz, 1 // a quarter of the pixels
+		v.p.send(v.p.shape(wire.Size))
+	}
+	if w != 0 && (seen || !v.awake) {
 		size := objc.Send[rect](v.v, sel("bounds"))
 		scale, hz := objc.Send[float64](w, sel("backingScaleFactor")), 60
 		if s := send(w, "screen"); s != 0 && has(s, "maximumFramesPerSecond") {

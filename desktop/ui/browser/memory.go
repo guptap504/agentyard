@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 // page isn't closed while it plays sound, has something typed in it that
 // wasn't sent, waits for an answer or downloads a file.
 //
-// It's one rule for all agents' pages. A pane that isn't on screen has none
+// It's one rule for all agents' browsers; the pages that an agent opened
+// itself have theirs (agent.go). A pane that isn't on screen has none
 // there: its page is one of the last.
 const (
 	keepLast = 2
@@ -34,6 +36,13 @@ type page struct {
 	asked     int  // questions since the user last loaded it
 	quiet     bool // the user wants no more of them
 	over      bool // it ended, or was closed
+
+	// Of an agent's own (agent.go):
+	proxy   string       // what it goes through
+	visit   *visit       // the call under way
+	doze    func()       // stops the wait to have it rest
+	stuck   bool         // the last call took too long
+	refused map[int]bool // downloads
 }
 
 // load loads a tab's page, unless it is, or is empty, or ended on screen.
@@ -41,7 +50,7 @@ func (b *browser) load(t *tab) {
 	if t.live.Peek() != nil || t.empty() || t.gone.Peek() != "" {
 		return
 	}
-	x := &page{t: t, fresh: true, left: b.clock.now()}
+	x := &page{t: t, fresh: true, left: b.clock.now(), proxy: t.proxy}
 	made, err := b.a.Engine().NewPage(b.options(x, t.at.Peek().URL))
 	if err != nil {
 		if b.look(); b.ready.Peek() == "" {
@@ -75,6 +84,9 @@ func (t *tab) leave() {
 
 // holds says that a page isn't to be closed.
 func (x *page) holds() bool {
+	if x.own() {
+		return x.visit != nil || x.loads > 0
+	}
 	at := x.t.at.Peek()
 	return at.Audible || at.Edited || x.loads > 0 || len(x.questions) > 0
 }
@@ -99,14 +111,20 @@ func (b *browser) tidy() {
 	}
 	slices.SortStableFunc(idle, func(x, y *page) int { return y.left.Compare(x.left) })
 	var next time.Duration
-	n := 0
+	n, own := 0, 0
 	for _, x := range idle {
 		left := keepFor - now.Sub(x.left)
-		if left <= 0 || n >= keepLast && !x.fresh {
+		if x.own() {
+			left = ownFor - now.Sub(x.left)
+		}
+		if left <= 0 || !x.fresh && (x.own() && own >= keepOwn || !x.own() && n >= keepLast) {
 			b.free(x.t)
 			continue
 		}
-		if !x.fresh { // the tabs opened behind each get to load once, for their titles
+		switch { // the tabs opened behind each get to load once, for their titles
+		case x.own():
+			own++
+		case !x.fresh:
 			n++
 		}
 		if next == 0 || left < next {
@@ -166,9 +184,12 @@ func (b *browser) unhook(x *page) {
 // options are what the engine tells of a page, and asks.
 func (b *browser) options(x *page, url string) app.PageOptions {
 	a := b.a
-	// on runs fn for the page's tab while it has one.
+	own := ""
+	if x.own() {
+		own = x.t.s.agent
+	}
 	return app.PageOptions{
-		URL: url, Dark: a.Dark.Peek(),
+		URL: url, Dark: a.Dark.Peek(), Own: own, Proxy: x.proxy,
 		OnState: func(at app.PageState) { x.state(at) },
 		OnIcon: func(png []byte) {
 			if x.t != nil {
@@ -210,6 +231,11 @@ func (b *browser) options(x *page, url string) app.PageOptions {
 		OnDownload: func(d app.Download) { b.download(x, d) },
 		Ask:        func(q app.PageQuestion, answer func(bool, string, string)) { b.asks(x, q, answer) },
 		Files: func(title string, multiple, folder bool, answer func([]string)) {
+			if x.visit != nil {
+				x.visit.note("The page asked for a file to upload, which can't be given here.")
+				answer(nil)
+				return
+			}
 			app.Go(a, func() ([]string, error) {
 				if folder {
 					dir, err := a.Sys.PickFolder(title, "")
@@ -288,17 +314,24 @@ func (b *browser) opened(x *page, url string, behind bool, adopt func(app.PageOp
 		return
 	}
 	s := x.t.s
+	if x.own() && len(s.owned()) >= maxOwn {
+		return
+	}
 	if !web(url) {
 		url = ""
 	}
 	t := s.newTab(app.PageState{URL: url}, x.t.folder.Peek())
-	n := &page{t: t, fresh: true, left: b.clock.now()}
+	t.proxy = x.proxy
+	n := &page{t: t, fresh: true, left: b.clock.now(), proxy: x.proxy}
 	made := adopt(b.options(n, url))
 	if made == nil {
 		return
 	}
 	s.insert(t, x.t)
 	b.made(n, made)
+	if x.visit != nil {
+		x.visit.note(fmt.Sprintf("It opened a new tab, %d.", t.id))
+	}
 	if behind || b.on != x.t {
 		s.save()
 		b.tidy()

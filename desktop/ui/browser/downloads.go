@@ -35,8 +35,23 @@ func (d *download) set(now app.Download) {
 
 // download takes how a page's download goes.
 func (b *browser) download(x *page, now app.Download) {
+	if x.refused[now.ID] {
+		return
+	}
 	all := b.downs.Peek()
 	i := slices.IndexFunc(all, func(d *download) bool { return d.x == x && d.at.Peek().ID == now.ID })
+	if i < 0 && x.own() && (x.visit != nil || x.t == nil || x.t != b.on) { // it's nothing the user did
+		if x.refused == nil {
+			x.refused = map[int]bool{}
+		}
+		if x.refused[now.ID] = true; x.visit != nil {
+			x.visit.note(fmt.Sprintf("The page started to download %q, which was stopped: get files with a tool of your machine's.", cut(kit.Visible(now.Name), 200)))
+		}
+		if !ended(now) && now.Cancel != nil {
+			now.Cancel()
+		}
+		return
+	}
 	if i < 0 {
 		b.ids++
 		d := &download{x: x, n: b.ids, at: ui.NewSignalFunc(app.Download{}, same)}

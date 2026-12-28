@@ -56,6 +56,11 @@ type Page interface {
 	Zoom(factor float64)
 	// DevTools shows Chromium's developer tools, in a window of their own.
 	DevTools()
+	// Call makes a call of the DevTools protocol, of a page with Own: params
+	// and the result are its JSON. done runs once, on the main thread.
+	Call(method string, params []byte, done func(result []byte, err error))
+	// Awake has the page paint, and so take part, though it isn't on screen.
+	Awake(on bool)
 	// Close frees the page and its processes. Nothing is told after it.
 	Close()
 }
@@ -92,6 +97,10 @@ type PageState struct {
 type PageOptions struct {
 	URL  string // http, https or about:blank
 	Dark bool   // what the page is told the user prefers
+	// Own names the agent whose page it is, "" for the user's: it shares its
+	// cookies with that agent's others alone, and gets everything through
+	// Proxy (name:secret@host:port).
+	Own, Proxy string
 
 	OnState func(PageState) // each time something of it changed
 	OnIcon  func(png []byte)

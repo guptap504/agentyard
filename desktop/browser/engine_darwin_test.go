@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	linger, leave = 50*time.Millisecond, 300*time.Millisecond
+	linger, leave, longest = 50*time.Millisecond, 300*time.Millisecond, 1<<20
 	os.Exit(m.Run())
 }
 
@@ -66,6 +66,12 @@ func standIn(how, data string) {
 				os.Exit(3)
 			}
 			_ = out.Encode(wire.Event{Ev: wire.Changed, Page: k.Page, State: &wire.State{URL: k.URL, Title: "seen"}})
+		case k.Do == wire.Tool && strings.Contains(k.Text, "good"):
+			_ = out.Encode(wire.Event{Ev: wire.Told, Page: k.Page, ID: k.ID, Text: k.Text})
+		case k.Do == wire.Tool && strings.Contains(k.Text, "bad"):
+			_ = out.Encode(wire.Event{Ev: wire.Told, Page: k.Page, ID: k.ID, Kind: "error", Text: `{"message":"no such thing"}`})
+		case k.Do == wire.Tool && strings.Contains(k.Text, "huge"):
+			_ = out.Encode(wire.Event{Ev: wire.Told, Page: k.Page, ID: k.ID, Text: strings.Repeat("x", 3<<20)})
 		case k.Do == wire.Quit && how != "hangs":
 			time.Sleep(50 * time.Millisecond)
 			note("end")
@@ -202,4 +208,45 @@ func TestHangs(t *testing.T) {
 	if d := time.Since(begin); d > time.Second {
 		t.Error("quitting took", d)
 	}
+}
+
+// Each call of a page's is answered once, also when the page or its engine
+// ends first.
+func TestCalls(t *testing.T) {
+	w := newWorld(t, "fine")
+	p, state, gone := w.open("https://a.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" })
+	var said []string
+	call := func(p app.Page, method string) {
+		p.Call(method, []byte(`{"a":1}`), func(b []byte, err error) { said = append(said, fmt.Sprint(string(b), err)) })
+	}
+	hear := func(want ...string) {
+		t.Helper()
+		w.until("answered", func() bool { return len(said) >= len(want) })
+		for i, s := range want {
+			if !strings.Contains(said[i], s) {
+				t.Errorf("said %q, not %q", said[i], s)
+			}
+		}
+		said = nil
+	}
+	call(p, "good")
+	call(p, "bad")
+	hear(`{"method":"good","params":{"a":1}}`, "no such thing")
+	q, _, _ := w.open("https://b.dev")
+	call(q, "silent")
+	q.Close()
+	call(q, "late")
+	hear("its process ended", "its process ended")
+	// A line that's too long ends the engine, which would wait for it to be
+	// read; the next page has another.
+	call(p, "silent")
+	call(p, "huge")
+	hear("its process ended", "its process ended")
+	if !strings.Contains(*gone, "can't be read") {
+		t.Error(*gone)
+	}
+	_, state, _ = w.open("https://c.dev")
+	w.until("loaded again", func() bool { return state.Title == "seen" })
+	w.e.Close()
 }

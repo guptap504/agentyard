@@ -154,3 +154,11 @@ func free(dir, name string, taken func(path string) bool) string {
 		}
 	}
 }
+
+// account splits a proxy's address, name:secret@host:port.
+func account(proxy string) (who, at string) {
+	if i := strings.LastIndex(proxy, "@"); i >= 0 {
+		return proxy[:i], proxy[i+1:]
+	}
+	return "", proxy
+}

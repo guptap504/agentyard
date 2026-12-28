@@ -27,6 +27,8 @@ type toolDef struct {
 	// lost is what to do when the connection died mid-call. taskID is the
 	// agentyard task id, if the call learnt one.
 	lost func(taskID string) string
+	// result is what the model gets of the broker's answer (nil: its JSON).
+	result func(raw json.RawMessage) *mcp.CallToolResult
 }
 
 var (

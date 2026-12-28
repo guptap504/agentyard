@@ -29,6 +29,7 @@ import (
 // fakeLocal is a daemon: it runs each task it's given for a while, then
 // replies; it counts how often each task ran and each reply arrived.
 type fakeLocal struct {
+	app  bool // one with a browser is open here
 	name string
 	m    *Manager
 	work func(id string) time.Duration // how long a task runs (default 0)
@@ -153,6 +154,15 @@ func (f *fakeLocal) Step(host string, p StepParams) {
 
 func (f *fakeLocal) Control(ctx context.Context, host string, p ControlParams) (any, error) {
 	return map[string]string{"opened": string(p.Params), "for": host}, nil
+}
+
+func (f *fakeLocal) Browse(_ context.Context, host string, c wire.BrowseCall) (wire.BrowseAnswer, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.app {
+		return wire.BrowseAnswer{}, ErrNoApp
+	}
+	return wire.BrowseAnswer{Text: f.name + " opened " + c.Params.URL + " for " + c.Agent + " of " + host}, nil
 }
 
 func (f *fakeLocal) Login(_ context.Context, host string, p LoginParams) (LoginResult, error) {
@@ -1190,5 +1200,27 @@ func TestNoiseFromAMachineThatLeft(t *testing.T) {
 	})
 	if !strings.Contains(e, "not as agentyard does (1 lines") {
 		t.Errorf("%q", e)
+	}
+}
+
+// An agent's browser is in an app on a computer that dials its host: the one
+// that has it open does the call, and the dialee is never asked.
+func TestBrowseOnlyInTheDialersApp(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	ctx, c := context.Background(), wire.BrowseCall{Agent: "web", Method: wire.MethodBrowserOpen, Params: wire.BrowseParams{URL: "https://x.test"}}
+	if _, _, err := p.b.Browse(ctx, "", c); !errors.Is(err, ErrNoApp) {
+		t.Errorf("with no app open: %v", err)
+	}
+	for _, l := range []*fakeLocal{p.la, p.lb} {
+		l.mu.Lock()
+		l.app = true
+		l.mu.Unlock()
+	}
+	if r, from, err := p.b.Browse(ctx, "elsewhere", c); err != nil || from != "a" || r.Text != "a opened https://x.test for web of b" {
+		t.Errorf("%+v from %q: %v", r, from, err)
+	}
+	if _, _, err := p.a.Browse(ctx, "", c); !errors.Is(err, ErrNoApp) {
+		t.Errorf("a got the browser of the host it dials: %v", err)
 	}
 }

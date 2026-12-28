@@ -40,6 +40,7 @@ const (
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
 	OpCanvas  Op = "canvas"         // the agent drew on its canvas (canvas_write)
+	OpBrowser Op = "browser"        // the agent opened a page in its browser (browser_open)
 	OpPorts   Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
 )
 
@@ -138,6 +139,8 @@ const (
 	// Op canvas: the agent changed its canvas. Detail has "version",
 	// "added", "updated" and "deleted" (counts).
 	StepCanvas = "canvas"
+	// StepBrowser is a page an agent opened: its url in Detail.
+	StepBrowser = "browser"
 )
 
 // Well-known Detail keys.
@@ -236,7 +239,7 @@ func (e Event) Final() bool {
 // building its template), rather than news about tasks, state, a stop,
 // its tabs, its use of SSH keys, its canvas or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpPorts
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpBrowser && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's

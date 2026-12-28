@@ -45,6 +45,9 @@ type Local interface {
 	// of its own: this host's, if it forwards its logins to that one
 	// (hosts.<host>.forward_login).
 	Login(ctx context.Context, host string, p LoginParams) (LoginResult, error)
+	// Browse has this host's app do an agent's browser tool, for a host this
+	// one dials (ErrNoApp: none is open).
+	Browse(ctx context.Context, host string, c wire.BrowseCall) (wire.BrowseAnswer, error)
 	// Forwards is whether this host forwards its logins to host, one it
 	// dials; Forwarding that host, which dialled in, says whether it does.
 	Forwards(host string) bool
@@ -818,6 +821,39 @@ func (m *Manager) process(s *session, msg *wire.Message) {
 			}
 			s.respond(msg.ID, res)
 		}()
+	case MethodBrowse:
+		if !msg.IsRequest() {
+			return
+		}
+		var c wire.BrowseCall
+		if err := msg.DecodeParams(&c); err != nil {
+			s.respondErr(msg.ID, err.(*wire.Error))
+			return
+		}
+		if !s.dialed {
+			s.respondErr(msg.ID, Refused("%s has a browser only for a host it dials itself, and %s dialled in", m.o.Self(), host))
+			return
+		}
+		m.mu.Lock()
+		base := m.ctx
+		m.mu.Unlock()
+		go func() {
+			ctx, cancel := context.WithTimeout(base, browseWait)
+			defer cancel()
+			res, err := m.o.Local.Browse(ctx, host, c)
+			if err != nil {
+				var we *wire.Error
+				if !errors.As(err, &we) {
+					we = &wire.Error{Code: wire.CodeToolError, Message: err.Error()}
+					if errors.Is(err, ErrNoApp) {
+						we.Code = CodeNoApp
+					}
+				}
+				s.respondErr(msg.ID, we)
+				return
+			}
+			s.respond(msg.ID, res)
+		}()
 	case MethodTask, MethodCancel, MethodReply, MethodKill:
 		m.durable(s, host, msg)
 	default:
@@ -1441,6 +1477,54 @@ func (m *Manager) Login(ctx context.Context, only string, lp LoginParams) (Login
 		return LoginResult{}, "", fmt.Errorf("%w (%s)", ErrAway, strings.Join(errs, "; "))
 	}
 	return LoginResult{}, "", errors.New(strings.Join(errs, "; "))
+}
+
+// browseWait is how long the app of a dialer may take over a call.
+const browseWait = 100 * time.Second
+
+// ErrNoApp: no app with a browser is open where it was looked for.
+var ErrNoApp = errors.New("no agentyard app with a browser is open")
+
+// Browse asks the hosts that dialled this one, first the one named, to have
+// their app do an agent's browser tool: the one that has an app open does it,
+// and is returned with the answer. Without any the error is ErrNoApp.
+func (m *Manager) Browse(ctx context.Context, first string, c wire.BrowseCall) (wire.BrowseAnswer, string, error) {
+	m.mu.Lock()
+	in := map[string]*session{}
+	for name, p := range m.peers {
+		if s := p.cur; s != nil && !s.dialed {
+			in[name] = s
+		}
+	}
+	m.mu.Unlock()
+	names := slices.Sorted(maps.Keys(in))
+	slices.SortStableFunc(names, func(x, y string) int {
+		switch first {
+		case x:
+			return -1
+		case y:
+			return 1
+		}
+		return 0
+	})
+	for _, name := range names {
+		msg, err := in[name].call(ctx, MethodBrowse, c)
+		if err != nil { // it may have done it
+			return wire.BrowseAnswer{}, "", fmt.Errorf("the link to the user's computer went down: %w", err)
+		}
+		if msg.Error != nil {
+			if msg.Error.Code == CodeNoApp || msg.Error.Code == wire.CodeMethodNotFound {
+				continue
+			}
+			return wire.BrowseAnswer{}, "", errors.New(msg.Error.Message)
+		}
+		var a wire.BrowseAnswer
+		if err := json.Unmarshal(msg.Result, &a); err != nil {
+			return a, "", err
+		}
+		return a, name, nil
+	}
+	return wire.BrowseAnswer{}, "", ErrNoApp
 }
 
 // ForwardsChanged tells the hosts this one dials whether it forwards its

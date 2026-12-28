@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // logPrinter renders audit entries as sentences for a person at a
@@ -317,6 +318,17 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 			s += ", approved by you as " + t
 		}
 		return s, "34"
+	case "browser":
+		s := "opened " + detailStr(d, "url") + " in its browser"
+		switch do := detailStr(d, "do"); {
+		case do != "":
+			s = "used a page in its browser (" + strings.ReplaceAll(do, "_", " ") + ")"
+		case detailStr(d, "tool") == wire.MethodBrowserRead:
+			s = "read a page in its browser"
+		case detailStr(d, "tool") == wire.MethodBrowserRun:
+			s = "ran JavaScript on a page in its browser"
+		}
+		return s + reason(d, "error"), "2"
 	case "canvas_write":
 		return detailStr(d, "did"), "2"
 	case "port_opened", "port_closed", "forward_opened", "forward_closed":

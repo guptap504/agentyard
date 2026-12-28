@@ -17,7 +17,8 @@ type Command struct {
 	Hz    int     `json:",omitempty"` // the display's
 	// open: Own names whose page it is, if not the user's: it shares cookies
 	// and sign-ins with that one's others alone, until the engine ends, and
-	// reaches everything, this computer too, through Proxy (host:port).
+	// reaches everything, this computer too, through Proxy
+	// (name:secret@host:port).
 	Own   string `json:",omitempty"`
 	Proxy string `json:",omitempty"`
 
@@ -139,6 +140,10 @@ const (
 	Composed   = "composed"
 	Told       = "told" // what tool gave: Text is its result, or with Kind "error" that
 )
+
+// MaxTold is how large a call's result may be, in bytes; a larger one is an
+// error. As JSON in a line of JSON it's up to twice as long.
+const MaxTold = 24 << 20
 
 // State is what a page is at.
 type State struct {

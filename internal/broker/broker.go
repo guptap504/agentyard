@@ -35,6 +35,7 @@ import (
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // Checkpointer records a project folder before an inbound task (§4.2).
@@ -158,6 +159,9 @@ type Config struct {
 	// are read (nil: sshagent.KnownHostsFiles of UserHome).
 	SSHAgent      func() string
 	SSHKnownHosts []string
+
+	// Browse has the user's app do an agent's browser tool (nil: none can).
+	Browse func(ctx context.Context, c wire.BrowseCall) (wire.BrowseAnswer, error)
 
 	VM  driver.VM
 	Rex driver.Rex

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -59,7 +60,7 @@ func (e *engine) NewPage(o app.PageOptions) (app.Page, error) {
 	e.last++
 	p := e.page(e.last, o)
 	k := p.shape(wire.Open)
-	k.URL = o.URL
+	k.URL, k.Own, k.Proxy = o.URL, o.Own, o.Proxy
 	e.run.send(k)
 	return p, nil
 }
@@ -263,7 +264,7 @@ func (r *process) life(program, framework, data string) error {
 	crash.Go(func() { r.write(in, stop) })
 	crash.Go(func() { r.frames(port) })
 	lines := bufio.NewScanner(out)
-	lines.Buffer(nil, 64<<20)
+	lines.Buffer(nil, longest)
 	room := make(chan struct{}, events)
 	for lines.Scan() {
 		var ev wire.Event
@@ -275,6 +276,11 @@ func (r *process) life(program, framework, data string) error {
 			<-room
 			r.e.hear(r, ev)
 		})
+	}
+	if err := lines.Err(); err != nil { // it would wait forever for its next line to be read
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("it said something that can't be read: %w", err)
 	}
 	err = cmd.Wait()
 	if err != nil && said.last() != "" {

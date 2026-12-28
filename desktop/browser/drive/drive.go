@@ -115,16 +115,9 @@ func Text(ctx context.Context, p Page, from int) (string, error) {
 
 // Picture is what the page looks like, as a JPEG no larger than a model sees.
 func Picture(ctx context.Context, p Page) ([]byte, error) {
-	const most = 1568 // pixels on the longer side
-	var size struct {
-		CSSVisualViewport struct{ PageX, PageY, ClientWidth, ClientHeight float64 }
-	}
-	if err := p.Call(ctx, "Page.getLayoutMetrics", nil, &size); err != nil {
+	v, err := seen(ctx, p)
+	if err != nil {
 		return nil, err
-	}
-	v := size.CSSVisualViewport
-	if v.ClientWidth < 1 || v.ClientHeight < 1 {
-		return nil, errors.New("the page has no size")
 	}
 	// A picture has the screen's own pixels, two in a point on many.
 	var screen struct{ Result struct{ Value float64 } }
@@ -133,8 +126,8 @@ func Picture(ctx context.Context, p Page) ([]byte, error) {
 	}
 	dense := max(screen.Result.Value, 0.1)
 	var r struct{ Data []byte }
-	err := p.Call(ctx, "Page.captureScreenshot", m{"format": "jpeg", "quality": 75, "clip": m{
-		"x": v.PageX, "y": v.PageY, "width": v.ClientWidth, "height": v.ClientHeight, "scale": min(1, most/max(v.ClientWidth, v.ClientHeight)) / dense}}, &r)
+	err = p.Call(ctx, "Page.captureScreenshot", m{"format": "jpeg", "quality": 75, "clip": m{
+		"x": v.PageX, "y": v.PageY, "width": v.ClientWidth, "height": v.ClientHeight, "scale": 1 / v.shrunk() / dense}}, &r)
 	return r.Data, err
 }
 
@@ -355,4 +348,34 @@ func Wait(ctx context.Context, p Page, text string, most time.Duration) error {
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
+}
+
+// Place is where a point of Picture's is on the page.
+func Place(ctx context.Context, p Page, x, y float64) (float64, float64, error) {
+	v, err := seen(ctx, p)
+	if err != nil {
+		return 0, 0, err
+	}
+	if x < 0 || y < 0 || x*v.shrunk() > v.ClientWidth || y*v.shrunk() > v.ClientHeight {
+		return 0, 0, fmt.Errorf("the page is %.0f by %.0f in its picture: %.0f, %.0f isn't in it", v.ClientWidth/v.shrunk(), v.ClientHeight/v.shrunk(), x, y)
+	}
+	return x * v.shrunk(), y * v.shrunk(), nil
+}
+
+// viewport is the part of a page that's seen.
+type viewport struct{ PageX, PageY, ClientWidth, ClientHeight float64 }
+
+// shrunk is how many of the page's pixels are one of the picture's.
+func (v viewport) shrunk() float64 {
+	const most = 1568 // pixels on the longer side
+	return max(1, max(v.ClientWidth, v.ClientHeight)/most)
+}
+
+func seen(ctx context.Context, p Page) (viewport, error) {
+	var size struct{ CSSVisualViewport viewport }
+	err := p.Call(ctx, "Page.getLayoutMetrics", nil, &size)
+	if v := size.CSSVisualViewport; err == nil && (v.ClientWidth < 1 || v.ClientHeight < 1) {
+		err = errors.New("the page has no size")
+	}
+	return size.CSSVisualViewport, err
 }

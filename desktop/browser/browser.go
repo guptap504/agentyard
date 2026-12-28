@@ -36,6 +36,8 @@ var ( // tests shorten them
 	linger = 10 * time.Second
 	// leave is how long one that was told to end may take.
 	leave = 8 * time.Second
+	// longest is the longest line that it may say: twice wire.MaxTold, and some.
+	longest = 64 << 20
 )
 
 // events are how many of an engine's events may wait for the main thread

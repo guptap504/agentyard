@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"strings"
+	"time"
 	"unsafe"
 
 	c "github.com/guptap504/agentyard/desktop/browser/cef"
@@ -30,10 +32,11 @@ func (e *engine) context(own, proxy string) (c.P, error) {
 		}
 		e.contexts[own] = x
 	}
+	_, at := account(proxy)
 	if x.proxy != proxy {
 		for name, v := range map[string]c.P{
 			// Chromium goes to this computer directly unless told not to.
-			"proxy": dictionary(map[string]string{"mode": "fixed_servers", "server": proxy, "bypass_list": "<-loopback>"}),
+			"proxy": dictionary(map[string]string{"mode": "fixed_servers", "server": at, "bypass_list": "<-loopback>"}),
 			// Calls and data channels would go around the proxy.
 			"webrtc.ip_handling_policy": value(func(v c.P) {
 				c.WithString("disable_non_proxied_udp", func(s c.P) { c.Call(v, c.CefValue_SetString, s) })
@@ -53,9 +56,33 @@ func (e *engine) context(own, proxy string) (c.P, error) {
 	return c.AddRef(x.at), nil
 }
 
+// signIn gives an agent's proxy its name and secret. One that refuses them
+// asks again.
+func (e *engine) signIn(p *page, callback c.P) {
+	defer c.Release(callback)
+	x := e.contexts[p.own]
+	if x == nil {
+		return
+	}
+	if now := time.Now(); now.Sub(x.since) > 10*time.Second {
+		x.since, x.asked = now, 0
+	}
+	if x.asked++; x.asked > 100 { // it isn't the proxy any more
+		c.Call(callback, c.CefAuthCallback_Cancel)
+		return
+	}
+	who, _ := account(x.proxy)
+	name, secret, _ := strings.Cut(who, ":")
+	c.WithString(name, func(n c.P) {
+		c.WithString(secret, func(s c.P) { c.Call(callback, c.CefAuthCallback_Cont, n, s) })
+	})
+}
+
 type context struct {
 	at    c.P
 	proxy string
+	since time.Time // of the sign-ins counted in asked
+	asked int
 }
 
 func value(set func(v c.P)) c.P {
@@ -134,6 +161,10 @@ func (e *engine) watching() c.P {
 			return 0
 		}
 		delete(p.calls, int(id))
+		if size > wire.MaxTold {
+			e.tell(wire.Event{Ev: wire.Told, Page: p.id, ID: to, Kind: "error", Text: `{"message":"that's too much at once: read the page as text, or pick out what you need with a script"}`})
+			return 0
+		}
 		ev := wire.Event{Ev: wire.Told, Page: p.id, ID: to, Text: string(c.Bytes(result, int(size)))}
 		if ok == 0 {
 			ev.Kind = "error"

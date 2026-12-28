@@ -58,6 +58,7 @@ const (
 	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
 	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
 	MethodLogin     = "login"      // request, to the dialer only: a login of its, or an agent's API key kept there (forward_login)
+	MethodBrowse    = "browse"     // request, to the dialer only: its app does an agent's browser tool
 	MethodForwards  = "forwards"   // request, from the dialer only: whether it forwards its logins here
 )
 
@@ -70,6 +71,7 @@ const (
 	CodeUnknownHost = -32003 // hello refused: the dialer isn't under hosts: here
 	CodeRefused     = -32004 // ACL, guardrail, unknown agent
 	CodeTooLarge    = -32005
+	CodeNoApp       = -32006 // browse: no app that could is open there
 )
 
 // Retryable reports whether an error answer leaves the message queued.

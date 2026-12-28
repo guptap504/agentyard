@@ -187,6 +187,9 @@ type Backend interface {
 	// machine and check it, if it isn't there; say gets each step, and how a
 	// download goes, in plain words. It ends with ctx.
 	InstallBrowser(ctx context.Context, say func(string)) error
+	// Browse has do do the agents' browser tools, each call in a goroutine of
+	// its own, until ctx ends or the daemon goes away.
+	Browse(ctx context.Context, do func(context.Context, wire.BrowseCall) wire.BrowseAnswer) error
 	// BrowserInstalled is the engine that a browser starts with now: its
 	// folder, which holds browsercheck.Framework, and version. It's from disk,
 	// and quick.

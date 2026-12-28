@@ -29,6 +29,9 @@ const (
 
 const rowHeight = 30
 
+// ownPage says what an agent's page is.
+const ownPage = "The agent's own page: you see what it does there, and can use it too. It has cookies of its own, so you aren't signed in here."
+
 // side is the list of the tabs.
 func (t *tabs) side() {
 	rows := ui.NewMemoFunc(t.rows, slices.Equal[[]row])
@@ -56,6 +59,9 @@ func (t *tabs) side() {
 		list.Select(t.at).RowHeight(rowHeight).RowLabel(func(r row) string {
 			if r.f != nil {
 				return r.f.name.Get() + ", folder"
+			}
+			if r.t.proxy != "" {
+				return r.t.name() + ", the agent's"
 			}
 			return r.t.name()
 		}).OnActivate(t.activate).RowStyle(s.Of(s.Padding(0), s.Radius(8))).SelectionColor(kit.AccentHalf).SelectionTextColor(s.Palette.Text).
@@ -301,6 +307,9 @@ func (t *tabs) tabRow(x *tab, el ui.Element) {
 			}
 		})
 		ui.Text(x.name).Style(kit.Grow, kit.One)
+		if x.proxy != "" {
+			ui.Icon(icon.Bot).Style(kit.I14, kit.Muted).Label("The agent's").Tooltip(ownPage)
+		}
 		ui.Show(func() bool { return x.asks.Get() && !shown() }, func() {
 			ui.Icon(icon.CircleHelp).Style(kit.I14, s.TextColor(kit.Amber)).Label("Asks something").Tooltip("The page asks something: show it to answer")
 		})

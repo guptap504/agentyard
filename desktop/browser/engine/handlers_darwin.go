@@ -420,7 +420,9 @@ func (e *engine) requests() c.P {
 			what = "A proxy wants a name and a password."
 		}
 		e.post(func() {
-			if p := e.of(b); p != nil {
+			if p := e.of(b); p != nil && proxy != 0 && p.own != "" {
+				e.signIn(p, callback)
+			} else if p != nil {
 				e.ask(p, callback, wire.Event{Ev: wire.Asks, Kind: "login", From: fmt.Sprintf("%s:%d", from, port), Text: what})
 			} else {
 				c.Release(callback)

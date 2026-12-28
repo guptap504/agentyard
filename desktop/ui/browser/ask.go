@@ -29,6 +29,10 @@ func (b *browser) asks(x *page, q app.PageQuestion, reply func(bool, string, str
 		reply(false, "", "")
 		return
 	}
+	if x.visit != nil {
+		x.visit.asked(q, reply)
+		return
+	}
 	q.From = cut(kit.Visible(q.From), 200)
 	n := &question{PageQuestion: q, x: x, reply: reply, text: ui.NewSignal(q.First), secret: ui.NewSignal(""), quiet: ui.NewSignal(false), more: x.asked > 0}
 	if q.Kind != "leave" && q.Kind != "login" {

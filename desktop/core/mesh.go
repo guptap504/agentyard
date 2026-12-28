@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -209,6 +210,17 @@ func (c *Core) InstallBrowser(ctx context.Context, say func(string)) error {
 	defer context.AfterFunc(c.ctx, cancel)()
 	defer c.forceRefresh() // Machines has its version now
 	return c.b.InstallBrowser(ctx, say)
+}
+
+// Browse has do do the agents' browser tools from now on, each call in a
+// goroutine of its own.
+func (c *Core) Browse(do func(context.Context, wire.BrowseCall) wire.BrowseAnswer) {
+	crash.Go(func() {
+		for c.ctx.Err() == nil {
+			_ = c.b.Browse(c.ctx, do) // the daemon went, or isn't there yet
+			c.sleep(c.every.eventsRetry, nil)
+		}
+	})
 }
 
 // BrowserInstalled is the engine to start the browser with now: its folder,

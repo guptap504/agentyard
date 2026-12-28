@@ -75,6 +75,9 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 	if wire.IsCanvas(method) {
 		return b.canvasCall(caller, method, params)
 	}
+	if wire.IsBrowser(method) {
+		return b.browserCall(ctx, caller, method, params)
+	}
 	return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
 }
 

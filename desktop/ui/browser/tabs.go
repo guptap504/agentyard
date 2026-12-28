@@ -39,6 +39,9 @@ type tabs struct {
 	take    *ui.Signal[place] // what's to have the keyboard next
 	version int               // of its file
 	due     bool              // it's to be written soon
+
+	mine *folder // of the agent's own tabs, while it has some (agent.go)
+	last *tab    // the one of them it used last
 }
 
 // tab is one: a page, loaded or not.
@@ -47,6 +50,7 @@ type tab struct {
 	s      *tabs
 	folder *ui.Signal[*folder] // nil outside of them
 	from   *tab                // the one that opened it
+	proxy  string              // of the agent's own, what it goes through; "" is the user's
 	// at is what's known of the page, loaded or not; URL is "" for an empty
 	// tab.
 	at   *ui.Signal[app.PageState]
@@ -192,13 +196,13 @@ func calm(title string) string { return cut(kit.Calm(title), 300) }
 // saved is what its file is to have; false when there's nothing to keep.
 func (s *tabs) saved() (saved, bool) {
 	v := saved{Agent: s.agent, Tabs: []savedTab{}, Icons: map[string][]byte{}, Shown: -1, Hidden: s.hidden.Peek(), Width: s.width.Peek()}
-	folders := s.folders.Peek()
+	folders := slices.DeleteFunc(slices.Clone(s.folders.Peek()), func(f *folder) bool { return f == s.mine })
 	for _, f := range folders {
 		v.Folders = append(v.Folders, savedFolder{Name: f.name.Peek(), Closed: !f.open.Peek()})
 	}
 	for _, t := range s.all.Peek() {
 		at := t.at.Peek()
-		if !web(at.URL) || len(at.URL) > maxURL {
+		if t.proxy != "" || !web(at.URL) || len(at.URL) > maxURL {
 			continue
 		}
 		x := savedTab{URL: at.URL, Title: at.Title, Folder: slices.Index(folders, t.folder.Peek()) + 1}
@@ -377,7 +381,7 @@ func (s *tabs) close(ts ...*tab) {
 	}
 	all := s.all.Peek()
 	for _, t := range ts {
-		if i := slices.Index(all, t); i >= 0 && !t.empty() {
+		if i := slices.Index(all, t); i >= 0 && !t.empty() && t.proxy == "" {
 			at := t.at.Peek()
 			s.closed = append(s.closed, closedTab{app.PageState{URL: at.URL, Title: at.Title}, t.png, t.folder.Peek(), i})
 		}
@@ -391,6 +395,7 @@ func (s *tabs) close(ts ...*tab) {
 		}
 	}
 	s.all.Set(all)
+	s.noOwn()
 	if next != was {
 		s.show(next)
 		return
@@ -401,7 +406,7 @@ func (s *tabs) close(ts ...*tab) {
 
 // closeMany closes several, after asking when text typed in one is lost.
 func (s *tabs) closeMany(ts []*tab) {
-	typed := slices.DeleteFunc(slices.Clone(ts), func(t *tab) bool { return !t.at.Peek().Edited })
+	typed := slices.DeleteFunc(slices.Clone(ts), func(t *tab) bool { return !t.at.Peek().Edited || t.proxy != "" })
 	if len(typed) == 0 {
 		s.close(ts...)
 		return

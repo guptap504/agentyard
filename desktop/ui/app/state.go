@@ -529,6 +529,9 @@ func (a *App) ShowPane(agent string, p Pane) {
 	a.Show(View{Agent, agent})
 }
 
+// Beside opens a pane among an agent's tabs, and leaves what's on screen.
+func (a *App) Beside(agent string, p Pane) { a.openPane(agent, p) }
+
 func (a *App) openPane(agent string, p Pane) {
 	if !slices.Contains(a.PeekTabs(agent).Panes, p) {
 		a.set(agent, func(o *Open) { o.Panes = append(slices.Clone(o.Panes), p) })

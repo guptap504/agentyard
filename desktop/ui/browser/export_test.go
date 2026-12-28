@@ -17,3 +17,10 @@ const (
 	KeepLast, KeepFor = keepLast, keepFor
 	SaveAfter         = saveAfter
 )
+
+// Hurry makes agents' calls give up soon.
+func Hurry(step, stuck time.Duration) (back func()) {
+	s, u := stepWait, stuckFor
+	stepWait, stuckFor = step, stuck
+	return func() { stepWait, stuckFor = s, u }
+}

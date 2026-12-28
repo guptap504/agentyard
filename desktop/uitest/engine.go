@@ -92,6 +92,9 @@ type Page struct {
 	Zoomed  float64
 	Focuses int
 	Closed  bool
+	Hangs   bool                                                 // Call gets no answer
+	Woken   bool                                                 // Awake
+	Calls   func(method, params string) (result []byte, e error) // what Call gets
 
 	engine *Engine
 	past   []string // where it was, and may go again
@@ -185,6 +188,20 @@ func (p *Page) Find(text string, back bool) {
 }
 func (p *Page) Zoom(factor float64) { p.did("zoom"); p.Zoomed = factor }
 func (p *Page) DevTools()           { p.did("devtools") }
+
+// Call answers a DevTools call as Calls says, or with nothing.
+func (p *Page) Call(method string, params []byte, done func([]byte, error)) {
+	if p.Hangs {
+		return
+	}
+	b, err := []byte("{}"), error(nil)
+	if p.Calls != nil {
+		b, err = p.Calls(method, string(params))
+	}
+	p.engine.post(func() { done(b, err) })
+}
+
+func (p *Page) Awake(on bool) { p.Woken = on }
 
 // Close lets go of the page's view, and with it of the window it was in.
 func (p *Page) Close() { p.did("close"); p.Closed, p.el = true, ui.Element{} }

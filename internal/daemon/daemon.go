@@ -156,6 +156,7 @@ func AuditFile(dir string) string { return filepath.Join(dir, "audit.db") }
 // Daemon is a running daemon: control.Daemon plus control.Lifecycle.
 type Daemon struct {
 	*broker.Broker
+	browse  browseHub  // agents' browsers (browse.go)
 	rex     driver.Rex // the Rex server agents run on (its own, or a test's)
 	rexAddr string     // its address
 	rexSup  *rex.Own   // keeps it running (nil with test drivers)
@@ -389,7 +390,7 @@ func Run(ctx context.Context, o Options) error {
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
-		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar,
+		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()

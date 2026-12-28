@@ -21,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/versions"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // harnessesOf fills in what m offers of the harnesses: each one, which
@@ -189,6 +190,20 @@ func (b *uiBackend) InstallBrowser(ctx context.Context, say func(string)) error 
 		return errors.New("the daemon here is older than this app: agentyard daemon restart")
 	}
 	return err
+}
+
+func (b *uiBackend) Browse(ctx context.Context, do func(context.Context, wire.BrowseCall) wire.BrowseAnswer) error {
+	src, err := b.env.Dial(ctx, b.env.dir())
+	if err != nil {
+		return err
+	}
+	c, ok := src.(interface {
+		Browse(context.Context, func(context.Context, wire.BrowseCall) wire.BrowseAnswer) error
+	})
+	if !ok {
+		return progress.ErrUnsupported
+	}
+	return c.Browse(ctx, do)
 }
 
 func (b *uiBackend) BrowserInstalled() (dir, version string, ok bool) {

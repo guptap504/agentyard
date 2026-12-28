@@ -991,6 +991,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 				cancel() // whoever asked is gone
 			}
 		}))
+	case MethodBrowse, MethodBrowsed:
+		return handleBrowse(ctx, d, m, w)
 	case MethodModels:
 		ml, ok := d.(ModelLister)
 		if !ok {

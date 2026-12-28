@@ -131,6 +131,11 @@ func (e *engine) tool(p *page, k wire.Command) {
 		refuse("not a call")
 		return
 	}
+	if call.Method == wire.Console {
+		b, _ := json.Marshal(p.console)
+		e.tell(wire.Event{Ev: wire.Told, Page: p.id, ID: k.ID, Text: string(b)})
+		return
+	}
 	if !calls[call.Method] {
 		refuse(call.Method + " isn't for agents' pages")
 		return

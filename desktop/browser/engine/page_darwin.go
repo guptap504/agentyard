@@ -22,19 +22,20 @@ type page struct {
 	hz    int
 	shown bool
 
-	state  wire.State
-	told   wire.State
-	hover  string
-	tip    string
-	frames map[string]int // what watch.js said, by frame
-	list   [4]int32       // where the open drop-down is
-	of     [2]pictures    // the page's, and its drop-down's
-	find   string
-	found  bool        // find is at a match
-	own    string      // whose page it is, "" for the user's
-	sent   int         // messages of the DevTools protocol
-	calls  map[int]int // the app's number of each that waits
-	watch  c.P         // what hears the answers, while it lives
+	state   wire.State
+	told    wire.State
+	hover   string
+	tip     string
+	frames  map[string]int // what watch.js said, by frame
+	list    [4]int32       // where the open drop-down is
+	of      [2]pictures    // the page's, and its drop-down's
+	find    string
+	found   bool        // find is at a match
+	own     string      // whose page it is, "" for the user's
+	sent    int         // messages of the DevTools protocol
+	calls   map[int]int // the app's number of each that waits
+	watch   c.P         // what hears the answers, while it lives
+	console console     // of the document it shows, of an agent's page
 }
 
 func (e *engine) settings(p *page) (window, browser c.P) {

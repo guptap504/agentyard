@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/internal/crash"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // New is the browser's engine, or nil on a computer that can't have it.
@@ -233,7 +234,7 @@ func (r *process) life(program, framework, data string) error {
 		return err
 	}
 	defer port.CloseListen()
-	cmd := exec.Command(program, "run", "--framework", framework, "--data", data, "--port", name)
+	cmd := sys.Command(program, "run", "--framework", framework, "--data", data, "--port", name)
 	cmd.Env = environment()
 	in, err := cmd.StdinPipe()
 	if err != nil {

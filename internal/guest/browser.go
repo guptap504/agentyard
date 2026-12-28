@@ -31,9 +31,9 @@ func browserTools() []toolDef {
 			}, "url"), false, false),
 		def(wire.MethodBrowserRead, "Read a page in your browser",
 			"Read the page as it is now. The outline has the [numbers] browser_act takes; a number stays the same while its element is there. "+
-				"text is only the words, for articles; picture is what it looks like.",
+				"text is only the words, for articles; picture is what it looks like; console is what its scripts logged, with errors.",
 			obj(map[string]any{
-				"as":   enum("outline (default), text or picture.", "outline", "text", "picture"),
+				"as":   enum("outline (default), text, picture or console.", "outline", "text", "picture", "console"),
 				"from": whole("Where to read on in a long one, as the answer says."),
 				"tab":  tab,
 			}), true, false),

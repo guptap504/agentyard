@@ -26,7 +26,7 @@ type BrowseParams struct {
 
 	URL string `json:"url,omitempty"` // browser_open
 
-	As   string `json:"as,omitempty"`   // browser_read: outline (default), text or picture
+	As   string `json:"as,omitempty"`   // browser_read: outline (default), text, picture or console
 	From int    `json:"from,omitempty"` // of a long one, where to read on
 
 	// browser_act: Do is what; On the number of what it's done to, as

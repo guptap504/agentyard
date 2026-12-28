@@ -10,9 +10,9 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/sys"
 	"go/format"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -54,7 +54,7 @@ func main() {
 		for i, n := range names {
 			fmt.Fprintf(&src, "static int s%d[sizeof(struct %s)];\n", i, n)
 		}
-		c := exec.Command("clang", "-target", target, "-x", "c", "-I", cef, "-w", "-fsyntax-only", "-ferror-limit=0", "-Xclang", "-fdump-record-layouts", "-")
+		c := sys.Command("clang", "-target", target, "-x", "c", "-I", cef, "-w", "-fsyntax-only", "-ferror-limit=0", "-Xclang", "-fdump-record-layouts", "-")
 		var o, e bytes.Buffer
 		c.Stdin, c.Stdout, c.Stderr = strings.NewReader(src.String()), &o, &e
 		err := c.Run()

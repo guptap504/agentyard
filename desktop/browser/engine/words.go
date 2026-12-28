@@ -162,3 +162,36 @@ func account(proxy string) (who, at string) {
 	}
 	return "", proxy
 }
+
+// console is what a page's scripts and Chromium said in its console: the last
+// maxLines of it.
+type console struct {
+	Lines []string
+	Lost  int // lines before those
+	Wrong int // errors, those lost too
+}
+
+const maxLines, maxLine = 200, 1000
+
+// add takes a line; level is CEF's cef_log_severity_t.
+func (o *console) add(level int, text, from string, line int) {
+	kind := ""
+	switch {
+	case level >= 4:
+		kind = "error: "
+		o.Wrong++
+	case level == 3:
+		kind = "warning: "
+	}
+	if len(text) > maxLine {
+		text = strings.ToValidUTF8(text[:maxLine], "") + "…"
+	}
+	if from != "" && len(from) <= 300 {
+		text += fmt.Sprintf(" (%s:%d)", from, line)
+	}
+	if len(o.Lines) == maxLines {
+		o.Lines = append(o.Lines[:0:0], o.Lines[1:]...)
+		o.Lost++
+	}
+	o.Lines = append(o.Lines, kind+text)
+}

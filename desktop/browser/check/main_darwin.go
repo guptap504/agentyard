@@ -18,7 +18,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -31,6 +30,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/browser"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 var null = rect{math.Inf(1), math.Inf(1), 0, 0}
@@ -283,7 +283,7 @@ func site() http.Handler {
 
 // running says whether the engine that keeps its profile in data does.
 func running(data string) bool {
-	out, _ := exec.Command("ps", "-axww", "-o", "command").Output()
+	out, _ := sys.Command("ps", "-axww", "-o", "command").Output()
 	return strings.Contains(string(out), data)
 }
 

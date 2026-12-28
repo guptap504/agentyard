@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestProblem(t *testing.T) {
@@ -79,5 +80,21 @@ func TestWeb(t *testing.T) {
 		if web(address) != want {
 			t.Errorf("web(%q) is %v", address, !want)
 		}
+	}
+}
+
+func TestConsole(t *testing.T) {
+	var o console
+	o.add(2, "hello", "http://a.dev/x.js", 3)
+	o.add(3, "careful", "", 0)
+	o.add(4, strings.Repeat("é", 600), strings.Repeat("d", 400), 1)
+	if len(o.Lines) != 3 || o.Lines[0] != "hello (http://a.dev/x.js:3)" || o.Lines[1] != "warning: careful" || !strings.HasPrefix(o.Lines[2], "error: é") || len(o.Lines[2]) > maxLine+20 || !utf8.ValidString(o.Lines[2]) || o.Wrong != 1 {
+		t.Errorf("%+v", o)
+	}
+	for range 500 {
+		o.add(4, "again", "", 0)
+	}
+	if len(o.Lines) != maxLines || o.Lost != 303 || o.Wrong != 501 {
+		t.Error(len(o.Lines), o.Lost, o.Wrong)
 	}
 }

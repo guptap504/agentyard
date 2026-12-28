@@ -134,8 +134,10 @@ func (v *visit) do(ctx context.Context) (text string, picture []byte, err error)
 			text, err = drive.Text(ctx, v, p.From)
 		case "picture":
 			picture, err = drive.Picture(ctx, v)
+		case "console":
+			text, _, err = drive.Console(ctx, v)
 		default:
-			err = errors.New("as is outline, text or picture")
+			err = errors.New("as is outline, text, picture or console")
 		}
 	case wire.MethodBrowserRun:
 		if strings.TrimSpace(p.Script) == "" {
@@ -154,7 +156,29 @@ func (v *visit) do(ctx context.Context) (text string, picture []byte, err error)
 	default:
 		err = errors.New("the app is older than " + v.call.Method)
 	}
+	if err == nil && p.As != "console" {
+		err = v.errors(ctx)
+	}
 	return text, picture, err
+}
+
+// errors tells of new ones in the page's console.
+func (v *visit) errors(ctx context.Context) error {
+	_, n, err := drive.Console(ctx, v)
+	if err != nil {
+		return err
+	}
+	return v.main(ctx, func() error {
+		x := v.t.live.Peek()
+		if x == nil {
+			return nil
+		}
+		if n > x.wrong {
+			v.note(fmt.Sprintf("%s in the page's console: browser_read as console has them.", kit.Plural(n-x.wrong, "new error")))
+		}
+		x.wrong = n // fewer once it went to another page
+		return nil
+	})
 }
 
 // start finds the page, and has it be loaded and awake.

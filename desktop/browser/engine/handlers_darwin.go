@@ -244,6 +244,7 @@ func (e *engine) loads() c.P {
 		// The frame's new document reports for itself.
 		if c.CallBool(frame, c.CefFrame_IsMain) {
 			clear(p.frames)
+			p.console = console{}
 		} else {
 			delete(p.frames, c.Take(c.Call(frame, c.CefFrame_GetIdentifier)))
 		}
@@ -319,7 +320,9 @@ func (e *engine) display() c.P {
 		return 1
 	})
 	c.On(h, c.CefDisplayHandler_OnConsoleMessage, func(_, b c.P, level int32, text, from c.P, line int32) uintptr {
-		c.Release(b)
+		if p := e.of(b); p != nil && p.own != "" {
+			p.console.add(int(level), c.GoString(text), c.GoString(from), int(line))
+		}
 		return 1 // not in the log
 	})
 	return h

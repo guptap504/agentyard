@@ -42,6 +42,7 @@ type page struct {
 	visit   *visit       // the call under way
 	doze    func()       // stops the wait to have it rest
 	stuck   bool         // the last call took too long
+	wrong   int          // errors in its console that the agent was told of
 	refused map[int]bool // downloads
 }
 

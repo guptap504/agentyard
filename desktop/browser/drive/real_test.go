@@ -298,3 +298,36 @@ func TestReal(t *testing.T) {
 		t.Error("after it:", got, err)
 	}
 }
+
+// The console has what the page logged and what went wrong, as text.
+func TestRealConsole(t *testing.T) {
+	r := start(t)
+	ctx, stop := context.WithTimeout(t.Context(), 40*time.Second)
+	defer stop()
+	if err := Wait(ctx, r, "important", 20*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	_, before, err := Console(ctx, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, r, `console.log("plain", 5); console.warn("careful"); console.error("bad"); setTimeout(() => { throw new Error("thrown") }); 1`); err != nil {
+		t.Fatal(err)
+	}
+	var lines string
+	var wrong int
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end) && wrong < before+2; time.Sleep(20 * time.Millisecond) {
+		if lines, wrong, err = Console(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Log("\n" + lines)
+	if wrong != before+2 {
+		t.Errorf("%d errors, %d before", wrong, before)
+	}
+	for _, yes := range []string{"plain 5", "warning: careful", "error: bad", "Error: thrown"} {
+		if !strings.Contains(lines, yes) {
+			t.Errorf("it doesn't say %q", yes)
+		}
+	}
+}

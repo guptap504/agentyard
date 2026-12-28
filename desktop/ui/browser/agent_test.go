@@ -60,6 +60,8 @@ func tree(p *uitest.Page, called *[]string) {
 			return b, nil
 		case "Runtime.evaluate":
 			return []byte(`{"result":{"type":"number","value":42}}`), nil
+		case "agentyard.console":
+			return []byte(`{"Lines":["error: no such file"],"Lost":5,"Wrong":2}`), nil
 		case "DOM.focus":
 			return nil, errors.New("Element is not focusable")
 		}
@@ -92,11 +94,22 @@ func TestAnAgentsPages(t *testing.T) {
 	}
 	var called []string
 	tree(p, &called)
+	told := ""
 	if a := r.asAgent(wire.MethodBrowserRead, wire.BrowseParams{}); !strings.Contains(a.Text, "[7]") || !strings.Contains(a.Text, "Buy") {
 		t.Errorf("read: %+v", a)
+	} else {
+		told += a.Text
 	}
 	if a := r.asAgent(wire.MethodBrowserRun, wire.BrowseParams{Script: "6*7"}); !strings.HasSuffix(a.Text, "\n\n42") {
 		t.Errorf("run: %+v", a)
+	} else {
+		told += a.Text
+	}
+	if a := r.asAgent(wire.MethodBrowserRead, wire.BrowseParams{As: "console"}); !strings.Contains(a.Text, "… 5 lines before these\nerror: no such file") {
+		t.Errorf("console: %+v", a)
+	}
+	if n := strings.Count(told, "2 new errors in the page's console"); n != 1 {
+		t.Errorf("told %d times of the errors", n)
 	}
 	for _, bad := range []struct {
 		method string
@@ -105,7 +118,7 @@ func TestAnAgentsPages(t *testing.T) {
 	}{
 		{wire.MethodBrowserOpen, wire.BrowseParams{URL: "file:///etc/passwd"}, "only web addresses"},
 		{wire.MethodBrowserRead, wire.BrowseParams{Tab: 9999}, "you have no tab 9999, only"},
-		{wire.MethodBrowserRead, wire.BrowseParams{As: "video"}, "outline, text or picture"},
+		{wire.MethodBrowserRead, wire.BrowseParams{As: "video"}, "outline, text, picture or console"},
 		{wire.MethodBrowserRun, wire.BrowseParams{}, "script is empty"},
 		{wire.MethodBrowserAct, wire.BrowseParams{Do: "dance"}, "do is one of click"},
 		{wire.MethodBrowserAct, wire.BrowseParams{Do: "click"}, "click needs on"},

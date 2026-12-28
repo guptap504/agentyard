@@ -141,6 +141,10 @@ const (
 	Told       = "told" // what tool gave: Text is its result, or with Kind "error" that
 )
 
+// Console is a call that the engine answers itself: what the console of the
+// page has, as {"Lines", "Lost", "Wrong"}.
+const Console = "agentyard.console"
+
 // MaxTold is how large a call's result may be, in bytes; a larger one is an
 // error. As JSON in a line of JSON it's up to twice as long.
 const MaxTold = 24 << 20

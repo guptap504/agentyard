@@ -26,7 +26,7 @@ func TestMain(m *testing.M) {
 			panic(err)
 		}
 	}
-	linger, leave, longest = 50*time.Millisecond, 300*time.Millisecond, 1<<20
+	linger, leave, longest = 50*time.Millisecond, 5*time.Second, 1<<20
 	os.Exit(m.Run())
 }
 
@@ -198,6 +198,8 @@ func TestBroken(t *testing.T) {
 }
 
 func TestHangs(t *testing.T) {
+	defer func(d time.Duration) { leave = d }(leave)
+	leave = 300 * time.Millisecond
 	w := newWorld(t, "hangs")
 	p, state, _ := w.open("https://a.dev")
 	w.until("loaded", func() bool { return state.Title == "seen" })

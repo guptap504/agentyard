@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"strings"
 )
 
@@ -143,4 +144,24 @@ func short(s string) string {
 		return string(r[:200]) + "…"
 	}
 	return s
+}
+
+// Console is what the page's scripts said in its console, the errors that
+// Chromium added too, and how many of them all are errors.
+func Console(ctx context.Context, p Page) (lines string, wrong int, err error) {
+	var r struct {
+		Lines       []string
+		Lost, Wrong int
+	}
+	if err := p.Call(ctx, wire.Console, nil, &r); err != nil {
+		return "", 0, err
+	}
+	if len(r.Lines) == 0 {
+		return "The console is empty.", 0, nil
+	}
+	lines = strings.Join(r.Lines, "\n")
+	if r.Lost > 0 {
+		lines = fmt.Sprintf("… %d lines before these\n", r.Lost) + lines
+	}
+	return lines, r.Wrong, nil
 }

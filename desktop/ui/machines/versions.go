@@ -160,7 +160,7 @@ func (f *feature) version(host string, v versions.Status, m *forms.Machine) {
 			for _, c := range v.Choices {
 				o := kit.Option{Value: c, Label: "Stay on " + harness.Plain(c)}
 				if c == v.Version && !v.Kept {
-					o.Detail = "the one agents use now"
+					o.Detail = "the one in use now"
 				}
 				out = append(out, o)
 			}

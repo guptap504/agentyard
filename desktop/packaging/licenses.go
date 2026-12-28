@@ -51,7 +51,11 @@ func licenses(goos, goarch string) ([]byte, error) {
 		}
 	}
 	modules := map[string]string{} // by path and version: the folder
-	for _, p := range []struct{ dir, pkg string }{{".", "."}, {"..", "./cmd/agentyard"}} {
+	from := []struct{ dir, pkg string }{{".", "."}, {"..", "./cmd/agentyard"}}
+	if goos == "darwin" {
+		from = append(from, struct{ dir, pkg string }{".", "./browser/engine"})
+	}
+	for _, p := range from {
 		if err := listModules(p.dir, p.pkg, goos, goarch, modules); err != nil {
 			return nil, err
 		}

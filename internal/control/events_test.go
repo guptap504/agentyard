@@ -225,3 +225,62 @@ func TestEventsReplayResetReload(t *testing.T) {
 		t.Errorf("old daemon: %v", err)
 	}
 }
+
+// installer is a daemon that installs the browser, in steps.
+type installer struct {
+	*fakeDaemon
+	run func(ctx context.Context, sink progress.Sink) error
+}
+
+func (d installer) InstallBrowser(ctx context.Context, sink progress.Sink) error {
+	return d.run(ctx, sink)
+}
+
+// Its steps come before the answer, on the same connection, and it ends when
+// whoever asked goes away.
+func TestInstallBrowser(t *testing.T) {
+	why := errors.New("no room")
+	ended := make(chan error, 1)
+	d := installer{&fakeDaemon{}, func(_ context.Context, sink progress.Sink) error {
+		sink.Emit(progress.Event{Agent: "setup", Step: "browser", Status: progress.Start, Msg: "downloading"})
+		sink.Emit(progress.Event{Agent: "setup", Step: "browser", Status: progress.Info, Msg: "downloading", Bytes: &progress.Bytes{Done: 1, Total: 2}})
+		return why
+	}}
+	c, err := Dial(t.Context(), serveDaemon(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []progress.Event
+	if err := c.InstallBrowser(t.Context(), func(e progress.Event) { got = append(got, e) }); err == nil || err.Error() != why.Error() {
+		t.Error(err)
+	}
+	if len(got) != 2 || got[0].Msg != "downloading" || got[1].Bytes == nil || got[1].Bytes.Total != 2 {
+		t.Errorf("%+v", got)
+	}
+	d.run = func(ctx context.Context, sink progress.Sink) error {
+		for ctx.Err() == nil {
+			sink.Emit(progress.Event{Msg: "x"})
+			time.Sleep(time.Millisecond)
+		}
+		ended <- ctx.Err()
+		return ctx.Err()
+	}
+	if c, err = Dial(t.Context(), serveDaemon(t, d)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := c.InstallBrowser(ctx, func(progress.Event) { cancel() }); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Error("it goes on")
+	}
+	if c, err = Dial(t.Context(), serveDaemon(t, &fakeDaemon{})); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.InstallBrowser(t.Context(), nil); err == nil || err.Error() != "unknown method install_browser" {
+		t.Errorf("an older daemon: %v", err)
+	}
+}

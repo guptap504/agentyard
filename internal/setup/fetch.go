@@ -152,11 +152,29 @@ func untarGzWith(file, dst string, rename func(string) string) error {
 	if err != nil {
 		return err
 	}
+	return untarTo(zr, dst, rename)
+}
+
+// untarXzWith is untarGzWith for a .tar.xz.
+func untarXzWith(file, dst string, rename func(string) string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	zr, err := xz.NewReader(bufio.NewReaderSize(f, 1<<20))
+	if err != nil {
+		return err
+	}
+	return untarTo(zr, dst, rename)
+}
+
+func untarTo(r io.Reader, dst string, rename func(string) string) error {
 	tmp := dst + ".new"
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
-	if err := untar(tar.NewReader(zr), rename, tmp); err != nil {
+	if err := untar(tar.NewReader(r), rename, tmp); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}

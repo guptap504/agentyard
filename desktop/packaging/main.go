@@ -17,7 +17,8 @@
 // The key is AGENTYARD_SIGNING_KEY (key.go); without it nothing is signed.
 // What ships beside the app, by platform:
 //
-//	macOS    Contents/MacOS/agentyard (the command), Contents/Resources/…
+//	macOS    Contents/MacOS/agentyard (the command) and agentyard-browser
+//	         (the browser's engine program), Contents/Resources/…
 //	Windows  agentyard.exe beside agentyard-gui.exe
 //	Linux    agentyard beside agentyard-gui
 //
@@ -45,7 +46,8 @@ import (
 const (
 	dist    = "dist"
 	release = dist + "/release"
-	program = "agentyard" // the command
+	program = "agentyard"         // the command
+	browser = "agentyard-browser" // runs the browser pane's engine (browser/engine)
 	version = "github.com/guptap504/agentyard/internal/cli.Version"
 )
 
@@ -127,7 +129,7 @@ func buildOne(ver, target, keyEnv string) error {
 	}
 	defer os.RemoveAll(res)
 	for _, s := range shipped(goos, goarch) {
-		bin, err := command(ver, s.goos, s.goarch)
+		bin, err := command(s.name, ver, s.goos, s.goarch)
 		if err != nil {
 			return err
 		}
@@ -162,16 +164,19 @@ func buildOne(ver, target, keyEnv string) error {
 	return collect(ver, goos, goarch)
 }
 
-type shippedCommand struct{ path, goos, goarch string }
+type shippedCommand struct{ name, path, goos, goarch string }
 
-// shipped is every build of the command that an app holds, by its path among
-// the app's files: its own, those of the VMs and Linux machines, and the
-// Windows one, but none twice.
+// shipped is every program that an app holds, by its path among the app's
+// files: the command's own build, those of the VMs and Linux machines, and
+// the Windows one, but none twice; and the browser's, where there is one.
 func shipped(goos, goarch string) []shippedCommand {
-	list := []shippedCommand{{program + exe(goos), goos, goarch}}
+	list := []shippedCommand{{program, program + exe(goos), goos, goarch}}
+	if goos == "darwin" {
+		list = append(list, shippedCommand{browser, browser, goos, goarch})
+	}
 	for _, p := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}} {
 		if p != [2]string{goos, goarch} {
-			list = append(list, shippedCommand{filepath.Join(p[0]+"-"+p[1], program+exe(p[0])), p[0], p[1]})
+			list = append(list, shippedCommand{program, filepath.Join(p[0]+"-"+p[1], program+exe(p[0])), p[0], p[1]})
 		}
 	}
 	return list
@@ -184,9 +189,10 @@ func exe(goos string) string {
 	return ""
 }
 
-// command builds the agentyard command for one platform, once per run.
-func command(ver, goos, goarch string) (string, error) {
-	out := filepath.Join(dist, "command", goos+"-"+goarch, program+exe(goos))
+// command builds a program that ships beside the app (the agentyard command,
+// or the browser's) for one platform, once per run.
+func command(name, ver, goos, goarch string) (string, error) {
+	out := filepath.Join(dist, "command", goos+"-"+goarch, name+exe(goos))
 	if built[out] {
 		return out, nil
 	}
@@ -196,10 +202,13 @@ func command(ver, goos, goarch string) (string, error) {
 	}
 	c := sys.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs, "./cmd/agentyard")
 	c.Dir = ".."
+	if name == browser {
+		c.Args[len(c.Args)-1], c.Dir = "./browser/engine", "."
+	}
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	if err := c.Run(); err != nil {
-		return "", fmt.Errorf("building the command for %s/%s: %w", goos, goarch, err)
+		return "", fmt.Errorf("building %s for %s/%s: %w", name, goos, goarch, err)
 	}
 	built[out] = true
 	return out, nil

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -53,6 +54,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if d.gvisor() != "" && d.Broker.RunsGVisor() {
 				used[spec.GVisorTool] = nil
 			}
+			if _, _, ok := setup.BrowserInstalled(d.o.Dir); ok {
+				used[setup.Browser] = nil // one that runs is seen as it's removed
+			}
 			return used
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
@@ -61,6 +65,8 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				return setup.InstallSmolvm(ctx, so, rep, version)
 			case spec.GVisorTool:
 				return setup.InstallGVisor(ctx, so, rep, version)
+			case setup.Browser:
+				return setup.InstallBrowser(ctx, so, rep, version)
 			}
 			if isDevTool(name) {
 				return dev.install(ctx, rep, name, version)
@@ -85,6 +91,12 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				more = []string{working, d.anyTemplate("*.smolmachine")}
 			case spec.GVisorTool:
 				more = []string{d.gvisor(), d.anyTemplate("*.rootfs")}
+			case setup.Browser:
+				program, err := browsercheck.Program()
+				if err != nil {
+					return versions.Result{}, err
+				}
+				more = []string{program}
 			}
 			if isDevTool(name) {
 				opts, err := dev.try(ctx, name, bin)
@@ -102,6 +114,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin, more...)
 			d.log.Debug("tried "+bin, "said", said)
+			if name == setup.Browser && err == nil && res.Failed == "" {
+				err = setup.PassBrowser(bin)
+			}
 			return res, err
 		},
 		Hold: func(name string) string {
@@ -111,6 +126,10 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				why = smolvmcheck.Hold(d.anyTemplate("*.smolmachine"), d.o.Dir)
 			case spec.GVisorTool:
 				why = gvisorcheck.Hold(d.anyTemplate("*.rootfs"), d.o.Dir)
+			case setup.Browser:
+				if _, err := browsercheck.Program(); err != nil {
+					why = err.Error()
+				}
 			}
 			if why != "" {
 				return why
@@ -134,6 +153,7 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 					_, _ = d.useRex(d.ctx, setup.RexInUse())
 				}
 				d.logSpecChange(d.Broker.Refresh())
+				d.keepBrowser(d.ctx)
 			}()
 		},
 		Prune: func(name string, keep []string) {
@@ -143,6 +163,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				return
 			case spec.GVisorTool:
 				setup.RemoveGVisor(d.ctx, so, keep)
+				return
+			case setup.Browser:
+				setup.RemoveBrowsers(d.ctx, so, keep)
 				return
 			}
 			if isDevTool(name) {
@@ -228,6 +251,11 @@ func (d *Daemon) onVersions(ctx context.Context, method string, p control.Versio
 	}
 	if d.versions == nil {
 		return fmt.Errorf("agentyard on %s isn't set up yet", config.AbbrevPath(filepath.Clean(d.o.Dir), d.o.UserHome))
+	}
+	if p.Harness == setup.Browser { // asking for it doesn't install it
+		if _, _, ok := setup.BrowserInstalled(d.o.Dir); !ok {
+			return errNoBrowserYet
+		}
 	}
 	return here(d.versions)
 }

@@ -200,6 +200,22 @@ func (c *Core) UseVersion(host, harness, version string) error {
 	return err
 }
 
+// InstallBrowser downloads the browser pane's engine onto this machine and
+// checks that it works here, unless that was done; say (or nil) gets each
+// step in plain words, on another goroutine. It ends with ctx, or the app.
+func (c *Core) InstallBrowser(ctx context.Context, say func(string)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(c.ctx, cancel)()
+	defer c.forceRefresh() // Machines has its version now
+	return c.b.InstallBrowser(ctx, say)
+}
+
+// BrowserInstalled is the engine to start the browser with now: its folder,
+// which holds browsercheck.Framework, and its version. It reads the disk,
+// but is quick enough for the UI goroutine.
+func (c *Core) BrowserInstalled() (dir, version string, ok bool) { return c.b.BrowserInstalled() }
+
 // Fallback is what the forms offer while (or if) a machine can't say, from
 // memory.
 func (c *Core) Fallback() Machine { return cli.FallbackMachine() }

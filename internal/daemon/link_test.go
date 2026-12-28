@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/versions"
@@ -169,6 +170,16 @@ peers:
 	}
 	if err := a.d.UseVersion(ctx, control.VersionsParams{Host: "b", Harness: harness.DefaultName()}); err != nil {
 		t.Errorf("b follows the newest: %v", err)
+	}
+	// The browser is for b's own user to install: no other host can, nor by
+	// asking for a version of it.
+	if err := a.d.control(ctx, "b", control.MethodInstallBrowser, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "unknown control method") {
+		t.Errorf("the browser on b: %v", err)
+	}
+	for _, f := range []func(context.Context, control.VersionsParams) error{a.d.CheckVersions, a.d.UseVersion} {
+		if err := f(ctx, control.VersionsParams{Host: "b", Harness: setup.Browser}); err == nil || !strings.Contains(err.Error(), "isn't installed") {
+			t.Errorf("a version of the browser on b: %v", err)
+		}
 	}
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "nowhere"}); err == nil {
 		t.Error("newer versions on a host mesh.yaml doesn't have")

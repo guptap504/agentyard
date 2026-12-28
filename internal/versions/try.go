@@ -156,7 +156,7 @@ func Fetch(ctx context.Context, url string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, &StatusError{Host: req.URL.Host, Status: resp.Status}
 	}
-	const most = 8 << 20
+	const most = 32 << 20 // CEF's list is 11 MB, two of them sent
 	b, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
 	if err == nil && len(b) > most {
 		err = fmt.Errorf("%s's answer is too long", req.URL.Host)

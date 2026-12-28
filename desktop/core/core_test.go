@@ -791,3 +791,29 @@ func TestTerminalsWayIsLookedAt(t *testing.T) {
 	release()
 	wait(t, "another look, and back", func() bool { return looks() == 4 && done() && back() == 2 })
 }
+
+func TestInstallBrowser(t *testing.T) {
+	r := start(t)
+	if _, _, ok := r.BrowserInstalled(); ok {
+		t.Error("it's there before it's installed")
+	}
+	r.daemon.Update(func(m *coretest.Mesh) { m.BrowserSteps = []string{"downloading the browser"} })
+	r.daemon.Fail("InstallBrowser", errors.New("no room"))
+	if err := r.InstallBrowser(context.Background(), nil); err == nil || err.Error() != "no room" {
+		t.Error(err)
+	}
+	r.daemon.Fail("InstallBrowser", nil)
+	release := r.daemon.Hold("InstallBrowser")
+	ctx, cancel := context.WithCancel(context.Background())
+	var said []string
+	if err := r.InstallBrowser(ctx, func(s string) { said = append(said, s); cancel() }); !errors.Is(err, context.Canceled) || len(said) != 1 {
+		t.Errorf("cancelled: %v, said %q", err, said)
+	}
+	release()
+	if err := r.InstallBrowser(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if dir, v, ok := r.BrowserInstalled(); !ok || v == "" || filepath.Base(dir) != v {
+		t.Errorf("%q %q %v", dir, v, ok)
+	}
+}

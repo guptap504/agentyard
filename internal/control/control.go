@@ -68,12 +68,16 @@ const (
 	MethodMachine    = "machine"     // MachineParams → MachineInfo (a Describer daemon only)
 	MethodUseVersion = "use_version" // VersionsParams → {}: have agents stay on a version of a harness, or follow the newest again (a VersionChecker daemon only)
 	MethodVersions   = "versions"    // VersionsParams → {}: look for newer versions of harnesses now (a VersionChecker daemon only)
-	MethodModels     = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
-	MethodRepoSpec   = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
-	MethodSignIn     = "signin"      // SignInParams → SignInResult (a SignInner daemon only)
-	MethodRepoAnswer = "repo_answer" // RepoAnswerParams → spec.RepoReview (a RepoAsker daemon only)
-	MethodTerminals  = "terminals"   // TerminalsParams → wire.Terminals (a Closer daemon only)
-	MethodTabs       = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
+	// MethodInstallBrowser → {}: get the browser pane's engine onto this
+	// machine, with an "event" notification per step before the answer. It
+	// ends if the caller goes away (a BrowserInstaller daemon only).
+	MethodInstallBrowser = "install_browser"
+	MethodModels         = "models"      // ModelsParams → ModelsResult (a ModelLister daemon only)
+	MethodRepoSpec       = "repo_spec"   // AgentParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodSignIn         = "signin"      // SignInParams → SignInResult (a SignInner daemon only)
+	MethodRepoAnswer     = "repo_answer" // RepoAnswerParams → spec.RepoReview (a RepoAsker daemon only)
+	MethodTerminals      = "terminals"   // TerminalsParams → wire.Terminals (a Closer daemon only)
+	MethodTabs           = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
 // SocketPath is the daemon's control socket.
@@ -610,6 +614,12 @@ type VersionsParams struct {
 	Version string `json:"version,omitempty"`
 }
 
+// BrowserInstaller is a daemon that installs the browser pane's engine for
+// this machine's user, telling sink how it goes.
+type BrowserInstaller interface {
+	InstallBrowser(ctx context.Context, sink progress.Sink) error
+}
+
 // ModelLister is a daemon that asks a harness on a machine which models it
 // can use: this one, or a linked host it dials (asked over the link).
 type ModelLister interface {
@@ -969,6 +979,18 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return struct{}{}, vc.UseVersion(ctx, p)
 		}
 		return struct{}{}, vc.CheckVersions(ctx, p)
+	case MethodInstallBrowser:
+		bi, ok := d.(BrowserInstaller)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		return struct{}{}, bi.InstallBrowser(ctx, progress.SinkFunc(func(e progress.Event) {
+			if n, err := wire.NewNotification(MethodEvent, e); err == nil && w.Send(n) != nil {
+				cancel() // whoever asked is gone
+			}
+		}))
 	case MethodModels:
 		ml, ok := d.(ModelLister)
 		if !ok {
@@ -1061,6 +1083,12 @@ const answerIn, probeEvery = 8 * time.Second, 10 * time.Second
 // call runs one request on its own connection. It ends with ErrStuck, however
 // long the request may take, when the daemon stops answering.
 func (c *Client) call(ctx context.Context, method string, params, result any) error {
+	return c.follow(ctx, method, params, result, nil)
+}
+
+// follow is call for a request that tells on how it goes until it's answered
+// (nil: nothing does).
+func (c *Client) follow(ctx context.Context, method string, params, result any, on func(progress.Event)) error {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	if method == MethodStatus {
@@ -1079,14 +1107,14 @@ func (c *Client) call(ctx context.Context, method string, params, result any) er
 			}
 		}()
 	}
-	err := c.request(ctx, method, params, result)
+	err := c.request(ctx, method, params, result, on)
 	if err != nil && ctx.Err() != nil {
 		return context.Cause(ctx)
 	}
 	return err
 }
 
-func (c *Client) request(ctx context.Context, method string, params, result any) error {
+func (c *Client) request(ctx context.Context, method string, params, result any, on func(progress.Event)) error {
 	conn, err := c.conn(ctx)
 	if err != nil {
 		return err
@@ -1121,6 +1149,10 @@ func (c *Client) request(ctx context.Context, method string, params, result any)
 			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
 		}
 		if !m.IsResponse() {
+			var e progress.Event
+			if on != nil && m.Method == MethodEvent && m.DecodeParams(&e) == nil {
+				on(e)
+			}
 			continue
 		}
 		if m.Error != nil {
@@ -1317,6 +1349,13 @@ func (c *Client) CheckVersions(ctx context.Context, host, harness string) error 
 // harness ("": follow the newest that works).
 func (c *Client) UseVersion(ctx context.Context, host, harness, version string) error {
 	return c.call(ctx, MethodUseVersion, VersionsParams{Host: host, Harness: harness, Version: version}, nil)
+}
+
+// InstallBrowser has the daemon install the browser pane's engine on this
+// machine; on gets each step. An older daemon says "unknown method
+// install_browser".
+func (c *Client) InstallBrowser(ctx context.Context, on func(progress.Event)) error {
+	return c.follow(ctx, MethodInstallBrowser, nil, nil, on)
 }
 
 func (c *Client) Machine(ctx context.Context, host string) (MachineInfo, error) {

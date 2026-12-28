@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/devcheck"
 	"github.com/guptap504/agentyard/internal/gvisorcheck"
 	"github.com/guptap504/agentyard/internal/rexcheck"
@@ -56,6 +58,9 @@ func runCheck(ctx context.Context, name, bin string, more []string, env Env) int
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
 	case spec.GVisorTool:
 		res, err = gvisorcheck.Run(ctx, gvisorcheck.Options{New: bin, Working: more[0], Rootfs: more[1], Dir: home,
+			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
+	case setup.Browser:
+		res, err = browsercheck.Run(ctx, browsercheck.Options{Program: more[0], Dir: bin, Data: filepath.Join(home, "browser"),
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
 	case setup.Smolvm:
 		res, err = smolvmcheck.Run(ctx, smolvmcheck.Options{New: bin, Working: more[0], Template: more[1], Dir: home,

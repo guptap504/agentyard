@@ -21,7 +21,7 @@ func TestVersionsLine(t *testing.T) {
 		{[]versions.Status{ok}, false, "1 program, up to date", false},
 		{[]versions.Status{ok, ok}, false, "2 programs, up to date", false},
 		{[]versions.Status{ok, bad}, true, "looking for newer versions", false},
-		{[]versions.Status{ok, wait, bad}, false, "pi: 1.1.0 didn't start here; agents stay on 1.0.0", true},
+		{[]versions.Status{ok, wait, bad}, false, "pi: 1.1.0 didn't start here; 1.0.0 stays in use", true},
 		{[]versions.Status{bad, bad}, false, "2 programs stay on a version that works: the newest doesn't", true},
 		{[]versions.Status{ok, wait}, false, "Rex: the network is away", false},
 		{[]versions.Status{ok, {Label: "agy", State: versions.Current}}, false, "agy: not looked for a newer one yet", false},

@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/testkit"
@@ -37,6 +38,10 @@ import (
 func init() {
 	if len(os.Args) < 2 || os.Args[1] != "guest" {
 		return
+	}
+	if len(os.Args) == 6 && os.Args[3] == setup.Browser { // guest check browser DIR PROGRAM: for TestInstallBrowser
+		checkBrowser(os.Args[4])
+		os.Exit(0)
 	}
 	c := exec.Command(cmp.Or(os.Getenv("AGENTYARD_IT_EXE"), "false"), os.Args[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr

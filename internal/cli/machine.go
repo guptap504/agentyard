@@ -17,8 +17,10 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 // harnessesOf fills in what m offers of the harnesses: each one, which
@@ -157,6 +159,41 @@ func (b *uiBackend) onVersions(ctx context.Context, do func(versionChecker) erro
 		return errors.New("the daemon here is older than this app: agentyard daemon restart")
 	}
 	return err
+}
+
+// browserInstaller is a daemon connection that installs the browser.
+type browserInstaller interface {
+	InstallBrowser(ctx context.Context, on func(progress.Event)) error
+}
+
+func (b *uiBackend) InstallBrowser(ctx context.Context, say func(string)) error {
+	src, err := b.src(ctx)
+	if err != nil {
+		return err
+	}
+	bi, ok := src.(browserInstaller)
+	if !ok {
+		return errors.New("the daemon can't install the browser")
+	}
+	var rate progress.Rate
+	err = bi.InstallBrowser(ctx, func(e progress.Event) {
+		switch {
+		case say == nil:
+		case e.Bytes != nil:
+			say(e.Msg + ": " + progress.BytesLine(*e.Bytes, rate.Add(e.Time, e.Bytes.Done)))
+		default:
+			say(e.Msg)
+		}
+	})
+	if err != nil && strings.Contains(err.Error(), "unknown method") {
+		return errors.New("the daemon here is older than this app: agentyard daemon restart")
+	}
+	return err
+}
+
+func (b *uiBackend) BrowserInstalled() (dir, version string, ok bool) {
+	versions.Load(b.env.dir()) // the daemon may have found a newer one
+	return setup.BrowserInstalled(b.env.dir())
 }
 
 func (b *uiBackend) Models(ctx context.Context, host, harness string) ([]ui.Choice, error) {

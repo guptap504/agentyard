@@ -183,6 +183,14 @@ type Backend interface {
 	// its Machine.Versions' Choices, from their next start; "" follows the
 	// newest that works again.
 	UseVersion(ctx context.Context, host, harness, version string) error
+	// InstallBrowser has the daemon get the browser pane's engine onto this
+	// machine and check it, if it isn't there; say gets each step, and how a
+	// download goes, in plain words. It ends with ctx.
+	InstallBrowser(ctx context.Context, say func(string)) error
+	// BrowserInstalled is the engine that a browser starts with now: its
+	// folder, which holds browsercheck.Framework, and version. It's from disk,
+	// and quick.
+	BrowserInstalled() (dir, version string, ok bool)
 	// Backup is agentyard's settings, to save in a file, with the app's own
 	// choices beside them. ImportPlan says what importing one changes here,
 	// and Import does it: takeID when this computer takes the place of the

@@ -44,6 +44,25 @@ func attentive() {
 	send(send(send(class("NSProcessInfo"), "processInfo"), "beginActivityWithOptions:reason:", uint64(allowingSleep|latencyCritical), text("web pages")), "retain")
 }
 
+// giving is what NSApp says is its current event, while a page is given one
+// of the app's.
+var giving id
+
+// now runs f, which gives a page an event of the app's. CEF has a click or a
+// key be of when this program's own last event was, which may be long ago.
+// Chromium ends a page that one changes without loading another (YouTube's) if
+// it's no later than the page's last change.
+func now(f func()) {
+	pooled(func() {
+		const applicationDefined = 15
+		up := objc.Send[float64](send(class("NSProcessInfo"), "processInfo"), objc.RegisterName("systemUptime"))
+		giving = objc.Send[id](class("NSEvent"), objc.RegisterName("otherEventWithType:location:modifierFlags:timestamp:windowNumber:context:subtype:data1:data2:"),
+			uint(applicationDefined), struct{ X, Y float64 }{}, uint(0), up, 0, id(0), int16(0), 0, 0)
+		f()
+		giving = 0
+	})
+}
+
 // application makes NSApp what Chromium's run loop asks of it: to say whether
 // it's handling an event.
 func application() error {
@@ -73,6 +92,14 @@ func application() error {
 			of := [2]uintptr{uintptr(self), uintptr(objc.GetClass("NSApplication"))}
 			purego.SyscallN(super, uintptr(unsafe.Pointer(&of)), uintptr(s), uintptr(e))
 			handling = was
+		}},
+		{Cmd: objc.RegisterName("currentEvent"), Fn: func(self id, s objc.SEL) id {
+			if giving != 0 {
+				return giving
+			}
+			of := [2]uintptr{uintptr(self), uintptr(objc.GetClass("NSApplication"))}
+			r, _, _ := purego.SyscallN(super, uintptr(unsafe.Pointer(&of)), uintptr(s))
+			return id(r)
 		}},
 	})
 	if err != nil {

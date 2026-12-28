@@ -211,7 +211,13 @@ func (e *engine) listen() {
 			fmt.Fprintln(os.Stderr, "agentyard-browser: a command:", err)
 			continue
 		}
-		e.post(func() { e.do(k) })
+		e.post(func() {
+			if k.Do == wire.Tick {
+				e.do(k)
+				return
+			}
+			now(func() { e.do(k) })
+		})
 	}
 	e.post(e.quit)
 }

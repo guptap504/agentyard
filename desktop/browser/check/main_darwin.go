@@ -249,6 +249,10 @@ var pages = map[string]string{
 <button style="top:70px" onclick="queryLocalFonts().then(f=>t('fonts '+(f.length>0)),e=>t(e.name))">fonts</button>`,
 	"/width": head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
 	"/frame": head + `<title>frame</title><iframe src=/type style="border:0;width:400px;height:200px"></iframe>`,
+	// When a click, a move, a scroll and a key say that they were; and a click
+	// and a key change the page as an app of one page does.
+	"/when": head + painted + `<title>…</title><body style="height:3000px"><p id=p>here</p><script>shown('when');const seen={};for(const n of ['wheel','mousemove','mousedown','keydown'])addEventListener(n,e=>{const ago=performance.now()-e.timeStamp;seen[n]=ago<400?'now':Math.round(ago)+' ms ago';t(Object.keys(seen).sort().map(k=>k+' '+seen[k]).join())},{passive:true});
+let n=0;for(const x of ['click','keydown'])addEventListener(x,()=>setTimeout(()=>{history.pushState({},'','/when?'+ ++n);const b=document.createElement('main');b.style='display:block;font-size:40px';b.textContent=('page '+n+' of an app that draws another without loading it. ').repeat(12);$('p').replaceChildren(b)},20))</script>`,
 	// Its left edge says how far it's scrolled: a colour for each line.
 	"/long": head + `<title>…</title><div id=d style="width:24px"></div><script>let s='';for(let y=0;y<8000;y++)s+='<p style="height:1px;background:rgb('+[y>>8&15,y>>4&15,y&15].map(v=>v*17)+')"></p>';$('d').innerHTML=s;for(let y=0;y<8000;y+=40)document.body.insertAdjacentHTML('beforeend','<span style="position:absolute;left:60px;top:'+y+'px">A line of text to scroll, number '+y/40+', as wide as many are on a page.</span>');t('long')</script>`,
 	// With what makes scrolling costly.
@@ -375,6 +379,23 @@ func links(u func(string) string, _, dir string) {
 	p.title("back", "one")
 	do(p.Forward)
 	p.title("forward", "two")
+
+	do(func() { p.Load(u("/when")) })
+	p.title("load", "when")
+	hover(p, 60, 100)
+	wheel(p, -1)
+	time.Sleep(300 * time.Millisecond)
+	click(p, 60, 100, 0)
+	for i := range 3 { // Chromium ends a page changed by one that's no later than its last change (YouTube's)
+		time.Sleep(700 * time.Millisecond)
+		key(p, "\r", "\r", 0x24, 0)
+		time.Sleep(700 * time.Millisecond)
+		click(p, 60, 100, 0)
+		check("a key and a click change the page", func() bool { return strings.HasSuffix(p.at().URL, fmt.Sprint("?", 2*i+3)) }, func() string { return p.at().URL + " " + p.mark("gone") })
+	}
+	time.Sleep(time.Second)
+	check("the page lives", func() bool { return p.mark("gone") == "" }, func() string { return p.mark("gone") })
+	p.title("events are of now", "keydown now,mousedown now,mousemove now,wheel now")
 }
 
 func typing(u func(string) string, _, dir string) {

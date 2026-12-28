@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -116,6 +117,9 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
+	// Conversation is where its conversation is, for a start that can't just
+	// continue the last one.
+	Conversation *hn.Conversation `json:"conversation,omitempty"`
 	// Last is what its hooks said last, taken out as the next daemon starts
 	// (takeLast).
 	// Close alone writes it: a daemon that was killed leaves none, as it may
@@ -228,6 +232,10 @@ func (b *Broker) recordLocked(a *agent) agentRecord {
 	if a.cutOff.ID != "" {
 		cut := a.cutOff
 		rec.CutOff = &cut
+	}
+	if a.conv != (hn.Conversation{}) {
+		conv := a.conv
+		rec.Conversation = &conv
 	}
 	if a.worker != nil {
 		rec.Worker = a.worker.record()
@@ -507,6 +515,9 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		a.tabCmd = maps.Clone(rec.TabCmd)
 	}
 	a.saved = rec.SavedTabs
+	if rec.Conversation != nil {
+		a.conv = *rec.Conversation
+	}
 	if rec.CutOff != nil {
 		a.cutOff = *rec.CutOff
 	}

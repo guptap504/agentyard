@@ -114,6 +114,12 @@ Rules:
 
 **Session continuity** is set by `session:` in the spec. `resume` continues the agent's last conversation, keeping its context. `fresh` starts a new conversation per task, which keeps context small and is better for on-demand workers. Either way the conversation history stays in the agent's state dir.
 
+**A conversation in Claude Code's background** (← in its window; checked with 2.1.358). There it's a session of its own, in a process that outlives the window, and `claude --continue` won't have it: it exits, and agentyard used to start an empty conversation then. After a `/clear` there it even opens an older one. So the broker keeps where the conversation is, as the hooks say (`harness.Conversation`: the window's session, and the background one it moved to), across daemon restarts, and the next start takes it from there (`Launch.Reopen`): `claude stop <job>` right before the harness, in its place and environment (`guest launch --first`), then `--resume <id>` with the agent's own settings and message.
+- **Not `claude attach`:** it takes no flags, so a restart wouldn't apply the model or permissions, nor bring a message. `claude stop` keeps the conversation, cuts the turn it's in as a restart in the window does, and works with nothing left running, as after a reboot.
+- **Only the agent's own is stopped.** Tasks handed off in the agent view, `/fork` copies and the user's own background sessions in the folder run on. If one of those is in `--continue`'s way, the agent's own is resumed by its id.
+- **If it isn't known which is the agent's,** the agent shows an error with the session's id and what to do, and starts nothing in its place.
+- **The ids come from hooks,** which an agent can make up: only a UUID that Claude keeps a transcript of goes on the command line.
+
 **Later:** start the template machine `--branchable` and `machine branch` copy-on-write children from it, giving instant warm `ephemeral` workers for parallel tasks.
 
 ### 2.2 Harness adapters

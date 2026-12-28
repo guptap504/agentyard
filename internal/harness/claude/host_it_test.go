@@ -57,29 +57,163 @@ func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error)
 // throwaway dir: it writes the account's Claude state there. Never with a
 // real login.
 func TestITClaudeHostKey(t *testing.T) {
-	bin := os.Getenv("AGENTYARD_IT_CLAUDE_BIN")
-	exe := os.Getenv("AGENTYARD_IT_EXE")
+	bin, exe, user := hostITEnv(t)
+	for _, mode := range []string{"reuse", "api_key"} {
+		t.Run(mode, func(t *testing.T) { runHostKey(t, bin, exe, user, mode) })
+	}
+}
+
+// hostITEnv is what TestITClaudeHostKey says it takes, or skips.
+func hostITEnv(t *testing.T) (bin, exe, user string) {
+	bin, exe = os.Getenv("AGENTYARD_IT_CLAUDE_BIN"), os.Getenv("AGENTYARD_IT_EXE")
 	if bin == "" || exe == "" || runtime.GOOS == "windows" {
 		t.Skip("AGENTYARD_IT_CLAUDE_BIN and AGENTYARD_IT_EXE name no binaries (or Windows: no live test)")
 	}
 	if _, err := exec.LookPath("rex"); err != nil {
 		t.Skip("no rex on PATH")
 	}
-	user := os.Getenv("HOME")
+	user = os.Getenv("HOME")
 	if !strings.HasPrefix(user, "/tmp/") {
 		t.Fatalf("HOME is %s: run it with a throwaway HOME under /tmp", user)
 	}
 	if out, err := exec.Command(bin, "--version").Output(); err != nil || !strings.HasPrefix(string(out), claude.Version+" ") {
 		t.Fatalf("%s is %q (%v), not the pinned %s", bin, out, err, claude.Version)
 	}
-	for _, mode := range []string{"reuse", "api_key"} {
-		t.Run(mode, func(t *testing.T) { runHostKey(t, bin, exe, user, mode) })
+	return bin, exe, user
+}
+
+// hostRun is a real Claude running as an agent with no isolation.
+type hostRun struct {
+	name, home string
+	b          *broker.Broker
+	rd         *rex.Driver
+	mm         *mockmodel.Server
+	screen     func() string
+}
+
+// idle waits until it's idle, with nobody typing.
+func (h *hostRun) idle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		l, _ := h.b.Live(t.Context())
+		if l[h.name].State == state.Idle {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not idle after 90 s (%s: %s); screen:\n%s", l[h.name].State, l[h.name].StartError, h.screen())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// keys types into its window.
+func (h *hostRun) keys(t *testing.T, keys ...string) {
+	t.Helper()
+	blk, ok := h.b.AgentBlock(h.name)
+	if !ok {
+		t.Fatal("no block")
+	}
+	for _, k := range keys {
+		if err := h.rd.Write(t.Context(), blk.ID, k); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(500 * time.Millisecond) // apart, or it's a paste
+	}
+}
+
+// shows waits until its window shows want, spaces aside: Claude moves the
+// cursor over some, which testkit.Plain doesn't follow.
+func (h *hostRun) shows(t *testing.T, want string) {
+	t.Helper()
+	bare := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	for deadline := time.Now().Add(60 * time.Second); !strings.Contains(bare(h.screen()), bare(want)); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q on its screen:\n%s", want, h.screen())
+		}
 	}
 }
 
 func runHostKey(t *testing.T, bin, exe, user, mode string) {
+	h := startHost(t, bin, exe, user, mode)
+	home, mm, screen := h.home, h.mm, h.screen
+	h.idle(t)
+	if s := screen(); strings.Contains(strings.ToLower(s), "api key") {
+		t.Errorf("Claude asks about the key:\n%s", s)
+	}
+	// A task reaches the model with the placeholder as the key.
+	h.keys(t, "ping-key", "\r")
+	wctx, wcancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer wcancel()
+	r, err := mm.Wait(wctx, func(r mockmodel.Request) bool { return strings.Contains(r.UserText, "ping-key") })
+	if err != nil {
+		t.Fatalf("no request: %v; screen:\n%s", err, screen())
+	}
+	if !r.Auth.Is("sk-ant-api03-" + smph) {
+		t.Errorf("auth %+v: want the placeholder as the key", r.Auth)
+	}
+	cj, _ := os.ReadFile(filepath.Join(user, ".claude.json"))
+	if strings.Contains(string(cj), "customApiKeyResponses") && strings.Contains(string(cj), smph[len(smph)-20:]) {
+		t.Errorf("the account's ~/.claude.json approves the placeholder: agentyard (or a question) wrote it")
+	}
+	filepath.Walk(home, func(path string, fi os.FileInfo, err error) error {
+		if err == nil && fi.Mode().IsRegular() && !strings.Contains(path, "secrets") {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), "FAKE-") {
+				t.Errorf("%s holds the key", path)
+			}
+		}
+		return nil
+	})
+}
+
+// A conversation moved to Claude's background (←), at once and after a turn
+// there: a restart has it in the window again, and it goes on from there.
+// Same setup as TestITClaudeHostKey.
+func TestITClaudeBackground(t *testing.T) {
+	bin, exe, user := hostITEnv(t)
+	h := startHost(t, bin, exe, user, "api_key")
+	t.Cleanup(func() {
+		if out, err := exec.Command(bin, "daemon", "stop", "--any").CombinedOutput(); err != nil {
+			t.Logf("claude daemon stop: %v: %s", err, out)
+		}
+	})
+	restart := func(want ...string) {
+		t.Helper()
+		if err := h.b.Restart(h.name); err != nil {
+			t.Fatal(err)
+		}
+		h.idle(t)
+		for _, w := range want {
+			h.shows(t, w)
+		}
+	}
+	h.idle(t)
+	h.keys(t, "first-words", "\r")
+	h.shows(t, "mock reply")
+	h.keys(t, "\x1b[D")
+	h.shows(t, "moved to the background")
+	restart("❯ first-words", "⏺ mock reply")
+
+	h.keys(t, "\x1b[D")
+	h.shows(t, "moved to the background")
+	h.keys(t, "\r")
+	h.shows(t, "❯ first-words")
+	h.keys(t, "words-in-the-background", "\r")
+	if _, err := h.mm.Wait(t.Context(), func(r mockmodel.Request) bool { return strings.Contains(r.UserText, "words-in-the-background") }); err != nil {
+		t.Fatal(err)
+	}
+	restart("❯ first-words", "❯ words-in-the-background")
+	h.keys(t, "back-in-the-window", "\r")
+	h.shows(t, "back-in-the-window")
+	restart("❯ words-in-the-background", "❯ back-in-the-window")
+}
+
+func startHost(t *testing.T, bin, exe, user, mode string) *hostRun {
 	const name, lead = "smtest-clh", "smtest-clh-l"
 	home := testkit.ShortDir(t)
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real // as Claude names the folder it trusts
+	}
 	ws, ws2 := filepath.Join(home, "ws"), filepath.Join(home, "ws2")
 	os.MkdirAll(ws, 0o755)
 	os.MkdirAll(ws2, 0o755)
@@ -182,50 +316,5 @@ peers:
 	if err := b.Up(name); err != nil {
 		t.Fatal(err)
 	}
-	// Idle with nobody typing: no question on its screen.
-	deadline := time.Now().Add(90 * time.Second)
-	for {
-		l, _ := b.Live(ctx)
-		if l[name].State == state.Idle {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("not idle after 90 s (%s); screen:\n%s", l[name].State, screen())
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if s := screen(); strings.Contains(strings.ToLower(s), "api key") {
-		t.Errorf("Claude asks about the key:\n%s", s)
-	}
-	// A task reaches the model with the placeholder as the key.
-	id, _, _ := rd.FindSession(ctx, name)
-	wins, _ := rd.Layout(ctx, id)
-	if len(wins) == 0 || len(wins[0].Blocks) == 0 {
-		t.Fatal("no block")
-	}
-	blk := wins[0].Blocks[0]
-	rd.Write(ctx, blk, "ping-key")
-	time.Sleep(500 * time.Millisecond)
-	rd.Write(ctx, blk, "\r")
-	wctx, wcancel := context.WithTimeout(ctx, 60*time.Second)
-	defer wcancel()
-	r, err := mm.Wait(wctx, func(r mockmodel.Request) bool { return strings.Contains(r.UserText, "ping-key") })
-	if err != nil {
-		t.Fatalf("no request: %v; screen:\n%s", err, screen())
-	}
-	if !r.Auth.Is("sk-ant-api03-" + smph) {
-		t.Errorf("auth %+v: want the placeholder as the key", r.Auth)
-	}
-	cj, _ := os.ReadFile(filepath.Join(user, ".claude.json"))
-	if strings.Contains(string(cj), "customApiKeyResponses") && strings.Contains(string(cj), smph[len(smph)-20:]) {
-		t.Errorf("the account's ~/.claude.json approves the placeholder: agentyard (or a question) wrote it")
-	}
-	filepath.Walk(home, func(path string, fi os.FileInfo, err error) error {
-		if err == nil && fi.Mode().IsRegular() && !strings.Contains(path, "secrets") {
-			if b, _ := os.ReadFile(path); strings.Contains(string(b), "FAKE-") {
-				t.Errorf("%s holds the key", path)
-			}
-		}
-		return nil
-	})
+	return &hostRun{name, home, b, rd, mm, screen}
 }

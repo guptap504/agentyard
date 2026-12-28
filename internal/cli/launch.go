@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/guest"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -19,7 +20,7 @@ import (
 
 // runLaunch is `agentyard guest launch [--cd DIR] [--env-file F] [--env
 // K=V]… [--login-env --report F [--keep NAME]…] [--replace PIDFILE]
-// [--echo LINE] -- [argv…]`: how a
+// [--first ARG]… [--echo LINE] -- [argv…]`: how a
 // harness starts (and, on Windows, which has no env or sh, an unisolated
 // agent's every window). It sets the terminal's variables and vars; with
 // --login-env, takes the environment the account's login shell ends up
@@ -30,7 +31,8 @@ import (
 // shell when there's none. With --replace (a sandbox's harness), the
 // harness the last launch with that pidfile started is ended first, with
 // everything it started, if it still runs (the daemon's guest end has
-// usually done it already). With --echo, it prints "$ LINE" first (a
+// usually done it already). The --first arguments are a command to run
+// before argv, in the same place and environment. With --echo, it prints "$ LINE" first (a
 // Windows tab's command, so the tab says what runs in it). Not for
 // people: the daemon writes these command lines.
 func runLaunch(args []string, env Env) int {
@@ -56,6 +58,9 @@ func runLaunch(args []string, env Env) int {
 	if err != nil {
 		fmt.Fprintln(env.Stderr, "agentyard guest launch:", err)
 		return 2
+	}
+	if err := runFirst(dir, f.first); err != nil { // argv then says what's in its way
+		fmt.Fprintln(env.Stderr, "agentyard guest launch:", err)
 	}
 	if f.echo != "" {
 		fmt.Fprintln(env.Stdout, "$ "+f.echo)
@@ -84,9 +89,27 @@ func runLaunch(args []string, env Env) int {
 	return 0
 }
 
+// firstWithin bounds the command that --first runs.
+const firstWithin = 20 * time.Second
+
+// runFirst runs argv in dir and waits for it; its output is only for its error.
+func runFirst(dir string, argv []string) error {
+	if len(argv) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), firstWithin)
+	defer cancel()
+	cmd := sys.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Dir, cmd.WaitDelay = dir, time.Second // what it left running may hold its output
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%s: %w: %s", strings.Join(argv, " "), err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
 type launchOpts struct {
 	dir, file, report, replace, echo string
-	vars, keep, argv                 []string
+	vars, keep, first, argv          []string
 	login                            bool
 }
 
@@ -116,6 +139,8 @@ func launchFlags(args []string) (launchOpts, error) {
 			o.replace = v
 		case "--echo":
 			o.echo = v
+		case "--first":
+			o.first = append(o.first, v)
 		case "--keep":
 			o.keep = append(o.keep, strings.Split(v, ",")...)
 		case "--env":

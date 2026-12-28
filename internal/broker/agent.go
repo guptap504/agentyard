@@ -203,12 +203,17 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
-	upAt              time.Time             // when its harness last came up
-	closeAll          bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
-	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
-	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
-	titleState        string                // the status the harness's window title last said (Status.Title)
-	winMu             sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
+	// conv is where its conversation is, as its hooks said. reopen: the next
+	// launch takes it up from there, as continuing found it open in the
+	// harness's background; until SessionStart.
+	conv       hn.Conversation
+	reopen     bool
+	upAt       time.Time             // when its harness last came up
+	closeAll   bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
+	deadLaunch driver.Block          // the window a dead launch left (its error on it): closed at the next start
+	heldOSC    *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
+	titleState string                // the status the harness's window title last said (Status.Title)
+	winMu      sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.

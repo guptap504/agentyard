@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -392,6 +393,41 @@ type Launch struct {
 	PromptFlag string
 	// Keep are the variables a login shell may not change for it.
 	Keep []string
+	// Reopen is how the launch takes up the conversation at c when Continue
+	// can't, or would find another (nil: Continue always does): first, a
+	// command run right before the harness (none: nil), and args, in
+	// Continue's place (none: Continue does, after first). c is what hooks
+	// said, so an agent may have made it up: only what's checked goes on a
+	// command line.
+	Reopen func(c Conversation) (first, args []string)
+}
+
+// Conversation is where an agent's conversation is, as its hooks last said.
+type Conversation struct {
+	Session string `json:"session,omitempty"` // its window's
+	// Moved is the background session it goes on in now, and Job that one's
+	// own name ("": it's in the window).
+	Moved string `json:"moved,omitempty"`
+	Job   string `json:"job,omitempty"`
+}
+
+// ID is the session it's in.
+func (c Conversation) ID() string { return cmp.Or(c.Moved, c.Session) }
+
+// Hear follows the conversation through one event. A background session is
+// it only when it was moved there: a harness can keep others.
+func (c *Conversation) Hear(e Event) {
+	switch {
+	case e.Subagent || e.SessionID == "" || e.Kind != SessionStart && e.Kind != PromptSubmitted:
+	case !e.Detached:
+		*c = Conversation{Session: e.SessionID}
+	case e.MovedFrom != "" && (c.Session == "" || e.MovedFrom == c.Session || e.MovedFrom == c.Moved):
+		*c = Conversation{Session: e.MovedFrom, Moved: e.SessionID, Job: e.Job}
+	case e.Job != "" && e.Job == c.Job: // cleared there, say
+		c.Moved = e.SessionID
+	case c.Session == "" && e.Kind == PromptSubmitted: // it moved before anyone listened
+		*c = Conversation{Moved: e.SessionID, Job: e.Job}
+	}
 }
 
 // Fill is a launch's command line argv (the plan's, whatever wraps the
@@ -424,6 +460,14 @@ func (l Launch) Fill(argv []string, envelope string, cont bool) []string {
 func (l Launch) Fresh(argv []string) []string {
 	if i := l.at(argv); i >= 0 {
 		return slices.Delete(slices.Clone(argv), i, i+len(l.Continue))
+	}
+	return argv
+}
+
+// Resume is argv with args in Continue's place.
+func (l Launch) Resume(argv, args []string) []string {
+	if i := l.at(argv); i >= 0 {
+		return slices.Replace(slices.Clone(argv), i, i+len(l.Continue), args...)
 	}
 	return argv
 }
@@ -897,7 +941,11 @@ type Event struct {
 	Subagent bool `json:"subagent,omitempty"`
 	// Detached: it's of a session the harness keeps in the background, not
 	// of the one in the agent's window (Events.Detached).
-	Detached  bool   `json:"detached,omitempty"`
+	Detached bool `json:"detached,omitempty"`
+	// Of a detached one: Job is the background session's own name, and
+	// MovedFrom the session whose conversation it took over from the window.
+	Job       string `json:"job,omitempty"`
+	MovedFrom string `json:"moved_from,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	// Source is how a session started: startup, resume, clear, compact,
 	// osc (by its status).
@@ -934,8 +982,8 @@ type Events struct {
 	OldDialect bool
 	// Detached reports, from a hook's environment, whether its session is
 	// one the harness keeps in the background, with no window (nil: it
-	// keeps none).
-	Detached func(getenv func(string) string) bool
+	// keeps none), with Event's Job and MovedFrom.
+	Detached func(getenv func(string) string) (job, movedFrom string, ok bool)
 	// Reply is what a hook prints, given the broker's brief and
 	// instructions ("" when none); Always: it prints even when the broker
 	// can't be reached (a hook that must answer).
@@ -981,7 +1029,12 @@ type Status struct {
 	StartTimeout time.Duration
 	// Process is its process name in the sandbox.
 	Process string
-	Text    StatusText
+	// StillOpen reads, from the window of a launch that died continuing,
+	// that its conversation is open in the harness's background: what to
+	// tell the user, with how to get at it ("": it doesn't say that). nil:
+	// it has no background.
+	StillOpen func(window string) (say string)
+	Text      StatusText
 }
 
 // HooksOnly reports whether its hooks alone tell its state: it shows no

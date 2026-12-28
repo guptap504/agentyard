@@ -8,6 +8,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -532,7 +533,7 @@ func (b *Broker) Reset(addr string) (failed, cancelled, dropped []string, err er
 		}
 		return false
 	})
-	a.current, a.turn, a.relaunch = "", nil, false
+	a.current, a.turn, a.relaunch, a.conv = "", nil, false, hn.Conversation{}
 	b.audit(audit.Entry{Kind: "reset", Agent: addr, Detail: map[string]any{"failed": failed, "cancelled": cancelled, "dropped": dropped}})
 	b.persistLocked()
 	return failed, cancelled, dropped, nil

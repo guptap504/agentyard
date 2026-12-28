@@ -132,7 +132,7 @@ func exitWords(code int) string {
 
 // readLaunch reads a dead (or stuck) launch's window: the reason it shows,
 // whether it asks something there, and whether its process has exited, with which code. It runs without mu.
-func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, asks, exited bool, code int, ok bool) {
+func (b *Broker) readLaunch(a *agent, rex driver.Rex, blk driver.Block) (reason string, asks, exited bool, code int, ok bool) {
 	ctx, cancel := context.WithTimeout(b.ctx, launchCaptureFor)
 	defer cancel()
 	c, err := rex.Capture(ctx, blk.ID)
@@ -140,7 +140,22 @@ func (b *Broker) readLaunch(rex driver.Rex, blk driver.Block) (reason string, as
 		return "", false, false, 0, false
 	}
 	lines := screen.Text(c.VT, 0)
+	b.mu.Lock()
+	open := stillOpen(a, strings.Join(lines, "\n"))
+	b.mu.Unlock()
+	if open != "" { // whole, for launchDied to read
+		return strings.Join(strings.Fields(strings.Join(lines, " ")), " "), false, c.Exited, c.Code, true
+	}
 	return launchReason(lines), !c.Exited && slices.ContainsFunc(lines, keyHint), c.Exited, c.Code, true
+}
+
+// stillOpen is what a's harness says in window about its conversation being
+// open in its background, for the user ("": nothing). Callers hold mu.
+func stillOpen(a *agent, window string) string {
+	if f := statusOf(a.spec).StillOpen; f != nil {
+		return f(window)
+	}
+	return ""
 }
 
 // launchExited handles a child_exited with code before SessionStart: the window is
@@ -150,7 +165,7 @@ func (b *Broker) launchExited(a *agent, code int) {
 	blk, rex := a.block, b.rexOf(a)
 	b.mu.Unlock()
 	go func() {
-		reason, _, _, _, _ := b.readLaunch(rex, blk)
+		reason, _, _, _, _ := b.readLaunch(a, rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID { // handled meanwhile (stop, restart, Rex restart)
 			b.mu.Unlock()
@@ -170,7 +185,7 @@ func (b *Broker) launchExited(a *agent, code int) {
 func (b *Broker) launchTimedOut(a *agent, rep *progress.Reporter, msg, hint string, detail map[string]any) {
 	blk, rex := a.block, b.rexOf(a)
 	go func() {
-		reason, asks, exited, code, ok := b.readLaunch(rex, blk)
+		reason, asks, exited, code, ok := b.readLaunch(a, rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || !ok {
 			b.mu.Unlock()
@@ -219,7 +234,7 @@ func (b *Broker) launchLate(a *agent, rep *progress.Reporter) {
 	}
 	host := b.unisolated(a.spec)
 	go func() {
-		reason, asks, exited, code, ok := b.readLaunch(rex, blk)
+		reason, asks, exited, code, ok := b.readLaunch(a, rex, blk)
 		b.mu.Lock()
 		if a.block.ID != blk.ID || a.ready != rep {
 			b.mu.Unlock()
@@ -267,28 +282,7 @@ func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (clos
 		a.launchExit = exitWords(code)
 		a.deadLaunch = a.block // kept for agentyard open to show; the next start closes it
 	}
-	if strings.Contains(reason, staleExecMark) && !a.vmReset && a.spec != nil {
-		a.vmReset = true
-		a.restartVM, a.relaunch = true, true
-		op := a.op
-		if op == "" {
-			op = progress.OpRecover
-		}
-		if rep := a.ready; rep != nil {
-			op = rep.Op()
-			a.rep = rep // the retry reports under the same start
-		}
-		a.op, a.ready = op, nil
-		b.note(a.addr, op, progress.StepRecover, "smolvm couldn't open a terminal in "+vmName(a.spec)+" ("+reason+"): its VM's exec is broken, so it is restarted and "+a.addr+" started again", map[string]any{"window": reason, "action": "restart_vm"})
-		b.exited(a)
-		return closeIt
-	}
-	if a.continued && !a.freshTried && a.spec != nil && (stuck || !noProgram(code)) {
-		// Continuing its last conversation died at launch: that
-		// conversation can't be resumed (the harness exits at once, saying
-		// little or nothing). Start a new one instead, once per start.
-		a.freshTried, a.fresh = true, true
-		a.relaunch = true
+	again := func() progress.Op { // started again at once, reported under the same start
 		op := a.op
 		if op == "" {
 			op = progress.OpRecover
@@ -297,34 +291,58 @@ func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (clos
 			op = rep.Op()
 			a.rep = rep
 		}
-		a.op, a.ready = op, nil
+		a.op, a.ready, a.relaunch = op, nil, true
+		return op
+	}
+	if strings.Contains(reason, staleExecMark) && !a.vmReset && a.spec != nil {
+		a.vmReset = true
+		a.restartVM = true
+		op := again()
+		b.note(a.addr, op, progress.StepRecover, "smolvm couldn't open a terminal in "+vmName(a.spec)+" ("+reason+"): its VM's exec is broken, so it is restarted and "+a.addr+" started again", map[string]any{"window": reason, "action": "restart_vm"})
+		b.exited(a)
+		return closeIt
+	}
+	open := ""
+	if a.continued {
+		open = stillOpen(a, reason)
+	}
+	if open != "" && !a.reopen && a.conv.ID() != "" {
+		a.reopen = true
+		b.note(a.addr, again(), progress.StepRecover, "its last conversation is open in its harness's background: starting it again with the agent's own ("+a.conv.ID()+")", map[string]any{"window": reason, "action": "reopen", "conversation": a.conv.ID()})
+		b.exited(a)
+		return closeIt
+	}
+	if open != "" {
+		reason, a.launchErr = open, open // never an empty one in its place
+	}
+	if open == "" && a.continued && !a.freshTried && a.spec != nil && (stuck || !noProgram(code)) {
+		// Continuing its last conversation died at launch: that
+		// conversation can't be resumed (the harness exits at once, saying
+		// little or nothing). Start a new one instead, once per start.
+		a.freshTried, a.fresh = true, true
+		op := again()
 		why := "its harness exited at once" + a.launchExit + " while continuing its last conversation"
 		if reason != "" {
 			why += " (" + reason + ")"
 		}
 		old := "the old one stays in its history"
+		if id := a.conv.ID(); id != "" {
+			old += ": " + id
+		}
 		if h := statusText(a.spec, func(t hn.StatusText) string { return t.ResumeHint }, ""); h != "" {
 			old += " (" + h + ")"
 		}
-		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; "+old, map[string]any{"window": reason, "action": "fresh_conversation"})
+		b.note(a.addr, op, progress.StepRecover, why+": starting it again with a new conversation; "+old, map[string]any{"window": reason, "action": "fresh_conversation", "conversation": a.conv.ID()})
 		b.exited(a)
 		return closeIt
 	}
 	to := ""
-	if !stuck && code > 0 && !slices.Contains([]int{129, 130, 137, 143}, code) { // not ended by the user, nor killed
+	if open == "" && !stuck && code > 0 && !slices.Contains([]int{129, 130, 137, 143}, code) { // not ended by the user, nor killed
 		to = b.otherVersion(a, reason)
 	}
 	if to != "" {
-		a.freshTried, a.fresh, a.relaunch = false, false, true
-		op := a.op
-		if op == "" {
-			op = progress.OpRecover
-		}
-		if rep := a.ready; rep != nil {
-			op = rep.Op()
-			a.rep = rep
-		}
-		a.op, a.ready = op, nil
+		a.freshTried, a.fresh = false, false
+		op := again()
 		b.note(a.addr, op, progress.StepRecover, notStarting(a, reason, a.launchExit, to), map[string]any{"window": reason, "action": "other_version", "version": to})
 		b.exited(a)
 		return closeIt

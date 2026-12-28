@@ -50,7 +50,7 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 		b.startedBy(a)
 		a.relaunch, a.exiting = true, false // a /exit is over once it's stopped
 		a.forgetFailure()                   // a person asked: try now, whatever failed before
-		a.vmReset, a.freshTried = false, false
+		a.vmReset, a.freshTried, a.reopen = false, false, false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)
 	}
@@ -568,6 +568,16 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	// this account has one, so this says what the launch does.
 	cont = p.Launch.Continues(launch)
 	a.continued = cont
+	contHow := p.Launch.ContinueText()
+	if cont && p.Launch.Reopen != nil && (a.reopen || a.conv.Moved != "") {
+		// Its conversation isn't where continuing looks: the harness moved
+		// it to its background.
+		first, args := p.Launch.Reopen(a.conv)
+		launch = spec.LaunchFirst(launch, first)
+		if args != nil {
+			launch, contHow = p.Launch.Resume(launch, args), strings.Join(args, " ")
+		}
+	}
 	b.mu.Unlock()
 	if b.cfg.LaunchArgv != nil {
 		launch = b.cfg.LaunchArgv(launch)
@@ -600,7 +610,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		how = append(how, "model "+s.Model)
 	}
 	if cont {
-		how = append(how, p.Launch.ContinueText())
+		how = append(how, contHow)
 	}
 	if d != nil && d.task != nil {
 		task = d.task.ID

@@ -1,16 +1,21 @@
 package broker
 
 import (
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 const staleExec = "Error: agent operation failed: run interactive: File exists (os error 17)"
@@ -421,5 +426,141 @@ func TestLaunchReasonCutsWholeCharacters(t *testing.T) {
 	}
 	if want := "error " + strings.Repeat("x", maxLaunchErr-7) + "…"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+const (
+	convWindow = "f3c599ff-95e4-476e-9a66-1860aaf5b0d6"
+	convMoved  = "201e2a30-b5a1-433f-869d-36512f05aad4"
+	stillRuns  = "Your most recent conversation is running in the background (session " + convMoved + "). Use `claude agents` to find and attach to it"
+)
+
+// keepTranscript is Claude keeping session id for addr.
+func (h *harness) keepTranscript(addr, id string) {
+	h.t.Helper()
+	d := filepath.Join(h.dir, "state", addr, "claude", "projects", "-workspace")
+	if err := errors.Join(os.MkdirAll(d, 0o700), os.WriteFile(filepath.Join(d, id+".jsonl"), []byte("{}\n"), 0o600)); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) say(addr string, e hn.Event) {
+	h.t.Helper()
+	if _, err := h.b.Hook(addr, wire.HookParams{Event: e.Name, Events: []hn.Event{e}}, h.clk.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// moveAway is ← in addr's window: its conversation goes on in the background.
+func (h *harness) moveAway(addr string) {
+	h.say(addr, hn.Event{Kind: hn.SessionStart, Name: "SessionStart", SessionID: convWindow})
+	h.say(addr, hn.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "fork", SessionID: convMoved, Detached: true, Job: "201e2a30", MovedFrom: convWindow})
+	h.keepTranscript(addr, convWindow)
+	h.keepTranscript(addr, convMoved)
+}
+
+func reopens(argv []string) bool {
+	s := " " + strings.Join(argv, " ") + " "
+	return strings.Contains(s, " guest launch --first claude --first stop --first 201e2a30 ") && strings.Contains(s, " --resume "+convMoved+" ") && !strings.Contains(s, "--continue")
+}
+
+// The user's conversation went to the harness's background: a restart takes
+// it up again from there, at once, also in the daemon after this one, and
+// with the message it's started for. From then on it's in the window.
+func TestRestartReopensABackgroundConversation(t *testing.T) {
+	h := newHarness(t, withStore())
+	h.up("backend")
+	h.moveAway("backend")
+	h.restartBroker()
+	n := len(h.rex.Launches())
+	if err := h.b.Restart("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.advance(3 * time.Second)
+	ls := h.rex.Launches()[n:]
+	if len(ls) != 1 || !reopens(ls[0].Argv) || h.state("backend") != state.Idle {
+		t.Fatalf("%s, %d launches: %q", h.state("backend"), len(ls), ls[0].Argv)
+	}
+	h.b.Restart("backend")
+	h.advance(3 * time.Second)
+	if l := h.rex.Launches()[n+1]; !slices.Contains(l.Argv, "--continue") || slices.Contains(l.Argv, "--first") {
+		t.Errorf("in the window again, and restarted: %q", l.Argv)
+	}
+
+	// Stopped with it in the background, then started for a task.
+	h.moveAway("backend")
+	h.b.Stop("backend")
+	h.up("frontend")
+	sendNoWait(h, "frontend", "backend", "do it")
+	h.advance(3 * time.Second)
+	l := h.rex.Launches()[len(h.rex.Launches())-1]
+	if !reopens(l.Argv) || !strings.HasPrefix(l.Argv[len(l.Argv)-1], "[a2a") {
+		t.Errorf("for a task: %q", l.Argv)
+	}
+}
+
+// Continuing finds a conversation open in the background that isn't the
+// agent's own (another task's): the agent's own is resumed by its id, and
+// the other one isn't touched.
+func TestAnotherConversationInTheWay(t *testing.T) {
+	h := newHarness(t)
+	h.up("backend")
+	h.say("backend", hn.Event{Kind: hn.SessionStart, Name: "SessionStart", SessionID: convWindow})
+	h.keepTranscript("backend", convWindow)
+	h.claude("backend").stale = []string{stillRuns}
+	n := len(h.rex.Launches())
+	h.b.Restart("backend")
+	eventually(t, "idle again", func() bool {
+		h.advance(200 * time.Millisecond)
+		return h.state("backend") == state.Idle && len(h.rex.Launches()) >= n+2
+	})
+	if ls := h.rex.Launches()[n:]; len(ls) != 2 || !strings.Contains(strings.Join(ls[1].Argv, " "), " --resume "+convWindow) || slices.Contains(ls[1].Argv, "--first") {
+		t.Errorf("%d launches, the last %q", len(ls), ls[len(ls)-1].Argv)
+	}
+}
+
+// A conversation in the background that can't be taken back: the agent says
+// so, with its id and what to do, and never starts an empty one in its place.
+func TestBackgroundConversationThatStays(t *testing.T) {
+	h := newHarness(t)
+	h.up("backend")
+	h.b.mu.Lock()
+	h.b.agents["backend"].conv = hn.Conversation{} // an older agentyard started it
+	h.b.mu.Unlock()
+	h.claude("backend").stale = []string{stillRuns}
+	n := len(h.rex.Launches())
+	h.b.Restart("backend")
+	eventually(t, "error", func() bool { h.advance(200 * time.Millisecond); return h.state("backend") == state.Error })
+	h.advance(10 * time.Minute)
+	if ls := h.rex.Launches()[n:]; len(ls) != 1 {
+		t.Errorf("%d launches, the last %q", len(ls), ls[len(ls)-1].Argv)
+	}
+	live, _ := h.b.Live(t.Context())
+	if e := live["backend"].StartError; !strings.Contains(e, "claude attach "+convMoved) || !strings.Contains(e, "claude stop "+convMoved) {
+		t.Errorf("it says %q", e)
+	}
+	// The user ended it, as told: it continues.
+	h.mu.Lock()
+	h.agent["backend"].stale = nil
+	h.mu.Unlock()
+	h.up("backend")
+	if l := h.rex.Launches()[n+1]; !slices.Contains(l.Argv, "--continue") {
+		t.Errorf("after that: %q", l.Argv)
+	}
+}
+
+// Reset forgets where the conversation was: its state is wiped.
+func TestResetForgetsTheConversation(t *testing.T) {
+	h := newHarness(t)
+	h.up("backend")
+	h.moveAway("backend")
+	h.b.Stop("backend")
+	h.advance(time.Second)
+	if _, _, _, err := h.b.Reset("backend"); err != nil {
+		t.Fatal(err)
+	}
+	h.up("backend")
+	if l := h.rex.Launches()[len(h.rex.Launches())-1]; slices.Contains(l.Argv, "--first") || slices.Contains(l.Argv, "--resume") {
+		t.Errorf("%q", l.Argv)
 	}
 }

@@ -79,3 +79,39 @@ func TestLaunchLoginEnv(t *testing.T) {
 		t.Fatalf("report %s", rb)
 	}
 }
+
+// A command to run first runs in the harness's place and environment; one
+// that fails, or isn't there, is said, and the harness starts all the same.
+func TestLaunchFirst(t *testing.T) {
+	dir := t.TempDir()
+	run := func(first ...string) string {
+		t.Helper()
+		var args []string
+		for _, a := range first {
+			args = append(args, "--first", a)
+		}
+		f, err := launchFlags(append(args, "--", "harness", "--first", "its own"))
+		if err != nil || strings.Join(f.argv, " ") != "harness --first its own" {
+			t.Fatalf("%+v, %v", f, err)
+		}
+		if err := runFirst(dir, f.first); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	if e := run("sh", "-c", "pwd > here; echo noise"); e != "" {
+		t.Error(e)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "here")); err != nil {
+		t.Error("not run in the folder:", err)
+	}
+	if e := run("sh", "-c", "echo why >&2; exit 3"); !strings.Contains(e, "why") {
+		t.Errorf("a failure says %q", e)
+	}
+	if e := run("no-such-program-here"); e == "" {
+		t.Error("a missing program isn't said")
+	}
+	if e := run(); e != "" {
+		t.Errorf("nothing first: %q", e)
+	}
+}

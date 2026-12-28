@@ -27,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/update"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -806,7 +807,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		st := sshagent.Check(ctx, sshagent.Source(), p.SSHHosts, sshagent.KnownHostsFiles(d.Broker.Mesh().Home))
 		mi.SSH = &st
 	}
-	if b, err := os.ReadFile(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
+	if b, err := sys.ReadAtomic(filepath.Join(d.o.Dir, "runtime", "manifest.json")); err == nil && json.Valid(b) {
 		mi.Manifest = b
 	}
 	mi.Logins = d.hostLogins(ctx)

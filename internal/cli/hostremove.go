@@ -243,7 +243,7 @@ type leftSpace struct {
 func (env Env) leftFile() string { return filepath.Join(env.dir(), "left-behind.json") }
 
 func (env Env) leftBehind() []leftSpace {
-	b, err := os.ReadFile(env.leftFile())
+	b, err := sys.ReadAtomic(env.leftFile())
 	if err != nil {
 		return nil
 	}

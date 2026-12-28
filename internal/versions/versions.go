@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -122,7 +121,7 @@ func (s Status) Text() string {
 
 func read(home string) map[string]*record {
 	out := map[string]*record{}
-	b, err := os.ReadFile(filepath.Join(home, File))
+	b, err := sys.ReadAtomic(filepath.Join(home, File))
 	if err != nil || json.Unmarshal(b, &out) != nil {
 		return map[string]*record{}
 	}

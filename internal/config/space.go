@@ -283,7 +283,7 @@ func ReadSpace(dir string) (Space, error) {
 	if !fi.Mode().IsRegular() || fi.Size() > 1<<20 {
 		return s, fmt.Errorf("%s isn't a file agentyard wrote", file)
 	}
-	b, err := os.ReadFile(file)
+	b, err := sys.ReadAtomic(file)
 	if err != nil {
 		return s, err
 	}
@@ -398,7 +398,7 @@ func LastUsed(dir string, now time.Time) (at time.Time, linked bool) {
 		}
 		return fi.ModTime(), false
 	}
-	b, _ := os.ReadFile(filepath.Join(dir, usedFile))
+	b, _ := sys.ReadAtomic(filepath.Join(dir, usedFile))
 	return fi.ModTime(), strings.TrimSpace(string(b)) == "linked" && now.Sub(fi.ModTime()) < 2*UseEvery+time.Minute
 }
 

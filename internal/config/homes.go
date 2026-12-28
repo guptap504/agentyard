@@ -21,7 +21,7 @@ func HomesFile(userHome string) string { return filepath.Join(userHome, ".agenty
 
 // Homes lists this user's agentyard homes that still have a mesh.yaml.
 func Homes(userHome string) []string {
-	b, err := os.ReadFile(HomesFile(userHome))
+	b, err := sys.ReadAtomic(HomesFile(userHome))
 	if err != nil {
 		return nil
 	}

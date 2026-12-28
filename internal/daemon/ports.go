@@ -759,7 +759,7 @@ type savedForward struct {
 func (m *portsMgr) file() string { return filepath.Join(m.d.o.Dir, config.ForwardsFile) }
 
 func (m *portsMgr) load() {
-	b, err := os.ReadFile(m.file())
+	b, err := sys.ReadAtomic(m.file())
 	if err != nil {
 		return
 	}

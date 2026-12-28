@@ -22,6 +22,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/guptap504/agentyard/internal/projectfs"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Mesh is a parsed, validated mesh.yaml.
@@ -123,8 +124,10 @@ type Orchestrator struct {
 }
 
 // ReadMeshFile reads the mesh.yaml at path, unless it's a folder, a pipe or
-// far too large to be one.
-func ReadMeshFile(path string) ([]byte, error) { return projectfs.ReadSmallAt(path, 16<<20) }
+// far too large to be one. The app, the daemon and commands each replace it.
+func ReadMeshFile(path string) ([]byte, error) {
+	return sys.WhileFree(path, func() ([]byte, error) { return projectfs.ReadSmallAt(path, 16<<20) })
+}
 
 // LoadMesh reads and validates a mesh.yaml. A missing file is an empty mesh.
 func LoadMesh(path, home string) (*Mesh, error) {

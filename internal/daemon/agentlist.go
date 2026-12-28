@@ -50,7 +50,7 @@ func (d *Daemon) followAgents(host string) {
 	}
 	file := filepath.Join(d.o.Dir, config.ListedFile)
 	said := map[string][]string{}
-	b, err := os.ReadFile(file)
+	b, err := sys.ReadAtomic(file)
 	if err == nil {
 		err = json.Unmarshal(b, &said)
 	}

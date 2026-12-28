@@ -373,7 +373,7 @@ func (o Options) load() (m Manifest, ok bool) {
 		o.Symlinks = canSymlink
 	}
 	home := o.Home
-	b, err := os.ReadFile(manifestFile(home))
+	b, err := sys.ReadAtomic(manifestFile(home))
 	if err != nil || json.Unmarshal(b, &m) != nil || m.Pins != pins() {
 		return m, false
 	}

@@ -4,12 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"sync"
 
 	"github.com/ebitengine/purego"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // setClamshellSleepState is kPMSetClamshellSleepState (IOPMLibDefs.h): 1
@@ -43,14 +43,14 @@ func lidSwitch() (func(on bool) error, error) {
 }
 
 var hasLid = sync.OnceValue(func() bool {
-	out, err := exec.Command("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d", "1").Output()
+	out, err := sys.Command("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d", "1").Output()
 	return err == nil && bytes.Contains(out, []byte(`"AppleClamshellState"`))
 })
 
 func (system) HasLid() bool { return hasLid() }
 
 func readBattery() (battery, bool) {
-	out, err := exec.Command("/usr/bin/pmset", "-g", "batt").Output()
+	out, err := sys.Command("/usr/bin/pmset", "-g", "batt").Output()
 	if err != nil {
 		return battery{}, false
 	}

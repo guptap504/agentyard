@@ -9,6 +9,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Staying awake with the lid closed is a switch of the whole computer's, not
@@ -87,7 +89,7 @@ func (system) KeepAwakeClosed() (release func()) {
 	if err != nil {
 		return func() {}
 	}
-	return keepLid(func() *exec.Cmd { return exec.Command(exe, HoldLidArg) }, 10*time.Second)
+	return keepLid(func() *exec.Cmd { return sys.Command(exe, HoldLidArg) }, 10*time.Second)
 }
 
 // keepLid runs the process until release, and again if it ends before.

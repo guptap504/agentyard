@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // lidSwitch has systemd-logind leave a closed lid alone while systemd-inhibit
@@ -29,7 +31,7 @@ func lidSwitch() (func(on bool) error, error) {
 		}
 		switch {
 		case on && in == nil:
-			cmd := exec.Command("systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=agentyard", "--why=Agents go on with the lid closed", "cat")
+			cmd := sys.Command("systemd-inhibit", "--what=handle-lid-switch", "--mode=block", "--who=agentyard", "--why=Agents go on with the lid closed", "cat")
 			pipe, err := cmd.StdinPipe()
 			if err != nil {
 				return err

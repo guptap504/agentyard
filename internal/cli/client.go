@@ -153,7 +153,7 @@ func str(s *string) string {
 
 func clientTask(t wire.Task) clientapi.Task {
 	out := clientapi.Task{ID: t.TaskID, Status: t.Status, From: t.From, To: t.To, Message: t.Message, Reply: t.Summary, Error: t.Error,
-		Held: t.Held, Queued: t.Queued, ShowFirst: t.RepoAsks, Created: t.Created, Updated: t.Updated}
+		Held: t.Held, Queued: t.Queued, ShowFirst: t.RepoAsks, Check: t.Check, CheckNote: t.CheckNote, Created: t.Created, Updated: t.Updated}
 	if a := t.Artifacts; a != nil {
 		out.Commit, out.Branch, out.Files, out.Tests, out.Deviations, out.Breaking = a.Commit, a.Branch, a.Files, a.Tests, a.Deviations, a.Breaking
 	}

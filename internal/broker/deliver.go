@@ -93,6 +93,9 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	if w := b.agents[t.To]; w != nil && w.worker != nil {
 		return b.workerDelivery(w, t)
 	}
+	if t.From == CheckSender {
+		return b.newDelivery(kindTask, t.From, t, t.Message+"\n\n"+checkTrailer(t.ID))
+	}
 	// A commit only when files change: a question needs none, and an
 	// orchestrator has no project to commit to.
 	where := "Do the work in your project. If you change files, commit on your current branch and put the commit SHA in the reply."

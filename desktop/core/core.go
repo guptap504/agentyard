@@ -111,6 +111,7 @@ type Core struct {
 	states   map[string]state.State // each agent's last state
 	unseen   map[string]bool
 	held     map[string]bool // tasks already announced as held
+	fixing   map[string]bool // tasks from a failed check that isn't settled
 	viewing  string          // the agent on screen
 
 	// The daemon's start at launch (autostart): under way, or why it failed.

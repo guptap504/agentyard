@@ -32,23 +32,7 @@ func (b *Broker) SendFromUser(to, message string) (wire.Task, error) {
 		b.mu.Unlock()
 		return wire.Task{}, fmt.Errorf("%s was removed from the mesh and takes no new tasks", to)
 	}
-	b.nTrace++
-	trace := fmt.Sprintf("tr-%d", b.nTrace)
-	b.nTask++
-	now := b.clk.Now()
-	// No approval: the user is who would approve it.
-	t := &Task{
-		ID: fmt.Sprintf("t-%d", b.nTask), From: UserSender, To: to, Message: message,
-		Trace: trace, Hop: 1, Status: wire.TaskSubmitted, Created: now, Updated: now,
-		done: make(chan struct{}),
-	}
-	b.tasks[t.ID] = t
-	b.traces[trace]++
-	b.audit(audit.Entry{Kind: "task_created", Agent: UserSender, Task: t.ID, Trace: trace, Detail: map[string]any{
-		"to": to, "hop": 1, "wait": false, "via": "user", "bytes": len(message),
-	}})
-	b.taskEvent(to, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from you: %s", t.ID, preview(message)),
-		map[string]any{"hop": 1, "wait": false, "via": "user", "preview": oneLine(clean(message), 80), "bytes": len(message)}, 0)
+	t := b.newTask(UserSender, to, message)
 	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	v := b.listView(t)
 	b.persistLocked()
@@ -56,6 +40,32 @@ func (b *Broker) SendFromUser(to, message string) (wire.Task, error) {
 	b.kick(target)
 	b.publish()
 	return v, nil
+}
+
+// newTask makes a task from no agent: the user, or agentyard's own check. It
+// needs no approval: the user is who would give it. Callers hold mu.
+func (b *Broker) newTask(from, to, message string) *Task {
+	b.nTrace++
+	trace := fmt.Sprintf("tr-%d", b.nTrace)
+	b.nTask++
+	now := b.clk.Now()
+	t := &Task{
+		ID: fmt.Sprintf("t-%d", b.nTask), From: from, To: to, Message: message,
+		Trace: trace, Hop: 1, Status: wire.TaskSubmitted, Created: now, Updated: now,
+		done: make(chan struct{}),
+	}
+	b.tasks[t.ID] = t
+	b.traces[trace]++
+	via, who := "user", "you"
+	if from == CheckSender {
+		via, who = "check", from
+	}
+	b.audit(audit.Entry{Kind: "task_created", Agent: from, Task: t.ID, Trace: trace, Detail: map[string]any{
+		"to": to, "hop": 1, "wait": false, "via": via, "bytes": len(message),
+	}})
+	b.taskEvent(to, t, progress.StepTaskCreated, progress.Start, fmt.Sprintf("%s from %s: %s", t.ID, who, preview(message)),
+		map[string]any{"hop": 1, "wait": false, "via": via, "preview": oneLine(clean(message), 80), "bytes": len(message)}, 0)
+	return t
 }
 
 // TaskDetail is one task in full: its whole message and reply, and when

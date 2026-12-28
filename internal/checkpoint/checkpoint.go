@@ -51,6 +51,17 @@ func (Git) Checkpoint(ctx context.Context, dir, task string) (string, error) {
 	return sha, nil
 }
 
+// Changed reports whether dir's files, tracked and untracked (not ignored
+// ones), differ from those of the checkpoint sha.
+func (Git) Changed(ctx context.Context, dir, sha string) (bool, error) {
+	was, err := git(ctx, dir, nil, "rev-parse", "--verify", "-q", sha+"^{tree}")
+	if err != nil {
+		return false, err
+	}
+	now, _, err := snapshot(ctx, dir)
+	return now != was, err
+}
+
 // identity is the committer of agentyard's own commits.
 var identity = []string{
 	"GIT_AUTHOR_NAME=agentyard", "GIT_AUTHOR_EMAIL=checkpoint@agentyard.invalid",

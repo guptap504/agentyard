@@ -45,6 +45,19 @@ type Artifacts struct {
 	Breaking string `json:"breaking,omitempty"`
 }
 
+// CheckSender is who a task that tells of a failed check comes from. No agent
+// can have the name: agent names have no spaces.
+const CheckSender = "agentyard check"
+
+// Task.Check: how the combined check went.
+const (
+	CheckRunning = "running"
+	CheckPassed  = "passed"
+	CheckFixing  = "fixing" // it failed, and the agent that asked was told
+	CheckFailed  = "failed" // it still does, and it's left to the user
+	CheckNotRun  = "not_run"
+)
+
 // Task statuses.
 const (
 	TaskSubmitted        = "submitted"         // queued for delivery to the peer
@@ -79,6 +92,11 @@ type Task struct {
 	// RepoAsks: approving it approves what Message shows of a repo spec, so
 	// Message must be shown before.
 	RepoAsks bool `json:"repo_asks,omitempty"`
+	// Check is how the checks agentyard ran itself went, once all its sender
+	// asked for was done (Check… below), and CheckNote what ran where, one
+	// line for each project. "": none did.
+	Check     string `json:"check,omitempty"`
+	CheckNote string `json:"check_note,omitempty"`
 	// Created and Updated (RFC 3339, UTC): in the task list only.
 	Created string `json:"created,omitempty"`
 	Updated string `json:"updated,omitempty"`

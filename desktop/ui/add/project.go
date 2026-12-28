@@ -356,6 +356,7 @@ func extras(v core.Settings) []string {
 	text(v.Lifecycle, "how it runs")
 	text(v.IdleTimeout, "idle timeout")
 	text(v.Inbound, "new tasks")
+	text(v.Check, "check")
 	text(v.Approval, "approval")
 	if v.Auth == "api_key" {
 		out = append(out, "where its API key is")
@@ -387,6 +388,7 @@ func merged(cur, v core.Settings) core.Settings {
 	put(&cur.Lifecycle, v.Lifecycle)
 	put(&cur.IdleTimeout, v.IdleTimeout)
 	put(&cur.Inbound, v.Inbound)
+	put(&cur.Check, v.Check)
 	put(&cur.Approval, v.Approval)
 	put(&cur.Permissions, v.Permissions)
 	put(&cur.CPUs, v.CPUs)

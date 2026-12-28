@@ -40,6 +40,8 @@ import (
 // Checkpointer records a project folder before an inbound task (§4.2).
 type Checkpointer interface {
 	Checkpoint(ctx context.Context, dir, task string) (sha string, err error)
+	// Changed reports whether dir's files differ from a checkpoint's.
+	Changed(ctx context.Context, dir, sha string) (bool, error)
 }
 
 // Recorder is the audit trail.
@@ -184,7 +186,10 @@ type Config struct {
 	Templates   driver.Templates
 	Harness     driver.Harness
 	Checkpoints Checkpointer // default checkpoint.Git{}
-	Audit       Recorder     // nil: no audit trail
+	// CheckFar asks another host for a project's check (check.go):
+	// ErrNoFarCheck if it can't be asked at all. nil: none can.
+	CheckFar func(ctx context.Context, host string, ask FarCheck) (FarChecked, error)
+	Audit    Recorder // nil: no audit trail
 	// Admin makes the changes an orchestrator asks for with the
 	// agentyard_* tools (admin.go). nil: only agentyard_status, _pause
 	// and _resume work.
@@ -262,6 +267,12 @@ type Broker struct {
 	// block (tabstate.go); tabSeeded, the sessions read once.
 	tabInfo   map[string]map[string]*tabInfo
 	tabSeeded map[string]bool
+	// The combined checks (check.go): under way by who asked for the work,
+	// those another host asked for, and when to look for more.
+	checks    map[string]*checkRun
+	farChecks map[string]*tabCheck
+	checkAt   time.Time
+	nCheck    int
 }
 
 // New makes a broker for the mesh's local agents. Every agent starts
@@ -284,6 +295,7 @@ func New(cfg Config) (*Broker, error) {
 		traces: map[string]int{}, live: map[string]registry.Live{}, subs: map[int]func(string, registry.Live){},
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 		asks: map[string]int{}, preOK: map[string][]string{},
+		checks: map[string]*checkRun{}, farChecks: map[string]*tabCheck{},
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -447,6 +459,7 @@ func (b *Broker) tick() {
 		b.pump(a)
 	}
 	b.workerTick()
+	b.checkTick()
 	b.mu.Lock()
 	b.persistLocked()
 	b.remoteNudgeLocked()

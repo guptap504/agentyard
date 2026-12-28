@@ -88,7 +88,7 @@ func (b *Broker) idleCandidate(a *agent) (time.Duration, bool) {
 // something waits to be typed into it, or a task it has or sent is open.
 // Callers hold mu.
 func (b *Broker) busy(a *agent, now time.Time) bool {
-	if a.m.State(now) != state.Idle || len(a.queue) > 0 || a.inflight != nil || a.current != "" {
+	if a.m.State(now) != state.Idle || len(a.queue) > 0 || a.inflight != nil || a.current != "" || b.checking(a) {
 		return true
 	}
 	for _, t := range b.tasks {

@@ -29,6 +29,7 @@ type ProjectUpdate struct {
 	Auth        map[string]HarnessAuth
 	Inbound     *string // inbound: auto | ask | queue
 	IdleTimeout *string // idle_timeout: off or a duration as written, e.g. "30m"
+	Check       *string // check: the command that says if the project works
 
 	ApprovalRequired *bool // approval_required: true | false
 	// ClearApprovalRequired removes approval_required:. It can't be
@@ -66,6 +67,7 @@ type ProjectFields struct {
 	Isolation                                       string
 	Auth                                            Auth
 	IdleTimeout                                     string // as written: "off", "30m"
+	Check                                           string
 	ApprovalRequired                                *bool
 	CPUs, Memory                                    int
 	Egress, Init, Layers                            []string // empty but not nil: set to []
@@ -88,7 +90,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "check", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local), or of an orchestrator. It refuses an unknown name and a
@@ -219,6 +221,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 		Isolation:   o.Isolation.V,
 		Auth:        o.Auth.V,
 		Inbound:     o.Inbound.V,
+		Check:       o.Check.V,
 		CPUs:        o.CPUs.V,
 		Memory:      o.Memory.V,
 	}
@@ -361,6 +364,7 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	}
 	str("inbound", u.Inbound)
 	str("idle_timeout", u.IdleTimeout)
+	str("check", u.Check)
 	if u.ApprovalRequired != nil {
 		changed = setScalar(entry, "approval_required", "!!bool", strconv.FormatBool(*u.ApprovalRequired)) || changed
 	} else if u.ClearApprovalRequired {

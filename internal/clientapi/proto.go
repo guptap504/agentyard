@@ -174,7 +174,12 @@ type Task struct {
 	Queued string `json:"queued,omitempty"`
 	// ShowFirst: approving it approves what its message says of a project's
 	// settings, so the app must show the whole message before.
-	ShowFirst  bool     `json:"show_first,omitempty"`
+	ShowFirst bool `json:"show_first,omitempty"`
+	// Check is how the checks agentyard ran of the finished work went:
+	// running, passed, fixing (failed, and being fixed), failed or not_run.
+	// CheckNote has a line for each project.
+	Check      string   `json:"check,omitempty"`
+	CheckNote  string   `json:"check_note,omitempty"`
 	Commit     string   `json:"commit,omitempty"`
 	Branch     string   `json:"branch,omitempty"`
 	Files      []string `json:"files,omitempty"`

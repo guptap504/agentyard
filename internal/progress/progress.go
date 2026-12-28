@@ -105,6 +105,7 @@ const (
 	StepTaskReturned   = "task.returned"   // the result reached the sender: the waiting call, typed in, or read
 	StepTaskWaitEnded  = "task.wait_ended" // the sender's waiting call ended first (timeout or it left); the reply will be typed in
 	StepTaskCancelled  = "task.cancelled"  // the sender cancelled it
+	StepCheck          = "task.check"      // the combined check of what an agent asked for: a command started, or how it all went ("result")
 	StepTaskFailed     = "task.failed"     // it failed (stopped, denied, undeliverable, max turns)
 
 	// Op state: the agent's state changed. Detail has DetailState and,

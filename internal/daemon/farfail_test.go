@@ -86,6 +86,7 @@ type far struct {
 	builds  *builds
 	harness *renders
 	rex     *fake.Rex // b's
+	rexA    *fake.Rex
 	mu      sync.Mutex
 	conn    net.Conn
 	down    bool
@@ -94,7 +95,7 @@ type far struct {
 func newFar(t *testing.T) *far {
 	t.Helper()
 	tmp := testkit.ShortDir(t)
-	f := &far{t: t, tmp: tmp, builds: &builds{Templates: fake.NewTemplates()}, harness: &renders{}, rex: fake.NewRex()}
+	f := &far{t: t, tmp: tmp, builds: &builds{Templates: fake.NewTemplates()}, harness: &renders{}, rex: fake.NewRex(), rexA: fake.NewRex()}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
 	f.ctx = ctx
@@ -122,7 +123,7 @@ func newFar(t *testing.T) *far {
 		return unixConn{c}, nil
 	}
 	f.b = startTestDaemonWith(t, ctx, tmp, homeB, LinkOptions{}, func(o *Options) { o.Drivers.Templates, o.Drivers.Harness = f.builds, f.harness }, f.rex)
-	f.a = startTestDaemonWith(t, ctx, tmp, homeA, LinkOptions{Dial: dial, BackoffMax: 200 * time.Millisecond}, func(*Options) {}, fake.NewRex())
+	f.a = startTestDaemonWith(t, ctx, tmp, homeA, LinkOptions{Dial: dial, BackoffMax: 200 * time.Millisecond}, func(*Options) {}, f.rexA)
 	f.linked(true)
 	return f
 }

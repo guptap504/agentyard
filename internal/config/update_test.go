@@ -80,6 +80,8 @@ func TestUpdateProject(t *testing.T) {
 			"  docs: { path: ~/code/docs, inbound: ask }\n"},
 		{"idle timeout", "docs", ProjectUpdate{IdleTimeout: ptr("30m")}, docs,
 			"  docs: { path: ~/code/docs, idle_timeout: 30m }\n"},
+		{"check", "docs", ProjectUpdate{Check: ptr("npm test && echo ok")}, docs,
+			"  docs: { path: ~/code/docs, check: npm test && echo ok }\n"},
 		{"idle timeout off", "docs", ProjectUpdate{IdleTimeout: ptr("off")}, docs,
 			"  docs: { path: ~/code/docs, idle_timeout: off }\n"},
 		{"approval false", "docs", ProjectUpdate{ApprovalRequired: ptr(false)}, docs,

@@ -661,7 +661,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	}
 	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
-		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
+		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Check: f.Check, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
 		Coordinates: f.Coordinates,
 	}
 	if f.ApprovalRequired != nil {
@@ -805,7 +805,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	egress, init := s.Egress, s.Init
 	u := config.ProjectUpdate{
 		Harness: &s.Harness, Model: &s.Model, Description: &s.Description, Lifecycle: &s.Lifecycle,
-		Inbound: &s.Inbound, IdleTimeout: &s.IdleTimeout, CPUs: cpus, Memory: mem, Egress: &egress, Init: &init,
+		Inbound: &s.Inbound, IdleTimeout: &s.IdleTimeout, Check: &s.Check, CPUs: cpus, Memory: mem, Egress: &egress, Init: &init,
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
@@ -917,6 +917,7 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	str(&u.Lifecycle, s.Lifecycle, was.Lifecycle)
 	str(&u.Inbound, s.Inbound, was.Inbound)
 	str(&u.IdleTimeout, s.IdleTimeout, was.IdleTimeout)
+	str(&u.Check, s.Check, was.Check)
 	str(&u.Instructions, s.Instructions, was.Instructions)
 	str(&u.Isolation, s.Isolation, was.Isolation)
 	list(&u.Egress, s.Egress, was.Egress)

@@ -115,6 +115,8 @@ state params.problem string
 state params.running bool
 state params.tasks[].branch string
 state params.tasks[].breaking string
+state params.tasks[].check string
+state params.tasks[].check_note string
 state params.tasks[].commit string
 state params.tasks[].created string
 state params.tasks[].deviations string
@@ -157,6 +159,8 @@ state.get result.problem string
 state.get result.running bool
 state.get result.tasks[].branch string
 state.get result.tasks[].breaking string
+state.get result.tasks[].check string
+state.get result.tasks[].check_note string
 state.get result.tasks[].commit string
 state.get result.tasks[].created string
 state.get result.tasks[].deviations string
@@ -199,6 +203,8 @@ state.watch result.problem string
 state.watch result.running bool
 state.watch result.tasks[].branch string
 state.watch result.tasks[].breaking string
+state.watch result.tasks[].check string
+state.watch result.tasks[].check_note string
 state.watch result.tasks[].commit string
 state.watch result.tasks[].created string
 state.watch result.tasks[].deviations string
@@ -234,6 +240,8 @@ task.deny params.task! string
 task.get params.task! string
 task.get result.branch string
 task.get result.breaking string
+task.get result.check string
+task.get result.check_note string
 task.get result.commit string
 task.get result.created string
 task.get result.deviations string
@@ -254,6 +262,8 @@ task.send params.message! string
 task.send params.to! string
 task.send result.branch string
 task.send result.breaking string
+task.send result.check string
+task.send result.check_note string
 task.send result.commit string
 task.send result.created string
 task.send result.deviations string

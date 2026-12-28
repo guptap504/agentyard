@@ -338,6 +338,16 @@ Outside A2A clients, such as another A2A agent or a web tool, can reach mesh age
   - **Blocking `SendMessage`** waits for the reply, capped at 30 min.
 - **Not served:** 0.3 method names (refused, naming the 1.0 method), push notifications, follow-up messages to an existing task, and remote `name@host` agents (until Phase 4 routing).
 
+### The combined check
+Each agent's word covers its own part. Whether the parts work together is for agentyard to find out (`internal/broker/check.go`, since 0.9.5).
+- **`check:`** in a project's mesh.yaml entry (Settings › Agent › Check) is the command that says if the project works, e.g. `npm test`. It's the user's alone: no agent, orchestrator or repo spec sets it. With none set, none of this runs.
+- **When.** Everything an agent asked others for is done, it has nothing left to do and has been at rest for 3 s (2 min if it waits on background work: a dev server never ends), and so have the agents it asked. What those asked of others on the way belongs to the first asker, so a chain is checked once, at its top.
+- **What.** The projects whose files differ from the task's checkpoint, then the asker's own, one after the other. Where git can't say, the reply's commit, branch or files do. A question changes nothing, so it starts nothing.
+- **Where.** In a tab called `check` in that agent's session, so in its sandbox and with its login shell. A project on another machine is checked there: the link's `check` method answers at once, and is asked again until it's done, so a link that drops costs nothing. A machine that dials this one can't be asked; its project is left out, and the note says so.
+- **What comes of it.** It's on the tasks (`check`, `check_note`; a badge in Messages). A failure goes to the asker as a task from `agentyard check` with the end of the output. Once it answers and anything changed, all of it runs again. After the third failure, or if nothing changed, it's left to the user, who gets a notification.
+- **What says nothing.** A failure while the agent worked on the same files is run again. One that couldn't run (agent stopped, tab closed) isn't a failure. Over 30 min is.
+- A worker's clone and an ephemeral project have no standing agent to run it in, so they have no check of their own.
+
 ### Policy & guardrails
 - **Peer ACL:** per-mesh `peers` map, enforced by the broker on send and on discovery.
 - **Trace stamping:** the broker assigns `trace_id` and `hop` from the sender's current task. Agents never copy IDs.
@@ -730,7 +740,7 @@ defaults:
 
 projects:
   frontend: { path: ~/code/frontend, reads: [backend] }
-  backend:  { path: ~/code/backend, lifecycle: resident }
+  backend:  { path: ~/code/backend, lifecycle: resident, check: go test ./... }  # §4 "The combined check"
   infra:    { path: ~/code/infra, approval_required: true }
   trainer:  { path: ~/code/ml, host: devbox, inbound: auto }
 

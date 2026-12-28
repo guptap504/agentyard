@@ -536,6 +536,7 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 		rdetail["commit"], rdetail["breaking"], rdetail["deviations"] = a.Commit, a.Breaking != "", a.Deviations != ""
 	}
 	b.taskEvent(caller, t, progress.StepTaskReplied, progress.OK, replyMsg(t, took), rdetail, took)
+	b.checkLater(t)
 	t.closeWaiters()
 	b.remoteNudgeLocked()
 	if t.waiters == 0 {

@@ -388,7 +388,7 @@ func Run(ctx context.Context, o Options) error {
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
-		Audit:   q, Store: q, Progress: hub, Admin: o.Admin,
+		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()

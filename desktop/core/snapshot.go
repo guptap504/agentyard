@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,6 +172,23 @@ func (c *Core) took(snap Snapshot, raw ui.Snapshot, force bool) (_ Snapshot, eve
 			c.held[t.TaskID] = true
 			events = append(events, TaskHeld{t})
 		}
+	}
+	fixing, failed := map[string]bool{}, map[string]wire.Task{}
+	for _, t := range raw.Tasks {
+		if t.From != wire.CheckSender {
+			continue
+		}
+		if t.Check == wire.CheckFixing {
+			fixing[t.TaskID] = true
+		} else if t.Check == wire.CheckFailed && c.fixing[t.TaskID] && t.Created >= failed[t.To].Created {
+			failed[t.To] = t // by the last of what it was told
+		}
+	}
+	if raw.Daemon != nil {
+		c.fixing = fixing
+	}
+	for _, to := range slices.Sorted(maps.Keys(failed)) {
+		events = append(events, ChecksFailed{to, failed[to].TaskID, failed[to].CheckNote})
 	}
 	key := keyOf(snap)
 	changed = force || key != c.snapKey

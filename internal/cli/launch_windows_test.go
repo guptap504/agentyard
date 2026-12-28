@@ -228,3 +228,22 @@ func (c *console) exit(t *testing.T) uint32 {
 	}
 	return uint32(c.code)
 }
+
+// A line for cmd.exe (a project's check) keeps its own quotes, and its exit
+// code comes back.
+func TestLaunchShellLine(t *testing.T) {
+	for line, want := range map[string]struct {
+		out  string
+		code int
+	}{
+		`echo "a b" && echo c`: {"\"a b\" \r\nc", 0},
+		`echo x & exit /b 3`:   {"x", 3},
+	} {
+		cmd := sys.Command("cmd.exe", "/d", "/s", "/c", line)
+		rawShellLine(cmd)
+		out, _ := cmd.Output()
+		if got := strings.TrimSpace(string(out)); got != want.out || cmd.ProcessState.ExitCode() != want.code {
+			t.Errorf("%s: %q, exit %d", line, got, cmd.ProcessState.ExitCode())
+		}
+	}
+}

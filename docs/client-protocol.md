@@ -111,7 +111,7 @@ An agent added or removed by one app is in the next `state` of every other, and 
 | `task.send_now` | `task` | types a `queued` message in now, whatever its agent is doing. Returns `note`: what it still waits for, if it does |
 | `task.accept`, `task.defer` | `task` | for one held for `accept`: hand it over now, or once nobody is at the agent's terminal |
 
-A task has `id`, `status`, `from`, `to`, `message`, `held` (why it isn't delivered: `approval`, `accept`, `deferred` or `paused`), `queued` (its `message` or its `reply` still waits to be typed in), `created` and `updated`; when it's done `reply`, `commit`, `branch`, `files`, `tests`, `deviations` and `breaking`; and `error` if it failed. With `show_first`, approving it approves a change of a project's settings that `message` describes: show all of it, from `task.get`, before asking.
+A task has `id`, `status`, `from`, `to`, `message`, `held` (why it isn't delivered: `approval`, `accept`, `deferred` or `paused`), `queued` (its `message` or its `reply` still waits to be typed in), `created` and `updated`; when it's done `reply`, `commit`, `branch`, `files`, `tests`, `deviations` and `breaking`; and `error` if it failed. `check` is how the checks agentyard ran of the finished work went (`running`, `passed`, `fixing`: failed and being fixed, `failed` or `not_run`), and `check_note` has a line for each project. With `show_first`, approving it approves a change of a project's settings that `message` describes: show all of it, from `task.get`, before asking.
 
 ## Terminals
 

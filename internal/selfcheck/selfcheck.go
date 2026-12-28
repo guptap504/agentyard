@@ -278,6 +278,7 @@ func (w *world) close() {
 type noCheckpoints struct{}
 
 func (noCheckpoints) Checkpoint(context.Context, string, string) (string, error) { return "", nil }
+func (noCheckpoints) Changed(context.Context, string, string) (bool, error)      { return false, nil }
 
 func (w *world) progress(e progress.Event) {
 	if e.Status == progress.Fail {

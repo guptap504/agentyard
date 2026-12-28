@@ -220,6 +220,9 @@ func (b *Broker) readTabs(sn tabsSnap) (*savedTabs, map[string]tabRead) {
 			continue
 		}
 		blk := w.Blocks[0]
+		if opened[blk] == CheckSender {
+			continue // each check opens its own
+		}
 		t.Kind, t.By, t.Command = kinds[blk], opened[blk], cmds[blk]
 		switch {
 		case host && t.Kind == tabVM:

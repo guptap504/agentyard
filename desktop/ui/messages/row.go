@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // whatTrace says what the word is for, where it's met.
@@ -26,6 +27,18 @@ var heldWords = map[string]string{
 }
 
 var statusTone = map[string]kit.Tone{"submitted": kit.Info, "awaiting_approval": kit.Warn, "working": kit.Good, "failed": kit.Bad}
+
+// checks is how the combined check went, in words.
+var checks = map[string]struct {
+	word string
+	tone kit.Tone
+}{
+	wire.CheckRunning: {"checking", kit.Info},
+	wire.CheckPassed:  {"checks passed", kit.Good},
+	wire.CheckFixing:  {"checks failed, being fixed", kit.Warn},
+	wire.CheckFailed:  {"checks failed", kit.Bad},
+	wire.CheckNotRun:  {"not checked", kit.Neutral},
+}
 
 func count(n int) string { return strconv.Itoa(n) }
 
@@ -84,6 +97,11 @@ func (v *view) row(id string) {
 			})
 			ui.Show(of(v, id, func(t core.Task) bool { return t.Queued == "reply" }), func() {
 				kit.Badge(kit.Neutral, "reply waits").Tooltip("It's typed into " + name(t.From) + " once that agent can take it.")
+			})
+			ui.DynamicOn(of(v, id, func(t core.Task) [2]string { return [2]string{t.Check, t.CheckNote} }), func(x [2]string) {
+				if c, ok := checks[x[0]]; ok {
+					kit.Badge(c.tone, c.word).Style(s.NoShrink(true)).Tooltip(cmp.Or(kit.Calm(x[1]), "agentyard runs the checks of what changed, and of "+name(t.From)+"."))
+				}
 			})
 			ui.Show(paused, func() {
 				kit.Badge(kit.Neutral, "trace paused").Style(s.Background(s.Transparent), s.BorderColor(s.Palette.Border)).Tooltip(whatTrace + " Nothing more is delivered in it until it's resumed.")
@@ -185,6 +203,7 @@ func (v *view) detail(id string) {
 		}
 		f := full.Value.Get()
 		// What it is now is the list's to say, which may be newer.
+		f.Check, f.CheckNote = t.Check, t.CheckNote
 		f.Status, f.Held, f.PeerState = t.Status, t.Held, cmp.Or(t.PeerState, f.PeerState)
 		return shown{f, true}
 	}, func(shown, shown) bool { return false })
@@ -282,6 +301,11 @@ func (v *view) detail(id string) {
 					})
 				}
 			})
+		})
+		ui.DynamicOn(func() [2]string { t := task.Get(); return [2]string{t.Check, t.CheckNote} }, func(x [2]string) {
+			if c, ok := checks[x[0]]; ok && x[1] != "" {
+				block("Checked by agentyard", "", c.tone, func() { kit.Long(kit.Visible(x[1]), s.FontSize(14)) })
+			}
 		})
 		ui.Show(func() bool { return section(task.Get().Task) == open }, func() {
 			ui.Text(func() string { return cmp.Or(task.Get().PeerState, "No reply yet.") }).Style(kit.Small)

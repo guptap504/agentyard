@@ -26,3 +26,6 @@ func execLaunch(dir string, argv []string) error {
 	}
 	return syscall.Exec(path, argv, os.Environ())
 }
+
+// rawShellLine: exec never gets here.
+func rawShellLine(*exec.Cmd) {}

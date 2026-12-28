@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 var _ Sessions = (*cli.GUI)(nil)
@@ -163,6 +165,42 @@ func TestCues(t *testing.T) {
 	}
 	r.Close()
 	<-done
+}
+
+// The checks of what an agent had others do fail for good: that's told once,
+// by the last of what it was told, and never what was so at the start.
+func TestChecksFailed(t *testing.T) {
+	r := start(t)
+	set := func(checks ...string) {
+		r.daemon.Update(func(m *coretest.Mesh) {
+			for i, c := range checks {
+				id := fmt.Sprintf("t-%d", 90+i)
+				at := slices.IndexFunc(m.Snap.Tasks, func(x wire.Task) bool { return x.TaskID == id })
+				if at < 0 {
+					at = len(m.Snap.Tasks)
+					m.Snap.Tasks = append(m.Snap.Tasks, wire.Task{TaskID: id, From: wire.CheckSender, To: "web", Status: "completed", Created: fmt.Sprintf("2026-12-28T10:0%d:00Z", i)})
+				}
+				m.Snap.Tasks[at].Check, m.Snap.Tasks[at].CheckNote = c, "web: npm test failed (exit 1)"
+			}
+		})
+		r.Snapshot()
+	}
+	set("failed")
+	set("failed", "fixing")
+	set("failed", "fixing", "fixing")
+	if e := events[ChecksFailed](r); len(e) != 0 {
+		t.Fatalf("told %v", e)
+	}
+	set("failed", "failed", "failed")
+	set("failed", "failed", "failed")
+	if e := events[ChecksFailed](r); len(e) != 1 || e[0] != (ChecksFailed{"web", "t-92", "web: npm test failed (exit 1)"}) {
+		t.Errorf("told %v", e)
+	}
+	set("failed", "failed", "failed", "fixing")
+	set("failed", "failed", "failed", "passed")
+	if e := events[ChecksFailed](r); len(e) != 1 {
+		t.Errorf("told %v", e)
+	}
 }
 
 func TestSnapshotEvents(t *testing.T) {

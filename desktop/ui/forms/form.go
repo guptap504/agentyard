@@ -37,6 +37,7 @@ type Form struct {
 
 	Harness, Model, Description, Instructions *ui.Signal[string]
 	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
+	Check                                     *ui.Signal[string]
 	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
 	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
@@ -66,7 +67,7 @@ func New(a *app.App) *Form {
 	return &Form{
 		a: a, spots: map[any]ui.Element{}, Machine: NewMachine(a), Tab: ui.NewSignal(0),
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
-		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(),
+		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(), Check: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
 		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
@@ -98,6 +99,7 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.Lifecycle.Set(v.Lifecycle)
 	f.Inbound.Set(v.Inbound)
 	f.IdleTimeout.Set(v.IdleTimeout)
+	f.Check.Set(v.Check)
 	f.Approval.Set(v.Approval)
 	f.CPUs.Set(v.CPUs)
 	f.Memory.Set(v.Memory)
@@ -186,6 +188,7 @@ func (f *Form) Settings() core.Settings {
 	v.Instructions = f.Instructions.Peek()
 	v.Lifecycle, v.Inbound = f.Lifecycle.Peek(), f.Inbound.Peek()
 	v.IdleTimeout, v.Approval = trim(f.IdleTimeout), f.Approval.Peek()
+	v.Check = trim(f.Check)
 	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
 	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
 	v.Auth, v.APIKey, v.KeyHere, v.Python = f.Auth.Peek(), "", false, f.Python.Peek()
@@ -604,6 +607,9 @@ func (f *Form) workSet() []string {
 	}
 	add(map[string]string{"auto": "takes tasks at once", "ask": "asks before a task", "queue": "tasks wait till you've left"}[f.Inbound.Get()])
 	add(map[string]string{"true": "you approve each task", "false": "tasks need no approval"}[f.Approval.Get()])
+	if c := strings.TrimSpace(f.Check.Get()); c != "" {
+		add("checked with " + c)
+	}
 	return out
 }
 
@@ -672,6 +678,13 @@ func (f *Form) agentTab(o Options) {
 				kit.Option{Value: "false", Label: "No approval", Detail: "tasks sent to it go straight in", Icon: icon.Zap},
 				kit.Option{Value: "true", Label: "Approve each task", Detail: "every task sent to it waits for you in Messages", Icon: icon.Approval}))
 		})
+		if !f.lead {
+			ui.Show(func() bool { return f.Lifecycle.Get() != "ephemeral" }, func() {
+				kit.Field{Label: "Check", Icon: icon.CircleCheck, Hint: "The command that says if this project works. When agents did a piece of work together, agentyard runs it in each project that changed, and what fails goes back to be fixed."}.Show(func() {
+					kit.TextField(f.Check, "Check", "e.g. npm test")
+				})
+			})
+		}
 	})
 }
 

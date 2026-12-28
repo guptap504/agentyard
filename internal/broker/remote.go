@@ -523,6 +523,7 @@ func (b *Broker) RemoteReply(host string, r RemoteReply) error {
 		t.Status, t.Summary, t.Artifact = wire.TaskCompleted, r.Summary, tidyArtifacts(r.Artifacts)
 		b.audit(audit.Entry{Kind: "replied", Agent: t.To, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "their_task": t.RemoteID, "waiter": t.waiters > 0}})
 		b.taskEvent(t.To, t, progress.StepTaskReplied, progress.OK, replyMsg(t, took)+" (over the link from "+host+")", map[string]any{"host": host, "waiter": t.waiters > 0, "elapsed_ms": took.Milliseconds()}, took)
+		b.checkLater(t)
 	case wire.TaskCanceled:
 		t.Status, t.Error = wire.TaskCanceled, or(r.Error, "cancelled on "+host)
 		b.audit(audit.Entry{Kind: "task_canceled", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": host, "why": t.Error}})

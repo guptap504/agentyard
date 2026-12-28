@@ -28,6 +28,10 @@ type (
 	AgentBlocked struct{ Agent string }
 	// TaskHeld: a task started waiting for your accept or approval.
 	TaskHeld struct{ Task wire.Task }
+	// ChecksFailed: what Agent asked others for still doesn't pass the
+	// checks, and agentyard won't tell it again. Task is the last it was
+	// told by, Why a line for each project.
+	ChecksFailed struct{ Agent, Task, Why string }
 	// WindowsChanged: an open agent's session gained or lost a window,
 	// whoever opened or closed it: read Windows again.
 	WindowsChanged struct{ Agent string }
@@ -64,6 +68,7 @@ func (Progress) event()        {}
 func (AgentFailed) event()     {}
 func (AgentBlocked) event()    {}
 func (TaskHeld) event()        {}
+func (ChecksFailed) event()    {}
 func (WindowsChanged) event()  {}
 func (TabStateChanged) event() {}
 func (HostBack) event()        {}

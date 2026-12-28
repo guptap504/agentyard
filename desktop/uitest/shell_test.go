@@ -17,6 +17,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/shell"
 	"github.com/guptap504/agentyard/internal/state"
 	uib "github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 var mac, other = keys.Map{Mac: true}, keys.Map{}
@@ -469,6 +470,29 @@ func TestNotifications(t *testing.T) {
 	if to := shell.TargetOf("task:t-15"); to.Task != "t-15" {
 		t.Errorf("a task's click goes to %+v", to)
 	}
+}
+
+// What agents did together still fails its checks: that's told, and the click
+// goes to the task that says so.
+func TestNotifiesFailedChecks(t *testing.T) {
+	r := New(t)
+	r.Core.SetFront(false)
+	for _, check := range []string{"fixing", "failed"} {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			m.Snap.Tasks = append(slices.DeleteFunc(m.Snap.Tasks, func(x wire.Task) bool { return x.TaskID == "t-77" }),
+				wire.Task{TaskID: "t-77", From: wire.CheckSender, To: "web", Status: "completed", Check: check, CheckNote: "api: go test passed\nweb: npm test failed (exit 1)"})
+		})
+		r.Refresh()
+	}
+	for _, n := range r.Sys.Notifications() {
+		if n.ID == "task:t-77" {
+			if n.Title != "The checks of web's work still fail" || n.Body != "web: npm test failed (exit 1)" {
+				t.Errorf("%+v", n)
+			}
+			return
+		}
+	}
+	t.Errorf("not told: %v", r.Sys.Notifications())
 }
 
 // An agent can't bury the user in notices.

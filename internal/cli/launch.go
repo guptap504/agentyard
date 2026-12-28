@@ -65,6 +65,7 @@ func runLaunch(args []string, env Env) int {
 		return 127
 	}
 	cmd := sys.Command(argv[0], argv[1:]...)
+	rawShellLine(cmd)
 	cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, os.Stdin, os.Stdout, os.Stderr
 	// Ctrl+C and Ctrl+Break reach the whole console, this process too: they
 	// are the program's to handle, and this one outlives them. Not

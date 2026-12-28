@@ -44,14 +44,17 @@ const (
 	MethodEvents  = "events"   // AgentsParams → {} once subscribed; then an "event" notification per progress event, until the connection closes
 	MethodDefer   = "defer"    // TaskParams → {} (a Deferrer daemon only)
 	MethodSendNow = "send_now" // TaskParams → SentNow (a Deferrer daemon only)
-	MethodPause   = "pause"    // TraceParams → TasksResult (an Emergency daemon only)
-	MethodResume  = "resume"   // TraceParams → TasksResult
-	MethodKill    = "kill"     // TraceParams → TasksResult
-	MethodEvent   = "event"    // notification, daemon → CLI: progress.Event
-	MethodTask    = "task"     // TaskParams → wire.Task in full (a Messenger daemon only)
-	MethodForget  = "forget"   // ForgetParams → ForgetResult
-	MethodSend    = "send"     // SendParams → wire.Task
-	MethodManage  = "manage"   // ManageParams → the host's answer (a HostManager daemon only)
+	// MethodCheck is one host asking another for a project's check, over the
+	// link only: broker.FarCheck → broker.FarChecked.
+	MethodCheck  = "check"
+	MethodPause  = "pause"  // TraceParams → TasksResult (an Emergency daemon only)
+	MethodResume = "resume" // TraceParams → TasksResult
+	MethodKill   = "kill"   // TraceParams → TasksResult
+	MethodEvent  = "event"  // notification, daemon → CLI: progress.Event
+	MethodTask   = "task"   // TaskParams → wire.Task in full (a Messenger daemon only)
+	MethodForget = "forget" // ForgetParams → ForgetResult
+	MethodSend   = "send"   // SendParams → wire.Task
+	MethodManage = "manage" // ManageParams → the host's answer (a HostManager daemon only)
 
 	// Lifecycle (a Lifecycle daemon only).
 	MethodUp         = "up"          // AgentsParams → AgentsResult (empty: every resident agent)

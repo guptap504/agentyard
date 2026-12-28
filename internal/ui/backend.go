@@ -485,6 +485,7 @@ type Settings struct {
 	Lifecycle                   string // resident | on-demand | ephemeral
 	Inbound                     string // auto | ask | deny…
 	IdleTimeout                 string // e.g. 30m
+	Check                       string // the command that says if the project works, e.g. npm test
 	Approval                    string // "", "true", "false"
 	CPUs, Memory                string // as written
 	Egress, Init                []string

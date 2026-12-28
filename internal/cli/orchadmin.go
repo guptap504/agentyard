@@ -102,7 +102,7 @@ var settingKeys = map[string]settingKey{
 	"egress": {"Egress", true}, "init": {"Init", true}, "reads": {"Reads", true}, "ports": {"Ports", true},
 	"instructions": {"Instructions", true}, "permissions": {"Permissions", true}, "allow": {"Allow", true},
 	"mcp": {"MCP", true}, "isolation": {"Isolation", true}, "python": {"Python", true}, "toolchains": {"Toolchains", true},
-	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false}, "mounts": {"Mounts", false},
+	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false}, "check": {"Check", false}, "mounts": {"Mounts", false},
 	"ssh_keys": {"SSHKeys", false}, "ssh_hosts": {"SSHHosts", false},
 }
 

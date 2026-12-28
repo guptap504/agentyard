@@ -142,6 +142,27 @@ func TestSendNow(t *testing.T) {
 	r.Until("the reply to be in", func() bool { return !r.HasText("reply waits") && buttons(r) == 0 })
 }
 
+// How the checks of what was done together went is on the line, and in full
+// in the task.
+func TestChecks(t *testing.T) {
+	m := coretest.Sample()
+	edit(m, "t-11", func(x *wire.Task) {
+		x.Check, x.CheckNote = "fixing", "api: go test ./... passed\nweb: npm test failed (exit 1)"
+	})
+	r := open(t, tall(m))
+	r.Has("checks failed, being fixed")
+	r.Click("Details of t-11")
+	r.Has("Checked by agentyard", "api: go test ./... passed\nweb: npm test failed (exit 1)")
+	r.Shots("messages-checked")
+	for check, word := range map[string]string{"passed": "checks passed", "running": "checking", "failed": "checks failed", "not_run": "not checked", "": ""} {
+		r.Daemon.Update(func(m *coretest.Mesh) { edit(m, "t-11", func(x *wire.Task) { x.Check, x.CheckNote = check, "" }) })
+		r.Refresh()
+		r.Until(word, func() bool {
+			return (word == "" || r.HasText(word)) && !r.HasText("checks failed, being fixed") && !r.HasText("Checked by agentyard")
+		})
+	}
+}
+
 // All of a held task is there to read before it can be approved.
 func TestHeldIsReadWhole(t *testing.T) {
 	m := coretest.Sample()

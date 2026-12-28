@@ -147,7 +147,8 @@ type agent struct {
 	// (their block_created can come first); checking, the blocks being
 	// looked at.
 	tabs   map[string]string
-	opened map[string]string // block ID → the agent that opened it (agentyard_open_tab)
+	opened map[string]string // block ID → the agent that opened it (agentyard_open_tab), or CheckSender
+	check  *tabCheck         // the check that runs in one of them (check.go)
 	tabCmd map[string]string // block ID → what it was opened to run, if anything
 	// saved is its tabs as they last were while it ran, to reopen at its
 	// next start (savedtabs.go); restoring counts reopenings under way.
@@ -419,9 +420,17 @@ type Task struct {
 	// call to send progress now.
 	RemoteHost string
 	RemoteID   string
-	remoteDone bool
-	remoteNote string
-	nudge      chan struct{}
+	// The combined check (check.go). checkBy: the agent it's to be checked
+	// for, with whatever else that one asked for. check, checkNote: how that
+	// went (wire.Check…). On a task that tells of a failed one: which it is
+	// (round), the projects it ran in, and the tasks it's about.
+	checkBy          string
+	check, checkNote string
+	round            int
+	checked, checkOf []string
+	remoteDone       bool
+	remoteNote       string
+	nudge            chan struct{}
 }
 
 func (t *Task) open() bool {
@@ -441,7 +450,7 @@ func (t *Task) view() wire.Task {
 	return wire.Task{
 		TaskID: t.ID, Status: t.Status, From: t.From, To: t.To, Message: t.Message,
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Trace: t.Trace, Hop: t.Hop,
-		RepoAsks: t.Admin != nil && len(t.Admin.Asks) > 0,
+		RepoAsks: t.Admin != nil && len(t.Admin.Asks) > 0, Check: t.check, CheckNote: t.checkNote,
 	}
 }
 

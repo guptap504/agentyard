@@ -55,6 +55,16 @@ func (n *notifier) start(a *app.App) {
 		}
 		n.tell("agent:"+e.Agent, e.Agent, ui.Toast{Type: "error", Title: e.Agent + " failed", Description: why, Timeout: -1})
 	})
+	app.On(a, func(e core.ChecksFailed) {
+		why, _, _ := strings.Cut(e.Why, "\n")
+		for line := range strings.Lines(e.Why) {
+			if strings.Contains(line, " failed (") {
+				why = strings.TrimSpace(line)
+				break
+			}
+		}
+		n.tell("task:"+e.Task, e.Agent, ui.Toast{Type: "error", Title: "The checks of " + e.Agent + "'s work still fail", Description: cut(why), Timeout: -1})
+	})
 	// Looking at the agent is what the toast asks for.
 	ui.Watch(a.View.Get, func(v, _ app.View) {
 		if v.Kind == app.Agent {

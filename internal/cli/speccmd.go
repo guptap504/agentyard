@@ -155,6 +155,9 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.entries("mcp", mcp, "; ")
 	kv.line("lifecycle", s.Lifecycle)
 	kv.line("idle_timeout", s.IdleTimeout.String())
+	if s.Check != "" {
+		kv.line("check", s.Check)
+	}
 	kv.line("inbound", s.Inbound)
 	kv.line("approval_required", fmt.Sprint(s.Approval))
 	auth := "reuse the host's " + s.Harness + " login"

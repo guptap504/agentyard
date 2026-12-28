@@ -256,7 +256,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -365,6 +365,22 @@ func (d *Daemon) SendNow(ctx context.Context, id string) (string, error) {
 		return "", fmt.Errorf("%s's agentyard is older than this one and can't be told to send it now: update it in Machines", host)
 	}
 	return r.Note, err
+}
+
+// checkFar asks host for a project's check. It answers at once: a check that
+// takes a while is asked for again.
+func (d *Daemon) checkFar(ctx context.Context, host string, ask broker.FarCheck) (broker.FarChecked, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var r broker.FarChecked
+	if h := d.Broker.Mesh().Host(host); h == nil || h.URL == "" {
+		return r, fmt.Errorf("%w: %s dials this machine, and only the one that dials may ask", broker.ErrNoFarCheck, host)
+	}
+	err := d.control(ctx, host, control.MethodCheck, ask, &r)
+	if err != nil && strings.Contains(err.Error(), "unknown control method") {
+		return r, fmt.Errorf("%w: the agentyard on %s is older than this one", broker.ErrNoFarCheck, host)
+	}
+	return r, err
 }
 
 // openRemote is agentyard open for an agent on another host: its daemon
@@ -722,6 +738,15 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		l.d.log.Info("links: "+host+"'s user sends "+tp.TaskID+" now", "host", host)
 		note, err := l.d.Broker.SendNow(tp.TaskID)
 		return control.SentNow{Note: note}, err
+	case control.MethodCheck:
+		var ask broker.FarCheck
+		if err := json.Unmarshal(p.Params, &ask); err != nil {
+			return nil, err
+		}
+		if strings.Contains(ask.Agent, "@") {
+			return nil, errors.New("check from another host names an agent of this one")
+		}
+		return l.d.Broker.CheckForHost(host, ask)
 	case "stop", "restart":
 		var ap control.AgentParams
 		if err := json.Unmarshal(p.Params, &ap); err != nil {

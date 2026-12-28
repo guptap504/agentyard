@@ -71,6 +71,12 @@ type taskRecord struct {
 	RemoteID     string          `json:"remote_id,omitempty"`
 	RemoteDone   bool            `json:"remote_done,omitempty"`
 	Admin        *AdminRequest   `json:"admin,omitempty"`
+	CheckBy      string          `json:"check_by,omitempty"`
+	Check        string          `json:"check,omitempty"`
+	CheckNote    string          `json:"check_note,omitempty"`
+	Round        int             `json:"round,omitempty"`
+	Checked      string          `json:"checked,omitempty"`  // with spaces between: records are compared
+	CheckOf      string          `json:"check_of,omitempty"` // as Checked
 }
 
 // agentRecord is what an agent needs after a restart: its Rex block (with
@@ -176,6 +182,7 @@ func (t *Task) record() taskRecord {
 		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Turns: t.Turns,
 		Approved: t.approved, ReplyVia: t.ReplyVia, Seen: t.seen, Read: t.read,
 		RemoteHost: t.RemoteHost, RemoteID: t.RemoteID, RemoteDone: t.remoteDone, Admin: t.Admin,
+		CheckBy: t.checkBy, Check: t.check, CheckNote: t.checkNote, Round: t.round, Checked: strings.Join(t.checked, " "), CheckOf: strings.Join(t.checkOf, " "),
 	}
 }
 
@@ -186,7 +193,7 @@ func (r taskRecord) task() *Task {
 		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, Turns: r.Turns,
 		approved: r.Approved, ReplyVia: r.ReplyVia, seen: r.Seen, read: r.Read, done: make(chan struct{}),
 		RemoteHost: r.RemoteHost, RemoteID: r.RemoteID, remoteDone: r.RemoteDone, nudge: make(chan struct{}, 1),
-		Admin: r.Admin,
+		Admin: r.Admin, checkBy: r.CheckBy, check: r.Check, checkNote: r.CheckNote, round: r.Round, checked: strings.Fields(r.Checked), checkOf: strings.Fields(r.CheckOf),
 	}
 }
 

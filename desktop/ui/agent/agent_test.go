@@ -698,6 +698,26 @@ func TestSettingsSave(t *testing.T) {
 	})
 }
 
+// The check is the user's to set, for a project that has an agent to run it.
+func TestSettingsCheck(t *testing.T) {
+	r := uitest.New(t)
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Has("goes back to be fixed")
+	r.Fill("Check", "  npm test ")
+	r.Click("Save")
+	r.Called("SaveSettings web")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if c := m.Settings["web"].Check; c != "npm test" {
+			t.Errorf("saved %q", c)
+		}
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "lead"})
+	r.Settle()
+	r.Has("How it takes work")
+	r.Hasnt("goes back to be fixed")
+}
+
 func TestSettingsSandboxed(t *testing.T) {
 	r := uitest.New(t)
 	r.Daemon.Update(func(m *coretest.Mesh) {

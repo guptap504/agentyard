@@ -222,6 +222,7 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	}
 	c.Continues = in.Session == "resume" && in.HasConversation
 	c.Launch = launch(in, "claude", c.Continues)
+	c.Launch.Reopen = reopen("claude", cfgHost)
 	return c, nil
 }
 
@@ -322,7 +323,7 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	if c.Continues {
 		argv = append(argv, "--continue")
 	}
-	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars}
+	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars, Reopen: reopen(exe, filepath.Join(in.UserHome, ".claude"))}
 	hostAuth(in, &c)
 	return c, withKeyHelper(in, &c)
 }
@@ -366,7 +367,7 @@ func (a Adapter) apart(in harness.Input) (harness.Config, error) {
 	}
 	c.Continues = in.Session == "resume" && hasConversation(dir, in.Project)
 	c.Launch = launch(in, exe, c.Continues)
-	c.Launch.Keep = AuthVars
+	c.Launch.Keep, c.Launch.Reopen = AuthVars, reopen(exe, dir)
 	hostAuth(in, &c)
 	return c, withKeyHelper(in, &c)
 }

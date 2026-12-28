@@ -67,6 +67,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		if e.Kind != hn.SessionEnd || a.block.ID == "" {
 			a.m.Apply(state.Event{Event: e, At: at})
 		}
+		a.conv.Hear(e)
 		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)
 		switch e.Kind {
 		case hn.SessionStart, hn.SessionEnd, hn.Error:
@@ -161,7 +162,7 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 			b.cfg.Versions.Started(t.Name, t.Version)
 		}
 	}
-	a.fresh, a.freshTried, a.upAt = false, false, at
+	a.fresh, a.freshTried, a.reopen, a.upAt = false, false, false, at
 	b.loginEnvNote(a)
 	if a.ready != nil {
 		if a.launched {

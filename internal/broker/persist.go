@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -91,6 +92,12 @@ type agentRecord struct {
 	Current       string `json:"current,omitempty"`
 	StoppedByUser bool   `json:"stopped_by_user,omitempty"`
 	Starting      bool   `json:"starting,omitempty"` // a start was under way
+	// Back: it isn't up, but is to be started: it waited its turn, or for a
+	// failed start's next try, or the daemon ended in order while starting it.
+	Back bool `json:"back,omitempty"`
+	// Under is the instance of the daemon's Rex server it ran under, as the
+	// daemon ended or just before (comeback.go).
+	Under string `json:"under,omitempty"`
 	// What the running instance was started from: its plan's fingerprint
 	// (stale detection), its spec (to say what changed), and its
 	// agentyard.create label (the startup sweep: only VMs this home made).
@@ -122,6 +129,9 @@ type agentRecord struct {
 	// DeniedRepo what they said no to.
 	ApprovedRepo *repoOK `json:"approved_repo,omitempty"`
 	DeniedRepo   *repoNo `json:"denied_repo,omitempty"`
+	// Conversation is where its conversation is, for a start that can't just
+	// continue the last one.
+	Conversation *hn.Conversation `json:"conversation,omitempty"`
 	// Last is what its hooks said last, taken out as the next daemon starts
 	// (takeLast).
 	// Close alone writes it: a daemon that was killed leaves none, as it may
@@ -230,11 +240,18 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
-	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.relaunch || a.cutShort, Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
+	if a.worker == nil && !a.stoppedByUser {
+		rec.Back = a.relaunch && !a.spawning || a.spawning && b.closed && (a.cancelSpawn == "" || a.cancelSpawn == cancelRestart || a.cancelSpawn == cancelUp)
+	}
 	if a.cutOff.ID != "" {
 		cut := a.cutOff
 		rec.CutOff = &cut
+	}
+	if a.conv != (hn.Conversation{}) {
+		conv := a.conv
+		rec.Conversation = &conv
 	}
 	if a.worker != nil {
 		rec.Worker = a.worker.record()
@@ -397,9 +414,11 @@ var errSandboxHangs = errors.New("what runs its sandbox doesn't answer")
 //     ended in order and no hook came since, else unknown (broker_restart)
 //     until its status or a hook says.
 //   - it had a block that's gone (exited, closed, or its VM stopped) while
-//     the daemon was down: stopped, as if a person stopped it ("Stops and
+//     the daemon was down and Rex wasn't: stopped, as if a person stopped it ("Stops and
 //     restarts"). The task it was working on fails back; nothing restarts
 //     it except a new task.
+//   - it ran until the computer or the Rex server went down, or it was
+//     still to be started: started again, in its turn (comeback.go).
 //   - no block: stopped.
 //
 // A stopped agent's VM that still runs is stopped (the startup sweep), but
@@ -431,6 +450,14 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	}
 	how := "stopped"
 	rex := b.cfg.Rex
+	// The Rex server it ran under is gone, and with it all that ran: most
+	// often the computer was restarted. A record from before there was Under
+	// has its block's instance, if that was on the daemon's server.
+	under := rec.Under
+	if _, other := b.otherServer(rec); under == "" && !other && !a.spec.RexInVM() {
+		under = blk.Instance
+	}
+	wentDown := under != "" && instance != "" && under != instance
 	vmDown := false // rex: vm: the VM runs, but its Rex server doesn't answer
 	// Its block may be on another server than the daemon's (an older
 	// agentyard's: elsewhere.go); otherDown: that server doesn't answer.
@@ -491,6 +518,18 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			how = "vanished"
 		}
 	}
+	switch {
+	case a.worker != nil || rec.StoppedByUser:
+	case a.removed:
+		if how == "stale" {
+			how = "vanished" // it isn't started again
+		}
+	case how == "vanished" && wentDown, how == "stopped" && (rec.Back || wentDown):
+		how = "back"
+		if blk.ID != "" && !a.spec.RexInVM() && !otherDown {
+			_ = rex.CloseBlock(ctx, blk.SessionID, blk.ID) // a plain shell now, if it's there
+		}
+	}
 	if how == "vanished" && a.worker != nil {
 		// A worker's window went while the daemon was down: its task goes
 		// on (P10), re-delivered with --continue in a new window.
@@ -514,6 +553,9 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		a.tabCmd = maps.Clone(rec.TabCmd)
 	}
 	a.saved = rec.SavedTabs
+	if rec.Conversation != nil {
+		a.conv = *rec.Conversation
+	}
 	if rec.CutOff != nil {
 		a.cutOff = *rec.CutOff
 	}
@@ -535,8 +577,19 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		}
 	case "stale":
 		a.m.Apply(state.ChildExited{At: now})
-		a.relaunch, a.op = true, progress.OpRecover
+		a.comeBack()
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its window is from before a Rex restart (a plain shell now): closed it; relaunching it to continue its conversation", map[string]any{"block": blk.ID})
+	case "back":
+		a.m.Apply(state.ChildExited{At: now})
+		a.comeBack()
+		if a.spec.RexInVM() && blk.ID != "" {
+			a.cutOff, a.restartVM = blk, vmDown // as vmServerGone does
+		}
+		why := "it ran when this computer, or agentyard's Rex server, went down"
+		if !wentDown {
+			why = "agentyard ended before it was started"
+		}
+		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+": starting it again, continuing its conversation", map[string]any{"block": blk.ID})
 	case "unknown":
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, "its VM is running: unknown until its next hook", nil)
 	case "vanished":

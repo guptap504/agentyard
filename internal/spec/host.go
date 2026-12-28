@@ -295,6 +295,21 @@ func guestLaunchAs(exe string, vars []string, envFile, dir, report, replace stri
 	return append(append(out, "--"), argv...)
 }
 
+// LaunchFirst is argv, a window's command line with a guest launch in it, with
+// first run there right before the harness.
+func LaunchFirst(argv, first []string) []string {
+	for i := 0; i+1 < len(argv) && len(first) > 0; i++ {
+		if argv[i] == "guest" && argv[i+1] == "launch" {
+			var add []string
+			for _, a := range first {
+				add = append(add, "--first", a)
+			}
+			return slices.Insert(slices.Clone(argv), i+2, add...)
+		}
+	}
+	return argv
+}
+
 // sandboxLaunch starts a sandbox's harness with what its login shell
 // sets up in /workspace, keeping the sandbox's own variables (vars, as
 // K=V; PATH aside: its login shells put agentyard's layers back on it).

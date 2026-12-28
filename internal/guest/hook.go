@@ -110,9 +110,11 @@ func Hook(ctx context.Context, o HookOptions) {
 		debug("no event name")
 		return
 	}
-	if hev.Detached != nil && hev.Detached(o.Getenv) {
-		for i := range evs {
-			evs[i].Detached = true
+	if hev.Detached != nil {
+		if job, from, ok := hev.Detached(o.Getenv); ok {
+			for i := range evs {
+				evs[i].Detached, evs[i].Job, evs[i].MovedFrom = true, job, from
+			}
 		}
 	}
 	sock := envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock)

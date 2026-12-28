@@ -90,7 +90,11 @@ type agent struct {
 	stoppedByUser bool
 	// ended: its harness was up and ended with nobody stopping it, and
 	// nothing starts it again by itself (state.ReasonEnded).
-	ended bool
+	ended   bool
+	endedAt time.Time
+	// waiting: it comes back by itself, once it's its turn (comeback.go);
+	// taken, that its turn is there and its start is about to begin.
+	waiting, taken bool
 
 	// Progress: op is why the next spawn happens (set by Up, Restart and
 	// the recovery paths; kept across retries); rep, if set, is the
@@ -204,12 +208,17 @@ type agent struct {
 	// because continuing the last one died at launch; freshTried: this
 	// start already tried that. Both clear at SessionStart.
 	fresh, freshTried bool
-	upAt              time.Time             // when its harness last came up
-	closeAll          bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
-	deadLaunch        driver.Block          // the window a dead launch left (its error on it): closed at the next start
-	heldOSC           *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
-	titleState        string                // the status the harness's window title last said (Status.Title)
-	winMu             sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
+	// conv is where its conversation is, as its hooks said. reopen: the next
+	// launch takes it up from there, as continuing found it open in the
+	// harness's background; until SessionStart.
+	conv       hn.Conversation
+	reopen     bool
+	upAt       time.Time             // when its harness last came up
+	closeAll   bool                  // the next stop closes its terminals too: it's being removed (StopAndClose)
+	deadLaunch driver.Block          // the window a dead launch left (its error on it): closed at the next start
+	heldOSC    *driver.ProgramStatus // a start's blocked status, held until nothing follows it (Status.StartFlash)
+	titleState string                // the status the harness's window title last said (Status.Title)
+	winMu      sync.Mutex            // one OpenWindows at a time (spawn and open both call it)
 
 	// worker: an ephemeral project's worker for one task (worker.go); nil
 	// for every other agent.

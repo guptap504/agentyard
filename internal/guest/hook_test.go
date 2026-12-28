@@ -103,7 +103,7 @@ func TestHookOfABackgroundSession(t *testing.T) {
 	e.run("Stop", `{"session_id":"s2"}`)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.hooks) != 2 || b.hooks[0].Events[0].Detached || !b.hooks[1].Events[0].Detached {
+	if len(b.hooks) != 2 || b.hooks[0].Events[0].Detached || !b.hooks[1].Events[0].Detached || b.hooks[1].Events[0].Job != "s2" {
 		t.Errorf("hooks = %+v", b.hooks)
 	}
 }

@@ -563,12 +563,29 @@ func TestLinkAndFront(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("api")
 	x := r.Showing()
-	x.Options.OnHover("https://evil.example/\u202e" + strings.Repeat("a", 5000))
-	r.Settle()
-	r.Has("https://evil.example/‹U+202E›" + strings.Repeat("a", 278) + "…")
-	x.Options.OnHover("")
-	r.Settle()
-	r.Hasnt("https://evil.example/‹U+202E›" + strings.Repeat("a", 278) + "…")
+	evil := "https://evil.example/‹U+202E›" + strings.Repeat("a", 278) + "…"
+	hover := func(link string) { x.Options.OnHover(link); r.Settle() }
+	hover("https://evil.example/\u202e" + strings.Repeat("a", 5000))
+	r.Hasnt(evil) // the pointer may be on its way over it
+	hover("")
+	r.Advance(time.Second)
+	r.Hasnt(evil)
+	hover("https://evil.example/\u202e" + strings.Repeat("a", 5000))
+	r.Advance(100 * time.Millisecond)
+	r.Has(evil)
+	hover("https://next.example") // at once
+	r.Has("https://next.example")
+	r.Hasnt(evil)
+	hover("") // between two links it stays
+	r.Advance(100 * time.Millisecond)
+	r.Has("https://next.example")
+	hover("https://third.example")
+	r.Has("https://third.example")
+	r.Advance(time.Second)
+	r.Has("https://third.example")
+	hover("")
+	r.Advance(time.Second)
+	r.Hasnt("https://third.example")
 	r.Shell.SetFront(false)
 	if x.Front || r.Core.Front() {
 		t.Error("its terminal thinks that the app is in front")

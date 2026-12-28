@@ -60,12 +60,7 @@ func (v *view) over(agent string) {
 		v.connection(t)
 		unsent(t)
 		copied(a, t)
-		ui.DynamicOn(t.Link.Get, func(link string) {
-			if link == "" {
-				return
-			}
-			app.LinkNote(link)
-		})
+		app.LinkNote(s.Of(s.Bottom(12), s.Right(18)), t.Link.Get) // the prompt is on the left
 	})
 }
 

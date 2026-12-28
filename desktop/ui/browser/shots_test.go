@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/png"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -78,6 +79,7 @@ func TestLooks(t *testing.T) {
 	last.Options.OnFind(app.TermFind{Query: "agent", Active: 3, Count: 12})
 	last.Options.OnHover("https://example.com/where/it/goes")
 	r.Settle()
+	r.Advance(300 * time.Millisecond)
 	r.Shots("5-find-and-link")
 	r.Key(0, ui.KeyEscape)
 	last.Options.OnHover("")

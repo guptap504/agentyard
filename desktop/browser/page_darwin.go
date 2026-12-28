@@ -55,6 +55,12 @@ func (p *page) Focus() {
 	p.view.focus()
 }
 
+func (p *page) Slide(by int) {
+	if !p.closed {
+		p.view.slide(by)
+	}
+}
+
 func (p *page) Load(url string) {
 	k := command(wire.Load, p.id)
 	k.URL = url

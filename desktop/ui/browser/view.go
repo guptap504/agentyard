@@ -56,6 +56,20 @@ func (b *browser) view(agent string) {
 			t.save()
 		}
 	})
+	was := b.a.Sidebar.Peek()
+	ui.Watch(b.a.Sidebar.Get, func(on, _ bool) {
+		if on == was { // it runs once as it's made
+			return
+		}
+		was = on
+		by := app.SidebarWidth + 1
+		if on {
+			by = -by
+		}
+		if x := t.shown.Peek(); x != nil && x.live.Peek() != nil {
+			x.live.Peek().Slide(by)
+		}
+	})
 	ui.Column().Style(kit.Fill).Children(func() {
 		ui.DynamicOn(func() string { return b.ready.Get() }, func(why string) {
 			if why != "" {
@@ -203,11 +217,7 @@ func (t *tabs) main() {
 					},
 					Next: step(false), Previous: step(true), Close: func() { t.stopFind(); t.focus(toPage) }})
 			})
-			ui.DynamicOn(t.link.Get, func(link string) {
-				if link != "" {
-					app.LinkNote(link)
-				}
-			})
+			app.LinkNote(s.Of(s.Bottom(8), s.Left(8)), t.link.Get)
 		})
 	})
 }

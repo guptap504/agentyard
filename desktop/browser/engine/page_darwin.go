@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"slices"
+	"time"
 
 	c "github.com/guptap504/agentyard/desktop/browser/cef"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
@@ -21,6 +22,7 @@ type page struct {
 	scale float64
 	hz    int
 	shown bool
+	tick  time.Time // the last one
 
 	state   wire.State
 	told    wire.State
@@ -55,9 +57,35 @@ func (p *page) dress(window, browser c.P) {
 	}
 	c.Set(window, c.CefWindowInfo_WindowlessRenderingEnabled, int32(1))
 	c.Set(window, c.CefWindowInfo_SharedTextureEnabled, int32(1))
+	// Chromium's own timer drifts against the screen's refreshes, and where
+	// they cross a scroll stands still at one and jumps at the next. So it
+	// paints when it's told to (paint).
+	c.Set(window, c.CefWindowInfo_ExternalBeginFrameEnabled, int32(1))
 	c.Set(window, c.CefWindowInfo_RuntimeStyle, int32(2)) // CEF_RUNTIME_STYLE_ALLOY: Chrome's own can't be painted off screen
 	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(p.hz))
 	c.Set(browser, c.CefBrowserSettings_BackgroundColor, uint32(0xffffffff)) // pages take white for granted
+}
+
+// paint has a page paint if anything of it changed.
+func (p *page) paint() {
+	p.tick = time.Now()
+	c.Call(p.host, c.CefBrowserHost_SendExternalBeginFrame)
+}
+
+// unseen is how often a page paints that no screen's refresh does it for: an
+// agent's in the background, and the check's.
+const unseen = time.Second / 15
+
+func (e *engine) paint() {
+	for range time.Tick(unseen) {
+		e.post(func() {
+			for _, p := range e.pages {
+				if p.shown && time.Since(p.tick) > unseen*3/2 {
+					p.paint()
+				}
+			}
+		})
+	}
 }
 
 func (e *engine) open(p *page, proxy string) {
@@ -222,6 +250,10 @@ func (e *engine) do(k wire.Command) {
 		}
 		p.w, p.h = k.W, k.H
 		c.Call(p.host, c.CefBrowserHost_WasResized)
+	case wire.Tick:
+		if p.shown {
+			p.paint()
+		}
 	case wire.Show:
 		if k.On == p.shown {
 			return

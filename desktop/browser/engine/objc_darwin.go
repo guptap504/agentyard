@@ -36,6 +36,14 @@ func pooled(f func()) {
 	send(p, "drain")
 }
 
+// attentive keeps macOS from slowing this program down as one that's in the
+// background without a window (App Nap): its pages are in the app's. The Mac
+// may still sleep.
+func attentive() {
+	const allowingSleep, latencyCritical = 0x00ffffff &^ (1 << 20), 0xff00000000
+	send(send(send(class("NSProcessInfo"), "processInfo"), "beginActivityWithOptions:reason:", uint64(allowingSleep|latencyCritical), text("web pages")), "retain")
+}
+
 // application makes NSApp what Chromium's run loop asks of it: to say whether
 // it's handling an event.
 func application() error {

@@ -63,6 +63,7 @@ const (
 	Close    = "close"
 	Size     = "size"
 	Show     = "show"
+	Tick     = "tick" // the screen refreshed: time for the page's next picture
 	Focus    = "focus"
 	Move     = "move"
 	Leave    = "leave"

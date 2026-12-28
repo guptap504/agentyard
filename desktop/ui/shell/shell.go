@@ -19,8 +19,7 @@ import (
 )
 
 const (
-	barHeight    = 44
-	sidebarWidth = 256
+	barHeight = 44
 )
 
 // Shell draws an app. It outlives the window, as terminals do: View makes
@@ -358,7 +357,7 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	at := func() s.Attr {
 		if a.Sidebar.Get() {
-			return s.X(sidebarWidth - 36)
+			return s.X(app.SidebarWidth - 36)
 		}
 		return s.X(barStart(bar.Get()))
 	}

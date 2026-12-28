@@ -21,8 +21,8 @@ var (
 	// The sidebar slides out to the left: its clip narrows as it moves by
 	// its width.
 	slide    = &ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Size: true, Pose: true}
-	sideClip = s.Of(s.Direction(s.Horizontal), s.Width(sidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip), ui.Animate(slide))
-	sideBox  = s.Of(s.Width(sidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 8, 8, 8), ui.Animate(slide))
+	sideClip = s.Of(s.Direction(s.Horizontal), s.Width(app.SidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip), ui.Animate(slide))
+	sideBox  = s.Of(s.Width(app.SidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 8, 8, 8), ui.Animate(slide))
 	menuItem = s.Of(kit.Row, kit.Wide, s.Height(36), s.NoShrink(true), s.Padding(0, 8), s.Gap(8), s.Radius(8), s.FontSize(14), s.Hover(s.Background(kit.SidebarAccent)))
 	smallAct = s.Of(s.Size(20, 20), s.Radius(6), s.Hover(s.Background(kit.SidebarAccent)))
 )
@@ -38,7 +38,7 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 	})).AccessHidden(hidden).IgnoreInput(hidden).Children(func() {
 		ui.Column().Role(ui.RoleNavigation).Label("Agents").Style(s.Dynamic(func() s.Attr {
 			if hidden() {
-				return s.Of(sideBox, s.X(-sidebarWidth))
+				return s.Of(sideBox, s.X(-app.SidebarWidth))
 			}
 			return sideBox
 		})).Children(func() {

@@ -23,6 +23,9 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+// SidebarWidth is the sidebar's, while it shows; a line is beside it.
+const SidebarWidth = 256
+
 // Options is what an App is made with.
 type Options struct {
 	Core *core.Core

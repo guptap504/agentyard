@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -53,6 +54,12 @@ type view struct {
 	hz    int
 	shown bool
 	awake bool // it paints though nobody sees it (page.Awake)
+	link  id   // CADisplayLink: the refreshes of the screen it's on
+	seen  bool
+
+	resized time.Time // when its room last changed
+	hold    time.Time // it's sliding until then
+	settled *time.Timer
 
 	pictures map[int32]uintptr // by number
 	order    [2][]int32        // the page's and the list's, oldest first
@@ -137,6 +144,11 @@ func (v *view) close() {
 	v.blank()
 	delete(views, v.v)
 	send(send(class("NSNotificationCenter"), "defaultCenter"), "removeObserver:", v.v)
+	if v.link != 0 {
+		send(v.link, "invalidate") // it keeps the view
+		send(v.link, "release")
+		v.link = 0
+	}
 	send(v.v, "removeFromSuperview")
 	send(v.page, "release")
 	send(v.list, "release")
@@ -157,6 +169,10 @@ func still(f func()) {
 	f()
 	send(class("CATransaction"), "commit")
 }
+
+// Shown hears each picture (an IOSurfaceRef) as it's shown, for checks
+// (browser/check).
+var Shown func(surface uintptr)
 
 // frame shows a picture; picture is new, or 0 for one that was given before.
 func (v *view) frame(f wire.Frame, picture uintptr) {
@@ -185,6 +201,9 @@ func (v *view) frame(f wire.Frame, picture uintptr) {
 			// The layer looks at its contents again only for others.
 			send(v.page, "setContents:", id(0))
 			send(v.page, "setContents:", id(now))
+			if Shown != nil {
+				Shown(now)
+			}
 		case wire.FramePopup:
 			if now == 0 {
 				return
@@ -237,11 +256,12 @@ func (v *view) look() {
 		if s := send(w, "screen"); s != 0 && has(s, "maximumFramesPerSecond") {
 			hz = max(30, int(objc.Send[int](s, sel("maximumFramesPerSecond"))))
 		}
-		if x, y := int(size.W), int(size.H); x > 0 && y > 0 && (x != v.w || y != v.h || scale != v.scale || hz != v.hz) {
+		if x, y := int(size.W), int(size.H); x > 0 && y > 0 && (x != v.w || y != v.h || scale != v.scale || hz != v.hz) && (scale != v.scale || hz != v.hz || v.fits()) {
 			v.w, v.h, v.scale, v.hz = x, y, scale, hz
 			v.p.send(v.p.shape(wire.Size))
 		}
 	}
+	v.refresh(seen)
 	if shown == v.shown {
 		return
 	}
@@ -251,6 +271,85 @@ func (v *view) look() {
 	v.p.send(k)
 	if !shown {
 		v.blank()
+	}
+}
+
+// A page that's laid out anew at every step of a slide stutters, and is late
+// for most of them. It's laid out for the first and the last.
+const (
+	slides = 250 * time.Millisecond // and a little more than the sidebar's
+	quiet  = 60 * time.Millisecond  // without a step: it's over
+)
+
+// fits reports whether the page takes its room's new size now. If not, it
+// does when that no longer changes. Someone who drags an edge sees it follow.
+func (v *view) fits() bool {
+	now := time.Now()
+	first := now.Sub(v.resized) > slides && now.After(v.hold)
+	v.resized = now
+	if !v.shown || first || objc.Send[uint](class("NSEvent"), sel("pressedMouseButtons")) != 0 {
+		return true
+	}
+	v.settle()
+	return false
+}
+
+// settle looks at the size again once it's still.
+func (v *view) settle() {
+	if v.settled != nil {
+		v.settled.Stop()
+	}
+	v.settled = time.AfterFunc(max(quiet, time.Until(v.hold)), func() {
+		mygo.RunOnMain(func() {
+			v.resized, v.hold = time.Time{}, time.Time{}
+			v.look()
+		})
+	})
+}
+
+// slide is before the room gets wider by so much, or narrower. A wider page
+// is laid out for all of it at once, and the slide uncovers it.
+func (v *view) slide(by int) {
+	if !v.seen {
+		return
+	}
+	v.hold = time.Now().Add(slides)
+	if by > 0 {
+		v.w += by
+		v.p.send(v.p.shape(wire.Size))
+	}
+	v.settle()
+}
+
+// refresh has the page paint with the screen it's on, while it's seen.
+func (v *view) refresh(seen bool) {
+	if seen == v.seen {
+		return
+	}
+	v.seen = seen
+	if !has(v.v, "displayLinkWithTarget:selector:") { // before macOS 14
+		if seen {
+			go v.steady()
+		}
+		return
+	}
+	if v.link == 0 {
+		v.link = send(send(v.v, "displayLinkWithTarget:selector:", v.v, sel("agentyardTick:")), "retain")
+		send(v.link, "addToRunLoop:forMode:", send(class("NSRunLoop"), "mainRunLoop"), text("kCFRunLoopCommonModes"))
+	}
+	send(v.link, "setPaused:", !seen)
+}
+
+// steady is refresh without the system's help.
+func (v *view) steady() {
+	t := time.NewTicker(time.Second / 60)
+	defer t.Stop()
+	for on := true; on; <-t.C {
+		mygo.RunOnMain(func() {
+			if on = v.seen && v.p != nil; on {
+				v.p.send(command(wire.Tick, 0))
+			}
+		})
 	}
 }
 
@@ -562,6 +661,7 @@ func register() {
 				v.look()
 			}
 		}},
+		on("agentyardTick:", func(v *view, _ id) { v.p.send(command(wire.Tick, 0)) }),
 		on("agentyardWindow:", func(v *view, _ id) {
 			v.look()
 			w := send(v.v, "window")

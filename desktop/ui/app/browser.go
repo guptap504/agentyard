@@ -41,6 +41,9 @@ type Page interface {
 	// time, but it may leave the window and come back: it keeps its state.
 	View()
 	Focus()
+	// Slide says that what's beside the page begins to slide, and the page
+	// ends up wider by so much, or narrower: it lays itself out once for it.
+	Slide(by int)
 
 	Load(url string)
 	Back()

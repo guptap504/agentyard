@@ -65,6 +65,7 @@ var (
 	engine  app.Engine
 	win     *mygo.Window
 	shown   *ui.Signal[*seenPage]
+	aside   *ui.Signal[bool] // what's beside the page is wide
 	opened  = make(chan *seenPage, 10)
 	failed  int
 	answers = map[string]func(answer func(bool, string, string)){
@@ -190,10 +191,16 @@ func main() {
 				win.Update(f)
 			}
 		}()
-		shown = ui.NewSignal[*seenPage](nil)
+		shown, aside = ui.NewSignal[*seenPage](nil), ui.NewSignal(false)
+		slide := &ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Size: true}
 		win = mygo.NewWindow(mygo.WindowOptions{Title: "agentyard browser check", Width: 900, Height: 640, DisableFocus: true, Content: ui.View(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ui.Column().Style(s.Width(100), s.Height(s.Fill), s.Background(s.RGB(40, 44, 60)))
+				ui.Column().Style(s.Height(s.Fill), s.NoShrink(true), s.Background(s.RGB(40, 44, 60)), ui.Animate(slide), s.Dynamic(func() s.Attr {
+					if aside.Get() {
+						return s.Width(356)
+					}
+					return s.Width(100)
+				}))
 				ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
 					ui.DynamicOn(shown.Get, func(p *seenPage) {
 						if p != nil {
@@ -240,8 +247,12 @@ var pages = map[string]string{
 	"/leave": head + painted + `<title>…</title><script>shown('leave')</script><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
 	"/allow": head + painted + `<title>…</title><script>shown('allow')</script><button style="top:20px" onclick="navigator.clipboard.readText().then(()=>t('read'),e=>t(e.name))">copied</button>
 <button style="top:70px" onclick="queryLocalFonts().then(f=>t('fonts '+(f.length>0)),e=>t(e.name))">fonts</button>`,
-	"/width":  head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
-	"/frame":  head + `<title>frame</title><iframe src=/type style="border:0;width:400px;height:200px"></iframe>`,
+	"/width": head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
+	"/frame": head + `<title>frame</title><iframe src=/type style="border:0;width:400px;height:200px"></iframe>`,
+	// Its left edge says how far it's scrolled: a colour for each line.
+	"/long": head + `<title>…</title><div id=d style="width:24px"></div><script>let s='';for(let y=0;y<8000;y++)s+='<p style="height:1px;background:rgb('+[y>>8&15,y>>4&15,y&15].map(v=>v*17)+')"></p>';$('d').innerHTML=s;for(let y=0;y<8000;y+=40)document.body.insertAdjacentHTML('beforeend','<span style="position:absolute;left:60px;top:'+y+'px">A line of text to scroll, number '+y/40+', as wide as many are on a page.</span>');t('long')</script>`,
+	// With what makes scrolling costly.
+	"/heavy":  head + `<title>…</title><div id=d style="width:24px"></div><script>let s='';for(let y=0;y<8000;y++)s+='<p style="height:1px;background:rgb('+[y>>8&15,y>>4&15,y&15].map(v=>v*17)+')"></p>';$('d').innerHTML=s;for(let y=0;y<8000;y+=40)document.body.insertAdjacentHTML('beforeend','<span style="position:absolute;left:60px;top:'+y+'px">A line of text to scroll, number '+y/40+', as wide as many are on a page.</span>');for(let i=0;i<300;i++)document.body.insertAdjacentHTML('beforeend','<div style="position:absolute;left:'+(400+i%4*90)+'px;top:'+i*26+'px;width:80px;height:90px;border-radius:12px;box-shadow:0 4px 24px #0006;background:linear-gradient('+i*7+'deg,#fa0,#08f);filter:saturate(1.4)"></div>');document.body.insertAdjacentHTML('beforeend','<header style="position:fixed;left:40px;right:0;top:0;height:60px;backdrop-filter:blur(16px);background:#fff8">A header</header>');addEventListener('scroll',()=>{const e=performance.now()+4;while(performance.now()<e);});t('heavy')</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
 }
 
@@ -301,7 +312,7 @@ func all(data, dir string) {
 	for _, part := range []struct {
 		name string
 		run  func(u func(string) string, secure, dir string)
-	}{{"links", links}, {"text", typing}, {"rest", rest}} {
+	}{{"links", links}, {"text", typing}, {"rest", rest}, {"pace", pace}} {
 		if only := os.Getenv("CHECK_PART"); only == "" || only == part.name {
 			part.run(u, secure.URL, dir)
 		}

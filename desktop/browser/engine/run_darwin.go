@@ -121,6 +121,7 @@ func run(o options) error {
 	if err := application(); err != nil {
 		return err
 	}
+	attentive()
 	e.folder = downloads()
 	if err := e.initialize(o, app); err != nil {
 		return err
@@ -135,6 +136,7 @@ func run(o options) error {
 		return 0
 	})
 	e.client = e.handlers()
+	go e.paint()
 	result := error(nil)
 	if o.check {
 		e.out = json.NewEncoder(io.Discard) // nobody listens

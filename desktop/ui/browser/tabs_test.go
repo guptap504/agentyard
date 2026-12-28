@@ -1217,3 +1217,25 @@ func TestUpload(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// The page is told of the sidebar's slide before it, to be laid out once.
+func TestSidebarSlides(t *testing.T) {
+	r := browse(t)
+	five(r)
+	p := r.Engine.Live()[len(r.Engine.Live())-1]
+	for _, want := range []string{"slide 257", "slide -257"} {
+		r.App.ToggleSidebar()
+		r.Settle()
+		var got []string
+		for _, x := range r.Engine.Live() {
+			for _, d := range x.Did {
+				if strings.HasPrefix(d, "slide") {
+					got = append(got, d)
+				}
+			}
+		}
+		if len(got) == 0 || got[len(got)-1] != want {
+			t.Errorf("%v, wanted %q last (of %d pages, %v)", got, want, len(r.Engine.Live()), p.Did)
+		}
+	}
+}

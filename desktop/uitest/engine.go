@@ -3,6 +3,7 @@ package uitest
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -173,9 +174,10 @@ func (p *Page) step(by int) {
 		p.tell()
 	}
 }
-func (p *Page) Back()    { p.did("back"); p.step(-1) }
-func (p *Page) Forward() { p.did("forward"); p.step(1) }
-func (p *Page) Stop()    { p.did("stop"); p.Loaded() }
+func (p *Page) Back()        { p.did("back"); p.step(-1) }
+func (p *Page) Forward()     { p.did("forward"); p.step(1) }
+func (p *Page) Slide(by int) { p.did("slide " + strconv.Itoa(by)) }
+func (p *Page) Stop()        { p.did("stop"); p.Loaded() }
 func (p *Page) Reload(all bool) {
 	p.did(map[bool]string{true: "reload all", false: "reload"}[all])
 	p.visit(p.State.URL)

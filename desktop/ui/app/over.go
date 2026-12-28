@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -15,11 +16,40 @@ import (
 var Floating = s.Of(s.Position(s.Absolute), kit.Row, s.Background(kit.Popover), s.BorderWidth(1), s.BorderColor(kit.Ring), s.Radius(8), s.FontSize(12),
 	s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.2)}))
 
-// LinkNote says where the link under the pointer goes, whatever its text on
-// the screen says.
-func LinkNote(link string) {
-	ui.Row().Role(ui.RoleStatus).Label("Link").PassThrough(true).Style(Floating, s.Bottom(12), s.Right(18), s.Padding(4, 8), s.MaxWidth(s.Percent(80)), kit.Muted).Children(func() {
-		ui.Text(place(link)).Style(kit.One)
+// A link's note takes its time as Chrome's does, so that a pointer on its way
+// over a page's links doesn't have it come and go.
+const (
+	noteAfter = 80 * time.Millisecond
+	noteStays = 250 * time.Millisecond
+)
+
+var noteFade = &ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond}, Opacity: true}
+
+// LinkNote says where the link under the pointer goes ("" for none), whatever
+// its text on the screen says, in the corner that at says. The next link's
+// takes its place at once.
+func LinkNote(at s.Attr, link func() string) {
+	c := ui.Current()
+	text, on := ui.NewSignal(""), ui.NewSignal(false)
+	stop := func() {}
+	ui.Watch(link, func(link, _ string) {
+		stop()
+		stop = func() {}
+		switch {
+		case link == "" && on.Peek():
+			stop = c.After(noteStays, func() { on.Set(false) })
+		case link != "" && on.Peek():
+			text.Set(link)
+		case link != "":
+			stop = c.After(noteAfter, func() { text.Set(link); on.Set(true) })
+		}
+	})
+	ui.OnCleanup(func() { stop() })
+	ui.Show(on, func() {
+		ui.Row().Role(ui.RoleStatus).Label("Link").PassThrough(true).Style(Floating, at, s.Padding(4, 8), s.MaxWidth(s.Percent(80)), kit.Muted,
+			ui.Animate(noteFade), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0))).Children(func() {
+			ui.Text(func() string { return place(text.Get()) }).Style(kit.One)
+		})
 	})
 }
 

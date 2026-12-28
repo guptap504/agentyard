@@ -178,7 +178,7 @@ func main() {
 	mygo.App.OnReady(func() {
 		queue := make(chan func(), 10000)
 		engine = browser.New(browser.Options{
-			Program: program, Data: data, Framework: func() (string, bool) { return framework, true },
+			Program: func() (string, error) { return program, nil }, Data: data, Framework: func() (string, bool) { return framework, true },
 			Post: func(f func()) { queue <- f }, Window: func() *mygo.Window { return win },
 		})
 		go func() {

@@ -134,6 +134,10 @@ func (e *engine) start() error {
 	if !ok {
 		return app.ErrNoEngine
 	}
+	program, err := e.o.Program()
+	if err != nil {
+		return err
+	}
 	r := &process{e: e, more: make(chan struct{}, 1), done: make(chan struct{})}
 	before := e.old
 	e.run = r
@@ -143,7 +147,7 @@ func (e *engine) start() error {
 		if before != nil { // two can't have one profile
 			<-before.done
 		}
-		why := r.life(e.o.Program, framework, e.o.Data)
+		why := r.life(program, framework, e.o.Data)
 		e.o.Post(func() { e.over(r, why) })
 	})
 	return nil

@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/browser"
 	"github.com/guptap504/agentyard/desktop/bugs"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
@@ -21,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/features"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
 	"github.com/guptap504/agentyard/desktop/web"
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/cli"
 )
 
@@ -77,11 +79,23 @@ func run() error {
 		return err
 	}
 	log := bugs.Open(dir, cli.Version)
-	a := app.New(app.Options{Core: c, Bugs: log, Recovery: recovery.Open(dir), Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
+	var a *app.App
+	engine := browser.New(browser.Options{
+		Program: browsercheck.Program, Framework: func() (string, bool) {
+			dir, _, ok := c.BrowserInstalled()
+			return filepath.Join(dir, browsercheck.Framework), ok
+		},
+		Install: c.InstallBrowser, Data: filepath.Join(dir, "browser"), Window: host.Window,
+		Post: func(fn func()) { a.Post(fn) },
+	})
+	a = app.New(app.Options{Core: c, Engine: engine, Bugs: log, Recovery: recovery.Open(dir), Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})
 	a.Features = features.All(a)
 	sh := shell.New(a)
 	defer sh.Close()
 	defer a.Close()
+	if engine != nil {
+		defer engine.Close()
+	}
 	defer a.Quitting(true) // however it ends; a quit dropped what may go
 
 	mygo.Use(native.UpdaterPlugin())

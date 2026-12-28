@@ -16,8 +16,8 @@ import (
 
 // Options is what the engine needs of the app.
 type Options struct {
-	// Program is agentyard-browser.
-	Program string
+	// Program finds agentyard-browser.
+	Program func() (string, error)
 	// Framework is where Chromium is installed; false while it isn't.
 	Framework func() (dir string, ok bool)
 	// Install gets it (app.Engine.Install).

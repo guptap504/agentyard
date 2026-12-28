@@ -176,6 +176,9 @@ func (sh *Shell) panes(addr string) []paneItem {
 			continue
 		}
 		it := paneItem{PaneOf: *of, pane: p, open: slices.Contains(a.PeekTabs(addr).Panes, p), toggle: func() { a.ShowPane(addr, p) }}
+		if !it.open && of.Missing != nil && of.Missing() {
+			continue
+		}
 		if it.open {
 			it.toggle = func() { a.CloseTab(addr, app.Tab{Pane: p}) }
 		}

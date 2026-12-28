@@ -543,6 +543,40 @@ func TestNerdFont(t *testing.T) {
 	}
 }
 
+// The menu of a right click tells which link it's on, with no key held.
+func TestMenuLink(t *testing.T) {
+	f := newFake(t)
+	var got []string
+	r := start(t, f, func(o *Options) { o.ContextMenu = func(_ *ui.Menu, link string) { got = append(got, link) } })
+	r.live()
+	at := func(text string, p ui.Point) string {
+		f.program("\x1b[H\x1b[2J" + text)
+		r.frame()
+		got = nil
+		r.tt.MoveTo(p)
+		r.tt.RightClickAt(p)
+		r.frame()
+		r.tt.CloseMenu()
+		return strings.Join(got, " ")
+	}
+	on, off := ui.Point{X: 60, Y: 12}, ui.Point{X: 60, Y: 90}
+	for _, c := range []struct {
+		text string
+		p    ui.Point
+		want string
+	}{
+		{"see https://example.com/a?b=1 now", on, "https://example.com/a?b=1"},
+		{"see https://example.com/a?b=1 now", off, ""},
+		{"\x1b]8;;http://localhost:5173/\x1b\\a link here\x1b]8;;\x1b\\", on, "http://localhost:5173/"},
+		{"\x1b]8;;file:///etc/passwd\x1b\\a link here\x1b]8;;\x1b\\", on, ""},
+		{"src/components/App.tsx:12", on, ""},
+	} {
+		if link := at(c.text, c.p); link != c.want {
+			t.Errorf("%q: the menu is told %q, want %q", c.text, link, c.want)
+		}
+	}
+}
+
 func TestLinks(t *testing.T) {
 	f := newFake(t)
 	var mu sync.Mutex

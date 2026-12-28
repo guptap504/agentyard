@@ -7,6 +7,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/add"
 	"github.com/guptap504/agentyard/desktop/ui/agent"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/browser"
 	"github.com/guptap504/agentyard/desktop/ui/canvas"
 	"github.com/guptap504/agentyard/desktop/ui/changes"
 	"github.com/guptap504/agentyard/desktop/ui/editor"
@@ -26,6 +27,7 @@ func All(a *app.App) []app.Feature {
 		agent.New(a),
 		editor.New(a, changes.New(a)),
 		canvas.New(a),
+		browser.New(a),
 		add.New(a),
 		machines.New(a),
 		peers.New(a),

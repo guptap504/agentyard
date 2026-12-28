@@ -140,6 +140,9 @@ func (w *world) shows() string {
 	for _, x := range w.Webs {
 		fmt.Fprint(&b, x.Sent, x.Closed)
 	}
+	for _, x := range w.Engine.Pages {
+		fmt.Fprint(&b, x.Did, x.Closed)
+	}
 	return b.String()
 }
 
@@ -240,6 +243,11 @@ func (c *crawl) find(w *world, path []Step) {
 	if w.App.Tabs(w.App.View.Peek().Agent).Pane == app.Canvas {
 		for i := range 6 {
 			add(fmt.Sprintf("page %s: %d", on, i), Step{Do: "page", N: i})
+		}
+	}
+	if w.App.Tabs(w.App.View.Peek().Agent).Pane == app.Browser {
+		for i := range browserSteps {
+			add(fmt.Sprintf("browser %s: %d", on, i), Step{Do: "browser", N: i})
 		}
 	}
 	// Each shortcut, on each screen.
@@ -529,9 +537,10 @@ func (c *crawl) run(until time.Time) (done int) {
 	c.find(w, nil)
 	first := app.Listed(w.App.Snap.Peek())
 	_ = guard(w.end)
-	for i := range 2 { // where the agent with files is
+	for i := range 3 { // where the agent with files is
 		c.one(todo{fmt.Sprintf("pane %d", i), []Step{{Do: "pane", N: i}}})
 	}
+	c.one(todo{"pages", []Step{{Do: "pane", N: 2}, {Do: "browser"}, {Do: "browser", N: 4}}})
 	// And a terminal that a click gave the keyboard: however short the crawl,
 	// what the keyboard gets to from there is looked at (tabs).
 	if len(first) > 0 {

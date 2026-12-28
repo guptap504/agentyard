@@ -113,6 +113,34 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		r.App.CloseTab("web", app.Tab{Pane: app.Canvas})
 		r.Settle()
 	}
+	browse := func(r *uitest.Rig) *uitest.Page {
+		r.App.Browse("web", "https://example.com")
+		r.Settle()
+		r.App.Browse("web", "https://example.org")
+		r.Settle()
+		r.Advance(time.Second)
+		return r.Engine.Pages[1]
+	}
+	cases["browser"] = func(r *uitest.Rig) { browse(r) }
+	cases["browser, empty"] = func(r *uitest.Rig) { r.App.ShowPane("web", app.Browser); r.Settle() }
+	cases["browser, its tab closed"] = func(r *uitest.Rig) {
+		browse(r)
+		r.App.CloseTab("web", app.Tab{Pane: app.Browser})
+		r.Settle()
+	}
+	cases["browser, asking"] = func(r *uitest.Rig) {
+		browse(r).Ask(app.PageQuestion{Kind: "confirm", From: "example.org", Text: "Sure?"})
+		r.Settle()
+	}
+	cases["browser, finding and downloading"] = func(r *uitest.Rig) {
+		p := browse(r)
+		p.Options.OnDownload(app.Download{ID: 1, Name: "a.zip"})
+		r.Settle()
+		r.Click("Downloads")
+		r.Key(0, ui.KeyEscape)
+		r.App.Do(keys.Find)
+		r.Settle()
+	}
 	// The next window makes again what was on screen, and what kept the old
 	// one's then keeps the new one's: so each is also left for Home first,
 	// which the next window shows, with nothing made again.

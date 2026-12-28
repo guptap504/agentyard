@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -49,9 +48,6 @@ func (f *finder) close(t *app.Term) {
 	t.Focus()
 }
 
-var floating = s.Of(s.Position(s.Absolute), kit.Row, s.Background(kit.Popover), s.BorderWidth(1), s.BorderColor(kit.Ring), s.Radius(8), s.FontSize(12),
-	s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.2)}))
-
 // over is what lies on the terminal on screen: the find bar, how its
 // connection is when it isn't there, and that a program in it copied.
 func (v *view) over(agent string) {
@@ -68,68 +64,16 @@ func (v *view) over(agent string) {
 			if link == "" {
 				return
 			}
-			ui.Row().Role(ui.RoleStatus).Label("Link").PassThrough(true).Style(floating, s.Bottom(12), s.Right(18), s.Padding(4, 8), s.MaxWidth(s.Percent(80)), kit.Muted).Children(func() {
-				ui.Text(place(link)).Style(kit.One)
-			})
+			app.LinkNote(link)
 		})
 	})
 }
 
-// place is a link for the note of where it goes, whatever its text on the
-// screen says: from its start, where its host is, with nothing hidden.
-func place(link string) string {
-	if r := []rune(link); len(r) > 300 {
-		link = string(r[:300]) + "…"
-	}
-	return strings.Join(strings.Fields(kit.Visible(link)), " ")
-}
-
-// bar searches the terminal: Enter goes to the next match, toward older
-// output, Shift+Enter back, Esc closes it.
+// bar searches the terminal: the next match is the one before it, toward
+// older output.
 func (f *finder) bar(a *app.App, t *app.Term) {
-	ui.Row().Role(ui.RoleSearch).Label("Find in the terminal").Style(floating, s.Top(10), s.Right(18), s.Gap(2), s.Padding(4)).OnKey(func(e ui.KeyEvent) bool {
-		switch {
-		case e.Key == ui.KeyEscape:
-			f.close(t)
-		case e.Key == ui.KeyEnter && e.Mods == ui.Shift:
-			t.FindPrevious()
-		case e.Key == ui.KeyEnter && e.Mods == 0:
-			t.FindNext()
-		default:
-			return false
-		}
-		return true
-	}).Children(func() {
-		in := ui.TextInput(f.text)
-		in.Label("Find").Placeholder("Find").Style(s.Width(200), s.Height(26), s.Padding(0, 6), s.Radius(5), s.FontSize(12), s.BorderWidth(1), s.BorderColor(kit.Input), s.Background(kit.InputFill),
-			s.PlaceholderColor(s.Palette.TextMuted), s.Focused(s.BorderColor(kit.InputRing)))
-		focus := func() {
-			in.Focus()
-			in.SetTextSelection(0, len([]rune(f.text.Peek())))
-		}
-		a.TakeFocus(in.Valid, func() bool { in.Focus(); return true }) // made again after a bug, a dialog may be over it
-		changed(f.again.Get, func(int) { focus() })
-		ui.Watch(f.text.Get, func(q, _ string) { t.Find(q) })
-		ui.Text(func() string { return count(f.text.Get(), t.Found.Get()) }).Role(ui.RoleStatus).
-			Style(s.MinWidth(68), s.Padding(0, 6), kit.Muted, s.TextAlign(s.End), s.SingleLine(true))
-		kit.IconButton(kit.XS, icon.ArrowUp, "Next match, older", "Enter", t.FindNext).KeepFocus()
-		kit.IconButton(kit.XS, icon.ArrowDown, "Previous match, newer", "Shift+Enter", t.FindPrevious).KeepFocus()
-		kit.IconButton(kit.XS, icon.X, "Close find", "Esc", func() { f.close(t) })
-	})
-}
-
-func count(q string, f app.TermFind) string {
-	switch {
-	case q == "" || f.Query != q:
-		return ""
-	case f.Count > 0 && f.Searching:
-		return fmt.Sprintf("%d of %d…", f.Active, f.Count)
-	case f.Count > 0:
-		return fmt.Sprintf("%d of %d", f.Active, f.Count)
-	case f.Searching:
-		return "Searching…"
-	}
-	return "No matches"
+	a.FindBar(app.FindBar{Label: "Find in the terminal", Text: f.text, Again: f.again, Found: t.Found.Get, Up: true, Search: t.Find,
+		Next: t.FindNext, Previous: t.FindPrevious, Close: func() { f.close(t) }})
 }
 
 // lostFor is how long a connection may be away before it's said: most are
@@ -181,7 +125,7 @@ func (v *view) connection(t *app.Term) {
 		}
 		if what == "slow" {
 			const say = "Connecting to this window…"
-			ui.Row().Role(ui.RoleStatus).Label(say).PassThrough(true).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 10)).Children(func() {
+			ui.Row().Role(ui.RoleStatus).Label(say).PassThrough(true).Style(app.Floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 10)).Children(func() {
 				kit.Spinner(14)
 				ui.Text(say)
 			})
@@ -194,7 +138,7 @@ func (v *view) connection(t *app.Term) {
 		if what == "ended" {
 			say, ask = "This window's connection ended.", "Open it again"
 		}
-		ui.Row().Role(ui.RoleStatus).Label(say).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
+		ui.Row().Role(ui.RoleStatus).Label(say).Style(app.Floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
 			ui.Icon(icon.Unplug).Style(kit.I14, s.TextColor(kit.Amber))
 			ui.Column().Style(s.Shrink(1), s.MinWidth(0)).Children(func() {
 				ui.Text(say)
@@ -237,7 +181,7 @@ func unsent(t *app.Term) {
 		if u.Keys == 1 {
 			say = "The last key you typed may not have arrived: this window wasn't ready"
 		}
-		ui.Row().Role(ui.RoleStatus).Label(say).Style(floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
+		ui.Row().Role(ui.RoleStatus).Label(say).Style(app.Floating, s.Bottom(12), s.Left(12), s.Gap(8), s.Padding(6, 6, 6, 10), s.MaxWidth(s.Percent(80))).Children(func() {
 			ui.Icon(icon.Unplug).Style(kit.I14, s.TextColor(kit.Amber))
 			ui.Text(say).Style(s.Shrink(1), s.MinWidth(0))
 			if u.Again {
@@ -272,7 +216,7 @@ func copied(a *app.App, t *app.Term) {
 		}
 	}
 	ui.Show(on, func() {
-		ui.Row().Role(ui.RoleStatus).Label(who+" copied to the clipboard").PassThrough(true).Style(floating, s.Bottom(12), s.Left(12), s.Gap(6), s.Padding(6, 10), kit.Muted).Children(func() {
+		ui.Row().Role(ui.RoleStatus).Label(who+" copied to the clipboard").PassThrough(true).Style(app.Floating, s.Bottom(12), s.Left(12), s.Gap(6), s.Padding(6, 10), kit.Muted).Children(func() {
 			ui.Icon(icon.Copy).Style(kit.I12)
 			ui.Text(who + " copied to the clipboard")
 		})

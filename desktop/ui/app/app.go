@@ -95,6 +95,7 @@ type App struct {
 	RepoSpec        *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
 	SignIn          *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
 	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
+	OpenPage        *ui.Signal[*OpenPage]      // browser: an address to open in an agent's browser; Browse sets it
 	StopAgentyard   *ui.Signal[bool]           // system
 	Shortcuts       *ui.Signal[bool]           // system
 	Settings        *ui.Signal[bool]           // settings: the app's own
@@ -217,7 +218,7 @@ func New(o Options) *App {
 		Core: c, Sys: c.System(), Keys: o.Keys, opts: o,
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
-		Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil),
+		Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil), OpenPage: ui.NewSignal[*OpenPage](nil),
 		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),

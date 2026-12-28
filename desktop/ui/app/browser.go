@@ -104,8 +104,8 @@ type PageOptions struct {
 	// OnGone: its process ended (it crashed, or ran out of memory). Loading
 	// it again takes a new Page.
 	OnGone func(why string)
-	// OnClose: a script closed the page (window.close), or it's gone with the
-	// engine. Close it.
+	// OnClose: a script closed the page (window.close). Close it. One that's
+	// gone with the engine is OnGone's.
 	OnClose func()
 	// OnDownload tells how a download goes, again and again until it's Done
 	// or has an Err.
@@ -156,6 +156,25 @@ func (a *App) Engine() Engine {
 		return noEngine{}
 	}
 	return a.opts.Engine
+}
+
+// OpenPage is an address to open in an agent's browser.
+type OpenPage struct{ Agent, URL string }
+
+// CanBrowse says whether an agent can have a browser pane here.
+func (a *App) CanBrowse(agent string) bool {
+	x := a.PeekAgent(agent)
+	return x != nil && x.Kind != "worker" && !errors.Is(a.Engine().Ready(), ErrNoBrowser)
+}
+
+// BrowseLabel is what a menu calls Browse, beside the user's own browser.
+const BrowseLabel = "Open in agentyard's browser"
+
+// Browse opens an address in a new tab of an agent's browser: http and https
+// only, as OpenLink.
+func (a *App) Browse(agent, url string) {
+	a.ShowPane(agent, Browser)
+	a.OpenPage.Set(&OpenPage{agent, url})
 }
 
 type noEngine struct{}

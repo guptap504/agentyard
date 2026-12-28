@@ -43,6 +43,22 @@ const (
 	TextLarger    Action = "text-larger"
 	TextSmaller   Action = "text-smaller"
 	TextUsual     Action = "text-usual"
+	// The browser pane's own, while it's on screen (PageActionOf).
+	PageNew       Action = "page-new"
+	PageClose     Action = "page-close"
+	PageReopen    Action = "page-reopen"
+	PageNext      Action = "page-next"
+	PagePrev      Action = "page-prev"
+	PageAddress   Action = "page-address"
+	PageReload    Action = "page-reload"
+	PageReloadAll Action = "page-reload-all"
+	PageBack      Action = "page-back"
+	PageForward   Action = "page-forward"
+	PageFind      Action = "page-find"
+	PageLarger    Action = "page-larger"
+	PageSmaller   Action = "page-smaller"
+	PageUsual     Action = "page-usual"
+	PageTools     Action = "page-tools"
 	// Window0 to window-8 are WindowAt(0) to WindowAt(8).
 	Window0 Action = "window-0"
 )
@@ -125,6 +141,77 @@ func (m Map) chords() []chord {
 		chord{TextLarger, false, ui.KeyEqual, "=", "="}, chord{TextSmaller, false, ui.KeyMinus, "-", "-"}, chord{TextUsual, false, ui.Key0, "0", "0"})
 }
 
+// pageChord is a key of the browser pane's.
+type pageChord struct {
+	action Action
+	mods   ui.Modifiers
+	key    ui.Key
+	label  string
+}
+
+// pageChords are the keys every browser has. The pane has them only while
+// it's on screen, when no shell is: so off macOS they can be Ctrl and a
+// letter. The first of an action is the one shown.
+func (m Map) pageChords() []pageChord {
+	if m.Mac {
+		const up = ui.Super | ui.Shift
+		return []pageChord{
+			{PageNew, ui.Super, ui.KeyT, "⌘T"}, {PageClose, ui.Super, ui.KeyW, "⌘W"}, {PageReopen, up, ui.KeyT, "⌘⇧T"},
+			{PageNext, ui.Ctrl, ui.KeyTab, "⌃Tab"}, {PagePrev, ui.Ctrl | ui.Shift, ui.KeyTab, "⌃⇧Tab"},
+			{PageAddress, ui.Super, ui.KeyL, "⌘L"}, {PageReload, ui.Super, ui.KeyR, "⌘R"}, {PageReloadAll, up, ui.KeyR, "⌘⇧R"},
+			{PageBack, ui.Super, ui.KeyBracketLeft, "⌘["}, {PageForward, ui.Super, ui.KeyBracketRight, "⌘]"}, {PageFind, ui.Super, ui.KeyF, "⌘F"},
+			{PageLarger, ui.Super, ui.KeyEqual, "⌘+"}, {PageLarger, up, ui.KeyEqual, "⌘+"}, {PageSmaller, ui.Super, ui.KeyMinus, "⌘-"}, {PageUsual, ui.Super, ui.Key0, "⌘0"},
+			{PageTools, ui.Super | ui.Alt, ui.KeyI, "⌥⌘I"},
+		}
+	}
+	const up = ui.Ctrl | ui.Shift
+	return []pageChord{
+		{PageNew, ui.Ctrl, ui.KeyT, "Ctrl+T"}, {PageClose, ui.Ctrl, ui.KeyW, "Ctrl+W"}, {PageReopen, up, ui.KeyT, "Ctrl+Shift+T"},
+		{PageNext, ui.Ctrl, ui.KeyTab, "Ctrl+Tab"}, {PagePrev, up, ui.KeyTab, "Ctrl+Shift+Tab"},
+		{PageAddress, ui.Ctrl, ui.KeyL, "Ctrl+L"}, {PageReload, ui.Ctrl, ui.KeyR, "Ctrl+R"}, {PageReload, 0, ui.KeyF5, "F5"}, {PageReloadAll, ui.Ctrl, ui.KeyF5, "Ctrl+F5"},
+		{PageBack, ui.Alt, ui.KeyLeft, "Alt+←"}, {PageForward, ui.Alt, ui.KeyRight, "Alt+→"}, {PageFind, ui.Ctrl, ui.KeyF, "Ctrl+F"},
+		{PageLarger, ui.Ctrl, ui.KeyEqual, "Ctrl++"}, {PageLarger, up, ui.KeyEqual, "Ctrl++"}, {PageSmaller, ui.Ctrl, ui.KeyMinus, "Ctrl+-"}, {PageUsual, ui.Ctrl, ui.Key0, "Ctrl+0"},
+		{PageTools, 0, ui.KeyF12, "F12"},
+	}
+}
+
+// PageActionOf is what a key press asks the browser pane for while it's on
+// screen, "" when it isn't one of its own. It comes before ActionOf.
+func (m Map) PageActionOf(mods ui.Modifiers, key ui.Key) Action {
+	for _, c := range m.pageChords() {
+		if c.key == key && c.mods == mods {
+			return c.action
+		}
+	}
+	return ""
+}
+
+// EachPage runs fn for every key of the browser pane's.
+func (m Map) EachPage(fn func(a Action, mods ui.Modifiers, key ui.Key)) {
+	for _, c := range m.pageChords() {
+		fn(c.action, c.mods, c.key)
+	}
+}
+
+// OfPage and PageLabel are Of and Label for the browser pane's keys.
+func (m Map) OfPage(a Action) (ui.Modifiers, ui.Key) {
+	for _, c := range m.pageChords() {
+		if c.action == a {
+			return c.mods, c.key
+		}
+	}
+	return 0, 0
+}
+
+func (m Map) PageLabel(a Action) string {
+	for _, c := range m.pageChords() {
+		if c.action == a {
+			return c.label
+		}
+	}
+	return ""
+}
+
 // Map is the table on one platform.
 type Map struct{ Mac bool }
 
@@ -200,11 +287,11 @@ func (m Map) Mod(key string) string {
 
 // Accelerator is an action's key for the window's menu, "" for one the menu
 // mustn't take: a menu's keys go before what has the keyboard, and these a
-// text field, the editor or (on macOS, where the menu is first) the canvas
-// may keep.
+// text field, the editor, the browser or (on macOS, where the menu is first)
+// the canvas may keep.
 func (m Map) Accelerator(a Action) string {
 	c, ok := m.find(a)
-	if !ok || TextKeeps(a) || m.EditorKeeps(a) || m.Mac && PageKeeps(a) {
+	if !ok || TextKeeps(a) || m.EditorKeeps(a) || m.browserKeeps(a) || m.Mac && PageKeeps(a) {
 		return ""
 	}
 	switch {
@@ -241,6 +328,15 @@ func PageKeeps(a Action) bool {
 		return true
 	}
 	return false
+}
+
+// browserKeeps says that a key is another one in the browser pane: ⌘L is its
+// address on macOS, and Ctrl+Shift+T elsewhere opens a tab again.
+func (m Map) browserKeeps(a Action) bool {
+	if m.Mac {
+		return a == Agents
+	}
+	return a == NewShell
 }
 
 // ProgramGets says whether a terminal's program sees a key: never the app's,
@@ -302,7 +398,7 @@ func (m Map) Sheet() []Group {
 			{[]string{map[bool]string{true: "⌘-click", false: "Ctrl-click"}[m.Mac]}, "Open a link in the browser"},
 		}},
 		{"Canvas and editor", []Item{
-			{nil, "Open or close them from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
+			{nil, "Open or close them, and the browser, from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
 			{nil, "The canvas opens by itself when the agent draws on it"},
 		}},
 		{"Agents", []Item{

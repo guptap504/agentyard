@@ -1128,6 +1128,10 @@ P7 ssh link               deferred until just before Phase 4
 - **Trimming memory:** freeing hidden pages' pictures saves about 90 MB of 5 pages. No spare page process, one process per site, no site isolation, a graphics limit and the low-end mode each changed 5 pages by a few percent, within what runs differ by: not worth less isolation. What counts is how many pages are loaded: of the same 5, only the shown one loaded is 350 MB, against 1000. macOS's own web view, visible, with the same pages: 360 MB for 1 (CEF 500–540), about 490 for 5 (CEF 950–1050).
   - **So:** the page shown stays loaded, and the two used last for a few minutes; one that plays sound or has a half-filled form isn't unloaded. The engine starts with the first page and ends when no browser pane is open: 0 MB.
 - **Works:** typing, clicks, wheel scrolling, the page's own drop-downs, our UI over the page, rounded corners, resizing as the sidebar moves. Killing the engine leaves the app running. Google's and GitHub's sign-in pages load; nobody signed in, so Google may still refuse at the next step.
+- **For agents:** CEF speaks the Chrome DevTools protocol. Tried by hand on an off-screen page: the accessibility tree, typing, a click, a screenshot, phone size, network events, and a separate cookie store (`Target.createBrowserContext`). chrome-devtools-mcp (`--browser-url`, `--ws-endpoint`) and agent-browser (`--cdp`) connect to such a browser; neither was run yet.
+  - The debugging port has no password and reaches every page, the user's too. So no open port: the daemon relays (`send_dev_tools_message` per page), to the agent's own pages only, kept apart from the user's sign-ins and held to its allowed hosts.
+  - Such tools are a thin driver on a whole Chrome. Chrome 159 with no window, the same pages: 310–340 MB for 1, 720–760 for 5.
+  - A page opened over the protocol must be closed too, or the engine doesn't quit.
 - **Must do:**
   - `--use-mock-keychain`, or macOS may ask about "Chromium Safe Storage" (API 15600 has `keychain_service_name`).
   - Close every page, then `cef_shutdown`, before exit.

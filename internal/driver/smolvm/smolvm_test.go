@@ -245,3 +245,46 @@ func TestSmolvmHangs(t *testing.T) {
 		t.Errorf("cancelled: %v", err)
 	}
 }
+
+// A start that never ends fails, with what smolvm said last, and leaves the
+// machine stopped; one that was cancelled, or failed, stays that.
+func TestStartHangs(t *testing.T) {
+	defer func(was time.Duration) { startTime = was }(startTime)
+	startTime = 50 * time.Millisecond
+	var ran []string
+	stopFails := false
+	c := &CLI{Run: func(ctx context.Context, args []string, _ []byte) ([]byte, []byte, int, error) {
+		ran = append(ran, args[1])
+		if args[1] == "stop" {
+			if stopFails {
+				return nil, []byte(`{"error":{"code":"X","message":"no stopping it"}}`), 1, nil
+			}
+			return nil, nil, 0, nil
+		}
+		<-ctx.Done()
+		return []byte("out\n"), []byte("Starting...\n\x1b[2mpreparing the workload\x1b[0m\r\n"), -1, ctx.Err()
+	}}
+	err := c.Start(context.Background(), "x")
+	if err == nil || !strings.Contains(err.Error(), "timed out starting the microVM x") || !strings.HasSuffix(err.Error(), "the last it said: preparing the workload") {
+		t.Errorf("a start that hangs: %v", err)
+	}
+	if !slices.Equal(ran, []string{"start", "stop"}) {
+		t.Errorf("ran %q", ran)
+	}
+	stopFails = true
+	if err := c.Start(context.Background(), "x"); err == nil || !strings.Contains(err.Error(), "no stopping it") {
+		t.Errorf("one that can't be stopped either: %v", err)
+	}
+	ran = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Start(ctx, "x"); !errors.Is(err, context.Canceled) || len(ran) != 1 {
+		t.Errorf("cancelled: %v, ran %q", err, ran)
+	}
+	c.Run = func(context.Context, []string, []byte) ([]byte, []byte, int, error) {
+		return nil, []byte(`{"error":{"code":"NOT_FOUND","message":"no such machine"}}`), 1, nil
+	}
+	if err := c.Start(context.Background(), "x"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing one: %v", err)
+	}
+}

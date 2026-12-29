@@ -113,7 +113,7 @@ func (d *Daemon) doBrowse(ctx context.Context, c wire.BrowseCall) (wire.BrowseAn
 	}
 	switch {
 	case errors.Is(err, link.ErrNoApp):
-		return a, errors.New("no agentyard app with a browser is open on the user's computer, and your browser is in it: ask the user to open it (on a Mac; other computers don't have it yet)")
+		return a, errors.New("no agentyard app with a browser is open on the user's computer, and your browser is in it: ask the user to open it")
 	case errors.Is(err, context.DeadlineExceeded):
 		return a, errors.New("the browser didn't answer in time. browser_read shows the page as it is")
 	case err != nil:

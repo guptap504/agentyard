@@ -125,7 +125,7 @@ peers:
   x@a: [y]
   y: [x@a]
 `, filepath.Join(tmp, "repo", "y"))), 0o600)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute) // 50 s on GitHub's Windows, and more on a slow day
 	defer cancel()
 	dial := func(ctx context.Context, h config.Host) (link.Conn, error) {
 		c, err := net.Dial("unix", link.SocketPath(homeB))
@@ -367,19 +367,27 @@ peers:
 	// A project added there, opened from here at once: B acts on its
 	// mesh.yaml as the add left it, not as its last watch saw it.
 	gitInit(t, filepath.Join(tmp, "repo", "z"))
-	meshB, _ := os.ReadFile(filepath.Join(homeB, "mesh.yaml"))
+	meshB, err := config.ReadMeshFile(filepath.Join(homeB, "mesh.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	moreB := strings.Replace(string(meshB), "projects:\n", fmt.Sprintf("projects:\n  z: { path: %s }\n", filepath.Join(tmp, "repo", "z")), 1)
 	wr, _ := json.Marshal(map[string]string{"file": filepath.Join(homeB, "mesh.yaml"), "text": moreB})
 	if _, err := a.d.Manage(ctx, "b", "write", wr); err != nil {
 		t.Fatal(err)
 	}
-	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
-	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "projects:\n", "projects:\n  z: { host: b }\n", 1)), 0o600)
+	// As agentyard edits it: on Windows a scanner may have the file for a
+	// moment, and what a plain read made of that emptied it.
+	if err := config.ReplaceMeshFile(filepath.Join(homeA, "mesh.yaml"), func(now []byte) ([]byte, error) {
+		return []byte(strings.Replace(string(now), "projects:\n", "projects:\n  z: { host: b }\n", 1)), nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	a.d.ReloadConfig() // its control socket does this before each request
 	steps, stopSteps := a.d.SubscribeEvents([]string{"z@b"})
 	defer stopSteps()
 	if _, err := a.d.Open(ctx, "z@b"); err != nil {
-		t.Errorf("open z@b right after adding it there: %v", err)
+		t.Errorf("open z@b right after adding it there: %v (mesh.yaml: %q)", err, a.d.meshError())
 	}
 	// Its start's steps on B show here, as z@b's.
 	select {

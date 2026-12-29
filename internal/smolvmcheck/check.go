@@ -15,10 +15,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +48,17 @@ const (
 	memory = 1 << 30     // its machine's
 	stepIn = time.Minute // for one step: the slowest takes 6 seconds
 )
+
+// limit is how long a step may take: on Windows a machine's start and a pack
+// get stuck at times, and the driver tries them twice more, stepIn each.
+var limit = limitOn(runtime.GOOS)
+
+func limitOn(goos string) time.Duration {
+	if goos == "windows" {
+		return 4 * stepIn
+	}
+	return stepIn
+}
 
 // Hold is why nothing can be tried now ("": it can). template is the one to
 // try with, home where the try's folder goes. That the machine can run
@@ -222,12 +235,12 @@ func (t *try) env() []string {
 
 // cli is agentyard's own driver on one of the programs, in the try's folder.
 func (t *try) cli(bin string) *smolvm.CLI {
-	return &smolvm.CLI{Bin: bin, Home: t.dir, Env: t.env()}
+	return &smolvm.CLI{Bin: bin, Home: t.dir, Env: t.env(), Try: stepIn}
 }
 
 // do runs f, one step, within its time; what says the check it's part of.
 func (t *try) do(what string, f func(ctx context.Context) error) error {
-	ctx, cancel := context.WithTimeout(t.ctx, stepIn)
+	ctx, cancel := context.WithTimeout(t.ctx, limit)
 	defer cancel()
 	start := time.Now()
 	err := f(ctx)
@@ -239,7 +252,7 @@ func (t *try) do(what string, f func(ctx context.Context) error) error {
 	}
 	why := err.Error()
 	if ctx.Err() != nil {
-		why = "no end after " + stepIn.String()
+		why = "no end after " + limit.String()
 	}
 	return &check{what, why}
 }
@@ -437,7 +450,7 @@ func (t *try) template() error {
 		cmd("a template can be built", "machine", "create", "--name", build, "--from", t.Template, "-u", "root", "--mem", "1024"), t.start(build),
 		t.write(build, "built"), t.stop(build),
 		cmd("a machine's network can be closed", "machine", "update", "--name", build, "--no-net"),
-		cmd("a template can be packed", "pack", "create", "--from-vm", build, "-o", t.at("t")), del(build),
+		cmd("a template can be packed", "pack", "create", "--from-vm", build, "-o", t.at("t")), t.packed, del(build),
 		cmd("a machine can be made from a new template", "machine", "create", "--name", from, "--from", t.at("t.smolmachine"), "--mem", "1024"), t.start(from),
 		t.kept(from, "built"),
 		func() error {
@@ -445,6 +458,15 @@ func (t *try) template() error {
 		},
 		del(from),
 	)
+}
+
+// packed gives the pack the name it has elsewhere: on Windows smolvm writes
+// t.exe and t.exe.smolmachine.
+func (t *try) packed() error {
+	if err := os.Rename(t.at("t.exe.smolmachine"), t.at("t.smolmachine")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 func (t *try) all() error {

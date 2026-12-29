@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 
@@ -27,9 +26,6 @@ func init() {
 		Newest: newestSmolvm, How: "with a microVM made for it", Sure: true, End: smolvmcheck.End}
 	for p, a := range smolvmAssets {
 		t.BuiltIn.Sums[p] = a.SHA
-	}
-	if runtime.GOOS == "windows" {
-		t.Newest = nil // the check hasn't run on Windows yet
 	}
 	versions.Keep(t)
 }

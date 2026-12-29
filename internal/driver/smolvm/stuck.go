@@ -40,6 +40,14 @@ var (
 	packTries  = triesOn(runtime.GOOS, 5*time.Minute, 30*time.Minute)
 )
 
+// tries are ts, each as short as c.Try says, where there's more than one.
+func (c *CLI) tries(ts tries) tries {
+	if c.Try == 0 || len(ts) == 1 {
+		return ts
+	}
+	return slices.Repeat(tries{c.Try}, len(ts))
+}
+
 // stuck is a try that took too long; it is driver.ErrStuck.
 type stuck struct {
 	what  string

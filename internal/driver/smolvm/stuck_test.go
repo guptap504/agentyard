@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -139,5 +140,18 @@ func TestPackEnv(t *testing.T) {
 		if got := strings.Join(packEnv(c.goos, c.env), " "); got != c.want {
 			t.Errorf("%s %q: %q", c.goos, c.env, got)
 		}
+	}
+}
+
+func TestTriesOfACheck(t *testing.T) {
+	c := &CLI{Try: time.Minute}
+	if got := c.tries(triesOn("windows", 5*time.Minute, 30*time.Minute)); !slices.Equal(got, tries{time.Minute, time.Minute, time.Minute}) {
+		t.Errorf("windows: %v", got)
+	}
+	if got := c.tries(triesOn("linux", 5*time.Minute, 30*time.Minute)); !slices.Equal(got, tries{30 * time.Minute}) {
+		t.Errorf("linux: %v", got)
+	}
+	if got := (&CLI{}).tries(triesOn("windows", 1, 2)); !slices.Equal(got, tries{1, 1, 2}) {
+		t.Errorf("no check: %v", got)
 	}
 }

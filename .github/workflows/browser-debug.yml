@@ -1,0 +1,83 @@
+name: Browser, debugging on Windows
+
+# For a while: where the engine is when it hangs or crashes without a GPU.
+on:
+  push:
+    branches: [browser]
+    paths: ['.github/workflows/browser-debug.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  where:
+    name: Where it hangs
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: 0
+      HOME_OF: ${{ github.workspace }}\bin\home
+      AGENTYARD_BROWSER: ${{ github.workspace }}\bin\agentyard-browser.dll
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+      - name: Build, with symbols
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          (Get-Content desktop/packaging/main.go -Raw).Replace('flags := "-s -w -X "', 'flags := "-X "') | Set-Content desktop/packaging/main.go
+          cd desktop
+          go run ./packaging browser ../bin
+          go build -trimpath -tags e2e -o ../bin/browser-check.exe ./browser/check
+          $k = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Force $k | Out-Null; New-Item -Force -ItemType Directory D:\dumps | Out-Null
+          Set-ItemProperty $k DumpFolder D:\dumps; Set-ItemProperty $k DumpType 1 -Type DWord
+          Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+      - name: Install Chromium as the app does
+        run: |
+          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -run 'TestITBrowser$' ./internal/setup
+          F=$(cygpath -m "$(ls -d bin/home/runtime/browser/*/Chromium)"); echo "FRAMEWORK=$(pwd -W)/$F" >>"$GITHUB_ENV"
+      - name: Hangs
+        run: |
+          mkdir -p out pics/text pics/system
+          CHECK_PART=text timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/text" >out/text.txt 2>&1 &
+          sleep 45
+          cat > where.ps1 <<'P'
+          $cdb = 'C:\Program Files (x86)\Windows Kits\10\Debuggers\x64\cdb.exe'
+          Get-CimInstance Win32_Process | Where-Object Name -Like 'agentyard-browse*' | ForEach-Object {
+            $kind = if ($_.CommandLine -match '--type=(\S+)') { $Matches[1] } else { 'main' }
+            "== $($_.ProcessId) $kind cpu $([int](($_.KernelModeTime + $_.UserModeTime)/1e4)) ms"
+            ($_.CommandLine -replace '--(field-trial|enable-features|disable-features|metrics)\S*', '') | Select-Object -First 1
+            if ($kind -eq 'main' -or $kind -like 'gpu*') { & $cdb -p $_.ProcessId -pv -y 'srv*D:\sym*https://msdl.microsoft.com/download/symbols' -c '.lines -d;~*k 40;lm;qd' | Out-File -Encoding utf8 "out\$kind-$($_.ProcessId).txt" }
+          }
+          P
+          powershell -NoProfile -ExecutionPolicy Bypass -File where.ps1 2>&1 | cut -c1-1500
+          wait; cat out/text.txt
+          for f in out/main-*.txt out/gpu*.txt; do echo "==== $f"; grep -n -A45 '^ *0  Id\|^\. *0  Id\|CrBrowserMain\|CrGpuMain' "$f" | cut -c1-200 | head -120; done
+      - name: Crashes
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p pics/maps pics/rest
+          CHECK_PART=rest timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/rest" 2>&1 | grep -v '^ok' || true
+          CHECK_MOVE="https://www.google.com/maps/@48.8584,2.2945,14z?hl=en" CHECK_PART=pace timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/maps" 2>&1 || true
+          ls -la /d/dumps || true
+          for d in /d/dumps/*.dmp; do echo "==== $d"; "/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe" -z "$(cygpath -w "$d")" -y 'srv*D:\sym*https://msdl.microsoft.com/download/symbols' -c '.ecxr;r;k 60;lm m agentyard*;q' > "out/$(basename "$d").txt" 2>&1; tail -110 "out/$(basename "$d").txt" | cut -c1-200; done
+          powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 6 | % { \$_.Message }"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: where
+          path: |
+            out
+            pics
+            bin/agentyard-browser.dll
+          retention-days: 3

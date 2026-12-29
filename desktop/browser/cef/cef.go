@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 // Package cef calls the Chromium Embedded Framework's C API without cgo.
 // CEF's objects are structs of functions; layout_*.go has where each is.

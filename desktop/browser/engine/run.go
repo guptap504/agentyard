@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package main
 
@@ -37,7 +37,8 @@ type engine struct {
 	folder    string
 	paths     map[string]bool // where downloads go that haven't begun
 	app       wire.Port
-	dark      bool // Windows
+	dark      bool // Windows, Linux
+	clip      clip // Linux
 	quitting  bool
 
 	mu    sync.Mutex
@@ -92,7 +93,7 @@ func serve(o options, at map[uintptr]string) error {
 	if err != nil {
 		return fmt.Errorf("Chromium can't be opened: %w", err)
 	}
-	if err := prepare(); err != nil {
+	if err := e.prepare(); err != nil {
 		return err
 	}
 	e.folder = downloads()

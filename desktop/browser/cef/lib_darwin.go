@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -20,26 +19,6 @@ func init() {
 
 func open(framework string) (uintptr, error) {
 	return purego.Dlopen(filepath.Join(framework, "Chromium Embedded Framework"), purego.RTLD_NOW|purego.RTLD_LOCAL)
-}
-
-func symbol(lib uintptr, name string) (uintptr, error) { return purego.Dlsym(lib, name) }
-
-func cString(s string) P {
-	b := calloc(uintptr(len(s)+1), 1)
-	copy(unsafe.Slice(at[byte](b, 0), len(s)), s)
-	return b
-}
-
-// MainArgs is the program's command line as CEF takes it.
-func MainArgs() P {
-	argv := calloc(uintptr(len(os.Args)+1), 8)
-	for i, a := range os.Args {
-		Set(argv, uintptr(i)*8, cString(a))
-	}
-	m := calloc(1, 16)
-	Set(m, 0, int32(len(os.Args)))
-	Set(m, 8, argv)
-	return m
 }
 
 // Sandbox shuts the process in Chromium's sandbox. A helper calls it before

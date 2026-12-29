@@ -266,8 +266,17 @@ func (r *process) life(program, framework, data string, more, env []string) erro
 	if program, err = browsercheck.Start(program, framework); err != nil {
 		return err
 	}
+	for _, p := range []*string{&program, &framework, &data} { // from where the app was started, which the program isn't
+		if *p, err = filepath.Abs(*p); err != nil {
+			return err
+		}
+	}
 	cmd := sys.Command(program, append([]string{"run", "--framework", framework, "--data", data, "--port", name}, more...)...)
 	cmd.Env = append(environment(), env...)
+	// Chromium's processes open the folder they're started in. In one that
+	// macOS guards, as Documents, that waits for an answer that never comes, and
+	// pages stay blank.
+	cmd.Dir = framework
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

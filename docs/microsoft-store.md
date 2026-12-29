@@ -22,7 +22,7 @@ The Store's version is agentyard's with 1 added in front: 0.9.8 is 1.9.8.0 there
    | Environment name | `store` |
    | Audience | `api://AzureADTokenExchange` (the default) |
 
-   The subject it shows must be `repo:guptap504/agentyard:environment:store`. Add no client secret: none is needed.
+   The subject must be `repo:guptap504@6059565/agentyard@1503346609:environment:store`: GitHub puts the owner's and the repository's numbers in it for repositories made after July 15, 2026. If the form shows another, choose the scenario Other issuer and type it, with the issuer `https://token.actions.githubusercontent.com` and the audience `api://AzureADTokenExchange`. Add no client secret: none is needed.
 6. **Let it submit.** Partner Center › Account settings › User management › Microsoft Entra applications: add that app with the role **Manager**. Note the **Seller ID** (Account settings › Identifiers or Legal info).
 7. **Make the environment on GitHub.** Settings › Environments › New environment, named `store`. Under Deployment branches and tags choose Selected branches and tags, and add one rule: a tag, `v*`. Add yourself under Required reviewers if each upload should wait for your yes.
 8. **Add the variables.** Settings › Secrets and variables › Actions › **Variables** (none of them is secret). The upload is skipped until all four are there:

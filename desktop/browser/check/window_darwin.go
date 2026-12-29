@@ -56,6 +56,19 @@ func seen(w *mygo.Window) {
 	purego.SyscallN(replace, k, uintptr(sel("isKeyWindow")), uintptr(objc.NewIMP(func(id, objc.SEL) bool { return true })), uintptr(unsafe.Pointer(&[]byte("B@:\x00")[0])))
 }
 
+// always has a class of AppKit's, or what it makes, answer as f does.
+func always(name string, itself bool, method, kind string, f any) {
+	oc := dlopen("/usr/lib/libobjc.A.dylib")
+	replace, _ := purego.Dlsym(oc, "class_replaceMethod")
+	of := uintptr(class(name))
+	if itself {
+		meta, _ := purego.Dlsym(oc, "object_getClass")
+		of, _, _ = purego.SyscallN(meta, of)
+	}
+	text := append([]byte(kind), 0)
+	purego.SyscallN(replace, of, uintptr(sel(method)), uintptr(objc.NewIMP(f)), uintptr(unsafe.Pointer(&text[0])))
+}
+
 func viewOf(p app.Page) id {
 	if x, ok := p.(*seenPage); ok {
 		p = x.Page

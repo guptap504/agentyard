@@ -26,6 +26,9 @@ type page struct {
 	tick  time.Time // the last one
 	fresh time.Time // it got a size then that no picture has yet
 
+	pinch  pinch
+	zoomed float64 // by pinching
+
 	state   wire.State
 	told    wire.State
 	hover   string
@@ -291,6 +294,10 @@ func (e *engine) do(k wire.Command) {
 		mouse(func(at c.P) {
 			c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(k.DX), c.Int(k.DY))
 		})
+	case wire.Pinch:
+		e.pinch(p, k)
+	case wire.Magnify:
+		e.magnify(p, k)
 	case wire.Tool:
 		e.tool(p, k)
 	case wire.Key, wire.Type:

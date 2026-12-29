@@ -99,9 +99,17 @@ func (e *engine) handlers() c.P {
 			return 0
 		}
 		l := c.Call(m, c.CefProcessMessage_GetArgumentList)
-		p.frames[c.Take(c.Call(frame, c.CefFrame_GetIdentifier))] = int(int32(c.Call(l, c.CefListValue_GetInt, 0)))
+		what := int(int32(c.Call(l, c.CefListValue_GetInt, 0)))
 		c.Release(l)
-		e.changed(p)
+		switch {
+		case what&atEdge != 0:
+			e.tell(wire.Event{Ev: wire.Edge, Page: p.id})
+		case what&(taken|given) != 0:
+			now(func() { e.answered(p, what) })
+		default:
+			p.frames[c.Take(c.Call(frame, c.CefFrame_GetIdentifier))] = what
+			e.changed(p)
+		}
 		return 1
 	})
 	e.icon = c.Handler(c.SizeofCefDownloadImageCallback)
@@ -256,6 +264,7 @@ func (e *engine) loads() c.P {
 		// The frame's new document reports for itself.
 		if c.CallBool(frame, c.CefFrame_IsMain) {
 			clear(p.frames)
+			p.zoomed = 1
 			p.console = console{}
 		} else {
 			delete(p.frames, c.Take(c.Call(frame, c.CefFrame_GetIdentifier)))

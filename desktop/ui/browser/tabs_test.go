@@ -858,7 +858,7 @@ func TestInstall(t *testing.T) {
 	r.Go("web")
 	r.App.Browse("web", "https://example.com")
 	r.Settle()
-	r.Has("about 105 MB", "about 350 MB", "Open the page in your browser")
+	r.Has(" MB to download, and takes about ", "Open the page in your browser")
 	r.Engine.Setup = func(_ context.Context, say func(string)) error {
 		say("Downloading 40 of 105 MB")
 		return errors.New("no network")

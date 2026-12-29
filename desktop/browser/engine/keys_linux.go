@@ -37,9 +37,22 @@ func init() {
 	}
 }
 
-// foreign tells a page of a key, if it types what it doesn't in America.
+// other keys that an input method takes.
+var other = map[int]string{65: "Space", 36: "Enter", 22: "Backspace", 9: "Escape", 23: "Tab", 119: "Delete",
+	111: "ArrowUp", 113: "ArrowLeft", 114: "ArrowRight", 116: "ArrowDown", 112: "PageUp", 117: "PageDown", 110: "Home", 115: "End"}
+
+// foreign tells a page of a key, if it types what it doesn't in America, or if
+// an input method took it.
 func (e *engine) foreign(p *page, k wire.Command) bool {
 	at, ok := typing[k.Native]
+	if k.On && k.VK == 0xe5 { // CEF would name it by that number
+		x := strokeOf(k)
+		if x.Key, x.Code, x.Number = "Process", at.code, k.VK; !ok {
+			x.Code = other[k.Native]
+		}
+		p.send("Input.dispatchKeyEvent", x)
+		return true
+	}
 	if !ok {
 		return false
 	}

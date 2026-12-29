@@ -398,6 +398,10 @@ func once(s string) {
 	}
 }
 
+// tell is for whoever reads the engine's log. What begins with the program's
+// name is why it ended, to the app.
+func tell(s string) { fmt.Fprintln(os.Stderr, "The browser's", s) }
+
 // trial is the first page, on which it shows whether pictures stay in the GPU.
 var trial struct {
 	with string // --gpu
@@ -421,7 +425,7 @@ func (e *engine) tries(k wire.Command) bool {
 		}
 		var err error
 		if gpu, err = openGPU(takes(t.with)); err != nil {
-			once("pictures go through memory: the app's GPU: " + err.Error())
+			tell("pictures go through memory: the app's GPU: " + err.Error())
 			t.over = true
 			return false
 		}
@@ -436,7 +440,7 @@ func (e *engine) tries(k wire.Command) bool {
 
 // patient is how long the first picture may take: Chromium's GPU process has to
 // start and compile.
-const patient = 1500 * time.Millisecond
+const patient = 3 * time.Second
 
 // tried ends it.
 func (e *engine) tried(ok bool, why string) {
@@ -449,11 +453,11 @@ func (e *engine) tried(ok bool, why string) {
 	if byGPU = ok; ok {
 		_ = gpu.do(func() error {
 			const renderer = 0x1f01
-			once("pictures stay in the GPU: " + gpu.glGetString(renderer))
+			tell("pictures stay in the GPU: " + gpu.glGetString(renderer))
 			return nil
 		})
 	} else {
-		once("pictures go through memory: " + why)
+		tell("pictures go through memory: " + why)
 		gpu.close()
 		gpu = nil
 	}

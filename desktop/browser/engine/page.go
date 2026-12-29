@@ -26,8 +26,9 @@ type page struct {
 	tick  time.Time // the last one
 	fresh time.Time // it got a size then that no picture has yet
 
-	pinch  pinch
-	zoomed float64 // by pinching
+	pinch          pinch
+	notch, notches int     // the wheel turned so with Ctrl, and the page is asked; how many
+	zoomed         float64 // by pinching
 
 	state   wire.State
 	told    wire.State
@@ -42,6 +43,7 @@ type page struct {
 	sent    int         // messages of the DevTools protocol
 	calls   map[int]int // the app's number of each that waits
 	watch   c.P         // what hears the answers, while it lives
+	turned  [2]float64  // of the wheel, less than CEF counts
 	console console     // of the document it shows, of an agent's page
 }
 
@@ -144,6 +146,7 @@ func (e *engine) begin(b c.P) {
 		p.watch = c.Call(host, c.CefBrowserHost_AddDevToolsMessageObserver, c.AddRef(e.tools))
 		p.send("Log.enable", nil) // for its console (failed)
 	}
+	e.looks(p)
 	if !p.shown {
 		c.Call(host, c.CefBrowserHost_WasHidden, 1)
 	}
@@ -290,9 +293,15 @@ func (e *engine) do(k wire.Command) {
 		mouse(func(at c.P) {
 			c.Call(p.host, c.CefBrowserHost_SendMouseClickEvent, at, uintptr(k.Button), c.Bool(!k.On), uintptr(max(k.Clicks, 1)))
 		})
+	case wire.Lost:
+		c.Call(p.host, c.CefBrowserHost_SendCaptureLostEvent)
 	case wire.Wheel:
 		mouse(func(at c.P) {
-			c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(k.DX), c.Int(k.DY))
+			precise := k.Mods&(1<<14) != 0
+			if k.Mods&(1<<2) != 0 && !precise {
+				e.notched(p, k.DY)
+			}
+			p.wheel(at, k.DX, k.DY, precise)
 		})
 	case wire.Pinch:
 		e.pinch(p, k)
@@ -406,6 +415,17 @@ func (e *engine) do(k wire.Command) {
 // the matches and goes to none.
 func (p *page) next(back, again bool) {
 	c.WithString(p.find, func(s c.P) { c.Call(p.host, c.CefBrowserHost_Find, s, c.Bool(!back), 0, c.Bool(again)) })
+}
+
+// wheel scrolls by points.
+func (p *page) wheel(at c.P, dx, dy int, precise bool) {
+	var by [2]int
+	for i, d := range [2]int{dx, dy} {
+		t := p.turned[i] + float64(d)*wheels(p, precise)
+		by[i] = int(math.Trunc(t))
+		p.turned[i] = t - float64(by[i])
+	}
+	c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(by[0]), c.Int(by[1]))
 }
 
 // drag is files dragged from elsewhere over the page.

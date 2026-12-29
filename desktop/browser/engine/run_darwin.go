@@ -71,7 +71,7 @@ func shut() (framework string, err error) {
 func framed(c.P) {}
 
 // switches are Chromium's that only macOS needs.
-func switches() map[string]string {
+func switches(options) map[string]string {
 	// Chromium keeps the key to the profile's cookies in the user's Keychain,
 	// which would ask for a password at every new version of this program. The
 	// profile is readable by the user only.

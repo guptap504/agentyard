@@ -232,12 +232,12 @@ func (e *engine) came(p *page, kind int32, pic *picture) {
 	}
 }
 
-// nobody is for an engine without an app, that only checks.
-var nobody wire.Port
+// noApp is for an engine that only checks.
+var noApp wire.Port
 
 // show sends a frame, unless the app is behind: the next one is newer.
 func (e *engine) show(p *page, f wire.Frame, picture uintptr) {
-	if e.app == nobody {
+	if e.app == noApp {
 		return
 	}
 	f.Page = int32(p.id)

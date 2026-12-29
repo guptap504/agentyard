@@ -1,10 +1,10 @@
-//go:build e2e
+//go:build e2e && (darwin || windows)
 
 // Command check runs the browser pane's pages in the real engine, in a window
 // that takes no focus, against sites of its own, and checks what tests with a
 // stand-in for the engine can't. `make browser-check` runs it:
 //
-//	check <agentyard-browser> <Chromium Embedded Framework.framework> <folder for pictures>
+//	check <agentyard-browser> <the framework, or its folder on Windows> <folder for pictures>
 package main
 
 import (
@@ -14,7 +14,6 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,10 +29,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/browser"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
-	"github.com/guptap504/agentyard/internal/sys"
 )
-
-var null = rect{math.Inf(1), math.Inf(1), 0, 0}
 
 // seenPage is a page and what was told of it.
 type seenPage struct {
@@ -84,6 +80,7 @@ func (p *seenPage) options(url string) app.PageOptions {
 		OnState: func(s app.PageState) { p.mu.Lock(); p.state = s; p.mu.Unlock() },
 		OnIcon:  func(b []byte) { p.say("icon", string(b[1:4])) },
 		OnHover: func(u string) { p.say("hover", u) },
+		OnZoom:  func(steps int) { p.say("zoom", fmt.Sprint(steps)) },
 		OnFind: func(f app.TermFind) {
 			if !f.Searching {
 				p.say("find", fmt.Sprintf("%d of %d", f.Active, f.Count))
@@ -241,7 +238,7 @@ var pages = map[string]string{
 	"/two":   head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
 	"/child": head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
 	"/type":  head + painted + `<title>…</title><script>shown('type')</script><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
-	"/keys":  head + painted + `<title>…</title><script>shown('keys')</script><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey,e.shiftKey].join())</script>`,
+	"/keys":  head + painted + `<title>…</title><script>shown('keys')</script><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey||e.ctrlKey,e.shiftKey].join())</script>`,
 	"/sound": head + painted + `<title>…</title><script>shown('sound')</script><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
 	"/dark":  head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
 	"/leave": head + painted + `<title>…</title><script>shown('leave')</script><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
@@ -263,7 +260,7 @@ let n=0;for(const x of ['click','keydown'])addEventListener(x,()=>setTimeout(()=
 	"/map":   head + painted + `<title>…</title><script>shown('map');let by=0;addEventListener('wheel',e=>{e.preventDefault();by+=e.ctrlKey?e.deltaY:1e6;t('map '+Math.round(by)+' '+visualViewport.scale)},{passive:false})</script>`,
 	// Rows: one that scrolls, one that keeps its scroll, one that a script
 	// scrolls, and the page itself.
-	"/sides":  head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+this.scrollLeft)"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
+	"/sides":  head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+Math.round(this.scrollLeft))"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
 }
 
@@ -303,12 +300,6 @@ func site() http.Handler {
 	return m
 }
 
-// running says whether the engine that keeps its profile in data does.
-func running(data string) bool {
-	out, _ := sys.Command("ps", "-axww", "-o", "command").Output()
-	return strings.Contains(string(out), data)
-}
-
 func all(data, dir string) {
 	web := httptest.NewServer(site())
 	defer web.Close()
@@ -323,7 +314,7 @@ func all(data, dir string) {
 	for _, part := range []struct {
 		name string
 		run  func(u func(string) string, secure, dir string)
-	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"pace", pace}} {
+	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"system", system}, {"pace", pace}} {
 		if only := os.Getenv("CHECK_PART"); only == "" || only == part.name {
 			part.run(u, secure.URL, dir)
 		}
@@ -360,7 +351,7 @@ func links(u func(string) string, _, dir string) {
 	do(x.Close)
 	click(p, 60, 135, command)
 	x = <-opened
-	p.told("⌘-click", "open", "two behind:true")
+	p.told("a click with ⌘ or Ctrl", "open", "two behind:true")
 	x.title("the page behind loads", "two")
 	do(x.Close)
 	click(p, 60, 185, 0)
@@ -395,7 +386,7 @@ func links(u func(string) string, _, dir string) {
 	click(p, 60, 100, 0)
 	for i := range 3 { // Chromium ends a page changed by one that's no later than its last change (YouTube's)
 		time.Sleep(700 * time.Millisecond)
-		key(p, "\r", "\r", 0x24, 0)
+		press(p, enter, 0)
 		time.Sleep(700 * time.Millisecond)
 		click(p, 60, 100, 0)
 		check("a key and a click change the page", func() bool { return strings.HasSuffix(p.at().URL, fmt.Sprint("?", 2*i+3)) }, func() string { return p.at().URL + " " + p.mark("gone") })
@@ -412,17 +403,17 @@ func typing(u func(string) string, _, dir string) {
 	check("nothing typed yet", func() bool { return !p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
 	click(p, 60, 35, 0)
 	types(p, "one two")
-	key(p, "é", "é", 0, 0)
+	types(p, "é")
 	p.title("typing", "one twoé")
 	check("something is typed", func() bool { return p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
-	key(p, "\x7f", "\x7f", 0x33, 0)
+	press(p, backspace, 0)
 	p.title("backspace", "one two")
-	key(p, "\uf702", "\uf702", 0x7b, option|1<<21)
+	wordLeft(p)
 	types(p, "x")
-	p.title("⌥←", "one xtwo")
-	key(p, "\uf702", "\uf702", 0x7b, command|1<<21)
+	p.title("a word to the left", "one xtwo")
+	lineStart(p)
 	types(p, "y")
-	p.title("⌘←", "yone xtwo")
+	p.title("to the line's start", "yone xtwo")
 	setMarked(p, "に")
 	setMarked(p, "日本")
 	insert(p, "日本")
@@ -431,19 +422,19 @@ func typing(u func(string) string, _, dir string) {
 	click(p, 60, 95, 0)
 	time.Sleep(400 * time.Millisecond)
 	_ = picture(win, filepath.Join(dir, "list.png"))
-	key(p, "\uf701", "\uf701", 0x7d, 1<<21)
-	key(p, "\r", "\r", 0x24, 0)
+	press(p, down, 0)
+	press(p, enter, 0)
 	p.title("a drop-down", "chose b")
 	click(p, 60, 35, 0)
-	key(p, "\r", "\r", 0x24, 0)
+	press(p, enter, 0)
 	p.title("Enter sends the form", "two")
 	check("nothing is typed any more", func() bool { return !p.at().Edited }, func() string { return fmt.Sprint(p.at()) })
 
 	do(func() { p.Load(u("/keys")) })
 	p.title("load", "keys")
-	key(p, "k", "k", 0x28, command)
-	p.title("⌘K reaches the page", "k,KeyK,75,true,false")
-	key(p, "\x1b", "\x1b", 0x35, 0)
+	press(p, letterK, command)
+	p.title("⌘K or Ctrl+K reaches the page", "k,KeyK,75,true,false")
+	press(p, escape, 0)
 	p.title("Escape too", "Escape,Escape,27,false,false")
 
 	do(func() { p.Load(u("/frame")) })

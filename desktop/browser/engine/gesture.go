@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package main
 
 import (
@@ -83,13 +85,7 @@ func (e *engine) turn(p *page) {
 		if g.told = p.ask(); g.told != 0 {
 			g.to = asked
 			n := g.n
-			time.AfterFunc(patience, func() {
-				e.post(func() {
-					if e.byID[p.id] == p && p.pinch.n == n {
-						e.answered(p, given)
-					}
-				})
-			})
+			e.unanswered(p, func() bool { return p.pinch.n == n })
 		}
 	case thePage:
 		p.ask()
@@ -102,8 +98,26 @@ func (e *engine) turn(p *page) {
 	}
 }
 
+// unanswered takes silence for an answer, if it's still about the same.
+func (e *engine) unanswered(p *page, same func() bool) {
+	time.AfterFunc(patience, func() {
+		e.post(func() {
+			if e.byID[p.id] == p && same() {
+				e.answered(p, given)
+			}
+		})
+	})
+}
+
 // answered is what the page, or its silence, says to a pinch.
 func (e *engine) answered(p *page, what int) {
+	if by := p.notch; by != 0 {
+		p.notch = 0
+		if what&given != 0 {
+			e.tell(wire.Event{Ev: wire.Zoomed, Page: p.id, Count: by})
+		}
+		return
+	}
 	g := &p.pinch
 	if g.to != asked {
 		return
@@ -128,7 +142,7 @@ func (p *page) ask() float64 {
 	c.Set(at, c.CefMouseEvent_X, int32(p.pinch.x))
 	c.Set(at, c.CefMouseEvent_Y, int32(p.pinch.y))
 	c.Set(at, c.CefMouseEvent_Modifiers, uint32(1<<2|1<<14)) // Control; precise
-	c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(0), c.Int(int(by)))
+	p.wheel(at, 0, int(by), true)
 	return by / 100
 }
 

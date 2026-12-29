@@ -146,7 +146,7 @@ func start(t *testing.T) *real {
 			r.mu.Unlock()
 		}
 	}()
-	r.do(wire.Command{Do: wire.Open, Page: 1, URL: web.URL, Own: "web", Proxy: strings.TrimPrefix(proxy.URL, "http://"), W: 1000, H: 700, Scale: 2, Hz: 60})
+	r.do(wire.Command{Do: wire.Open, Page: 1, URL: web.URL, Own: "web", Proxy: strings.TrimPrefix(proxy.URL, "http://"), W: 1000, H: 700, Scale: 2})
 	r.do(wire.Command{Do: wire.Show, Page: 1, On: true})
 	return r
 }

@@ -113,9 +113,12 @@ func framed(w c.P) {
 }
 
 // switches are Chromium's that only Windows needs: the GPU that the app shows
-// its windows with, as one can't open another's pictures.
-func switches() map[string]string {
+// its windows with, as one can't open another's pictures, and the dark look.
+func switches(o options) map[string]string {
 	m := map[string]string{}
+	if o.dark {
+		m["force-dark-mode"] = ""
+	}
 	if gpu.luid != (luid{}) {
 		m["use-adapter-luid"] = fmt.Sprintf("%d,%d", gpu.luid.high, gpu.luid.low)
 	}
@@ -125,12 +128,47 @@ func switches() map[string]string {
 // look makes pages that ask see a dark or a light system, whatever Windows'
 // own is.
 func (e *engine) look(dark bool) {
-	const light, night = 1, 2 // cef_color_variant_t
-	kind := uintptr(light)
-	if dark {
-		kind = night
+	e.dark = dark
+	for _, p := range e.pages {
+		e.looks(p)
 	}
-	all := c.Fn("cef_request_context_get_global_context")
-	c.Call(all, c.CefRequestContext_SetChromeColorScheme, kind, 0)
-	c.Release(all)
+}
+
+// looks tells a page. CEF has a setting only for its own windows, so it's the
+// DevTools protocol's. That one leaves out frames from other sites, which have
+// what the engine started with (switches).
+func (e *engine) looks(p *page) {
+	type feature struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	}
+	f := feature{"prefers-color-scheme", "light"}
+	if e.dark {
+		f.Value = "dark"
+	}
+	p.send("Emulation.setEmulatedMedia", map[string]any{"features": []feature{f}})
+}
+
+// wheels is what CEF counts for a point that the wheel scrolls: a touchpad's
+// pixels. A mouse's wheel has its own measure.
+func wheels(p *page, precise bool) float64 {
+	if precise {
+		return p.scale
+	}
+	return 1
+}
+
+// notched is a turn of a mouse's wheel with Ctrl. The page hears of it, as of a
+// pinch, and if it does nothing with it, it gets larger or smaller.
+func (e *engine) notched(p *page, dy int) {
+	if p.notch != 0 || dy == 0 {
+		return // one is asked about
+	}
+	p.notch = 1
+	if dy < 0 {
+		p.notch = -1
+	}
+	p.notches++
+	n := p.notches
+	e.unanswered(p, func() bool { return p.notch != 0 && p.notches == n })
 }

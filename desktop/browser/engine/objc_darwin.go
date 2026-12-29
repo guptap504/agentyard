@@ -119,6 +119,15 @@ func (e *engine) look(dark bool) {
 	send(send(class("NSApplication"), "sharedApplication"), "setAppearance:", send(class("NSAppearance"), "appearanceNamed:", text(n)))
 }
 
+// looks: pages follow the program's.
+func (e *engine) looks(*page) {}
+
+// wheels is what CEF counts for a point that the wheel scrolls.
+func wheels(*page, bool) float64 { return 1 }
+
+// notched is a mouse's wheel with Control, which has no meaning on macOS.
+func (e *engine) notched(*page, int) {}
+
 // languages are the user's, for pages to choose from.
 func languages() string {
 	l := send(class("NSLocale"), "preferredLanguages")

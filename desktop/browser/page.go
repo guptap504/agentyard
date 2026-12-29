@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package browser
 
 import (
@@ -44,7 +46,7 @@ func (p *page) shape(do string) wire.Command {
 }
 
 func (p *page) View() {
-	p.el = ui.NativeView(p.view).Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
+	p.el = p.view.element().Style(s.Grow(1), kit.Wide, s.MinHeight(0)).Label("Web page")
 	ui.OnCleanup(func() { p.el = ui.Element{} })
 }
 
@@ -209,6 +211,10 @@ func (p *page) hear(ev wire.Event) {
 	case wire.Found:
 		if o.OnFind != nil && p.find != "" {
 			o.OnFind(app.TermFind{Query: p.find, Active: ev.Active, Count: ev.Count, Searching: !ev.Done})
+		}
+	case wire.Zoomed:
+		if o.OnZoom != nil {
+			o.OnZoom(ev.Count)
 		}
 	case wire.Popup:
 		p.popup(ev)

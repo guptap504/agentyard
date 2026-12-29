@@ -5,7 +5,9 @@ package main
 import (
 	"image"
 	"image/png"
+	"math"
 	"os"
+	"strings"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -13,6 +15,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/guptap504/agentyard/desktop/browser"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // What a person does is given to the page's view as AppKit would, inside this
@@ -116,6 +119,26 @@ func key(p app.Page, chars, plain string, code uint16, flags uint) {
 	})
 }
 
+// named is a key: what it types, its code, and what AppKit adds for it.
+type named struct {
+	chars string
+	code  uint16
+	flags uint
+}
+
+var (
+	enter     = named{"\r", 0x24, 0}
+	backspace = named{"\x7f", 0x33, 0}
+	escape    = named{"\x1b", 0x35, 0}
+	down      = named{"\uf701", 0x7d, 1 << 21}
+	letterK   = named{"k", 0x28, 0}
+)
+
+func press(p app.Page, k named, flags uint) { key(p, k.chars, k.chars, k.code, k.flags|flags) }
+
+func wordLeft(p app.Page)  { key(p, "\uf702", "\uf702", 0x7b, option|1<<21) }
+func lineStart(p app.Page) { key(p, "\uf702", "\uf702", 0x7b, command|1<<21) }
+
 // types types letters, whose key codes don't matter to a page's text.
 func types(p app.Page, s string) {
 	for _, r := range s {
@@ -134,6 +157,8 @@ func insert(p app.Page, s string) {
 		send(viewOf(p), "insertText:replacementRange:", text(s), span{1<<63 - 1, 0})
 	})
 }
+
+var null = rect{math.Inf(1), math.Inf(1), 0, 0}
 
 // picture is what the window shows.
 func picture(w *mygo.Window, file string) image.Image {
@@ -160,3 +185,12 @@ func picture(w *mygo.Window, file string) image.Image {
 	}
 	return m
 }
+
+// running says whether the engine that keeps its profile in data does.
+func running(data string) bool {
+	out, _ := sys.Command("ps", "-axww", "-o", "command").Output()
+	return strings.Contains(string(out), data)
+}
+
+// system is for what only another has.
+func system(func(string) string, string, string) {}

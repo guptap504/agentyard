@@ -70,6 +70,7 @@ const (
 	Move     = "move"
 	Leave    = "leave"
 	Click    = "click"
+	Lost     = "lost" // another window took the mouse while a button was down
 	Wheel    = "wheel"
 	Pinch    = "pinch"
 	Magnify  = "magnify" // a double tap with two fingers
@@ -144,8 +145,9 @@ const (
 	Menu       = "menu"
 	Downloaded = "download"
 	Composed   = "composed"
-	Edge       = "edge" // nothing scrolls on to the side the wheel turned to
-	Told       = "told" // what tool gave: Text is its result, or with Kind "error" that
+	Edge       = "edge"   // nothing scrolls on to the side the wheel turned to
+	Zoomed     = "zoomed" // Ctrl and the wheel, by Count steps, which the page has no use for
+	Told       = "told"   // what tool gave: Text is its result, or with Kind "error" that
 )
 
 // Console is a call that the engine answers itself: what the console of the

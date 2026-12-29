@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package browser
 
 import (
@@ -52,11 +54,11 @@ func (e *engine) NewPage(o app.PageOptions) (app.Page, error) {
 	if e.ended {
 		return nil, errors.New("agentyard is quitting")
 	}
-	if err := e.start(); err != nil {
-		return nil, err
-	}
 	if o.Dark != e.dark {
 		e.SetDark(o.Dark)
+	}
+	if err := e.start(); err != nil {
+		return nil, err
 	}
 	e.last++
 	p := e.page(e.last, o)
@@ -145,7 +147,7 @@ func (e *engine) start() error {
 		return err
 	}
 	r := &process{e: e, more: make(chan struct{}, 1), came: make(chan painted, 8), done: make(chan struct{})}
-	before := e.old
+	before, dark := e.old, e.dark
 	e.run = r
 	r.send(wire.Command{Do: wire.Dark, On: e.dark})
 	crash.Go(func() {
@@ -153,7 +155,7 @@ func (e *engine) start() error {
 		if before != nil { // two can't have one profile
 			<-before.done
 		}
-		why := r.life(program, framework, e.o.Data)
+		why := r.life(program, framework, e.o.Data, dark)
 		e.o.Post(func() { e.over(r, why) })
 	})
 	return nil
@@ -196,6 +198,10 @@ type process struct {
 // send never blocks: an engine that hangs mustn't hold the window.
 func (r *process) send(k wire.Command) {
 	r.mu.Lock()
+	if r.dead {
+		r.mu.Unlock()
+		return
+	}
 	// Of moves in a row only the last matters.
 	if n := len(r.queue); n > 0 && k.Do == wire.Move && r.queue[n-1].Do == wire.Move && r.queue[n-1].Page == k.Page {
 		r.queue[n-1] = k
@@ -217,11 +223,15 @@ func (r *process) kill() {
 	}
 }
 
-// environment is what the engine gets of the app's: nothing it has no use for,
-// as keys the app was started with.
+// kept is what the engine gets of the app's environment, on any system: nothing
+// it has no use for, as keys the app was started with.
+var kept = []string{"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "__CF_USER_TEXT_ENCODING",
+	"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+
 func environment() []string {
 	var out []string
-	for _, n := range []string{"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "__CF_USER_TEXT_ENCODING"} {
+	for _, n := range kept {
 		if v, ok := os.LookupEnv(n); ok {
 			out = append(out, n+"="+v)
 		}
@@ -230,16 +240,25 @@ func environment() []string {
 }
 
 // life runs the program until it ends.
-func (r *process) life(program, framework, data string) error {
+func (r *process) life(program, framework, data string, dark bool) error {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	name := "dev.agentyard.browser." + hex.EncodeToString(b) // only the two of them know it
+	defer func() {
+		r.mu.Lock()
+		r.dead, r.queue = true, nil
+		r.mu.Unlock()
+	}()
 	port, err := wire.Listen(name)
 	if err != nil {
 		return err
 	}
 	defer port.CloseListen()
-	cmd := sys.Command(program, "run", "--framework", framework, "--data", data, "--port", name)
+	args := []string{"run", "--framework", framework, "--data", data, "--port", name}
+	if dark {
+		args = append(args, "--dark")
+	}
+	cmd := sys.Command(program, args...)
 	cmd.Env = environment()
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -259,12 +278,6 @@ func (r *process) life(program, framework, data string) error {
 	r.mu.Lock()
 	r.cmd = cmd
 	r.mu.Unlock()
-	defer func() {
-		r.mu.Lock()
-		r.dead = true
-		r.mu.Unlock()
-	}()
-
 	stop := make(chan struct{})
 	defer close(stop)
 	crash.Go(func() { r.write(in, stop) })

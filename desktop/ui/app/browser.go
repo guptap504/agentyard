@@ -110,6 +110,8 @@ type PageOptions struct {
 	// OnHover gets the link under the pointer, "" once there is none.
 	OnHover func(url string)
 	OnFind  func(TermFind)
+	// OnZoom: Ctrl and the wheel ask for a larger page (1) or a smaller (-1).
+	OnZoom func(steps int)
 	// OnOpen gets a page this one opened: a link for a new tab or a window
 	// from a script. It's made already and must be shown or closed; behind is
 	// for one that opens without coming on screen (⌘-click). The caller takes

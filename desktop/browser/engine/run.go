@@ -37,6 +37,7 @@ type engine struct {
 	folder    string
 	paths     map[string]bool // where downloads go that haven't begun
 	app       wire.Port
+	dark      bool // Windows
 	quitting  bool
 
 	mu    sync.Mutex
@@ -141,7 +142,7 @@ func (e *engine) initialize(o options, settings map[uintptr]string) error {
 		// Chromium's own errands to Google, of no use without its interface:
 		// the time, hints for pages, models, Cast devices and whether search
 		// has an AI mode. Only the update service is left.
-		with := switches()
+		with := switches(o)
 		with["disable-features"] = "NetworkTimeServiceQuerying,OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter," +
 			"AimServerRequestOnStartupEnabled,AimServerEligibilityEnabled,AimEnabled"
 		for n, v := range with {

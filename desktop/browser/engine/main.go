@@ -3,7 +3,7 @@
 // starts it with its first page and talks to it over stdin and stdout
 // (package wire); it ends when they close.
 //
-//	agentyard-browser run   --framework DIR --data DIR --port NAME
+//	agentyard-browser run   --framework DIR --data DIR --port NAME [--dark]
 //	agentyard-browser check --framework DIR --data DIR
 //
 // DIR is "Chromium Embedded Framework.framework", and where the profile is
@@ -26,6 +26,7 @@ import (
 type options struct {
 	framework, data, port string
 	check                 bool
+	dark                  bool // as the app is when it starts
 }
 
 // begin runs the program, and returns its exit code.
@@ -48,6 +49,7 @@ func parse(args []string) (options, error) {
 	}
 	o.check = args[0] == "check"
 	f := flag.NewFlagSet("agentyard-browser", flag.ContinueOnError)
+	f.BoolVar(&o.dark, "dark", false, "the look that pages are told of")
 	f.StringVar(&o.framework, "framework", "", "the Chromium Embedded Framework")
 	f.StringVar(&o.data, "data", "", "where the profile is kept")
 	f.StringVar(&o.port, "port", "", "where pictures go; none are sent without it")

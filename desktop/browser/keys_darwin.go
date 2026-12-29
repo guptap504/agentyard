@@ -62,19 +62,9 @@ func modifiers(flags uint64) ui.Modifiers {
 	return m
 }
 
-// CEF's flags (cef_event_flags_t).
-const (
-	cefLeft    = 1 << 4
-	cefMiddle  = 1 << 5
-	cefRight   = 1 << 6
-	cefKeypad  = 1 << 9
-	cefRepeat  = 1 << 13
-	cefPrecise = 1 << 14
-)
-
 func cefFlags(flags uint64) uint32 {
 	var m uint32
-	for bit, x := range map[uint64]uint32{flagCaps: 1 << 0, flagShift: 1 << 1, flagControl: 1 << 2, flagOption: 1 << 3, flagCommand: 1 << 7, flagKeypad: cefKeypad} {
+	for bit, x := range map[uint64]uint32{flagCaps: cefCaps, flagShift: cefShift, flagControl: cefControl, flagOption: cefAlt, flagCommand: cefCommand, flagKeypad: cefKeypad} {
 		if flags&bit != 0 {
 			m |= x
 		}
@@ -91,5 +81,3 @@ var cursors = map[int]string{
 	29: "openHandCursor", 41: "openHandCursor", 42: "closedHandCursor", 30: "IBeamCursorForVerticalLayout", 32: "contextualMenuCursor", 33: "dragLinkCursor",
 	35: "operationNotAllowedCursor", 38: "operationNotAllowedCursor", 36: "dragCopyCursor", 39: "zoomInCursor", 40: "zoomOutCursor",
 }
-
-const noCursor = 37 // the page draws its own

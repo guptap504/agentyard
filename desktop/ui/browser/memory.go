@@ -203,6 +203,11 @@ func (b *browser) options(x *page, url string) app.PageOptions {
 				x.t.s.link.Set(url)
 			}
 		},
+		OnZoom: func(steps int) {
+			if x.t != nil {
+				x.t.s.zoom(x.t, steps)
+			}
+		},
 		OnFind: func(f app.TermFind) {
 			if x.t != nil && x.t == x.t.s.shown.Peek() && x.t.s.finding.Peek() {
 				x.t.s.found.Set(f)

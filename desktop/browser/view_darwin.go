@@ -12,6 +12,7 @@ import (
 	"github.com/ebitengine/purego/objc"
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/native" // ui.NativeView needs it
+	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
@@ -44,24 +45,12 @@ func goText(s id) string {
 // view is an NSView that shows a page and gives it the mouse and the keys. A
 // layer of it has what the engine last painted, another an open drop-down.
 type view struct {
-	p          *page // nil once closed
+	room
 	v          id
 	page, list id // CALayer
 	area       id // NSTrackingArea
 
-	w, h  int
-	scale float64
-	shown bool
-	awake bool // it paints though nobody sees it (page.Awake)
-	link  id   // CADisplayLink: the refreshes of the screen it's on
-	seen  bool
-
-	resized time.Time // when its room last changed
-	hold    time.Time // it's sliding until then
-	settled *time.Timer
-	fitting time.Time // it got a size then that no picture has yet
-	late    int       // sizes in a row that an edge that's dragged waited for in vain
-	waits   bool      // it does now
+	link id // CADisplayLink: the refreshes of the screen it's on
 
 	pictures map[int32]uintptr // by number
 	order    [2][]int32        // the page's and the list's, oldest first
@@ -105,7 +94,8 @@ func release(picture uintptr) {
 // newView makes the view, hidden until an element shows it.
 func newView(p *page) *view {
 	kitOnce.Do(register)
-	v := &view{p: p, w: 1000, h: 700, scale: 2, pictures: map[int32]uintptr{}}
+	v := &view{room: newRoom(p), pictures: map[int32]uintptr{}}
+	v.again = v.look
 	v.v = send(send(class("AgentyardPageView"), "alloc"), "init")
 	views[v.v] = v
 	send(v.v, "setWantsLayer:", true)
@@ -135,6 +125,9 @@ func (v *view) bare(dark bool) {
 		send(send(v.v, "layer"), "setBackgroundColor:", send(send(class("NSColor"), "colorWithSRGBRed:green:blue:alpha:", white, white, white, 1.0), "CGColor"))
 	})
 }
+
+// element is the view, in the window that's being made.
+func (v *view) element() ui.Element { return ui.NativeView(v) }
 
 // NativeView is for ui.NativeView.
 func (v *view) NativeView() uintptr { return uintptr(v.v) }
@@ -208,10 +201,7 @@ func (v *view) frame(f wire.Frame, picture uintptr) {
 			if Shown != nil {
 				Shown(now, int(f.W), int(f.H))
 			}
-			if int(f.W) == v.w && int(f.H) == v.h && !v.fitting.IsZero() {
-				v.fitting, v.resized = time.Time{}, time.Now()
-				late = true
-			}
+			late = v.fitted(f)
 		case wire.FramePopup:
 			if now == 0 {
 				return
@@ -260,12 +250,7 @@ func (v *view) look() {
 	if w != 0 && (seen || !v.awake) {
 		size := objc.Send[rect](v.v, sel("bounds"))
 		scale := objc.Send[float64](w, sel("backingScaleFactor"))
-		if x, y := int(size.W), int(size.H); x > 0 && y > 0 && (scale != v.scale || (x != v.w || y != v.h) && v.fits()) {
-			v.w, v.h, v.scale = x, y, scale
-			v.fitting = time.Now()
-			v.p.send(v.p.shape(wire.Size))
-			v.together()
-		}
+		v.fit(int(size.W), int(size.H), scale)
 	}
 	v.refresh(seen)
 	if shown == v.shown {
@@ -280,80 +265,8 @@ func (v *view) look() {
 	}
 }
 
-// A page that's laid out anew at every step of a slide stutters, and is late
-// for most of them. It's laid out for the first and the last.
-const (
-	slides = 250 * time.Millisecond // and a little more than the sidebar's
-	quiet  = 60 * time.Millisecond  // without a step: it's over
-)
-
-// fits reports whether the page takes its room's new size now. If not, it
-// does when that no longer changes. Someone who drags an edge sees it follow.
-func (v *view) fits() bool {
-	now := time.Now()
-	first := now.Sub(v.resized) > slides && now.After(v.hold)
-	v.resized = now
-	if first {
-		v.late = 0
-	}
-	if !v.shown || first || dragged() && (v.late < tooLate || now.Sub(v.fitting) > slides) { // to a slow page one at a time: more would only wait in line
-		return true
-	}
-	v.settle()
-	return false
-}
-
 func dragged() bool {
 	return objc.Send[uint](class("NSEvent"), sel("pressedMouseButtons")) != 0
-}
-
-// together has the edge that's dragged wait for the page's picture in the new
-// size, so that both change at the same refresh, as Chrome's do.
-func (v *view) together() {
-	if !v.shown || v.late >= tooLate || !dragged() {
-		return
-	}
-	v.waits = true
-	if v.p.on.await(patience, func() bool { return v.p == nil || v.fitting.IsZero() }) {
-		v.late = 0
-	} else {
-		v.late++
-	}
-	v.waits = false
-}
-
-// patience is how long an edge waits. A page that takes longer tooLate times
-// in a row follows the edge instead.
-const (
-	patience = 60 * time.Millisecond
-	tooLate  = 3
-)
-
-// settle looks at the size again once it's still.
-func (v *view) settle() {
-	if v.settled != nil {
-		v.settled.Stop()
-	}
-	v.settled = time.AfterFunc(max(quiet, time.Until(v.hold)), func() {
-		mygo.RunOnMain(func() {
-			v.resized, v.hold = time.Time{}, time.Time{}
-			v.look()
-		})
-	})
-}
-
-// slide is before the room gets wider by so much, or narrower. A wider page
-// is laid out for all of it at once, and the slide uncovers it.
-func (v *view) slide(by int) {
-	if !v.seen {
-		return
-	}
-	v.hold = time.Now().Add(slides)
-	if by > 0 {
-		v.w += by
-		v.p.send(v.p.shape(wire.Size))
-	}
-	v.settle()
 }
 
 // refresh has the page paint with the screen it's on, while it's seen.

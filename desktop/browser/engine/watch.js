@@ -1,6 +1,6 @@
 // Tells agentyard whether the page plays sound (1) and whether something is
 // typed in it that wasn't sent (2); and of the trackpad, what the page leaves
-// to the browser (gesture_darwin.go). It runs before the page's own scripts,
+// to the browser (gesture.go). It runs before the page's own scripts,
 // and changes nothing that they can see.
 (tell) => {
   const later = setTimeout.bind(window);

@@ -1,8 +1,6 @@
 package browser
 
 import (
-	"math"
-
 	"github.com/ebitengine/purego/objc"
 
 	"github.com/guptap504/agentyard/desktop/browser/wire"
@@ -25,81 +23,41 @@ func (v *view) pinched(ev id) {
 	}
 }
 
-// swipe is two fingers that go sideways where the page has nothing to scroll
-// that way: back or forward, once they let go far enough.
+// swipe is one, and how it shows.
 type swipe struct {
-	x, y float64
-	on   bool // the fingers are down
-	way  float64
-	goes bool // it's one: the page doesn't get the scroll any more
+	travels
 
 	mark, arrow id // CALayer: a circle that comes in from the side
 }
 
-// far is how many points of scrolling it takes.
-const far = 100
-
 // swiped takes a scroll that is a swipe from the page.
 func (v *view) swiped(ev id) bool {
-	w := &v.swipe
-	phase := objc.Send[uint](ev, sel("phase"))
-	if objc.Send[uint](ev, sel("momentumPhase")) != 0 {
-		return w.goes // it runs on after a swipe
+	phase, took := objc.Send[uint](ev, sel("phase")), scrollOn
+	switch {
+	case objc.Send[uint](ev, sel("momentumPhase")) != 0:
+		took = scrollFling
+	case phase == 0:
+		return false // a wheel
+	case phase&phaseBegan != 0:
+		took = scrollBegan
+	case phase&phaseEnded != 0:
+		took = scrollEnded
+	case phase&phaseCancelled != 0:
+		took = scrollCancelled
 	}
-	if phase == 0 { // a wheel
-		return false
-	}
-	if phase&phaseBegan != 0 {
-		v.unswipe()
-		w.x, w.y, w.way, w.goes, w.on = 0, 0, 0, false, true
-	}
-	w.x += objc.Send[float64](ev, sel("scrollingDeltaX"))
-	w.y += objc.Send[float64](ev, sel("scrollingDeltaY"))
-	if w.on && !w.goes && w.way != 0 && w.x*w.way > 10 && math.Abs(w.x) > 2*math.Abs(w.y) {
-		there := v.p.state.Forward
-		if w.way > 0 {
-			there = v.p.state.Back
-		}
-		// The user may have turned it off, or have three fingers do it.
-		w.goes = there && objc.Send[bool](class("NSEvent"), sel("isSwipeTrackingFromScrollEventsEnabled"))
-	}
-	if !w.goes {
-		w.on = w.on && phase&(phaseEnded|phaseCancelled) == 0
-		return false
-	}
-	if phase&(phaseEnded|phaseCancelled) == 0 {
-		v.swiping(w.x * w.way / far)
-		return true
-	}
-	if w.on && phase&phaseEnded != 0 && w.x*w.way >= far {
-		v.travel(w.way)
-	}
-	w.on = false
-	v.unswipe()
-	return true
+	return v.sideways(took, objc.Send[float64](ev, sel("scrollingDeltaX")), objc.Send[float64](ev, sel("scrollingDeltaY")))
 }
 
-// edge is that the page can't scroll on to the side of the swipe.
-func (v *view) edge() {
-	if w := &v.swipe; w.on && w.way == 0 && w.x != 0 {
-		w.way = math.Copysign(1, w.x)
-	}
-}
-
-// travel goes back (way is over 0) or forward.
-func (v *view) travel(way float64) {
-	if way > 0 {
-		v.p.Back()
-	} else if way < 0 {
-		v.p.Forward()
-	}
+// swipes is whether the user has two fingers go back: it may be off, or three
+// may do it.
+func swipes() bool {
+	return objc.Send[bool](class("NSEvent"), sel("isSwipeTrackingFromScrollEventsEnabled"))
 }
 
 // swiping shows how far a swipe is.
 func (v *view) swiping(part float64) {
 	const size, picture = 40, 20
 	w := &v.swipe
-	part = min(max(part, 0), 1)
 	still(func() {
 		if w.mark == 0 {
 			w.mark, w.arrow = send(send(class("CALayer"), "alloc"), "init"), send(send(class("CALayer"), "alloc"), "init")

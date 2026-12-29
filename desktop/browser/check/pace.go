@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -24,20 +25,20 @@ var looks bool // keep the columns, for pages that don't say where they are
 
 // pace scrolls pages at one speed and tells how evenly they move, by the
 // screen's refreshes: what a picture between two of them showed isn't seen.
-func pace(u func(string) string, _, _ string) {
+func pace(u func(string) string, _, dir string) {
 	if url := os.Getenv("CHECK_DRAG"); url != "" {
 		if !strings.Contains(url, ":") {
 			url = u("/" + url)
 		}
-		drag(url)
+		drag(url, dir)
 		return
 	}
 	if url := os.Getenv("CHECK_MOVE"); url != "" {
-		move(url)
+		move(url, dir)
 		return
 	}
 	if url := os.Getenv("CHECK_URL"); url != "" {
-		visit(url)
+		visit(url, dir)
 		return
 	}
 	for _, name := range []string{"long", "heavy"} {
@@ -86,11 +87,12 @@ func slides(p *seenPage) {
 // drag has the window get larger and smaller as someone drags its corner, and
 // tells how far the page and its picture are behind the window at each of the
 // screen's refreshes.
-func drag(url string) {
+func drag(url, dir string) {
 	p := open(url)
 	defer func() { do(p.Close) }()
 	check("it loads", func() bool { return p.at().Title != "" && !p.at().Loading }, func() string { return fmt.Sprintf("%+v", p.at()) })
 	time.Sleep(3 * time.Second)
+	do(func() { shownWidth, _ = sizeOf(p) }) // it's been on the screen for a while
 	held := true
 	do(func() { hold(func() bool { return held }) })
 	const steps = 180
@@ -131,6 +133,7 @@ func drag(url string) {
 	}{{"px the page is behind the window", room}, {"px its picture is off", off}, {"ms between steps", gaps}} {
 		fmt.Printf("      %s: middle %.0f, 90%% %.0f, most %.0f\n", x.what, q(x.l, .5), q(x.l, .9), q(x.l, 1))
 	}
+	picture(win, filepath.Join(dir, "dragged.png"))
 	var w, h, window float64
 	do(func() { w, h = sizeOf(p); window = windowWidth() })
 	last := got[len(got)-1]
@@ -217,11 +220,12 @@ func moved(a, b []byte, most int) int {
 }
 
 // visit scrolls a page of the web down, and tells how evenly it moves.
-func visit(url string) {
+func visit(url, dir string) {
 	p := open(url)
 	defer func() { do(p.Close) }()
 	check("it loads", func() bool { return p.at().Title != "" && !p.at().Loading }, func() string { return fmt.Sprintf("%+v", p.at()) })
 	time.Sleep(4 * time.Second)
+	picture(win, filepath.Join(dir, "page.png"))
 	looks = true
 	n := 0
 	var on []float64
@@ -269,10 +273,10 @@ func visit(url string) {
 
 // move drags on a page and turns the wheel there, for a map or a drawing that
 // does something with both, and tells how many refreshes had a new picture.
-func move(url string) {
+func move(url, dir string) {
 	p := open(url)
 	defer func() { do(p.Close) }()
-	time.Sleep(6 * time.Second)
+	time.Sleep(15 * time.Second) // a map takes its time
 	run := func(name string, each func(n int)) {
 		n := 0
 		var on []float64
@@ -307,6 +311,8 @@ func move(url string) {
 		pull(p, x, y)
 	})
 	do(func() { letGo(p, x, y) })
+	picture(win, filepath.Join(dir, "moved.png"))
+	fmt.Println("     ", p.at().Title)
 	time.Sleep(time.Second)
 	run("zoomed", func(n int) {
 		by := int32(-6)

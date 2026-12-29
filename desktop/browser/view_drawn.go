@@ -41,6 +41,7 @@ type view struct {
 
 	buttons uint32 // held, as CEF's flags
 	inside  bool   // the pointer is over the page
+	outside bool   // it's dragged from the page to somewhere else
 	last    point  // it was there
 	cursor  *ui.Signal[s.CursorShape]
 	hint    *ui.Signal[string]
@@ -103,11 +104,7 @@ func (v *view) element() ui.Element {
 		OnFocus(func(in bool) { v.focused = in; v.keys(active.Peek()) }).
 		OnPointer(v.pressed).
 		OnPointerMove(func(x, y float32) { v.moved(x, y, c.Modifiers()) }).
-		OnHover(func(in bool) {
-			if !in {
-				v.left()
-			}
-		}).
+		OnHover(v.hover).
 		OnScroll(v.wheel).
 		OnPinch(v.pinched).
 		Tooltip(v.hint).TooltipAtPointer().
@@ -289,6 +286,23 @@ func (v *view) moved(x, y float32, mods ui.Modifiers) {
 	v.p.send(v.mouse(wire.Move, mods))
 }
 
+// hover is told when the pointer comes and goes. With a button held it stays the
+// page's until that's let go, wherever it is.
+func (v *view) hover(in bool) {
+	v.outside = !in && v.buttons != 0
+	if !in && !v.outside {
+		v.left()
+	}
+}
+
+// letGo is once a button isn't held any more.
+func (v *view) letGo() {
+	if v.outside && v.buttons == 0 {
+		v.outside = false
+		v.left()
+	}
+}
+
 func (v *view) left() {
 	if v.inside && v.p != nil {
 		v.inside = false
@@ -322,10 +336,12 @@ func (v *view) pressed(ev ui.PointerEvent) {
 		v.p.send(k)
 		if !down {
 			v.buttons &^= held[n]
+			v.letGo()
 		}
 	case ui.PointerCancel: // another window took the mouse
 		v.buttons = 0
 		v.p.send(v.mouse(wire.Lost, 0))
+		v.letGo()
 	}
 }
 

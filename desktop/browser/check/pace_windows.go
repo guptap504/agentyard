@@ -147,6 +147,19 @@ func refreshes(f func()) (stop func() []float64) {
 	return func() []float64 { over.Store(true); <-done; return at }
 }
 
+// grab presses the mouse on the page, pull moves it, letGo lets go.
+func grab(p *seenPage, x, y float64)  { tell(content(), leftDown, holdLeft, at(p, x, y)) }
+func pull(p *seenPage, x, y float64)  { tell(content(), mouseMove, holdLeft, at(p, x, y)) }
+func letGo(p *seenPage, x, y float64) { tell(content(), leftUp, 0, at(p, x, y)) }
+
+func turn(p *seenPage, dy int32) { wheel(p, dy) }
+
+func refreshRate() int {
+	screen := com.ScreenOf(com.MonitorOf(main32()))
+	defer screen.Release()
+	return com.Refreshes(screen)
+}
+
 // hold is that, while held, an edge is dragged.
 func hold(held func() bool) { browser.Hold(held) }
 

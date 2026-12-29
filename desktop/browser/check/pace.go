@@ -32,6 +32,10 @@ func pace(u func(string) string, _, _ string) {
 		drag(url)
 		return
 	}
+	if url := os.Getenv("CHECK_MOVE"); url != "" {
+		move(url)
+		return
+	}
 	if url := os.Getenv("CHECK_URL"); url != "" {
 		visit(url)
 		return
@@ -261,4 +265,55 @@ func visit(url string) {
 		fmt.Println(strings.Join(l, " "))
 	}
 	fmt.Printf("      %s\n      %d refreshes: %d without a new picture, %d with two; moved (px: times) %v\n", p.at().Title, scrolls-11, none, more, moves)
+}
+
+// move drags on a page and turns the wheel there, for a map or a drawing that
+// does something with both, and tells how many refreshes had a new picture.
+func move(url string) {
+	p := open(url)
+	defer func() { do(p.Close) }()
+	time.Sleep(6 * time.Second)
+	run := func(name string, each func(n int)) {
+		n := 0
+		var on []float64
+		got := watched(func() {
+			stop := refreshes(func() { n++; each(n) })
+			time.Sleep(5 * time.Second)
+			on = stop()
+		})
+		j, none, row, most := 0, 0, 0, 0
+		for _, t := range on {
+			k := j
+			for j < len(got) && got[j].at < t {
+				j++
+			}
+			if row++; j > k {
+				row = 0
+			} else {
+				none++
+			}
+			most = max(most, row)
+		}
+		fmt.Printf("      %s: %d pictures in %d refreshes, %d without one, %d in a row at most\n", name, len(got), len(on), none, most)
+	}
+	x, y := 500.0, 350.0
+	do(func() { grab(p, x, y) })
+	run("dragged", func(n int) {
+		by := 8.0
+		if n/40%2 == 1 {
+			by = -by
+		}
+		x, y = x+by, y+by/2
+		pull(p, x, y)
+	})
+	do(func() { letGo(p, x, y) })
+	time.Sleep(time.Second)
+	run("zoomed", func(n int) {
+		by := int32(-6)
+		if n/60%2 == 1 {
+			by = 6
+		}
+		turn(p, by)
+	})
+	check("the page lives", func() bool { return p.mark("gone") == "" }, func() string { return p.mark("gone") })
 }

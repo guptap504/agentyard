@@ -23,8 +23,8 @@ type page struct {
 	w, h  int
 	scale float64
 	shown bool
-	tick  time.Time // the last one
-	fresh time.Time // it got a size then that no picture has yet
+	hz    int       // the screen's
+	sized time.Time // it got its size then, and paints faster (hurry)
 
 	pinch          pinch
 	notch, notches int     // the wheel turned so with Ctrl, and the page is asked; how many
@@ -61,47 +61,38 @@ func (p *page) dress(window, browser c.P) {
 	}
 	c.Set(window, c.CefWindowInfo_WindowlessRenderingEnabled, int32(1))
 	c.Set(window, c.CefWindowInfo_SharedTextureEnabled, int32(1))
-	// Chromium's own timer drifts against the screen's refreshes, and where
-	// they cross a scroll stands still at one and jumps at the next. So it
-	// paints when it's told to (paint).
-	c.Set(window, c.CefWindowInfo_ExternalBeginFrameEnabled, int32(1))
-	c.Set(window, c.CefWindowInfo_RuntimeStyle, int32(2)) // CEF_RUNTIME_STYLE_ALLOY: Chrome's own can't be painted off screen
-	// More than any screen's: paint sets the pace, and a limit only drops some.
-	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(240))
+	c.Set(window, c.CefWindowInfo_RuntimeStyle, int32(2))                    // CEF_RUNTIME_STYLE_ALLOY: Chrome's own can't be painted off screen
+	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(60))      // until it's told the screen's (Tick)
 	c.Set(browser, c.CefBrowserSettings_BackgroundColor, uint32(0xffffffff)) // pages take white for granted
 }
 
-// paint has a page paint if anything of it changed.
-func (p *page) paint() {
-	p.tick = time.Now()
-	c.Call(p.host, c.CefBrowserHost_SendExternalBeginFrame)
+// pace has a page paint so many times a second from now on. Chromium's timer
+// begins anew with it, so at a refresh of the screen's it gets in step; it
+// drifts after, and where the two cross a scroll stands still at one refresh
+// and jumps at the next. CEF could paint when it's told to instead
+// (SendExternalBeginFrame), but every page's animations run at half the rate
+// then, and Google Maps hardly moves.
+func (p *page) pace(hz int) {
+	c.Call(p.host, c.CefBrowserHost_SetWindowlessFrameRate, uintptr(hz))
 }
 
-// hurry has a page paint in a new size without waiting for the screen: it
-// takes a few steps to, and someone who drags the window's edge sees each.
+// hurry has a page paint in new sizes sooner: it takes a few steps to, and
+// someone who drags the window's edge sees each size. Going back at each would
+// take longer than it saves.
 func (e *engine) hurry(p *page) {
-	if p.fresh.IsZero() || !p.shown || time.Since(p.fresh) > 200*time.Millisecond || e.byID[p.id] != p {
-		p.fresh = time.Time{}
-		return
+	if p.sized.IsZero() {
+		p.pace(240)
 	}
-	p.paint()
-	time.AfterFunc(3*time.Millisecond, func() { e.post(func() { e.hurry(p) }) })
-}
-
-// unseen is how often a page paints that no screen's refresh does it for: an
-// agent's in the background, and the check's.
-const unseen = time.Second / 15
-
-func (e *engine) paint() {
-	for range time.Tick(unseen) {
+	now := time.Now()
+	p.sized = now
+	time.AfterFunc(200*time.Millisecond, func() {
 		e.post(func() {
-			for _, p := range e.pages {
-				if p.shown && time.Since(p.tick) > unseen*3/2 {
-					p.paint()
-				}
+			if e.byID[p.id] == p && p.sized == now {
+				p.sized = time.Time{}
+				p.pace(p.hz)
 			}
 		})
-	}
+	})
 }
 
 func (e *engine) open(p *page, proxy string) {
@@ -140,6 +131,7 @@ func (e *engine) begin(b c.P) {
 		p = e.coming[i]
 		e.coming = slices.Delete(e.coming, i, i+1)
 	}
+	p.hz = 60
 	p.number, p.browser, p.host, p.frames = number, c.AddRef(b), host, map[string]int{}
 	e.pages[number], e.byID[p.id] = p, p
 	if p.own != "" {
@@ -263,15 +255,13 @@ func (e *engine) do(k wire.Command) {
 		}
 		p.w, p.h = k.W, k.H
 		c.Call(p.host, c.CefBrowserHost_WasResized)
-		if p.shown && p.fresh.IsZero() {
-			p.fresh = time.Now()
+		if p.shown {
 			e.hurry(p)
-		} else if p.shown {
-			p.fresh = time.Now()
 		}
 	case wire.Tick:
-		if p.shown {
-			p.paint()
+		p.hz = min(max(k.Hz, 1), 240)
+		if p.sized.IsZero() {
+			p.pace(p.hz)
 		}
 	case wire.Show:
 		if k.On == p.shown {

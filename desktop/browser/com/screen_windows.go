@@ -11,6 +11,7 @@ var (
 	createFactory     = dxgi.NewProc("CreateDXGIFactory1")
 	user32            = syscall.NewLazyDLL("user32.dll")
 	monitorFromWindow = user32.NewProc("MonitorFromWindow")
+	displaySettings   = user32.NewProc("EnumDisplaySettingsW")
 	factory1          = &syscall.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}}
 )
 
@@ -59,6 +60,33 @@ func ScreenOf(monitor uintptr) Object {
 	screen, gpu := FindScreen(func(d *OutputDesc) bool { return d.Monitor == monitor })
 	gpu.Release()
 	return screen
+}
+
+// Refreshes is how many times a second a screen does.
+func Refreshes(screen Object) int {
+	var d OutputDesc
+	if screen == 0 || int32(screen.Call(7, uintptr(unsafe.Pointer(&d)))) < 0 {
+		return 60
+	}
+	var mode struct { // DEVMODEW
+		name                  [32]uint16
+		spec, driver          uint16
+		size, extra           uint16
+		fields                uint32
+		more                  [16]byte
+		color, duplex, y, tt  int16
+		collate               int16
+		form                  [32]uint16
+		log                   uint16
+		bits, w, h, flags, hz uint32
+		rest                  [8]uint32
+	}
+	mode.size = uint16(unsafe.Sizeof(mode))
+	const current = 0xffffffff
+	if ok, _, _ := displaySettings.Call(uintptr(unsafe.Pointer(&d.Name)), current, uintptr(unsafe.Pointer(&mode))); ok == 0 || mode.hz < 2 { // 1 is "the usual"
+		return 60
+	}
+	return int(mode.hz)
 }
 
 // WaitForRefresh returns as a screen refreshes, whether or not anything on it

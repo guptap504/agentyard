@@ -13,20 +13,20 @@ import (
 )
 
 // wheel is a trackpad's scroll, given to the view alone.
-func wheel(p *seenPage, dy int32) {
-	do(func() {
-		cg := dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-		var make func(source uintptr, unit, count uint32, dy int32) uintptr
-		var place func(ev uintptr, at point)
-		purego.RegisterLibFunc(&make, cg, "CGEventCreateScrollWheelEvent")
-		purego.RegisterLibFunc(&place, cg, "CGEventSetLocation")
-		v := viewOf(p)
-		at := objc.Send[point](v, sel("convertPoint:toView:"), point{300, 200}, id(0))
-		h := objc.Send[rect](send(send(class("NSScreen"), "screens"), "firstObject"), sel("frame")).H
-		e := make(0, 0, 1, dy)
-		place(e, point{at.X, h - at.Y}) // it's of no window: AppKit counts from the screen's foot
-		send(v, "scrollWheel:", send(class("NSEvent"), "eventWithCGEvent:", e))
-	})
+func wheel(p *seenPage, dy int32) { do(func() { turn(p, dy) }) }
+
+func turn(p *seenPage, dy int32) {
+	cg := dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+	var make func(source uintptr, unit, count uint32, dy int32) uintptr
+	var place func(ev uintptr, at point)
+	purego.RegisterLibFunc(&make, cg, "CGEventCreateScrollWheelEvent")
+	purego.RegisterLibFunc(&place, cg, "CGEventSetLocation")
+	v := viewOf(p)
+	at := objc.Send[point](v, sel("convertPoint:toView:"), point{300, 200}, id(0))
+	h := objc.Send[rect](send(send(class("NSScreen"), "screens"), "firstObject"), sel("frame")).H
+	e := make(0, 0, 1, dy)
+	place(e, point{at.X, h - at.Y}) // it's of no window: AppKit counts from the screen's foot
+	send(v, "scrollWheel:", send(class("NSEvent"), "eventWithCGEvent:", e))
 }
 
 // watched collects the pictures while f runs.
@@ -141,4 +141,28 @@ func grow(w, h float64) {
 	f := frame()
 	f.W, f.H, f.Y = f.W+w, f.H+h, f.Y-h
 	objc.Send[id](id(win.NativeHandle()), sel("setFrame:display:"), f, false)
+}
+
+// grab presses the mouse on the page, pull moves it, letGo lets go.
+func grab(p *seenPage, x, y float64) {
+	v := viewOf(p)
+	send(v, "mouseMoved:", mouse(v, 5, x, y, 0))
+	send(v, "mouseDown:", mouse(v, 1, x, y, 0))
+}
+
+func pull(p *seenPage, x, y float64) {
+	v := viewOf(p)
+	send(v, "mouseDragged:", mouse(v, 6, x, y, 0))
+}
+
+func letGo(p *seenPage, x, y float64) {
+	v := viewOf(p)
+	send(v, "mouseUp:", mouse(v, 2, x, y, 0))
+}
+
+func refreshRate() (hz int) {
+	do(func() {
+		hz = objc.Send[int](send(send(class("NSScreen"), "screens"), "firstObject"), sel("maximumFramesPerSecond"))
+	})
+	return hz
 }

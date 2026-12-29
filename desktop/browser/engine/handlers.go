@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -220,9 +219,6 @@ func (e *engine) came(p *page, kind int32, pic *picture) {
 	}
 	f := wire.Frame{Kind: kind, Picture: pic.number, W: int32(float64(pic.w)/p.scale + .5), H: int32(float64(pic.h)/p.scale + .5)}
 	pic.tell(&f, p.scale)
-	if kind == wire.FramePage && int(f.W) == p.w && int(f.H) == p.h {
-		p.fresh = time.Time{}
-	}
 	if kind == wire.FramePopup {
 		f.X, f.Y = p.list[0], p.list[1]
 	}

@@ -18,6 +18,7 @@ type room struct {
 	shown bool // it paints: it's seen, or awake
 	awake bool // it paints though nobody sees it (page.Awake)
 	seen  bool
+	hz    int // pictures a second, as the engine knows
 
 	again   func()    // looks at its place again
 	resized time.Time // when that last changed
@@ -120,4 +121,17 @@ func (r *room) slide(by int) {
 		r.p.send(r.p.shape(wire.Size))
 	}
 	r.settle()
+}
+
+// unseen is how many pictures a second a page gets that nobody sees, for an
+// agent that uses it.
+const unseen = 15
+
+// pace is so many pictures a second from now on, and for a page that's seen,
+// that the screen refreshes now.
+func (r *room) pace(hz int) {
+	r.hz = hz
+	k := command(wire.Tick, 0)
+	k.Hz = hz
+	r.p.send(k)
 }

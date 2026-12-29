@@ -269,7 +269,9 @@ func (v *view) look() {
 	if v.c != nil && (seen || !v.awake) && v.x > 0 {
 		v.fit(v.x, v.y, v.dots)
 	}
-	v.refresh(seen)
+	if v.refresh(seen); !seen && v.awake && v.hz != unseen {
+		v.pace(unseen)
+	}
 	if shown == v.shown {
 		return
 	}
@@ -305,12 +307,14 @@ var dragged = func() bool {
 	return r&0x8000 != 0
 }
 
-// refresh has the page paint with the screen, while it's seen.
+// refresh keeps the page's pictures in step with the screen it's on, while it's
+// seen. The engine's timer drifts against it, so it's told of a refresh now and
+// then.
 func (v *view) refresh(seen bool) {
 	if seen == v.seen {
 		return
 	}
-	v.seen = seen
+	v.seen, v.hz = seen, 0
 	if v.stop != nil {
 		v.stop.Store(true)
 		v.stop = nil
@@ -325,6 +329,7 @@ func (v *view) refresh(seen bool) {
 		window = w().NativeHandle()
 	}
 	crash.Go(func() {
+		const often = 30
 		var screen com.Object
 		var of uintptr
 		for !stop.Load() {
@@ -332,8 +337,10 @@ func (v *view) refresh(seen bool) {
 				screen.Release()
 				screen, of = com.ScreenOf(on), on
 			}
+			k.Hz = com.Refreshes(screen)
 			com.WaitForRefresh(screen)
 			to.send(k)
+			time.Sleep((often - 1) * time.Second / time.Duration(k.Hz))
 		}
 		screen.Release()
 	})

@@ -107,7 +107,8 @@ func ReadStartedEnv(ctx context.Context, shell, dir, self string, base []string,
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() { // timeout for the startup files, then StartTimeout for the commands
+	most := StartTimeout
+	go func() { // timeout for the startup files, then most for the commands
 		limit := time.After(timeout)
 		tick := time.NewTicker(50 * time.Millisecond)
 		defer tick.Stop()
@@ -119,7 +120,7 @@ func ReadStartedEnv(ctx context.Context, shell, dir, self string, base []string,
 				cancel()
 			case <-tick.C:
 				if _, err := os.Stat(out); waiting && err == nil {
-					waiting, limit = false, time.After(StartTimeout)
+					waiting, limit = false, time.After(most)
 				}
 			}
 		}

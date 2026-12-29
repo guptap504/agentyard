@@ -122,8 +122,8 @@ func (e *engine) look(dark bool) {
 // looks: pages follow the program's.
 func (e *engine) looks(*page) {}
 
-// wheels is what CEF counts for a point that the wheel scrolls.
-func wheels(*page, bool) float64 { return 1 }
+// fine is what CEF takes for d points that a touchpad scrolls.
+func fine(_ *float64, d int, _ bool) int { return d }
 
 // notched is a mouse's wheel with Control, which has no meaning on macOS.
 func (e *engine) notched(*page, int) {}

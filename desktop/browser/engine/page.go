@@ -43,7 +43,7 @@ type page struct {
 	sent    int            // messages of the DevTools protocol
 	calls   map[int]int    // the app's number of each that waits
 	watch   c.P            // what hears the answers, while it lives
-	turned  [2]float64     // of the wheel, less than CEF counts
+	turned  [2]float64     // by a touchpad, and not given to CEF yet
 	console console        // of the document it shows, of an agent's page
 	arrival arrival        // Linux
 	down    map[int]string // keys that the page was told of by what they type (foreign)
@@ -432,9 +432,9 @@ func (p *page) next(back, again bool) {
 func (p *page) wheel(at c.P, dx, dy int, precise bool) {
 	var by [2]int
 	for i, d := range [2]int{dx, dy} {
-		t := p.turned[i] + float64(d)*wheels(p, precise)
-		by[i] = int(math.Trunc(t))
-		p.turned[i] = t - float64(by[i])
+		if by[i] = d; precise {
+			by[i] = fine(&p.turned[i], d, i == 0)
+		}
 	}
 	c.Call(p.host, c.CefBrowserHost_SendMouseWheelEvent, at, c.Int(by[0]), c.Int(by[1]))
 }

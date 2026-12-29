@@ -231,5 +231,5 @@ func switches(o options) map[string]string {
 	return m
 }
 
-// wheels is what CEF counts for a point that the wheel scrolls.
-func wheels(*page, bool) float64 { return 1 }
+// fine is what CEF takes for d points that a touchpad scrolls.
+func fine(_ *float64, d int, _ bool) int { return d }

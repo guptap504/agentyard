@@ -127,11 +127,14 @@ func switches(o options) map[string]string {
 	return m
 }
 
-// wheels is what CEF counts for a point that the wheel scrolls: a touchpad's
-// pixels. A mouse's wheel has its own measure.
-func wheels(p *page, precise bool) float64 {
-	if precise {
-		return p.scale
+// fine is what CEF takes for d points that a touchpad scrolls: it counts them as
+// a mouse's wheel, of 120 a notch, each of so many lines or characters as the
+// user has it, and forgets what's less than a point.
+func fine(rest *float64, d int, sideways bool) int {
+	what, n := uintptr(0x68), uint32(3) // SPI_GETWHEELSCROLLLINES
+	if sideways {
+		what = 0x6c // SPI_GETWHEELSCROLLCHARS
 	}
-	return 1
+	_, _, _ = c.System("user32.dll").NewProc("SystemParametersInfoW").Call(what, 0, uintptr(unsafe.Pointer(&n)), 0)
+	return notches(rest, d, n)
 }

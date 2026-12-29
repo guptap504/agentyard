@@ -46,4 +46,12 @@ func doubleTap(*seenPage, float64, float64) {}
 func threeFingers(*seenPage, float64)       {}
 func allowSwipes()                          {}
 
-func off(*seenPage) float64 { return 5 }
+// off is how far a slow pinch by the page's edge may be from the pointer. On a
+// screen without a scale Chromium moves a zoomed page by whole points, and
+// loses the rest of each.
+func off(p *seenPage) float64 {
+	if viewOf(p).Dots() == 1 {
+		return 16
+	}
+	return 5
+}

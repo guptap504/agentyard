@@ -656,3 +656,20 @@ func TestFocusStates() (focused func() []string, stop func(), ok bool) {
 			gtkAccessibleUpdatePlatformState = update
 		}, true
 }
+
+// TestInputFocus returns a function that reports whether the input context
+// of a window showing native UI was told last that it has the focus
+// (agentyard).
+func TestInputFocus(handle uintptr) func() bool {
+	s := surfaceByHandle(handle)
+	in, out, has := gtkIMContextFocusIn, gtkIMContextFocusOut, false
+	gtkIMContextFocusIn = func(im ptr) {
+		has = has || s != nil && im == s.im
+		in(im)
+	}
+	gtkIMContextFocusOut = func(im ptr) {
+		has = has && im != s.im
+		out(im)
+	}
+	return func() bool { return has }
+}

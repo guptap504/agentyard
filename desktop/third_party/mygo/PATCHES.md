@@ -46,8 +46,9 @@
 | Keys before the input method (Linux) | GTK's input method has a key first, and gives its text later or not at all. A page in the browser is to hear of the key too, before its text: a text client may have `KeyComes` | `internal/platform/surface.go` (`KeyComes`, `KeyGoes`), `internal/linux/surface.go` (`comes`), `ui/input.go`, `ui/page_agentyard.go` | MyGo tells a text client of a key before its text |
 | `Context.RefreshRate` | The browser keeps its pages in step with the window's screen, whose rate only the frame clock knew | `ui/page_agentyard.go` | MyGo tells it |
 | `Bitmap.UpdateBuffer`, `BufferLayouts` (Linux) | The browser's pages, drawn by another process, stay in the GPU: a DMA-BUF of BGRA is imported as MyGo does a video decoder's NV12. An app hears which GPU and layouts that takes | `ui/buffer_agentyard.go`, `ui/gpu_linux.go`; `internal/gpu/vulkan`: `buffer_agentyard.go`, `video.go` (`dmabufTexture`), `vulkan.go` (`imageTexture`) | `native.Texture` takes a DMA-BUF, as it does a texture of Direct3D |
+| The input method after another window (Linux) | A window that got the keyboard back from another one never told the input method on Wayland: no dead keys, no Chinese, until the app was started again | `internal/linux/surface.go` (`cbSurfaceFocusIn`), `internal/linux/testhooks_surface.go` | `TestInputMethodAfterAnotherWindow` passes without it |
 
-`agentyard_test.go`, `agentyard_linux_test.go`, `ui/agentyard_test.go`, `internal/gpu/vulkan/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
+`agentyard_test.go`, `agentyard_linux_test.go`, `ui/agentyard_test.go`, `ui/agentyard_linux_test.go`, `internal/gpu/vulkan/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
 
 ### Left out
 

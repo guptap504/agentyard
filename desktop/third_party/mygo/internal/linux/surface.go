@@ -1757,12 +1757,15 @@ func initSurfaceCallbacks() {
 	cbSurfaceFocusIn = purego.NewCallback(func(controller, data ptr) {
 		if s := b().surfaceOf(data); s != nil {
 			s.handleInput(func() {
+				s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 				// The input context takes the focus with a text input
-				// only (SetTextInput).
+				// only (SetTextInput). (agentyard) Asked after the
+				// window has told of its text input again: GTK doesn't
+				// say yet that the area has the focus, so SetTextInput
+				// leaves it to this.
 				if s.imFocused() {
 					gtkIMContextFocusIn(s.im)
 				}
-				s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
 			})
 		}
 	})

@@ -14,19 +14,37 @@ func startTied(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	j := job()
+	put(job(), cmd) // none, as before there were jobs: it may outlive us
+	return nil
+}
+
+// put puts a child and all that it starts from now on in a job.
+func put(j windows.Handle, cmd *exec.Cmd) {
 	if j == 0 {
-		return nil // as before there were jobs: it may outlive us
+		return
 	}
 	if h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); err == nil {
 		windows.AssignProcessToJobObject(j, h)
 		windows.CloseHandle(h)
 	}
-	return nil
 }
 
-// job ends its processes when its last handle, this process's, closes.
-var job = sync.OnceValue(func() windows.Handle {
+// jobOf puts a child in a job of its own; end ends what's left of it.
+func jobOf(cmd *exec.Cmd) (end func()) {
+	j := newJob()
+	put(j, cmd)
+	return func() {
+		if j != 0 {
+			windows.CloseHandle(j)
+		}
+	}
+}
+
+// job is this process's: it ends with it.
+var job = sync.OnceValue(newJob)
+
+// newJob is a job that ends its processes when its last handle closes, or 0.
+func newJob() windows.Handle {
 	j, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
 		return 0
@@ -37,4 +55,4 @@ var job = sync.OnceValue(func() windows.Handle {
 		return 0
 	}
 	return j
-})
+}

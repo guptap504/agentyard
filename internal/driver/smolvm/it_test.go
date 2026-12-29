@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -92,4 +94,66 @@ func TestITMachineLifecycle(t *testing.T) {
 	if err := c.Start(ctx, name); !errors.Is(err, ErrNotFound) {
 		t.Errorf("start of a deleted VM: %v, want ErrNotFound", err)
 	}
+}
+
+// TestITAgainAndAgain does what an agent's sandbox does, $AGENTYARD_IT_ROUNDS
+// times: smolvm on Windows gets stuck now and then, and that has to pass
+// unnoticed, with nothing of the killed ones left.
+func TestITAgainAndAgain(t *testing.T) {
+	testkit.RequireIT(t)
+	rounds, _ := strconv.Atoi(os.Getenv("AGENTYARD_IT_ROUNDS"))
+	if rounds == 0 {
+		t.Skip("AGENTYARD_IT_ROUNDS says how often")
+	}
+	c := New(testkit.ITHome(t))
+	stuck := 0
+	ctx := context.WithValue(t.Context(), linesKey{}, func(s string) {
+		if strings.Contains(s, "trying again") {
+			stuck++
+			t.Log(s)
+		}
+	})
+	for i := range rounds {
+		name := fmt.Sprintf("smtest-a-again-%d-%d", os.Getpid(), i)
+		out := filepath.Join(t.TempDir(), "pack")
+		start := time.Now()
+		err := func() error {
+			defer c.Delete(context.Background(), name)
+			if err := c.Create(ctx, []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--mem", "1024"}); err != nil {
+				return err
+			}
+			if err := c.Start(ctx, name); err != nil {
+				return err
+			}
+			if _, err := c.Output(ctx, name, ExecOpts{User: "root"}, []string{"sh", "-c", "echo kept > /root/kept"}); err != nil {
+				return err
+			}
+			if err := c.Stop(ctx, name); err != nil {
+				return err
+			}
+			if err := c.Start(ctx, name); err != nil {
+				return err
+			}
+			if b, err := c.Output(ctx, name, ExecOpts{User: "root"}, []string{"cat", "/root/kept"}); err != nil || string(b) != "kept\n" {
+				return fmt.Errorf("a file after a restart: %q, %w", b, err)
+			}
+			if err := c.Stop(ctx, name); err != nil {
+				return err
+			}
+			_, err := c.Command(ctx, []string{"smolvm", "pack", "create", "--from-vm", name, "-o", out})
+			return err
+		}()
+		packed, _ := filepath.Glob(out + "*")
+		if err != nil || len(packed) == 0 {
+			t.Errorf("round %d: %v, packed %q", i+1, err, packed)
+		}
+		for _, p := range packed {
+			os.Remove(p)
+		}
+		t.Logf("round %d took %s", i+1, time.Since(start).Round(time.Second))
+	}
+	if left, _ := filepath.Glob(filepath.Join(c.cache(), "vms", "*", scratch)); len(left) > 0 {
+		t.Errorf("left of the packs: %q", left)
+	}
+	t.Logf("%d rounds, stuck %d times", rounds, stuck)
 }

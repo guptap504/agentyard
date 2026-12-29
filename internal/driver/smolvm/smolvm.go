@@ -235,7 +235,18 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
-	err := cmd.Run()
+	// A pack's helper machine is no use without it; any other machine is to
+	// run on.
+	packs := len(args) > 1 && args[0] == "pack" && args[1] == "create"
+	var err error
+	if packs {
+		err = sys.RunWhole(cmd)
+	} else {
+		err = cmd.Run()
+	}
+	if packs && err != nil && cmd.Process != nil && runtime.GOOS == "windows" {
+		dropScratch(c.cache(), cmd.Process.Pid)
+	}
 	var ee *exec.ExitError
 	switch {
 	case err != nil && cmd.Process == nil && (errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist)):
@@ -380,6 +391,12 @@ func (c *CLI) Command(ctx context.Context, argv []string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	switch {
+	case argv[1] == "machine" && argv[2] == "start":
+		return c.startTemplate(ctx, argv[1:], flagValue(argv, "--name"))
+	case argv[1] == "pack" && argv[2] == "create":
+		return c.again(ctx, packTries, "packing the template", argv[1:], nil)
+	}
 	return c.run(ctx, 2, argv[1:], nil)
 }
 
@@ -477,37 +494,16 @@ func (c *CLI) ensureMountDirs(argv []string) error {
 	return nil
 }
 
-// startTime is how long smolvm may take to start a machine: seconds, or
-// minutes for the first start on a slow disk, which unpacks its image. smolvm
-// itself waits forever in places (1.45.1 on Windows, with the machine up).
-var startTime = 5 * time.Minute
-
 // Start starts a machine; starting a running one is a no-op. One that takes
-// longer than startTime fails, with what smolvm said last, and is stopped, so
+// longer than startTries fails, with what smolvm said last, and is stopped, so
 // that the next start is a whole one.
 func (c *CLI) Start(ctx context.Context, name string) error {
-	args := []string{"machine", "start", "--name", name}
-	sctx, cancel := context.WithTimeout(ctx, startTime)
-	defer cancel()
-	out, errOut, code, err := c.invoke(sctx, 2, args, nil)
-	switch {
-	case err != nil && ctx.Err() == nil && sctx.Err() != nil:
-		err = fmt.Errorf("smolvm timed out starting the microVM %s: it didn't finish in %s", name, startTime)
-		if said := lastSaid(errOut, out); said != "" {
-			err = fmt.Errorf("%w; the last it said: %s", err, said)
-		}
+	_, err := c.again(ctx, startTries, "starting the microVM "+name, []string{"machine", "start", "--name", name}, func() error {
 		kctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		if serr := c.Stop(kctx, name); serr != nil {
-			err = fmt.Errorf("%w (and stopping it: %v)", err, serr)
-		}
-		return err
-	case err != nil:
-		return err
-	case code != 0:
-		return parseError(args, errOut, code)
-	}
-	return nil
+		return c.Stop(kctx, name)
+	})
+	return err
 }
 
 // lastSaid is the last line smolvm printed, without colours.

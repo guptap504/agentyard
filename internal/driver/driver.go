@@ -41,6 +41,9 @@ type Mount struct {
 	Guest string
 }
 
+// ErrStuck is a machine that didn't come up in time, and may the next time.
+var ErrStuck = errors.New("the microVM is stuck")
+
 // VM drives smolvm machines.
 type VM interface {
 	// Machine looks a VM up by name. A missing VM is Exists=false, not an

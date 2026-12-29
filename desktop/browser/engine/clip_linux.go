@@ -55,6 +55,9 @@ navigator.clipboard.addEventListener("clipboardchange", () => console.debug("cha
 
 // hold keeps a command of the app's until the clipboard has what it gave.
 func (e *engine) hold(k wire.Command) bool {
+	if e.tries(k) {
+		return true
+	}
 	x := &e.clip
 	if x.giving && k.Do != wire.Quit {
 		x.held = append(x.held, k)

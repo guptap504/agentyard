@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-	"os"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -15,11 +13,12 @@ import (
 // three of the page's, which the app shows in turn: one shows while the next
 // is made, and one is spare. The app says when it's done with one.
 //
-// Chromium gives the pixels, which go into memory shared with the app.
+// A picture is in memory shared with the app, or in the GPU's (gpu_linux.go).
 
 type picture struct {
-	file       int    // a memfd
+	file       int    // a memfd, or a DMA-BUF
 	pix        []byte // as the app draws it: RGBA, wide pixels a row
+	gpu        buffer // instead
 	w, h       int    // of what's painted, in pixels
 	wide, high int    // of the picture
 	number     int32  // what the app knows it by; divided by three it leaves its place
@@ -34,9 +33,7 @@ type pictures struct {
 
 var numbers int32 // of pictures so far
 
-var byGPU = false
-
-func startGPU() error { return nil }
+func startGPU() error { return nil } // once there's a page (tries)
 
 const step = 256
 
@@ -45,7 +42,7 @@ const step = 256
 func room(n int) int { return (n + step - 1) / step * step }
 
 // next is a picture that the app doesn't show, or nil.
-func (ps *pictures) next(w, h int) *picture {
+func (ps *pictures) next(w, h int, inGPU bool) *picture {
 	if w <= 0 || h <= 0 {
 		return nil
 	}
@@ -54,13 +51,21 @@ func (ps *pictures) next(w, h int) *picture {
 		if p.out {
 			continue
 		}
-		if wide, high := room(w), room(h); p.pix == nil || p.wide != wide || p.high != high {
+		if wide, high := room(w), room(h); p.number == 0 || p.wide != wide || p.high != high || inGPU != (p.pix == nil) {
 			p.free()
-			if err := p.make(wide, high, int32(i)); err != nil {
-				fmt.Fprintln(os.Stderr, "agentyard-browser: a picture:", err)
+			var err error
+			if inGPU {
+				p.gpu, p.file, err = gpu.make(wide, high)
+			} else {
+				err = p.make(wide, high)
+			}
+			if err != nil {
+				once("a picture: " + err.Error())
 				p.free()
 				return nil
 			}
+			numbers++
+			p.number, p.fresh, p.wide, p.high = numbers*int32(len(ps.of))+int32(i), true, wide, high
 		}
 		p.w, p.h, p.out = w, h, true
 		return p
@@ -69,7 +74,7 @@ func (ps *pictures) next(w, h int) *picture {
 	return nil
 }
 
-func (p *picture) make(wide, high int, slot int32) error {
+func (p *picture) make(wide, high int) error {
 	size := wide * high * 4
 	var err error
 	if p.file, err = unix.MemfdCreate("agentyard page", unix.MFD_CLOEXEC|unix.MFD_ALLOW_SEALING); err != nil {
@@ -86,17 +91,12 @@ func (p *picture) make(wide, high int, slot int32) error {
 	if p.pix, err = unix.Mmap(p.file, 0, size, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED); err != nil {
 		return err
 	}
-	numbers++
-	p.number, p.fresh, p.wide, p.high = numbers*int32(len(pictures{}.of))+slot, true, wide, high
 	return nil
 }
 
-// take is for what Chromium painted with the GPU.
-func (ps *pictures) take(c.P) *picture { return nil }
-
 // draw copies w by h pixels into the next picture.
 func (ps *pictures) draw(pixels c.P, w, h int) *picture {
-	p := ps.next(w, h)
+	p := ps.next(w, h, false)
 	if p == nil {
 		return nil
 	}
@@ -135,9 +135,15 @@ func (p *picture) give() uintptr {
 
 func (p *picture) tell(f *wire.Frame, scale float64) {
 	f.Wide, f.High, f.Scale = int32(p.wide), int32(p.high), float32(scale)
+	if g := &p.gpu; g.at != 0 {
+		f.Stride, f.Offset, f.Modifier = g.stride, g.offset, [2]uint32{uint32(g.modifier), uint32(g.modifier >> 32)}
+	}
 }
 
 func (p *picture) free() {
+	if p.gpu.at != 0 {
+		_ = gpu.do(func() error { gpu.free(&p.gpu); return nil })
+	}
 	if p.pix != nil {
 		_ = unix.Munmap(p.pix)
 	}

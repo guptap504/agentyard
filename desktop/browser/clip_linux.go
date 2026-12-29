@@ -3,6 +3,8 @@ package browser
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -11,11 +13,18 @@ import (
 )
 
 // starts is what the engine is told as it starts: the main screen's size, and
-// whether the app's windows are on Wayland.
+// whether the app's windows are on Wayland and drawn by a GPU.
 func (e *engine) starts() (args, env []string) {
 	e.clip.apart = wayland()
 	if d := mygo.Screen.Displays(); len(d) > 0 && d[0].Bounds.Width > 0 && d[0].Bounds.Height > 0 {
 		args = append(args, "--screen", fmt.Sprintf("%dx%d", d[0].Bounds.Width, d[0].Bounds.Height))
+	}
+	if node, modifiers := layouts(); len(modifiers) > 0 {
+		var all []string
+		for _, m := range modifiers {
+			all = append(all, strconv.FormatUint(m, 16))
+		}
+		args = append(args, "--gpu", node+":"+strings.Join(all, ","))
 	}
 	on := ""
 	if e.clip.apart {

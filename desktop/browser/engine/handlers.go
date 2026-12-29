@@ -185,13 +185,17 @@ func (e *engine) render() c.P {
 	})
 	c.On(h, c.CefRenderHandler_OnPaint, func(_, b c.P, kind int32, n uintptr, rects, pixels c.P, w, h int32) uintptr {
 		// Where the GPU can't be used, which every Mac's can.
-		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
+		if p := e.of(b); p != nil && p.id < 0 {
+			e.paintedOwn(p, 0)
+		} else if p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
 			e.came(p, kind, p.of[kind].draw(pixels, int(w), int(h)))
 		}
 		return 0
 	})
 	c.On(h, c.CefRenderHandler_OnAcceleratedPaint, func(_, b c.P, kind int32, n uintptr, rects, info c.P) uintptr {
-		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
+		if p := e.of(b); p != nil && p.id < 0 {
+			e.paintedOwn(p, info)
+		} else if p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
 			e.came(p, kind, p.of[kind].take(info))
 		}
 		return 0

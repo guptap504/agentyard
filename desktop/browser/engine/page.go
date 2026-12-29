@@ -56,7 +56,7 @@ func (e *engine) settings(p *page) (window, browser c.P) {
 	return window, browser
 }
 
-// dress sets how a page is made: painted off screen, by the GPU.
+// dress sets how a page is made: painted off screen, by the GPU if it can.
 func (p *page) dress(window, browser c.P) {
 	if p.w == 0 {
 		p.w, p.h, p.scale = 1000, 700, 2 // until it's shown
@@ -177,7 +177,9 @@ func (e *engine) end(p *page) {
 	}
 	p.of[0].free()
 	p.of[1].free()
-	e.tell(wire.Event{Ev: wire.Closed, Page: p.id})
+	if p.id > 0 {
+		e.tell(wire.Event{Ev: wire.Closed, Page: p.id})
+	}
 	c.Release(p.watch, p.host, p.browser)
 	if e.quitting && len(e.pages) == 0 {
 		c.Fn("cef_quit_message_loop")
@@ -237,6 +239,9 @@ func (e *engine) do(k wire.Command) {
 		if d := e.downloads[k.ID]; d != 0 {
 			c.Call(d, c.CefDownloadItemCallback_Cancel)
 		}
+		return
+	case wire.Memory:
+		e.toMemory()
 		return
 	case wire.Quit:
 		e.quit()

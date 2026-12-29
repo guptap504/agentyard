@@ -35,6 +35,9 @@ func (e *engine) hold(wire.Command) bool { return false }
 
 func (e *engine) foreign(*page, wire.Command) bool { return false }
 
+func (e *engine) paintedOwn(*page, c.P) {}
+func (e *engine) toMemory()             {}
+
 // returned is a picture that the app shows no more: it waits for none here.
 func (e *engine) returned(*page, int32) {}
 

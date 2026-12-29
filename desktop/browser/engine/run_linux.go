@@ -44,6 +44,7 @@ func run(o options) error {
 	if _, err := fmt.Sscanf(o.screen, "%dx%d", &screen.w, &screen.h); err != nil || screen.w <= 0 || screen.h <= 0 {
 		screen.w, screen.h = 1440, 900
 	}
+	trial.with = o.gpu
 	return serve(o, map[uintptr]string{
 		c.CefSettings_ResourcesDirPath: o.framework, c.CefSettings_LocalesDirPath: filepath.Join(o.framework, "locales"), c.CefSettings_BrowserSubprocessPath: exe,
 	})
@@ -86,6 +87,31 @@ func opens() bool {
 		shut(d)
 	}
 	return d != 0
+}
+
+// shares reports whether Chromium can have its pictures in the GPU: it takes the
+// X server's way of sharing them, which one on another computer hasn't.
+var shares = func() bool {
+	if server() != "x11" {
+		return false
+	}
+	x, err := purego.Dlopen("libX11.so.6", purego.RTLD_NOW)
+	if err != nil {
+		return false
+	}
+	var open func(name *byte) uintptr
+	var has func(display uintptr, name string, code, event, failure *int32) int32
+	var shut func(uintptr) int32
+	purego.RegisterLibFunc(&open, x, "XOpenDisplay")
+	purego.RegisterLibFunc(&has, x, "XQueryExtension")
+	purego.RegisterLibFunc(&shut, x, "XCloseDisplay")
+	d := open(nil)
+	if d == 0 {
+		return false
+	}
+	defer shut(d)
+	var n [3]int32
+	return has(d, "DRI3", &n[0], &n[1], &n[2]) != 0
 }
 
 // now runs f, which gives a page an event of the app's. CEF has those of now

@@ -3,9 +3,28 @@
 package browser
 
 import (
+	"os"
+	"slices"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
+
+// Checks read the pictures, which only works with those that lie in rows.
+func init() {
+	kept = append(kept, "AGENTYARD_BROWSER_SWITCHES", "AGENTYARD_BROWSER_SHARES", "AGENTYARD_BROWSER_LOG") // engine/extra_linux.go
+	all := layouts
+	layouts = func() (string, []uint64) {
+		node, modifiers := all()
+		if n := os.Getenv("AGENTYARD_BROWSER_NODE"); n != "" {
+			node = n
+		}
+		if slices.Contains(modifiers, 0) {
+			return node, []uint64{0}
+		}
+		return "", nil
+	}
+}
 
 // Press is a button of the mouse, down or up.
 func (d Driven) Press(x, y float64, button int, down bool, mods ui.Modifiers) {

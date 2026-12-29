@@ -37,7 +37,7 @@ const blank = "about:blank"
 
 // watches has every document of a page watched.
 func (e *engine) watches(p *page) {
-	if p == e.clip.page {
+	if p.id < 0 {
 		return
 	}
 	e.watchIn(p, "")

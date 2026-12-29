@@ -3,7 +3,7 @@
 // starts it with its first page and talks to it over stdin and stdout
 // (package wire); it ends when they close.
 //
-//	agentyard-browser run   --framework DIR --data DIR --port NAME [--dark] [--screen WxH]
+//	agentyard-browser run   --framework DIR --data DIR --port NAME [--dark] [--screen WxH] [--gpu GPU]
 //	agentyard-browser check --framework DIR --data DIR
 //
 // DIR is Chromium's folder (internal/browsercheck's Framework), and where the profile is
@@ -28,6 +28,7 @@ type options struct {
 	check                 bool
 	dark                  bool   // as the app is when it starts
 	screen                string // Linux
+	gpu                   string // Linux
 }
 
 // begin runs the program, and returns its exit code.
@@ -52,6 +53,7 @@ func parse(args []string) (options, error) {
 	f := flag.NewFlagSet("agentyard-browser", flag.ContinueOnError)
 	f.BoolVar(&o.dark, "dark", false, "the look that pages are told of")
 	f.StringVar(&o.screen, "screen", "", "the main screen's size in points, as 1920x1080, where the engine can't ask for it")
+	f.StringVar(&o.gpu, "gpu", "", "on Linux, the GPU that draws the app and how its pictures may be laid out, as /dev/dri/renderD128:0,1a (DRM's modifiers)")
 	f.StringVar(&o.framework, "framework", "", "the Chromium Embedded Framework")
 	f.StringVar(&o.data, "data", "", "where the profile is kept")
 	f.StringVar(&o.port, "port", "", "where pictures go; none are sent without it")

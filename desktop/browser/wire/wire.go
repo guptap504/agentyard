@@ -94,8 +94,9 @@ const (
 	Dark     = "dark"
 	Drag     = "drag" // files over the page: Text enter, over, leave, drop
 	Tool     = "tool"
-	Clip     = "clip" // Linux: what the user's clipboard has (Text, HTML, PNG), before a paste
-	Done     = "done" // Linux: the picture ID isn't shown any more
+	Clip     = "clip"   // Linux: what the user's clipboard has (Text, HTML, PNG), before a paste
+	Done     = "done"   // Linux: the picture ID isn't shown any more
+	Memory   = "memory" // Linux: the app can't show pictures of the GPU's
 	Quit     = "quit"
 )
 

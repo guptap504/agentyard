@@ -59,12 +59,12 @@ jobs:
           cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'; seen=0
           for i in 1 2 3 4 5 6; do
             for p in gestures system text; do
-              CHECK_PART=$p timeout 150 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics" >o.txt 2>&1 &
+              CHECK_PART=$p timeout 170 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics" >o.txt 2>&1 &
               for t in $(seq 14); do sleep 5; jobs %% 2>/dev/null | grep -q Running || break; done
               if jobs %% 2>/dev/null | grep -q Running && [ $seen -lt 4 ]; then
                 seen=$((seen+1)); echo "$i $p stays:"
-                powershell -NoProfile -Command "Get-CimInstance Win32_Process | where { \$_.Name -match '^(agentyard-browser|browser-check)' } | foreach { \$k = 'main'; if (\$_.CommandLine -match '--type=([a-z-]+)') { \$k = \$Matches[1] }; '{0} {1} {2} {3}' -f \$_.ProcessId, \$_.Name.Split('.')[0], \$k, [int]((\$_.KernelModeTime + \$_.UserModeTime) / 1e7) }" | tr -d '\r' >ps.txt; cat ps.txt
-                while read -r id name kind cpu; do MSYS2_ARG_CONV_EXCL='*' timeout 100 "$cdb" -pv -p $id -y 'srv*D:\sym*https://msdl.microsoft.com/download/symbols' -c '~*kn 50;lm;q' </dev/null >"out/$i-$p-$name-$kind-$id.txt" 2>&1; done <ps.txt
+                powershell -NoProfile -Command "Get-CimInstance Win32_Process | where { \$_.ExecutablePath -like '*runtime?browser*' -or \$_.CommandLine -like '*--framework*' -or \$_.Name -like 'browser-check*' } | foreach { \$k = 'main'; if (\$_.CommandLine -match '--type=([a-z-]+)') { \$k = \$Matches[1] }; '{0} {1} {2} {3}' -f \$_.ProcessId, (\$_.Name -replace '[^A-Za-z0-9-]', '_'), \$k, [int]((\$_.KernelModeTime + \$_.UserModeTime) / 1e7) }" | tr -d '\r' >ps.txt; cat ps.txt
+                ( while read -r id name kind cpu; do MSYS2_ARG_CONV_EXCL='*' timeout 100 "$cdb" -pv -p $id -y 'srv*D:\sym*https://msdl.microsoft.com/download/symbols' -c '~*kn 50;lm;q' </dev/null >"out/$i-$p-$name-$kind-$id.txt" 2>&1 & done <ps.txt; wait )
               fi
               wait; echo "$i $p: $(grep -c '^ok' o.txt) ok, $(grep -c '^FAIL' o.txt) failed"; grep -v '^ok' o.txt | head -6 | cut -c1-260
             done

@@ -120,7 +120,13 @@ func drag(url, dir string) {
 			grow(by, by/2)
 		})
 
-		time.Sleep(6 * time.Second)
+		for until := time.Now().Add(20 * time.Second); time.Now().Before(until); time.Sleep(100 * time.Millisecond) {
+			over := false
+			if do(func() { over = n > steps }); over {
+				break
+			}
+		}
+		time.Sleep(time.Second)
 		stop()
 	})
 	if len(gaps) == 0 || len(got) == 0 {
@@ -142,7 +148,7 @@ func drag(url, dir string) {
 	do(func() { w, h = sizeOf(p); window = windowWidth() })
 	last := got[len(got)-1]
 	fmt.Printf("      %d steps, %d pictures\n", len(gaps), len(got))
-	check("in the end the page fills its room", func() bool { return fills(last.w/2, w) && fills(last.h, h) && window-100 == w }, func() string { return fmt.Sprint(last.w/2, last.h, w, h, window) })
+	check("in the end the page fills its room", func() bool { return fills(last.w/2, w) && fills(last.h, h) && math.Abs(window-100-w) < .01 }, func() string { return fmt.Sprint(last.w/2, last.h, w, h, window) })
 }
 
 // fills: a picture ends with a whole pixel, which a scale like 1.25 has beyond

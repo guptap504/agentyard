@@ -23,10 +23,12 @@ type Swapper interface {
 	BundleFile() (string, error)
 }
 
-// Renderer renders the harness's config with a placeholder from the swap
-// proxy (*render.Renderer's RenderWith).
+// Renderer renders the harness's config with placeholders from the swap
+// proxy, one for each of the plan's credentials (*render.Renderer's
+// RenderWith and ReloginWith). It fills the credentials first.
 type Renderer interface {
-	RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error
+	RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, phs []string) error
+	ReloginWith(ctx context.Context, s *spec.Spec, p *spec.Plan, phs []string) error
 }
 
 // Harness renders a dev container agent's harness: the swap proxy's CA
@@ -40,7 +42,48 @@ type Harness struct {
 	LoginUsed func(harness string) // the agent relies on the daemon's login: keep it fresh
 }
 
-var _ driver.Harness = Harness{}
+var (
+	_ driver.Harness  = Harness{}
+	_ driver.Relogger = Harness{}
+)
+
+// bind has the swap proxy swap in each of p's credentials, and returns
+// their placeholders.
+func bind(px Swapper, p *spec.Plan) ([]string, error) {
+	phs := make([]string, len(p.Credentials))
+	for i, c := range p.Credentials {
+		var err error
+		if phs[i], err = px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths)); err != nil {
+			return nil, err
+		}
+	}
+	return phs, nil
+}
+
+// Relogin is driver.Relogger's.
+func (h Harness) Relogin(ctx context.Context, s *spec.Spec, p *spec.Plan) error {
+	if p.Container == nil || h.Swap == nil || h.Config == nil {
+		return errors.New("not a dev container this daemon can give logins to")
+	}
+	px, err := h.Swap(ctx)
+	if err != nil {
+		return fmt.Errorf("the swap proxy: %w", err)
+	}
+	phs, err := bind(px, p)
+	if err != nil {
+		return err
+	}
+	if err := h.Config.ReloginWith(ctx, s, p, phs); err != nil {
+		return err
+	}
+	if h.LoginUsed != nil {
+		h.LoginUsed(s.LoginName())
+	}
+	if sh := p.Container.Shared; sh != nil {
+		return userns.Share(p.HarnessHome, sh.UID, true)
+	}
+	return nil
+}
 
 func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool) error {
 	if p.Container == nil {
@@ -56,18 +99,17 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	if err := writeTrust(h.Home, px); err != nil {
 		return fmt.Errorf("the swap proxy's CA for the container: %w", err)
 	}
-	ph := ""
+	phs, err := bind(px, p)
+	if err != nil {
+		return err
+	}
 	lines := []string{"# written by agentyard at each start: placeholders, never a credential"}
-	if len(p.Credentials) > 0 {
-		c := p.Credentials[0]
-		if ph, err = px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths)); err != nil {
-			return err
-		}
+	for i, c := range p.Credentials {
 		if c.InEnvFile {
-			lines = append(lines, c.Env+"='"+ph+"'")
+			lines = append(lines, c.Env+"='"+phs[i]+"'")
 		}
 	}
-	if err := h.Config.RenderWith(ctx, s, p, ph); err != nil {
+	if err := h.Config.RenderWith(ctx, s, p, phs); err != nil {
 		return err
 	}
 	if s.Auth.Mode != spec.AuthAPIKey && h.LoginUsed != nil {

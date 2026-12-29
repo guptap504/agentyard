@@ -61,7 +61,8 @@ const (
 //   - neither the placeholder nor, on a free request, the key gets there;
 //   - with no way past, OpenCode says agentyard's reason, and nothing went
 //     to the service opened;
-//   - with no login on the host, the free model works all the same.
+//   - with no login on the host, or another provider's alone, the free
+//     model works all the same.
 //
 // AGENTYARD_IT_OPENCODE_BIN names the pinned opencode. It reads no real
 // login.
@@ -76,18 +77,20 @@ func TestITOpencodeFree(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		signedIn bool
+		other    bool // to another provider
 		// way is what the plugin gets as Input.UnopenedProxy.
 		way      func(t *testing.T, px *swapproxy.Proxy, dial swapproxy.DialFunc) string
 		unopened []string
 		turns    []turn
 	}{
-		{"unisolated", true, nil, []string{"opencode.ai"}, mixed},
-		{"vm", true, guestAnswers, nil, mixed},
-		{"no way past", true, nil, nil, refused},
-		{"no way past in a vm", true, func(t *testing.T, _ *swapproxy.Proxy, dial swapproxy.DialFunc) string {
+		{"unisolated", true, true, nil, []string{"opencode.ai"}, mixed},
+		{"vm", true, false, guestAnswers, nil, mixed},
+		{"no way past", true, false, nil, nil, refused},
+		{"no way past in a vm", true, false, func(t *testing.T, _ *swapproxy.Proxy, dial swapproxy.DialFunc) string {
 			return guestAnswersFor(t, "another-harness", dial)
 		}, []string{"opencode.ai"}, refused},
-		{"no login", false, nil, []string{"opencode.ai"}, []turn{{freeModel, "ping-two", "pong two"}}},
+		{"no login", false, false, nil, []string{"opencode.ai"}, []turn{{freeModel, "ping-two", "pong two"}}},
+		{"another provider's", false, true, nil, []string{"opencode.ai"}, []turn{{freeModel, "ping-two", "pong two"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			mm := mockmodel.New(mockmodel.Script{Turns: []mockmodel.Turn{
@@ -107,9 +110,15 @@ func TestITOpencodeFree(t *testing.T) {
 
 			hostData := filepath.Join(home, "host-opencode", "opencode")
 			os.MkdirAll(hostData, 0o700)
+			store := hostStore{t, filepath.Join(hostData, "opencode.db")}
+			if c.signedIn || c.other {
+				store.make()
+			}
 			if c.signedIn {
-				writeHostDB(t, filepath.Join(hostData, "opencode.db"), "{}")
-				addKey(t, filepath.Join(hostData, "opencode.db"), "opencode", fakeZenKey)
+				store.add("zen", "opencode", "key", `{"type":"key","key":"`+fakeZenKey+`"}`)
+			}
+			if c.other {
+				store.add("groq", "groq", "key", `{"type":"key","key":"`+fakeGroq+`"}`)
 			}
 			t.Setenv(opencode.EnvLoginFile, hostData)
 			dial := func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -165,7 +174,7 @@ func TestITOpencodeFree(t *testing.T) {
 			} else { // straight to the service: the front, here
 				env = append(env, "HTTPS_PROXY="+plainTunnel(t, fr.addr))
 			}
-			if c.signedIn != (p.HostEnv != "") {
+			if (c.signedIn || c.other) != (p.HostEnv != "") {
 				t.Fatalf("env file %q, signed in %v", p.HostEnv, c.signedIn)
 			}
 

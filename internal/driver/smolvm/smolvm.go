@@ -477,10 +477,50 @@ func (c *CLI) ensureMountDirs(argv []string) error {
 	return nil
 }
 
-// Start starts a machine; starting a running one is a no-op.
+// startTime is how long smolvm may take to start a machine: seconds, or
+// minutes for the first start on a slow disk, which unpacks its image. smolvm
+// itself waits forever in places (1.45.1 on Windows, with the machine up).
+var startTime = 5 * time.Minute
+
+// Start starts a machine; starting a running one is a no-op. One that takes
+// longer than startTime fails, with what smolvm said last, and is stopped, so
+// that the next start is a whole one.
 func (c *CLI) Start(ctx context.Context, name string) error {
-	_, err := c.run(ctx, 2, []string{"machine", "start", "--name", name}, nil)
-	return err
+	args := []string{"machine", "start", "--name", name}
+	sctx, cancel := context.WithTimeout(ctx, startTime)
+	defer cancel()
+	out, errOut, code, err := c.invoke(sctx, 2, args, nil)
+	switch {
+	case err != nil && ctx.Err() == nil && sctx.Err() != nil:
+		err = fmt.Errorf("smolvm timed out starting the microVM %s: it didn't finish in %s", name, startTime)
+		if said := lastSaid(errOut, out); said != "" {
+			err = fmt.Errorf("%w; the last it said: %s", err, said)
+		}
+		kctx, cancel := context.WithTimeout(ctx, time.Minute)
+		defer cancel()
+		if serr := c.Stop(kctx, name); serr != nil {
+			err = fmt.Errorf("%w (and stopping it: %v)", err, serr)
+		}
+		return err
+	case err != nil:
+		return err
+	case code != 0:
+		return parseError(args, errOut, code)
+	}
+	return nil
+}
+
+// lastSaid is the last line smolvm printed, without colours.
+func lastSaid(outs ...[]byte) (last string) {
+	for _, b := range outs {
+		w := &lineWriter{fn: func(s string) { last = strings.TrimSpace(s[strings.LastIndexByte(s, '\r')+1:]) }}
+		_, _ = w.Write(b)
+		w.flush()
+		if last != "" {
+			break
+		}
+	}
+	return last
 }
 
 // Stop stops a machine gracefully; stopping a stopped one is a no-op.

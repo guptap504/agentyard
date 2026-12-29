@@ -53,10 +53,13 @@ import (
 
 // Binding is one credential the proxy swaps in.
 type Binding struct {
-	ID          string   `json:"id"`          // e.g. claude-login, claude-key/backend
-	Placeholder string   `json:"placeholder"` // what the harness holds
-	Hosts       []string `json:"hosts"`       // where the secret may go
-	File        string   `json:"file"`        // the secret, host-only (0600)
+	ID          string `json:"id"`          // e.g. claude-login, claude-key/backend
+	Placeholder string `json:"placeholder"` // what the harness holds
+	// Earlier are placeholders it had with another prefix: an agent started
+	// with one still holds it.
+	Earlier []string `json:"earlier,omitempty"`
+	Hosts   []string `json:"hosts"` // where the secret may go
+	File    string   `json:"file"`  // the secret, host-only (0600)
 	// Paths limits the secret, on a host named here, to these paths and
 	// what's under them. A host not named here: any path.
 	Paths map[string][]string `json:"paths,omitempty"`
@@ -78,6 +81,53 @@ func RoutesOf(hosts []string, paths map[string][]string) []Route {
 		out[i] = Route{Host: h, Paths: paths[h]}
 	}
 	return out
+}
+
+// in is v's placeholder of b ("": it holds none).
+func (b Binding) in(v string) string {
+	if strings.Contains(v, b.Placeholder) {
+		return b.Placeholder
+	}
+	for _, ph := range b.Earlier {
+		if strings.Contains(v, ph) {
+			return ph
+		}
+	}
+	return ""
+}
+
+// swap is v with s in place of each of b's placeholders.
+func (b Binding) swap(v, s string) string {
+	v = strings.ReplaceAll(v, b.Placeholder, s)
+	for _, ph := range b.Earlier {
+		v = strings.ReplaceAll(v, ph, s)
+	}
+	return v
+}
+
+// placeholder has b use one that starts with prefix: one it has had, else a
+// new one.
+func (b *Binding) placeholder(prefix string) error {
+	fits := func(ph string) bool { return strings.HasPrefix(ph, prefix+"smph") }
+	if fits(b.Placeholder) {
+		return nil
+	}
+	var next string
+	if i := slices.IndexFunc(b.Earlier, fits); i >= 0 {
+		next = b.Earlier[i]
+		b.Earlier = slices.Delete(slices.Clone(b.Earlier), i, i+1)
+	} else {
+		r := make([]byte, 24)
+		if _, err := rand.Read(r); err != nil {
+			return err
+		}
+		next = prefix + "smph" + hex.EncodeToString(r)
+	}
+	if b.Placeholder != "" {
+		b.Earlier = append(slices.Clone(b.Earlier), b.Placeholder)
+	}
+	b.Placeholder = next
+	return nil
 }
 
 // allows says whether the binding's secret may go to path on host. A
@@ -324,8 +374,10 @@ var systemBundles = []string{
 }
 
 // Bind registers a credential and returns its placeholder: the same one as
-// before for the same id, file and hosts, so a harness restarted with it
-// (or one still running across a daemon restart) keeps working. prefix
+// before for the same id, file and prefix, so a harness restarted with it
+// (or one still running across a daemon restart) keeps working. With other
+// hosts or paths than before, every placeholder of it goes where the new
+// ones say and nowhere else: its file holds another login now. prefix
 // makes the placeholder look like the real thing to a harness that checks
 // (a token prefix): the whole placeholder, prefix and all, is what's
 // replaced, so the secret goes out exactly as it is in its file.
@@ -370,21 +422,21 @@ func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for i, b := range p.bindings {
-		if b.ID != id {
-			continue
-		}
-		if b.File == file && slices.Equal(b.Hosts, hosts) && maps.EqualFunc(b.Paths, paths, slices.Equal) && strings.HasPrefix(b.Placeholder, prefix+"smph") {
-			return b.Placeholder, nil
-		}
-		p.bindings = slices.Delete(p.bindings, i, i+1)
-		break
+	b, at := Binding{ID: id}, slices.IndexFunc(p.bindings, func(b Binding) bool { return b.ID == id })
+	if at >= 0 && p.bindings[at].File == file {
+		b = p.bindings[at]
 	}
-	r := make([]byte, 24)
-	if _, err := rand.Read(r); err != nil {
+	had := b.Placeholder
+	if err := b.placeholder(prefix); err != nil {
 		return "", err
 	}
-	b := Binding{ID: id, Placeholder: prefix + "smph" + hex.EncodeToString(r), Hosts: hosts, File: file, Paths: paths}
+	if b.Placeholder == had && slices.Equal(b.Hosts, hosts) && maps.EqualFunc(b.Paths, paths, slices.Equal) {
+		return had, nil
+	}
+	b.Hosts, b.File, b.Paths = hosts, file, paths
+	if at >= 0 {
+		p.bindings = slices.Delete(p.bindings, at, at+1)
+	}
 	p.bindings = append(p.bindings, b)
 	data, err := json.MarshalIndent(p.bindings, "", "  ")
 	if err != nil {
@@ -653,7 +705,7 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 	for _, b := range p.snapshot() {
 		var names []string
 		for name, vs := range r.Header {
-			if slices.ContainsFunc(vs, func(v string) bool { return strings.Contains(v, b.Placeholder) }) {
+			if slices.ContainsFunc(vs, func(v string) bool { return b.in(v) != "" }) {
 				names = append(names, name)
 			}
 		}
@@ -688,13 +740,16 @@ func (p *Proxy) serveSwap(w http.ResponseWriter, r *http.Request) {
 		}
 		s := strings.TrimSpace(string(secret))
 		clear(secret)
-		pairs = append(pairs, [2]string{s, b.Placeholder})
+		held := b.Placeholder // the one it sent, for the answer
 		for _, name := range x.names {
 			vs := r.Header[name]
 			for i, v := range vs {
-				vs[i] = strings.ReplaceAll(v, b.Placeholder, s)
+				if ph := b.in(v); ph != "" {
+					held, vs[i] = ph, b.swap(v, s)
+				}
 			}
 		}
+		pairs = append(pairs, [2]string{s, held})
 	}
 	if len(pairs) > 0 {
 		p.o.Log.Debug("credential swap", "host", host, "path", r.URL.Path, "bindings", ids)

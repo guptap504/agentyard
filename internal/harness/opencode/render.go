@@ -13,21 +13,26 @@ import (
 //go:embed plugin.js
 var pluginJS string
 
-// Plugin is agentyard's OpenCode plugin with exe (agentyard, as a shell
-// word) as the command it runs for each event, login the login file it
-// signs OpenCode in with (LoginRel) and db the agent's own database, both
-// as OpenCode sees them.
-func Plugin(exe, login, db, model, unopened string) (string, error) {
-	argv := append(shellWords(exe), "guest", "hook", "--harness", Name)
-	h, err := json.Marshal(argv)
+// PluginInput is what the plugin is rendered from. Its paths are as OpenCode
+// sees them.
+type PluginInput struct {
+	Exe       string // agentyard, as a shell word: it's told each event
+	Logins    string // what it signs OpenCode in with (LoginsRel)
+	ModelFile string // where it keeps the model it was last started with
+	DB        string // the agent's own database
+	Model     string // the agent's ("": not set)
+	Unopened  string // harness.Input.UnopenedProxy
+}
+
+// Plugin is agentyard's OpenCode plugin.
+func Plugin(in PluginInput) (string, error) {
+	h, err := json.Marshal(append(shellWords(in.Exe), "guest", "hook", "--harness", Name))
 	if err != nil {
 		return "", err
 	}
-	lj, _ := json.Marshal(login)
-	dj, _ := json.Marshal(db)
-	return strings.NewReplacer("__HOOK__", string(h), "__LOGIN__", string(lj), "__DB__", string(dj),
-		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod), "__MODEL__", strconvQuote(model),
-		"__UNOPENED__", strconvQuote(unopened), "__UNOPENED_USER__", strconvQuote(harness.UnopenedUser), "__FREE__", strconvQuote(freeProvider), "__FREE_HOST__", strconvQuote(freeHost)).Replace(pluginJS), nil
+	return strings.NewReplacer("__HOOK__", string(h), "__LOGINS__", strconvQuote(in.Logins), "__MODEL_FILE__", strconvQuote(in.ModelFile), "__DB__", strconvQuote(in.DB),
+		"__LABEL__", strconvQuote(LoginLabel), "__METHOD__", strconvQuote(loginMethod), "__MODEL__", strconvQuote(in.Model),
+		"__UNOPENED__", strconvQuote(in.Unopened), "__UNOPENED_USER__", strconvQuote(harness.UnopenedUser), "__FREE__", strconvQuote(freeProvider), "__FREE_HOST__", strconvQuote(freeHost)).Replace(pluginJS), nil
 }
 
 func strconvQuote(s string) string { b, _ := json.Marshal(s); return string(b) }
@@ -43,8 +48,7 @@ const (
 // Render writes the agent's OpenCode home: agentyard's keys merged into
 // opencode.json (the rest kept: OpenCode and the user may add their own),
 // the plugin, and the instructions; and the data and state dirs the
-// sandbox's links point at. With a reused login it checks the host's key
-// is the planned provider's.
+// sandbox's links point at.
 func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput) error {
 	files := map[string]*harness.File{}
 	for i := range list {
@@ -85,11 +89,19 @@ func (Adapter) Render(d harness.Dir, list []harness.File, in harness.RenderInput
 	} else if err := d.Remove(InstructionsFile); err != nil { // agentyard's own: gone with the spec's instructions
 		return err
 	}
-	return writeLogin(d, in)
+	if err := d.Remove(oldLoginRel); err != nil {
+		return err
+	}
+	return writeLogins(d, in)
 }
 
-// agentLogin is the login agentyard's plugin gives the agent's OpenCode
-// (LoginRel): OpenCode's own credential shape, with the placeholder for
+// agentLogins is LoginsRel.
+type agentLogins struct {
+	Logins []agentLogin `json:"logins"`
+}
+
+// agentLogin is a login agentyard's plugin gives the agent's OpenCode:
+// OpenCode's own credential shape, with the placeholder for
 // the token and nothing secret.
 type agentLogin struct {
 	IntegrationID string         `json:"integrationID"`
@@ -102,33 +114,34 @@ type agentLogin struct {
 	Metadata      map[string]any `json:"metadata,omitempty"`
 }
 
-// writeLogin writes the agent's login (reuse, with a placeholder), or
-// removes agentyard's (any other mode: the plugin then removes its
-// credential too, and a login made in OpenCode's window stays).
-func writeLogin(d harness.Dir, in harness.RenderInput) error {
-	if in.AuthMode != harness.AuthReuse || in.Credentials == 0 || in.Placeholder == nil || in.Login == nil {
-		return d.Remove(LoginRel)
+// writeLogins writes the agent's copy of the logins it reuses
+// (HostLogin.Relogin too: the plugin of an OpenCode that runs takes them up),
+// or with none removes them: the plugin then removes its credentials, and a
+// login made in OpenCode's window stays.
+func writeLogins(d harness.Dir, in harness.RenderInput) error {
+	var ls []harness.ReusedLogin
+	if in.Logins != nil {
+		var err error
+		if ls, err = in.Logins(); err != nil {
+			return err
+		}
 	}
-	ph, err := in.Placeholder()
+	if len(ls) == 0 {
+		return d.Remove(LoginsRel)
+	}
+	var f agentLogins
+	for _, r := range ls {
+		l, err := loginFor(r.Meta, r.Placeholder, in.Now)
+		if err != nil {
+			return err
+		}
+		f.Logins = append(f.Logins, l)
+	}
+	b, err := json.MarshalIndent(f, "", "  ")
 	if err != nil {
 		return err
 	}
-	if ph == "" {
-		return d.Remove(LoginRel)
-	}
-	m, err := in.Login()
-	if err != nil {
-		return err
-	}
-	l, err := loginFor(m, ph, in.Now)
-	if err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(l, "", "  ")
-	if err != nil {
-		return err
-	}
-	return d.Write(LoginRel, append(b, '\n'))
+	return d.Write(LoginsRel, append(b, '\n'))
 }
 
 // loginFor is the agent's copy of the host login m with placeholder ph:

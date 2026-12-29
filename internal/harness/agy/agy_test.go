@@ -118,7 +118,7 @@ func TestRenderReuseDefaultsAuthMethod(t *testing.T) {
 	os.MkdirAll(filepath.Join(home, "secrets"), 0o700)
 	os.WriteFile(filepath.Join(home, "secrets", "agy-access-token.meta.json"), []byte(`{"expiresAt":1797595200000,"token_type":"Bearer"}`), 0o600)
 	const proxyPH = "ya29.smph0123456789abcdef"
-	if err := (&render.Renderer{VM: &fakeVM{}, Creds: &fakeCreds{}, Home: home}).RenderWith(context.Background(), s, p, proxyPH); err != nil {
+	if err := (&render.Renderer{VM: &fakeVM{}, Creds: &fakeCreds{}, Home: home}).RenderWith(context.Background(), s, p, []string{proxyPH}); err != nil {
 		t.Fatal(err)
 	}
 	tok := testkit.ReadJSON(t, gemini(s, home, agy.Token))

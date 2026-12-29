@@ -153,6 +153,8 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	a.specErr = ""
 	a.spawnPrint, a.spawned, a.createdAs = a.wantPrint, summarize(s), p.Instance.Labels[spec.LabelCreate]
 	a.spawned.Version = a.version
+	a.made, a.given, a.has = madeForPlan(s, p), givenOf(hostLogins(s, p)), namesOf(hostLogins(s, p))
+	a.reloginFor, a.reloginAfter = "", time.Time{}
 	a.block, a.badge, a.unsent, a.stoppedByUser, a.ended = blk, "", false, false, false
 	b.byBlock[blk.ID] = a
 	b.clk.AfterFunc(0, func() { b.lookAtLaunch(a, blk, 5) })

@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
@@ -44,8 +45,29 @@ func TestDaemonsMenu(t *testing.T) {
 	if !r.App.TermDark.Peek() {
 		t.Error("the terminal doesn't stay dark")
 	}
+	pick("Settings…")
+	r.Has("Keep this computer awake", "Updates")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
 	pick("Stop agentyard…")
 	r.Has("Stop agentyard?")
+}
+
+// The settings are there while the daemon isn't too.
+func TestSettingsWithoutADaemon(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) {
+		r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Daemon = nil })
+		r.Daemon.Fail("EnsureDaemon", errors.New("no room"))
+	}})
+	r.Until("the failure", func() bool { return r.App.Snap.Peek().DaemonStartError != "" })
+	if err := r.Tester.Click("daemon not running"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.ChooseMenuItem("Settings…"); err != nil {
+		t.Fatal(err)
+	}
+	r.Settle()
+	r.Has("Keep this computer awake", "Updates")
 }
 
 // Each thing wrong with the daemon has its box, and its error stays there.

@@ -3,10 +3,10 @@ auth: reuse ()
 continues: false
 argv: ["/ay/runtime/bin/opencode" "--standalone" "--continue" "--prompt" "<envelope>"]
 continue: ["--continue"]
-keep: ["OPENCODE_CONFIG_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME" "XDG_CACHE_HOME" "OPENCODE_DISABLE_AUTOUPDATE" "OPENCODE_DISABLE_CLAUDE_CODE" "AGENTYARD_OPENCODE_TOKEN" "ANTHROPIC_API_KEY" "OPENAI_API_KEY" "OPENCODE_API_KEY" "XAI_API_KEY" "GOOGLE_GENERATIVE_AI_API_KEY" "OPENROUTER_API_KEY" "GROQ_API_KEY" "MISTRAL_API_KEY" "DEEPSEEK_API_KEY" "TOGETHER_AI_API_KEY" "FIREWORKS_API_KEY" "CEREBRAS_API_KEY" "MOONSHOT_API_KEY" "COHERE_API_KEY" "DEEPINFRA_API_KEY"]
+keep: ["OPENCODE_CONFIG_DIR" "XDG_DATA_HOME" "XDG_STATE_HOME" "XDG_CACHE_HOME" "OPENCODE_DISABLE_AUTOUPDATE" "OPENCODE_DISABLE_CLAUDE_CODE" "AGENTYARD_OPENCODE_TOKEN" "ANTHROPIC_API_KEY" "AGENTYARD_OPENCODE_TOKEN_ANTHROPIC" "OPENAI_API_KEY" "AGENTYARD_OPENCODE_TOKEN_OPENAI" "AGENTYARD_OPENCODE_TOKEN_GITHUB_COPILOT" "OPENCODE_API_KEY" "AGENTYARD_OPENCODE_TOKEN_OPENCODE" "XAI_API_KEY" "AGENTYARD_OPENCODE_TOKEN_XAI" "GOOGLE_GENERATIVE_AI_API_KEY" "AGENTYARD_OPENCODE_TOKEN_GOOGLE" "AGENTYARD_OPENCODE_TOKEN_GOOGLE_AI_PLAN" "OPENROUTER_API_KEY" "AGENTYARD_OPENCODE_TOKEN_OPENROUTER" "GROQ_API_KEY" "AGENTYARD_OPENCODE_TOKEN_GROQ" "MISTRAL_API_KEY" "AGENTYARD_OPENCODE_TOKEN_MISTRAL" "DEEPSEEK_API_KEY" "AGENTYARD_OPENCODE_TOKEN_DEEPSEEK" "TOGETHER_AI_API_KEY" "AGENTYARD_OPENCODE_TOKEN_TOGETHERAI" "FIREWORKS_API_KEY" "AGENTYARD_OPENCODE_TOKEN_FIREWORKS" "CEREBRAS_API_KEY" "AGENTYARD_OPENCODE_TOKEN_CEREBRAS" "MOONSHOT_API_KEY" "AGENTYARD_OPENCODE_TOKEN_MOONSHOTAI" "COHERE_API_KEY" "AGENTYARD_OPENCODE_TOKEN_COHERE" "DEEPINFRA_API_KEY" "AGENTYARD_OPENCODE_TOKEN_DEEPINFRA"]
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_CLAUDE_CODE=1" "OPENCODE_CONFIG_DIR=/ay/state/web/opencode/config" "XDG_DATA_HOME=/ay/state/web/opencode/data" "XDG_STATE_HOME=/ay/state/web/opencode/state" "XDG_CACHE_HOME=/ay/state/web/opencode/cache"]
 egress: []
-credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.com] Source:the host OpenCode's Anthropic API key (its own login store: the key); rewritten when it changes there File:/ay/secrets/opencode-access-token.anthropic InVM:a placeholder in the agent's own OpenCode login (no refresh token, never expiring); the daemon's swap proxy swaps in the host's current one on requests to api.anthropic.com Prefix:sk-ant-api03- InEnvFile:true HostLogin:true Header: HeaderFormat: Paths:map[] Account:anthropic Answered:false}
+credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.com] Source:the host OpenCode's Anthropic API key (its own login store: the key); rewritten when it changes there File:/ay/secrets/opencode-access-token.anthropic InVM:a placeholder in the agent's own OpenCode login (no refresh token, never expiring); the daemon's swap proxy swaps in the host's current one on requests to api.anthropic.com Prefix:sk-ant-api03- InEnvFile:true HostLogin:true Header: HeaderFormat: Paths:map[] Account:anthropic Extra:false Login:Anthropic API key Rev:["","",0,null,null,null] Answered:false}
 --- /ay/state/web/opencode/config/opencode.json (keys; merged: update and sharing off, web search off, permissions, MCP servers (agentyard and the spec's), the claude-agent provider off)
 {
   "$schema": "https://opencode.ai/config.json",
@@ -81,7 +81,8 @@ credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.
 
 --- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
 const HOOK = ["/opt/agent yard/agentyard","guest","hook","--harness","opencode"]
-const LOGIN = "/ay/state/web/opencode/config/agentyard-login.json"
+const LOGINS = "/ay/state/web/opencode/config/agentyard-logins.json"
+const MODEL_FILE = "/ay/state/web/opencode/config/agentyard-login.json.model"
 const DB = "/ay/state/web/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"
 const METHOD = "agentyard-host-login"
@@ -93,5 +94,5 @@ const FREE_HOST = "opencode.ai"
 
 --- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
 Be brief.
---- /ay/state/web/opencode/config/agentyard-login.json (login; the Anthropic API key OpenCode signs in with, through agentyard's plugin: the placeholder, no refresh token, never expiring (re-rendered at every start))
+--- /ay/state/web/opencode/config/agentyard-logins.json (login; what OpenCode signs in with, through agentyard's plugin: Anthropic API key (placeholders, no refresh token, never expiring; rewritten at every start, and when the host's logins change))
 

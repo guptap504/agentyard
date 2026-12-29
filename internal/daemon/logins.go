@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -91,13 +92,30 @@ func loginOf(ctx context.Context, a harness.Adapter, h *harness.HostLogin, src c
 		ms, err := creds.AccountsOf(ctx, src)
 		switch {
 		case err == nil && len(ms) > 0:
-			var each []string
+			var each, not, why []string
 			for _, m := range ms {
-				if d := describe(m); !slices.Contains(each, d) {
+				if d, w := describe(m), m.Unusable(); w != "" {
+					not, why = append(not, d), append(why, d+" ("+w+")")
+				} else if !slices.Contains(each, d) {
 					each = append(each, d)
 				}
 			}
+			const most = 5
+			if n := len(not) - most; n > 0 {
+				rest := fmt.Sprintf("%d more", n)
+				not, why = append(not[:most], rest), append(why[:most], rest)
+			}
+			if len(why) > 0 {
+				l.More = "not reused: " + strings.Join(why, "; ")
+			}
+			if len(each) == 0 {
+				l.Detail = "its " + a.Info().Short + " logins can't be reused by agents"
+				return l
+			}
 			l.Here, l.Detail = true, "reused: "+strings.Join(each, "; ")
+			if len(not) > 0 {
+				l.Detail += "; not reused: " + strings.Join(not, ", ")
+			}
 			return l
 		case err == nil, errors.Is(err, creds.ErrNoLogin):
 			l.Detail, l.More = noLogin(a, err)

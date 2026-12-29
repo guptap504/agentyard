@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Provider is one of OpenCode's model providers (an integration, by its
@@ -164,7 +166,19 @@ func providerByID(id string) (Provider, bool) {
 			return p, true
 		}
 	}
-	return Provider{ID: id, Label: id}, false
+	return Provider{ID: id, Label: plainID(id)}, false
+}
+
+// plainID is a provider's id for a message: someone's plugin may have named
+// it anything.
+func plainID(id string) string {
+	if r := []rune(id); len(r) > 40 {
+		id = string(r[:40]) + "…"
+	}
+	if id == "" || strings.ContainsFunc(id, func(r rune) bool { return !unicode.IsGraphic(r) }) {
+		return strconv.Quote(id)
+	}
+	return id
 }
 
 // signIn is p's sign-in of method, if agentyard reuses it.

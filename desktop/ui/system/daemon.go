@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
 )
@@ -199,7 +200,7 @@ func (d *daemon) foot() {
 			})
 		})
 		ui.Text(now).Style(kit.One)
-	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. Click to pause, restart or stop it.")
+	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. Click to pause, restart or stop it, and for the app's settings.")
 }
 
 func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }
@@ -302,7 +303,10 @@ func (d *daemon) menu() []kit.MenuItem {
 	}
 	dark := a.TermDark.Peek()
 	look = append(look, kit.MenuItem{}, kit.MenuItem{Text: "Dark terminal in light mode", Checked: dark, Run: func() { a.SetTermDark(!dark) }})
-	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Appearance", Items: look})
+	// The menu bar has the settings too, but off the Mac it hides behind Alt.
+	mods, key := a.Keys.Of(keys.Settings)
+	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Appearance", Items: look},
+		kit.MenuItem{Text: "Settings…", Mods: mods, Key: key, Run: func() { a.Do(keys.Settings) }})
 }
 
 func (d *daemon) commands() []app.Command {

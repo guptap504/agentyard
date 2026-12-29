@@ -94,10 +94,15 @@ func TestNoLoginFails(t *testing.T) {
 	}
 }
 
-type fakeRenderer struct{ ph []string }
+type fakeRenderer struct{ ph, again []string }
 
-func (f *fakeRenderer) RenderWith(_ context.Context, _ *spec.Spec, _ *spec.Plan, ph string) error {
-	f.ph = append(f.ph, ph)
+func (f *fakeRenderer) RenderWith(_ context.Context, _ *spec.Spec, _ *spec.Plan, phs []string) error {
+	f.ph = append(f.ph, strings.Join(phs, " "))
+	return nil
+}
+
+func (f *fakeRenderer) ReloginWith(_ context.Context, _ *spec.Spec, _ *spec.Plan, phs []string) error {
+	f.again = append(f.again, strings.Join(phs, " "))
 	return nil
 }
 

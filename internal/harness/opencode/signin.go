@@ -14,7 +14,7 @@ func signIn(harness.HostEnv) harness.SignIn {
 func inAgent(isolation, _ string) harness.AgentSignIn {
 	how := "Type /connect in its window and choose the provider. OpenCode's free models need no login: they work at once."
 	if isolation != harness.IsolationNone {
-		how += " Its sandbox reaches only the provider of its model: any other's hosts go in its egress first."
+		how += " Its sandbox reaches only the providers of the logins it reuses and of its model: any other's hosts go in its egress first."
 	}
 	return harness.AgentSignIn{How: how}
 }

@@ -409,7 +409,7 @@ func Run(ctx context.Context, o Options) error {
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
 	// A harness whose host keeps one login per account (provider): the
 	// plan picks the agent's from their non-secret fields.
-	bcfg.HostLogins = creds.HostLoginsOf(srcs)
+	bcfg.HostLogins = creds.KnownLogins(o.Dir, srcs)
 	// An unisolated Claude uses the account's own login when it has one
 	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
 	// reused or forwarded one goes in through the swap proxy.
@@ -950,6 +950,7 @@ func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adap
 		}
 		now := *r
 		now.Reread = woken && d.hasForwarded(name) // it may be another one now
+		now.Spare = func(account string) bool { return !d.Broker.Needs(name, account) }
 		st, err := now.Check(ctx)
 		notice := ""
 		switch {

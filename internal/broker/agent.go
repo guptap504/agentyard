@@ -34,10 +34,19 @@ type agent struct {
 	spawnPrint string
 	// wantVM: the template and create-args labels of want's plan, to say
 	// whether applying it takes a new VM (newVM).
-	wantVM    wanted
-	spawned   *specSummary // what it was started from, to say what changed
-	ranIn     string       // the isolation of its last start ("" if not known): its spec may ask for another by now
-	createdAs string       // the agentyard.create label of the instance it started, for the startup sweep
+	wantVM  wanted
+	spawned *specSummary // what it was started from, to say what changed
+	ranIn   string       // the isolation of its last start ("" if not known): its spec may ask for another by now
+	// made is which host logins the running instance can be given, given and
+	// has those it has now (reloginLocked); relogging: it's being given
+	// them. After reloginAfter, reloginFor is tried again.
+	made         *madeFor
+	given        string
+	has          []string
+	relogging    bool
+	reloginFor   string
+	reloginAfter time.Time
+	createdAs    string // the agentyard.create label of the instance it started, for the startup sweep
 	// removed: its project left mesh.yaml while it ran. It runs on until
 	// stopped, gets no new tasks, and is forgotten once stopped.
 	removed bool
@@ -273,7 +282,7 @@ func (a *agent) newVM() string {
 const templateChanged = "its template changed (image, setup commands, MCP packages or harness version)"
 
 // vmArgsChanged: see templateChanged.
-const vmArgsChanged = "its VM's settings changed (folders, network, ports, tool layers, CPUs or memory)"
+const vmArgsChanged = "its VM's settings changed (folders, network, logins, ports, tool layers, CPUs or memory)"
 
 func (a *agent) stale() (stale, known bool) {
 	if a.removed {
@@ -282,7 +291,8 @@ func (a *agent) stale() (stale, known bool) {
 	if a.spawnPrint == "" || a.wantPrint == "" {
 		return false, false
 	}
-	return a.spawnPrint != a.wantPrint || a.update() != "", true
+	added, _ := a.loginChanges()
+	return a.spawnPrint != a.wantPrint || a.update() != "" || len(added) > 0, true
 }
 
 // update is the version of its harness that its next start would run ("":
@@ -313,7 +323,11 @@ func (a *agent) changes() []string {
 	if a.spawned != nil && want != nil {
 		want.Version = cmp.Or(a.update(), a.spawned.Version)
 	}
-	return changes(a.spawned, want)
+	out := changes(a.spawned, want)
+	if a.spawned != nil {
+		out = append(out, loginWords(a.loginChanges())...)
+	}
+	return out
 }
 
 // inbox counts what's waiting for the agent (§8.1 inbox column).

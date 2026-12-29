@@ -67,6 +67,22 @@ func fakeOpenCode(t *testing.T, rows ...[2]string) string {
 	return d
 }
 
+// accountsIn are p's logins, those it can do without with a +.
+func accountsIn(p *spec.Plan) string {
+	var out []string
+	for _, c := range p.Credentials {
+		a := c.Account
+		if c.Extra {
+			a += "+"
+		}
+		if c.Absent {
+			a += "?"
+		}
+		out = append(out, a)
+	}
+	return strings.Join(out, " ")
+}
+
 // An OpenCode agent reuses its model's provider's host login, any kind:
 // projected on its own (the access token, never the refresh token), said
 // by kind and provider; the refresh loop keeps every projected one fresh;
@@ -111,18 +127,18 @@ func TestOpencodeAccounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Credentials[0].Account != "github-copilot" {
-		t.Fatalf("%+v", p.Credentials)
+	if got := accountsIn(p); got != "openai+ github-copilot groq+" && got != "github-copilot openai+ groq+" {
+		t.Fatalf("%s", got)
 	}
 	evs, _, err := ensure("o")
 	if err != nil {
 		t.Fatal(err)
 	}
 	msg := evs[len(evs)-1].Msg
-	if !strings.Contains(msg, "reusing the host OpenCode's ChatGPT sign-in (me@example.com)") || !strings.Contains(msg, "api.openai.com") || !strings.Contains(msg, "expires in 2 h") {
+	if !strings.Contains(msg, "reusing the host OpenCode's ") || !strings.Contains(msg, "ChatGPT sign-in (me@example.com)") || !strings.Contains(msg, "Groq API key") || strings.Count(msg, "reusing") != 1 || !strings.Contains(msg, "api.openai.com") || !strings.Contains(msg, "expires in 2 h") {
 		t.Errorf("message %q", msg)
 	}
-	for acct, want := range map[string]string{"github-copilot": "gho_FAKECOPILOT", "openai": "eyJFAKEACCESS"} {
+	for acct, want := range map[string]string{"github-copilot": "gho_FAKECOPILOT", "openai": "eyJFAKEACCESS", "groq": "gsk_FAKEKEY"} {
 		b, err := os.ReadFile(StoreFor(home, opencode.Adapter{}, acct).Token)
 		if err != nil || string(b) != want {
 			t.Errorf("%s: %q %v", acct, b, err)
@@ -134,7 +150,7 @@ func TestOpencodeAccounts(t *testing.T) {
 	}
 	filepath.WalkDir(home, func(path string, d os.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
-			if b, _ := os.ReadFile(path); strings.Contains(string(b), refresh) || strings.Contains(string(b), "gsk_FAKEKEY") {
+			if b, _ := os.ReadFile(path); strings.Contains(string(b), refresh) {
 				t.Errorf("%s holds a secret it shouldn't", path)
 			}
 		}

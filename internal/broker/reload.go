@@ -54,7 +54,10 @@ func (b *Broker) printOf(s *spec.Spec) string { return b.wantOf(s).print }
 
 // wanted is what a spec's spawn plan comes to: its fingerprint, and the
 // two labels that decide whether its VM can be reused (vmLabels).
-type wanted struct{ print, template, create string }
+type wanted struct {
+	print, template, create string
+	plan                    *spec.Plan
+}
 
 func (b *Broker) wantOf(s *spec.Spec) wanted {
 	if s == nil || !s.Local() {
@@ -68,7 +71,7 @@ func (b *Broker) wantOf(s *spec.Spec) wanted {
 }
 
 func wantedOf(p *spec.Plan) wanted {
-	return wanted{planPrint(p), p.Instance.Labels[spec.LabelTemplate], p.Instance.Labels[spec.LabelCreate]}
+	return wanted{planPrint(p), p.Instance.Labels[spec.LabelTemplate], p.Instance.Labels[spec.LabelCreate], p}
 }
 
 // specSummary is what a start's spec says that people care about when it
@@ -258,6 +261,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 	}
 
 	var ch MeshChange
+	var relogins []func()
 	b.mu.Lock()
 	old := b.cur.Load()
 	b.cur.Store(m)
@@ -317,6 +321,9 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		if stale, known := a.stale(); known && stale && !wasStale && !b.stoppedNow(a, now) {
 			ch.Stale = append(ch.Stale, r.addr)
 		}
+		if f := b.reloginLocked(a); f != nil {
+			relogins = append(relogins, f)
+		}
 	}
 	b.specs = specs
 	for addr := range b.specErrs {
@@ -352,6 +359,8 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		msg, a := "stale (spec changed): it runs the spec it started with; agentyard restart "+addr+" applies the new one", b.agents[addr]
 		if v := a.update(); v != "" && len(a.changes()) == 1 {
 			msg = "there's a newer " + adapterOf(a.want).Info().Label + ": it runs " + a.spawned.Version + "; agentyard restart " + addr + " starts it with " + v
+		} else if ls := loginWords(a.loginChanges()); len(ls) > 0 && len(ls) == len(a.changes()) {
+			msg = "the logins on this computer changed (" + strings.Join(ls, ", ") + "), and what it runs in was made for those before; agentyard restart " + addr + " starts it with them"
 		}
 		b.note(addr, progress.OpState, progress.StepState, msg, map[string]any{"change": "stale"})
 	}
@@ -373,6 +382,9 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 	}
 	b.mu.Unlock()
+	for _, f := range relogins {
+		go f()
+	}
 	for _, addr := range cancel {
 		_ = b.stopIf(addr, "removed", func(a *agent) bool { return a.removed && a.spawnCancel != nil })
 	}

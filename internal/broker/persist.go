@@ -104,6 +104,7 @@ type agentRecord struct {
 	Print   string       `json:"print,omitempty"`
 	Spawned *specSummary `json:"spawned,omitempty"`
 	Create  string       `json:"create,omitempty"`
+	Made    *madeFor     `json:"made,omitempty"` // the host logins it can be given
 	// Isolation is what that instance runs in: mesh.yaml may say another
 	// since, and its sandbox still has to go.
 	Isolation string `json:"isolation,omitempty"`
@@ -240,7 +241,7 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
-	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Made: a.made, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 	if a.worker == nil && !a.stoppedByUser {
 		rec.Back = a.relaunch && !a.spawning || a.spawning && b.closed && (a.cancelSpawn == "" || a.cancelSpawn == cancelRestart || a.cancelSpawn == cancelUp)
@@ -541,6 +542,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
 	a.spawnPrint, a.spawned, a.createdAs, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Isolation
+	a.made = rec.Made
 	a.forMessage, a.touched = rec.ForMessage, rec.Touched
 	maps.Copy(a.tabs, rec.Tabs)
 	if len(rec.Opened) > 0 {

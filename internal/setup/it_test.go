@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
@@ -48,10 +49,11 @@ func TestITRex(t *testing.T) {
 
 // TestITBrowser finds CEF's newest build and installs the built-in one into a
 // temporary home. AGENTYARD_BROWSER_TAR is a copy of that one's download for
-// this machine: only without it is it fetched (AGENTYARD_IT=1).
+// this machine: only without it is it fetched (AGENTYARD_IT=1). It stays in
+// AGENTYARD_BROWSER_HOME, for the checks that need an engine.
 func TestITBrowser(t *testing.T) {
 	tar := os.Getenv("AGENTYARD_BROWSER_TAR")
-	o := Options{Home: t.TempDir(), User: t.TempDir()}
+	o := Options{Home: cmp.Or(os.Getenv("AGENTYARD_BROWSER_HOME"), t.TempDir()), User: t.TempDir()}
 	if o.fill(); os.Getenv("AGENTYARD_IT") == "" && tar == "" || browserPlatforms[o.platform()] == "" {
 		t.Skip("AGENTYARD_IT=1, or AGENTYARD_BROWSER_TAR, on a computer that has the browser")
 	}
@@ -75,8 +77,11 @@ func TestITBrowser(t *testing.T) {
 	}
 	t.Logf("%s in %s; the newest is %s", BrowserVersion, time.Since(start).Round(time.Millisecond), r.Version)
 	engine := []string{"Chromium Embedded Framework", "Libraries", "Resources/Info.plist"}
-	if o.GOOS == "windows" {
+	switch o.GOOS {
+	case "windows":
 		engine = []string{"bootstrap.exe", "libcef.dll", "icudtl.dat", "resources.pak", "locales/en-US.pak"}
+	case "linux":
+		engine = []string{"libcef.so", "icudtl.dat", "resources.pak", "locales/en-US.pak"}
 	}
 	for _, f := range engine {
 		if _, err := os.Stat(filepath.Join(dir, browsercheck.Framework, f)); err != nil {

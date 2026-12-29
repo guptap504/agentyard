@@ -1,0 +1,109 @@
+name: Browser
+
+# The browser pane on x86-64 Linux: a real Chromium, installed as the app does,
+# in windows on a screen that sway keeps in memory. There's no GPU here.
+on:
+  push:
+    branches: [browser]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Browser (Linux, x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CGO_ENABLED: 0
+      HOME_OF: ${{ github.workspace }}/bin/home
+      AGENTYARD_BROWSER: ${{ github.workspace }}/bin/agentyard-browser
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: |
+            go.sum
+            desktop/go.sum
+
+      - name: What it needs
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libgtk-4-1 libnss3 libasound2t64 libgbm1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers sway xwayland dbus fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme >/dev/null
+          nproc; free -m | sed -n 2p; dpkg -l libgtk-4-1 sway | grep ^ii | cut -c1-70
+
+      - name: Build
+        run: |
+          mkdir -p bin pics
+          (cd desktop && go run ./packaging browser ../bin)
+          (cd desktop && go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check)
+
+      # Ubuntu 23.10 and later let only programs with a profile of AppArmor's
+      # make user namespaces, which Chromium's sandbox needs. The app gives the
+      # command for one: here it's run as it's given.
+      - name: Ubuntu's own rule, and the command that the app gives
+        run: |
+          echo "as the runner has it: $(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          if bin/agentyard-browser able >able.txt 2>&1; then echo "::error::it isn't refused"; exit 1; fi
+          cat able.txt
+          sed -n 's/.*An administrator can add this one: //p' able.txt >add.sh
+          test -s add.sh && bash add.sh
+          bin/agentyard-browser able && echo "it's allowed now"
+
+      - name: Install Chromium as the app does
+        run: |
+          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -v -run 'TestITBrowser$' ./internal/setup
+          F=$(echo "$HOME_OF"/runtime/browser/*/Chromium); du -sh "$F"; echo "FRAMEWORK=$F" >>"$GITHUB_ENV"
+
+      - name: A screen
+        run: |
+          export XDG_RUNTIME_DIR=/tmp/run WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman
+          mkdir -m 700 -p $XDG_RUNTIME_DIR
+          printf '%s\n' 'output HEADLESS-1 resolution 1280x900 position 0,0' 'output * bg #336699 solid_color' 'xwayland enable' 'default_border none' 'focus_follows_mouse no' 'for_window [title=".*"] floating enable' 'exec env > /tmp/run/env' >sway.conf
+          setsid dbus-run-session -- sway -c sway.conf >sway.log 2>&1 &
+          for i in $(seq 20); do test -s /tmp/run/env && break; sleep 1; done
+          cat sway.log | head -20
+          grep -E '^(WAYLAND_DISPLAY|DISPLAY|DBUS_SESSION_BUS_ADDRESS)=' /tmp/run/env >>"$GITHUB_ENV"
+          echo XDG_RUNTIME_DIR=/tmp/run >>"$GITHUB_ENV"; echo GDK_BACKEND=wayland >>"$GITHUB_ENV"
+
+      # One at a time: a window behind another isn't drawn.
+      - name: The browser's checks
+        run: |
+          for p in links text rest gestures system; do
+            mkdir -p pics/$p; echo "== $p"
+            CHECK_PART=$p timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" pics/$p 2>&1 || { echo "::error::part $p failed"; bad=1; }
+          done; exit ${bad:-0}
+
+      - name: An agent's pages
+        if: ${{ !cancelled() }}
+        run: cd desktop && go test -count=1 -tags e2e ./browser/drive
+
+      # What each gave is in the pictures too: a site may ask robots something.
+      - name: Four sites
+        if: ${{ !cancelled() }}
+        run: |
+          r() { n=$1; mkdir -p pics/$n; echo "== $n"; env "$2" CHECK_PART=pace timeout 110 bin/browser-check bin/agentyard-browser "$FRAMEWORK" pics/$n 2>&1 || { echo "::error::$n failed"; bad=1; }; }
+          r claymation CHECK_URL=https://github.com/fournarin/claymation
+          r youtube "CHECK_URL=https://www.youtube.com/results?search_query=big+buck+bunny"
+          r youtube-video "CHECK_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ"
+          r news "CHECK_URL=https://news.google.com/home?hl=en-US&gl=US&ceid=US:en"
+          r news-edge "CHECK_DRAG=https://news.google.com/home?hl=en-US&gl=US&ceid=US:en"
+          r maps "CHECK_MOVE=https://www.google.com/maps/@48.8584,2.2945,14z?hl=en"
+          exit ${bad:-0}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: browser-linux-amd64
+          path: |
+            pics
+            sway.log
+          retention-days: 7

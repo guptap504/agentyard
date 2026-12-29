@@ -3,6 +3,7 @@ package template
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -23,6 +25,7 @@ type fakeVM struct {
 	deletes []string
 	packs   atomic.Int32
 	failOn  string
+	stuck   int // so many starts get stuck
 	delay   time.Duration
 	windows bool // pack writes <out>.exe and <out>.exe.smolmachine, as smolvm does on Windows
 }
@@ -33,6 +36,10 @@ func (f *fakeVM) Command(_ context.Context, argv []string) ([]byte, error) {
 	f.mu.Unlock()
 	if f.failOn != "" && strings.Contains(strings.Join(argv, " "), f.failOn) {
 		return nil, errors.New("boom")
+	}
+	if argv[1] == "machine" && argv[2] == "start" && f.stuck > 0 {
+		f.stuck--
+		return nil, fmt.Errorf("slow: %w", driver.ErrStuck)
 	}
 	if argv[1] == "pack" {
 		time.Sleep(f.delay)
@@ -116,6 +123,30 @@ func TestBuild(t *testing.T) {
 	n := len(vm.calls)
 	if err := b.Build(ctx, tp); err != nil || len(vm.calls) != n {
 		t.Errorf("rebuild: %v, %d new calls", err, len(vm.calls)-n)
+	}
+}
+
+// A build machine that gets stuck is deleted and made anew, but not forever.
+func TestBuildAgainWhenStuck(t *testing.T) {
+	for stuck, ok := range map[int]bool{1: true, renewals: true, renewals + 1: false} {
+		tp := plan(t)
+		vm := &fakeVM{stuck: stuck}
+		err := (&Builder{VM: vm}).Build(context.Background(), tp)
+		if ok != (err == nil) || !ok && !errors.Is(err, driver.ErrStuck) {
+			t.Errorf("stuck %d times: %v", stuck, err)
+		}
+		made := 0
+		for _, c := range vm.calls {
+			if strings.HasPrefix(c, "machine create") {
+				made++
+			}
+		}
+		if want := min(stuck, renewals) + 1; made != want || len(vm.deletes) < want+1 {
+			t.Errorf("stuck %d times: made %d, deleted %d", stuck, made, len(vm.deletes))
+		}
+		if packs := vm.packs.Load(); ok != (packs == 1) {
+			t.Errorf("stuck %d times: packed %d times", stuck, packs)
+		}
 	}
 }
 

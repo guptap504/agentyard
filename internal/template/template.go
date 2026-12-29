@@ -338,6 +338,9 @@ func (b *Builder) command(ctx context.Context, argv []string, rep *progress.Repo
 	return out, err
 }
 
+// renewals is how often a build machine that got stuck is made anew.
+const renewals = 2
+
 func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 	dir := filepath.Dir(t.Path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -381,7 +384,8 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		}()
 	}
 	rep := progress.From(ctx)
-	for i, argv := range steps {
+	for i, renewed := 0, 0; i < len(steps); i++ {
+		argv := steps[i]
 		what := describe(argv)
 		if b.OnProgress != nil {
 			b.OnProgress(Progress{Hash: t.Hash, Step: i + 1, Of: len(steps), What: what})
@@ -389,7 +393,16 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		label := fmt.Sprintf("%d/%d %s", i+1, len(steps), what)
 		detail := map[string]any{"i": i + 1, "of": len(steps), "what": what}
 		rep.Start(progress.StepTemplateStep, label, detail)
-		if _, err := b.command(ctx, argv, rep); err != nil {
+		if _, err := b.command(ctx, argv, rep); errors.Is(err, driver.ErrStuck) && buildVM != "" && isCmd(argv, "machine", "start") && renewed < renewals {
+			// Killed, it may lose what init wrote: so a new one.
+			renewed++
+			rep.Info(progress.StepTemplate, fmt.Sprintf("the build machine got stuck: building it again (%d of %d)", renewed+1, renewals+1), nil)
+			if err := b.VM.Delete(ctx, buildVM); err != nil {
+				return err
+			}
+			i = slices.IndexFunc(steps, func(a []string) bool { return isCmd(a, "machine", "create") }) - 1
+			continue
+		} else if err != nil {
 			return fmt.Errorf("template %s, step %d (%s): %w", t.Hash, i+1, what, err)
 		}
 		rep.OK(progress.StepTemplateStep, label, detail)

@@ -249,8 +249,8 @@ func TestSmolvmHangs(t *testing.T) {
 // A start that never ends fails, with what smolvm said last, and leaves the
 // machine stopped; one that was cancelled, or failed, stays that.
 func TestStartHangs(t *testing.T) {
-	defer func(was time.Duration) { startTime = was }(startTime)
-	startTime = 50 * time.Millisecond
+	defer func(was tries) { startTries = was }(startTries)
+	startTries = tries{50 * time.Millisecond}
 	var ran []string
 	stopFails := false
 	c := &CLI{Run: func(ctx context.Context, args []string, _ []byte) ([]byte, []byte, int, error) {

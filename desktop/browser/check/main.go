@@ -106,7 +106,10 @@ func (p *seenPage) options(url string) app.PageOptions {
 			x.Page = adopt(x.options(url))
 			opened <- x
 		},
-		OnGone:  func(why string) { p.say("gone", why) },
+		OnGone: func(why string) {
+			p.say("gone", why)
+			fmt.Println("      gone:", why) // what fails after it fails for this
+		},
 		OnClose: func() { p.say("close", "") },
 		OnDownload: func(d app.Download) {
 			if d.Done || d.Err != "" {

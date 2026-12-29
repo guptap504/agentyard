@@ -436,6 +436,10 @@ func (e *engine) event(ev platform.SurfaceEvent) bool {
 	}()
 	defer e.ctx.enter()()
 	defer e.focusInput()
+	if ev.Kind == platform.KeyComes || ev.Kind == platform.KeyGoes { // (agentyard)
+		e.keyComes(ev)
+		return false
+	}
 	if e.zoomed() {
 		e.fromWindow(&ev)
 	}

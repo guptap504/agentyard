@@ -757,6 +757,11 @@ const (
 	// than an enclosing native sheet: WindowHandler.SurfaceEvent reports
 	// it, and changes nothing.
 	SurfaceScrollsAt
+	// KeyComes and KeyGoes report a key, by Key, PhysicalKey, Code, Mods
+	// and Repeat, before the input method sees it, which may keep it from
+	// the content (Linux). (agentyard)
+	KeyComes
+	KeyGoes
 )
 
 // EditCommands are the menu roles of edit commands, which native UI takes as

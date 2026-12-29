@@ -43,6 +43,8 @@
 | One read of the screen a frame | Every piece of a program's output had the view read the whole screen on the main thread: 2100 times a second for 60 frames under a burst. What comes after the first read waits for the frame, which starts with it | `plugins/terminal/view.go` (`View`, `lateRefresh`), `ui/tester_agentyard.go` (`Between`) | `TestOneRefreshAFrame` passes without it |
 | `Rest` | The view of a tab hidden with `Hidden` read its screen for every output too, for nobody | `plugins/terminal`: `terminal.go`, `view.go` | MyGo's view rests by itself while hidden |
 | `Boxes`, `PressAt`, `MenuPaths` | The monkey (`desktop/uitest/monkey`) presses everything there is, and checks what covers or cuts what | `ui/tester_agentyard.go`, a new file | MyGo's tester tells as much |
+| Keys before the input method (Linux) | GTK's input method has a key first, and gives its text later or not at all. A page in the browser is to hear of the key too, before its text: a text client may have `KeyComes` | `internal/platform/surface.go` (`KeyComes`, `KeyGoes`), `internal/linux/surface.go` (`comes`), `ui/input.go`, `ui/page_agentyard.go` | MyGo tells a text client of a key before its text |
+| `Context.RefreshRate` | The browser keeps its pages in step with the window's screen, whose rate only the frame clock knew | `ui/page_agentyard.go` | MyGo tells it |
 
 `agentyard_test.go`, `agentyard_linux_test.go`, `ui/agentyard_test.go`, `apptest/agentyard_test.go`, `cmd/mygo/agentyard_test.go`, `internal/update/agentyard_test.go`,`plugins/terminal/agentyard_test.go` and `internal/library/library_test.go` test them; the kitty cases are in `desktop/term/kitty`.
 

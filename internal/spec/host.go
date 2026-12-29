@@ -107,7 +107,7 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 	cont := hc.Continues
 
 	vars := []string{
-		HostSocketEnv + "=" + filepath.Join(env.Dir, "agents", s.Name+".sock"),
+		HostSocketEnv + "=" + s.hostSocket(env),
 		HostStateEnv + "=" + state,
 		"AGENTYARD_AGENT=" + s.Address(),
 		"COLORTERM=truecolor",
@@ -133,6 +133,11 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		}
 	}
 	launch := launchArgs(vars, p.HostEnv, s.Path, login, keep, hc.Launch.Argv)
+	if login != "" {
+		launch = s.startLaunch(launch, nil)
+	} else { // Windows, where only the start commands change the environment
+		launch = s.startLaunch(launch, []string{"--report", filepath.Join(state, LoginEnvReport), "--keep", strings.Join(keep, ",")})
+	}
 	session, window := s.RexSession(), "agent"
 	newArgs, winArgs := []string{"rex", "new", session, "--window", window, "--json"}, []string{"rex", "window", "new", "-s", session, window, "--json"}
 	if login != "" {
@@ -298,17 +303,53 @@ func guestLaunchAs(exe string, vars []string, envFile, dir, report, replace stri
 // LaunchFirst is argv, a window's command line with a guest launch in it, with
 // first run there right before the harness.
 func LaunchFirst(argv, first []string) []string {
-	for i := 0; i+1 < len(argv) && len(first) > 0; i++ {
+	var add []string
+	for _, a := range first {
+		add = append(add, "--first", a)
+	}
+	return launchWith(argv, add)
+}
+
+// launchWith is argv with flags given to the guest launch in it.
+func launchWith(argv, flags []string) []string {
+	for i := 0; i+1 < len(argv) && len(flags) > 0; i++ {
 		if argv[i] == "guest" && argv[i+1] == "launch" {
-			var add []string
-			for _, a := range first {
-				add = append(add, "--first", a)
-			}
-			return slices.Insert(slices.Clone(argv), i+2, add...)
+			return slices.Insert(slices.Clone(argv), i+2, flags...)
 		}
 	}
 	return argv
 }
+
+// Starts says whether the agent has start commands (shell_start:).
+func (s *Spec) Starts() bool { return s != nil && strings.TrimSpace(s.ShellStart) != "" }
+
+// startLaunch is argv, a guest launch, running the agent's start commands
+// first if it has any; more are flags it then needs too.
+func (s *Spec) startLaunch(argv, more []string) []string {
+	if !s.Starts() {
+		return argv
+	}
+	return launchWith(argv, append([]string{"--start"}, more...))
+}
+
+// StartTab is how a tab of an agent with start commands runs argv, or a
+// shell (`agentyard guest shell`, which gets them from the daemon, so
+// they're on no command line). A note is printed first. In a sandbox it's
+// what its exec runs; hostDir, for an unisolated agent, is where it starts
+// on this machine.
+func (s *Spec) StartTab(env Env, hostDir, note string, argv []string) []string {
+	out := []string{guestBinary, "guest", "shell", "--env", ReportDir}
+	if hostDir != "" {
+		out = []string{HostLauncher, "guest", "shell", "--sock", s.hostSocket(env), "--cd", hostDir}
+	}
+	if note != "" {
+		out = append(out, "--note", note)
+	}
+	return append(append(out, "--"), argv...)
+}
+
+// hostSocket is the agent's socket on this machine.
+func (s *Spec) hostSocket(env Env) string { return filepath.Join(env.Dir, "agents", s.Name+".sock") }
 
 // sandboxLaunch starts a sandbox's harness with what its login shell
 // sets up in /workspace, keeping the sandbox's own variables (vars, as

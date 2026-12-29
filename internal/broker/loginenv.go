@@ -31,6 +31,11 @@ func (b *Broker) loginEnvNote(a *agent) {
 		Changed int    `json:"changed"`
 		TookMS  int64  `json:"took_ms"`
 		Error   string `json:"error"`
+
+		Start *struct { // guest.StartReport
+			TookMS  int64  `json:"took_ms"`
+			Problem string `json:"problem"`
+		} `json:"start"`
 	}
 	if json.Unmarshal(raw, &r) != nil {
 		return
@@ -42,6 +47,14 @@ func (b *Broker) loginEnvNote(a *agent) {
 			op = progress.OpRecover
 		}
 		rep = progress.NewReporter(b.sink(), a.addr, op, b.clk.Now)
+	}
+	if st := r.Start; st != nil && st.Problem != "" {
+		rep.Warn(progress.StepEnv, "its start commands: "+st.Problem+" (they're in its settings; a restart runs them again)", map[string]any{"error": st.Problem})
+	} else if st != nil {
+		rep.Info(progress.StepEnv, fmt.Sprintf("ran its start commands (%d ms)", st.TookMS), map[string]any{"took_ms": st.TookMS})
+	}
+	if r.Shell == "" { // Windows: there's no login shell to tell of
+		return
 	}
 	whose, where := "your shell", a.spec.Path
 	if a.spec.Isolation != spec.IsolationNone {

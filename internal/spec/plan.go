@@ -140,6 +140,9 @@ type Plan struct {
 	// is relative to; Launch is its command line (the argv is in Rex).
 	HarnessHome string         `json:"-"`
 	Launch      harness.Launch `json:"-"`
+	// ShellStart are the agent's start commands, which its launch asks the
+	// daemon for: here only so that a change of them shows.
+	ShellStart string `json:"-"`
 	// Warnings are the harness's about this start: what to do before it
 	// fails for want of it (`agentyard spec`, the app's agent settings).
 	Warnings []string `json:"warnings,omitempty"`
@@ -604,7 +607,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			vmVars = append(vmVars, create[i+1])
 		}
 	}
-	hargv = sandboxLaunch(vmVars, "", hargv) // TERM and the like are kept anyway
+	hargv = s.startLaunch(sandboxLaunch(vmVars, "", hargv), nil) // TERM and the like are kept anyway
 	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
 	// in-VM Rex server, which runs it as agent (root's login shell).
 	exec := VMExec(vm, env.TZ, "", hargv)

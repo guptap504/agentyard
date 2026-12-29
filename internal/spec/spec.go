@@ -89,9 +89,12 @@ type Spec struct {
 	// for any other lifecycle.
 	Ephemeral *config.Ephemeral `json:"ephemeral,omitempty"`
 	// Task is the task a worker spec was made for (ForTask); "" otherwise.
-	Task        string            `json:"task,omitempty"`
-	IdleTimeout Duration          `json:"idle_timeout"`
-	Check       string            `json:"check,omitempty"` // the command that says if the project works
+	Task        string   `json:"task,omitempty"`
+	IdleTimeout Duration `json:"idle_timeout"`
+	Check       string   `json:"check,omitempty"` // the command that says if the project works
+	// ShellStart are the commands its shells, and the one its harness's
+	// environment comes from, run first, as the user wrote them.
+	ShellStart  string            `json:"shell_start,omitempty"`
 	Inbound     string            `json:"inbound"`
 	Approval    bool              `json:"approval_required"`
 	Auth        Auth              `json:"auth"`
@@ -531,6 +534,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	}
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))
 	s.Check = get(s, layers, "check", func(l *config.Layer) config.Opt[string] { return l.Check })
+	s.ShellStart = get(s, layers, "shell_start", func(l *config.Layer) config.Opt[string] { return l.ShellStart })
 	s.Inbound = get(s, layers, "inbound", func(l *config.Layer) config.Opt[string] { return l.Inbound })
 	s.Approval = get(s, layers, "approval_required", func(l *config.Layer) config.Opt[bool] { return l.ApprovalRequired })
 	auth := get(s, layers, "auth", func(l *config.Layer) config.Opt[config.Auth] { return l.Auth })

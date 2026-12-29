@@ -46,6 +46,10 @@ const (
 	MethodProgress = "progress" // notification, host → guest, for a pending request
 	MethodCancel   = "cancel"   // notification, guest → host: the caller gave up on a request
 
+	// MethodShellStart asks for the agent's own start commands (request,
+	// guest → host): agentyard guest shell and launch run them.
+	MethodShellStart = "shell_start"
+
 	MethodListPeers  = "a2a_list_peers"
 	MethodSendTask   = "a2a_send_task"
 	MethodGetTask    = "a2a_get_task"
@@ -174,7 +178,15 @@ func marshalOpt(v any) (json.RawMessage, error) {
 const (
 	RoleHook = "hook" // a hook relay: one connection per hook run
 	RoleMCP  = "mcp"  // the guest MCP shim: one long-lived connection, redialled on failure
+
+	RoleShell = "shell" // a shell or harness starting
 )
+
+// ShellStartResult answers MethodShellStart: the commands as the user wrote
+// them, for the shell they're run in ("" for none).
+type ShellStartResult struct {
+	Commands string `json:"commands,omitempty"`
+}
 
 // HelloParams opens every connection.
 type HelloParams struct {

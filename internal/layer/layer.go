@@ -478,6 +478,9 @@ echo "== layer ok: $(wc -l < /tmp/layer.want) paths, $(du -sh "$L" | cut -f1)"
 
 func shQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
+// ProfileHookFile is where the template has ProfileHook.
+const ProfileHookFile = "/etc/profile.d/agentyard-layers.sh"
+
 // ProfileHook is the template's /etc/profile.d script: login shells reset
 // PATH, so they put the agent's layers (AGENTYARD_PATH, set at create)
 // back in front, and the layers agentyard added by itself

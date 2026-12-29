@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,8 +20,12 @@ import (
 // startup files before a harness starts without them.
 const LoginEnvTimeout = 5 * time.Second
 
-// envOutVar names the file the shell's environment is dumped to.
-const envOutVar = "AGENTYARD_LOGIN_ENV_OUT"
+// envOutVar names the file the shell's environment is dumped to, and
+// statusVar is how the start commands went when they ran before it.
+const (
+	envOutVar = "AGENTYARD_LOGIN_ENV_OUT"
+	statusVar = "AGENTYARD_START_STATUS"
+)
 
 // LoginEnv is what the account's login shell ends up with in a folder: the
 // environment a terminal there would have.
@@ -29,6 +34,16 @@ type LoginEnv struct {
 	Hooks bool              // its prompt hooks ran too (direnv, mise…)
 	Env   map[string]string // the shell's environment, after its startup files
 	Took  time.Duration
+
+	Start  *StartReport      // how the start commands went; nil for none
+	Before map[string]string // the environment before them, when Env is what they left
+}
+
+// StartReport says how an agent's start commands went before its harness
+// started.
+type StartReport struct {
+	TookMS  int64  `json:"took_ms"`
+	Problem string `json:"problem,omitempty"` // what went wrong, for the user
 }
 
 // loginScript is what the shell runs once its startup files are read:
@@ -58,69 +73,163 @@ func loginScript(name string) (script string, hooks bool, ok bool) {
 // that asks something gets an end of file instead of the agent's window;
 // past timeout it's killed.
 func ReadLoginEnv(ctx context.Context, shell, dir, self string, base []string, timeout time.Duration) (*LoginEnv, error) {
+	return ReadStartedEnv(ctx, shell, dir, self, base, "", timeout)
+}
+
+// ReadStartedEnv is ReadLoginEnv after an agent's start commands ("" for
+// none): the shell runs them after its startup files, for up to
+// StartTimeout more. If they end the shell or take longer, the environment
+// is the one from before them.
+func ReadStartedEnv(ctx context.Context, shell, dir, self string, base []string, start string, timeout time.Duration) (*LoginEnv, error) {
 	name := filepath.Base(shell)
 	script, hooks, ok := loginScript(name)
 	if !ok {
 		return nil, fmt.Errorf("agentyard can't read %s's environment (it reads zsh, bash, fish and sh)", name)
 	}
-	f, err := os.CreateTemp("", "agentyard-login-env-*.json")
+	tmp, err := os.MkdirTemp("", "agentyard-login-env-")
 	if err != nil {
 		return nil, err
 	}
-	out := f.Name()
-	f.Close()
-	defer os.Remove(out)
+	defer os.RemoveAll(tmp)
+	out, started := filepath.Join(tmp, "env.json"), filepath.Join(tmp, "started.json")
+	if start != "" {
+		file := filepath.Join(tmp, "start-commands")
+		if err := os.WriteFile(file, []byte(strings.ReplaceAll(start, "\r\n", "\n")+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+		status := "$?"
+		if name == "fish" {
+			status = "$status"
+		}
+		script += "\n. " + shQuote(file) + " >" + shQuote(startLog(tmp)) + " 2>&1\n" +
+			statusVar + "=" + status + " " + envOutVar + "=" + shQuote(started) + ` "$AGENTYARD_SELF" guest login-env-dump`
+	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	start := time.Now()
+	go func() { // timeout for the startup files, then StartTimeout for the commands
+		limit := time.After(timeout)
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		for waiting := start != ""; ; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-limit:
+				cancel()
+			case <-tick.C:
+				if _, err := os.Stat(out); waiting && err == nil {
+					waiting, limit = false, time.After(StartTimeout)
+				}
+			}
+		}
+	}()
+	began := time.Now()
 	cmd := sys.CommandContext(ctx, shell, "-l", "-i", "-c", script)
 	cmd.Dir = dir
 	cmd.Env = append(append([]string{}, base...), envOutVar+"="+out, "AGENTYARD_SELF="+self)
 	// Its output goes to a file, not a pipe: a program a startup file
 	// leaves running (an ssh-agent) would hold a pipe open.
-	logf, err := os.CreateTemp("", "agentyard-login-shell-*.log")
+	logf, err := os.Create(shellLog(tmp))
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(logf.Name())
 	defer logf.Close()
 	cmd.Stdout, cmd.Stderr = logf, logf
 	detach(cmd) // stdin is /dev/null (os/exec's default for nil)
 	runErr := cmd.Run()
-	took := time.Since(start)
-	var tail tailBuffer
-	if b, err := os.ReadFile(logf.Name()); err == nil {
-		tail.Write(b)
-	}
-	if ctx.Err() == context.DeadlineExceeded {
+	took := time.Since(began)
+	if fi, err := os.Stat(out); err == nil {
+		took = fi.ModTime().Sub(began)
+	} else if ctx.Err() != nil {
 		return nil, fmt.Errorf("%s's startup files took more than %s", name, timeout)
 	}
-	b, err := os.ReadFile(out)
-	if err != nil || len(b) == 0 {
+	m, _, err := readDump(out)
+	if errors.Is(err, os.ErrNotExist) {
 		why := "it exited before its startup files finished"
 		if runErr != nil {
 			why += " (" + runErr.Error() + ")"
 		}
-		if last := tail.lastLine(); last != "" {
+		if last := lastOf(logf.Name()); last != "" {
 			why += ": " + last
 		}
 		return nil, errors.New(name + ": " + why)
 	}
-	var env []string
-	if err := json.Unmarshal(b, &env); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("%s: its environment didn't parse: %w", name, err)
 	}
-	m := make(map[string]string, len(env))
-	for _, kv := range env {
+	le := &LoginEnv{Shell: name, Hooks: hooks, Env: m, Took: took}
+	if start != "" {
+		le.Start = startReport(ctx, le, tmp, started, time.Since(began)-took)
+	}
+	return le, nil
+}
+
+// startLog is the file with what the start commands printed, and shellLog
+// the one with the shell's own output.
+func startLog(tmp string) string { return filepath.Join(tmp, "start.log") }
+func shellLog(tmp string) string { return filepath.Join(tmp, "shell.log") }
+
+// startReport says how the start commands went, and gives le the
+// environment they left, if they came to their end.
+func startReport(ctx context.Context, le *LoginEnv, tmp, dump string, took time.Duration) *StartReport {
+	r := &StartReport{TookMS: took.Milliseconds()}
+	m, status, err := readDump(dump)
+	switch {
+	case err == nil:
+		le.Before, le.Env = le.Env, m
+		if status == 0 {
+			return r
+		}
+		r.Problem = fmt.Sprintf("the last one failed (exit status %d)", status)
+	case ctx.Err() != nil:
+		r.Problem = fmt.Sprintf("they took more than %s, so they were stopped", StartTimeout)
+	default:
+		r.Problem = "they ended their shell"
+	}
+	last := lastOf(startLog(tmp))
+	if le.Shell == "fish" { // it says what's wrong in its own output, and then where
+		if b, _ := os.ReadFile(shellLog(tmp)); bytes.Contains(b, []byte("fish: ")) {
+			l, _, _ := bytes.Cut(b[bytes.LastIndex(b, []byte("fish: ")):], []byte("\n"))
+			last = strings.ToValidUTF8(string(l), "?")
+		}
+	}
+	if last != "" {
+		r.Problem += ": " + last
+	}
+	return r
+}
+
+// readDump reads what DumpLoginEnv wrote.
+func readDump(file string) (env map[string]string, status int, err error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, 0, err
+	}
+	var list []string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return nil, 0, err
+	}
+	m := make(map[string]string, len(list))
+	for _, kv := range list {
 		if k, v, ok := strings.Cut(kv, "="); ok && k != "" {
 			m[k] = v
 		}
 	}
-	for _, k := range []string{envOutVar, "AGENTYARD_SELF", "SHLVL", "PWD", "OLDPWD", "_"} {
+	status, _ = strconv.Atoi(m[statusVar])
+	for _, k := range []string{envOutVar, statusVar, "AGENTYARD_SELF", "SHLVL", "PWD", "OLDPWD", "_"} {
 		delete(m, k)
 	}
-	return &LoginEnv{Shell: name, Hooks: hooks, Env: m, Took: took}, nil
+	return m, status, nil
+}
+
+// lastOf is the last line of a log file.
+func lastOf(file string) string {
+	var tail tailBuffer
+	if b, err := os.ReadFile(file); err == nil {
+		tail.Write(b)
+	}
+	return strings.ToValidUTF8(tail.lastLine(), "?")
 }
 
 // DumpLoginEnv writes this process's environment, as JSON, to the file
@@ -134,7 +243,10 @@ func DumpLoginEnv() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, b, 0o600)
+	if err := os.WriteFile(out+".part", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(out+".part", out) // there once it's whole
 }
 
 // Merge is the environment a harness gets: the login shell's, with each
@@ -193,6 +305,8 @@ type LoginEnvReport struct {
 	Changed int    `json:"changed"`
 	TookMS  int64  `json:"took_ms"`
 	Error   string `json:"error,omitempty"`
+
+	Start *StartReport `json:"start,omitempty"`
 }
 
 // tailBuffer keeps the last 4 KB written to it.

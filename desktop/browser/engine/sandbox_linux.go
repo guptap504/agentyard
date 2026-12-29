@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Chromium shuts a page's process in with user namespaces, which some systems
@@ -25,7 +27,7 @@ func sandboxed() error {
 		return err
 	}
 	// Ubuntu lets it make one, but not do anything in it.
-	c := exec.Command(self, "nothing")
+	c := sys.Command(self, "nothing")
 	c.SysProcAttr = &syscall.SysProcAttr{
 		Cloneflags: syscall.CLONE_NEWUSER, Unshareflags: syscall.CLONE_NEWPID | syscall.CLONE_NEWNET,
 		UidMappings: []syscall.SysProcIDMap{{ContainerID: os.Getuid(), HostID: os.Getuid(), Size: 1}},

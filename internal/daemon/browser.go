@@ -13,7 +13,7 @@ import (
 )
 
 // browserRoom is the disk space that installing the browser needs: up to 145
-// MB to download, 400 unpacked.
+// MB to download, 435 unpacked.
 const browserRoom = disk.GB
 
 var errNoBrowserYet = errors.New("the browser isn't installed on this machine: opening its first page does that")

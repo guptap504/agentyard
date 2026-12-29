@@ -6,7 +6,7 @@
 //	agentyard-browser run   --framework DIR --data DIR --port NAME [--dark]
 //	agentyard-browser check --framework DIR --data DIR
 //
-// DIR is "Chromium Embedded Framework.framework", and where the profile is
+// DIR is Chromium's folder (internal/browsercheck's Framework), and where the profile is
 // (cookies, sign-ins, caches). check paints a page and ends, to tell whether
 // that Chromium works here.
 //

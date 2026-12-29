@@ -1118,7 +1118,7 @@ P7 ssh link               deferred until just before Phase 4
 - Harness and toolchains mounted read-only from host folders run at the same speed as on the VM's disk, and each is stored once.
 - OrbStack: faster, shares layers, but one kernel for every agent. Apple `container`: flattens images like smolvm, with no egress or credential support. Keep smolvm.
 
-#### P15: a browser pane with CEF (built on macOS arm64; Windows and Linux not yet)
+#### P15: a browser pane with CEF (built on macOS arm64 and Windows, where scrolling is still to be measured; Linux not yet)
 - **Question:** can agentyard show Chromium pages in its own window, from plain Go, with the engine downloaded and updated apart from releases?
 - **Shape that works:** an engine program of ours (Go, `CGO_ENABLED=0`, 5 MB) loads CEF through purego and runs apart from the app. The app shows its pages in a `ui.NativeView`. Struct offsets come from CEF's C headers through clang (`-fdump-record-layouts`), so one generator serves every platform.
 - **Versions:** built for CEF's stable API 14600, the same program ran on 156.0.34 and 156.0.35 with the interface's hash as published. Minimal builds: 105 MB to download on macOS arm64, 342 MB unpacked.
@@ -1154,7 +1154,14 @@ P7 ssh link               deferred until just before Phase 4
   - **Memory:** two agents with 8 pages of real sites took 973 MB; at scale 1 and 3 pages kept each, 625, and 450 after a rest.
   - **Not there:** camera, microphone, location, notifications; `mailto:` and other schemes; dragging out of a page; pinch zoom; spelling suggestions; VoiceOver; frames within a page for agents, and their uploads and downloads. A page put away loses its history and scroll position. An engine that passes its check and then fails in use doesn't fall back by itself. Cookies are protected by file permissions alone (mock keychain).
 - **Not tried:** copy and paste (it would replace the user's clipboard), Intel Macs, displays over 60 Hz, video calls, a signed app.
-- **Windows:** the sandbox needs CEF's `bootstrap.exe` with our engine as a DLL, which Go builds only with cgo. Try Go's `c-shared` with Zig as the C compiler, for the engine alone. Pages would go through DirectComposition, which `NativeView` takes.
+- **Windows** (built; tried on one laptop: Windows 11, Intel Iris Xe, its screen asleep all along):
+  - **Shape:** Chromium's sandbox needs a program of CEF's own, `bootstrap.exe`, which loads the DLL of its own name beside it and calls its `RunWinMain`. So the engine is a DLL there: Go's `c-shared` with Zig 0.17 as the C compiler, 3.4 MB, for this one library; the rest stays without cgo. `browsercheck.Start` puts a copy of both into the version's folder, named by what's in the DLL, so an app that's updated leaves alone what an earlier one still runs.
+  - **A helper may load no DLL from Go's threads** while packages are initialised: with `net` or `x/sys/windows` in the engine no page comes up (`TestNoNet`).
+  - **Pictures** are D3D11 textures shared between the processes and drawn by MyGo with the rest of the window, so no `NativeView`. The engine is told the window's GPU (`use-adapter-luid`), as one can't open another's.
+  - **Install:** 143 MB to download, 434 unpacked, 16 s to unpack and install on the laptop; its check takes 1.8 s the first time and 0.5–0.7 after. A `libcef.dll` that was cut off is refused with a reason ("not a valid Win32 application").
+  - **Checked:** the parts `links`, `text`, `rest`, `gestures` and `system` (a mouse's notch, letters of other layouts, AltGr, emoji, a dropped file, five display scales) pass, `links`, `rest` and `system` also after the last changes. The first page comes after 0.45–0.8 s (Mac 0.5). No helper ran with `no-sandbox`.
+  - **Learned:** CEF counts a touchpad's wheel in pixels and a mouse's in notches of 120; `KeyboardEvent.code` comes from the scan code; `SetChromeColorScheme` does nothing for off-screen pages, so the dark look is DevTools' `Emulation.setEmulatedMedia` with `force-dark-mode` for frames of other sites; `DwmFlush` waits until something changes, so refreshes come from `IDXGIOutput::WaitForVBlank`, which returns at once while the screen sleeps. Chromium also drops input on a page that has nothing to paint, ever.
+  - **Not measured yet**, as the screen was off: even scrolling, dragged edges, Google Maps and other real sites. Three clean runs in a row, the helpers' integrity levels, agents' pages with their proxy, memory, and a computer without a GPU are open too. The installed app itself never ran there.
 - **Linux:** MyGo's `NativeView` shows nothing there: it needs a patch, or drawing the page's picture in the window's own content.
 
 #### Gate: review the plan

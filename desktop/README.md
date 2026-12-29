@@ -27,8 +27,10 @@ go run ./packaging build -version 0.9.0 -platform darwin/arm64   # or all
 
 leaves the installers in `dist/release` (macOS needs a Mac, Windows `makensis`). With `AGENTYARD_SIGNING_KEY`, a base64 ed25519 seed, it signs the updates too; `.github/workflows/release.yml` does so for a tag `v<version>` and publishes the release.
 
+For Windows it also builds the browser's engine, the one part with cgo, and downloads Zig (pinned, 54 MB, into the user's cache) as its C compiler. `ZIG=<path>` uses one that's there.
+
 - The app reads `update-<platform>.json` of the repository's latest release, and takes only what the release key signed. Every other release there (the terminal's libraries) must be a pre-release, so that the latest is always the app's. Checking for pre-releases sees tags `v<number>…` alone.
-- The app's program is `agentyard-gui` and the command `agentyard` beside it, at the paths the app before 0.9.0 had: the daemon, agents and people's PATH use them. On macOS `agentyard-browser` is there too, which runs the browser pane's engine; the engine itself (Chromium, 100 MB) is downloaded when the browser is first used, into the agentyard home.
+- The app's program is `agentyard-gui` and the command `agentyard` beside it, at the paths the app before 0.9.0 had: the daemon, agents and people's PATH use them. On macOS and Windows `agentyard-browser` (`.dll` on Windows) is there too, which runs the browser pane's engine; the engine itself (Chromium, 100 to 145 MB) is downloaded when the browser is first used, into the agentyard home.
 - An update leaves the daemon and agents running; the new app's first start replaces the daemon. A version that ends before its window shows is undone at the next start.
 - macOS: without a Developer ID the signature is ad hoc, new with each version, so macOS asks again for Screen Recording and Accessibility after each update. `AGENTYARD_CODESIGN_IDENTITY` signs with a certificate instead; one that stays the same keeps them.
 - Windows: `packaging/windows/test.ps1` tests the setup and updates on a real PC, with what `test-build.sh` makes.

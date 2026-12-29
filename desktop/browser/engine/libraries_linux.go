@@ -137,6 +137,8 @@ func later(is map[string]string) bool {
 	return v == "" || len(v) > len(first) || len(v) == len(first) && v >= first
 }
 
+var errNotWhole = errors.New("libcef.so isn't whole")
+
 // needs are the libraries that one names. elf's own way needs a part of the
 // file that agentyard doesn't keep (setup's untar).
 func needs(file string) ([]string, error) {
@@ -145,9 +147,16 @@ func needs(file string) ([]string, error) {
 		return nil, err
 	}
 	defer f.Close()
+	is, err := os.Stat(file)
+	if err != nil {
+		return nil, err
+	}
 	var names []uint64
 	var table, size uint64
 	for _, p := range f.Progs {
+		if p.Off+p.Filesz > uint64(is.Size()) { // using what's missing would end the program without a word
+			return nil, errNotWhole
+		}
 		if p.Type != elf.PT_DYNAMIC {
 			continue
 		}
@@ -184,5 +193,5 @@ func needs(file string) ([]string, error) {
 		}
 		return out, nil
 	}
-	return nil, errors.New("libcef.so isn't whole")
+	return nil, errNotWhole
 }

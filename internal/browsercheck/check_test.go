@@ -37,7 +37,13 @@ func TestMain(m *testing.M) {
 	case "noisy":
 		fmt.Fprintln(os.Stderr, "[0101/INFO] hello")
 	case "fails":
-		fmt.Fprint(os.Stderr, "starting\nagentyard-browser: the page stayed blank\n\n")
+		fmt.Fprint(os.Stderr, "starting\nagentyard-browser: the page stayed blank\nmore noise\n\n")
+		os.Exit(1)
+	case "crashes":
+		fmt.Fprint(os.Stderr, "[0101/INFO] hello\nSIGTRAP: trace trap\nPC=0x1\n\ngoroutine 1:\nx.go:1\n")
+		os.Exit(2)
+	case "talks":
+		fmt.Fprint(os.Stderr, "something is\nwrong\n")
 		os.Exit(1)
 	case "silent":
 		os.Exit(3)
@@ -52,7 +58,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for how, want := range map[string]string{"works": "", "noisy": "", "fails": "the page stayed blank", "silent": "exit status 3", "hangs": "it didn't finish within 2s"} {
+	for how, want := range map[string]string{"works": "", "noisy": "", "fails": "the page stayed blank", "silent": "exit status 3", "crashes": "Chromium crashed (SIGTRAP: trace trap)", "talks": "wrong", "hangs": "it didn't finish within 2s"} {
 		t.Setenv("BROWSERCHECK_STANDIN", how)
 		o := Options{Program: self, Dir: "/runtime/browser/1.2.3", Data: filepath.Join(t.TempDir(), "data")}
 		if how == "hangs" {

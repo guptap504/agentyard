@@ -222,8 +222,8 @@ func (e *engine) check(done func(error)) {
 		}
 	}
 	look := func() {
-		if painted && titled {
-			end(nil)
+		if painted && titled { // Chromium ends itself if a page closes while it tells of it
+			e.post(func() { end(nil) })
 		}
 	}
 	e.painted = func() { painted = true; look() }

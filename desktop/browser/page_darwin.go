@@ -39,7 +39,7 @@ func (p *page) send(k wire.Command) {
 // shape is a command with the page's size.
 func (p *page) shape(do string) wire.Command {
 	k := command(do, p.id)
-	k.W, k.H, k.Scale, k.Hz = p.view.w, p.view.h, p.view.scale, p.view.hz
+	k.W, k.H, k.Scale = p.view.w, p.view.h, p.view.scale
 	return k
 }
 

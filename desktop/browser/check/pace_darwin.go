@@ -38,7 +38,8 @@ func wheel(p *seenPage, dy int32) {
 type seenAt struct {
 	at float64
 	y  int
-	w  int
+	w  int // twice its width
+	h  int
 	of []byte // some columns of it, with looks
 }
 
@@ -59,8 +60,9 @@ func watched(f func()) []seenAt {
 	var mu sync.Mutex
 	var got []seenAt
 	do(func() {
-		browser.Shown = func(s uintptr) {
+		browser.Shown = func(s uintptr, w, h int) {
 			at := now()
+			shownWidth = float64(w)
 			lock(s, 1, 0)
 			c := *(*[4]byte)(unsafe.Add(base(s), 16)) // BGRA, of the first line
 			var of []byte
@@ -75,7 +77,7 @@ func watched(f func()) []seenAt {
 			unlock(s, 1, 0)
 			n := func(b byte) int { return int(math.Round(float64(b) / 17)) }
 			mu.Lock()
-			got = append(got, seenAt{at, n(c[2])<<8 | n(c[1])<<4 | n(c[0]), int(width(s)), of})
+			got = append(got, seenAt{at, n(c[2])<<8 | n(c[1])<<4 | n(c[0]), 2 * w, h, of})
 			mu.Unlock()
 		}
 	})
@@ -124,6 +126,13 @@ func refreshes(f func()) (stop func() []float64) {
 // pace scrolls pages at one speed and tells how evenly they move, by the
 // screen's refreshes: what a picture between two of them showed isn't seen.
 func pace(u func(string) string, _, _ string) {
+	if url := os.Getenv("CHECK_DRAG"); url != "" {
+		if !strings.Contains(url, ":") {
+			url = u("/" + url)
+		}
+		drag(url)
+		return
+	}
 	if url := os.Getenv("CHECK_URL"); url != "" {
 		visit(url)
 		return
@@ -170,6 +179,82 @@ func slides(p *seenPage) {
 		fmt.Println("      ", strings.Join(at, ", "))
 	}
 }
+
+// drag has the window get larger and smaller as someone drags its corner, and
+// tells how far the page and its picture are behind the window at each of the
+// screen's refreshes.
+func drag(url string) {
+	p := open(url)
+	defer func() { do(p.Close) }()
+	check("it loads", func() bool { return p.at().Title != "" && !p.at().Loading }, func() string { return fmt.Sprintf("%+v", p.at()) })
+	time.Sleep(3 * time.Second)
+	held := true
+	do(func() { // as AppKit says in a drag
+		oc := dlopen("/usr/lib/libobjc.A.dylib")
+		replace, _ := purego.Dlsym(oc, "class_replaceMethod")
+		meta, _ := purego.Dlsym(oc, "object_getClass")
+		events, _, _ := purego.SyscallN(meta, uintptr(class("NSEvent")))
+		button := objc.NewIMP(func(id, objc.SEL) uint {
+			if held {
+				return 1
+			}
+			return 0
+		})
+		purego.SyscallN(replace, events, uintptr(sel("pressedMouseButtons")), uintptr(button), uintptr(unsafe.Pointer(&[]byte("Q@:\x00")[0])))
+		purego.SyscallN(replace, uintptr(class("NSView")), uintptr(sel("inLiveResize")), uintptr(objc.NewIMP(func(id, objc.SEL) bool { return held })), uintptr(unsafe.Pointer(&[]byte("B@:\x00")[0])))
+	})
+	const steps = 180
+	var room, off, gaps []float64
+	n, was := 0, 0.0
+
+	var stop func() []float64
+	got := watched(func() {
+		stop = refreshes(func() {
+			w := id(win.NativeHandle())
+			f := objc.Send[rect](w, sel("frame"))
+			if n > 0 && n <= steps { // what the last step came to
+				v := objc.Send[rect](viewOf(p), sel("bounds"))
+				room = append(room, math.Abs(f.W-100-v.W))
+				off = append(off, math.Abs(v.W-shownWidth))
+				gaps = append(gaps, (now()-was)*1000)
+			}
+			was = now()
+			if n++; n > steps {
+				held = false
+				return
+			}
+			by := 7.0
+			if n/45%2 == 1 {
+				by = -by
+			}
+			f.W, f.H, f.Y = f.W+by, f.H+by/2, f.Y-by/2
+			objc.Send[id](w, sel("setFrame:display:"), f, false)
+		})
+
+		time.Sleep(6 * time.Second)
+		stop()
+	})
+	for _, l := range [][]float64{room, off, gaps} {
+		slices.Sort(l)
+	}
+	q := func(l []float64, at float64) float64 { return l[int(at*float64(len(l)-1))] }
+	for _, x := range []struct {
+		what string
+		l    []float64
+	}{{"px the page is behind the window", room}, {"px its picture is off", off}, {"ms between steps", gaps}} {
+		fmt.Printf("      %s: middle %.0f, 90%% %.0f, most %.0f\n", x.what, q(x.l, .5), q(x.l, .9), q(x.l, 1))
+	}
+	var view, frame rect
+	do(func() {
+		view, frame = objc.Send[rect](viewOf(p), sel("bounds")), objc.Send[rect](id(win.NativeHandle()), sel("frame"))
+	})
+	last := got[len(got)-1]
+	fmt.Printf("      %d steps, %d pictures\n", len(gaps), len(got))
+	check("in the end the page fills its room", func() bool { return last.w/2 == int(view.W) && last.h == int(view.H) && frame.W-100 == view.W }, func() string { return fmt.Sprint(last.w/2, last.h, view, frame) })
+}
+
+// shownWidth is of the last picture; watched keeps it.
+var shownWidth float64
 
 const scrolls = 240
 

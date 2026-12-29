@@ -51,7 +51,6 @@ type view struct {
 
 	w, h  int
 	scale float64
-	hz    int
 	shown bool
 	awake bool // it paints though nobody sees it (page.Awake)
 	link  id   // CADisplayLink: the refreshes of the screen it's on
@@ -60,6 +59,9 @@ type view struct {
 	resized time.Time // when its room last changed
 	hold    time.Time // it's sliding until then
 	settled *time.Timer
+	fitting time.Time // it got a size then that no picture has yet
+	late    int       // sizes in a row that an edge that's dragged waited for in vain
+	waits   bool      // it does now
 
 	pictures map[int32]uintptr // by number
 	order    [2][]int32        // the page's and the list's, oldest first
@@ -102,7 +104,7 @@ func release(picture uintptr) {
 // newView makes the view, hidden until an element shows it.
 func newView(p *page) *view {
 	kitOnce.Do(register)
-	v := &view{p: p, w: 1000, h: 700, scale: 2, hz: 60, pictures: map[int32]uintptr{}}
+	v := &view{p: p, w: 1000, h: 700, scale: 2, pictures: map[int32]uintptr{}}
 	v.v = send(send(class("AgentyardPageView"), "alloc"), "init")
 	views[v.v] = v
 	send(v.v, "setWantsLayer:", true)
@@ -170,9 +172,9 @@ func still(f func()) {
 	send(class("CATransaction"), "commit")
 }
 
-// Shown hears each picture (an IOSurfaceRef) as it's shown, for checks
-// (browser/check).
-var Shown func(surface uintptr)
+// Shown hears each picture (an IOSurfaceRef) as it's shown, and the size it's
+// of, for checks (browser/check).
+var Shown func(surface uintptr, w, h int)
 
 // frame shows a picture; picture is new, or 0 for one that was given before.
 func (v *view) frame(f wire.Frame, picture uintptr) {
@@ -190,7 +192,7 @@ func (v *view) frame(f wire.Frame, picture uintptr) {
 		v.blank()
 		return
 	}
-	now := v.pictures[f.Picture]
+	now, late := v.pictures[f.Picture], false
 	still(func() {
 		switch f.Kind {
 		case wire.FramePage:
@@ -202,7 +204,11 @@ func (v *view) frame(f wire.Frame, picture uintptr) {
 			send(v.page, "setContents:", id(0))
 			send(v.page, "setContents:", id(now))
 			if Shown != nil {
-				Shown(now)
+				Shown(now, int(f.W), int(f.H))
+			}
+			if int(f.W) == v.w && int(f.H) == v.h && !v.fitting.IsZero() {
+				v.fitting, v.resized = time.Time{}, time.Now()
+				late = true
 			}
 		case wire.FramePopup:
 			if now == 0 {
@@ -217,6 +223,9 @@ func (v *view) frame(f wire.Frame, picture uintptr) {
 			send(v.list, "setContents:", id(0))
 		}
 	})
+	if late && !v.waits { // its room may have changed meanwhile
+		v.look()
+	}
 }
 
 // blank lets go of the pictures.
@@ -233,10 +242,6 @@ func (v *view) blank() {
 	v.order = [2][]int32{}
 }
 
-// unseenHz is how often a page that nobody sees paints, for an agent that
-// uses it.
-const unseenHz = 15
-
 // look tells the engine whether the page is seen, and how large.
 func (v *view) look() {
 	if v.p == nil {
@@ -246,19 +251,18 @@ func (v *view) look() {
 	const visible = 1 << 1 // NSWindowOcclusionStateVisible
 	seen := w != 0 && objc.Send[uint64](w, sel("occlusionState"))&visible != 0
 	shown := seen || v.awake
-	if !seen && v.awake && (v.hz != unseenHz || v.scale != 1) {
-		v.hz, v.scale = unseenHz, 1 // a quarter of the pixels
+	if !seen && v.awake && v.scale != 1 {
+		v.scale = 1 // a quarter of the pixels
 		v.p.send(v.p.shape(wire.Size))
 	}
 	if w != 0 && (seen || !v.awake) {
 		size := objc.Send[rect](v.v, sel("bounds"))
-		scale, hz := objc.Send[float64](w, sel("backingScaleFactor")), 60
-		if s := send(w, "screen"); s != 0 && has(s, "maximumFramesPerSecond") {
-			hz = max(30, int(objc.Send[int](s, sel("maximumFramesPerSecond"))))
-		}
-		if x, y := int(size.W), int(size.H); x > 0 && y > 0 && (x != v.w || y != v.h || scale != v.scale || hz != v.hz) && (scale != v.scale || hz != v.hz || v.fits()) {
-			v.w, v.h, v.scale, v.hz = x, y, scale, hz
+		scale := objc.Send[float64](w, sel("backingScaleFactor"))
+		if x, y := int(size.W), int(size.H); x > 0 && y > 0 && (scale != v.scale || (x != v.w || y != v.h) && v.fits()) {
+			v.w, v.h, v.scale = x, y, scale
+			v.fitting = time.Now()
 			v.p.send(v.p.shape(wire.Size))
+			v.together()
 		}
 	}
 	v.refresh(seen)
@@ -287,12 +291,41 @@ func (v *view) fits() bool {
 	now := time.Now()
 	first := now.Sub(v.resized) > slides && now.After(v.hold)
 	v.resized = now
-	if !v.shown || first || objc.Send[uint](class("NSEvent"), sel("pressedMouseButtons")) != 0 {
+	if first {
+		v.late = 0
+	}
+	if !v.shown || first || dragged() && (v.late < tooLate || now.Sub(v.fitting) > slides) { // to a slow page one at a time: more would only wait in line
 		return true
 	}
 	v.settle()
 	return false
 }
+
+func dragged() bool {
+	return objc.Send[uint](class("NSEvent"), sel("pressedMouseButtons")) != 0
+}
+
+// together has the edge that's dragged wait for the page's picture in the new
+// size, so that both change at the same refresh, as Chrome's do.
+func (v *view) together() {
+	if !v.shown || v.late >= tooLate || !dragged() {
+		return
+	}
+	v.waits = true
+	if v.p.on.await(patience, func() bool { return v.p == nil || v.fitting.IsZero() }) {
+		v.late = 0
+	} else {
+		v.late++
+	}
+	v.waits = false
+}
+
+// patience is how long an edge waits. A page that takes longer tooLate times
+// in a row follows the edge instead.
+const (
+	patience = 60 * time.Millisecond
+	tooLate  = 3
+)
 
 // settle looks at the size again once it's still.
 func (v *view) settle() {

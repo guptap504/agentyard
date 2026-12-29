@@ -20,9 +20,9 @@ type page struct {
 
 	w, h  int
 	scale float64
-	hz    int
 	shown bool
 	tick  time.Time // the last one
+	fresh time.Time // it got a size then that no picture has yet
 
 	state   wire.State
 	told    wire.State
@@ -52,9 +52,6 @@ func (p *page) dress(window, browser c.P) {
 	if p.w == 0 {
 		p.w, p.h, p.scale = 1000, 700, 2 // until it's shown
 	}
-	if p.hz == 0 {
-		p.hz = 60
-	}
 	c.Set(window, c.CefWindowInfo_WindowlessRenderingEnabled, int32(1))
 	c.Set(window, c.CefWindowInfo_SharedTextureEnabled, int32(1))
 	// Chromium's own timer drifts against the screen's refreshes, and where
@@ -62,7 +59,8 @@ func (p *page) dress(window, browser c.P) {
 	// paints when it's told to (paint).
 	c.Set(window, c.CefWindowInfo_ExternalBeginFrameEnabled, int32(1))
 	c.Set(window, c.CefWindowInfo_RuntimeStyle, int32(2)) // CEF_RUNTIME_STYLE_ALLOY: Chrome's own can't be painted off screen
-	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(p.hz))
+	// More than any screen's: paint sets the pace, and a limit only drops some.
+	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(240))
 	c.Set(browser, c.CefBrowserSettings_BackgroundColor, uint32(0xffffffff)) // pages take white for granted
 }
 
@@ -70,6 +68,17 @@ func (p *page) dress(window, browser c.P) {
 func (p *page) paint() {
 	p.tick = time.Now()
 	c.Call(p.host, c.CefBrowserHost_SendExternalBeginFrame)
+}
+
+// hurry has a page paint in a new size without waiting for the screen: it
+// takes a few steps to, and someone who drags the window's edge sees each.
+func (e *engine) hurry(p *page) {
+	if p.fresh.IsZero() || !p.shown || time.Since(p.fresh) > 200*time.Millisecond || e.byID[p.id] != p {
+		p.fresh = time.Time{}
+		return
+	}
+	p.paint()
+	time.AfterFunc(3*time.Millisecond, func() { e.post(func() { e.hurry(p) }) })
 }
 
 // unseen is how often a page paints that no screen's refresh does it for: an
@@ -203,7 +212,7 @@ func (e *engine) do(k wire.Command) {
 	switch k.Do {
 	case wire.Open:
 		if !e.quitting {
-			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, hz: k.Hz, own: k.Own}, k.Proxy)
+			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, own: k.Own}, k.Proxy)
 		}
 		return
 	case wire.Dark:
@@ -244,12 +253,14 @@ func (e *engine) do(k wire.Command) {
 			p.scale = k.Scale
 			c.Call(p.host, c.CefBrowserHost_NotifyScreenInfoChanged)
 		}
-		if k.Hz > 0 && k.Hz != p.hz {
-			p.hz = k.Hz
-			c.Call(p.host, c.CefBrowserHost_SetWindowlessFrameRate, uintptr(k.Hz))
-		}
 		p.w, p.h = k.W, k.H
 		c.Call(p.host, c.CefBrowserHost_WasResized)
+		if p.shown && p.fresh.IsZero() {
+			p.fresh = time.Now()
+			e.hurry(p)
+		} else if p.shown {
+			p.fresh = time.Now()
+		}
 	case wire.Tick:
 		if p.shown {
 			p.paint()

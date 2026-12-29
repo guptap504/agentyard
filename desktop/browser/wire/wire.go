@@ -14,7 +14,6 @@ type Command struct {
 	W     int     `json:",omitempty"`
 	H     int     `json:",omitempty"`
 	Scale float64 `json:",omitempty"` // pixels in a point
-	Hz    int     `json:",omitempty"` // the display's
 	// open: Own names whose page it is, if not the user's: it shares cookies
 	// and sign-ins with that one's others alone, until the engine ends, and
 	// reaches everything, this computer too, through Proxy

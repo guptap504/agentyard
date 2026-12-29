@@ -144,7 +144,7 @@ func (e *engine) start() error {
 	if err != nil {
 		return err
 	}
-	r := &process{e: e, more: make(chan struct{}, 1), done: make(chan struct{})}
+	r := &process{e: e, more: make(chan struct{}, 1), came: make(chan painted, 8), done: make(chan struct{})}
 	before := e.old
 	e.run = r
 	r.send(wire.Command{Do: wire.Dark, On: e.dark})
@@ -189,6 +189,7 @@ type process struct {
 	cmd   *exec.Cmd
 	dead  bool
 
+	came chan painted // for the main thread
 	done chan struct{}
 }
 
@@ -327,15 +328,45 @@ func (r *process) frames(port wire.Port) {
 		if err != nil {
 			return // closed
 		}
-		mygo.RunOnMain(func() {
-			p := r.e.pages[int(f.Page)]
-			if p == nil || p.on != r {
-				release(picture)
-				return
+		r.came <- painted{f, picture}
+		go mygo.RunOnMain(func() { // nothing if await took it
+			select {
+			case x := <-r.came:
+				r.paint(x)
+			default:
 			}
-			p.view.frame(f, picture)
 		})
 	}
+}
+
+type painted struct {
+	f       wire.Frame
+	picture uintptr
+}
+
+func (r *process) paint(x painted) {
+	p := r.e.pages[int(x.f.Page)]
+	if p == nil || p.on != r {
+		release(x.picture)
+		return
+	}
+	p.view.frame(x.f, x.picture)
+}
+
+// await shows what the engine paints until done, on the main thread, which
+// waits for it.
+func (r *process) await(most time.Duration, done func() bool) bool {
+	end := time.NewTimer(most)
+	defer end.Stop()
+	for !done() {
+		select {
+		case x := <-r.came:
+			r.paint(x)
+		case <-end.C:
+			return false
+		}
+	}
+	return true
 }
 
 // hear is an event, on the main thread.

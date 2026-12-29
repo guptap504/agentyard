@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -181,6 +182,9 @@ func (e *engine) render() c.P {
 		pic, fresh := p.of[kind].take(c.Get[c.P](info, c.CefAcceleratedPaintInfo_SharedTextureIoSurface))
 		w, h := call(gpu.width, pic.surface), call(gpu.height, pic.surface)
 		f := wire.Frame{Kind: kind, Picture: pic.number, W: int32(float64(w)/p.scale + .5), H: int32(float64(h)/p.scale + .5)}
+		if kind == wire.FramePage && int(f.W) == p.w && int(f.H) == p.h {
+			p.fresh = time.Time{}
+		}
 		if kind == wire.FramePopup {
 			f.X, f.Y = p.list[0], p.list[1]
 		}
@@ -352,7 +356,7 @@ func (e *engine) life() c.P {
 			return 1
 		}
 		e.made++
-		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, hz: p.hz, own: p.own}
+		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, own: p.own}
 		x.dress(window, settings)
 		e.coming = append(e.coming, x)
 		// Told once it's there (begin): the page keeps its opener, as signing

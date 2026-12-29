@@ -4,6 +4,8 @@ import (
 	"errors"
 
 	"github.com/ebitengine/purego"
+	c "github.com/guptap504/agentyard/desktop/browser/cef"
+	"github.com/guptap504/agentyard/desktop/browser/wire"
 )
 
 // What Chromium paints is in a surface of its own that it paints over soon
@@ -13,8 +15,22 @@ import (
 type picture struct {
 	surface uintptr // an IOSurfaceRef
 	texture id
+	w, h    int   // in pixels
 	number  int32 // what the app knows it by
+	fresh   bool  // the app hasn't it yet
 }
+
+// give is the surface, if the app hasn't it yet.
+func (p *picture) give() uintptr {
+	if !p.fresh {
+		return 0
+	}
+	p.fresh = false
+	return p.surface
+}
+
+// tell adds what the app needs of the picture beside its size: nothing here.
+func (p *picture) tell(*wire.Frame, float64) {}
 
 type pictures struct {
 	of   [3]picture
@@ -70,8 +86,10 @@ func texture(surface uintptr) id {
 	return send(gpu.device, "newTextureWithDescriptor:iosurface:plane:", d, surface, 0)
 }
 
-// take copies surface into the next picture. fresh: the app hasn't it yet.
-func (ps *pictures) take(surface uintptr) (p *picture, fresh bool) {
+// take copies what Chromium painted (cef_accelerated_paint_info_t) into the
+// next picture.
+func (ps *pictures) take(info c.P) (p *picture) {
+	surface := c.Get[uintptr](info, c.CefAcceleratedPaintInfo_SharedTextureIoSurface)
 	pooled(func() {
 		for range ps.of {
 			p = &ps.of[ps.next]
@@ -90,7 +108,7 @@ func (ps *pictures) take(surface uintptr) (p *picture, fresh bool) {
 			p.surface = call(gpu.create, uintptr(d))
 			p.texture = texture(p.surface)
 			gpu.numbers++
-			p.number, fresh = gpu.numbers, true
+			p.number, p.fresh, p.w, p.h = gpu.numbers, true, int(w), int(h)
 		}
 		from := texture(surface)
 		b := send(gpu.queue, "commandBuffer")
@@ -101,8 +119,11 @@ func (ps *pictures) take(surface uintptr) (p *picture, fresh bool) {
 		send(b, "waitUntilCompleted") // the surface is Chromium's again after this
 		send(from, "release")
 	})
-	return p, fresh
+	return p
 }
+
+// draw is for what Chromium paints without the GPU, which every Mac has.
+func (ps *pictures) draw(c.P, int, int) *picture { return nil }
 
 func (p *picture) free() {
 	if p.surface != 0 {

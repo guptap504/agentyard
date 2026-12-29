@@ -32,7 +32,10 @@ type Command struct {
 	Zoom   float64 `json:",omitempty"` // zoom: 1 is as made
 
 	// key: Char and Plain are what it types, with and without modifiers.
+	// Windows says a key as VK and, in Native, what its message has (lParam),
+	// and the text it types comes after it, a UTF-16 unit at a time (type).
 	Native int    `json:",omitempty"`
+	VK     int    `json:",omitempty"`
 	Char   uint16 `json:",omitempty"`
 	Plain  uint16 `json:",omitempty"`
 	Typed  bool   `json:",omitempty"` // it types text, not only presses
@@ -69,6 +72,7 @@ const (
 	Click    = "click"
 	Wheel    = "wheel"
 	Key      = "key"
+	Type     = "type"
 	Compose  = "compose"
 	Commit   = "commit"
 	Edit     = "edit"

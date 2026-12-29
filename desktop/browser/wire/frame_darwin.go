@@ -12,23 +12,6 @@ import (
 // name it makes up, which the engine looks up.
 type Port uint32
 
-// Frame says which picture shows a page now. A picture itself (an IOSurface,
-// which stays in the GPU's memory) is passed the first time it's used.
-type Frame struct {
-	Page    int32
-	Kind    int32 // FramePage…
-	Picture int32
-	// Where an open drop-down is, and either's size, in points.
-	X, Y, W, H int32
-}
-
-// Kinds of frame.
-const (
-	FramePage   = iota // the page
-	FramePopup         // its open drop-down list
-	FrameNoMore        // the list closed
-)
-
 var (
 	machMsg    func(m unsafe.Pointer, opt int32, send, rcv, name, timeout, notify uint32) int32
 	checkIn    func(bootstrap uint32, name string, port *uint32) int32

@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin || windows
 
 // Package cef calls the Chromium Embedded Framework's C API without cgo.
 // CEF's objects are structs of functions; layout_*.go has where each is.
@@ -11,8 +11,6 @@ package cef
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"unicode/utf16"
 	"unsafe"
@@ -33,15 +31,6 @@ var (
 	lib     uintptr
 	symbols sync.Map // by name: CEF calls back on threads of its own
 )
-
-func init() {
-	c, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
-	if err != nil {
-		panic(err)
-	}
-	purego.RegisterLibFunc(&calloc, c, "calloc")
-	purego.RegisterLibFunc(&free, c, "free")
-}
 
 // at is the field at off. The memory isn't Go's: the collector leaves it.
 func at[T any](p P, off uintptr) *T {
@@ -213,7 +202,7 @@ func Int(v int) uintptr { return uintptr(uint32(int32(v))) }
 func Fn(name string, args ...uintptr) uintptr {
 	a, ok := symbols.Load(name)
 	if !ok {
-		p, err := purego.Dlsym(lib, name)
+		p, err := symbol(lib, name)
 		if err != nil {
 			panic(err)
 		}
@@ -224,12 +213,6 @@ func Fn(name string, args ...uintptr) uintptr {
 	return r
 }
 
-func cString(s string) P {
-	b := calloc(uintptr(len(s)+1), 1)
-	copy(unsafe.Slice(at[byte](b, 0), len(s)), s)
-	return b
-}
-
 func fromC(p P) string {
 	n := uintptr(0)
 	for Get[byte](p, n) != 0 {
@@ -238,22 +221,10 @@ func fromC(p P) string {
 	return string(unsafe.Slice(at[byte](p, 0), n))
 }
 
-// MainArgs is the program's command line as CEF takes it.
-func MainArgs() P {
-	argv := calloc(uintptr(len(os.Args)+1), 8)
-	for i, a := range os.Args {
-		Set(argv, uintptr(i)*8, cString(a))
-	}
-	m := calloc(1, 16)
-	Set(m, 0, int32(len(os.Args)))
-	Set(m, 8, argv)
-	return m
-}
-
 // Load opens the framework and settles on API. Nothing else may be called
 // before. It returns the version of Chromium.
 func Load(framework string) (string, error) {
-	l, err := purego.Dlopen(filepath.Join(framework, "Chromium Embedded Framework"), purego.RTLD_NOW|purego.RTLD_LOCAL)
+	l, err := open(framework)
 	if err != nil {
 		return "", err
 	}
@@ -267,20 +238,3 @@ func Load(framework string) (string, error) {
 
 // Hash is the framework's hash of API, which differs when a struct does.
 func Hash() string { return fromC(Fn("cef_api_hash", API, 0)) }
-
-// Sandbox shuts the process in Chromium's sandbox. A helper calls it before
-// Load.
-func Sandbox(framework string) error {
-	l, err := purego.Dlopen(filepath.Join(framework, "Libraries", "libcef_sandbox.dylib"), purego.RTLD_NOW|purego.RTLD_LOCAL)
-	if err != nil {
-		return err
-	}
-	f, err := purego.Dlsym(l, "cef_sandbox_initialize")
-	if err != nil {
-		return err
-	}
-	if r, _, _ := purego.SyscallN(f, uintptr(len(os.Args)), Get[P](MainArgs(), 8)); r == 0 {
-		return fmt.Errorf("the sandbox didn't start")
-	}
-	return nil
-}

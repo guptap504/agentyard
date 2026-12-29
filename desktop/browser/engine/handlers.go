@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package main
 
 import (
@@ -171,30 +173,14 @@ func (e *engine) render() c.P {
 	})
 	c.On(h, c.CefRenderHandler_OnPaint, func(_, b c.P, kind int32, n uintptr, rects, pixels c.P, w, h int32) uintptr {
 		// Only where the GPU can't be used, which every Mac's can.
-		e.of(b)
+		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup {
+			e.came(p, kind, p.of[kind].draw(pixels, int(w), int(h)))
+		}
 		return 0
 	})
 	c.On(h, c.CefRenderHandler_OnAcceleratedPaint, func(_, b c.P, kind int32, n uintptr, rects, info c.P) uintptr {
-		p := e.of(b)
-		if p == nil || !p.shown || kind != wire.FramePage && kind != wire.FramePopup {
-			return 0
-		}
-		pic, fresh := p.of[kind].take(c.Get[c.P](info, c.CefAcceleratedPaintInfo_SharedTextureIoSurface))
-		w, h := call(gpu.width, pic.surface), call(gpu.height, pic.surface)
-		f := wire.Frame{Kind: kind, Picture: pic.number, W: int32(float64(w)/p.scale + .5), H: int32(float64(h)/p.scale + .5)}
-		if kind == wire.FramePage && int(f.W) == p.w && int(f.H) == p.h {
-			p.fresh = time.Time{}
-		}
-		if kind == wire.FramePopup {
-			f.X, f.Y = p.list[0], p.list[1]
-		}
-		give := uintptr(0)
-		if fresh {
-			give = pic.surface
-		}
-		e.show(p, f, give)
-		if e.painted != nil {
-			e.painted()
+		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup {
+			e.came(p, kind, p.of[kind].take(info))
 		}
 		return 0
 	})
@@ -219,9 +205,31 @@ func (e *engine) render() c.P {
 	return h
 }
 
+// came is when Chromium painted a page or its list; pic is what it copied.
+func (e *engine) came(p *page, kind int32, pic *picture) {
+	if pic == nil {
+		return
+	}
+	f := wire.Frame{Kind: kind, Picture: pic.number, W: int32(float64(pic.w)/p.scale + .5), H: int32(float64(pic.h)/p.scale + .5)}
+	pic.tell(&f, p.scale)
+	if kind == wire.FramePage && int(f.W) == p.w && int(f.H) == p.h {
+		p.fresh = time.Time{}
+	}
+	if kind == wire.FramePopup {
+		f.X, f.Y = p.list[0], p.list[1]
+	}
+	e.show(p, f, pic.give())
+	if e.painted != nil {
+		e.painted()
+	}
+}
+
+// nobody is for an engine without an app, that only checks.
+var nobody wire.Port
+
 // show sends a frame, unless the app is behind: the next one is newer.
 func (e *engine) show(p *page, f wire.Frame, picture uintptr) {
-	if e.app == 0 {
+	if e.app == nobody {
 		return
 	}
 	f.Page = int32(p.id)

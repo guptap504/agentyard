@@ -3,6 +3,9 @@
 //
 //	go run ./browser/cef/gen <CEF build> <api version> <clang target> <tag> <out.go>
 //
+// For Windows (x86_64-w64-windows-gnu) clang needs windows.h, which Zig has:
+// CPATH=<zig>/lib/libc/include/any-windows-any.
+//
 // CEF promises that a struct doesn't change within an API version, so this
 // runs again only for a newer one (cef.API) or another system.
 package main

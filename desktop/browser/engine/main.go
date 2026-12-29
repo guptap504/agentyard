@@ -20,7 +20,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"strings"
+	"path/filepath"
 )
 
 type options struct {
@@ -28,20 +28,17 @@ type options struct {
 	check                 bool
 }
 
-func main() {
-	for _, a := range os.Args[1:] {
-		if strings.HasPrefix(a, "--type=") {
-			os.Exit(helper())
-		}
-	}
-	o, err := parse(os.Args[1:])
+// begin runs the program, and returns its exit code.
+func begin(args []string) int {
+	o, err := parse(args)
 	if err == nil {
 		err = run(o)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "agentyard-browser:", err)
-		os.Exit(1)
+		return 1
 	}
+	return 0
 }
 
 func parse(args []string) (options, error) {
@@ -60,5 +57,11 @@ func parse(args []string) (options, error) {
 	if o.framework == "" || o.data == "" {
 		return o, errors.New("it needs --framework and --data")
 	}
-	return o, nil
+	for _, p := range []*string{&o.framework, &o.data} {
+		var err error
+		if *p, err = filepath.Abs(*p); err != nil {
+			return o, err
+		}
+	}
+	return o, os.MkdirAll(o.data, 0o700)
 }

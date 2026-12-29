@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package main
 
 import (
@@ -27,13 +29,7 @@ const (
 
 // helper runs one of Chromium's processes, and returns its exit code.
 func helper() int {
-	framework := ""
-	for _, a := range os.Args[1:] {
-		if v, ok := strings.CutPrefix(a, "--framework-dir-path="); ok {
-			framework = v
-		}
-	}
-	err := c.Sandbox(framework)
+	framework, err := shut()
 	if err == nil {
 		_, err = c.Load(framework)
 	}
@@ -43,7 +39,7 @@ func helper() int {
 	}
 	app := c.Handler(c.SizeofCefApp)
 	c.Gives(app, c.CefApp_GetRenderProcessHandler, watcher())
-	return int(int32(c.Fn("cef_execute_process", c.MainArgs(), app, 0)))
+	return int(int32(c.Fn("cef_execute_process", c.MainArgs(), app, sandbox())))
 }
 
 func watcher() c.P {

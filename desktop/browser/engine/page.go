@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package main
 
 import (
@@ -216,7 +218,7 @@ func (e *engine) do(k wire.Command) {
 		}
 		return
 	case wire.Dark:
-		look(k.On)
+		e.look(k.On)
 		return
 	case wire.Answer:
 		e.answer(k)
@@ -291,7 +293,7 @@ func (e *engine) do(k wire.Command) {
 		})
 	case wire.Tool:
 		e.tool(p, k)
-	case wire.Key:
+	case wire.Key, wire.Type:
 		if len(k.Commands) > 0 && k.On {
 			e.command(p, k)
 			return
@@ -301,16 +303,22 @@ func (e *engine) do(k wire.Command) {
 		c.Set(ev, c.CefKeyEvent_NativeKeyCode, int32(k.Native))
 		c.Set(ev, c.CefKeyEvent_Character, k.Char)
 		c.Set(ev, c.CefKeyEvent_UnmodifiedCharacter, k.Plain)
-		kinds := []int32{2} // KEYEVENT_KEYUP
-		if k.On {
-			kinds = []int32{0} // KEYEVENT_RAWKEYDOWN
-			if k.Typed {
-				kinds = append(kinds, 3) // KEYEVENT_CHAR
-			}
-		}
-		for _, x := range kinds {
-			c.Set(ev, c.CefKeyEvent_Type, x)
+		send := func(kind int32, vk int) {
+			c.Set(ev, c.CefKeyEvent_Type, kind)
+			c.Set(ev, c.CefKeyEvent_WindowsKeyCode, int32(vk))
 			c.Call(p.host, c.CefBrowserHost_SendKeyEvent, ev)
+		}
+		const rawDown, up, char = 0, 2, 3 // cef_key_event_type_t
+		switch {
+		case k.Do == wire.Type:
+			send(char, int(k.Char))
+		case !k.On:
+			send(up, k.VK)
+		default:
+			send(rawDown, k.VK)
+			if k.Typed {
+				send(char, int(k.Char))
+			}
 		}
 		c.Free(ev)
 	case wire.Compose:
@@ -377,6 +385,7 @@ func (e *engine) do(k wire.Command) {
 		w, b, at := c.New(c.SizeofCefWindowInfo), c.New(c.SizeofCefBrowserSettings), c.Zero(c.SizeofCefPoint)
 		c.SetString(w, c.CefWindowInfo_WindowName, "Developer tools")
 		c.Set(w, c.CefWindowInfo_Bounds, [4]int32{120, 120, 1000, 700})
+		framed(w)
 		c.Call(p.host, c.CefBrowserHost_ShowDevTools, w, 0, b, at)
 		c.Free(w)
 		c.Free(b)

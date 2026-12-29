@@ -39,9 +39,10 @@ func pooled(f func()) {
 // attentive keeps macOS from slowing this program down as one that's in the
 // background without a window (App Nap): its pages are in the app's. The Mac
 // may still sleep.
-func attentive() {
+func attentive() error {
 	const allowingSleep, latencyCritical = 0x00ffffff &^ (1 << 20), 0xff00000000
 	send(send(send(class("NSProcessInfo"), "processInfo"), "beginActivityWithOptions:reason:", uint64(allowingSleep|latencyCritical), text("web pages")), "retain")
+	return nil
 }
 
 // giving is what NSApp says is its current event, while a page is given one
@@ -110,7 +111,7 @@ func application() error {
 }
 
 // look makes pages that ask see a dark or a light system.
-func look(dark bool) {
+func (e *engine) look(dark bool) {
 	n := "NSAppearanceNameAqua"
 	if dark {
 		n = "NSAppearanceNameDarkAqua"

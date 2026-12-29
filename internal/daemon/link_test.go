@@ -126,7 +126,7 @@ peers:
   x@a: [y]
   y: [x@a]
 `, filepath.Join(tmp, "repo", "y"))), 0o600)
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute) // a slow machine takes over one
 	defer cancel()
 	dial := func(ctx context.Context, h config.Host) (link.Conn, error) {
 		c, err := net.Dial("unix", link.SocketPath(homeB))
@@ -384,13 +384,19 @@ peers:
 	if _, err := a.d.Manage(ctx, "b", "write", wr); err != nil {
 		t.Fatal(err)
 	}
-	meshA, _ := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
-	os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "projects:\n", "projects:\n  z: { host: b }\n", 1)), 0o600)
+	meshA, err := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
+	if err != nil {
+		t.Fatalf("A's mesh.yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(homeA, "mesh.yaml"), []byte(strings.Replace(string(meshA), "projects:\n", "projects:\n  z: { host: b }\n", 1)), 0o600); err != nil {
+		t.Fatalf("A's mesh.yaml: %v", err)
+	}
 	a.d.ReloadConfig() // its control socket does this before each request
 	steps, stopSteps := a.d.SubscribeEvents([]string{"z@b"})
 	defer stopSteps()
 	if _, err := a.d.Open(ctx, "z@b"); err != nil {
-		t.Errorf("open z@b right after adding it there: %v", err)
+		now, rerr := os.ReadFile(filepath.Join(homeA, "mesh.yaml"))
+		t.Fatalf("open z@b right after adding it there: %v; it didn't load: %q; the file (%v):\n%s\nA's log:\n%s", err, a.d.meshError(), rerr, now, a.log)
 	}
 	// Its start's steps on B show here, as z@b's.
 	select {

@@ -9,11 +9,19 @@ import (
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/guptap504/agentyard/internal/store"
 )
 
 // addUserPath adds the folder of an installed app's exe to the user's own
 // PATH, as the setup does at a first install.
 func addUserPath(exe string) error {
+	if _, ok := store.Current(); ok { // Windows did, with an alias
+		if store.AliasOn() {
+			return nil
+		}
+		return errors.New("Windows has it turned off: turn on agentyard.exe in Settings > Apps > Advanced app settings > App execution aliases")
+	}
 	if !strings.HasSuffix(strings.ToLower(exe), `\agentyard\app\agentyard.exe`) {
 		return errors.New("this app isn't installed: run its setup first")
 	}

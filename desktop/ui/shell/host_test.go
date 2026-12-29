@@ -18,7 +18,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	mygo.Use(native.UpdaterPlugin())
+	native.UseUpdater()
 	os.Exit(apptest.Run(m))
 }
 

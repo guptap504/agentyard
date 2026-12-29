@@ -33,12 +33,18 @@ func (d *daemon) stop() {
 		if on && !busy() {
 			d.phase.Set(asking)
 			d.lines.Set(nil)
+		} else if !on {
+			a.DeleteData.Set(false)
 		}
 	})
+	kept := "Their state is kept: they resume when started again."
+	if a.Update.Peek().Store {
+		kept = "Unless you delete it below, their state is kept: they resume when started again."
+	}
 	kit.Dialog{
 		Title: "Stop agentyard?",
 		Description: "Every agent on this machine stops with its VM or sandbox, then the daemon and agentyard's own Rex server, and the app quits. " +
-			"Their state is kept: they resume when started again. Quit, instead, leaves them running.",
+			kept + " Quit, instead, leaves them running.",
 		Width: 448,
 		Keep:  busy,
 		Body: func() {
@@ -55,7 +61,13 @@ func (d *daemon) stop() {
 				switch p {
 				case asking:
 					kit.Button(kit.Outline, kit.MD, nil, "Cancel", func() { a.StopAgentyard.Set(false) }).AutoFocus()
-					kit.Button(kit.Danger, kit.MD, nil, "Stop agentyard", d.stopNow)
+					ui.DynamicOn(a.DeleteData.Get, func(all bool) {
+						label := "Stop agentyard"
+						if all {
+							label = "Stop and delete its data"
+						}
+						kit.Button(kit.Danger, kit.MD, nil, label, d.stopNow)
+					})
 				case stopping, stopped:
 					if p == stopping { // it may hang
 						kit.Button(kit.Outline, kit.MD, nil, "Stop waiting", d.a.Core.StopWaiting)
@@ -94,6 +106,9 @@ func (d *daemon) whatStops() {
 	}
 	line(func() string { return failing(snap()) }, s.TextColor(kit.Amber))
 	line(func() string { return elsewhere(snap()) }, kit.Small)
+	if d.a.Update.Peek().Store { // its uninstall can't ask
+		kit.Checkbox(d.a.DeleteData, "Also delete agentyard's data", "Agents' history, the logins agentyard keeps, tasks and settings: they can't be brought back. Your projects stay. Windows' list of apps opens after, to uninstall agentyard.")
+	}
 }
 
 // stops is the stop under way, line by line.
@@ -120,7 +135,11 @@ func (d *daemon) stopNow() {
 	run := func() {
 		d.lines.Set(nil)
 		d.phase.Set(stopping)
-		app.Go(d.a, func() (struct{}, error) { return struct{}{}, d.a.Core.StopAgentyard() }, func(_ struct{}, err error) {
+		stop := d.a.Core.StopAgentyard
+		if d.a.DeleteData.Peek() {
+			stop = d.a.Core.StopAndDelete
+		}
+		app.Go(d.a, func() (struct{}, error) { return struct{}{}, stop() }, func(_ struct{}, err error) {
 			if err != nil {
 				d.notStopped(err.Error())
 				return

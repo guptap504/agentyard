@@ -1,0 +1,126 @@
+# test.ps1 -Old A.msix -New B.msix -Agent DIR: the Microsoft Store's package on
+# a real Windows. It installs A, starts the app, the command and an agent
+# without isolation, updates to B, which has a higher version, uninstalls it,
+# and does it again with agentyard's data deleted. DIR has the claude.exe of
+# standin/, which stands in for Claude Code.
+#
+# Only on a computer that's thrown away, as GitHub's: it trusts a certificate
+# made here (which takes an administrator), and uses the user's own home,
+# since Windows gives an app it opens none of this script's environment. It
+# refuses to run where there is an agentyard.
+param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Agent)
+$ErrorActionPreference = 'Stop'
+$Agent = (Resolve-Path $Agent).Path
+$yard = "$env:USERPROFILE\.agentyard"
+$copy = "$yard\app\agentyard.exe"
+$alias = "$env:LOCALAPPDATA\Microsoft\WindowsApps\agentyard.exe"
+[xml]$m = Get-Content "$PSScriptRoot\AppxManifest.xml"
+$name = $m.Package.Identity.Name
+$publisher = $m.Package.Identity.Publisher
+foreach ($p in $yard, $alias, "$env:LOCALAPPDATA\Programs\agentyard") {
+  if (Test-Path $p) { throw "$p exists: this PC has an agentyard. Run this on one without." }
+}
+if (Get-AppxPackage $name) { throw "$name is installed already" }
+$tmp = Join-Path $env:TEMP "agentyard-store-test-$PID"
+New-Item -ItemType Directory $tmp | Out-Null
+$noted = "$env:APPDATA\agentyard-store-test"
+$script:failed = 0
+
+function Check([string]$what, $ok) {
+  if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:failed++ }
+}
+function Wait-For([scriptblock]$ok, [int]$seconds) {
+  for ($i = 0; $i -lt $seconds; $i++) { if (& $ok) { return $true }; Start-Sleep 1 }
+  return [bool](& $ok)
+}
+function Pids([string]$exe, [string]$under, [string]$line) {
+  @(Get-CimInstance Win32_Process -Filter "Name='$exe'" | Where-Object { $_.ExecutablePath -like "$under\*" -and $_.CommandLine -match $line } | ForEach-Object { $_.ProcessId }) -join ' '
+}
+function Agents { Pids 'claude.exe' $Agent '' }
+function Daemon { Pids 'agentyard.exe' $yard ' daemon\s*$' }
+function App { Pids 'agentyard-gui.exe' "$env:ProgramFiles\WindowsApps" '' }
+function Version([string]$exe) { try { "$(& $exe version)" -replace '^agentyard\s+', '' } catch { '' } }
+function Open-App { Start-Process "shell:AppsFolder\$((Get-AppxPackage $name).PackageFamilyName)!App" }
+function Start-Agent {
+  New-Item -ItemType Directory -Force "$tmp\proj", $yard | Out-Null
+  Set-Content "$yard\mesh.yaml" "version: 1`nprojects:`n  proj:`n    path: '$tmp\proj'`n    isolation: none`n    auth: {claude: {api_key: 'env:AGENTYARD_TEST_KEY'}}"
+  # The first start sets the machine up, which downloads.
+  Start-Process $alias -ArgumentList 'up', 'proj' -WindowStyle Hidden
+  if (-not (Wait-For { Agents } 600)) {
+    Get-Content "$yard\agentyardd.log" -Tail 60 -ErrorAction SilentlyContinue
+    throw 'the agent did not start'
+  }
+  Start-Sleep 5
+}
+
+$cert = $null
+try {
+  # As the Store would, but trusted here alone.
+  $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName 'agentyard test' `
+    -CertStoreLocation 'Cert:\CurrentUser\My' -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
+  Export-Certificate $cert -FilePath "$tmp\test.cer" | Out-Null
+  Import-Certificate "$tmp\test.cer" -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+  $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
+  Copy-Item $Old "$tmp\old.msix"; Copy-Item $New "$tmp\new.msix"
+  foreach ($f in "$tmp\old.msix", "$tmp\new.msix") {
+    & $signtool.FullName sign /fd SHA256 /sha1 $cert.Thumbprint $f
+    if ($LASTEXITCODE) { throw "signtool ended with $LASTEXITCODE" }
+  }
+  $env:AGENTYARD_TEST_KEY = 'sk-fake-not-a-key'
+  $env:PATH = "$Agent;$env:PATH"
+
+  Add-AppxPackage "$tmp\old.msix"
+  $first = Get-AppxPackage $name
+  Check "installed: $($first.Version)" $first
+  Check 'the command is on the PATH' ((Test-Path $alias) -and (Get-Command agentyard.exe).Source -eq $alias)
+  $v1 = Version $alias
+  Check "which runs: $v1" ($v1 -and (Test-Path $copy) -and (Version $copy) -eq $v1)
+  & $alias no-such-command | Out-Null
+  Check 'and gives its exit code' ($LASTEXITCODE -ne 0)
+
+  Start-Agent
+  $agentPid = Agents; $daemonPid = Daemon
+  Check 'an agent runs, and one daemon, from the copy' ($agentPid -and $daemonPid -match '^\d+$')
+  # A packaged program's would be in the package's own folder instead.
+  Check "what it writes to AppData is where the user's programs see it" (Test-Path "$noted\ran")
+  Open-App
+  Check 'the app starts' (Wait-For { App } 60)
+  Start-Sleep 20
+  Check 'and stays' (App)
+  Check 'with the daemon that ran' ((Daemon) -eq $daemonPid)
+
+  Add-AppxPackage "$tmp\new.msix" -ForceApplicationShutdown
+  $second = Get-AppxPackage $name
+  Check "updated: $($second.Version)" ([version]$second.Version -gt [version]$first.Version)
+  Check 'the app is closed' (Wait-For { -not (App) } 30)
+  Check 'the agent and its daemon run on' ((Agents) -eq $agentPid -and (Daemon) -eq $daemonPid)
+  Check 'and their program is there' ((Version $copy) -eq $v1)
+  Open-App
+  Check 'the new version puts its daemon in place' (Wait-For { (Daemon) -match '^\d+$' -and (Daemon) -ne $daemonPid } 120)
+  $v2 = Version $copy
+  Check "at the same path: $v2" ($v2 -and $v2 -ne $v1 -and (Version $alias) -eq $v2)
+  Check 'the agent runs on' ((Agents) -eq $agentPid)
+
+  Remove-AppxPackage $second.PackageFullName
+  Check 'uninstalled: the app is closed, the command gone' ((Wait-For { -not (App) } 30) -and -not (Test-Path $alias))
+  Check 'the agent and the daemon stop by themselves' (Wait-For { -not ((Agents) -or (Daemon)) } 420)
+  Check "agentyard's data stays" (Test-Path "$yard\mesh.yaml")
+
+  # What the app's "Delete agentyard's data" does, without its window.
+  Add-AppxPackage "$tmp\new.msix"
+  Check 'installed again, the command works' ((Version $alias) -eq $v2)
+  Start-Agent
+  & $alias guest uninstall --purge
+  Check 'deleted: the data, with the agent and the daemon' (-not ((Agents) -or (Daemon) -or (Test-Path $yard)))
+} finally {
+  if ($script:failed) { Get-Content "$yard\agentyardd.log" -Tail 60 -ErrorAction SilentlyContinue }
+  Get-AppxPackage $name | Remove-AppxPackage -ErrorAction SilentlyContinue
+  foreach ($p in "$(Agents) $(Daemon)".Split(' ', [StringSplitOptions]::RemoveEmptyEntries)) { Stop-Process -Id $p -Force -ErrorAction SilentlyContinue }
+  if ($cert) {
+    Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)", "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
+  }
+  Start-Sleep 1
+  Remove-Item -Recurse -Force $tmp, $yard, $noted -ErrorAction SilentlyContinue # none was there before
+}
+if ($script:failed) { "$script:failed failed"; exit 1 }
+'all ok'

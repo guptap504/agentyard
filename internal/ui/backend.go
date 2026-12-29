@@ -60,6 +60,10 @@ type Backend interface {
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.
 	Down(ctx context.Context, say func(string)) error
+	// Purge is Down, by force where it's needed, and then removes this
+	// agentyard home: for an install whose uninstall can't (the Microsoft
+	// Store's).
+	Purge(ctx context.Context, say func(string)) error
 	RestartDaemon(ctx context.Context) (string, error) // agents keep running
 	// Recheck sets this machine up again (after an admin step), restarts
 	// the daemon, and says what changed.

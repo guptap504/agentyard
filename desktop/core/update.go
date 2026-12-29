@@ -28,9 +28,15 @@ import (
 //     the relaunch (Snapshot.Relaunch) in place of a daemon restart, which
 //     could only give the same daemon again.
 
+// One from the Microsoft Store leaves all of that to the Store, which closes
+// the app to update it. The daemon runs from a copy outside the package
+// (internal/store), so it and its agents run on, and the first start of the
+// new version replaces it as above.
+
 // UpdateInfo is the self-updater's state, in every snapshot.
 type UpdateInfo struct {
 	Current   string // this app's version
+	Store     bool   // the Microsoft Store updates this app: nothing below says anything
 	Available string // the newer version found, "" for none
 	// Installed: a newer version is in place; it runs once the app restarts.
 	Installed bool
@@ -164,8 +170,8 @@ func (c *Core) matchDaemon(ctx context.Context) {
 	}
 }
 
-// CheckForUpdates opens the updater's window, which checks now. It returns
-// at once.
+// CheckForUpdates opens the updater's window, which checks now, or the
+// Microsoft Store's updates. It returns at once.
 func (c *Core) CheckForUpdates() { c.sys.CheckForUpdates() }
 
 // SetAutoUpdate turns checking by itself, and installing what it finds

@@ -32,4 +32,5 @@ leaves the installers in `dist/release` (macOS needs a Mac, Windows `makensis`).
 - An update leaves the daemon and agents running; the new app's first start replaces the daemon. A version that ends before its window shows is undone at the next start.
 - macOS: without a Developer ID the signature is ad hoc, new with each version, so macOS asks again for Screen Recording and Accessibility after each update. `AGENTYARD_CODESIGN_IDENTITY` signs with a certificate instead; one that stays the same keeps them.
 - Windows: `packaging/windows/test.ps1` tests the setup and updates on a real PC, with what `test-build.sh` makes.
+- Microsoft Store: `go run ./packaging store -version 0.9.0` makes the package's folder in `dist/store`, and on Windows `packaging/windows/store/pack.ps1` the `.msix`; `test.ps1` beside it tests one. `.github/workflows/store.yml` does all of it for a tag. [docs/microsoft-store.md](../docs/microsoft-store.md) has the rest.
 - Linux: the AppImage installs itself in `~/.local/share/agentyard/app` and runs from there.

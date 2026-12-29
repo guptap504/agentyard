@@ -504,6 +504,14 @@ func (f *Fake) Down(ctx context.Context, say func(string)) error {
 	})
 }
 
+func (f *Fake) Purge(ctx context.Context, say func(string)) error {
+	return f.do(ctx, "Purge", "", func(*Mesh) error {
+		say("removed the home")
+		f.gone = true
+		return nil
+	})
+}
+
 func (f *Fake) RestartDaemon(ctx context.Context) (string, error) {
 	err := f.do(ctx, "RestartDaemon", "", func(m *Mesh) error {
 		m.Snap.DaemonOlder, f.gone = false, false

@@ -417,6 +417,30 @@ func (b *uiBackend) Down(ctx context.Context, say func(string)) error {
 	return stopAgentyard(ctx, b.env, nil, stopOptions{Timeout: 30 * time.Second}, say)
 }
 
+// Purge is guest uninstall --purge, for the app itself to do; the app quits
+// after.
+func (b *uiBackend) Purge(ctx context.Context, say func(string)) error {
+	if say == nil {
+		say = func(string) {}
+	}
+	if err := stopAgentyard(ctx, b.env, nil, stopOptions{Timeout: time.Minute, Force: true}, say); err != nil {
+		return err // it's still there to try again with
+	}
+	// The audit log is in the home, and isn't to be opened again meanwhile.
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
+	if b.db != nil {
+		b.db.Close()
+		b.db = nil
+	}
+	if err := purgeHome(b.env); err != nil {
+		return err
+	}
+	say("removed " + b.env.dir())
+	// The harnesses it installed for unisolated agents.
+	return os.RemoveAll(filepath.Join(b.env.UserHome, ".local", "share", "agentyard"))
+}
+
 // Look reads the agent's windows from its Rex server, and the end of one,
 // without starting or attaching to anything.
 func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (ui.Look, error) {

@@ -49,6 +49,7 @@ type Fake struct {
 	Settings []native.Permission // the pages OpenPrivacySettings opened
 
 	Undone      string // RolledBack's, once
+	Store       bool   // the Microsoft Store updates it
 	NoLid       bool   // HasLid says no
 	WatchErr    error
 	ShortcutErr error    // GlobalShortcut's
@@ -214,6 +215,8 @@ func (f *Fake) OpenPrivacySettings(p native.Permission) error {
 	f.Settings = append(f.Settings, p)
 	return nil
 }
+
+func (f *Fake) StoreUpdates() bool { return f.Store }
 
 func (f *Fake) CheckForUpdates() {
 	f.mu.Lock()

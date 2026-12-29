@@ -117,6 +117,9 @@ type Mac interface {
 // Updates is the app's self-updater: MyGo's updater plugin, with its own
 // window.
 type Updates interface {
+	// StoreUpdates: the Microsoft Store installed this app and updates it.
+	// Then CheckForUpdates opens the Store, and the rest says nothing.
+	StoreUpdates() bool
 	// CheckForUpdates opens the update window, which checks now, says how it
 	// went, and offers to install what it finds. It returns at once.
 	CheckForUpdates()

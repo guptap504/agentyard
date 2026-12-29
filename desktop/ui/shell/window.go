@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/updater"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/native"
@@ -233,7 +232,7 @@ func (h *Host) menu() *mygo.Menu {
 	var first *mygo.MenuItem
 	if mac {
 		first = &mygo.MenuItem{Label: "agentyard", Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout}, updater.MenuItem(), sep(), settings, awake, sep(), {Role: mygo.RoleServices}, sep(),
+			{Role: mygo.RoleAbout}, native.UpdateMenuItem(), sep(), settings, awake, sep(), {Role: mygo.RoleServices}, sep(),
 			{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide}, sep(), stop, {Role: mygo.RoleQuit}}}
 	} else {
 		first = &mygo.MenuItem{Label: "File", Submenu: []*mygo.MenuItem{settings, awake, sep(), stop, sep(),
@@ -246,7 +245,7 @@ func (h *Host) menu() *mygo.Menu {
 		// The stock Window menu binds Ctrl+W, which deletes a word in every
 		// shell: this one binds nothing.
 		window = &mygo.MenuItem{Label: "Window", Submenu: []*mygo.MenuItem{{Role: mygo.RoleMinimize}, {Role: mygo.RoleZoom}}}
-		help = append(help, updater.MenuItem(), sep(), &mygo.MenuItem{Label: "About agentyard", Click: h.run(func() { About(a) })})
+		help = append(help, native.UpdateMenuItem(), sep(), &mygo.MenuItem{Label: "About agentyard", Click: h.run(func() { About(a) })})
 	}
 	return mygo.NewMenu([]*mygo.MenuItem{
 		first,

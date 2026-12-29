@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/store"
 )
 
 // `agentyard guest uninstall [--list] [--purge] [--timeout D]` is the
@@ -142,20 +143,30 @@ type stopOptions struct {
 // machines keep running: their own daemons run them.
 func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOptions, say func(string)) error {
 	sayf := func(f string, a ...any) { say(fmt.Sprintf(f, a...)) }
-	dir := ""
+	var dirs []string // this install's
 	if o.App || o.Force {
 		if exe, err := selfExe(); err == nil {
 			if r, err := filepath.EvalSymlinks(exe); err == nil {
 				exe = r
 			}
-			dir = filepath.Dir(exe)
+			dirs = append(dirs, filepath.Dir(exe))
 		}
+		if _, ok := store.Current(); ok {
+			dirs = append(dirs, store.Dir(env.UserHome))
+		}
+	}
+	own := func() (out []ownProc) {
+		for _, d := range dirs {
+			ps, _ := ownProcesses(d)
+			out = append(out, ps...)
+		}
+		return out
 	}
 	var errs []error
 
 	// 1. The app first, so nothing starts the daemon again meanwhile.
-	if o.App && dir != "" {
-		for _, p := range appProcesses(dir) {
+	if o.App {
+		for _, p := range appProcesses(own()) {
 			if err := killProcess(p); err == nil {
 				sayf("quit the app (pid %d)", p)
 			}
@@ -238,10 +249,9 @@ func stopAgentyard(ctx context.Context, env Env, src registry.Source, o stopOpti
 
 	// 5. What's left of this install's processes (an unisolated agent's
 	// agentyard guest launch, a hook), so its files can go.
-	if o.Force && dir != "" {
-		ps, _ := ownProcesses(dir)
+	if o.Force {
 		var ended []int
-		for _, p := range ps {
+		for _, p := range own() {
 			if err := killProcess(p.PID); err == nil {
 				sayf("ended %s (pid %d)", p.Name, p.PID)
 				ended = append(ended, p.PID)
@@ -285,8 +295,7 @@ type ownProc struct {
 }
 
 // appProcesses are the app's pids among this install's processes.
-func appProcesses(dir string) []int {
-	ps, _ := ownProcesses(dir)
+func appProcesses(ps []ownProc) []int {
 	var out []int
 	for _, p := range ps {
 		if strings.HasPrefix(strings.ToLower(p.Name), "agentyard-gui") {

@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/plugins/permissionflow"
 	"github.com/egoist/mygo/plugins/updater"
 	mygoui "github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/internal/store"
 )
 
 // New is this machine's system. Dialogs show on the window parent gives (a
@@ -158,25 +159,78 @@ func (system) OpenPrivacySettings(p Permission) error {
 	return permissionflow.OpenSettings(q)
 }
 
-// UpdaterPlugin is the updater, for mygo.Use before the app runs.
-func UpdaterPlugin() mygo.Plugin {
-	return updater.New(updater.Options{Interval: 6 * time.Hour, OfferRelaunch: true})
+// UseUpdater has the app update itself, unless the Microsoft Store does it.
+// Before the app runs.
+func UseUpdater() {
+	if !inStore {
+		mygo.Use(updater.New(updater.Options{Interval: 6 * time.Hour, OfferRelaunch: true}))
+	}
 }
 
-func (system) CheckForUpdates()           { updater.CheckForUpdates() }
-func (system) AvailableUpdate() string    { return updater.AvailableVersion() }
-func (system) LastUpdateCheck() time.Time { return updater.LastCheck() }
+var _, inStore = store.Current()
+
+// UpdateMenuItem is the menu bar's "Check for Updates…".
+func UpdateMenuItem() *mygo.MenuItem {
+	if inStore {
+		return &mygo.MenuItem{Label: "Check for Updates…", Click: func(*mygo.MenuItem, *mygo.Window) { system{}.CheckForUpdates() }}
+	}
+	return updater.MenuItem()
+}
+
+func (system) StoreUpdates() bool { return inStore }
+
+func (system) CheckForUpdates() {
+	if inStore {
+		_ = mygo.Shell.OpenExternal("ms-windows-store://downloadsandupdates")
+		return
+	}
+	updater.CheckForUpdates()
+}
+
+func (system) AvailableUpdate() string {
+	if inStore {
+		return ""
+	}
+	return updater.AvailableVersion()
+}
+
+func (system) LastUpdateCheck() time.Time {
+	if inStore {
+		return time.Time{}
+	}
+	return updater.LastCheck()
+}
+
 func (system) AutoUpdate() (check, download bool) {
+	if inStore {
+		return false, false
+	}
 	return updater.AutomaticChecks(), updater.AutomaticDownloads()
 }
+
 func (system) SetAutoUpdate(check, download bool) {
-	updater.SetAutomaticChecks(check)
-	updater.SetAutomaticDownloads(download)
+	if !inStore {
+		updater.SetAutomaticChecks(check)
+		updater.SetAutomaticDownloads(download)
+	}
 }
-func (system) OnUpdateChange(fn func()) (off func())    { return updater.OnChange(fn) }
-func (system) OnUpdateInstalled(fn func()) (off func()) { return updater.OnInstalled(fn) }
-func (system) RolledBack() string                       { return mygo.Updater.RolledBack() }
-func (system) Relaunch()                                { mygo.App.Relaunch() }
+
+func (system) OnUpdateChange(fn func()) (off func()) {
+	if inStore {
+		return func() {}
+	}
+	return updater.OnChange(fn)
+}
+
+func (system) OnUpdateInstalled(fn func()) (off func()) {
+	if inStore {
+		return func() {}
+	}
+	return updater.OnInstalled(fn)
+}
+
+func (system) RolledBack() string { return mygo.Updater.RolledBack() }
+func (system) Relaunch()          { mygo.App.Relaunch() }
 
 // Quiet registers no system-wide shortcut and has no panel take the keyboard:
 // for the end-to-end tests' build. Set it before the app runs.

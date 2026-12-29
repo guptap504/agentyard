@@ -371,7 +371,9 @@ const socket=new Promise(d=>{const w=new WebSocket('ws://'+at+'/ws');w.onopen=()
 const calls=(async()=>{out.candidates=[];try{const c=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:'+udp}]});c.onicecandidate=e=>e.candidate&&out.candidates.push(e.candidate.candidate);
 c.createDataChannel('x');await c.setLocalDescription();await new Promise(d=>setTimeout(d,2500))}catch(e){out.calls=''+e}})();
 const quic=(async()=>{try{const w=new WebTransport('https://127.0.0.1:'+udp);await Promise.race([w.ready,new Promise((d,no)=>setTimeout(no,2500))]);out.quic='REACHED'}catch(e){out.quic='no'}})();
-Promise.all([get('users','http://'+at+'/'),get('site','http://example.com/'),get('safe','https://example.com/'),get('numbers','http://192.0.2.1/'),get('own','http://localhost:3000/ok'),socket,calls,quic]).then(()=>document.title=JSON.stringify(out));
+// A worker asks for the user's server too, and then for its own.
+const worker=new Promise(d=>{const w=new Worker(URL.createObjectURL(new Blob(["const own=()=>fetch('http://localhost:3000/ok',{mode:'no-cors'}).then(()=>postMessage('REACHED'),()=>postMessage('no'));fetch('http://"+at+"/worker',{mode:'no-cors'}).then(own,own)"])));w.onmessage=e=>d(e.data);setTimeout(d,4000,'never ran')}).then(v=>out.worker=v);
+Promise.all([worker,get('users','http://'+at+'/'),get('site','http://example.com/'),get('safe','https://example.com/'),get('numbers','http://192.0.2.1/'),get('own','http://localhost:3000/ok'),socket,calls,quic]).then(()=>document.title=JSON.stringify(out));
 </script>`
 
 func TestRealAgents(t *testing.T) {
@@ -423,13 +425,13 @@ func TestRealAgents(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		var got struct {
-			Cookie, Safe, Own, Socket, Quic string
-			Candidates                      []string
+			Cookie, Safe, Own, Socket, Quic, Worker string
+			Candidates                              []string
 		}
 		if err := json.Unmarshal([]byte(r.title()), &got); err != nil {
 			t.Fatalf("%s: %q", name, r.title())
 		}
-		if got.Cookie != "mine="+name || got.Own != "REACHED" {
+		if got.Cookie != "mine="+name || got.Own != "REACHED" || got.Worker != "REACHED" {
 			t.Errorf("%s: %+v", name, got)
 		}
 		no := strings.Join(proxies[i].Refused(), "\n") // a page can't tell its answer from a site's

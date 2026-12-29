@@ -1,0 +1,80 @@
+name: smolvm on Windows
+
+# A smolvm on GitHub's Windows: first one small microVM, then agentyard's own
+# check of a new version beside the one it ships (internal/smolvmcheck), which
+# is what each computer runs before its agents get a new one.
+on:
+  push:
+    branches: [browser]
+    paths: ['.github/workflows/smolvm-windows.yml', 'internal/smolvmcheck/**', 'internal/driver/smolvm/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smolvm-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: smolvm (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: 0
+      GH_TOKEN: ${{ github.token }}
+      OLD: 1.45.1
+      NEW: 1.46.2
+      SMOLVM_DATA_DIR: ${{ github.workspace }}\bin\data
+      AGENTYARD_IT_HOME: ${{ github.workspace }}\bin\home
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Can it run microVMs?
+        shell: pwsh
+        run: |
+          $o = Get-CimInstance Win32_OperatingSystem
+          "$($o.Caption) $($o.BuildNumber), $([int]($o.FreePhysicalMemory/1KB)) MB of memory free, $([Environment]::ProcessorCount) cores"
+          (Get-CimInstance Win32_Processor | Select-Object -First 1 | Format-List Name,VirtualizationFirmwareEnabled,VMMonitorModeExtensions,SecondLevelAddressTranslationExtensions | Out-String).Trim()
+          "hypervisor: $((Get-CimInstance Win32_ComputerSystem).HypervisorPresent)"
+          Get-WindowsOptionalFeature -Online | Where-Object FeatureName -Match 'Hyper|VirtualMachine' | ForEach-Object { "$($_.FeatureName): $($_.State)" }
+          Add-Type -Namespace W -Name H -MemberDefinition '[DllImport("WinHvPlatform.dll")] public static extern int WHvGetCapability(int c, out ulong b, uint n, out uint w);'
+          $b = [uint64]0; $w = [uint32]0
+          try { $r = [W.H]::WHvGetCapability(0, [ref]$b, 8, [ref]$w); "WHvGetCapability: 0x{0:x}, present {1}" -f $r, $b } catch { "no WinHvPlatform: $($_.Exception.InnerException.Message)" }
+
+      - name: Get smolvm
+        run: |
+          mkdir -p bin/data bin/home
+          for v in $OLD $NEW; do
+            f=smolvm-$v-windows-x86_64.zip
+            want=$(gh api repos/smol-machines/smolvm/releases/tags/v$v --jq ".assets[]|select(.name==\"$f\")|.digest")
+            curl -fsSL -o bin/$f https://github.com/smol-machines/smolvm/releases/download/v$v/$f
+            echo "${want#sha256:}  bin/$f" | sha256sum -c -
+            unzip -q bin/$f -d bin/smolvm-$v
+          done
+          exe() { echo "$(pwd -W)/$(find bin/smolvm-$1 -name smolvm.exe | head -1)"; }
+          "$(exe $NEW)" --version
+          echo "AGENTYARD_IT_SMOLVM=$(exe $OLD)" >>"$GITHUB_ENV"; echo "AGENTYARD_IT_SMOLVM_NEW=$(exe $NEW)" >>"$GITHUB_ENV"
+          cygpath -w "$(dirname "$(exe $NEW)")" >>"$GITHUB_PATH"
+
+      - name: A small microVM, in a folder of its own
+        run: |
+          smolvm --version; before=$(ls -A "$LOCALAPPDATA/smolvm" 2>/dev/null)
+          AGENTYARD_IT=1 timeout 420 go test -count=1 -v -run TestITMachineLifecycle ./internal/driver/smolvm; r=$?
+          echo "in its own folder:"; find bin/data -maxdepth 4 | head -30
+          test "$before" = "$(ls -A "$LOCALAPPDATA/smolvm" 2>/dev/null)" && echo "nothing in the user's" || { echo "::error::it wrote to the user's folder"; find "$LOCALAPPDATA/smolvm" -maxdepth 3 | head -30; r=1; }
+          exit $r
+
+      - name: An agent's sandbox
+        run: AGENTYARD_IT=1 timeout 900 go test -count=1 -v -run TestITBuildDefault ./internal/template
+
+      - name: agentyard's own check, of the new one beside the old one
+        run: AGENTYARD_IT=1 timeout 900 go test -count=1 -v -run TestITCheck ./internal/smolvmcheck

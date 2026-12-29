@@ -82,3 +82,5 @@ func threeFingers(p *seenPage, dx float64) { gesture{dx: dx}.give(p, "swipeWithE
 func allowSwipes() {
 	always("NSEvent", true, "isSwipeTrackingFromScrollEventsEnabled", "B@:", func(id, objc.SEL) bool { return true })
 }
+
+func off(*seenPage) float64 { return 5 }

@@ -1,4 +1,4 @@
-//go:build e2e && (darwin || windows)
+//go:build e2e && (darwin || windows || linux)
 
 package main
 

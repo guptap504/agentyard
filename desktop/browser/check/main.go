@@ -1,4 +1,4 @@
-//go:build e2e && (darwin || windows)
+//go:build e2e && (darwin || windows || linux)
 
 // Command check runs the browser pane's pages in the real engine, in a window
 // that takes no focus, against sites of its own, and checks what tests with a
@@ -333,6 +333,7 @@ func links(u func(string) string, _, dir string) {
 	p.title("a page opens", "one")
 	fmt.Println("      first page after", time.Since(begin).Round(time.Millisecond))
 	p.told("its icon", "icon", "PNG")
+	check("there's nothing to go back to", func() bool { return !p.at().Back && !p.at().Loading }, func() string { return fmt.Sprint(p.at()) })
 	check("it's painted", func() bool {
 		m := picture(win, filepath.Join(dir, "one.png"))
 		b := m.Bounds()

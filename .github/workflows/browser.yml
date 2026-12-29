@@ -6,6 +6,7 @@ name: Browser
 on:
   push:
     branches: [browser]
+    paths-ignore: ['.github/workflows/smolvm-windows.yml']
   workflow_dispatch:
 
 permissions:
@@ -13,7 +14,7 @@ permissions:
 
 concurrency:
   group: browser-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false # one that runs has its results
 
 jobs:
   linux:

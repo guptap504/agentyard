@@ -1,10 +1,13 @@
 package setup
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -36,16 +39,20 @@ var browserSums = map[string]string{
 	"darwin/arm64":  "0e5581353f2afa0dcc514a11e64a69e3b168da04d5e85d92b8c820b69847d6fd",
 	"darwin/amd64":  "a07feffbbd3ad136cdb3e088868ee222d852898b7d1c6c8165f4bb432fd0cc35",
 	"windows/amd64": "4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699",
+	"linux/arm64":   "0b846011517d8e712add0ecb2b5642c8bc23e10c0885c45eca78819a58e2a575",
+	"linux/amd64":   "97cfc0203daef493db706a177155d45ff086f6f34c6cf7dda9869c11f8cae663",
 }
 
 // browserPlatforms are the platforms that the browser pane is on, as CEF's
 // builds name them.
-var browserPlatforms = map[string]string{"darwin/arm64": "macosarm64", "darwin/amd64": "macosx64", "windows/amd64": "windows64"}
+var browserPlatforms = map[string]string{"darwin/arm64": "macosarm64", "darwin/amd64": "macosx64", "windows/amd64": "windows64",
+	"linux/arm64": "linuxarm64", "linux/amd64": "linux64"}
 
 const browserBuilds = "https://cef-builds.spotifycdn.com/"
 
-// browserSize is about what a build is to download, by GOOS.
-var browserSize = map[string]int64{"darwin": 117_400_000, "windows": 142_900_000}
+// browserSize is about what a build is to download.
+var browserSize = map[string]int64{"darwin/arm64": 117_400_000, "darwin/amd64": 117_400_000, "windows/amd64": 142_900_000,
+	"linux/arm64": 320_400_000, "linux/amd64": 262_400_000}
 
 // StepBrowser is its step in an install's progress.
 const StepBrowser = "browser"
@@ -192,7 +199,7 @@ func InstallBrowser(ctx context.Context, o Options, rep *progress.Reporter, vers
 	if sum == "" || build == "" || !toolVersionRE.MatchString(version) {
 		return "", fmt.Errorf("agentyard knows no browser %.80q", version)
 	}
-	a := asset{URL: browserURL(version, build, o.platform()), SHA: sum, Size: browserSize[o.GOOS]}
+	a := asset{URL: browserURL(version, build, o.platform()), SHA: sum, Size: browserSize[o.platform()]}
 	rep.Start(StepBrowser, "downloading the browser, Chromium "+version+" ("+mb(a.Size)+")", map[string]any{"url": a.URL})
 	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepBrowser, "downloading the browser", a.Size, nil))
 	if err != nil {
@@ -200,7 +207,7 @@ func InstallBrowser(ctx context.Context, o Options, rep *progress.Reporter, vers
 	}
 	defer os.Remove(file)
 	rep.Start(StepBrowser, "unpacking the browser", nil)
-	if err := untarXzWith(file, dir, func(name string) string { return browserKeeps(o.GOOS, name) }); err != nil {
+	if err := untarXzWith(file, dir, func(name string) string { return browserKeeps(o.GOOS, name) }, browserPart); err != nil {
 		return "", fmt.Errorf("unpacking the browser: %w", err)
 	}
 	if !dirExists(filepath.Join(dir, framework)) {
@@ -225,10 +232,44 @@ func browserKeeps(goos, name string) string {
 		if folder == "Release" && strings.HasPrefix(f, framework+"/") {
 			return filepath.FromSlash(f)
 		}
-	case (folder == "Release" || folder == "Resources") && f != "" && filepath.Ext(f) != ".lib" && f != "bootstrapc.exe": // what else is for building
+	case (folder == "Release" || folder == "Resources") && f != "" && filepath.Ext(f) != ".lib" && f != "bootstrapc.exe" && f != "chrome-sandbox": // what's for building, and what would have to be root's
 		return filepath.Join(framework, filepath.FromSlash(f))
 	}
 	return ""
+}
+
+// browserPart is what's kept of a file. Linux's library is 2.5 GB, of which 2.2
+// are names for debuggers behind what's ever loaded.
+func browserPart(rel string, r io.Reader) io.Reader {
+	if filepath.Base(rel) != "libcef.so" {
+		return r
+	}
+	return loaded(r)
+}
+
+// loaded is an ELF file up to the end of its last segment, without the sections
+// behind them. Another file is as it is.
+func loaded(r io.Reader) io.Reader {
+	le := binary.LittleEndian
+	const header, segment = 64, 56 // Elf64_Ehdr, Elf64_Phdr
+	b := make([]byte, header)
+	n, err := io.ReadFull(r, b)
+	if b = b[:n]; err != nil || string(b[:6]) != "\x7fELF\x02\x01" || le.Uint64(b[32:]) != header || le.Uint16(b[54:]) != segment { // 64 bits, little-endian; e_phoff, e_phentsize
+		return io.MultiReader(bytes.NewReader(b), r)
+	}
+	table := make([]byte, segment*int(le.Uint16(b[56:]))) // e_phnum
+	n, err = io.ReadFull(r, table)
+	b = append(b, table[:n]...)
+	if err != nil {
+		return io.MultiReader(bytes.NewReader(b), r)
+	}
+	end := uint64(len(b))
+	for p := table; len(p) > 0; p = p[segment:] {
+		end = max(end, le.Uint64(p[8:])+le.Uint64(p[32:])) // p_offset, p_filesz
+	}
+	clear(b[40:48]) // e_shoff
+	clear(b[60:64]) // e_shnum, e_shstrndx
+	return io.MultiReader(bytes.NewReader(b), io.LimitReader(r, int64(end)-int64(len(b))))
 }
 
 // RemoveBrowsers removes the versions in the home that aren't one of keep,

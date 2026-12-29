@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,15 @@ import (
 	"github.com/guptap504/agentyard/internal/testkit"
 )
 
+// itHome is for a real machine, of this computer's kind: the other tests say
+// another.
+func itHome(t *testing.T) string {
+	was := layer.GuestArch
+	t.Cleanup(func() { layer.GuestArch = was })
+	layer.GuestArch = func() string { return runtime.GOARCH }
+	return testkit.ITHome(t)
+}
+
 // TestITBuildDefault builds the built-in default template for real (about
 // a minute), unless the shared IT home has it already
 // (AGENTYARD_IT_REBUILD=1 forces a build), then checks an instance of it.
@@ -26,7 +36,7 @@ func TestITBuildDefault(t *testing.T) {
 	testkit.RequireIT(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	home := testkit.ITHome(t)
+	home := itHome(t)
 	m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  smtest-a-tpl: { path: "+t.TempDir()+" }\n"), "/home/me")
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +107,7 @@ func TestITRefresh(t *testing.T) {
 	testkit.RequireIT(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
-	home := testkit.ITHome(t)
+	home := itHome(t)
 	p := planIn(t, home)
 	vm := smolvm.New(home)
 	b := &Builder{VM: vm, Memory: sys.MemoryNow}

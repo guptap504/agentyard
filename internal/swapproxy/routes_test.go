@@ -118,8 +118,8 @@ func TestPrefixedPlaceholder(t *testing.T) {
 		t.Errorf("spliced: %d %q", code, body)
 	}
 
-	// The prefix is part of the binding: the same id with another prefix
-	// gets a new placeholder, and the old one stops working.
+	// The same id with another prefix gets a new placeholder; whoever runs
+	// with the old one goes on with it.
 	ph3, err := p.Bind("gh-login", "github_pat_", secret, []string{modelHost})
 	if err != nil || ph3 == ph || !strings.HasPrefix(ph3, "github_pat_smph") {
 		t.Fatalf("new prefix: %q %v", ph3, err)
@@ -127,8 +127,11 @@ func TestPrefixedPlaceholder(t *testing.T) {
 	if _, body := do(t, c, "GET", url, http.Header{"Authorization": {"token " + ph3}}, ""); body != modelHost+" auth=token "+real+" key=" {
 		t.Errorf("new prefix swap: %q", body)
 	}
-	if _, body := do(t, c, "GET", url, http.Header{"Authorization": {"token " + ph}}, ""); strings.Contains(body, "RealSecret") {
-		t.Errorf("an old placeholder still swapped: %q", body)
+	if _, body := do(t, c, "GET", url, http.Header{"Authorization": {"token " + ph}}, ""); body != modelHost+" auth=token "+real+" key=" {
+		t.Errorf("the placeholder from before: %q", body)
+	}
+	if again, _ := p.Bind("gh-login", "gho_", secret, []string{modelHost}); again != ph {
+		t.Errorf("back to the first prefix: %q, not %q", again, ph)
 	}
 	if l := logs.String(); strings.Contains(l, "RealSecret") || strings.Contains(l, "sk-real") {
 		t.Errorf("a secret in the log: %s", l)
@@ -275,8 +278,7 @@ func TestRoutes(t *testing.T) {
 		t.Errorf("merged routes: %d %q", code, body)
 	}
 
-	// Saved: a new daemon keeps the placeholder and its paths; other paths
-	// get a new placeholder.
+	// Saved: a new daemon keeps the placeholder and its paths.
 	cancel()
 	time.Sleep(50 * time.Millisecond)
 	var saved []Binding
@@ -296,8 +298,22 @@ func TestRoutes(t *testing.T) {
 	if code, body := do(t, c, "GET", "https://"+acctHost+"/internal/x", auth.Clone(), ""); code != 200 || !strings.Contains(body, real) {
 		t.Errorf("after restart, /internal/x: %d %q", code, body)
 	}
-	if ph3, _ := p2.BindRoutes("routed", "gho_", secret, []Route{{Host: acctHost, Paths: []string{"/other"}}}); ph3 == ph {
-		t.Error("new paths kept the placeholder")
+	// Another login of the same account, for other paths: what runs with the
+	// placeholder goes on, there and nowhere else.
+	if ph3, _ := p2.BindRoutes("routed", "gho_", secret, []Route{{Host: acctHost, Paths: []string{"/other"}}}); ph3 != ph {
+		t.Error("new paths took the placeholder from whoever runs with it")
+	}
+	if code, body := do(t, c, "GET", "https://"+acctHost+"/other", auth.Clone(), ""); code != 200 || !strings.Contains(body, real) {
+		t.Errorf("the new path: %d %q", code, body)
+	}
+	for _, u := range []string{acctHost + "/internal/x", modelHost + "/v1"} { // refused, or passed on as it is
+		if code, body := do(t, c, "GET", "https://"+u, auth.Clone(), ""); strings.Contains(body, real) {
+			t.Errorf("%s, no longer its: %d %q", u, code, body)
+		}
+	}
+	// Another file is another secret: nothing of before stands for it.
+	if ph4, _ := p2.BindRoutes("routed", "gho_", filepath.Join(dir, "another"), routes); ph4 == ph {
+		t.Error("another file kept the placeholder")
 	}
 	if l := logs.String(); strings.Contains(l, real) || !strings.Contains(l, "answered here") || !strings.Contains(l, "isn't for") {
 		t.Errorf("log: %s", l)
@@ -320,4 +336,44 @@ func TestBindHasNoPaths(t *testing.T) {
 	if !b.allows(anthropic, "/x/../y") || b.allows(google, "/") {
 		t.Error("allows without paths")
 	}
+}
+
+// A placeholder that was replaced (another kind of login, with another
+// prefix) stands for its account's login as it is now, in this daemon and the
+// next: only where that one may go, and it's never in an answer.
+func TestEarlierPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	const real = "real-second-login-77"
+	secret := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(secret, []byte(real), 0o600)
+	up, roots := upstream(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	p := start(t, ctx, dir, up, roots)
+	key, err := p.BindRoutes("acct", "sk-", secret, []Route{{Host: acctHost}, {Host: modelHost}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	signIn, err := p.BindRoutes("acct", "", secret, []Route{{Host: acctHost, Paths: []string{"/api"}}})
+	if err != nil || signIn == key {
+		t.Fatalf("%q %v", signIn, err)
+	}
+	look := func(p *Proxy, when string) {
+		t.Helper()
+		c := client(t, p, roots)
+		for _, ph := range []string{key, signIn} {
+			h := http.Header{"Authorization": {"Bearer " + ph}}
+			if code, body := do(t, c, "GET", "https://"+acctHost+"/api/x", h.Clone(), ""); code != 200 || !strings.Contains(body, real) {
+				t.Errorf("%s: /api: %d %q", when, code, body)
+			}
+			for _, u := range []string{acctHost + "/token", modelHost + "/v1"} {
+				if code, body := do(t, c, "GET", "https://"+u, h.Clone(), ""); strings.Contains(body, real) {
+					t.Errorf("%s: %s: %d %q", when, u, code, body)
+				}
+			}
+		}
+	}
+	look(p, "at once")
+	cancel()
+	time.Sleep(50 * time.Millisecond)
+	look(start(t, t.Context(), dir, up, roots), "after a restart")
 }

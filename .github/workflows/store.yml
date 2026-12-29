@@ -10,8 +10,6 @@ name: Microsoft Store
 on:
   push:
     tags: ['v*.*.*', '!v*-*']
-    # TEMPORARY: tests this branch; it goes before the merge.
-    branches: [store]
   # Run by hand, it makes and tests the package, and uploads nothing.
   workflow_dispatch:
     inputs:

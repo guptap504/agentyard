@@ -77,6 +77,7 @@ var (
 		"leave":   func(a func(bool, string, string)) { a(true, "", "") },
 	}
 	upload string
+	data   string // the engine's
 )
 
 func (p *seenPage) options(url string) app.PageOptions {
@@ -108,7 +109,8 @@ func (p *seenPage) options(url string) app.PageOptions {
 		},
 		OnGone: func(why string) {
 			p.say("gone", why)
-			fmt.Println("      gone:", why) // what fails after it fails for this
+			b, _ := os.ReadFile(filepath.Join(data, "log.txt"))
+			fmt.Printf("      gone: %s\n%s", why, b[max(0, len(b)-3000):]) // what fails after it fails for this
 		},
 		OnClose: func() { p.say("close", "") },
 		OnDownload: func(d app.Download) {
@@ -201,7 +203,8 @@ func main() {
 		os.Exit(2)
 	}
 	program, framework, dir := os.Args[1], os.Args[2], os.Args[3]
-	data, err := os.MkdirTemp("", "ay-browser-")
+	var err error
+	data, err = os.MkdirTemp("", "ay-browser-")
 	if err != nil {
 		panic(err)
 	}

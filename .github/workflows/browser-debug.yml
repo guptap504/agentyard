@@ -57,19 +57,13 @@ jobs:
         run: |
           set +e; mkdir -p out pics; cp bin/agentyard-browser.dll out/
           cdb='/c/Program Files (x86)/Windows Kits/10/Debuggers/x64/cdb.exe'
-          for i in 1 2 3 4 5 6; do
+          for i in 1 2 3 4; do
             for p in gestures system text; do
               CHECK_PART=$p timeout 170 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics" >o.txt 2>&1 &
-              wait; echo "$i $p: $(grep -c '^ok' o.txt) ok, $(grep -c '^FAIL' o.txt) failed"; grep -v '^ok' o.txt | head -6 | cut -c1-260
+              wait; echo "$i $p: $(grep -c '^ok' o.txt) ok, $(grep -c '^FAIL' o.txt) failed"; grep -v '^ok' o.txt | grep -v '^FAIL' | cut -c1-400 | head -40
             done
           done
           ls -la /d/dumps
-          for d in $(ls /d/dumps/*.dmp | head -4); do
-            f="out/$(basename "$d").txt"
-            MSYS2_ARG_CONV_EXCL='*' timeout 200 "$cdb" -z "$(cygpath -w "$d")" -y 'srv*D:\sym*https://msdl.microsoft.com/download/symbols' -c '.ecxr;r;kn 60;lm;q' </dev/null >"$f" 2>&1
-            echo "==== $d"; grep -a -A70 'ExceptionAddress\|^rax=' "$f" | cut -c1-200 | head -110
-          done
-          powershell -NoProfile -Command "Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='Application Error'} -MaxEvents 6 | % { \$_.Message }"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

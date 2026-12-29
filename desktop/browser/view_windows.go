@@ -176,6 +176,7 @@ func (v *view) takesFiles(el ui.Element) {
 func (v *view) dragged(_ transfer.Offer, over bool) {
 	if over {
 		v.drags.files = []string{`C:\file`}
+		underPointer(v)
 		v.drag("enter")
 		v.follow()
 	} else if v.drags.files != nil {
@@ -188,6 +189,7 @@ func (v *view) follow() {
 	if v.drags.files == nil || v.c == nil {
 		return
 	}
+	underPointer(v)
 	v.drag("over")
 	v.c.After(30*time.Millisecond, v.follow)
 }
@@ -199,6 +201,7 @@ func (v *view) dropped(d transfer.Drop) {
 		return
 	}
 	v.drags.files = files
+	underPointer(v)
 	v.drag("enter")
 	v.drag("over")
 	v.drags.files = nil

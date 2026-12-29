@@ -88,7 +88,7 @@ func (p *seenPage) options(url string) app.PageOptions {
 			if p.state = s; os.Getenv("CHECK_TRACE") != "" {
 				fmt.Printf("      %+v\n", s)
 			}
-			if !s.Loading && s.Error == "" && s.Title != "" && (len(p.been) == 0 || p.been[len(p.been)-1] != s.URL) {
+			if strings.HasPrefix(s.URL, "http") && !s.Loading && s.Error == "" && s.Title != "" && (len(p.been) == 0 || p.been[len(p.been)-1] != s.URL) {
 				p.been = append(p.been, s.URL)
 			}
 		},

@@ -123,6 +123,10 @@ func drag(url, dir string) {
 		time.Sleep(6 * time.Second)
 		stop()
 	})
+	if len(gaps) == 0 || len(got) == 0 {
+		check("the window is dragged", func() bool { return false }, func() string { return fmt.Sprintf("%d steps, %d pictures", len(gaps), len(got)) })
+		return
+	}
 	for _, l := range [][]float64{room, off, gaps} {
 		slices.Sort(l)
 	}
@@ -138,7 +142,14 @@ func drag(url, dir string) {
 	do(func() { w, h = sizeOf(p); window = windowWidth() })
 	last := got[len(got)-1]
 	fmt.Printf("      %d steps, %d pictures\n", len(gaps), len(got))
-	check("in the end the page fills its room", func() bool { return last.w/2 == int(w) && last.h == int(h) && window-100 == w }, func() string { return fmt.Sprint(last.w/2, last.h, w, h, window) })
+	check("in the end the page fills its room", func() bool { return fills(last.w/2, w) && fills(last.h, h) && window-100 == w }, func() string { return fmt.Sprint(last.w/2, last.h, w, h, window) })
+}
+
+// fills: a picture ends with a whole pixel, which a scale like 1.25 has beyond
+// the room's last point.
+func fills(picture int, room float64) bool {
+	over := float64(picture) - room
+	return over > -1 && over < 2
 }
 
 // shownWidth is of the last picture; watched keeps it.

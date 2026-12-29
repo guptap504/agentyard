@@ -71,10 +71,21 @@ func Sample() *Mesh {
 		}
 		return []versions.Status{one, {Harness: all[1].ID, Label: all[1].Label, Version: "0.9.1", State: versions.Waiting, Newest: "0.9.2", Note: "0.9.2 waits: this computer's battery is low", Choices: []string{"0.9.1"}}}
 	}
+	// What else it can have: a coding agent that isn't there, one that an
+	// agent had once, and what setup put there.
+	others := func() []versions.Status {
+		all := cli.FallbackMachine().Harnesses
+		return []versions.Status{
+			{Harness: all[2].ID, Label: all[2].Label, Version: "1.8.0", State: versions.Absent, Choices: []string{"1.8.0"}},
+			{Harness: all[3].ID, Label: all[3].Label, Version: "2.0.4", State: versions.Idle, Removable: true, Choices: []string{"2.0.4", "2.0.1"}},
+			{Harness: "smolvm", Label: "smolvm", Version: "1.45.1", State: versions.Absent, Choices: []string{"1.45.1"}},
+			{Harness: "devcontainer", Label: "devcontainer CLI", Version: "0.90.0", State: versions.Idle, Choices: []string{"0.90.0"}},
+		}
+	}
 	machine := func(host, platform, os string) ui.Machine {
 		m := cli.FallbackMachine()
 		m.Host, m.Platform, m.OS = host, platform, os
-		m.Versions = have(host != "")
+		m.Versions, m.Available = have(host != ""), others()
 		m.Sandboxes = []ui.Sandbox{
 			{ID: "vm", Label: "smolvm microVM", Detail: "Its own Linux kernel in a small VM.", Available: true, Isolated: true},
 			{ID: "devcontainer", Label: "Dev container", Detail: "The folder's devcontainer.json.", Why: "the folder has no devcontainer.json", Isolated: true},

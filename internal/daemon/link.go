@@ -649,14 +649,19 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return mi, err
 	case control.ManageUseLogins:
 		return struct{}{}, l.d.useLogins(host)
-	case control.MethodVersions, control.MethodUseVersion:
+	case control.MethodVersions, control.MethodUseVersion, control.MethodInstallVersion, control.MethodRemoveVersion:
 		var vp control.VersionsParams
 		if err := json.Unmarshal(p.Params, &vp); err != nil {
 			return nil, err
 		}
 		vp.Host = ""
-		if p.Method == control.MethodUseVersion {
+		switch p.Method {
+		case control.MethodUseVersion:
 			return struct{}{}, l.d.UseVersion(ctx, vp)
+		case control.MethodInstallVersion:
+			return struct{}{}, l.d.InstallVersion(ctx, vp)
+		case control.MethodRemoveVersion:
+			return struct{}{}, l.d.RemoveVersion(ctx, vp)
 		}
 		return struct{}{}, l.d.CheckVersions(ctx, vp)
 	case control.MethodModels:
@@ -905,7 +910,7 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx)
 		return mi, nil
 	}
-	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus()}
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus(), Available: d.available()}
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := d.macPerms(ctx)
 		mi.MacPerms = &st

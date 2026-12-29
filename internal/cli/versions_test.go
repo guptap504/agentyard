@@ -22,7 +22,7 @@ func TestStatusVersions(t *testing.T) {
 		{Label: "Three", Version: "3.0.0", State: versions.Waiting, Note: "3.1.0 waits: this computer's battery is low"},
 	})
 	want := `versions: One 1.2.3 (checking 1.3.0)
-          Two 2.0.0 (2.1.0 didn't pass: it starts; agents stay on 2.0.0)
+          Two 2.0.0 (2.1.0 didn't pass: it starts; 2.0.0 stays in use)
             exit 1 [31mboom
           Three 3.0.0 (3.1.0 waits: this computer's battery is low)
 `
@@ -41,7 +41,7 @@ func TestStatusVersions(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.env.dir(), versions.File), b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := f.run("status"); code != 0 || !strings.Contains(f.out.String(), "99.0.1 (99.0.2 didn't pass: it starts; agents stay on 99.0.1)") {
+	if code := f.run("status"); code != 0 || !strings.Contains(f.out.String(), "99.0.1 (99.0.2 didn't pass: it starts; 99.0.1 stays in use)") {
 		t.Errorf("status: %d\n%s%s", code, f.out, f.err)
 	}
 	if code := f.run("status", "--json"); code != 0 {

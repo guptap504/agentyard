@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -16,12 +17,12 @@ type KeepAwake string
 
 const (
 	AwakeOff     KeepAwake = "off"     // the default
-	AwakeWorking KeepAwake = "working" // while an agent works, on any machine
+	AwakeWorking KeepAwake = "working" // until every agent is idle, on any machine
 	AwakeAlways  KeepAwake = "always"  // while the app is open
 )
 
 // awakeLinger is how long the computer is kept awake after the last agent
-// stopped working, so that the gap between two turns doesn't let it go.
+// went idle, so that the gap between two turns doesn't let it go.
 const awakeLinger = 2 * time.Minute
 
 // Clock runs fn after d, unless stopped before.
@@ -36,18 +37,25 @@ func (realClock) AfterFunc(d time.Duration, fn func()) func() {
 	return func() { t.Stop() }
 }
 
-// awake holds the system's "stay awake" at most once.
+// awake is whether the system has to "stay awake", and why.
 type awake struct {
-	mu      sync.Mutex
-	mode    KeepAwake
-	working int
-	release func() // nil: not held
-	reason  string
-	stop    func() // the linger's end, nil while none runs
-	linger  int    // which linger: an ended one's timer may still come
-	lid     bool   // the user's choice: also with the lid closed
-	lidFree func() // nil: a closed lid isn't held
-	closed  bool
+	mu     sync.Mutex
+	mode   KeepAwake
+	busy   string // the agents that aren't idle, in words; "": none
+	reason string // why it's kept awake, "" = it isn't
+	stop   func() // the linger's end, nil while none runs
+	linger int    // which linger: an ended one's timer may still come
+	lid    bool   // the user's choice: also with the lid closed
+	closed bool
+
+	// What the system was asked for. It's asked without mu: it answers on
+	// the main thread, which may be waiting for mu. Whoever set asking does
+	// so, also for the changes that others make meanwhile.
+	asking  bool
+	told    AwakeChanged // what's held, and was emitted
+	again   bool         // hold it anew
+	release func()       // nil: not held
+	lidFree func()       // nil: a closed lid isn't held
 }
 
 // KeepAwakeMode is the user's choice, and Awake why the computer is being
@@ -73,11 +81,7 @@ func (c *Core) SetKeepAwake(m KeepAwake) {
 	SetPref(c, "keep-awake", m)
 	c.changeAwake(func(a *awake) {
 		if a.mode != m {
-			a.mode = m
-			a.endLinger()
-			if m != AwakeAlways && a.working == 0 {
-				a.letGo()
-			}
+			a.mode, a.reason = m, "" // no linger from the last choice
 		}
 	})
 }
@@ -97,89 +101,125 @@ func (c *Core) SetKeepAwakeClosed(on bool) {
 	c.changeAwake(func(a *awake) { a.lid = on })
 }
 
-// agentsWorking takes the agents' states from a snapshot. An agent whose
-// state is unknown (the daemon is away) doesn't count as working; nor does
-// one that waits, whose background work may go on for days.
-func (c *Core) agentsWorking(s Snapshot) {
-	n := 0
-	for _, a := range s.Agents {
-		if a.State == state.Working {
-			n++
+// agentsAt takes the agents' states. Only an idle agent lets the computer
+// sleep, and one that does nothing until asked, as an idle one: stopped, or in
+// error, its last turn failed. One that waits is kept up, for its background
+// work or for the user's answer, which may come from a phone. An unknown state
+// (the daemon or a machine is away) counts as idle, or a machine that's gone
+// would hold for good: awakeLinger covers a restart and a link that drops.
+func (c *Core) agentsAt(states []state.State) {
+	n := map[state.State]int{}
+	for _, s := range states {
+		n[s]++
+	}
+	busy := ""
+	for _, k := range []struct {
+		n   int
+		how string
+	}{
+		{n[state.Working], "working"},
+		{n[state.Waiting], "waiting for background work"},
+		{n[state.Blocked], "waiting for you"},
+		{n[state.Starting] + n[state.Building], "starting"},
+	} {
+		switch {
+		case k.n == 0:
+		case busy != "":
+			busy += fmt.Sprintf(", %d %s", k.n, k.how)
+		case k.n == 1:
+			busy = "agentyard: 1 agent " + k.how
+		default:
+			busy = fmt.Sprintf("agentyard: %d agents %s", k.n, k.how)
 		}
 	}
-	c.changeAwake(func(a *awake) { a.working = n })
+	c.changeAwake(func(a *awake) { a.busy = busy })
 }
 
 func (c *Core) closeAwake() {
 	c.changeAwake(func(a *awake) { a.closed = true })
 }
 
-// changeAwake makes a change, and what's held follow it.
-func (c *Core) changeAwake(change func(*awake)) {
-	if e, changed := c.awakeNow(change); changed {
-		c.emit(e)
-	}
+// awakeAgain holds what's held anew: as the user puts it to sleep, Windows
+// ends what kept the computer awake (PowerSetRequest).
+func (c *Core) awakeAgain() {
+	c.changeAwake(func(a *awake) { a.again = a.reason != "" })
 }
 
-func (c *Core) awakeNow(change func(*awake)) (e AwakeChanged, changed bool) {
+// changeAwake makes a change, and what's held follow it.
+func (c *Core) changeAwake(change func(*awake)) {
 	a := &c.awake
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	reason, mode, lid := a.reason, a.mode, a.lid
 	change(a)
-	want := ""
+	c.whyAwake()
+	if a.asking {
+		return
+	}
+	a.asking = true
+	for a.again || a.told != a.now() {
+		now, anew := a.now(), a.again || a.told.Reason != a.reason
+		a.again = false
+		a.mu.Unlock()
+		crash.Run(func() { a.hold(c.sys, now, anew) })
+		c.emit(now)
+		a.mu.Lock()
+		a.told = now
+	}
+	a.asking = false
+}
+
+func (a *awake) now() AwakeChanged {
+	return AwakeChanged{Mode: a.mode, Reason: a.reason, Closed: a.lid}
+}
+
+// whyAwake sets the reason. Callers hold mu.
+func (c *Core) whyAwake() {
+	a := &c.awake
+	lingers := false
 	switch {
 	case a.closed || a.mode == AwakeOff:
+		a.reason = ""
 	case a.mode == AwakeAlways:
-		want = "agentyard is open"
-	case a.working == 1:
-		want = "agentyard: 1 agent working"
-	case a.working > 1:
-		want = fmt.Sprintf("agentyard: %d agents working", a.working)
-	case a.release != nil: // the last one just stopped, or a linger runs
-		if a.stop == nil {
-			a.linger++
-			id := a.linger
-			a.stop = c.clock.AfterFunc(awakeLinger, func() {
-				c.changeAwake(func(a *awake) {
-					if a.linger == id && a.stop != nil {
-						a.stop = nil
-						a.letGo()
-					}
-				})
+		a.reason = "agentyard is open"
+	case a.busy != "":
+		a.reason = a.busy
+	case a.reason != "": // the last one just stopped, or a linger runs
+		lingers = true
+		a.reason = "agentyard: an agent was at work less than 2 minutes ago" // awakeLinger
+	}
+	if !lingers && a.stop != nil {
+		a.stop()
+		a.stop = nil
+	} else if lingers && a.stop == nil {
+		a.linger++
+		id := a.linger
+		a.stop = c.clock.AfterFunc(awakeLinger, func() {
+			c.changeAwake(func(a *awake) {
+				if a.linger == id && a.stop != nil {
+					a.stop, a.reason = nil, ""
+				}
 			})
+		})
+	}
+}
+
+// hold asks the system for now. The new hold is there before the last goes: a
+// computer nobody has touched for long may sleep the moment nothing holds it.
+func (a *awake) hold(sys native.System, now AwakeChanged, anew bool) {
+	if anew {
+		last := a.release
+		if a.release = nil; now.Reason != "" {
+			a.release = sys.KeepAwake(now.Reason)
 		}
-		want = a.reason
-	}
-	if want == "" || a.working > 0 || a.mode == AwakeAlways {
-		a.endLinger()
-	}
-	if want != a.reason || (want == "") != (a.release == nil) {
-		a.letGo()
-		if want != "" {
-			a.release, a.reason = c.sys.KeepAwake(want), want
+		if last != nil {
+			last()
 		}
 	}
-	switch hold := a.lid && a.release != nil && c.sys.HasLid(); {
-	case hold && a.lidFree == nil:
-		a.lidFree = c.sys.KeepAwakeClosed()
-	case !hold && a.lidFree != nil:
+	switch lid := now.Closed && now.Reason != "" && sys.HasLid(); {
+	case lid && a.lidFree == nil:
+		a.lidFree = sys.KeepAwakeClosed()
+	case !lid && a.lidFree != nil:
 		a.lidFree()
 		a.lidFree = nil
 	}
-	return AwakeChanged{Mode: a.mode, Reason: a.reason, Closed: a.lid}, a.reason != reason || a.mode != mode || a.lid != lid
-}
-
-func (a *awake) endLinger() {
-	if a.stop != nil {
-		a.stop()
-		a.stop = nil
-	}
-}
-
-func (a *awake) letGo() {
-	if a.release != nil {
-		a.release()
-	}
-	a.release, a.reason = nil, ""
 }

@@ -159,6 +159,7 @@ func New(o Options) *Core {
 	c.front.Store(true)
 	c.prefs.open(o.StateDir)
 	c.awake.mode, c.awake.lid = Pref(c, "keep-awake", AwakeOff), Pref(c, "keep-awake-lid", false)
+	c.awake.told = c.awake.now()
 	if c.clock = o.Clock; c.clock == nil {
 		c.clock = realClock{}
 	}
@@ -210,7 +211,7 @@ func findCLI() (string, error) {
 func (c *Core) Run() {
 	c.updateStart()
 	c.changeAwake(func(*awake) {}) // "always" holds from the start
-	off := c.sys.OnWake(c.Wake)
+	off := c.sys.OnWake(func() { c.Wake(); c.awakeAgain() })
 	context.AfterFunc(c.ctx, func() { crash.Run(off) })
 	crash.Go(c.autostart)
 	crash.Go(c.linkCommand)

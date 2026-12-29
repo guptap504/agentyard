@@ -111,6 +111,11 @@ func (c *Core) refresh(force bool) Snapshot {
 		Update: c.Update(),
 	}
 	if raw.Err != nil {
+		var states []state.State // the daemon may still say, though mesh.yaml can't be read
+		for _, l := range raw.Live {
+			states = append(states, l.State)
+		}
+		c.agentsAt(states)
 		if c.keepLast(force, func(s *Snapshot) { s.Error = raw.Err.Error() }) {
 			return c.Now()
 		}
@@ -124,7 +129,13 @@ func (c *Core) refresh(force bool) Snapshot {
 		snap.DaemonOlder, snap.Relaunch = false, true
 	}
 	snap, events, changed := c.took(snap, raw, force)
-	c.agentsWorking(snap)
+	if raw.Err == nil {
+		var states []state.State
+		for _, a := range snap.Agents {
+			states = append(states, a.State)
+		}
+		c.agentsAt(states)
+	}
 	c.lookAtWays(raw.Links)
 	if changed {
 		c.emit(SnapshotChanged{snap})

@@ -51,7 +51,7 @@ func body(a *app.App) {
 		kit.Select(mode, "Keep this computer awake", func() []kit.Option {
 			return []kit.Option{
 				{Value: string(core.AwakeOff), Label: "Off"},
-				{Value: string(core.AwakeWorking), Label: "While agents are working", Detail: "On any machine, and 2 minutes after the last one stops. One that's blocked or idle doesn't count."},
+				{Value: string(core.AwakeWorking), Label: "While agents are working", Detail: "On any machine, until all have been idle for 2 minutes. One that waits, for background work or for you, isn't idle. One that stopped or failed is."},
 				{Value: string(core.AwakeAlways), Label: "Always while agentyard is open"},
 			}
 		})

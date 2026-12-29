@@ -924,12 +924,14 @@ func TestPanesOfAStoppedAgent(t *testing.T) {
 
 // A pane that's opened has the keyboard, not the button that opened it: a
 // real page's element has the focus while the page has the keyboard, and so
-// has the rig's. In a narrow window the buttons left give way to the tabs,
-// and the focus stayed on one that's out of sight.
+// has the rig's.
 func TestOpenedCanvasHasTheKeyboard(t *testing.T) {
 	r := New(t)
 	r.Go("web")
-	r.Click("Open the canvas: a whiteboard you and the agent draw on")
+	r.Click("Agent actions")
+	if err := r.ChooseMenuItem("Open canvas"); err != nil {
+		t.Fatal(err)
+	}
 	r.Settle()
 	if got := focused(r); got != "Web page" {
 		t.Errorf("the keyboard is on %q with the canvas just opened", got)

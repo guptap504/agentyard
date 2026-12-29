@@ -1,6 +1,7 @@
 package shell_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -8,23 +9,37 @@ import (
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
-// The editor and the canvas are a click away, in sight, until they're open.
-func TestPanesInSight(t *testing.T) {
+// The agent's menu opens and closes the editor and the canvas; the header has
+// no buttons of theirs besides.
+func TestPanesInTheMenu(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("web")
-	r.Shots("panes-in-sight")
-	n := uitest.New(t, uitest.Options{Width: 760, Height: 460})
-	n.Go("web")
-	n.Shots("panes-narrow")
-	r.Click("Open the canvas: a whiteboard you and the agent draw on")
+	pick := func(item string) {
+		t.Helper()
+		r.Click("Agent actions")
+		if err := r.ChooseMenuItem(item); err != nil {
+			t.Fatal(err)
+		}
+		r.Settle()
+	}
+	boxes, _ := r.Boxes()
+	for _, b := range boxes {
+		if strings.HasPrefix(b.Name, "Open the ") {
+			t.Errorf("a button %q", b.Name)
+		}
+	}
+	r.Shots("header")
+	pick("Open canvas")
 	if p := r.App.PeekTabs("web").Pane; p != app.Canvas {
 		t.Errorf("on %q", p)
 	}
-	if r.Off("Open the editor: its files, what changed, and commits") {
-		t.Error("the editor is off")
+	pick("Open editor")
+	if p := r.App.PeekTabs("web").Pane; p != app.Editor {
+		t.Errorf("on %q", p)
 	}
-	if _, ok := r.Find("Open the canvas: a whiteboard you and the agent draw on"); ok {
-		t.Error("the canvas is open and offered")
+	pick("Close canvas")
+	if ps := r.App.PeekTabs("web").Panes; len(ps) != 1 || ps[0] != app.Editor {
+		t.Errorf("open: %q", ps)
 	}
 }
 

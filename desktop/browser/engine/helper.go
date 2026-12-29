@@ -16,7 +16,9 @@ import (
 
 const byTools = false
 
-const byGPU = true // Chromium gives its pictures as the GPU has them
+// byGPU is that Chromium gives its pictures as the GPU has them: every Mac's
+// can, and Windows' if there is one (startGPU).
+var byGPU = true
 
 func (e *engine) watches(*page)            {}
 func (e *engine) overhear(c.P)             {}

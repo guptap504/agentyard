@@ -15,8 +15,10 @@ import (
 // after. It's copied, by the GPU, into one of three of the page's, which the
 // app shows in turn: one shows while the next is made, and one is spare.
 //
-// Without a GPU that Direct3D knows, Chromium gives the pixels instead, which
-// go the same way.
+// Without a GPU, Chromium gives the pixels instead, which go the same way
+// (byGPU). Asked for textures there, it has none to give: its GPU process ends
+// for that each time, and after a few times all of Chromium does ("GPU process
+// isn't usable. Goodbye.").
 
 type picture struct {
 	texture, mutex com.Object
@@ -67,9 +69,10 @@ func startGPU() error {
 		r, _, _ = make11.Call(uintptr(adapter), kind, 0, bgra, 0, 0, sdk, uintptr(unsafe.Pointer(&device)), 0, uintptr(unsafe.Pointer(&gpu.context)))
 		return int32(r) >= 0
 	}
-	screen := mainScreen()
-	defer screen.Release()
-	if !(screen != 0 && try(screen, unknown) || try(0, hardware) || try(0, warp)) {
+	screen, adapter := com.FindScreen(func(d *com.OutputDesc) bool { return d.Left == 0 && d.Top == 0 })
+	screen.Release()
+	defer adapter.Release()
+	if !(adapter != 0 && try(adapter, unknown) || try(0, hardware) || try(0, warp)) {
 		return com.Failed("no device", r)
 	}
 	defer device.Release()
@@ -80,6 +83,7 @@ func startGPU() error {
 	if gpu.own, err = device.As(idDXGI2); err != nil {
 		return err
 	}
+	gpu.luid, byGPU = drawnBy(gpu.own)
 	done, _, err := kernel32.NewProc("CreateEventW").Call(0, 0, 0, 0)
 	if done == 0 {
 		return err
@@ -88,21 +92,25 @@ func startGPU() error {
 	return nil
 }
 
-// mainScreen is the GPU of the main screen (IDXGIAdapter1), and notes its
-// number.
-func mainScreen() com.Object {
-	screen, adapter := com.FindScreen(func(d *com.OutputDesc) bool { return d.Left == 0 && d.Top == 0 })
-	screen.Release()
+// drawnBy is the number of the GPU that a device (IDXGIDevice) draws with. It's
+// none if that's Windows itself, which has the CPU draw.
+func drawnBy(device com.Object) (number luid, ok bool) {
+	var adapter com.Object
+	if int32(device.Call(7, uintptr(unsafe.Pointer(&adapter)))) < 0 { // GetAdapter
+		return luid{}, false
+	}
+	defer adapter.Release()
 	var d struct { // DXGI_ADAPTER_DESC
 		name                       [128]uint16
 		vendor, id, system, series uint32
 		video, own, shared         uintptr
 		luid                       luid
 	}
-	if adapter != 0 && int32(adapter.Call(8, uintptr(unsafe.Pointer(&d)))) >= 0 { // GetDesc
-		gpu.luid = d.luid
+	const microsoft, basicRender = 0x1414, 0x8c
+	if int32(adapter.Call(8, uintptr(unsafe.Pointer(&d)))) < 0 || d.vendor == microsoft && d.id == basicRender { // GetDesc
+		return luid{}, false
 	}
-	return adapter
+	return d.luid, true
 }
 
 type describes struct { // D3D11_TEXTURE2D_DESC

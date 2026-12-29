@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexattach"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/update"
@@ -343,6 +344,19 @@ func TestSnapshotMeshGone(t *testing.T) {
 	os.WriteFile(path, good, 0o600)
 	if s := b.Snapshot(context.Background()); s.Err != nil || len(s.Cards) != 1 {
 		t.Error("back:", s.Err)
+	}
+}
+
+// With a typo in mesh.yaml the daemon still says how the agents are.
+func TestSnapshotMeshTypo(t *testing.T) {
+	f := newFixture(t)
+	f.env.Dial = func(context.Context, string) (registry.Source, error) {
+		return fakeDaemon{"backend": {State: state.Working}}, nil
+	}
+	b := newUIBackend(f.env)
+	os.WriteFile(filepath.Join(f.home, ".agentyard/mesh.yaml"), []byte("projects: [\n"), 0o600)
+	if s := b.Snapshot(context.Background()); s.Err == nil || s.Live["backend"].State != state.Working {
+		t.Errorf("%v, %+v", s.Err, s.Live)
 	}
 }
 

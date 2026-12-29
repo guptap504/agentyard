@@ -141,12 +141,10 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	versions.Load(env.dir()) // the daemon may have found newer ones
 	m, err := config.LoadMesh(b.meshFile(), env.UserHome)
 	if err != nil {
-		s.Err = err
-		return s
+		return b.unread(ctx, s, err)
 	}
 	if err := b.meshGone(m); err != nil {
-		s.Err = err
-		return s
+		return b.unread(ctx, s, err)
 	}
 	s.Warnings = append(s.Warnings, m.Warnings...)
 	if aside, _ := filepath.Glob(daemon.AuditFile(env.dir()) + audit.Damaged + "*[0-9]"); len(aside) > 0 {
@@ -155,8 +153,7 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	}
 	specs, err := spec.ResolveAll(m)
 	if err != nil {
-		s.Err = err
-		return s
+		return b.unread(ctx, s, err)
 	}
 	bySpec := map[string]*spec.Spec{}
 	for _, sp := range specs {
@@ -215,6 +212,16 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 		}
 	}
 	b.mu.Unlock()
+	return s
+}
+
+// unread is s when mesh.yaml can't be read. The daemon goes on with the one it
+// read last, and says how its agents are.
+func (b *uiBackend) unread(ctx context.Context, s ui.Snapshot, err error) ui.Snapshot {
+	s.Err = err
+	if src, err := b.env.Dial(ctx, b.env.dir()); err == nil {
+		s.Live, _ = src.Live(ctx)
+	}
 	return s
 }
 

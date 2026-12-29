@@ -18,20 +18,20 @@ import (
 )
 
 // wheel is a trackpad's scroll, given to the view alone.
-func wheel(p *seenPage, dy int32) {
-	do(func() {
-		cg := dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-		var make func(source uintptr, unit, count uint32, dy int32) uintptr
-		var place func(ev uintptr, at point)
-		purego.RegisterLibFunc(&make, cg, "CGEventCreateScrollWheelEvent")
-		purego.RegisterLibFunc(&place, cg, "CGEventSetLocation")
-		v := viewOf(p)
-		at := objc.Send[point](v, sel("convertPoint:toView:"), point{300, 200}, id(0))
-		h := objc.Send[rect](send(send(class("NSScreen"), "screens"), "firstObject"), sel("frame")).H
-		e := make(0, 0, 1, dy)
-		place(e, point{at.X, h - at.Y}) // it's of no window: AppKit counts from the screen's foot
-		send(v, "scrollWheel:", send(class("NSEvent"), "eventWithCGEvent:", e))
-	})
+func wheel(p *seenPage, dy int32) { do(func() { turn(p, dy) }) }
+
+func turn(p *seenPage, dy int32) {
+	cg := dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+	var make func(source uintptr, unit, count uint32, dy int32) uintptr
+	var place func(ev uintptr, at point)
+	purego.RegisterLibFunc(&make, cg, "CGEventCreateScrollWheelEvent")
+	purego.RegisterLibFunc(&place, cg, "CGEventSetLocation")
+	v := viewOf(p)
+	at := objc.Send[point](v, sel("convertPoint:toView:"), point{300, 200}, id(0))
+	h := objc.Send[rect](send(send(class("NSScreen"), "screens"), "firstObject"), sel("frame")).H
+	e := make(0, 0, 1, dy)
+	place(e, point{at.X, h - at.Y}) // it's of no window: AppKit counts from the screen's foot
+	send(v, "scrollWheel:", send(class("NSEvent"), "eventWithCGEvent:", e))
 }
 
 // seenAt is a picture: when it was shown, and how far the page is scrolled.
@@ -131,6 +131,10 @@ func pace(u func(string) string, _, _ string) {
 			url = u("/" + url)
 		}
 		drag(url)
+		return
+	}
+	if url := os.Getenv("CHECK_MOVE"); url != "" {
+		move(url)
 		return
 	}
 	if url := os.Getenv("CHECK_URL"); url != "" {
@@ -384,4 +388,55 @@ func now() float64 {
 		purego.RegisterLibFunc(&clock, dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore"), "CACurrentMediaTime")
 	}
 	return clock()
+}
+
+// move drags on a page and turns the wheel there, for a map or a drawing that
+// does something with both, and tells how many refreshes had a new picture.
+func move(url string) {
+	p := open(url)
+	defer func() { do(p.Close) }()
+	time.Sleep(6 * time.Second)
+	run := func(name string, each func(n int)) {
+		n := 0
+		var on []float64
+		got := watched(func() {
+			stop := refreshes(func() { n++; each(n) })
+			time.Sleep(5 * time.Second)
+			on = stop()
+		})
+		j, none, row, most := 0, 0, 0, 0
+		for _, t := range on {
+			k := j
+			for j < len(got) && got[j].at < t {
+				j++
+			}
+			if row++; j > k {
+				row = 0
+			} else {
+				none++
+			}
+			most = max(most, row)
+		}
+		fmt.Printf("      %s: %d pictures in %d refreshes, %d without one, %d in a row at most\n", name, len(got), len(on), none, most)
+	}
+	v, x, y := viewOf(p), 500.0, 350.0
+	do(func() { send(v, "mouseMoved:", mouse(v, 5, x, y, 0)); send(v, "mouseDown:", mouse(v, 1, x, y, 0)) })
+	run("dragged", func(n int) {
+		by := 8.0
+		if n/40%2 == 1 {
+			by = -by
+		}
+		x, y = x+by, y+by/2
+		send(v, "mouseDragged:", mouse(v, 6, x, y, 0))
+	})
+	do(func() { send(v, "mouseUp:", mouse(v, 2, x, y, 0)) })
+	time.Sleep(time.Second)
+	run("zoomed", func(n int) {
+		by := int32(-6)
+		if n/60%2 == 1 {
+			by = 6
+		}
+		turn(p, by)
+	})
+	check("the page lives", func() bool { return p.mark("gone") == "" }, func() string { return p.mark("gone") })
 }

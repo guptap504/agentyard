@@ -55,6 +55,8 @@ type view struct {
 	awake bool // it paints though nobody sees it (page.Awake)
 	link  id   // CADisplayLink: the refreshes of the screen it's on
 	seen  bool
+	beats int // refreshes until the engine hears of one
+	hz    int // the screen's, as it knows
 
 	resized time.Time // when its room last changed
 	hold    time.Time // it's sliding until then
@@ -244,6 +246,10 @@ func (v *view) blank() {
 	v.order = [2][]int32{}
 }
 
+// unseen is how many pictures a second a page gets that nobody sees, for an
+// agent that uses it.
+const unseen = 15
+
 // look tells the engine whether the page is seen, and how large.
 func (v *view) look() {
 	if v.p == nil {
@@ -267,7 +273,10 @@ func (v *view) look() {
 			v.together()
 		}
 	}
-	v.refresh(seen)
+	if v.refresh(seen); !seen && v.awake && v.hz != unseen {
+		v.hz = unseen
+		v.pace(unseen)
+	}
 	if shown == v.shown {
 		return
 	}
@@ -356,15 +365,16 @@ func (v *view) slide(by int) {
 	v.settle()
 }
 
-// refresh has the page paint with the screen it's on, while it's seen.
+// refresh keeps the page's pictures in step with the screen it's on, while
+// it's seen.
 func (v *view) refresh(seen bool) {
 	if seen == v.seen {
 		return
 	}
-	v.seen = seen
+	v.seen, v.beats = seen, 0
 	if !has(v.v, "displayLinkWithTarget:selector:") { // before macOS 14
-		if seen {
-			go v.steady()
+		if v.hz = 60; seen {
+			v.pace(v.hz)
 		}
 		return
 	}
@@ -375,17 +385,27 @@ func (v *view) refresh(seen bool) {
 	send(v.link, "setPaused:", !seen)
 }
 
-// steady is refresh without the system's help.
-func (v *view) steady() {
-	t := time.NewTicker(time.Second / 60)
-	defer t.Stop()
-	for on := true; on; <-t.C {
-		mygo.RunOnMain(func() {
-			if on = v.seen && v.p != nil; on {
-				v.p.send(command(wire.Tick, 0))
-			}
-		})
+// beat is a refresh of the screen's. The engine's timer drifts against it, so
+// it's told of one now and then, of one that this hears of in time.
+func (v *view) beat(link id) {
+	const often, late = 30, .002
+	at := objc.Send[float64](link, sel("timestamp"))
+	hz := int(math.Round(1 / max(objc.Send[float64](link, sel("targetTimestamp"))-at, .001)))
+	v.beats--
+	if v.beats > 0 && hz == v.hz {
+		return
 	}
+	if up := objc.Send[float64](send(class("NSProcessInfo"), "processInfo"), sel("systemUptime")); up-at > late && v.beats > -often {
+		return
+	}
+	v.beats, v.hz = often, hz
+	v.pace(hz)
+}
+
+func (v *view) pace(hz int) {
+	k := command(wire.Tick, 0)
+	k.Hz = hz
+	v.p.send(k)
 }
 
 func (v *view) tip(s string) {
@@ -699,7 +719,7 @@ func register() {
 				v.look()
 			}
 		}},
-		on("agentyardTick:", func(v *view, _ id) { v.p.send(command(wire.Tick, 0)) }),
+		on("agentyardTick:", func(v *view, link id) { v.beat(link) }),
 		on("agentyardWindow:", func(v *view, _ id) {
 			v.look()
 			w := send(v.v, "window")

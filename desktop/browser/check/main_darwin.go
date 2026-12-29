@@ -10,6 +10,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"github.com/ebitengine/purego/objc"
 	"image"
 	"image/color"
 	"image/draw"
@@ -263,7 +264,9 @@ let n=0;for(const x of ['click','keydown'])addEventListener(x,()=>setTimeout(()=
 	"/map":   head + painted + `<title>…</title><script>shown('map');let by=0;addEventListener('wheel',e=>{e.preventDefault();by+=e.ctrlKey?e.deltaY:1e6;t('map '+Math.round(by)+' '+visualViewport.scale)},{passive:false})</script>`,
 	// Rows: one that scrolls, one that keeps its scroll, one that a script
 	// scrolls, and the page itself.
-	"/sides":  head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+this.scrollLeft)"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
+	"/sides": head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+this.scrollLeft)"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
+	// How often its animations get a turn.
+	"/moves":  head + `<title>…</title><script>let n=0;const f=()=>{n++;requestAnimationFrame(f)};f();setInterval(()=>{t(n);n=0},1000)</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
 }
 
@@ -475,6 +478,16 @@ func rest(u func(string) string, secure, dir string) {
 	do(func() { p.Zoom(1) })
 	p.title("and back", "800")
 
+	do(func() { p.Load(u("/moves")) })
+	check("animations get every refresh", func() bool {
+		n := 0
+		_, _ = fmt.Sscan(p.at().Title, &n)
+		var hz int
+		do(func() {
+			hz = objc.Send[int](send(send(class("NSScreen"), "screens"), "firstObject"), sel("maximumFramesPerSecond"))
+		})
+		return n > hz*8/10 && n < hz*12/10
+	}, func() string { return p.at().Title + " a second" })
 	do(func() { p.Load(u("/dark")) })
 	p.title("light", "light")
 	if d, ok := engine.(interface{ SetDark(bool) }); ok {

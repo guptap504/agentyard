@@ -13,7 +13,7 @@ import (
 
 func main() {
 	if slices.Contains(os.Args[1:], "--version") {
-		fmt.Println("2.1.0 (Claude Code)")
+		fmt.Println("99.0.0 (Claude Code)") // newer than any, so agentyard installs none
 		return
 	}
 	dir := filepath.Join(os.Getenv("APPDATA"), "agentyard-store-test")

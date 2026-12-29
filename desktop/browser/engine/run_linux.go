@@ -41,6 +41,7 @@ func run(o options) error {
 			return err
 		}
 	}
+	noDumps()
 	exe, err := os.Executable()
 	if err != nil {
 		return err
@@ -55,6 +56,19 @@ func run(o options) error {
 	return serve(o, map[uintptr]string{
 		c.CefSettings_ResourcesDirPath: o.framework, c.CefSettings_LocalesDirPath: filepath.Join(o.framework, "locales"), c.CefSettings_BrowserSubprocessPath: exe,
 	})
+}
+
+// noDumps has the system keep no memory of this program or its helpers when one
+// crashes. With a reporter of its own (systemd-coredump, apport) it reads all
+// that a page had set aside first, and Chromium hears of the crash only then:
+// after more than a minute, with the page still as it was. A limit of 0 is
+// for files alone; one byte is how the kernel is told to start no reporter.
+func noDumps() {
+	var l syscall.Rlimit
+	if syscall.Getrlimit(syscall.RLIMIT_CORE, &l) == nil && l.Max >= 1 {
+		l.Cur = 1
+		_ = syscall.Setrlimit(syscall.RLIMIT_CORE, &l)
+	}
 }
 
 // sandbox is nothing here: Chromium's zygote shuts the helpers in.

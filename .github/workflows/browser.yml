@@ -82,26 +82,18 @@ jobs:
             CHECK_PART=$p timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/$p" 2>&1 || { echo "::error::part $p failed"; bad=1; }
           done; exit ${bad:-0}
 
-      - name: (for now) What a crashed page waits for
-        if: ${{ !cancelled() }}
-        run: |
-          cat /proc/sys/kernel/core_pattern; ulimit -c; systemctl is-active apport || true
-          try() { echo "== $1"; CHECK_PART=rest timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/rest" >/tmp/t 2>&1 & for i in $(seq 24); do sleep 1; ps -eo pid,stat,etimes,wchan:24,args | grep -E 'apport|systemd-coredump|type=renderer' | grep -v grep | cut -c1-130 | sed "s/^/$i /"; done | grep -E 'apport|coredump| D | Z' | head -20; wait; grep -E 'crash|FAIL|failed' /tmp/t; }
-          try "as it is"
-          sudo sysctl -w kernel.core_pattern=core; try "without the crash reporter"
-
       - name: An agent's pages
         if: ${{ !cancelled() }}
         run: cd desktop && go test -count=1 -tags e2e ./browser/drive
 
-      # What each gave is in the pictures too: a site may ask robots something.
+      # Only when asked for. What each gave is in the pictures too: a site may ask
+      # robots something (YouTube does, for its videos).
       - name: Four sites
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
         run: |
           r() { n=$1; mkdir -p pics/$n; echo "== $n"; env "$2" CHECK_PART=pace timeout 110 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/$n" 2>&1 || { echo "::error::$n failed"; bad=1; }; }
           r claymation CHECK_URL=https://github.com/fournarin/claymation
           r youtube "CHECK_URL=https://www.youtube.com/results?search_query=big+buck+bunny"
-          r youtube-video "CHECK_URL=https://www.youtube.com/watch?v=aqz-KE-bpKQ"
           r news "CHECK_URL=https://news.google.com/home?hl=en-US&gl=US&ceid=US:en"
           r news-edge "CHECK_DRAG=https://news.google.com/home?hl=en-US&gl=US&ceid=US:en"
           r maps "CHECK_MOVE=https://www.google.com/maps/@48.8584,2.2945,14z?hl=en"

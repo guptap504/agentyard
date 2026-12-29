@@ -94,10 +94,9 @@ const say = console.debug.bind(console), me = "` + secret + `" + Math.random() +
 addEventListener("pagehide", () => tell(0));
 (` + watch + `)(tell);
 }`
-	p.sendTo(session, "Target.setAutoAttach", map[string]any{
-		"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true,
-		"filter": []map[string]any{{"type": "iframe"}, {"exclude": true}},
-	})
+	// Workers wait as well, so they mustn't be filtered out: nothing would let
+	// them go.
+	p.sendTo(session, "Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})
 	p.sendTo(session, "Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": source, "worldName": "agentyard", "runImmediately": true})
 }
 
@@ -146,6 +145,9 @@ func (e *engine) overhear(h c.P) {
 			Method string `json:"method"`
 			Params struct {
 				Session string `json:"sessionId"`
+				Target  struct {
+					Type string `json:"type"`
+				} `json:"targetInfo"`
 			} `json:"params"`
 		}
 		if json.Unmarshal(m, &ev) == nil && ev.Method == "Target.attachedToTarget" {
@@ -153,8 +155,10 @@ func (e *engine) overhear(h c.P) {
 				if e.byID[p.id] != p {
 					return
 				}
-				e.watchIn(p, ev.Params.Session)
-				e.looksIn(p, ev.Params.Session)
+				if ev.Params.Target.Type == "iframe" {
+					e.watchIn(p, ev.Params.Session)
+					e.looksIn(p, ev.Params.Session)
+				}
 				p.sendTo(ev.Params.Session, "Runtime.runIfWaitingForDebugger", nil)
 			})
 		}

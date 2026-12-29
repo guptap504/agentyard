@@ -198,6 +198,10 @@ func switches(o options) map[string]string {
 		// which may ask for a password. The profile is readable by the user
 		// only.
 		"password-store": "basic",
+		// Chromium looks for a mouse itself, and without a window finds none:
+		// pages would have no hover styles. A page gets a mouse's events only,
+		// which these say (blink::mojom::PointerType and HoverType).
+		"blink-settings": "primaryPointerType=4,availablePointerTypes=4,primaryHoverType=2,availableHoverTypes=2",
 	}
 	if o.dark {
 		m["force-dark-mode"] = ""

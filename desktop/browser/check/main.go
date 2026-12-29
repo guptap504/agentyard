@@ -261,6 +261,15 @@ let n=0;for(const x of ['click','keydown'])addEventListener(x,()=>setTimeout(()=
 	// Rows: one that scrolls, one that keeps its scroll, one that a script
 	// scrolls, and the page itself.
 	"/sides": head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+Math.round(this.scrollLeft))"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
+	// Which kinds of workers answer: its own, one of a worker, one for sound, and
+	// one of a frame from another site.
+	"/workers": head + `<title>…</title><script>const seen=new Set(),say=n=>{seen.add(n);t([...seen].sort().join())};
+const js=s=>URL.createObjectURL(new Blob([s],{type:'text/javascript'})),work=(s,n)=>new Worker(js(s)).onmessage=()=>say(n);
+if(top===self){work('postMessage(1)','own');work('new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))).onmessage=()=>postMessage(1)','inner');
+new OfflineAudioContext(1,128,44100).audioWorklet.addModule(js('')).then(()=>say('sound'));onmessage=()=>say('framed');
+const f=document.createElement('iframe');f.src=location.href.replace('127.0.0.1','localhost');document.documentElement.append(f)}
+else work('postMessage(1)','own'),setInterval(()=>seen.size&&top.postMessage(1,'*'),50)</script>`,
+	"/mouse": head + `<script>t(['(pointer:fine)','(hover:hover)'].map(q=>matchMedia(q).matches))</script>`,
 	// How often its animations get a turn.
 	"/moves":  head + `<title>…</title><script>let n=0;const f=()=>{n++;requestAnimationFrame(f)};f();setInterval(()=>{t(n);n=0},1000)</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
@@ -477,6 +486,10 @@ func rest(u func(string) string, secure, dir string) {
 		hz := refreshRate()
 		return n > hz*8/10 && n < hz*12/10
 	}, func() string { return p.at().Title + " a second" })
+	do(func() { p.Load(u("/workers")) })
+	p.title("workers", "framed,inner,own,sound")
+	do(func() { p.Load(u("/mouse")) })
+	p.title("a mouse", "true,true")
 	do(func() { p.Load(u("/dark")) })
 	p.title("light", "light")
 	if d, ok := engine.(interface{ SetDark(bool) }); ok {

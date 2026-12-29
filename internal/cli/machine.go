@@ -94,7 +94,7 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 					m.Logins[0] = *l
 				}
 				m.Logins = append(m.Logins, otherLogins(mi.Logins)...)
-				m.Versions = mi.Versions
+				m.Versions, m.Available = mi.Versions, mi.Available
 			}
 		}
 	}
@@ -134,6 +134,8 @@ type modelLister interface {
 type versionChecker interface {
 	CheckVersions(ctx context.Context, host, harness string) error
 	UseVersion(ctx context.Context, host, harness, version string) error
+	InstallVersion(ctx context.Context, host, harness, version string) error
+	RemoveVersion(ctx context.Context, host, harness string) error
 }
 
 func (b *uiBackend) CheckVersions(ctx context.Context, host string) error {
@@ -142,6 +144,14 @@ func (b *uiBackend) CheckVersions(ctx context.Context, host string) error {
 
 func (b *uiBackend) UseVersion(ctx context.Context, host, harness, version string) error {
 	return b.onVersions(ctx, func(vc versionChecker) error { return vc.UseVersion(ctx, host, harness, version) })
+}
+
+func (b *uiBackend) InstallVersion(ctx context.Context, host, harness, version string) error {
+	return b.onVersions(ctx, func(vc versionChecker) error { return vc.InstallVersion(ctx, host, harness, version) })
+}
+
+func (b *uiBackend) RemoveVersion(ctx context.Context, host, harness string) error {
+	return b.onVersions(ctx, func(vc versionChecker) error { return vc.RemoveVersion(ctx, host, harness) })
 }
 
 func (b *uiBackend) onVersions(ctx context.Context, do func(versionChecker) error) error {
@@ -224,6 +234,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 		m.Logins[0] = *l
 	}
 	m.Logins, m.Versions = append(m.Logins, otherLogins(mi.Logins)...), mi.Versions
+	m.Available = mi.Available
 	if mi.Space != nil {
 		for i := range m.Logins {
 			m.Logins[i].Theirs, m.Logins[i].Here = m.Logins[i].Here, false

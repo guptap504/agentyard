@@ -164,6 +164,7 @@ peers:
 		t.Errorf("newer versions on b: %v", err)
 	}
 	b.d.versions = versions.New(versions.Config{Home: t.TempDir(), Log: b.d.log, Agents: func() map[string][]string { return nil }})
+	testInstallOverTheLink(t, ctx, a.d, b.d)
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "b"}); err != nil {
 		t.Errorf("newer versions on b, which looks: %v", err)
 	}

@@ -76,6 +76,11 @@ const (
 	MethodTabs       = "tabs"        // TabsParams → wire.TabsResult (read) or wire.Tab (open, close) (a Tabber daemon only)
 )
 
+// VersionsParams → {}: install one of MachineInfo.Available, answered once
+// it's there and checked, or remove one that no agent uses (a
+// VersionInstaller daemon only).
+const MethodInstallVersion, MethodRemoveVersion = "install_version", "remove_version"
+
 // SocketPath is the daemon's control socket.
 func SocketPath(dir string) string { return filepath.Join(dir, "agentyardd.sock") }
 
@@ -489,6 +494,9 @@ type MachineInfo struct {
 	// Versions are the harnesses' that its agents have (nil from a daemon
 	// that doesn't keep them).
 	Versions []versions.Status `json:"versions,omitempty"`
+	// Available are the others that it can have, installed or not (nil from
+	// a daemon that installs none ahead of an agent).
+	Available []versions.Status `json:"available,omitempty"`
 }
 
 // SpaceInfo is a space, and what else is on its account.
@@ -602,8 +610,19 @@ type VersionChecker interface {
 	HarnessStatus() []versions.Status
 }
 
+// VersionInstaller is a daemon that installs a coding agent or a tool
+// before any agent needs it.
+type VersionInstaller interface {
+	// InstallVersion installs p.Version of p.Harness, one of its Choices;
+	// no version is the newest that works. What it's at meanwhile is in
+	// MachineInfo.Available.
+	InstallVersion(ctx context.Context, p VersionsParams) error
+	RemoveVersion(ctx context.Context, p VersionsParams) error
+}
+
 // VersionsParams names the machine (empty for this one) and the harness
-// (empty: all that its agents have), and the version for MethodUseVersion.
+// (empty: all that its agents have), and the version for
+// MethodUseVersion and MethodInstallVersion.
 type VersionsParams struct {
 	Host    string `json:"host,omitempty"`
 	Harness string `json:"harness,omitempty"`
@@ -956,6 +975,19 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return ra.RepoSpec(ctx, p.Agent)
 		}
 		return ra.RepoAnswer(ctx, p)
+	case MethodInstallVersion, MethodRemoveVersion:
+		vi, ok := d.(VersionInstaller)
+		if !ok {
+			return nil, fmt.Errorf("unknown method %s", m.Method)
+		}
+		var p VersionsParams
+		if err := m.DecodeParams(&p); err != nil {
+			return nil, err
+		}
+		if m.Method == MethodRemoveVersion {
+			return struct{}{}, vi.RemoveVersion(ctx, p)
+		}
+		return struct{}{}, vi.InstallVersion(ctx, p)
 	case MethodVersions, MethodUseVersion:
 		vc, ok := d.(VersionChecker)
 		if !ok {
@@ -1305,6 +1337,17 @@ func (c *Client) Models(ctx context.Context, host, harness string) (ModelsResult
 	var r ModelsResult
 	err := c.call(ctx, MethodModels, ModelsParams{Host: host, Harness: harness}, &r)
 	return r, err
+}
+
+// InstallVersion has the daemon on host install version of harness ("": the
+// newest that works) before any agent needs it, and waits until it's there.
+func (c *Client) InstallVersion(ctx context.Context, host, harness, version string) error {
+	return c.call(ctx, MethodInstallVersion, VersionsParams{Host: host, Harness: harness, Version: version}, nil)
+}
+
+// RemoveVersion has the daemon on host remove harness, which no agent uses.
+func (c *Client) RemoveVersion(ctx context.Context, host, harness string) error {
+	return c.call(ctx, MethodRemoveVersion, VersionsParams{Host: host, Harness: harness}, nil)
 }
 
 // CheckVersions has the daemon on host (empty: this machine) look for newer

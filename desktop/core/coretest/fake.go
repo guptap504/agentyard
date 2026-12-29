@@ -1195,6 +1195,51 @@ func (f *Fake) UseVersion(ctx context.Context, host, harness, version string) er
 	})
 }
 
+// InstallVersion moves one from what the machine can have to what it looks
+// after, and RemoveVersion back.
+func (f *Fake) InstallVersion(ctx context.Context, host, harness, version string) error {
+	return f.do(ctx, "InstallVersion", strings.TrimSpace(host+" "+harness+" "+version), func(m *Mesh) error {
+		f.move(m, host, harness, func(v *versions.Status) {
+			v.State, v.Removable, v.Doing, v.Looked = versions.Current, true, "", time.Now()
+			if v.Kept = version != ""; v.Kept {
+				v.Version = version
+			}
+		})
+		return nil
+	})
+}
+
+func (f *Fake) RemoveVersion(ctx context.Context, host, harness string) error {
+	return f.do(ctx, "RemoveVersion", strings.TrimSpace(host+" "+harness), func(m *Mesh) error {
+		f.move(m, host, harness, func(v *versions.Status) { v.State, v.Removable, v.Kept = versions.Absent, false, false })
+		return nil
+	})
+}
+
+func (f *Fake) move(m *Mesh, host, harness string, change func(*versions.Status)) {
+	mc := m.Machines[host]
+	have := mc.Versions
+	if host == "" {
+		have = m.Snap.Versions
+	}
+	var in, out []versions.Status
+	for _, v := range slices.Concat(have, mc.Available) {
+		if v.Harness == harness {
+			change(&v)
+		}
+		if v.State == versions.Absent || v.State == versions.Idle {
+			out = append(out, v)
+		} else {
+			in = append(in, v)
+		}
+	}
+	mc.Versions, mc.Available = in, out
+	m.Machines[host] = mc
+	if host == "" {
+		m.Snap.Versions = in
+	}
+}
+
 func (f *Fake) ForwardLogin(host string, on bool) error {
 	return f.do(context.Background(), "ForwardLogin", fmt.Sprint(host, " ", on), func(m *Mesh) error {
 		m.Hosts = slices.Clone(m.Hosts)

@@ -245,6 +245,7 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	packs := len(args) > 1 && args[0] == "pack" && args[1] == "create"
 	var err error
 	if packs {
+		cmd.Env = packEnv(runtime.GOOS, cmd.Environ())
 		err = sys.RunWhole(cmd)
 	} else {
 		err = cmd.Run()

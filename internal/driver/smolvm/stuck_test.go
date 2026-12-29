@@ -124,3 +124,20 @@ func TestDropScratch(t *testing.T) {
 		}
 	}
 }
+
+func TestPackEnv(t *testing.T) {
+	const helper = "SMOLVM_EXPORT_HELPER_MEMORY_MIB="
+	for _, c := range []struct {
+		goos string
+		env  []string
+		want string
+	}{
+		{"windows", []string{"A=1"}, "A=1 " + helper + "1024"},
+		{"windows", []string{helper + "512"}, helper + "512"}, // the user's
+		{"darwin", []string{"A=1"}, "A=1"},
+	} {
+		if got := strings.Join(packEnv(c.goos, c.env), " "); got != c.want {
+			t.Errorf("%s %q: %q", c.goos, c.env, got)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,16 @@ func dropScratch(cache string, pid int) {
 			time.Sleep(100 * time.Millisecond)
 		}
 	}
+}
+
+// packEnv has a pack's helper machine take 1 GB on Windows, where smolvm
+// doesn't see how much is free and takes 4, all of it at once.
+func packEnv(goos string, env []string) []string {
+	const helper = "SMOLVM_EXPORT_HELPER_MEMORY_MIB="
+	if goos != "windows" || slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, helper) }) {
+		return env
+	}
+	return append(env, helper+"1024")
 }
 
 // cache is smolvm's cache folder with the environment that c runs it in.

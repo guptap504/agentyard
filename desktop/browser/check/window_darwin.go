@@ -95,6 +95,27 @@ func click(p app.Page, x, y float64, flags uint) {
 	})
 }
 
+// tap clicks where a point of the page is, on whatever is in front there.
+func tap(p app.Page, x, y float64) {
+	mygo.RunOnMain(func() {
+		v := viewOf(p)
+		c := send(send(v, "window"), "contentView")
+		at := objc.Send[point](send(c, "superview"), sel("convertPoint:fromView:"), point{x, y}, v)
+		to := objc.Send[id](c, sel("hitTest:"), at)
+		if to == 0 {
+			return
+		}
+		for _, k := range []struct {
+			kind uint
+			do   string
+		}{{5, "mouseMoved:"}, {1, "mouseDown:"}, {2, "mouseUp:"}} {
+			send(to, k.do, mouse(v, k.kind, x, y, 0))
+		}
+	})
+}
+
+const canTap = true
+
 func rightClick(p app.Page, x, y float64) {
 	mygo.RunOnMain(func() {
 		v := viewOf(p)

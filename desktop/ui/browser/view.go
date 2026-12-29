@@ -383,6 +383,7 @@ func (t *tabs) more() []kit.MenuItem {
 		item("Load again with nothing kept", keys.PageReloadAll, x == nil || x.empty()),
 		{},
 		{Text: "Downloads", Run: func() { t.downs.Set(true) }},
+		{Text: "Clear the history…", Disabled: len(t.b.past().pages) == 0, Run: t.b.forget},
 		item("Developer tools", keys.PageTools, none),
 	}
 }
@@ -391,120 +392,6 @@ func (b *browser) copy(text string) {
 	if w := b.a.Window(); w != nil {
 		w.WriteClipboard(text)
 	}
-}
-
-// address is the field with the page's address, until the user types in it.
-func (t *tabs) address() {
-	text := ui.NewSignal("")
-	focused := false
-	shown := func() string {
-		if x := t.shown.Get(); x != nil {
-			return x.at.Get().URL
-		}
-		return ""
-	}
-	at := func() app.PageState {
-		if x := t.shown.Get(); x != nil {
-			return x.at.Get()
-		}
-		return app.PageState{}
-	}
-	ui.Row().Style(kit.Row, kit.Grow, s.Height(28), s.Gap(6), s.Margin(0, 4), s.Padding(0, 8), s.Radius(8), s.Background(kit.AccentHalf), s.BorderWidth(1), s.BorderColor(kit.Hairline), s.FocusWithin(s.BorderColor(kit.InputRing))).Children(func() {
-		ui.DynamicOn(func() string {
-			switch x := at(); {
-			case x.URL == "" || x.Error != "":
-				return ""
-			case x.Secure:
-				return "lock"
-			case open(x.URL):
-				return "open"
-			}
-			return ""
-		}, func(what string) {
-			switch what {
-			case "lock":
-				ui.Icon(icon.Lock).Style(kit.I12, kit.Muted).Tooltip("Encrypted on its way, and from the site it says it is")
-			case "open":
-				ui.Icon(icon.TriangleAlert).Style(kit.I12, s.TextColor(kit.Amber)).Tooltip("Not encrypted: others on the way can read this page and what you type in it")
-			default:
-				ui.Icon(icon.Globe).Style(kit.I12, kit.Muted)
-			}
-		})
-		in := ui.TextInput(text)
-		in.Label("Address or search").Placeholder("Address or search").Style(kit.Grow, s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(13), s.PlaceholderColor(s.Palette.TextMuted), s.Padding(0))
-		back := func() { text.Set(ui.Untrack(shown)) }
-		all := func() { in.SetTextSelection(0, len([]rune(text.Peek()))) }
-		in.OnFocus(func(on bool) {
-			if focused = on; !on {
-				t.b.a.Post(func() { // not while the focus moves
-					if !focused {
-						back()
-					}
-				})
-				return
-			}
-			kit.NextFrame(func() { // after the click that did it, which would put the cursor somewhere
-				if focused && in.Valid() {
-					all()
-				}
-			})
-		})
-		in.OnSubmit(func() {
-			typed := strings.TrimSpace(text.Peek())
-			x := t.shown.Peek()
-			if x != nil && typed == x.at.Peek().URL {
-				t.reload(x, false)
-				t.focus(toPage)
-			} else if to := address(typed); to != "" {
-				t.goTo(to)
-			}
-		})
-		in.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key != ui.KeyEscape || k.Mods != 0 {
-				return false
-			}
-			if text.Peek() == ui.Untrack(shown) {
-				t.focus(toPage)
-			} else {
-				back()
-				all()
-			}
-			return true
-		})
-		was := t.shown.Peek()
-		ui.Watch(func() string { t.shown.Get(); return shown() }, func(now, _ string) {
-			if x := t.shown.Peek(); x != was || !focused {
-				was = x
-				text.Set(now)
-			}
-		})
-		ui.DynamicOn(t.take.Get, func(p place) {
-			if p == nowhere || p == toSearch {
-				return
-			}
-			done := func(ok bool) bool {
-				if ok {
-					t.take.Set(nowhere)
-				}
-				return ok
-			}
-			t.b.a.TakeFocus(func() bool { return in.Valid() && t.take.Peek() == p }, func() bool {
-				if t.b.onScreen() != t {
-					return done(true)
-				}
-				x := t.shown.Peek()
-				if p == toPage && x != nil && !(x.empty() && x.live.Peek() == nil) {
-					if live := x.live.Peek(); live != nil && x.at.Peek().Error == "" {
-						live.Focus()
-					}
-					return done(true)
-				}
-				in.Focus()
-				all()
-				return done(true)
-			})
-		})
-	})
 }
 
 // menu is what a right click on a page offers.

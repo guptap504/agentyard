@@ -72,6 +72,7 @@ type browser struct {
 	files *files
 	all   map[string]*tabs
 	views map[string]int // the views of each agent's pane there are in the window
+	been  *history       // nil until it's needed: past()
 	ids   int
 
 	pages []*page // those loaded
@@ -390,7 +391,7 @@ func (b *browser) sheet() []keys.Group {
 		{Text: "While an agent's browser is on screen, these come before the keys above"},
 		{Keys: k(keys.PageNew, keys.PageClose, keys.PageReopen), Text: "New tab, close it, open the closed one again"},
 		{Keys: k(keys.PageNext, keys.PagePrev), Text: "Next, previous tab"},
-		{Keys: k(keys.PageAddress), Text: "The address: type one, or what to search for"},
+		{Keys: k(keys.PageAddress), Text: "The address: type one, or what to search for (↑ ↓ choose a suggestion, Tab completes, Shift+Delete forgets a page)"},
 		{Keys: k(keys.PageReload, keys.PageReloadAll), Text: "Load the page again; with nothing kept from before"},
 		{Keys: k(keys.PageBack, keys.PageForward), Text: "Back, forward"},
 		{Keys: k(keys.PageFind), Text: "Find on the page"},
@@ -495,5 +496,8 @@ func (b *browser) quit() {
 	}
 	for _, s := range b.all {
 		s.write(true)
+	}
+	if b.been != nil {
+		b.been.write(true)
 	}
 }

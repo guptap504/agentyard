@@ -113,7 +113,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 	ui.Row().Style(Row, Wide, s.Height(36), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(10), s.Background(AccentHalf)).Children(func() {
 		ui.Icon(icon.Search).Style(I16, Muted)
 		cb = ui.ComboboxBase(q)
-		cb.Input.Label(p.Label).Placeholder(placeholder).Style(bareInput).Focus()
+		cb.Input.Label(p.Label).Placeholder(placeholder).Style(BareInput).Focus()
 		if n := len([]rune(q.Peek())); n > 0 {
 			cb.Input.SetTextSelection(0, n)
 		}

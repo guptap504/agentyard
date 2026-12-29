@@ -18,8 +18,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -38,6 +40,7 @@ type seenPage struct {
 	state app.PageState
 	said  []string // events, in order
 	marks map[string]string
+	been  []string // the addresses it came to, as the history has them (ui/browser's note)
 }
 
 func (p *seenPage) say(what, value string) {
@@ -62,6 +65,8 @@ var (
 	win     *mygo.Window
 	shown   *ui.Signal[*seenPage]
 	aside   *ui.Signal[bool] // what's beside the page is wide
+	listed  *ui.Signal[bool] // a list of the app's is over the page
+	chosen  atomic.Int32     // times that its row was
 	opened  = make(chan *seenPage, 10)
 	failed  int
 	answers = map[string]func(answer func(bool, string, string)){
@@ -76,8 +81,17 @@ var (
 
 func (p *seenPage) options(url string) app.PageOptions {
 	return app.PageOptions{
-		URL:     url,
-		OnState: func(s app.PageState) { p.mu.Lock(); p.state = s; p.mu.Unlock() },
+		URL: url,
+		OnState: func(s app.PageState) {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.state = s; os.Getenv("CHECK_TRACE") != "" {
+				fmt.Printf("      %+v\n", s)
+			}
+			if !s.Loading && s.Error == "" && s.Title != "" && (len(p.been) == 0 || p.been[len(p.been)-1] != s.URL) {
+				p.been = append(p.been, s.URL)
+			}
+		},
 		OnIcon:  func(b []byte) { p.say("icon", string(b[1:4])) },
 		OnHover: func(u string) { p.say("hover", u) },
 		OnZoom:  func(steps int) { p.say("zoom", fmt.Sprint(steps)) },
@@ -129,6 +143,19 @@ func open(url string) *seenPage {
 	show(p)
 	return p
 }
+
+// list is one as the address field has, under a field beside the page.
+func list() {
+	cb := ui.ComboboxBase(ui.NewSignal(""))
+	cb.Input.Label("Address").Style(s.Width(96), s.Height(28))
+	cb.Popup(func(panel ui.Element) {
+		panel.Style(kit.Suggestions, s.Width(400))
+		cb.Item("row").Label("Row").Style(s.Width(s.Fill), s.Height(80), s.Background(listColor)).OnClick(func() { chosen.Add(1) })
+	})
+	cb.SetOpen(true)
+}
+
+var listColor = s.RGB(200, 30, 90)
 
 func show(p *seenPage) {
 	win.Update(func() { shown.Set(p) })
@@ -188,7 +215,7 @@ func main() {
 				win.Update(f)
 			}
 		}()
-		shown, aside = ui.NewSignal[*seenPage](nil), ui.NewSignal(false)
+		shown, aside, listed = ui.NewSignal[*seenPage](nil), ui.NewSignal(false), ui.NewSignal(false)
 		slide := &ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Size: true}
 		win = mygo.NewWindow(mygo.WindowOptions{Title: "agentyard browser check", Width: 900, Height: 640, DisableFocus: true, Content: ui.View(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -197,7 +224,7 @@ func main() {
 						return s.Width(356)
 					}
 					return s.Width(100)
-				}))
+				})).Children(func() { ui.Show(listed, list) })
 				ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(func() {
 					ui.DynamicOn(shown.Get, func(p *seenPage) {
 						if p != nil {
@@ -235,13 +262,14 @@ var pages = map[string]string{
 <a style="top:270px" href=/file.txt download>save</a>
 <input type=file id=f style="top:320px" onchange="t('file '+this.files[0].name+' '+this.files[0].size)">
 <script>onmessage=e=>t('child said '+e.data)</script>`,
-	"/two":   head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
-	"/child": head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
-	"/type":  head + painted + `<title>…</title><script>shown('type')</script><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
-	"/keys":  head + painted + `<title>…</title><script>shown('keys')</script><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey||e.ctrlKey,e.shiftKey].join())</script>`,
-	"/sound": head + painted + `<title>…</title><script>shown('sound')</script><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
-	"/dark":  head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
-	"/leave": head + painted + `<title>…</title><script>shown('leave')</script><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
+	"/two":      head + `<title>two</title><p style="padding:80px">needle, needle and a needle</p>`,
+	"/untitled": `<!DOCTYPE html><p>no title`,
+	"/child":    head + `<title>child</title><script>opener.postMessage('hello','*')</script>`,
+	"/type":     head + painted + `<title>…</title><script>shown('type')</script><form action=/two onsubmit="setTimeout(()=>0)"><input id=i name=q style="top:20px" oninput="t(this.value)"></form><select id=l style="top:80px" onchange="t('chose '+this.value)"><option>a<option>b<option>c</select>`,
+	"/keys":     head + painted + `<title>…</title><script>shown('keys')</script><script>onkeydown=e=>t([e.key,e.code,e.keyCode,e.metaKey||e.ctrlKey,e.shiftKey].join())</script>`,
+	"/sound":    head + painted + `<title>…</title><script>shown('sound')</script><button style="top:20px" onclick="$('a').play().then(()=>t('playing'))">play</button><audio id=a loop src=/silence.wav></audio>`,
+	"/dark":     head + `<script>t(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')</script>`,
+	"/leave":    head + painted + `<title>…</title><script>shown('leave')</script><input id=i style="top:20px"><script>onbeforeunload=e=>e.preventDefault()</script>`,
 	"/allow": head + painted + `<title>…</title><script>shown('allow')</script><button style="top:20px" onclick="navigator.clipboard.readText().then(()=>t('read'),e=>t(e.name))">copied</button>
 <button style="top:70px" onclick="queryLocalFonts().then(f=>t('fonts '+(f.length>0)),e=>t(e.name))">fonts</button>`,
 	"/width": head + `<script>t(innerWidth);onresize=()=>t(innerWidth)</script>`,
@@ -283,6 +311,7 @@ func site() http.Handler {
 			fmt.Fprint(w, body)
 		})
 	}
+	m.Handle("/moved", http.RedirectHandler("/untitled", http.StatusFound))
 	m.HandleFunc("/file.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", `attachment; filename="agentyard browser check.txt"`)
 		fmt.Fprint(w, "hello")
@@ -464,6 +493,63 @@ func typing(u func(string) string, _, dir string) {
 	time.Sleep(200 * time.Millisecond)
 	do(func() { p.Load(u("/two")) })
 	p.title("leaving is asked", "two")
+	over(p, u, dir)
+	came(u)
+}
+
+// came is what the history hears of: where a page ended, once, and nothing of
+// one that never came.
+func came(u func(string) string) {
+	p := open(u("/moved"))
+	defer func() { do(p.Close) }()
+	there := func(name string, want ...string) {
+		for i, x := range want {
+			want[i] = u(x)
+		}
+		check(name, func() bool {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return slices.Equal(p.been, want)
+		}, func() string { p.mu.Lock(); defer p.mu.Unlock(); return fmt.Sprint(p.been, " wanted ", want) })
+	}
+	there("the end of a redirect, though it has no title", "/untitled")
+	do(func() { p.Load(u("/file.txt")) })
+	p.told("a download", "download", "agentyard browser check.txt 5 ")
+	do(func() { p.Load("http://127.0.0.1:1/") })
+	check("a refused connection", func() bool { return p.at().Error != "" }, func() string { return fmt.Sprint(p.at()) })
+	do(func() { p.Load(u("/two")) })
+	p.title("load", "two")
+	there("nothing of a download, or a page that failed", "/untitled", "/two")
+	do(p.Close)
+	p = open(u("/file.txt"))
+	p.told("a download in a tab of its own", "download", "agentyard browser check.txt 5 ")
+	time.Sleep(300 * time.Millisecond)
+	there("isn't a page")
+}
+
+// over has a list of the app's over a page, where the page has a button.
+func over(p *seenPage, u func(string) string, dir string) {
+	do(func() { p.Load(u("/one")) })
+	p.title("load", "one")
+	win.Update(func() { listed.Set(true) })
+	check("a list is drawn above the page", func() bool {
+		m := picture(win, filepath.Join(dir, "above.png"))
+		k := float64(m.Bounds().Dx()) / 900
+		r, g, b, _ := m.At(int(300*k), int((float64(m.Bounds().Dy())/k-640+80)*k)).RGBA() // under the title bar, if it's in the picture
+		return r>>8 > 150 && g>>8 < 110 && b>>8 < 150
+	}, func() string { return "see above.png" })
+	if !canTap {
+		win.Update(func() { listed.Set(false) })
+		return
+	}
+	tap(p, 60, 45)
+	check("a click on it is the list's", func() bool { return chosen.Load() == 1 }, func() string { return fmt.Sprint(chosen.Load(), " clicks") })
+	time.Sleep(300 * time.Millisecond)
+	check("and not the page's", func() bool { return p.at().Title == "one" }, func() string { return p.at().Title })
+	win.Update(func() { listed.Set(false) })
+	time.Sleep(300 * time.Millisecond)
+	tap(p, 60, 45)
+	p.title("once it's gone, it's the page's", "clicked 1")
 }
 
 func rest(u func(string) string, secure, dir string) {

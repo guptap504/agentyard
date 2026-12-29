@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/guptap504/agentyard/desktop/browser/com"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -282,9 +283,7 @@ func (v *view) look() {
 }
 
 var (
-	user32   = syscall.NewLazyDLL("user32.dll") // the app has them loaded
-	dwmapi   = syscall.NewLazyDLL("dwmapi.dll")
-	dwmFlush = dwmapi.NewProc("DwmFlush")
+	user32 = syscall.NewLazyDLL("user32.dll") // the app has it loaded
 
 	getAsyncKeyState     = user32.NewProc("GetAsyncKeyState")
 	getKeyState          = user32.NewProc("GetKeyState")
@@ -321,17 +320,22 @@ func (v *view) refresh(seen bool) {
 	}
 	stop := &atomic.Bool{}
 	v.stop = stop
-	to, k := v.p.on, command(wire.Tick, v.p.id)
+	to, k, window := v.p.on, command(wire.Tick, v.p.id), uintptr(0)
+	if w := v.p.e.o.Window; w != nil && w() != nil {
+		window = w().NativeHandle()
+	}
 	crash.Go(func() {
+		var screen com.Object
+		var of uintptr
 		for !stop.Load() {
-			begin := time.Now()
-			// It returns as Windows has put the screen together, at once if
-			// there's none to do that for.
-			if r, _, _ := dwmFlush.Call(); r != 0 || time.Since(begin) < time.Millisecond {
-				time.Sleep(time.Second / 60)
+			if on := com.MonitorOf(window); on != of || screen == 0 {
+				screen.Release()
+				screen, of = com.ScreenOf(on), on
 			}
+			com.WaitForRefresh(screen)
 			to.send(k)
 		}
+		screen.Release()
 	})
 }
 

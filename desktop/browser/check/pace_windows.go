@@ -22,9 +22,8 @@ func wheel(p *seenPage, dy int32) {
 }
 
 var (
-	begun    = time.Now()
-	dwmFlush = syscall.NewLazyDLL("dwmapi.dll").NewProc("DwmFlush")
-	reader   struct {
+	begun  = time.Now()
+	reader struct {
 		device, context com.Object
 		copies          map[[2]int]com.Object
 		open            map[uintptr][2]com.Object // a texture and its mutex
@@ -137,8 +136,10 @@ func refreshes(f func()) (stop func() []float64) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		screen := com.ScreenOf(com.MonitorOf(main32()))
+		defer screen.Release()
 		for !over.Load() {
-			dwmFlush.Call()
+			com.WaitForRefresh(screen)
 			at = append(at, now())
 			do(f)
 		}

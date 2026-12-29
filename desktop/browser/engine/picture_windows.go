@@ -47,7 +47,6 @@ var gpu struct {
 func ptr[T any](p *T) uintptr { return com.Ptr(p) }
 
 var (
-	idFactory   = &syscall.GUID{Data1: 0x770aae78, Data2: 0xf26f, Data3: 0x4dba, Data4: [8]byte{0xa8, 0x29, 0x25, 0x3c, 0x83, 0xd1, 0xb3, 0x87}} // IDXGIFactory1
 	idDXGI2     = &syscall.GUID{Data1: 0x05008617, Data2: 0xfbfd, Data3: 0x4051, Data4: [8]byte{0xa7, 0x90, 0x14, 0x48, 0x84, 0xb4, 0xf6, 0xa9}} // IDXGIDevice2
 	idResource1 = &syscall.GUID{Data1: 0x30961379, Data2: 0x4609, Data3: 0x4a41, Data4: [8]byte{0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}} // IDXGIResource1
 )
@@ -94,45 +93,18 @@ func startGPU() error {
 // mainScreen is the GPU of the main screen (IDXGIAdapter1), and notes its
 // number.
 func mainScreen() com.Object {
-	var factory com.Object
-	if r, _, _ := c.System("dxgi.dll").NewProc("CreateDXGIFactory1").Call(uintptr(unsafe.Pointer(idFactory)), ptr(&factory)); int32(r) < 0 {
-		return 0
+	screen, adapter := com.FindScreen(func(d *com.OutputDesc) bool { return d.Left == 0 && d.Top == 0 })
+	screen.Release()
+	var d struct { // DXGI_ADAPTER_DESC
+		name                       [128]uint16
+		vendor, id, system, series uint32
+		video, own, shared         uintptr
+		luid                       luid
 	}
-	defer factory.Release()
-	for i := uintptr(0); ; i++ {
-		var adapter com.Object
-		if int32(factory.Call(12, i, ptr(&adapter))) < 0 { // EnumAdapters1
-			return 0
-		}
-		for j := uintptr(0); ; j++ {
-			var output com.Object
-			if int32(adapter.Call(7, j, ptr(&output))) < 0 { // EnumOutputs
-				break
-			}
-			var o struct { // DXGI_OUTPUT_DESC
-				name                     [32]uint16
-				left, top, right, bottom int32
-				attached                 int32
-				rotation                 uint32
-				monitor                  uintptr
-			}
-			r := output.Call(7, ptr(&o)) // GetDesc
-			output.Release()
-			if int32(r) >= 0 && o.attached != 0 && o.left == 0 && o.top == 0 {
-				var d struct { // DXGI_ADAPTER_DESC
-					name                       [128]uint16
-					vendor, id, system, series uint32
-					video, own, shared         uintptr
-					luid                       luid
-				}
-				if int32(adapter.Call(8, ptr(&d))) >= 0 { // GetDesc
-					gpu.luid = d.luid
-				}
-				return adapter
-			}
-		}
-		adapter.Release()
+	if adapter != 0 && int32(adapter.Call(8, ptr(&d))) >= 0 { // GetDesc
+		gpu.luid = d.luid
 	}
+	return adapter
 }
 
 type describes struct { // D3D11_TEXTURE2D_DESC

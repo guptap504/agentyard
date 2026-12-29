@@ -527,15 +527,24 @@ type lostRex struct{ driver.Rex }
 
 func (lostRex) Instance(context.Context) (string, error) { return "", errors.New("killed") }
 
+// deadStore is a killed daemon's: what of it still runs in the test's
+// process writes nothing.
+type deadStore struct{ Store }
+
+func (deadStore) Put(string, []byte) {}
+
 // kill ends the daemon at once: nothing more is written.
 func (h *harness) kill() {
-	s := h.cfg.Store.(*killStore)
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
 	h.b.closed = true // restartBroker's Close writes nothing
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.puts = nil
+	h.b.cfg.Store = deadStore{h.b.cfg.Store}
+	h.b.persistLocked() // as what still runs may
+	if s, ok := h.cfg.Store.(*killStore); ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.puts = nil
+	}
 }
 
 // A harness with no status or title to read at adoption is what its last
@@ -638,7 +647,7 @@ func TestAdoptedAsItsLastHookSaid(t *testing.T) {
 		"a hook waits":                  {nil, func(h *harness) { write(spool(h), "{}\n") }, state.Unknown},
 		"a late hook waits":             {nil, func(h *harness) { write(filepath.Join(spool(h)+wire.SpoolLate, "1.jsonl"), "{}\n") }, state.Unknown},
 		"no spool to go by":             {nil, func(h *harness) { os.Remove(spool(h)) }, state.Unknown},
-		"killed":                        {nil, func(h *harness) { h.b.mu.Lock(); h.b.closed = true; h.b.mu.Unlock() }, state.Unknown},
+		"killed":                        {nil, (*harness).kill, state.Unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, withStore())

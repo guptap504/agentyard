@@ -42,13 +42,17 @@ func (d *Daemon) getBrowser(ctx context.Context, rep *progress.Reporter) error {
 	if _, v, ok := setup.BrowserInstalled(d.o.Dir); ok && v == setup.BrowserInUse() {
 		return nil
 	}
-	if _, err := browsercheck.Program(); err != nil {
+	program, err := browsercheck.Program()
+	if err != nil {
+		return err
+	}
+	if err := browsercheck.Able(ctx, program); err != nil {
 		return err
 	}
 	if free, err := disk.Free(d.o.Dir); err == nil && free < browserRoom {
 		return fmt.Errorf("the browser needs %s of free disk space, and there's %s", disk.Human(browserRoom), disk.Human(free))
 	}
-	err := d.versions.Get(ctx, setup.Browser, rep)
+	err = d.versions.Get(ctx, setup.Browser, rep)
 	if err != nil { // what didn't work isn't kept
 		setup.RemoveBrowsers(context.WithoutCancel(ctx), setup.Options{Home: d.o.Dir}, nil)
 	}

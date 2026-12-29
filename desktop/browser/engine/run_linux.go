@@ -25,6 +25,13 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if len(os.Args) == 2 && os.Args[1] == "able" { // asked before Chromium is downloaded (browsercheck.Able)
+		if err := sandboxed(); err != nil {
+			fmt.Fprintln(os.Stderr, "agentyard-browser:", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	os.Exit(begin(os.Args[1:]))
 }
 

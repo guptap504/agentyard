@@ -65,7 +65,7 @@ func (c *cef) RoundTrip(r *http.Request) (*http.Response, error) {
 	name := func(v, p string) string { return "cef_binary_" + v + "+gabc_" + p + "_minimal.tar.xz" }
 	if r.URL.Path == "/index.json" {
 		index := map[string]any{}
-		for _, p := range []string{"macosarm64", "macosx64", "windows64"} {
+		for _, p := range []string{"macosarm64", "macosx64", "windows64", "linux64", "linuxarm64"} {
 			var vs []any
 			for v := range c.works {
 				vs = append(vs, map[string]any{"cef_version": v + "+gabc", "channel": "stable", "files": []any{map[string]string{"type": "minimal", "name": name(v, p)}}})
@@ -175,7 +175,11 @@ func TestInstallBrowser(t *testing.T) {
 	if err := d.InstallBrowser(ctx, sink); err == nil || !strings.Contains(err.Error(), "agentyard-browser") || server.downloads() != "" {
 		t.Errorf("without its program: %v", err)
 	}
-	t.Setenv(browsercheck.EnvProgram, "/x/agentyard-browser")
+	program := "/x/agentyard-browser"
+	if runtime.GOOS == "linux" { // it's asked whether it can run here
+		program = "/bin/true"
+	}
+	t.Setenv(browsercheck.EnvProgram, program)
 	// Nothing works: nothing is kept (the built-in version can't be had).
 	server.set(func() { server.works["997.0.1"] = "broken" })
 	if err := d.InstallBrowser(ctx, sink); err == nil || server.downloads() != "998.0.1" {

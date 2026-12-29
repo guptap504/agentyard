@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +115,27 @@ func put(path string, b []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+// Able says why this computer can run no engine, whichever its version: it's
+// asked before one is downloaded. Only Linux has reasons.
+func Able(ctx context.Context, program string) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if _, err := os.Stat(program); err != nil {
+		return err
+	}
+	b, err := sys.CommandContext(ctx, program, "able").CombinedOutput()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist): // what loads it
+		return errors.New("Chromium runs on a Linux with glibc only, and this one has another C library (as Alpine has musl)")
+	case lastLine(string(b)) != "":
+		return errors.New(lastLine(string(b)))
+	}
+	return err
+}
+
 // Options say what to try.
 type Options struct {
 	Program string // agentyard-browser (Program)
@@ -169,7 +191,8 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	return res, nil
 }
 
+// lastLine is why it ended, without its name.
 func lastLine(s string) string {
 	s = strings.TrimSpace(s)
-	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+	return strings.TrimPrefix(strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:]), program+": ")
 }

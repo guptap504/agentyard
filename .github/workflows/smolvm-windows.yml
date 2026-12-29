@@ -67,14 +67,16 @@ jobs:
 
       - name: A small microVM, in a folder of its own
         run: |
-          smolvm --version; before=$(ls -A "$LOCALAPPDATA/smolvm" 2>/dev/null)
+          set +e; smolvm --version; before=$(ls -A "$LOCALAPPDATA/smolvm" 2>/dev/null)
           AGENTYARD_IT=1 timeout 420 go test -count=1 -v -run TestITMachineLifecycle ./internal/driver/smolvm; r=$?
           echo "in its own folder:"; find bin/data -maxdepth 4 | head -30
           test "$before" = "$(ls -A "$LOCALAPPDATA/smolvm" 2>/dev/null)" && echo "nothing in the user's" || { echo "::error::it wrote to the user's folder"; find "$LOCALAPPDATA/smolvm" -maxdepth 3 | head -30; r=1; }
           exit $r
 
       - name: An agent's sandbox
+        if: ${{ !cancelled() }}
         run: AGENTYARD_IT=1 timeout 900 go test -count=1 -v -run TestITBuildDefault ./internal/template
 
       - name: agentyard's own check, of the new one beside the old one
+        if: ${{ !cancelled() }}
         run: AGENTYARD_IT=1 timeout 900 go test -count=1 -v -run TestITCheck ./internal/smolvmcheck

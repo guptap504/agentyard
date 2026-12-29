@@ -28,7 +28,7 @@ func TestITMachineLifecycle(t *testing.T) {
 	if m, err := c.Machine(ctx, name); err != nil || m.Exists {
 		t.Fatalf("before create: %+v %v", m, err)
 	}
-	argv := []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--label", "agentyard.agent=drv", "--label", "agentyard.create=a=b"}
+	argv := []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--mem", "512", "--label", "agentyard.agent=drv", "--label", "agentyard.create=a=b"}
 	if err := c.Create(ctx, argv); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestITAgainAndAgain(t *testing.T) {
 		start := time.Now()
 		err := func() error {
 			defer c.Delete(context.Background(), name)
-			if err := c.Create(ctx, []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--mem", "1024"}); err != nil {
+			if err := c.Create(ctx, []string{"smolvm", "machine", "create", "--name", name, "-I", "debian:trixie-slim", "--mem", "512"}); err != nil {
 				return err
 			}
 			if err := c.Start(ctx, name); err != nil {

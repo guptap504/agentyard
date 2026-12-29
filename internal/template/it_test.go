@@ -76,6 +76,7 @@ func TestITBuildDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tools[0].Via = "" // an agent's own machine has links there
 	path, _, _ := layer.PathEnv(tools)
 	argv := []string{"smolvm", "machine", "create", "--name", name, "--from", p.Template.Path, "-u", "agent", "--allow-host", "api.anthropic.com",
 		"-v", filepath.Join(home, layer.Dir) + ":" + layer.Mount + ":ro", "-e", "PATH=" + path}
@@ -85,7 +86,7 @@ func TestITBuildDefault(t *testing.T) {
 	if err := vm.Start(ctx, name); err != nil {
 		t.Fatal(err)
 	}
-	out, err := vm.Output(ctx, name, smolvm.ExecOpts{}, []string{"sh", "-c", `id -un; claude --version; cat ` + Marker + `; ls -a ~ | grep -c claude || true`})
+	out, err := vm.Output(ctx, name, smolvm.ExecOpts{}, []string{"sh", "-c", `id -un; claude --version 2>&1 || { echo "PATH=$PATH"; ls -la /opt/layers /opt/layers/*; } 2>&1 | head -60; cat ` + Marker + `; ls -a ~ | grep -c claude || true`})
 	if err != nil {
 		t.Fatal(err)
 	}

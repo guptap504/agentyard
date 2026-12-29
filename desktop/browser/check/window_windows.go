@@ -52,8 +52,6 @@ var (
 
 type bounds struct{ left, top, right, bottom int32 }
 
-func ptr[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
-
 func main32() uintptr { return win.NativeHandle() }
 
 // content is the window's child that hears of the mouse and the keys.
@@ -71,7 +69,7 @@ func seen(*mygo.Window) {
 	do(func() {
 		tell(main32(), activate, 1, 0)
 		var r bounds
-		getClientRect.Call(main32(), ptr(&r))
+		getClientRect.Call(main32(), uintptr(unsafe.Pointer(&r)))
 		grow(900-float64(r.right)/dots(), 640-float64(r.bottom)/dots()) // as large inside as on macOS
 		if f, _, _ := foreground.Call(); f == main32() {
 			fmt.Println("FAIL  the check's window took the focus")
@@ -95,10 +93,10 @@ func holding(flags uint, f func()) {
 			state[vk] = 0x80
 		}
 	}
-	setKeyboardState.Call(ptr(&state))
+	setKeyboardState.Call(uintptr(unsafe.Pointer(&state)))
 	f()
 	state = [256]byte{}
-	setKeyboardState.Call(ptr(&state))
+	setKeyboardState.Call(uintptr(unsafe.Pointer(&state)))
 }
 
 func viewOf(p app.Page) browser.Driven {
@@ -232,7 +230,7 @@ func picture(w *mygo.Window, file string) image.Image {
 	var m *image.RGBA
 	do(func() {
 		var r bounds
-		getClientRect.Call(main32(), ptr(&r))
+		getClientRect.Call(main32(), uintptr(unsafe.Pointer(&r)))
 		wide, high := int(r.right), int(r.bottom)
 		head := struct {
 			size          uint32
@@ -243,7 +241,7 @@ func picture(w *mygo.Window, file string) image.Image {
 		screen, _, _ := getDC.Call(0)
 		dc, _, _ := createCompatibleDC.Call(screen)
 		var bits unsafe.Pointer
-		bmp, _, _ := createDIBSection.Call(dc, ptr(&head), 0, ptr(&bits), 0, 0)
+		bmp, _, _ := createDIBSection.Call(dc, uintptr(unsafe.Pointer(&head)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 		if bmp == 0 {
 			return
 		}
@@ -281,7 +279,7 @@ func wheelAt(p app.Page, by int, flags uint, x, y float64) {
 	do(func() {
 		px, py := viewOf(p).At(x, y)
 		pt := struct{ x, y int32 }{int32(px), int32(py)}
-		clientToScreen.Call(main32(), ptr(&pt))
+		clientToScreen.Call(main32(), uintptr(unsafe.Pointer(&pt)))
 		var held uintptr
 		if flags&control != 0 {
 			held = holdsControl

@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   where:
-    name: Where it hangs
+    name: Where it hangs (${{ matrix.at }})
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        at: [before, after] # the addresses that Go could move
     timeout-minutes: 25
     defaults:
       run:
@@ -23,6 +27,10 @@ jobs:
       AGENTYARD_BROWSER: ${{ github.workspace }}\bin\agentyard-browser.dll
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - if: ${{ matrix.at == 'before' }}
+        run: git checkout d8523a7f -- desktop/browser
       - uses: actions/setup-go@v7
         with:
           go-version-file: desktop/go.mod
@@ -35,6 +43,7 @@ jobs:
           $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
           $env:Path = "$env:SystemRoot\System32;$env:Path"
           (Get-Content desktop/packaging/main.go -Raw).Replace('flags := "-s -w -X "', 'flags := "-X "') | Set-Content desktop/packaging/main.go
+          New-Item -ItemType Directory -Force bin | Out-Null
           cd desktop
           go run ./packaging browser ../bin
           go build -trimpath -tags e2e -o ../bin/browser-check.exe ./browser/check
@@ -48,7 +57,7 @@ jobs:
           F=$(cygpath -m "$(ls -d bin/home/runtime/browser/*/Chromium)"); echo "FRAMEWORK=$(pwd -W)/$F" >>"$GITHUB_ENV"
       - name: Hangs
         run: |
-          mkdir -p out pics/text pics/system
+          set +e; mkdir -p out pics/text pics/system
           CHECK_PART=text timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/text" >out/text.txt 2>&1 &
           sleep 45
           cat > where.ps1 <<'P'
@@ -66,7 +75,7 @@ jobs:
       - name: Crashes
         if: ${{ !cancelled() }}
         run: |
-          mkdir -p pics/maps pics/rest
+          set +e; mkdir -p pics/maps pics/rest
           CHECK_PART=rest timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/rest" 2>&1 | grep -v '^ok' || true
           CHECK_MOVE="https://www.google.com/maps/@48.8584,2.2945,14z?hl=en" CHECK_PART=pace timeout 100 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/maps" 2>&1 || true
           ls -la /d/dumps || true
@@ -75,7 +84,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: where
+          name: where-${{ matrix.at }}
           path: |
             out
             pics

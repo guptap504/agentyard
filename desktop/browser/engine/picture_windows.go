@@ -44,8 +44,6 @@ var gpu struct {
 	numbers         int32
 }
 
-func ptr[T any](p *T) uintptr { return com.Ptr(p) }
-
 var (
 	idDXGI2     = &syscall.GUID{Data1: 0x05008617, Data2: 0xfbfd, Data3: 0x4051, Data4: [8]byte{0xa7, 0x90, 0x14, 0x48, 0x84, 0xb4, 0xf6, 0xa9}} // IDXGIDevice2
 	idResource1 = &syscall.GUID{Data1: 0x30961379, Data2: 0x4609, Data3: 0x4a41, Data4: [8]byte{0x99, 0x8e, 0x54, 0xfe, 0x56, 0x7e, 0xe0, 0xc1}} // IDXGIResource1
@@ -66,7 +64,7 @@ func startGPU() error {
 	var device com.Object
 	var r uintptr
 	try := func(adapter com.Object, kind uintptr) bool {
-		r, _, _ = make11.Call(uintptr(adapter), kind, 0, bgra, 0, 0, sdk, ptr(&device), 0, ptr(&gpu.context))
+		r, _, _ = make11.Call(uintptr(adapter), kind, 0, bgra, 0, 0, sdk, uintptr(unsafe.Pointer(&device)), 0, uintptr(unsafe.Pointer(&gpu.context)))
 		return int32(r) >= 0
 	}
 	screen := mainScreen()
@@ -101,7 +99,7 @@ func mainScreen() com.Object {
 		video, own, shared         uintptr
 		luid                       luid
 	}
-	if adapter != 0 && int32(adapter.Call(8, ptr(&d))) >= 0 { // GetDesc
+	if adapter != 0 && int32(adapter.Call(8, uintptr(unsafe.Pointer(&d)))) >= 0 { // GetDesc
 		gpu.luid = d.luid
 	}
 	return adapter
@@ -152,7 +150,7 @@ func (p *picture) make(wide, high int) error {
 		keyed, ntHandle = 0x100, 0x800 // D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX, _NTHANDLE
 	)
 	d := describes{w: uint32(wide), h: uint32(high), levels: 1, layers: 1, format: formatBGRA, samples: 1, bind: target | shows, misc: keyed | ntHandle}
-	if err := com.Failed("CreateTexture2D", gpu.device.Call(5, ptr(&d), 0, ptr(&p.texture))); err != nil {
+	if err := com.Failed("CreateTexture2D", gpu.device.Call(5, uintptr(unsafe.Pointer(&d)), 0, uintptr(unsafe.Pointer(&p.texture)))); err != nil {
 		return err
 	}
 	var err error
@@ -171,7 +169,7 @@ type box struct{ left, top, front, right, bottom, back uint32 }
 func (ps *pictures) take(info c.P) *picture {
 	var from com.Object
 	handle := c.Get[uintptr](info, c.CefAcceleratedPaintInfo_SharedTextureHandle)
-	if err := com.Failed("OpenSharedResource1", gpu.device.Call(48, handle, uintptr(unsafe.Pointer(com.Texture2D)), ptr(&from))); err != nil {
+	if err := com.Failed("OpenSharedResource1", gpu.device.Call(48, handle, uintptr(unsafe.Pointer(com.Texture2D)), uintptr(unsafe.Pointer(&from)))); err != nil {
 		fmt.Fprintln(os.Stderr, "agentyard-browser: a page's picture:", err)
 		return nil
 	}
@@ -179,7 +177,7 @@ func (ps *pictures) take(info c.P) *picture {
 	seen := c.Get[[4]int32](info, c.CefAcceleratedPaintInfo_Extra+c.CefAcceleratedPaintInfoCommon_ContentRect)
 	b := box{left: uint32(seen[0]), top: uint32(seen[1]), right: uint32(seen[0] + seen[2]), bottom: uint32(seen[1] + seen[3]), back: 1}
 	p := ps.into(int(seen[2]), int(seen[3]), func(p *picture) {
-		gpu.context.Call(46, uintptr(p.texture), 0, 0, 0, 0, uintptr(from), 0, ptr(&b)) // CopySubresourceRegion
+		gpu.context.Call(46, uintptr(p.texture), 0, 0, 0, 0, uintptr(from), 0, uintptr(unsafe.Pointer(&b))) // CopySubresourceRegion
 	})
 	// The texture is Chromium's again after this.
 	const enqueueSetEvent = 16
@@ -193,8 +191,8 @@ func (ps *pictures) take(info c.P) *picture {
 func (ps *pictures) draw(pixels c.P, w, h int) *picture {
 	b := box{right: uint32(w), bottom: uint32(h), back: 1}
 	return ps.into(w, h, func(p *picture) {
-		gpu.context.Call(48, uintptr(p.texture), 0, ptr(&b), pixels, uintptr(w*4), 0) // UpdateSubresource
-		gpu.context.Call(111)                                                         // Flush
+		gpu.context.Call(48, uintptr(p.texture), 0, uintptr(unsafe.Pointer(&b)), pixels, uintptr(w*4), 0) // UpdateSubresource
+		gpu.context.Call(111)                                                                             // Flush
 	})
 }
 
@@ -212,7 +210,7 @@ func (p *picture) give() uintptr {
 	defer r.Release()
 	const read, write = 0x80000000, 1 // DXGI_SHARED_RESOURCE_*
 	var h uintptr
-	r.Call(13, 0, read|write, 0, ptr(&h)) // CreateSharedHandle
+	r.Call(13, 0, read|write, 0, uintptr(unsafe.Pointer(&h))) // CreateSharedHandle
 	return h
 }
 

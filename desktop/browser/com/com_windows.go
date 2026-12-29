@@ -13,7 +13,12 @@ import (
 // Object is one, or none (0).
 type Object uintptr
 
-// Call calls a method by its place in the object's table.
+// Call calls a method by its place in the object's table. What an argument
+// points at has to be turned into a number in the call itself, as in
+// uintptr(unsafe.Pointer(&x)): only then does Go leave it where it is until
+// the call is over. A stack moves as it grows.
+//
+//go:uintptrescapes
 func (o Object) Call(method int, args ...uintptr) uintptr {
 	at := *(*unsafe.Pointer)(unsafe.Pointer(&o)) // memory of Windows', which Go doesn't move
 	table := *(*unsafe.Pointer)(at)
@@ -24,7 +29,7 @@ func (o Object) Call(method int, args ...uintptr) uintptr {
 
 // As is the object by another of its interfaces.
 func (o Object) As(id *syscall.GUID) (x Object, err error) {
-	return x, Failed("QueryInterface", o.Call(0, Ptr(id), Ptr(&x)))
+	return x, Failed("QueryInterface", o.Call(0, uintptr(unsafe.Pointer(id)), uintptr(unsafe.Pointer(&x))))
 }
 
 func (o Object) Release() {
@@ -32,9 +37,6 @@ func (o Object) Release() {
 		o.Call(2)
 	}
 }
-
-// Ptr is where something of Go's is, for a call's arguments alone.
-func Ptr[T any](p *T) uintptr { return uintptr(unsafe.Pointer(p)) }
 
 // Failed is the error in what a call returned (HRESULT).
 func Failed(what string, r uintptr) error {

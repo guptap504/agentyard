@@ -44,7 +44,7 @@ func read(handle uintptr, w, h int, f func(b []byte, row int)) {
 	if r.device == 0 {
 		var d com.Object
 		make11 := syscall.NewLazyDLL("d3d11.dll").NewProc("D3D11CreateDevice")
-		if hr, _, _ := make11.Call(0, 1, 0, 0x20, 0, 0, 7, ptr(&d), 0, ptr(&r.context)); int32(hr) < 0 {
+		if hr, _, _ := make11.Call(0, 1, 0, 0x20, 0, 0, 7, uintptr(unsafe.Pointer(&d)), 0, uintptr(unsafe.Pointer(&r.context))); int32(hr) < 0 {
 			panic(com.Failed("D3D11CreateDevice", hr))
 		}
 		r.device, _ = d.As(com.Device1)
@@ -52,7 +52,7 @@ func read(handle uintptr, w, h int, f func(b []byte, row int)) {
 	}
 	x, ok := r.open[handle]
 	if !ok {
-		r.device.Call(48, handle, com.Ptr(com.Texture2D), ptr(&x[0])) // OpenSharedResource1
+		r.device.Call(48, handle, uintptr(unsafe.Pointer(com.Texture2D)), uintptr(unsafe.Pointer(&x[0]))) // OpenSharedResource1
 		if x[0] == 0 {
 			return
 		}
@@ -63,17 +63,17 @@ func read(handle uintptr, w, h int, f func(b []byte, row int)) {
 	if to == 0 {
 		// D3D11_TEXTURE2D_DESC, of a copy that the CPU reads
 		d := [11]uint32{uint32(w), uint32(h), 1, 1, 87, 1, 0, 3, 0, 0x20000, 0}
-		r.device.Call(5, ptr(&d), 0, ptr(&to))
+		r.device.Call(5, uintptr(unsafe.Pointer(&d)), 0, uintptr(unsafe.Pointer(&to)))
 		r.copies[[2]int{w, h}] = to
 	}
 	if hr := x[1].Call(8, 0, 100); hr != 0 { // AcquireSync
 		return
 	}
 	box := [6]uint32{0, 0, 0, uint32(w), uint32(h), 1}
-	r.context.Call(46, uintptr(to), 0, 0, 0, 0, uintptr(x[0]), 0, ptr(&box)) // CopySubresourceRegion
-	x[1].Call(9, 0)                                                          // ReleaseSync
+	r.context.Call(46, uintptr(to), 0, 0, 0, 0, uintptr(x[0]), 0, uintptr(unsafe.Pointer(&box))) // CopySubresourceRegion
+	x[1].Call(9, 0)                                                                              // ReleaseSync
 	var m mapped
-	if hr := r.context.Call(14, uintptr(to), 0, 1, 0, ptr(&m)); int32(hr) < 0 { // Map
+	if hr := r.context.Call(14, uintptr(to), 0, 1, 0, uintptr(unsafe.Pointer(&m))); int32(hr) < 0 { // Map
 		return
 	}
 	f(unsafe.Slice((*byte)(m.at), int(m.row)*h), int(m.row))
@@ -173,14 +173,14 @@ func dots() float64 {
 
 func windowWidth() float64 {
 	var r bounds
-	getClientRect.Call(main32(), ptr(&r))
+	getClientRect.Call(main32(), uintptr(unsafe.Pointer(&r)))
 	return float64(r.right) / dots()
 }
 
 // grow makes the window wider and taller, its top left where it is.
 func grow(w, h float64) {
 	var r bounds
-	getWindowRect.Call(main32(), ptr(&r))
+	getWindowRect.Call(main32(), uintptr(unsafe.Pointer(&r)))
 	const still, noOrder, noFocus = 2, 4, 0x10
 	setWindowPos.Call(main32(), 0, 0, 0, uintptr(float64(r.right-r.left)+math.Round(w*dots())), uintptr(float64(r.bottom-r.top)+math.Round(h*dots())), still|noOrder|noFocus)
 }

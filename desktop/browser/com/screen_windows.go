@@ -31,12 +31,12 @@ func FindScreen(is func(*OutputDesc) bool) (output, adapter Object) {
 	if createFactory.Find() != nil {
 		return 0, 0
 	}
-	if r, _, _ := createFactory.Call(Ptr(factory1), Ptr(&factory)); int32(r) < 0 {
+	if r, _, _ := createFactory.Call(uintptr(unsafe.Pointer(factory1)), uintptr(unsafe.Pointer(&factory))); int32(r) < 0 {
 		return 0, 0
 	}
 	defer factory.Release()
-	for i := uintptr(0); int32(factory.Call(12, i, Ptr(&adapter))) >= 0; i++ { // EnumAdapters1
-		for j := uintptr(0); int32(adapter.Call(7, j, Ptr(&output))) >= 0; j++ { // EnumOutputs
+	for i := uintptr(0); int32(factory.Call(12, i, uintptr(unsafe.Pointer(&adapter)))) >= 0; i++ { // EnumAdapters1
+		for j := uintptr(0); int32(adapter.Call(7, j, uintptr(unsafe.Pointer(&output)))) >= 0; j++ { // EnumOutputs
 			var d OutputDesc
 			if int32(output.Call(7, uintptr(unsafe.Pointer(&d)))) >= 0 && d.Attached != 0 && is(&d) { // GetDesc
 				return output, adapter

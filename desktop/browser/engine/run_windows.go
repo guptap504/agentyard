@@ -58,11 +58,11 @@ func languages() string {
 	const names = 8 // MUI_LANGUAGE_NAME
 	var n, size uint32
 	get := kernel32.NewProc("GetUserPreferredUILanguages")
-	if r, _, _ := get.Call(names, ptr(&n), 0, ptr(&size)); r == 0 || size == 0 {
+	if r, _, _ := get.Call(names, uintptr(unsafe.Pointer(&n)), 0, uintptr(unsafe.Pointer(&size))); r == 0 || size == 0 {
 		return ""
 	}
 	b := make([]uint16, size)
-	if r, _, _ := get.Call(names, ptr(&n), ptr(&b[0]), ptr(&size)); r == 0 {
+	if r, _, _ := get.Call(names, uintptr(unsafe.Pointer(&n)), uintptr(unsafe.Pointer(&b[0])), uintptr(unsafe.Pointer(&size))); r == 0 {
 		return ""
 	}
 	l := strings.FieldsFunc(string(utf16.Decode(b)), func(r rune) bool { return r == 0 })
@@ -73,7 +73,7 @@ func languages() string {
 func downloads() string {
 	id := syscall.GUID{Data1: 0x374de290, Data2: 0x123f, Data3: 0x4565, Data4: [8]byte{0x91, 0x64, 0x39, 0xc4, 0x92, 0x5e, 0x46, 0x7b}} // FOLDERID_Downloads
 	var p c.P
-	r, _, _ := c.System("shell32.dll").NewProc("SHGetKnownFolderPath").Call(ptr(&id), 0, 0, ptr(&p))
+	r, _, _ := c.System("shell32.dll").NewProc("SHGetKnownFolderPath").Call(uintptr(unsafe.Pointer(&id)), 0, 0, uintptr(unsafe.Pointer(&p)))
 	defer c.System("ole32.dll").NewProc("CoTaskMemFree").Call(p)
 	if int32(r) < 0 || p == 0 {
 		home, _ := os.UserHomeDir()

@@ -5,6 +5,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf16"
+	"unsafe"
 
 	gpu "github.com/egoist/mygo/native"
 	"github.com/egoist/mygo/transfer"
@@ -149,7 +150,7 @@ func (v *view) refresh(seen bool) {
 // settings.
 func wheelLines() float64 {
 	var n uint32
-	systemParametersInfo.Call(0x68, 0, ptr(&n), 0) // SPI_GETWHEELSCROLLLINES
+	systemParametersInfo.Call(0x68, 0, uintptr(unsafe.Pointer(&n)), 0) // SPI_GETWHEELSCROLLLINES
 	if n == 0 || n > 100 {
 		return 3 // none, or a screen
 	}
@@ -216,10 +217,10 @@ func (v *view) under() {
 		return
 	}
 	var at struct{ X, Y int32 }
-	if ok, _, _ := getCursorPos.Call(ptr(&at)); ok == 0 {
+	if ok, _, _ := getCursorPos.Call(uintptr(unsafe.Pointer(&at))); ok == 0 {
 		return
 	}
-	if ok, _, _ := screenToClient.Call(w.NativeHandle(), ptr(&at)); ok != 0 {
+	if ok, _, _ := screenToClient.Call(w.NativeHandle(), uintptr(unsafe.Pointer(&at))); ok != 0 {
 		v.last = point{float64(at.X)/v.dots - float64(v.box.X)*v.zoom, float64(at.Y)/v.dots - float64(v.box.Y)*v.zoom}
 	}
 }

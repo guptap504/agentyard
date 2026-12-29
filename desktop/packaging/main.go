@@ -7,6 +7,7 @@
 //	go run ./packaging check-release 0.9.0 DIR   a release's files, before they go out
 //	go run ./packaging sign agentyard.app        mygo.json's macos.signCommand
 //	go run ./packaging update                    newest Go, modules and actions (make update)
+//	go run ./packaging browser DIR               this computer's engine program alone, for make desktop
 //
 // build compiles the agentyard command for the app and for the machines and
 // VMs it sets up, puts them where the app and the daemon look for them, and
@@ -19,13 +20,17 @@
 //
 //	macOS    Contents/MacOS/agentyard (the command) and agentyard-browser
 //	         (the browser's engine program), Contents/Resources/…
-//	Windows  agentyard.exe beside agentyard-gui.exe
+//	Windows  agentyard.exe and agentyard-browser.dll beside agentyard-gui.exe
 //	Linux    agentyard beside agentyard-gui
 //
 // The command's path is the one the Wails app had: the daemon, agents that
 // run, the login service and people's PATH name it. On Windows it must be at
 // the top of the app's folder, as an update can move a program that runs, but
 // not a folder that holds one.
+//
+// The browser's engine program for Windows is a library, which a program of
+// CEF's own starts (internal/browsercheck). Go makes those with a C compiler:
+// Zig (packaging/zig), for this one alone.
 package main
 
 import (
@@ -39,6 +44,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/guptap504/agentyard/desktop/packaging/zig"
 	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/update"
 )
@@ -64,7 +70,7 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: packaging build|check-version|check-release|sign|update …")
+		return errors.New("usage: packaging build|check-version|check-release|sign|update|browser …")
 	}
 	switch cmd, a := args[0], args[1:]; {
 	case cmd == "build":
@@ -73,6 +79,17 @@ func run(args []string) error {
 		return sign(a[0])
 	case cmd == "update" && len(a) == 0:
 		return toNewest("..", fetch)
+	case cmd == "browser" && len(a) == 1 && hasBrowser(runtime.GOOS):
+		bin, err := command(browser, "dev", runtime.GOOS, runtime.GOARCH)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(a[0], filepath.Base(bin))
+		b, err := os.ReadFile(bin)
+		if err != nil {
+			return err
+		}
+		return errors.Join(os.WriteFile(dst+".new", b, 0o755), os.Rename(dst+".new", dst)) // one that runs goes on
 	case cmd == "check-version" && len(a) == 1:
 		return checkVersion(a[0], os.DirFS(".."))
 	case cmd == "check-release" && len(a) == 2:
@@ -170,29 +187,36 @@ type shippedCommand struct{ name, path, goos, goarch string }
 // files: the command's own build, those of the VMs and Linux machines, and
 // the Windows one, but none twice; and the browser's, where there is one.
 func shipped(goos, goarch string) []shippedCommand {
-	list := []shippedCommand{{program, program + exe(goos), goos, goarch}}
-	if goos == "darwin" {
-		list = append(list, shippedCommand{browser, browser, goos, goarch})
+	list := []shippedCommand{{program, fileName(program, goos), goos, goarch}}
+	if hasBrowser(goos) {
+		list = append(list, shippedCommand{browser, fileName(browser, goos), goos, goarch})
 	}
 	for _, p := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}} {
 		if p != [2]string{goos, goarch} {
-			list = append(list, shippedCommand{program, filepath.Join(p[0]+"-"+p[1], program+exe(p[0])), p[0], p[1]})
+			list = append(list, shippedCommand{program, filepath.Join(p[0]+"-"+p[1], fileName(program, p[0])), p[0], p[1]})
 		}
 	}
 	return list
 }
 
-func exe(goos string) string {
-	if goos == "windows" {
-		return ".exe"
+// hasBrowser: the browser pane is on this system (internal/setup's
+// browserPlatforms).
+func hasBrowser(goos string) bool { return goos == "darwin" || goos == "windows" }
+
+func fileName(name, goos string) string {
+	switch {
+	case goos != "windows":
+		return name
+	case name == browser:
+		return name + ".dll"
 	}
-	return ""
+	return name + ".exe"
 }
 
 // command builds a program that ships beside the app (the agentyard command,
 // or the browser's) for one platform, once per run.
 func command(name, ver, goos, goarch string) (string, error) {
-	out := filepath.Join(dist, "command", goos+"-"+goarch, name+exe(goos))
+	out := filepath.Join(dist, "command", goos+"-"+goarch, fileName(name, goos))
 	if built[out] {
 		return out, nil
 	}
@@ -200,18 +224,43 @@ func command(name, ver, goos, goarch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := sys.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs, "./cmd/agentyard")
-	c.Dir = ".."
-	if name == browser {
-		c.Args[len(c.Args)-1], c.Dir = "./browser/engine", "."
-	}
+	c := sys.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs)
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
+	switch {
+	case name != browser:
+		c.Dir = ".."
+		c.Args = append(c.Args, "./cmd/agentyard")
+	case goos == "windows":
+		env, err := withC(goarch)
+		if err != nil {
+			return "", err
+		}
+		c.Env = append(c.Env, env...)
+		c.Args = append(c.Args, "-buildmode=c-shared", "./browser/engine")
+		defer os.Remove(strings.TrimSuffix(abs, ".dll") + ".h") // for C programs
+	default:
+		c.Args = append(c.Args, "./browser/engine")
+	}
 	if err := c.Run(); err != nil {
 		return "", fmt.Errorf("building %s for %s/%s: %w", name, goos, goarch, err)
 	}
 	built[out] = true
 	return out, nil
+}
+
+// withC is the environment for Go to build with C for Windows.
+func withC(goarch string) ([]string, error) {
+	cache, err := zig.Cache()
+	if err != nil {
+		return nil, err
+	}
+	tool, err := zig.Tool(cache)
+	if err != nil {
+		return nil, err
+	}
+	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[goarch]
+	return append(zig.Environ(cache), "CGO_ENABLED=1", `CC="`+tool+`" cc -target `+arch+"-windows-gnu"), nil
 }
 
 var built = map[string]bool{}

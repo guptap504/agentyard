@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/versions"
@@ -47,12 +48,12 @@ func TestITRex(t *testing.T) {
 
 // TestITBrowser finds CEF's newest build and installs the built-in one into a
 // temporary home. AGENTYARD_BROWSER_TAR is a copy of that one's download for
-// this machine: only without it are the 105 MB fetched (AGENTYARD_IT=1).
+// this machine: only without it is it fetched (AGENTYARD_IT=1).
 func TestITBrowser(t *testing.T) {
 	tar := os.Getenv("AGENTYARD_BROWSER_TAR")
 	o := Options{Home: t.TempDir(), User: t.TempDir()}
 	if o.fill(); os.Getenv("AGENTYARD_IT") == "" && tar == "" || browserPlatforms[o.platform()] == "" {
-		t.Skip("AGENTYARD_IT=1, or AGENTYARD_BROWSER_TAR, on a Mac")
+		t.Skip("AGENTYARD_IT=1, or AGENTYARD_BROWSER_TAR, on a computer that has the browser")
 	}
 	r, err := NewestBrowser(t.Context(), versions.Fetch)
 	if err != nil || harness.Older(r.Version, BrowserVersion) {
@@ -73,7 +74,16 @@ func TestITBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%s in %s; the newest is %s", BrowserVersion, time.Since(start).Round(time.Millisecond), r.Version)
-	for _, f := range []string{"LICENSE.txt", "CREDITS.html", browserFramework + "/Chromium Embedded Framework", browserFramework + "/Libraries", browserFramework + "/Resources/Info.plist"} {
+	engine := []string{"Chromium Embedded Framework", "Libraries", "Resources/Info.plist"}
+	if o.GOOS == "windows" {
+		engine = []string{"bootstrap.exe", "libcef.dll", "icudtl.dat", "resources.pak", "locales/en-US.pak"}
+	}
+	for _, f := range engine {
+		if _, err := os.Stat(filepath.Join(dir, browsercheck.Framework, f)); err != nil {
+			t.Error(err)
+		}
+	}
+	for _, f := range []string{"LICENSE.txt", "CREDITS.html"} {
 		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
 			t.Error(err)
 		}

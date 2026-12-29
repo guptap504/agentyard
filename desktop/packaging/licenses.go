@@ -50,9 +50,14 @@ func licenses(goos, goarch string) ([]byte, error) {
 			return nil, err
 		}
 	}
+	if goos == "windows" { // the C runtime in the libraries that Zig builds
+		if err := add("MinGW-w64 runtime", "packaging/mingw-w64-LICENSE.txt"); err != nil {
+			return nil, err
+		}
+	}
 	modules := map[string]string{} // by path and version: the folder
 	from := []struct{ dir, pkg string }{{".", "."}, {"..", "./cmd/agentyard"}}
-	if goos == "darwin" {
+	if hasBrowser(goos) {
 		from = append(from, struct{ dir, pkg string }{".", "./browser/engine"})
 	}
 	for _, p := range from {

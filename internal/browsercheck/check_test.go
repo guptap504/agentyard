@@ -69,6 +69,52 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// A library is run as CEF's own program, with a copy of itself beside it.
+func TestStart(t *testing.T) {
+	if p, err := Start("/x/agentyard-browser", "/none"); err != nil || p != "/x/agentyard-browser" {
+		t.Errorf("a program: %q %v", p, err)
+	}
+	from, fw := filepath.Join(t.TempDir(), "agentyard-browser.dll"), t.TempDir()
+	write := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(from, "one")
+	if p, err := Start(from, fw); err == nil {
+		t.Errorf("without bootstrap.exe: %q", p)
+	}
+	write(filepath.Join(fw, "bootstrap.exe"), "boot")
+	write(filepath.Join(fw, "libcef.dll"), "cef")
+	is := func(want string) string {
+		t.Helper()
+		exe, err := Start(from, fw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		boot, _ := os.ReadFile(exe)
+		lib, _ := os.ReadFile(strings.TrimSuffix(exe, ".exe") + ".dll")
+		if filepath.Dir(exe) != fw || string(boot) != "boot" || string(lib) != want {
+			t.Errorf("%s: %q %q", exe, boot, lib)
+		}
+		if all, _ := filepath.Glob(filepath.Join(fw, "*")); len(all) != 4 {
+			t.Errorf("%q", all)
+		}
+		return exe
+	}
+	one := is("one")
+	if is("one") != one {
+		t.Error("another name for the same")
+	}
+	write(strings.TrimSuffix(one, ".exe")+".dll", "half")
+	is("one")
+	write(from, "two")
+	if is("two") == one {
+		t.Error("the same name for another")
+	}
+}
+
 func TestProgram(t *testing.T) {
 	t.Setenv(EnvProgram, "")
 	if p, err := Program(); err == nil || !strings.Contains(err.Error(), "agentyard-browser") {

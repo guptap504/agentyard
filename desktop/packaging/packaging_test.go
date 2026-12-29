@@ -79,7 +79,7 @@ func TestConfig(t *testing.T) {
 func TestShipped(t *testing.T) {
 	for target, want := range map[string]string{
 		"darwin/arm64":  "agentyard agentyard-browser linux-amd64/agentyard linux-arm64/agentyard windows-amd64/agentyard.exe",
-		"windows/amd64": "agentyard.exe linux-amd64/agentyard linux-arm64/agentyard",
+		"windows/amd64": "agentyard.exe agentyard-browser.dll linux-amd64/agentyard linux-arm64/agentyard",
 		"linux/amd64":   "agentyard linux-arm64/agentyard windows-amd64/agentyard.exe",
 	} {
 		goos, goarch, _ := strings.Cut(target, "/")

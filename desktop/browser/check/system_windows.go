@@ -14,7 +14,7 @@ import (
 )
 
 func init() {
-	pages["/far"] = head + painted + `<title>…</title><body style="height:9000px"><script>shown('far');onscroll=()=>t('at '+Math.round(scrollY))</script>`
+	pages["/far"] = head + painted + `<title>…</title><body style="height:9000px"><p>A page to scroll</p><script>shown('far');onscroll=()=>t('at '+Math.round(scrollY))</script>`
 	pages["/press"] = head + painted + `<title>…</title><input id=i style="top:20px"><script>shown('press');let was='';onkeydown=e=>was=[e.key,e.code,e.keyCode,e.location].join();onkeyup=e=>t(was+' '+$('i').value);onload=()=>$('i').focus()</script>`
 	pages["/drop"] = head + painted + `<title>…</title><body style="height:600px"><script>shown('drop');let n=0;ondragenter=ondragover=e=>{e.preventDefault();n++};ondrop=e=>{e.preventDefault();const f=e.dataTransfer.files[0],l=e.dataTransfer.files.length;f.text().then(s=>t([l,f.name,s,e.clientX,e.clientY,n>1].join()))}</script>`
 	pages["/dots"] = head + painted + `<title>…</title><script>setInterval(()=>t([devicePixelRatio,innerWidth,innerHeight].join()),50)</script>`

@@ -33,18 +33,19 @@ const (
 )
 
 var browserSums = map[string]string{
-	"darwin/arm64": "0e5581353f2afa0dcc514a11e64a69e3b168da04d5e85d92b8c820b69847d6fd",
-	"darwin/amd64": "a07feffbbd3ad136cdb3e088868ee222d852898b7d1c6c8165f4bb432fd0cc35",
+	"darwin/arm64":  "0e5581353f2afa0dcc514a11e64a69e3b168da04d5e85d92b8c820b69847d6fd",
+	"darwin/amd64":  "a07feffbbd3ad136cdb3e088868ee222d852898b7d1c6c8165f4bb432fd0cc35",
+	"windows/amd64": "4220c0606d745d0b1e2f0e268dedb98843137e22466efde4e190094d9ea89699",
 }
 
 // browserPlatforms are the platforms that the browser pane is on, as CEF's
 // builds name them.
-var browserPlatforms = map[string]string{"darwin/arm64": "macosarm64", "darwin/amd64": "macosx64"}
+var browserPlatforms = map[string]string{"darwin/arm64": "macosarm64", "darwin/amd64": "macosx64", "windows/amd64": "windows64"}
 
-const (
-	browserBuilds = "https://cef-builds.spotifycdn.com/"
-	browserSize   = 117_400_000
-)
+const browserBuilds = "https://cef-builds.spotifycdn.com/"
+
+// browserSize is about what a build is to download, by GOOS.
+var browserSize = map[string]int64{"darwin": 117_400_000, "windows": 142_900_000}
 
 // StepBrowser is its step in an install's progress.
 const StepBrowser = "browser"
@@ -124,9 +125,6 @@ func browserURL(version, build, platform string) string {
 	return browserBuilds + url.QueryEscape(browserFile(version, build, platform)) // a + stays one
 }
 
-// browserFramework is what a version's folder has to hold.
-const browserFramework = browsercheck.Framework
-
 func browserDirs(home string) string         { return filepath.Join(Dir(home), "browser") }
 func browserDir(home, version string) string { return filepath.Join(browserDirs(home), version) }
 
@@ -140,7 +138,7 @@ func PassBrowser(dir string) error {
 }
 
 func browserReady(dir string) bool {
-	return fileExists(filepath.Join(dir, browserPassed)) && dirExists(filepath.Join(dir, browserFramework))
+	return fileExists(filepath.Join(dir, browserPassed)) && dirExists(filepath.Join(dir, browsercheck.Framework))
 }
 
 func dirExists(p string) bool { fi, err := os.Stat(p); return err == nil && fi.IsDir() }
@@ -182,7 +180,8 @@ func InstallBrowser(ctx context.Context, o Options, rep *progress.Reporter, vers
 	}
 	defer done()
 	dir := browserDir(o.Home, version)
-	if dirExists(filepath.Join(dir, browserFramework)) {
+	framework := browsercheck.FrameworkOn(o.GOOS)
+	if dirExists(filepath.Join(dir, framework)) {
 		return dir, nil
 	}
 	build := harness.BuildOf(Browser, version)
@@ -193,7 +192,7 @@ func InstallBrowser(ctx context.Context, o Options, rep *progress.Reporter, vers
 	if sum == "" || build == "" || !toolVersionRE.MatchString(version) {
 		return "", fmt.Errorf("agentyard knows no browser %.80q", version)
 	}
-	a := asset{URL: browserURL(version, build, o.platform()), SHA: sum, Size: browserSize}
+	a := asset{URL: browserURL(version, build, o.platform()), SHA: sum, Size: browserSize[o.GOOS]}
 	rep.Start(StepBrowser, "downloading the browser, Chromium "+version+" ("+mb(a.Size)+")", map[string]any{"url": a.URL})
 	file, err := fetch(ctx, o.HTTP, a, Dir(o.Home), rep.Bytes(StepBrowser, "downloading the browser", a.Size, nil))
 	if err != nil {
@@ -201,25 +200,33 @@ func InstallBrowser(ctx context.Context, o Options, rep *progress.Reporter, vers
 	}
 	defer os.Remove(file)
 	rep.Start(StepBrowser, "unpacking the browser", nil)
-	if err := untarXzWith(file, dir, browserKeeps); err != nil {
+	if err := untarXzWith(file, dir, func(name string) string { return browserKeeps(o.GOOS, name) }); err != nil {
 		return "", fmt.Errorf("unpacking the browser: %w", err)
 	}
-	if !dirExists(filepath.Join(dir, browserFramework)) {
+	if !dirExists(filepath.Join(dir, framework)) {
 		_ = os.RemoveAll(dir)
-		return "", errors.New("the browser's download has no " + browserFramework)
+		return "", errors.New("the browser's download has no " + framework)
 	}
 	return dir, nil
 }
 
 // browserKeeps are the files of a build that agentyard keeps: what runs, and
-// the licences.
-func browserKeeps(name string) string {
+// the licences. For a Mac that's a framework; for Windows two folders of files,
+// which have to be in one.
+func browserKeeps(goos, name string) string {
 	_, name, _ = strings.Cut(strings.TrimPrefix(name, "./"), "/")
 	if name == "LICENSE.txt" || name == "CREDITS.html" {
 		return name
 	}
-	if f, ok := strings.CutPrefix(name, "Release/"); ok && strings.HasPrefix(f, browserFramework+"/") {
-		return filepath.FromSlash(f)
+	folder, f, _ := strings.Cut(name, "/")
+	framework := browsercheck.FrameworkOn(goos)
+	switch {
+	case goos == "darwin":
+		if folder == "Release" && strings.HasPrefix(f, framework+"/") {
+			return filepath.FromSlash(f)
+		}
+	case (folder == "Release" || folder == "Resources") && f != "" && filepath.Ext(f) != ".lib" && f != "bootstrapc.exe": // what else is for building
+		return filepath.Join(framework, filepath.FromSlash(f))
 	}
 	return ""
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -254,6 +255,9 @@ func (r *process) life(program, framework, data string, dark bool) error {
 		return err
 	}
 	defer port.CloseListen()
+	if program, err = browsercheck.Start(program, framework); err != nil {
+		return err
+	}
 	args := []string{"run", "--framework", framework, "--data", data, "--port", name}
 	if dark {
 		args = append(args, "--dark")

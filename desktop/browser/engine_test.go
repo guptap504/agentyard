@@ -1,3 +1,5 @@
+//go:build darwin || windows
+
 package browser
 
 import (
@@ -10,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ebitengine/purego"
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 )
@@ -21,11 +22,7 @@ func TestMain(m *testing.M) {
 		standIn(filepath.Base(os.Args[3]), os.Args[5])
 		return
 	}
-	for _, f := range []string{"AppKit", "QuartzCore"} { // the app has them loaded
-		if _, err := purego.Dlopen("/System/Library/Frameworks/"+f+".framework/"+f, purego.RTLD_NOW|purego.RTLD_GLOBAL); err != nil {
-			panic(err)
-		}
-	}
+	loadSystem()
 	linger, leave, longest = 50*time.Millisecond, 5*time.Second, 1<<20
 	os.Exit(m.Run())
 }

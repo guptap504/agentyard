@@ -46,8 +46,9 @@ DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
 desktop: host guest canvas
 	cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-desktop .
-	@# The browser pane's engine program, on macOS alone so far.
-	if [ "$$(go env GOOS)" = darwin ]; then cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-browser.new ./browser/engine && mv -f ../bin/agentyard-browser.new ../bin/agentyard-browser; fi
+	@# The browser pane's engine program, where there is one. Windows' is built
+	@# with Zig, which that downloads (or ZIG=<one of yours>).
+	case "$$(go env GOOS)" in darwin|windows) cd desktop && go run ./packaging browser ../bin;; esac
 
 desktop-run: desktop
 	mkdir -p $(DESK_HOME)/mesh $(DESK_HOME)/smolvm $(DESK_HOME)/app
@@ -71,11 +72,13 @@ canvas-check: canvas
 
 # Vet, tests, and a build for each platform (Windows without a console).
 # The browser's pages in a real window, against a site of its own: needs a
-# desktop, and CEF as FRAMEWORK=<Chromium Embedded Framework.framework>.
+# desktop, and CEF as FRAMEWORK=<"Chromium Embedded Framework.framework", or on
+# Windows the folder Chromium, of agentyard's runtime/browser/VERSION>.
 browser-check: desktop
 	cd desktop && CGO_ENABLED=0 go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check
-	@d=$$(mktemp -d); for p in links text rest gestures; do mkdir -p $$d/$$p; \
-	  (CHECK_PART=$$p bin/browser-check bin/agentyard-browser "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
+	@d=$$(mktemp -d); b=bin/agentyard-browser; parts="links text rest gestures"; \
+	if [ "$$(go env GOOS)" = windows ]; then b=$$b.dll; parts="$$parts system"; fi; for p in $$parts; do mkdir -p $$d/$$p; \
+	  (CHECK_PART=$$p bin/browser-check $$b "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
 	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
 
 # The second build has the tags of a packaged app (mygo build).

@@ -12,8 +12,8 @@ import (
 	"github.com/guptap504/agentyard/internal/setup"
 )
 
-// browserRoom is the disk space that installing the browser needs: 120 MB to
-// download, 400 unpacked.
+// browserRoom is the disk space that installing the browser needs: up to 145
+// MB to download, 400 unpacked.
 const browserRoom = disk.GB
 
 var errNoBrowserYet = errors.New("the browser isn't installed on this machine: opening its first page does that")

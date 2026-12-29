@@ -7,6 +7,7 @@ package browsercheck
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -21,7 +22,16 @@ import (
 )
 
 // Framework is what a version's folder holds: the engine itself.
-const Framework = "Chromium Embedded Framework.framework"
+var Framework = FrameworkOn(runtime.GOOS)
+
+// FrameworkOn is Framework on another system. A Mac's has its files in an order
+// of its own; the others' are in one folder (setup.InstallBrowser).
+func FrameworkOn(goos string) string {
+	if goos == "darwin" {
+		return "Chromium Embedded Framework.framework"
+	}
+	return "Chromium"
+}
 
 // EnvProgram names the engine program, for tests and development.
 const EnvProgram = "AGENTYARD_BROWSER"
@@ -38,7 +48,7 @@ func Program() (string, error) {
 	}
 	name := program
 	if runtime.GOOS == "windows" {
-		name += ".exe"
+		name += library
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -54,9 +64,59 @@ func Program() (string, error) {
 	return p, nil
 }
 
+// library is what the engine program is on Windows, where Chromium's sandbox
+// needs a program of CEF's own, bootstrap.exe, to start it: that one loads the
+// library of its own name beside it, and Chromium from there too.
+const library = ".dll"
+
+// Start is what to run for the engine program with the Chromium in framework.
+// It's program itself, or on Windows a copy of bootstrap.exe beside a copy of
+// program, both named by what's in that: an app that was updated leaves alone
+// those that an earlier one still runs, and takes away the others.
+func Start(program, framework string) (string, error) {
+	if filepath.Ext(program) != library {
+		return program, nil
+	}
+	b, err := os.ReadFile(program)
+	if err != nil {
+		return "", err
+	}
+	boot, err := os.ReadFile(filepath.Join(framework, "bootstrap.exe"))
+	if err != nil {
+		return "", err
+	}
+	stem := strings.TrimSuffix(filepath.Base(program), library) + "-"
+	name := stem + fmt.Sprintf("%x", sha256.Sum256(b))[:16]
+	old, _ := filepath.Glob(filepath.Join(framework, stem+"*"))
+	for _, p := range old {
+		if !strings.HasPrefix(filepath.Base(p), name) {
+			_ = os.Remove(p) // one that runs stays
+		}
+	}
+	exe := filepath.Join(framework, name+".exe")
+	return exe, errors.Join(put(filepath.Join(framework, name+library), b), put(exe, boot))
+}
+
+// put writes b to path unless it's there. No one sees half of it.
+func put(path string, b []byte) error {
+	if have, err := os.ReadFile(path); err == nil && bytes.Equal(have, b) {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 // Options say what to try.
 type Options struct {
-	Program string // agentyard-browser
+	Program string // agentyard-browser (Program)
 	Dir     string // the version's folder, which holds Framework
 	Data    string // an empty folder for what the browser writes
 	Log     func(string)
@@ -77,12 +137,17 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	late := fmt.Errorf("it didn't finish within %s", o.Timeout)
 	tctx, cancel := context.WithTimeoutCause(ctx, o.Timeout, late)
 	defer cancel()
-	cmd := sys.CommandContext(tctx, o.Program, "check", "--framework", filepath.Join(o.Dir, Framework), "--data", o.Data)
+	framework := filepath.Join(o.Dir, Framework)
+	exe, err := Start(o.Program, framework)
+	if err != nil {
+		return Result{}, err
+	}
+	cmd := sys.CommandContext(tctx, exe, "check", "--framework", framework, "--data", o.Data)
 	cmd.WaitDelay = 2 * time.Second // its helpers may hold on to its output
 	var said bytes.Buffer
 	cmd.Stderr = &said
 	start := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	res := Result{Took: time.Since(start)}
 	if o.Log != nil && said.Len() > 0 {
 		o.Log(strings.TrimSpace(said.String()))

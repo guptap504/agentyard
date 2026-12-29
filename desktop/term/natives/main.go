@@ -15,21 +15,16 @@
 // builds them from Ghostty's source, writes their hashes in the manifest,
 // and puts the files of a new release in DIR. It needs git, a network, and
 // for the macOS libraries a Mac with Xcode, whose linker makes them. Zig
-// (pinned below) is downloaded, and Ghostty is fetched from GitHub by its
+// (packaging/zig) is downloaded, and Ghostty is fetched from GitHub by its
 // commit, which git checks. Two builds differ in some bytes, the order the
 // linker met things in: so a build is recorded once, and its files are
 // what everyone uses.
 package main
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"flag"
-	"fmt"
-	"io"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/desktop/packaging/zig"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -45,22 +41,10 @@ import (
 // image iterator that we tried (main, December 2026).
 const commit = "22f100c6367045bb5fc86172f837047dee2f7670"
 
-const (
-	zigVersion = "0.17.0" // Ghostty's minimum_zig_version
-	manifest   = "third_party/mygo/plugins/terminal/mygo-plugin.json"
-)
+const manifest = "third_party/mygo/plugins/terminal/mygo-plugin.json"
 
 // release is where agentyard publishes the libraries (PATCHES.md).
 var release = "https://github.com/guptap504/agentyard/releases/download/libghostty-vt-" + commit[:12] + "/"
-
-// zigSums are ziglang.org's hashes (download/index.json), by its names.
-var zigSums = map[string]string{
-	"aarch64-macos":  "b607e9b9234790a008116ae5bdb71c6243b84b9fb42a53a9e70fde41c06c536a",
-	"x86_64-macos":   "4f9a1c5269aa17ebda5e6d3c2b89d6cbf36f7d2b22a0306e9ab98f25f95529c6",
-	"aarch64-linux":  "9e8d11661d4ae3bd57702a3832781e23ad151dde5798e16a5ccd503f65234ff8",
-	"x86_64-linux":   "1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026",
-	"x86_64-windows": "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428",
-}
 
 // target is a platform: zig its name for Zig, name the library's file, built
 // where Zig puts it.
@@ -189,7 +173,7 @@ func find(n string, t target, f file, from string) string {
 	}
 	tmp := filepath.Join(*cache, "download")
 	defer os.Remove(tmp)
-	if err := download(f.URL, f.SHA256, tmp); err != nil {
+	if err := zig.Download(f.URL, f.SHA256, tmp); err != nil {
 		log.Fatalf("%s: %v\nWithout the release, -from takes a folder with its files, and -record builds the library (and changes the manifest).", n, err)
 	}
 	return keep(tmp, f)
@@ -216,11 +200,12 @@ func keep(built string, f file) string {
 
 // compile builds the library for t and returns its path.
 func compile(n string, t target) string {
-	zig, src := zigTool(), source()
-	env := append(os.Environ(), "ZIG_GLOBAL_CACHE_DIR="+filepath.Join(*cache, "build", "zig-global"),
-		"ZIG_LOCAL_CACHE_DIR="+filepath.Join(*cache, "build", "zig-local"))
+	tool, err := zig.Tool(filepath.Join(*cache, "build"))
+	must(err)
+	src := source()
+	env := append(os.Environ(), zig.Environ(filepath.Join(*cache, "build"))...)
 	for try := 1; ; try++ { // its dependencies, which Zig checks: some of their hosts fail now and then
-		cmd := sys.Command(zig, "build", "--fetch")
+		cmd := sys.Command(tool, "build", "--fetch")
 		cmd.Dir, cmd.Env, cmd.Stderr = src, env, os.Stderr
 		err := cmd.Run()
 		if err == nil {
@@ -233,8 +218,8 @@ func compile(n string, t target) string {
 	}
 	prefix := filepath.Join(*cache, "build", "out-"+n)
 	must(os.RemoveAll(prefix))
-	log.Printf("%s: building with Zig %s", n, zigVersion)
-	cmd := sys.Command(zig, "build", "-Demit-lib-vt", "-Dtarget="+t.zig, "-Doptimize=ReleaseFast", "-Dstrip=true",
+	log.Printf("%s: building with Zig %s", n, zig.Version)
+	cmd := sys.Command(tool, "build", "-Demit-lib-vt", "-Dtarget="+t.zig, "-Doptimize=ReleaseFast", "-Dstrip=true",
 		"-Dversion-string=1.3.2-dev", "--prefix", prefix)
 	cmd.Dir = src
 	cmd.Env = env
@@ -261,75 +246,10 @@ func source() string {
 	return dir
 }
 
-// zigTool is Zig, downloaded once.
-func zigTool() string {
-	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
-	host := arch + "-" + map[string]string{"darwin": "macos"}[runtime.GOOS]
-	if runtime.GOOS != "darwin" {
-		host = arch + "-" + runtime.GOOS
-	}
-	want, ok := zigSums[host]
-	if !ok {
-		log.Fatalf("no Zig pinned for %s", host)
-	}
-	name := "zig-" + host + "-" + zigVersion
-	dir := filepath.Join(*cache, "build")
-	ext, exe := ".tar.xz", filepath.Join(dir, name, "zig")
-	if runtime.GOOS == "windows" {
-		ext, exe = ".zip", exe+".exe"
-	}
-	if _, err := os.Stat(exe); err == nil {
-		return exe
-	}
-	archive := filepath.Join(dir, name+ext)
-	must(download("https://ziglang.org/download/"+zigVersion+"/"+name+ext, want, archive))
-	run("tar", "-xf", archive, "-C", dir) // Windows' tar reads zip files
-	os.Remove(archive)
-	return exe
-}
-
-// download writes url to path if its SHA-256 is want.
-func download(url, want, path string) error {
-	if url == "" {
-		return fmt.Errorf("no download")
-	}
-	c := http.Client{Timeout: 10 * time.Minute}
-	r, err := c.Get(url)
-	if err != nil {
-		return err
-	}
-	defer r.Body.Close()
-	if r.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", url, r.Status)
-	}
-	must(os.MkdirAll(filepath.Dir(path), 0o755))
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(f, r.Body)
-	if e := f.Close(); err == nil {
-		err = e
-	}
-	if err == nil {
-		if got := sum(path); got != want {
-			err = fmt.Errorf("%s: SHA-256 is %s, not %s: refused", url, got, want)
-		}
-	}
-	if err != nil {
-		os.Remove(path)
-	}
-	return err
-}
-
 func sum(path string) string {
-	f, err := os.Open(path)
+	h, err := zig.Sum(path)
 	must(err)
-	defer f.Close()
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	must(err)
-	return hex.EncodeToString(h.Sum(nil))
+	return h
 }
 
 // put copies src to dst by a rename, so that no one reads half of it.

@@ -1,9 +1,9 @@
-//go:build e2e && darwin
+//go:build e2e && (darwin || windows)
 
 package drive
 
 // With the real engine, without a window:
-// AGENTYARD_BROWSER=bin/agentyard-browser FRAMEWORK=<Chromium Embedded Framework.framework> go test -tags e2e ./browser/drive
+// AGENTYARD_BROWSER=bin/agentyard-browser (.dll on Windows) FRAMEWORK=<as for make browser-check> go test -tags e2e ./browser/drive
 
 import (
 	"bufio"
@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/browser/wire"
+	"github.com/guptap504/agentyard/internal/browsercheck"
 )
 
 type real struct {
@@ -118,6 +119,10 @@ func start(t *testing.T) *real {
 		_, _ = io.Copy(w, res.Body)
 	}))
 	t.Cleanup(proxy.Close)
+	program, err := browsercheck.Start(program, framework)
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(program, "run", "--framework", framework, "--data", t.TempDir())
 	in, _ := cmd.StdinPipe()
 	out, _ := cmd.StdoutPipe()

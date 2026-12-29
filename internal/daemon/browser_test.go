@@ -65,7 +65,7 @@ func (c *cef) RoundTrip(r *http.Request) (*http.Response, error) {
 	name := func(v, p string) string { return "cef_binary_" + v + "+gabc_" + p + "_minimal.tar.xz" }
 	if r.URL.Path == "/index.json" {
 		index := map[string]any{}
-		for _, p := range []string{"macosarm64", "macosx64"} {
+		for _, p := range []string{"macosarm64", "macosx64", "windows64"} {
 			var vs []any
 			for v := range c.works {
 				vs = append(vs, map[string]any{"cef_version": v + "+gabc", "channel": "stable", "files": []any{map[string]string{"type": "minimal", "name": name(v, p)}}})
@@ -82,7 +82,11 @@ func (c *cef) RoundTrip(r *http.Request) (*http.Response, error) {
 		var out bytes.Buffer
 		w, _ := xz.NewWriter(&out)
 		tw := tar.NewWriter(w)
-		_ = tw.WriteHeader(&tar.Header{Name: "top/Release/" + browsercheck.Framework + "/" + browserFile, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		top := "top/Release/"
+		if runtime.GOOS == "darwin" {
+			top += browsercheck.Framework + "/"
+		}
+		_ = tw.WriteHeader(&tar.Header{Name: top + browserFile, Mode: 0o755, Size: int64(len(body)), Typeflag: tar.TypeReg})
 		_, _ = tw.Write([]byte(body))
 		_ = errors.Join(tw.Close(), w.Close())
 		if strings.HasSuffix(r.URL.Path, ".sha256") {
@@ -108,7 +112,7 @@ func (c *cef) downloads() string {
 // The browser is on a machine once its user asks for it, and from then on
 // kept as the rest is: newer ones that work, and the user's choice.
 func TestInstallBrowser(t *testing.T) {
-	if runtime.GOOS != "darwin" {
+	if !setup.BrowserSupported() {
 		if err := (&Daemon{}).InstallBrowser(t.Context(), nil); !errors.Is(err, setup.ErrNoBrowser) {
 			t.Error(err)
 		}

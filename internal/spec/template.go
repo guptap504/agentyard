@@ -154,7 +154,7 @@ func (s *Spec) InitScript() (string, error) {
 	}
 	b.WriteString(toollayer.RetryEnd)
 	b.WriteString("git config --system --add safe.directory '*'\n")
-	b.WriteString("cat > /etc/profile.d/agentyard-layers.sh <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
+	b.WriteString("cat > " + toollayer.ProfileHookFile + " <<'AGENTYARD_EOF'\n" + toollayer.ProfileHook + "AGENTYARD_EOF\n")
 	marker := `echo "harness=layer"; echo "built=$(date -u +%Y-%m-%dT%H:%M:%SZ)"`
 	if s.Toolchain.RexVersion != "" {
 		marker += `; echo "rex=$(rex version | head -1)"`

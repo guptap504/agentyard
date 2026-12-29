@@ -493,7 +493,7 @@ func sandboxRex(s *Spec, p *Plan, hc harness.Config, cenv map[string]string, exe
 	for k, v := range cenv {
 		vars = append(vars, k+"="+v)
 	}
-	launch := sandboxLaunch(vars, ContainerEnvFile, hc.Launch.Argv)
+	launch := s.startLaunch(sandboxLaunch(vars, ContainerEnvFile, hc.Launch.Argv), nil)
 	argv := exec(launch)
 	session, window := s.RexSession(), s.RexWindow()
 	p.Rex = RexPlan{

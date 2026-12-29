@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/guest"
+	"github.com/guptap504/agentyard/internal/layer"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -32,7 +33,9 @@ import (
 // harness the last launch with that pidfile started is ended first, with
 // everything it started, if it still runs (the daemon's guest end has
 // usually done it already). The --first arguments are a command to run
-// before argv, in the same place and environment. With --echo, it prints "$ LINE" first (a
+// before argv, in the same place and environment. With --start, the
+// agent's start commands (shell_start:, from the daemon) run in that login
+// shell too, after its startup files; on Windows, in PowerShell. With --echo, it prints "$ LINE" first (a
 // Windows tab's command, so the tab says what runs in it). Not for
 // people: the daemon writes these command lines.
 func runLaunch(args []string, env Env) int {
@@ -41,8 +44,8 @@ func runLaunch(args []string, env Env) int {
 	if err == nil {
 		err = launchEnv("", vars)
 	}
-	if err == nil && f.login {
-		loginEnv(f)
+	if err == nil && (f.login || f.start) {
+		loginEnv(f, env)
 	}
 	if err == nil && file != "" {
 		err = applyEnvFileAt(file)
@@ -65,8 +68,14 @@ func runLaunch(args []string, env Env) int {
 	if f.echo != "" {
 		fmt.Fprintln(env.Stdout, "$ "+f.echo)
 	}
+	return runProgram("launch", dir, argv, env)
+}
+
+// runProgram becomes argv in dir, or, on Windows, which can't, runs it. name
+// is the guest command it's for.
+func runProgram(name, dir string, argv []string, env Env) int {
 	if err := execLaunch(dir, argv); err != errNoExec {
-		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
+		fmt.Fprintf(env.Stderr, "agentyard guest %s: %v\n", name, err)
 		return 127
 	}
 	cmd := sys.Command(argv[0], argv[1:]...)
@@ -84,7 +93,7 @@ func runLaunch(args []string, env Env) int {
 		if errors.As(err, &ee) {
 			return ee.ExitCode()
 		}
-		fmt.Fprintf(env.Stderr, "agentyard guest launch: %v\n", err)
+		fmt.Fprintf(env.Stderr, "agentyard guest %s: %v\n", name, err)
 		return 127
 	}
 	return 0
@@ -110,8 +119,9 @@ func runFirst(dir string, argv []string) error {
 
 type launchOpts struct {
 	dir, file, report, replace, echo string
+	sock, note                       string // runGuestShell's
 	vars, keep, first, argv          []string
-	login                            bool
+	login, start                     bool
 }
 
 func launchFlags(args []string) (launchOpts, error) {
@@ -124,6 +134,10 @@ func launchFlags(args []string) (launchOpts, error) {
 		}
 		if a == "--login-env" {
 			o.login = true
+			continue
+		}
+		if a == "--start" {
+			o.start = true
 			continue
 		}
 		if i+1 >= len(args) {
@@ -140,6 +154,10 @@ func launchFlags(args []string) (launchOpts, error) {
 			o.replace = v
 		case "--echo":
 			o.echo = v
+		case "--sock":
+			o.sock = v
+		case "--note":
+			o.note = v
 		case "--first":
 			o.first = append(o.first, v)
 		case "--keep":
@@ -158,17 +176,28 @@ func launchFlags(args []string) (launchOpts, error) {
 }
 
 // loginEnv replaces the environment with the login shell's (keeping
-// agentyard's), or leaves it as it is if that fails; the report says
-// which, for the agent's Activity.
-func loginEnv(o launchOpts) {
+// agentyard's), after the agent's start commands if it has any, or leaves
+// it as it is if that fails; the report says which, for the agent's
+// Activity, and its window says what went wrong with the commands.
+func loginEnv(o launchOpts, env Env) {
 	rep := guest.LoginEnvReport{}
 	defer func() {
+		started{rep.Start}.warn(env)
 		if o.report != "" {
 			if b, err := json.Marshal(rep); err == nil {
 				_ = os.WriteFile(o.report, b, 0o600)
 			}
 		}
 	}()
+	start := startCommands(o, &rep)
+	if !o.login { // Windows
+		if start != "" {
+			was := os.Environ()
+			rep.Start = startEnvWindows(context.Background(), launchShell()[0], o, start).StartReport
+			lostProgram(o, was, rep.Start)
+		}
+		return
+	}
 	dir := o.dir
 	if dir == "" {
 		dir, _ = os.Getwd()
@@ -181,23 +210,55 @@ func loginEnv(o launchOpts) {
 	shell := guest.LoginShell()
 	rep.Shell = filepath.Base(shell)
 	base := os.Environ()
-	le, err := guest.ReadLoginEnv(context.Background(), shell, dir, self, base, guest.LoginEnvTimeout)
+	le, err := guest.ReadStartedEnv(context.Background(), shell, dir, self, base, start, guest.LoginEnvTimeout)
 	if err != nil {
 		rep.Error = err.Error()
+		if start != "" {
+			rep.Start = &guest.StartReport{Problem: "they weren't run: " + err.Error()}
+		}
 		return
 	}
-	keep := append([]string{"TERM", "COLORTERM", "TERM_PROGRAM"}, o.keep...)
-	for _, kv := range o.vars {
-		k, _, _ := strings.Cut(kv, "=")
-		keep = append(keep, k)
+	rep.Hooks, rep.Changed, rep.TookMS = le.Hooks, setEnviron(base, le, o.keepAll()), le.Took.Milliseconds()
+	if le.Start != nil {
+		rep.Start = le.Start
 	}
-	env, changed := guest.Merge(base, le, keep)
+	if le.Before == nil {
+		return
+	}
+	was := *le
+	was.Env = le.Before
+	before, _ := guest.Merge(base, &was, o.keepAll())
+	lostProgram(o, before, rep.Start)
+	if now := os.Getenv("PATH"); now != le.Before["PATH"] {
+		if _, err := os.Stat(layer.ProfileHookFile); err == nil {
+			// A sandbox's login shells start their PATH anew, and put this
+			// back in front: so the ones the harness starts have it too.
+			os.Setenv("AGENTYARD_PATH", now)
+		}
+	}
+}
+
+// lostProgram takes back what the start commands did when the PATH they
+// left hasn't the harness: it starts whatever they do.
+func lostProgram(o launchOpts, before []string, rep *guest.StartReport) {
+	if len(o.argv) == 0 || finds(o.argv[0]) {
+		return
+	}
+	now := os.Environ()
 	os.Clearenv()
-	for _, kv := range env {
+	for _, kv := range before {
 		k, v, _ := strings.Cut(kv, "=")
 		os.Setenv(k, v)
 	}
-	rep.Hooks, rep.Changed, rep.TookMS = le.Hooks, changed, le.Took.Milliseconds()
+	if finds(o.argv[0]) {
+		rep.Problem = "they left a PATH without " + filepath.Base(o.argv[0]) + ", so it started without them"
+		return
+	}
+	os.Clearenv() // it wasn't there before either
+	for _, kv := range now {
+		k, v, _ := strings.Cut(kv, "=")
+		os.Setenv(k, v)
+	}
 }
 
 // applyEnvFileAt applies the env file at path (applyEnvFile).

@@ -717,7 +717,7 @@ func TestSettingsSave(t *testing.T) {
 
 // The check is the user's to set, for a project that has an agent to run it.
 func TestSettingsCheck(t *testing.T) {
-	r := uitest.New(t)
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
 	r.Settle()
 	r.Has("goes back to be fixed")
@@ -733,6 +733,62 @@ func TestSettingsCheck(t *testing.T) {
 	r.Settle()
 	r.Has("How it takes work")
 	r.Hasnt("goes back to be fixed")
+}
+
+// The commands every shell of an agent starts with, an orchestrator's too,
+// saved as they were typed; one on a machine that doesn't know them yet
+// says so.
+func TestSettingsStartCommands(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1000})
+	const typed = "source .venv/bin/activate\n\nexport A='it''s \"q\" 日本'"
+	for _, agent := range []string{"web", "lead"} {
+		r.App.AgentSettings.Set(&app.AgentSettings{Agent: agent})
+		r.Settle()
+		r.Has("Start commands", "as each of its tabs opens")
+		r.Fill("Start commands", typed+"\n")
+		if agent == "web" {
+			r.Advance(time.Second)
+			r.Shots("settings-start-commands")
+		}
+		r.Click("Save")
+		r.Called("SaveSettings " + agent)
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			if c := m.Settings[agent].ShellStart; c == nil || *c != typed {
+				t.Errorf("%s: saved %v", agent, c)
+			}
+		})
+	}
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		one, st := "nvm use", m.Settings["web"]
+		st.ShellStart = &one
+		m.Settings["web"] = st
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Fill("Start commands", "  ")
+	r.Click("Save")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if c := m.Settings["web"].ShellStart; c == nil || *c != "" {
+			t.Errorf("not cleared: %v", c)
+		}
+	})
+	// An agentyard from before them: the field says to update it, and a
+	// save of something else leaves them alone.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["web"]
+		st.ShellStart = nil
+		m.Settings["web"], m.NoShellStart = st, true
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Has("to set these.")
+	r.Fill("Description", "the front end")
+	r.Click("Save")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if st := m.Settings["web"]; st.ShellStart != nil || st.Description != "the front end" {
+			t.Errorf("an older agentyard's: %+v", st)
+		}
+	})
 }
 
 func TestSettingsSandboxed(t *testing.T) {

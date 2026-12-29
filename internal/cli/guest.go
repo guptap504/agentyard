@@ -32,10 +32,14 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
   agentyard guest reclaim DIR...  (on the host, in rootless Docker's user namespace) give a
                                 stopped agent's files back to this user
   agentyard guest launch [--cd DIR] [--env-file F] [--env K=V]... [--login-env --report F
-                         [--keep NAME,...]] -- [CMD...]
+                         [--keep NAME,...]] [--start] -- [CMD...]
                                 start a harness (on Windows, any unisolated agent's window): its
                                 variables and folder, with --login-env the environment the
-                                login shell sets up there, then CMD or a shell
+                                login shell sets up there, with --start after the agent's start
+                                commands, then CMD or a shell
+  agentyard guest shell [--sock S] [--cd DIR] [--env K=V]... [--note TEXT] -- [CMD...]
+                                a tab of an agent with start commands: the account's shell, which
+                                runs them after its startup files, then CMD if there's one
   agentyard guest window -- CMD...
                                 (on the host) a sandboxed agent's Rex window: CMD in a terminal of
                                 its own, its output without the image commands that would have
@@ -101,6 +105,8 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "launch":
 		return runLaunch(args[1:], env)
+	case "shell":
+		return runGuestShell(ctx, args[1:], env)
 	case "window":
 		return runWindow(args[1:], env)
 	case "end":

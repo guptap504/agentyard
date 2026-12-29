@@ -218,6 +218,7 @@ func (p *Plan) applyConfig(s *Spec, dir string, c harness.Config) {
 	}
 	p.HarnessHome = c.Home.Host
 	p.Launch = c.Launch
+	p.ShellStart = s.ShellStart
 	p.HostUnset = c.HostUnset
 	p.Warnings = c.Warnings
 	p.apart(s, dir)

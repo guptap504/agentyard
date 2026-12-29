@@ -855,6 +855,24 @@ func (b *Broker) tabExec(s *spec.Spec, vm, tz, workdir string, w WindowSpec) []s
 	return b.shellExec(s, vm, tz, workdir, spec.LoginCommand(w.Command))
 }
 
+// startTab is tabExec for an agent with start commands, of its latest
+// settings: whatever the tab runs, its shell runs them first. One of an
+// in-VM Rex server is there already.
+func (b *Broker) startTab(s *spec.Spec, vm, tz, dir string, w WindowSpec) []string {
+	argv, onHost := w.Command, ""
+	if w.Note != "" {
+		argv = nil // Command says it otherwise
+	}
+	if b.unisolated(s) {
+		onHost = firstOf(dir, s.Path)
+	}
+	argv = s.StartTab(b.planEnv(), onHost, w.Note, argv)
+	if onHost != "" || s.RexInVM() {
+		return argv
+	}
+	return b.shellExec(s, vm, tz, firstOf(dir, s.Workdir()), argv)
+}
+
 // harnessOf renders p's harness config.
 func (b *Broker) harnessOf(p *spec.Plan) driver.Harness {
 	if (p.Isolation == spec.IsolationContainer || p.Isolation == spec.IsolationGVisor) && b.cfg.ContainerHarness != nil {

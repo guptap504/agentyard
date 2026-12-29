@@ -417,6 +417,30 @@ func (b *uiBackend) Down(ctx context.Context, say func(string)) error {
 	return stopAgentyard(ctx, b.env, nil, stopOptions{Timeout: 30 * time.Second}, say)
 }
 
+// Purge is guest uninstall --purge, for the app itself to do; the app quits
+// after.
+func (b *uiBackend) Purge(ctx context.Context, say func(string)) error {
+	if say == nil {
+		say = func(string) {}
+	}
+	if err := stopAgentyard(ctx, b.env, nil, stopOptions{Timeout: time.Minute, Force: true}, say); err != nil {
+		return err // it's still there to try again with
+	}
+	// The audit log is in the home, and isn't to be opened again meanwhile.
+	b.logMu.Lock()
+	defer b.logMu.Unlock()
+	if b.db != nil {
+		b.db.Close()
+		b.db = nil
+	}
+	if err := purgeHome(b.env); err != nil {
+		return err
+	}
+	say("removed " + b.env.dir())
+	// The harnesses it installed for unisolated agents.
+	return os.RemoveAll(filepath.Join(b.env.UserHome, ".local", "share", "agentyard"))
+}
+
 // Look reads the agent's windows from its Rex server, and the end of one,
 // without starting or attaching to anything.
 func (b *uiBackend) Look(ctx context.Context, agent, window string, lines int) (ui.Look, error) {
@@ -669,7 +693,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Check: f.Check, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
-		Coordinates: f.Coordinates,
+		Coordinates: f.Coordinates, ShellStart: &f.ShellStart,
 	}
 	if f.ApprovalRequired != nil {
 		s.Approval = strconv.FormatBool(*f.ApprovalRequired)
@@ -816,6 +840,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
+	u.ShellStart = s.ShellStart
 	if s.Coordinates != nil {
 		of := s.Coordinates
 		u.Coordinates, u.Reads = &of, nil
@@ -926,6 +951,9 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	str(&u.IdleTimeout, s.IdleTimeout, was.IdleTimeout)
 	str(&u.Check, s.Check, was.Check)
 	str(&u.Instructions, s.Instructions, was.Instructions)
+	if s.ShellStart != nil && was.ShellStart != nil {
+		str(&u.ShellStart, *s.ShellStart, *was.ShellStart)
+	}
 	str(&u.Isolation, s.Isolation, was.Isolation)
 	list(&u.Egress, s.Egress, was.Egress)
 	list(&u.Init, s.Init, was.Init)

@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -12,12 +13,24 @@ import (
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/store"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
 func main() {
 	exe, _ := os.Executable()
 	if home, err := os.UserHomeDir(); err == nil {
+		// The Microsoft Store's runs from a copy. Not to remove that copy,
+		// though: it couldn't delete itself.
+		if a := os.Args[1:]; len(a) < 2 || a[0] != "guest" || a[1] != "uninstall" {
+			code, ran, err := store.Run(exe, a, home)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "agentyard:", err)
+			}
+			if ran {
+				os.Exit(code)
+			}
+		}
 		config.EnterSpace(exe, home)
 		spec.SmolvmStateDir = os.Getenv("SMOLVM_DATA_DIR") // which it may have set
 	}

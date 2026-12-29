@@ -5,6 +5,7 @@
 //	go run ./packaging build -version 0.9.0 -platform darwin/arm64,linux/amd64
 //	go run ./packaging check-version v0.9.0      a release's tag
 //	go run ./packaging check-release 0.9.0 DIR   a release's files, before they go out
+//	go run ./packaging store -version 0.9.0      the Microsoft Store's package (store.go)
 //	go run ./packaging sign agentyard.app        mygo.json's macos.signCommand
 //	go run ./packaging update                    newest Go, modules and actions (make update)
 //	go run ./packaging browser DIR               this computer's engine program alone, for make desktop
@@ -72,11 +73,13 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: packaging build|check-version|check-release|sign|update|browser …")
+		return errors.New("usage: packaging build|store|check-version|check-release|sign|update|browser …")
 	}
 	switch cmd, a := args[0], args[1:]; {
 	case cmd == "build":
 		return build(a)
+	case cmd == "store":
+		return storePackage(a)
 	case cmd == "sign" && len(a) == 1:
 		return sign(a[0])
 	case cmd == "update" && len(a) == 0:

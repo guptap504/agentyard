@@ -60,6 +60,10 @@ type Backend interface {
 	// with its VM or sandbox, the daemon, agentyard's own Rex server. say
 	// gets a line for each thing stopped.
 	Down(ctx context.Context, say func(string)) error
+	// Purge is Down, by force where it's needed, and then removes this
+	// agentyard home: for an install whose uninstall can't (the Microsoft
+	// Store's).
+	Purge(ctx context.Context, say func(string)) error
 	RestartDaemon(ctx context.Context) (string, error) // agents keep running
 	// Recheck sets this machine up again (after an admin step), restarts
 	// the daemon, and says what changed.
@@ -508,11 +512,14 @@ type Settings struct {
 	Inbound                     string // auto | ask | deny…
 	IdleTimeout                 string // e.g. 30m
 	Check                       string // the command that says if the project works, e.g. npm test
-	Approval                    string // "", "true", "false"
-	CPUs, Memory                string // as written
-	Egress, Init                []string
-	Remote                      bool   // on another host, which can't be reached to set it
-	Host                        string // the machine it's on and configured on ("" = this one)
+	// ShellStart are commands its shells and its harness start with, a line
+	// each. nil: the agentyard on its machine is from before them.
+	ShellStart   *string `json:",omitempty"`
+	Approval     string  // "", "true", "false"
+	CPUs, Memory string  // as written
+	Egress, Init []string
+	Remote       bool   // on another host, which can't be reached to set it
+	Host         string // the machine it's on and configured on ("" = this one)
 
 	// Coordinates are an orchestrator's projects, maybe none. nil: it's a
 	// project's agent.

@@ -310,7 +310,7 @@
       <div class="updated">Last updated: December 2026</div>
 
       <div class="callout">
-        <strong>Summary in plain English:</strong> agentyard is software you download (or build) and run on your own machines. Its author runs no servers for it, and it collects no telemetry or analytics. It talks only to the model providers your agents use, the hosts you allow, your own machines over ssh, the release downloads it needs to set a machine up, and GitHub to check for its own updates.
+        <strong>Summary in plain English:</strong> agentyard is software you download (or build) and run on your own machines. Its author runs no servers for it, and it collects no telemetry or analytics. It talks only to the model providers your agents use, the hosts you allow, your own machines over ssh, the release downloads it needs to set a machine up, and GitHub to check for its own updates (not when the Microsoft Store installed it).
       </div>
 
       <h2>1. How agentyard works</h2>
@@ -327,10 +327,10 @@
           <strong>Hosts in each agent's egress allowlist.</strong> Sandboxed agents can reach only the hosts their config allows, such as package registries for their toolchain.
         </li>
         <li>
-          <strong>Your own machines, over ssh.</strong> When you add a machine, agentyard connects with your ssh keys and config, copies its own binary there, and keeps a link open between the two daemons. If you turn on login forwarding for a machine, that machine can ask this one for a short-lived access token while they're linked; the refresh token never leaves this machine.
+          <strong>Your own machines, over ssh.</strong> When you add a machine, agentyard connects with your ssh keys and config, copies its own binary there, and keeps a link open between the two daemons. While login forwarding is on for a machine, its agents use the logins on this computer: that machine asks for them over the link, gets a short-lived access token, or the API key or other permanent token where that's what your login is, and keeps it for its agents. Refresh tokens never leave this computer.
         </li>
         <li>
-          <strong>Updates.</strong> An app installed from a release checks GitHub for a newer release at launch and every 6 hours: it fetches the release manifest and its signature, and the new version's archive if there is one. These are plain downloads from GitHub's release servers; they carry no identifier of you or your machine beyond what any download does (your IP address and the app's HTTP client).
+          <strong>Updates.</strong> The Microsoft Store updates an app that you installed from there, and agentyard makes no such requests. Any other app installed from a release checks GitHub for a newer release at launch and every 6 hours: it fetches the release manifest and its signature, and the new version's archive if there is one. These are plain downloads from GitHub's release servers; they carry no identifier of you or your machine beyond what any download does (your IP address and the app's HTTP client).
         </li>
         <li>
           <strong>Newer versions of what agentyard runs.</strong> Once a day, and when you add an agent, each machine asks the publishers of the coding agents it runs (npm, GitHub, Anthropic's and Google's download servers), and those of what its agents run in (GitHub for smolvm, Superlogical for Rex, npm and nodejs.org for dev containers, and once a week Google Cloud Storage for gVisor), which version is the newest, and downloads it if it's new. It also asks go.dev, nodejs.org and GitHub for the newest languages and tools, for new projects. It's tried on that machine, with a stand-in for the model and none of your logins. These requests carry no identifier of you beyond what any download does.
@@ -346,6 +346,9 @@
       <h2>3. What stays on your machine</h2>
       <ul>
         <li>
+          <strong>Crash notes.</strong> When the app fails, it writes where in its own code to a file in its folder. It sends them nowhere.
+        </li>
+        <li>
           <strong>Configuration and state</strong> live under <code>~/.agentyard</code> (or <code>$AGENTYARD_HOME</code>): <code>mesh.yaml</code>, templates, each agent's state (its harness login state and conversation history), the daemon's log, and an audit database (<code>audit.db</code>) of tasks and events.
         </li>
         <li>
@@ -356,12 +359,19 @@
         </li>
       </ul>
       <p>
+        On Windows, the setup's uninstaller asks whether to delete this too. The Microsoft Store's can't ask: choose Settings › Removing agentyard › Delete agentyard's data in the app first.
+      </p>
+      <p>
         You can remove an agent's files with <code>agentyard remove --purge</code>, clear unused data with <code>agentyard clean</code>, or delete <code>~/.agentyard</code> entirely.
       </p>
 
       <h2>4. Data sharing</h2>
       <p>
-        agentyard <strong>never sends, sells or shares</strong> any of your data with its author or any third party beyond the destinations listed above, and nothing is used for advertising or model training by agentyard.
+        agentyard itself <strong>never sends, sells or shares</strong> any of your data with its author or any third party beyond the destinations listed above, and nothing is used for advertising or model training by agentyard.
+      </p>
+
+      <p>
+        If you install agentyard from the Microsoft Store, Microsoft handles the download under <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener noreferrer">its own privacy statement</a>. It shows the author, as it does every developer there, counts of installs and use, ratings, and reports of crashes that Windows collects as your diagnostic data settings allow. None of it says who you are.
       </p>
 
       <h2>5. This website</h2>

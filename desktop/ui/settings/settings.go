@@ -66,6 +66,13 @@ func body(a *app.App) {
 		})
 	})
 	section(a, icon.Update, "Updates", "", func() {
+		if a.Update.Peek().Store {
+			ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+				ui.Text("This is agentyard "+a.Update.Peek().Current+", from the Microsoft Store, which updates it. Agents keep running.").Style(kit.Small, kit.Grow)
+				kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
+			})
+			return
+		}
 		set := func(f func(check, download *bool)) {
 			u := a.Update.Peek()
 			f(&u.AutoCheck, &u.AutoDownload)
@@ -121,6 +128,16 @@ func body(a *app.App) {
 			kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "Import settings…", a.PickBackup)
 		})
 	})
+	if a.Update.Peek().Store {
+		section(a, icon.Trash2, "Removing agentyard", "Windows removes the app alone: its agents stop a few minutes later, and agentyard's data stays in the .agentyard folder of your user folder. To remove that too, do it here first.", func() {
+			ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+				kit.Button(kit.Outline, kit.SM, nil, "Delete agentyard's data…", func() {
+					a.DeleteData.Set(true)
+					a.StopAgentyard.Set(true)
+				})
+			})
+		})
+	}
 	for _, f := range a.Features {
 		if f.Settings != nil {
 			a.Part("This section", app.RoomSection, f.Settings)

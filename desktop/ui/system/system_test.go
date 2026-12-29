@@ -327,3 +327,43 @@ func TestStopWaiting(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// The Microsoft Store's uninstall asks nothing, so the app itself deletes its
+// data, and only where the Store installed it.
+func TestDeleteData(t *testing.T) {
+	r := uitest.New(t)
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	if r.HasText("Also delete agentyard's data") {
+		t.Error("offered where the uninstaller does it")
+	}
+	r = uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) { r.Sys.Store = true }})
+	r.App.Settings.Set(true)
+	r.Settle()
+	r.Has("from the Microsoft Store, which updates it", "Removing agentyard")
+	if r.HasText("Install them without asking") {
+		t.Error("offers its own updates")
+	}
+	r.Shots("settings-store")
+	r.App.Settings.Set(false)
+	r.App.DeleteData.Set(true)
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	r.Has("Also delete agentyard's data", "Unless you delete it below")
+	r.Shots("system-delete-data")
+	r.Click("Cancel")
+	if r.App.DeleteData.Peek() || r.Daemon.Called("Purge") {
+		t.Fatal("Cancel left it on")
+	}
+	r.App.DeleteData.Set(true)
+	r.App.StopAgentyard.Set(true)
+	r.Settle()
+	r.Click("Stop and delete its data")
+	r.Until("the quit", func() bool { return r.Quits == 1 })
+	if !r.Daemon.Called("Purge") || r.Daemon.Called("Down") {
+		t.Error("it wasn't deleted")
+	}
+	if o := r.Sys.Opened(); len(o) != 1 || o[0] != "ms-settings:appsfeatures" {
+		t.Errorf("opened %v", o)
+	}
+}

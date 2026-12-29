@@ -30,6 +30,10 @@ func toolErr(format string, args ...any) error {
 func (b *Broker) Call(ctx context.Context, caller, method string, params json.RawMessage, report ProgressFunc) (any, error) {
 	b.mu.Lock()
 	_, ok := b.agents[caller]
+	if method == wire.MethodShellStart && ok {
+		defer b.mu.Unlock()
+		return wire.ShellStartResult{Commands: b.agents[caller].policy().ShellStart}, nil
+	}
 	werr := b.workerCall(caller, method)
 	b.mu.Unlock()
 	if !ok {

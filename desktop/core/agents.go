@@ -96,7 +96,19 @@ func (c *Core) Removal(agent string) (Removal, error) {
 // VM or sandbox, the daemon and agentyard's own Rex server (as agentyard
 // down), each step a Stopping event, then the app quits. Agents on other
 // machines keep running.
-func (c *Core) StopAgentyard() error {
+func (c *Core) StopAgentyard() error { return c.stop(c.b.Down) }
+
+// StopAndDelete is StopAgentyard that also deletes agentyard's data here.
+// Then Windows' list of apps opens, to remove the app itself: it's for the
+// Microsoft Store's, whose uninstall runs nothing of ours.
+func (c *Core) StopAndDelete() error {
+	if err := c.stop(c.b.Purge); err != nil {
+		return err
+	}
+	return c.sys.OpenExternal("ms-settings:appsfeatures")
+}
+
+func (c *Core) stop(how func(context.Context, func(string)) error) error {
 	if !c.stopping.CompareAndSwap(false, true) {
 		return ErrStopping
 	}
@@ -106,7 +118,7 @@ func (c *Core) StopAgentyard() error {
 	c.targets = map[string]cli.Target{}
 	c.stopWait = cancel
 	c.mu.Unlock()
-	if err := c.b.Down(ctx, func(l string) { c.emit(Stopping{l}) }); err != nil {
+	if err := how(ctx, func(l string) { c.emit(Stopping{l}) }); err != nil {
 		if ctx.Err() != nil && c.ctx.Err() == nil {
 			err = errors.New("you stopped waiting. What was being stopped may still stop")
 		}

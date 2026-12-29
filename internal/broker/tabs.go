@@ -240,7 +240,8 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	}
 
 	b.mu.Lock()
-	if !replacesTabs(a.spec) || b.unisolated(a.spec) { // no VM: a plain tab is the agent's machine already
+	here := again && b.startsHere(a)
+	if !replacesTabs(a.spec) || b.unisolated(a.spec) && !here { // no VM: a plain tab is the agent's machine already
 		b.mu.Unlock()
 		return
 	}
@@ -257,7 +258,10 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		b.mu.Unlock()
 		return
 	}
-	vm, tz, workdir := vmName(a.spec), b.cfg.TZ, a.spec.Workdir()
+	vm, tz, workdir, starts, kind := vmName(a.spec), b.cfg.TZ, a.spec.Workdir(), a.policy().Starts(), tabVM
+	if here {
+		kind = a.tabs[block]
+	}
 	var saved *savedTabs
 	if again && a.saved != nil {
 		cp := *a.saved
@@ -271,11 +275,17 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		focus = true
 	}
 	argv, ran := b.shellExec(a.spec, vm, tz, workdir, nil), ""
+	if starts {
+		argv = b.startTab(a.spec, vm, tz, "", WindowSpec{})
+	}
 	if saved != nil {
 		// After a Rex restart: the shell it was, where it was (savedtabs.go).
 		if t, ok := saved.tabOf(windowOf(rex, b, session, block)); ok {
-			w, _ := b.reopenSpec(a.spec, false, t, nil)
+			w, _ := b.reopenSpec(a.spec, here, t, nil)
 			argv, ran = b.tabExec(a.spec, vm, tz, firstOf(w.Dir, workdir), w), t.Command
+			if starts {
+				argv = b.startTab(a.spec, vm, tz, w.Dir, w)
+			}
 		}
 	}
 	start := b.clk.Now()
@@ -289,7 +299,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	}
 	switch {
 	case err == nil || nb.ID != "":
-		a.tabs[nb.ID] = tabVM
+		a.tabs[nb.ID] = kind
 		if ran != "" {
 			if a.tabCmd == nil {
 				a.tabCmd = map[string]string{}
@@ -300,8 +310,12 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		if again {
 			why = "a Rex restart turned the VM tab back into a Mac shell"
 		}
+		msg := fmt.Sprintf("replaced tab %s with a VM shell in %s (%s)", shortID(block), vm, why)
+		if here {
+			msg = fmt.Sprintf("started tab %s again, with this agent's start commands (a Rex restart left a plain shell)", shortID(block))
+		}
 		detail := map[string]any{"block": nb.ID, "replaced": block, "vm": vm, "action": "replaced", "ms": b.clk.Now().Sub(start).Milliseconds()}
-		b.note(a.addr, progress.OpTabs, progress.StepTabs, fmt.Sprintf("replaced tab %s with a VM shell in %s (%s)", shortID(block), vm, why), detail)
+		b.note(a.addr, progress.OpTabs, progress.StepTabs, msg, detail)
 		b.audit(audit.Entry{Kind: "tab_replaced", Agent: a.addr, Detail: detail})
 		if err != nil {
 			b.audit(audit.Entry{Kind: "tab_replace_failed", Agent: a.addr, Detail: map[string]any{"block": block, "error": err.Error()}})
@@ -316,14 +330,15 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 }
 
 // restoreTabs runs after a Rex restart, which brings every block back as a
-// plain shell: the agent's VM tabs are replaced with VM shells again.
+// plain shell: the agent's VM tabs are replaced with VM shells again, and
+// an unisolated agent's with ones that run its start commands, if it has any.
 // Called without the lock.
 func (b *Broker) restoreTabs(a *agent, session string) {
 	b.mu.Lock()
 	var vmTabs []string
 	if replacesTabs(a.spec) {
 		for id, k := range a.tabs {
-			if k == tabVM {
+			if k == tabVM || k == tabHost && b.startsHere(a) {
 				vmTabs = append(vmTabs, id)
 			}
 		}
@@ -334,6 +349,10 @@ func (b *Broker) restoreTabs(a *agent, session string) {
 	}
 }
 
+// startsHere says whether the agent's tabs are this machine's own shells,
+// with start commands to run. Callers hold mu.
+func (b *Broker) startsHere(a *agent) bool { return a.policy().Starts() && b.unisolated(a.spec) }
+
 // WindowSpec is one window to open in a project's session.
 type WindowSpec struct {
 	Label string
@@ -342,6 +361,7 @@ type WindowSpec struct {
 	// (spec.LoginCommand); agentyard's own (Raw) runs as it is.
 	Command []string
 	Raw     bool
+	Note    string // what a Raw shell of agentyard's says first, for one that starts otherwise
 	Host    bool   // on the Mac, in the project folder
 	Focus   bool   // make it the active window
 	By      string // the agent that asked for it (agentyard_open_tab), "" for a person
@@ -377,7 +397,7 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	if s.RexInVM() {
 		server = spec.RexServerAddr(b.cfg.Dir, s.Name)
 	}
-	vm, tz := vmName(s), b.cfg.TZ
+	vm, tz, starts := vmName(s), b.cfg.TZ, a.policy().Starts()
 	b.mu.Unlock()
 	if w.Host && s.RexInVM() {
 		return Opened{}, fmt.Errorf("%s's Rex session lives in its VM (rex: vm), so a Mac shell can't open in it; open one in your own Rex session (or set rex: host)", addr)
@@ -399,6 +419,8 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	host := b.unisolated(s)
 	var argv []string
 	switch {
+	case starts && (host || !w.Host): // not a sandboxed agent's on the Mac: they're for where it works
+		argv = b.startTab(s, vm, tz, w.Dir, w)
 	case w.Host && w.Raw:
 		argv = w.Command
 	case w.Host:

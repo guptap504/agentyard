@@ -100,6 +100,7 @@ type App struct {
 	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
 	OpenPage        *ui.Signal[*OpenPage]      // browser: an address to open in an agent's browser; Browse sets it
 	StopAgentyard   *ui.Signal[bool]           // system
+	DeleteData      *ui.Signal[bool]           // system: that stop deletes agentyard's data too
 	Shortcuts       *ui.Signal[bool]           // system
 	Settings        *ui.Signal[bool]           // settings: the app's own
 	ImportSettings  *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
@@ -225,7 +226,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false),
+		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}

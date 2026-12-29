@@ -24,6 +24,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/web"
 	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/store"
 )
 
 // quiet is set by the end-to-end tests' build (e2e.go).
@@ -98,7 +99,8 @@ func run() error {
 	}
 	defer a.Quitting(true) // however it ends; a quit dropped what may go
 
-	mygo.Use(native.UpdaterPlugin())
+	native.UseUpdater()
+	store.RestartAfterUpdate()
 	mygo.App.OnSecondInstance(func([]string, string) {
 		host.ToFront()
 		go c.StartedAgain()

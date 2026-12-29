@@ -1,0 +1,161 @@
+name: Microsoft Store
+
+# A release's tag also makes the Microsoft Store's package of it, tests it on a
+# throwaway Windows, and hands it to the Store, which certifies, signs and
+# publishes it. A workflow of its own, so that nothing here can hold up or fail
+# the GitHub release (release.yml). docs/microsoft-store.md has what to set up;
+# until that's done, the package is only made and tested.
+#
+# A pre-release goes to GitHub alone.
+on:
+  push:
+    tags: ['v*.*.*', '!v*-*']
+  # Run by hand, it makes and tests the package, and uploads nothing.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to stamp the package with (0.9.0, not a pre-release)
+        default: 0.0.0
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The tag, or what was typed: only ever read as "$TAG".
+  TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', inputs.version || '0.9.8') }}
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: desktop/go.mod
+          cache: false
+
+      - name: Check the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: cd desktop && go run ./packaging check-version "$TAG"
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Canvas page
+        working-directory: desktop/ui/canvas/page
+        run: npm ci --no-audit --no-fund && npm run build
+
+      # The next version too, for the test to update to.
+      - name: The package's files
+        run: |
+          cd desktop
+          IFS=. read -r major minor patch <<< "${TAG#v}"
+          go run ./packaging store -version "$major.$minor.$((patch + 1))" -out dist/store-next
+          go run ./packaging store -version "$TAG"
+          mkdir dist/standin
+          GOOS=windows CGO_ENABLED=0 go build -trimpath -o dist/standin/claude.exe ./packaging/windows/store/standin
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: store-files
+          path: |
+            desktop/dist/store
+            desktop/dist/store-next
+            desktop/dist/standin
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+
+  package:
+    name: Package and test
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: store-files
+          path: files
+
+      - name: Package
+        run: |
+          mkdir out
+          pack() { powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/store/pack.ps1 -From "$1" -To "$2"; }
+          pack files/store out/agentyard-store-amd64.msix
+          pack files/store-next next.msix
+
+      # Not signed: the Store does that. Kept whatever the test says; the first
+      # submission takes it by hand.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agentyard-store-msix
+          path: out/agentyard-store-amd64.msix
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Install, update with an agent running, and uninstall
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/store/test.ps1 -Old out/agentyard-store-amd64.msix -New next.msix -Agent files/standin
+
+  # Signs in to Partner Center with a token GitHub makes for this job alone
+  # (OpenID Connect): Microsoft Entra trusts what runs in this repository's
+  # `store` environment, and there's no secret to keep.
+  upload:
+    name: Upload
+    needs: package
+    if: >-
+      github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
+      vars.PARTNER_CENTER_TENANT_ID != '' && vars.PARTNER_CENTER_SELLER_ID != '' &&
+      vars.PARTNER_CENTER_CLIENT_ID != '' && vars.STORE_PRODUCT_ID != ''
+    runs-on: windows-latest
+    timeout-minutes: 90
+    environment: store
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agentyard-store-msix
+
+      # It installs the CLI version it's told, else the newest.
+      - uses: microsoft/microsoft-store-apppublisher@cc9910a8d59f2eb55cbb83df0a3800cf3b5300e0 # v1.4
+        with:
+          version: v0.4.5
+
+      - name: Upload and submit
+        env:
+          TENANT: ${{ vars.PARTNER_CENTER_TENANT_ID }}
+          SELLER: ${{ vars.PARTNER_CENTER_SELLER_ID }}
+          CLIENT: ${{ vars.PARTNER_CENTER_CLIENT_ID }}
+          PRODUCT: ${{ vars.STORE_PRODUCT_ID }}
+        run: |
+          file="$RUNNER_TEMP/store-token"
+          export MSSTORE_CLIENT_ASSERTION_FILE="$file"
+          token() {
+            printf 'header = "Authorization: Bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" |
+              curl -fsS --retry 3 -K - "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=api%3A%2F%2FAzureADTokenExchange" |
+              jq -er .value > "$file.new" && mv -f "$file.new" "$file"
+          }
+          # It lasts minutes, and the CLI reads it again when it needs one.
+          token
+          while sleep 120; do token || true; done &
+          again=$!
+          trap 'kill $again; rm -f "$file" "$file.new"' EXIT
+          msstore reconfigure --tenantId "$TENANT" --sellerId "$SELLER" --clientId "$CLIENT" --clientAssertion
+          msstore publish agentyard-store-amd64.msix --appId "$PRODUCT" --uploadTimeout 1800

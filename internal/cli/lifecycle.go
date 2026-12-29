@@ -103,6 +103,7 @@ func runDaemon(ctx context.Context, args []string, env Env) error {
 	// List this home, so agents added in another home can't take its
 	// agents' names (their sandboxes would share a name).
 	_ = config.RegisterHome(env.UserHome, env.dir())
+	go stopOnceRemoved(ctx, env)
 	return daemon.Run(ctx, daemon.Options{
 		Dir: env.dir(), UserHome: env.UserHome, RexServer: *server, TZ: env.TZ, Getenv: env.Getenv, Log: env.Stderr,
 		LogTTY: env.ErrTTY, LogColor: color, Version: Version,

@@ -29,6 +29,7 @@ import (
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/store"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/update"
 )
@@ -164,6 +165,7 @@ func New(o Options) *Core {
 		c.clock = realClock{}
 	}
 	c.upd.info.Current = o.Version
+	c.upd.info.Store = o.System != nil && o.System.StoreUpdates()
 	return c
 }
 
@@ -173,6 +175,11 @@ func NewHost(sys native.System, stateDir string, quit func()) (*Core, error) {
 	path, err := findCLI()
 	if err != nil {
 		return nil, err
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if path, err = store.Command(path, home); err != nil {
+			return nil, err
+		}
 	}
 	build := update.BuildIDOf(path)
 	g := cli.NewGUI(cli.HostEnv(path, os.Stdin, os.Stdout, os.Stderr), build)

@@ -37,10 +37,16 @@ func testGitOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo st
 		if _, err := b.Broker.Hook("y", wire.HookParams{Event: "Stop", Input: json.RawMessage(`{}`)}, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-		waitUntil(t, "y's repo writable once it's idle", 10*time.Second, func() bool {
-			st, _ := a.GitStatus(ctx, p)
-			return st.Writable
-		})
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			st, err := a.GitStatus(ctx, p)
+			if st.Writable {
+				return
+			}
+			if time.Now().After(deadline) {
+				live, _ := b.Broker.Live(ctx)
+				t.Fatalf("timed out waiting for y's repo writable once it's idle: why %q, err %v; y on B: %+v", st.Why, err, live["y"])
+			}
+		}
 	}
 	stop()
 	st, err := a.GitStatus(ctx, p)

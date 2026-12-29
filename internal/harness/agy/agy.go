@@ -59,7 +59,7 @@ const Name = "agy"
 
 // Version is the pinned agy: the Homebrew cask's "<version>,<build>"
 // pair with the comma as a dash, as in its download URL.
-const Version = "1.6.4-4620199824064512"
+const Version = "1.6.5-6320729260687360"
 
 // MinVersion is the oldest agy agentyard runs: before 1.5.30 a PreToolUse
 // hook printing {} (as agentyard's does) denied the tool.
@@ -79,12 +79,19 @@ var builds = map[string]string{
 	"windows/arm64": "windows-arm/cli_windows_arm64.exe",
 }
 
-// Pins are the SHA-256 of each agy build agentyard knows, by version, then
-// "os/arch": the Homebrew cask's per-arch list for Linux and macOS; the
-// cask has no Windows entry, so those were computed from the download and
-// checked against the auto-updater manifest's SHA-512 (Windows builds are
-// also Authenticode-signed by Google LLC, which the host install checks).
+// Pins are the checksums of each agy build agentyard knows, by version, then
+// "os/arch": the SHA-512 in its updater's manifests, and the SHA-256 for
+// 1.6.1 and before (Windows builds are also Authenticode-signed by Google
+// LLC, which the host install checks).
 var Pins = map[string]map[string]string{
+	"1.6.5-6320729260687360": {
+		"linux/amd64":   "3b9749fb83e1b10b22aa168449467d417b216a1dac595d574453f86c7f8022c46004381f9d5bf8898b44dd5bbc6cbacc9abc3c4b338dbcafb02f4962f36bb1f8",
+		"linux/arm64":   "e9133262ff02b247489eca683d912334033875cc86e59300fcaa237b84696d7b66de345a69abdec01fa15a7fd4876abbd4d87347f06a8128ff891e89c664984e",
+		"darwin/arm64":  "f8d6ea8fe9a4bc9c40dac0d88dd678d4567a27018b72542827d2b6fd00be47713680f3db7583db1abba135777145991f6eb954ef66175c1f715ef4e764d5aa7c",
+		"darwin/amd64":  "84c539be4bf2cb4032cd1b5be0d8824c24df2951ace4642958ce1973a521cf83e566d971d601dcb7540715de21a3f00eb1e7f0300351c99973cf80f3d1f9a5ad",
+		"windows/amd64": "4d119ea447aa8a49693c73126df61e3b33bd99b55c0535f745818f50e9e956ea3e2d9e2f730e9194c25a78892401715ba82d3c52bf13b13f9a0a341fc67e7eb3",
+		"windows/arm64": "054a2d15683c974c0115e2a588fab803f64fec4f60f712b2b6b7f294217874b02d8d45ceb4b7c61955949afebd38dba9ced3c3d5b239d2402cbc6662b737e059",
+	},
 	"1.6.4-4620199824064512": {
 		"linux/amd64":   "ec5844c3130cd78b9ccdb10ec9bf6f6ec960933b4cc3efe7c23c6a80b4635591d2a4b3cc9d8e25c5afe0b60adddca3452cbea67112bade42f09240ad5e1d3272",
 		"linux/arm64":   "4ccca64dd7eb8aafcc0513350f4d7f3b46c71c2a71751eca329a0c492b4c59fe627d9e741786dcba0fb02c70143747392eb1380573ce0629690868afee409265",

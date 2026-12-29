@@ -189,9 +189,9 @@ const (
 const NodeVersion = "26.15.1"
 
 var nodeAssets = map[string]asset{
-	"darwin/arm64": {nodeURL(NodeVersion, "darwin/arm64"), "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515", 64168271},
+	"darwin/arm64": {nodeURL(NodeVersion, "darwin/arm64"), "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515", 58495756},
 	"linux/arm64":  {nodeURL(NodeVersion, "linux/arm64"), "445cbe20f8dd106dabd470c81bcb0f7758684dac81dc2b68dffcb8af6de927b5", 63387939},
-	"linux/amd64":  {nodeURL(NodeVersion, "linux/amd64"), "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd", 58495756},
+	"linux/amd64":  {nodeURL(NodeVersion, "linux/amd64"), "1866b4e5a0116e006cdffd40c32980429760613406df18fa5e8900efd0a662cd", 64168271},
 }
 
 func nodeURL(version, platform string) string {

@@ -27,7 +27,7 @@ import (
 )
 
 // Pinned versions for toolchains whose project files don't name an exact
-// one (checked against the upstream release indexes on 2026-12-18), where the
+// one (checked against the upstream release indexes on 2026-12-29), where the
 // daemon hasn't found newer ones (Releases). Projects already written to
 // mesh.yaml keep theirs.
 var (
@@ -38,11 +38,11 @@ var (
 	GoDefault   = "1.27.5"
 	NodeLatest  = map[int]string{20: "20.20.2", 22: "22.24.0", 24: "24.24.0", 26: "26.15.1"} // major → latest release
 	NodeDefault = 26                                                                         // the current LTS line
-	RustDefault = "1.100.1"
-	UVVersion   = "0.13.17"
+	RustDefault = "1.101.0"
+	UVVersion   = "0.14.0"
 	// MiniforgeVersion is the Miniforge release a conda layer installs
-	// (github.com/conda-forge/miniforge, latest on 2026-12-19).
-	MiniforgeVersion = "26.9.4-2"
+	// (github.com/conda-forge/miniforge, latest on 2026-12-29).
+	MiniforgeVersion = "26.11.0-0"
 	Yarn1            = "1.22.22"
 	DebianPy         = "3.13" // python3 in Debian trixie
 )

@@ -1,6 +1,6 @@
 // Package opencode is the OpenCode harness adapter (PLAN.md §2.2), for
 // every isolation: a microVM, gVisor, a dev container, and none (on macOS,
-// Linux and Windows). It pins OpenCode 2.6.6, the v2 rewrite: native v2
+// Linux and Windows). It pins OpenCode 2.7.0, of the v2 rewrite: native v2
 // config keys only.
 //
 // OpenCode keeps its config in OPENCODE_CONFIG_DIR and its data (one
@@ -64,7 +64,7 @@ var _ harness.Adapter = Adapter{}
 const Name = "opencode"
 
 // Version is the pinned OpenCode.
-const Version = "2.6.7"
+const Version = "2.7.0"
 
 // MinVersion is the oldest OpenCode agentyard runs: its config, plugin and
 // session ids are 2.6's (the plugin API is still marked experimental, so
@@ -89,6 +89,14 @@ var assets = map[string]string{
 // "os/arch", from the release's SHA256SUMS (there's no signature for
 // Linux; the host install also checks the download against it).
 var Pins = map[string]map[string]string{
+	"2.7.0": {
+		"linux/amd64":   "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60",
+		"linux/arm64":   "15ed34ebf68256a86b808ccbd99d32e9ab654186487c06d8199acb662edb498a",
+		"darwin/arm64":  "241b846a3008c6b5ca091f50d9cedcfcebd21b298d51e9b83c451bb2821a055c",
+		"darwin/amd64":  "9bcce90660ab5f1e95e255d6f4fb7c4eaabfbd521fedd701e72d24b6bfa5c2bd",
+		"windows/amd64": "1f908035437f885563af1c1613b9f23d6bb88b10ce758acf3b1bc6666700b469",
+		"windows/arm64": "72c504b5b96a5bb300c0603dd97d223ebd289a9f48e38c0cd08755eca74b1b71",
+	},
 	"2.6.7": {
 		"linux/amd64":   "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217",
 		"linux/arm64":   "0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e261ee184",

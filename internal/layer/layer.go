@@ -185,7 +185,7 @@ var PyenvBuildDeps = []string{"libssl-dev", "zlib1g-dev", "libbz2-dev", "libread
 
 // uvFill is the uv that installs a python layer (not the agent's: that's
 // the uv layer, at the project's version).
-const uvFill = "0.13.17"
+const uvFill = "0.14.0"
 
 var recipes = map[string]recipe{
 	"go": {title: "Go", version: semver, make: func(v, arch string) Layer {

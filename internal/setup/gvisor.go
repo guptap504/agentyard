@@ -23,14 +23,14 @@ import (
 
 // GVisorVersion is the gVisor release a machine starts with: which one its
 // agents use is GVisorInUse.
-const GVisorVersion = "20261214.0"
+const GVisorVersion = "20261229.0"
 
 // StepGVisor is setup's gVisor step.
 const StepGVisor = "gvisor"
 
 var gvisorAssets = map[string]asset{
-	"linux/amd64": {gvisorURL(GVisorVersion, "linux/amd64"), "4d4a82bee49a3ace8e6828f33a91e5415eeac0e46f43ad1cece21d86fc49f997", 65759482},
-	"linux/arm64": {gvisorURL(GVisorVersion, "linux/arm64"), "ace8e6ff46818ad6fc37c6654e3df425a112aa52676b4870f1804bf869d329ea", 61123992},
+	"linux/amd64": {gvisorURL(GVisorVersion, "linux/amd64"), "c19e6bb8ea8620e19247f09d3132063739a71b20116aa942b401eb5b8a534c29dadb71b0218b6e0df3235a3b92e6e0486978a411404ecf0f24e16d8c8b5c9c9d", 65941532},
+	"linux/arm64": {gvisorURL(GVisorVersion, "linux/arm64"), "2185e086a6b6476d9aee09d43ba923436556d672069fef221a2e93accc0ea72d83652bb86d2a0bb7448d34743405e9681429481c08e7748408c2389cf8d38127", 61303247},
 }
 
 // gvisorFiles are what agentyard keeps of the release: runsc, and the

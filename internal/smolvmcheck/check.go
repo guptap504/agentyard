@@ -7,7 +7,7 @@
 // new version is used only if going back from it works too, with what's in
 // the machines kept.
 //
-// One machine runs at a time, with 2 GB. It takes 15 to 30 seconds.
+// One machine runs at a time, with 1 GB. It takes 15 to 30 seconds.
 package smolvmcheck
 
 import (
@@ -43,7 +43,7 @@ type Result = versions.Result
 
 const (
 	room   = 4 * disk.GB // what must be free: a try needs about 1.5 GB of it for a minute
-	memory = 2 << 30     // its machine's
+	memory = 1 << 30     // its machine's
 	stepIn = time.Minute // for one step: the slowest takes 6 seconds
 )
 
@@ -280,7 +280,7 @@ func (t *try) create(m string) func() error {
 		t.made = append(t.made, m)
 		return t.do("an agent's machine can be made", func(ctx context.Context) error {
 			return t.cli(t.sm).Create(ctx, []string{"smolvm", "machine", "create", "--name", m, "--from", t.Template,
-				"-u", "agent", "-w", "/workspace", "--mem", "2048", "-v", t.at("ws") + ":/workspace" + spec.AgentOwns, "-v", t.at("ro") + ":/opt/check:ro",
+				"-u", "agent", "-w", "/workspace", "--mem", "1024", "-v", t.at("ws") + ":/workspace" + spec.AgentOwns, "-v", t.at("ro") + ":/opt/check:ro",
 				"-e", "USER=agent", "--allow-host", keyHost, "-p", t.port + ":8080",
 				"--mount-socket", t.at("b.sock") + ":/run/agentyard.sock", "--expose-socket", "/tmp/check.sock:" + t.at(m+".sock"),
 				"--secret-file", "CHECK_KEY=" + t.at("key"), "--credential", "check=CHECK_KEY@" + keyHost, "--label", "agentyard.check=1"})
@@ -434,11 +434,11 @@ func (t *try) template() error {
 	const build, from = "ck-build", "ck-from"
 	t.made = append(t.made, build, from)
 	return steps(
-		cmd("a template can be built", "machine", "create", "--name", build, "--from", t.Template, "-u", "root", "--mem", "2048"), t.start(build),
+		cmd("a template can be built", "machine", "create", "--name", build, "--from", t.Template, "-u", "root", "--mem", "1024"), t.start(build),
 		t.write(build, "built"), t.stop(build),
 		cmd("a machine's network can be closed", "machine", "update", "--name", build, "--no-net"),
 		cmd("a template can be packed", "pack", "create", "--from-vm", build, "-o", t.at("t")), del(build),
-		cmd("a machine can be made from a new template", "machine", "create", "--name", from, "--from", t.at("t.smolmachine"), "--mem", "2048"), t.start(from),
+		cmd("a machine can be made from a new template", "machine", "create", "--name", from, "--from", t.at("t.smolmachine"), "--mem", "1024"), t.start(from),
 		t.kept(from, "built"),
 		func() error {
 			return t.sh("a template's network is closed", from, "000", "curl -s -m 4 -o /dev/null -w '%{http_code}' "+keyPage)

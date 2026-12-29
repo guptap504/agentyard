@@ -25,6 +25,8 @@ func (d loginDaemon) Status(context.Context) (control.Status, error) {
 	return control.Status{Daemon: &control.DaemonInfo{Login: d.login}}, nil
 }
 
+func (d loginDaemon) Live(context.Context) (map[string]registry.Live, error) { return nil, nil }
+
 func (d loginDaemon) Machine(context.Context, string) (control.MachineInfo, error) {
 	return d.machine, nil
 }

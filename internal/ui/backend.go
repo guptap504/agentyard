@@ -419,7 +419,9 @@ type Snapshot struct {
 	// before an upgrade), so it may not know what the UI writes.
 	DaemonOlder bool
 	Cards       []registry.Card // every agent, in mesh order, workers last
-	Live        map[string]registry.Live
+	// Live is what the daemon says of each agent, also while mesh.yaml can't
+	// be read.
+	Live map[string]registry.Live
 	// Peers is who each agent may message, by address.
 	Peers  map[string][]string
 	Tasks  []wire.Task

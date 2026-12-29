@@ -618,6 +618,15 @@ func TestSettingsAndAwake(t *testing.T) {
 		t.Errorf("holds %v", r.Sys.Holds())
 	}
 	r.Shots("awake")
+	r.Core.SetKeepAwake(core.AwakeWorking) // of the sample's agents one works and one is blocked
+	r.Core.Snapshot()
+	r.Settle()
+	r.Has("Keeping this computer awake")
+	if h := r.Sys.Holds(); len(h) != 1 || h[0] != "agentyard: 1 agent working, 1 waiting for you" {
+		t.Errorf("holds %q", h)
+	}
+	r.Core.SetKeepAwake(core.AwakeAlways)
+	r.Settle()
 	r.Click("Keeping this computer awake")
 	if !r.App.Settings.Peek() {
 		t.Error("the line didn't open the setting")

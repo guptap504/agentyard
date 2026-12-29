@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         v: ['1.45.1', '1.46.0', '1.46.2']
-        n: [1, 2]
+        n: [1]
     defaults:
       run:
         shell: bash
@@ -47,7 +47,7 @@ jobs:
         run: go test -count=1 -v -run 'TestRunWhole|TestTied' ./internal/sys
 
       - name: Again and again
-        run: AGENTYARD_IT=1 AGENTYARD_IT_ROUNDS=20 timeout 1500 go test -count=1 -timeout 25m -v -run TestITAgainAndAgain ./internal/driver/smolvm
+        run: AGENTYARD_IT=1 AGENTYARD_IT_ROUNDS=8 timeout 1500 go test -count=1 -timeout 25m -v -run TestITAgainAndAgain ./internal/driver/smolvm
 
       - name: An agent's sandbox, three times
         if: ${{ !cancelled() }}

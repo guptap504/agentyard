@@ -338,8 +338,19 @@ func (b *Builder) command(ctx context.Context, argv []string, rep *progress.Repo
 	return out, err
 }
 
-// renewals is how often a build machine that got stuck is made anew.
+// renewals is how often a build machine that got stuck is made anew: killed, it
+// may lose what its init wrote.
 const renewals = 2
+
+func stuckStart(argv []string, err error) bool {
+	return errors.Is(err, driver.ErrStuck) && isCmd(argv, "machine", "start") && flag(argv, "--name") != ""
+}
+
+// renew deletes one that got stuck, for the n-th time.
+func (b *Builder) renew(ctx context.Context, vm string, n int, rep *progress.Reporter) error {
+	rep.Info(progress.StepTemplate, fmt.Sprintf("the build machine got stuck: making a new one (%d of %d)", n+1, renewals+1), nil)
+	return b.VM.Delete(ctx, vm)
+}
 
 func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 	dir := filepath.Dir(t.Path)
@@ -393,11 +404,9 @@ func (b *Builder) build(ctx context.Context, t spec.TemplatePlan) error {
 		label := fmt.Sprintf("%d/%d %s", i+1, len(steps), what)
 		detail := map[string]any{"i": i + 1, "of": len(steps), "what": what}
 		rep.Start(progress.StepTemplateStep, label, detail)
-		if _, err := b.command(ctx, argv, rep); errors.Is(err, driver.ErrStuck) && buildVM != "" && isCmd(argv, "machine", "start") && renewed < renewals {
-			// Killed, it may lose what init wrote: so a new one.
+		if _, err := b.command(ctx, argv, rep); renewed < renewals && stuckStart(argv, err) {
 			renewed++
-			rep.Info(progress.StepTemplate, fmt.Sprintf("the build machine got stuck: building it again (%d of %d)", renewed+1, renewals+1), nil)
-			if err := b.VM.Delete(ctx, buildVM); err != nil {
+			if err := b.renew(ctx, buildVM, renewed, rep); err != nil {
 				return err
 			}
 			i = slices.IndexFunc(steps, func(a []string) bool { return isCmd(a, "machine", "create") }) - 1
@@ -539,7 +548,8 @@ func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
 		}()
 	}
 	rep.Info(progress.StepTemplate, fmt.Sprintf("filling layer %s (%s) from %s", l.Title, l.Key, strings.Join(l.Hosts, ", ")), map[string]any{"layer": l.Key})
-	for i, c := range l.Cmds {
+	for i, renewed := 0, 0; i < len(l.Cmds); i++ {
+		c := l.Cmds[i]
 		what := describe(c.Argv)
 		if isCmd(c.Argv, "machine", "exec") || isCmd(c.Argv, "gvisor", "run") || describe(c.Argv) == "run" {
 			what = "install " + l.Title
@@ -550,7 +560,14 @@ func (b *Builder) fill(ctx context.Context, l spec.LayerPlan) error {
 		label := fmt.Sprintf("layer %s %d/%d %s", l.Name, i+1, len(l.Cmds), what)
 		detail := map[string]any{"i": i + 1, "of": len(l.Cmds), "what": what, "layer": l.Key}
 		rep.Start(progress.StepTemplateStep, label, detail)
-		if _, err := b.command(ctx, c.Argv, rep); err != nil {
+		if _, err := b.command(ctx, c.Argv, rep); renewed < renewals && stuckStart(c.Argv, err) {
+			renewed++
+			if err := b.renew(ctx, vm, renewed, rep); err != nil {
+				return err
+			}
+			i = slices.IndexFunc(l.Cmds, func(c spec.Cmd) bool { return isCmd(c.Argv, "machine", "create") }) - 1
+			continue
+		} else if err != nil {
 			return fmt.Errorf("layer %s, step %d (%s): %w", l.Ref(), i+1, what, err)
 		}
 		rep.OK(progress.StepTemplateStep, label, detail)

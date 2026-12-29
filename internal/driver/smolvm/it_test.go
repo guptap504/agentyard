@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -68,9 +69,11 @@ func TestITMachineLifecycle(t *testing.T) {
 	if !errors.As(err, &ee) || ee.ExitCode != 3 || !strings.Contains(ee.Stderr, "bad") {
 		t.Errorf("failing exec: %v", err)
 	}
-	out, err = c.Output(ctx, name, ExecOpts{Stdin: []byte("piped\n")}, []string{"cat"})
-	if err != nil || string(out) != "piped\n" {
-		t.Errorf("stdin exec: %q %v", out, err)
+	if runtime.GOOS != "windows" { // smolvm waits forever there, and agentyard never does this
+		out, err = c.Output(ctx, name, ExecOpts{Stdin: []byte("piped\n")}, []string{"cat"})
+		if err != nil || string(out) != "piped\n" {
+			t.Errorf("stdin exec: %q %v", out, err)
+		}
 	}
 
 	if err := c.Stop(ctx, name); err != nil {

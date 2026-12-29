@@ -83,6 +83,17 @@ func TestFillLayers(t *testing.T) {
 	}
 }
 
+func TestFillAgainWhenStuck(t *testing.T) {
+	tp := layeredPlan(t, "")
+	vm := &fakeVM{stuck: 1, stuckOn: "agentyard-layer"}
+	if err := (&Builder{VM: vm}).Build(context.Background(), tp); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(vm.calls, "\n"), "machine create --name "+spec.LayerVMName(tp.Layers[0].Key)); n != 2 {
+		t.Errorf("made %d machines:\n%s", n, strings.Join(vm.calls, "\n"))
+	}
+}
+
 func TestFillFailureLeavesNothing(t *testing.T) {
 	tp := layeredPlan(t, "")
 	vm := &fakeVM{failOn: "agentyard-layer"}

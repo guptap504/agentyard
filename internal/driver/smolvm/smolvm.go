@@ -219,6 +219,11 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 		args, env = TestHook(args, os.Environ())
 	}
 	cmd := sys.CommandContext(ctx, c.bin(), args...)
+	if dir == "" && runtime.GOOS == "windows" && c.Home != "" {
+		// A machine's own process opens its sockets, whose paths have no drive
+		// (socketArgs), from where it was started.
+		dir = filepath.VolumeName(c.Home) + `\`
+	}
 	cmd.Dir, cmd.Env = dir, env
 	// A cancelled call (a stop during a start) kills smolvm; this bounds
 	// the wait for its output pipes after that, which a VM it started may

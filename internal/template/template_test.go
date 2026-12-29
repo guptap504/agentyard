@@ -25,7 +25,8 @@ type fakeVM struct {
 	deletes []string
 	packs   atomic.Int32
 	failOn  string
-	stuck   int // so many starts get stuck
+	stuck   int    // so many starts get stuck
+	stuckOn string // of these machines
 	delay   time.Duration
 	windows bool // pack writes <out>.exe and <out>.exe.smolmachine, as smolvm does on Windows
 }
@@ -37,7 +38,7 @@ func (f *fakeVM) Command(_ context.Context, argv []string) ([]byte, error) {
 	if f.failOn != "" && strings.Contains(strings.Join(argv, " "), f.failOn) {
 		return nil, errors.New("boom")
 	}
-	if argv[1] == "machine" && argv[2] == "start" && f.stuck > 0 {
+	if argv[1] == "machine" && argv[2] == "start" && f.stuck > 0 && strings.Contains(flag(argv, "--name"), f.stuckOn) {
 		f.stuck--
 		return nil, fmt.Errorf("slow: %w", driver.ErrStuck)
 	}

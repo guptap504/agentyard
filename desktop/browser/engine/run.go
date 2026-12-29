@@ -136,6 +136,10 @@ func (e *engine) initialize(o options, settings map[uintptr]string) error {
 			// GetAuthCredentials, not to a dialog of Chrome's own, which
 			// has no window here.
 			"disable-chrome-login-prompt",
+			// It stops this program's threads to walk their stacks, for
+			// Google's statistics. Go's it can't walk: on Windows that ended
+			// the engine (0xc0000005).
+			"disable-stack-profiler",
 		} {
 			c.WithString(s, func(s c.P) { c.Call(line, c.CefCommandLine_AppendSwitch, s) })
 		}

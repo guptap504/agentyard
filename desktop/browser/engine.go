@@ -277,7 +277,10 @@ func (r *process) life(program, framework, data string, more, env []string) erro
 	// Chromium's processes open the folder they're started in. In one that
 	// macOS guards, as Documents, that waits for an answer that never comes, and
 	// pages stay blank.
-	cmd.Dir = filepath.Dir(program)
+	cmd.Dir = data
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

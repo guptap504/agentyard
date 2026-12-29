@@ -62,10 +62,14 @@ func system(u func(string) string, _, dir string) {
 
 	do(func() { p.Load(u("/dots")) })
 	was := viewOf(p).Dots()
+	var wide, tall float64 // GNOME has the window's title bar in it
+	do(func() { wide, tall = sizeOf(p) })
 	for _, d := range []float64{1.5, 1, 2.25, 1.75, 1.25, was} {
 		do(func() { viewOf(p).Rescale(d) })
-		up := func(points float64) int { return int(math.Ceil(points*was/d - .01)) }
-		p.title(fmt.Sprint("at a scale of ", d), fmt.Sprintf("%v,%d,%d", d, up(800), up(640)))
+		up := func(points float64) int { // to whole points, and Chromium from whole pixels to points again
+			return int(math.Round(math.Ceil(math.Ceil(points*was/d-.01)*d) / d))
+		}
+		p.title(fmt.Sprint("at a scale of ", d), fmt.Sprintf("%v,%d,%d", d, up(wide), up(tall)))
 		time.Sleep(200 * time.Millisecond)
 		m := picture(win, filepath.Join(dir, fmt.Sprintf("scale-%v.png", d)))
 		check("it fills the window", func() bool {

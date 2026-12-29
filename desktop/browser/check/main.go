@@ -361,6 +361,7 @@ func links(u func(string) string, _, dir string) {
 	x = <-opened
 	p.title("a script's window talks to its opener", "child said hello")
 	do(x.Close)
+	time.Sleep(100 * time.Millisecond) // the page is on the screen again: until then Chromium drops clicks
 	click(p, 60, 235, 0)
 	p.title("alert, confirm and prompt", "c:false p:typed")
 	click(p, 60, 285, 0)

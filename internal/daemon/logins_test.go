@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +59,17 @@ func TestHostLoginsForEveryHarness(t *testing.T) {
 	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{ms: []creds.Meta{{AuthMethod: "opencode", TokenType: "api"}, {AuthMethod: "anthropic", TokenType: "oauth"}}})
 	if !got.Here || !strings.Contains(got.Detail, ";") {
 		t.Errorf("opencode with two providers: %+v", got)
+	}
+	// One that can't be reused is said so, and why; alone, it's no login.
+	cloud := creds.Meta{AuthMethod: "amazon-bedrock", TokenType: "key"}
+	cloud.SetUnusable("signed requests")
+	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{ms: []creds.Meta{cloud, {AuthMethod: "openrouter", TokenType: "key"}}})
+	if !got.Here || got.Detail != "reused: OpenCode's OpenRouter API key; not reused: OpenCode's Amazon Bedrock API key" || !strings.Contains(got.More, "signed requests") {
+		t.Errorf("opencode with one that can't be: %+v", got)
+	}
+	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{ms: slices.Repeat([]creds.Meta{cloud}, 300)})
+	if got.Here || !strings.Contains(got.Detail, "can't be reused") || !strings.Contains(got.More, "295 more") || len(got.More) > 1000 {
+		t.Errorf("opencode with only such: %+v", got)
 	}
 	got = loginOf(ctx, oc, oc.Auth().Host, fakeAccounts{})
 	if got.Here || !strings.Contains(got.Detail, "no OpenCode login") {

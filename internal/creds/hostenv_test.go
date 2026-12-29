@@ -238,9 +238,11 @@ func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 	pr := &Projector{Home: home, Sources: map[string]Source{claude.Name: SourceFunc(func(context.Context) (Login, error) {
 		return Login{AccessToken: "sk-ant-api03-FAKEKEY-0123456789", Meta: Meta{Kind: harness.KindAPIKey, From: "ANTHROPIC_API_KEY in your login shell"}}, nil
 	})}}
-	if err := pr.reuse(ctx, claude.Name, spec.Credential{File: StoreOf(home, claude.Adapter{}).Token, Hosts: []string{claude.APIHost}}, claude.APIHost); err != nil {
+	l, err := pr.reuse(ctx, claude.Name, spec.Credential{File: StoreOf(home, claude.Adapter{}).Token, Hosts: []string{claude.APIHost}})
+	if err != nil {
 		t.Fatal(err)
 	}
+	pr.told(rep, []reusedLogin{l})
 	b, _ := json.Marshal(evs)
 	if len(evs) == 0 || !strings.Contains(evs[0].Msg, "reusing the host Claude login: its API key (ANTHROPIC_API_KEY in your login shell)") || strings.Contains(string(b), "FAKEKEY") {
 		t.Errorf("Activity: %s", b)

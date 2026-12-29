@@ -166,7 +166,7 @@ func (s *Spec) LoginName() string {
 // apart settles, for an agent in a space, whose login it reuses: where the
 // machine's own is kept, and what the plan says of it.
 func (p *Plan) apart(s *Spec, dir string) {
-	if config.SpaceID(dir) == "" || p.AuthMode != AuthReuse {
+	if config.SpaceID(dir) == "" {
 		return
 	}
 	reused := false
@@ -182,7 +182,7 @@ func (p *Plan) apart(s *Spec, dir string) {
 		}
 	}
 	switch {
-	case !reused:
+	case !reused || p.AuthMode != AuthReuse:
 	case s.Auth.Machine:
 		p.AuthNote = "this machine's own login, as the agent's settings say; the harness holds a placeholder"
 	default:
@@ -209,7 +209,8 @@ func (p *Plan) applyConfig(s *Spec, dir string, c harness.Config) {
 	p.Credentials = make([]Credential, 0, len(c.Credentials))
 	for _, cr := range c.Credentials {
 		p.Credentials = append(p.Credentials, Credential{Env: cr.Env, Hosts: cr.Hosts, Source: cr.Source, File: cr.File, InVM: cr.InVM, Prefix: cr.Prefix,
-			Binding: cr.Binding, InEnvFile: cr.InEnvFile, HostLogin: cr.HostLogin, Header: cr.Header, HeaderFormat: cr.HeaderFormat, Paths: cr.Paths, Account: cr.Account, Answered: cr.Answered})
+			Binding: cr.Binding, InEnvFile: cr.InEnvFile, HostLogin: cr.HostLogin, Header: cr.Header, HeaderFormat: cr.HeaderFormat, Paths: cr.Paths, Account: cr.Account,
+			Extra: cr.Extra, Login: cr.Login, Rev: cr.Rev, Answered: cr.Answered})
 	}
 	p.Render = make([]RenderedFile, 0, len(c.Files))
 	for _, f := range c.Files {

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "modernc.org/sqlite"
@@ -113,9 +114,23 @@ func TestLaunch(t *testing.T) {
 	}
 }
 
-// The model's provider picks the host login reused: a sign-in's hosts and
-// paths, or the key's; a provider agentyard doesn't know logs in inside
-// the agent; a model naming none takes the host's first usable login.
+// need is the login in c the agent must have, extras the accounts of those
+// it goes without when it can't have them.
+func need(c harness.Config) (need harness.Credential, extras []string) {
+	for _, cr := range c.Credentials {
+		if cr.Extra {
+			extras = append(extras, cr.Account)
+		} else {
+			need = cr
+		}
+	}
+	return need, extras
+}
+
+// The model's provider picks the host login an agent must have: a sign-in's
+// hosts and paths, or the key's; a provider agentyard doesn't know logs in
+// inside the agent; a model naming none takes the host's first usable
+// login. The host's others come along.
 func TestProviders(t *testing.T) {
 	in := input(t, harness.IsolationVM)
 	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) {
@@ -127,21 +142,21 @@ func TestProviders(t *testing.T) {
 	}
 	in.Model = "github-copilot/gpt-5"
 	c, _ := Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthReuse || len(c.Credentials) != 1 || !slices.Contains(c.Egress, "api.githubcopilot.com") || slices.Contains(c.Egress, "github.com") {
+	cr, extras := need(c)
+	if c.AuthMode != harness.AuthReuse || !slices.Equal(extras, []string{"groq"}) || !slices.Contains(c.Egress, "api.githubcopilot.com") || !slices.Contains(c.Egress, "api.groq.com") || slices.Contains(c.Egress, "github.com") {
 		t.Fatalf("copilot: %s %q %+v %v", c.AuthMode, c.AuthNote, c.Credentials, c.Egress)
 	}
-	cr := c.Credentials[0]
 	if cr.Account != "github-copilot" || cr.Env != tokenEnv || !strings.HasSuffix(cr.File, TokenFile+".github-copilot") || !slices.Equal(cr.Paths["api.github.com"], []string{"/copilot_internal"}) || !cr.HostLogin {
 		t.Errorf("copilot credential %+v", cr)
 	}
 	in.Model = "openai/gpt-5.5" // no host login of OpenAI's: its key, and the start says what the host has
 	c, _ = Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthReuse || c.Credentials[0].Account != "openai" || !slices.Equal(c.Egress, []string{"api.openai.com", "models.dev", "opencode.ai"}) {
+	if cr, extras := need(c); c.AuthMode != harness.AuthReuse || cr.Account != "openai" || !slices.Equal(extras, []string{"github-copilot", "groq"}) || !slices.Contains(c.Egress, "api.openai.com") || len(c.Warnings) != 1 {
 		t.Errorf("openai: %s %+v %v", c.AuthMode, c.Credentials, c.Egress)
 	}
 	in.Model = "" // the first usable: Anthropic's sign-in can't be used, Copilot's comes next
 	c, _ = Adapter{}.Configure(in)
-	if c.Credentials[0].Account != "github-copilot" {
+	if cr, _ := need(c); cr.Account != "github-copilot" {
 		t.Errorf("default: %+v", c.Credentials)
 	}
 	// OpenCode Go's models use OpenCode Zen's login (OpenCode's opencode
@@ -177,21 +192,94 @@ func TestProviders(t *testing.T) {
 	in.Auth.HostLogins = logins
 	in.Model = "someone/x"
 	c, _ = Adapter{}.Configure(in)
-	if c.AuthMode != harness.AuthLogin || len(c.Credentials) != 0 || !strings.Contains(c.AuthNote, "logs in inside the agent") {
+	if cr, extras := need(c); c.AuthMode != harness.AuthLogin || cr.Account != "" || len(extras) != 2 || !strings.Contains(c.AuthNote, "logs in inside the agent") {
 		t.Errorf("unknown: %s %q", c.AuthMode, c.AuthNote)
 	}
 	in.Model = "groq/llama"
 	c, _ = Adapter{}.Configure(in)
-	if !slices.Equal(c.Egress, []string{"api.groq.com", "models.dev", "opencode.ai"}) || c.Credentials[0].Prefix != "" {
+	if cr, _ := need(c); cr.Account != "groq" || !slices.Contains(c.Egress, "api.groq.com") || cr.Prefix != "" {
 		t.Errorf("groq in a VM (smolvm's placeholders have no prefix): %v %+v", c.Egress, c.Credentials)
 	}
 	in.Isolation = harness.IsolationNone
 	c, _ = Adapter{}.Configure(in)
-	if c.Credentials[0].Prefix != "gsk_" || !c.Credentials[0].InEnvFile {
+	if cr, _ := need(c); cr.Prefix != "gsk_" || !cr.InEnvFile {
 		t.Errorf("groq unisolated: %+v", c.Credentials)
 	}
 	if ModelID("claude-opus-5-5") != "anthropic/claude-opus-5-5" || ModelID("") != "" || ModelID("openai/x") != "openai/x" {
 		t.Error("ModelID")
+	}
+}
+
+// Every login the host has goes along, each with a binding of its own that
+// goes to its provider's hosts alone, whatever the model is and whichever
+// isolation; with hundreds, several of a provider and odd names among them.
+func TestEveryLogin(t *testing.T) {
+	var logins []harness.LoginMeta
+	add := func(id, kind, id2 string, unusable string) {
+		m := harness.LoginMeta{AuthMethod: id, TokenType: kind, Fields: map[string]any{"id": id2}}
+		if unusable != "" {
+			m.SetUnusable(unusable)
+		}
+		logins = append(logins, m)
+	}
+	add("opencode", "key", "a", "")
+	add("openrouter", "key", "b", "")
+	add("openrouter", "key", "b2", "")
+	for i := range 300 {
+		add(fmt.Sprintf("custom-%d", i), "key", "", "agentyard doesn't know where it goes")
+	}
+	add("../../etc/passwd\n\x1b[31m", "key", "", "agentyard doesn't know where it goes")
+	for _, iso := range []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone} {
+		for model, wants := range map[string]string{"": "opencode", "openrouter/x/y": "openrouter", "opencode/free": "opencode"} {
+			in := input(t, iso)
+			in.Model = model
+			in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return logins, nil }
+			c, err := Adapter{}.Configure(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cr, extras := need(c)
+			if len(c.Credentials) != 2 || cr.Account != wants || len(extras) != 1 || extras[0] == wants || len(c.Warnings) != 0 {
+				t.Fatalf("%s %q: %s and %v, %q", iso, model, cr.Account, extras, c.Warnings)
+			}
+			a, b := c.Credentials[0], c.Credentials[1]
+			if a.Env == b.Env || a.Binding == b.Binding || a.File == b.File || slices.ContainsFunc(a.Hosts, func(h string) bool { return slices.Contains(b.Hosts, h) }) {
+				t.Errorf("%s: not apart: %+v %+v", iso, a, b)
+			}
+			if a.Account != "opencode" || b.Login != "OpenRouter API key" {
+				t.Errorf("%s: %+v", iso, c.Credentials) // whatever the model is: a sandbox is made for them all
+			}
+			if len(c.AuthNote) > 700 || !strings.Contains(c.AuthNote, "and 296 more") || strings.ContainsAny(c.AuthNote, "\n\x1b") {
+				t.Errorf("%s: note %q", iso, c.AuthNote)
+			}
+		}
+	}
+	// The user's active one of a provider counts, not another of its.
+	if a, _ := loginOf(logins, "openrouter"); a.Fields["id"] != "b" {
+		t.Errorf("picked %+v", a)
+	}
+	// This machine's own before a forwarded one, per provider; one that has
+	// ended is what an agent must have only when there's no other.
+	past, later := time.Now().Add(-time.Hour).UnixMilli(), time.Now().Add(time.Hour).UnixMilli()
+	mix := reusable([]harness.LoginMeta{
+		{AuthMethod: "openrouter", TokenType: "key"},
+		{AuthMethod: "xai", TokenType: "oauth", ExpiresAt: past},
+		{AuthMethod: "openrouter", TokenType: "key", Via: "studio"},
+		{AuthMethod: "opencode", TokenType: "oauth", ExpiresAt: later, Via: "studio"},
+	})
+	if len(mix) != 3 {
+		t.Fatalf("%+v", mix)
+	}
+	for _, m := range mix {
+		if (m.Via != "") != (m.AuthMethod == "opencode") {
+			t.Errorf("%s via %q", m.AuthMethod, m.Via)
+		}
+	}
+	if m, _ := first(mix, time.Now()); m.AuthMethod != "openrouter" {
+		t.Errorf("first: %s", m.AuthMethod)
+	}
+	if m, _ := first(slices.DeleteFunc(mix, func(m harness.LoginMeta) bool { return m.AuthMethod == "openrouter" }), time.Now()); m.AuthMethod != "opencode" {
+		t.Errorf("one that has ended was picked before one that lasts: %s", m.AuthMethod)
 	}
 }
 
@@ -242,13 +330,13 @@ func TestPlugin(t *testing.T) {
 		`'/o/it'\''s/agentyard'`:      `["/o/it's/agentyard","guest","hook","--harness","opencode"]`,
 		"C:/Users/me/agentyard.exe":   `["C:/Users/me/agentyard.exe","guest","hook","--harness","opencode"]`,
 	} {
-		js, err := Plugin(exe, "/state/opencode/"+LoginRel, "/state/opencode/data/opencode/opencode.db", "a/b", "")
+		js, err := Plugin(PluginInput{Exe: exe, Logins: "/state/opencode/" + LoginsRel, DB: "/state/opencode/data/opencode/opencode.db", Model: "a/b"})
 		if err != nil || !strings.Contains(js, "const HOOK = "+want+"\n") ||
-			!strings.Contains(js, `const LOGIN = "/state/opencode/config/agentyard-login.json"`) || !strings.Contains(js, `const LABEL = "agentyard"`) || strings.Contains(js, "__") {
+			!strings.Contains(js, `const LOGINS = "/state/opencode/config/agentyard-logins.json"`) || !strings.Contains(js, `const LABEL = "agentyard"`) || strings.Contains(js, "__") {
 			t.Errorf("%s: %v\n%.400s", exe, err, js)
 		}
 	}
-	js, _ := Plugin("agentyard", "l", "d", "a/b", "")
+	js, _ := Plugin(PluginInput{Exe: "agentyard", Logins: "l", DB: "d", Model: "a/b"})
 	for _, ev := range PluginEvents {
 		if !strings.Contains(js, `"`+ev+`"`) {
 			t.Errorf("the plugin never reports %s", ev)
@@ -295,7 +383,7 @@ func TestRender(t *testing.T) {
 	d := openDir(t, c.Home.Host)
 	d.MkdirAll("config")
 	d.Write(ConfigFile, []byte(`{"theme": "x", "update": "auto", "model": "openai/old", "providers": {"anthropic": {"settings": {"baseURL": "http://127.0.0.1:9/v1"}}}}`))
-	ri := harness.RenderInput{AuthMode: c.AuthMode, Credentials: len(c.Credentials), Login: func() (harness.LoginMeta, error) { return harness.LoginMeta{AuthMethod: "anthropic"}, nil }}
+	ri := harness.RenderInput{AuthMode: c.AuthMode, Credentials: len(c.Credentials)}
 	if err := (Adapter{}).Render(d, c.Files, ri); err != nil {
 		t.Fatal(err)
 	}

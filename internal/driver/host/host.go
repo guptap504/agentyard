@@ -78,7 +78,7 @@ func (Templates) Build(context.Context, spec.TemplatePlan) error        { return
 // there.
 type Harness struct {
 	Creds Credentials
-	// Config renders an adapter's files with a placeholder
+	// Config renders an adapter's files with the placeholders
 	// (*render.Renderer's RenderWith, with no Creds of its own: they are
 	// filled here first).
 	Config Renderer
@@ -93,9 +93,11 @@ type Credentials interface {
 	Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) error
 }
 
-// Renderer renders a plan's harness config with a placeholder.
+// Renderer renders a plan's harness config with placeholders, one for each
+// of its credentials.
 type Renderer interface {
-	RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error
+	RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, phs []string) error
+	ReloginWith(ctx context.Context, s *spec.Spec, p *spec.Plan, phs []string) error
 }
 
 // Swapper is the swap proxy (*swapproxy.Proxy).
@@ -106,7 +108,45 @@ type Swapper interface {
 	BundleFile() (string, error)
 }
 
-var _ driver.Harness = Harness{}
+var (
+	_ driver.Harness  = Harness{}
+	_ driver.Relogger = Harness{}
+)
+
+// Relogin is driver.Relogger's.
+func (h Harness) Relogin(ctx context.Context, s *spec.Spec, p *spec.Plan) error {
+	if h.Creds == nil || h.Swap == nil || h.Config == nil || p.HostEnv == "" && len(p.Credentials) > 0 {
+		return errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
+	}
+	phs := make([]string, len(p.Credentials))
+	px, err := h.Swap(ctx)
+	if err != nil {
+		return fmt.Errorf("the swap proxy: %w", err)
+	}
+	if err := bind(px, p, phs); err != nil {
+		return err
+	}
+	if err := h.Creds.Ensure(ctx, s, p); err != nil {
+		return err
+	}
+	if h.LoginUsed != nil {
+		h.LoginUsed(s.LoginName())
+	}
+	return h.Config.ReloginWith(ctx, s, p, phs)
+}
+
+// bind has the swap proxy swap in each of p's credentials, and puts their
+// placeholders in phs.
+func bind(px Swapper, p *spec.Plan, phs []string) error {
+	for i, c := range p.Credentials {
+		ph, err := px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths))
+		if err != nil {
+			return err
+		}
+		phs[i] = ph
+	}
+	return nil
+}
 
 func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool) error {
 	login := slices.ContainsFunc(p.Render, func(f spec.RenderedFile) bool { return f.Merge == harness.MergeLogin })
@@ -129,16 +169,16 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 	}
 	if p.HostEnv == "" {
 		if login {
-			return h.Config.RenderWith(ctx, s, p, "")
+			return h.Config.RenderWith(ctx, s, p, nil)
 		}
 		return nil
 	}
-	lines, ph, err := h.swapEnv(ctx, s, p)
+	lines, phs, err := h.swapEnv(ctx, s, p)
 	if err != nil {
 		return err
 	}
 	if login {
-		if err := h.Config.RenderWith(ctx, s, p, ph); err != nil {
+		if err := h.Config.RenderWith(ctx, s, p, phs); err != nil {
 			return err
 		}
 	}
@@ -146,21 +186,21 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 }
 
 // swapEnv is the env file's lines: the proxy, then each credential's
-// placeholder (ph is the first's).
-func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines []string, ph string, err error) {
+// placeholder (phs).
+func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines, phs []string, err error) {
 	lines = []string{"# written by agentyard at each start: placeholders, never a credential"}
 	if h.Creds == nil || h.Swap == nil {
-		return nil, "", errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
+		return nil, nil, errors.New("this daemon has no swap proxy for an unisolated agent's credentials")
 	}
 	if err := h.Creds.Ensure(ctx, s, p); err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
 	if s.Auth.Mode == spec.AuthReuse && h.LoginUsed != nil {
 		h.LoginUsed(s.LoginName())
 	}
 	px, err := h.Swap(ctx)
 	if err != nil {
-		return nil, "", fmt.Errorf("the swap proxy: %w", err)
+		return nil, nil, fmt.Errorf("the swap proxy: %w", err)
 	}
 	// Every runtime's way to the proxy and to trusting its CA (the set
 	// agent-sandbox.nix and nono settle on): Node's own fetch follows the
@@ -185,17 +225,14 @@ func (h Harness) swapEnv(ctx context.Context, s *spec.Spec, p *spec.Plan) (lines
 	if len(p.HostUnset) > 0 {
 		lines = append(lines, "unset "+strings.Join(p.HostUnset, " "))
 	}
-	for i, c := range p.Credentials {
-		bound, err := px.BindRoutes(filepath.Base(c.File), c.Prefix, c.File, swapproxy.RoutesOf(c.Hosts, c.Paths))
-		if err != nil {
-			return nil, "", err
-		}
-		if i == 0 {
-			ph = bound
-		}
-		lines = append(lines, c.Env+"="+shq(bound))
+	phs = make([]string, len(p.Credentials))
+	if err := bind(px, p, phs); err != nil {
+		return nil, nil, err
 	}
-	return lines, ph, nil
+	for i, c := range p.Credentials {
+		lines = append(lines, c.Env+"="+shq(phs[i]))
+	}
+	return lines, phs, nil
 }
 
 // mergeInto is content's top-level keys over those of the JSON object at

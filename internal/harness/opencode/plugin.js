@@ -1,10 +1,12 @@
 // agentyard's OpenCode plugin, rendered by agentyard at every start (edits
 // here are overwritten). It does five things and nothing else:
-//   - signs OpenCode in with the login agentyard rendered (LOGIN): the
-//     host's reused API key or sign-in, as a placeholder that agentyard
-//     swaps for the real one on egress (no refresh token, never expiring),
-//     stored through OpenCode's own sign-in API so it's used exactly as
-//     the host's; with no such file it removes agentyard's login;
+//   - signs OpenCode in with the logins agentyard gives it (LOGINS): the
+//     host's reused API keys and sign-ins, one of each provider, as
+//     placeholders that agentyard swaps for the real ones on egress (no
+//     refresh token, never expiring), stored through OpenCode's own sign-in
+//     API so they're used exactly as the host's. It looks at the file as
+//     long as OpenCode runs: one that's no longer in it is removed. A login
+//     made in OpenCode's window is never touched, and wins;
 //   - moves the agent's session to the model its settings name (MODEL),
 //     once, when that setting has changed: a session keeps the model it
 //     has, whatever opencode.json says since. One picked in the window
@@ -19,7 +21,8 @@
 //     session's instructions, from what that command prints at the start
 //     and when the peers change.
 const HOOK = __HOOK__
-const LOGIN = __LOGIN__
+const LOGINS = __LOGINS__
+const MODEL_FILE = __MODEL_FILE__
 const DB = __DB__
 const LABEL = __LABEL__
 const METHOD = __METHOD__
@@ -29,6 +32,7 @@ const UNOPENED_USER = __UNOPENED_USER__
 const FREE = __FREE__
 const FREE_HOST = __FREE_HOST__
 const KEY = "agentyard"
+const LOOK_EVERY = 2000 // ms
 
 const data = (r) => r?.data ?? r
 
@@ -40,66 +44,161 @@ const errorText = (e) => {
   return [e.type ?? e.name ?? e._tag, status ? "HTTP " + status : "", msg].filter(Boolean).join(": ")
 }
 
-// forget removes agentyard's logins from the agent's own database, all
-// but keep (OpenCode's API has no removal for plugins). Best effort.
-const forget = async (keep) => {
+// wanted is LOGINS as it is now: its text, and the logins in it (none
+// without the file); null when it can't be read now.
+const wanted = async () => {
   try {
-    const { Database } = await import("bun:sqlite")
-    const db = new Database(DB)
-    try {
-      db.exec("PRAGMA busy_timeout = 2000")
-      db.query("DELETE FROM credential WHERE label = ? AND id != ?").run(LABEL, keep ?? "")
-    } finally {
-      db.close()
-    }
-  } catch {}
+    const f = Bun.file(LOGINS)
+    if (!(await f.exists())) return { text: "", logins: [] }
+    const text = await f.text()
+    return { text, logins: JSON.parse(text).logins.filter((l) => l?.integrationID) }
+  } catch {
+    return null
+  }
 }
 
-// signIn stores LOGIN as the agent's active login of its provider, unless
-// it already is; it says how it went ("" when there's nothing to do).
-const signIn = async (ctx) => {
-  let want = null
-  try {
-    want = await Bun.file(LOGIN).json()
-  } catch {}
-  if (!want?.integrationID) {
-    await forget(null)
-    return ""
+const tokenOf = (l) => (l.type === "key" ? l.key : l.access)
+
+// same: OpenCode's credential v is the login l.
+const same = (v, l) =>
+  v?.type === l.type &&
+  (l.type === "key"
+    ? v.key === l.key
+    : v.access === l.access &&
+      v.methodID === l.methodID &&
+      v.refresh === (l.refresh ?? "") &&
+      !v.expires === !l.expires &&
+      JSON.stringify(v.metadata ?? {}) === JSON.stringify(l.metadata ?? {}))
+
+// Logins signs OpenCode in with LOGINS, and keeps it so.
+class Logins {
+  constructor(ctx) {
+    this.ctx = ctx
+    this.text = null // LOGINS as it was last taken up whole
+    this.tries = 0
+    this.stored = new Map() // what this process found or put there, by provider
+    this.offers = new Map() // the sign-ins to store, by provider
+    this.running = Promise.resolve()
   }
-  const id = want.integrationID
-  const token = want.type === "key" ? want.key : want.access
-  const current = async () => {
-    const c = await ctx.integration.connection.active(id)
-    if (!c || c.label !== LABEL) return null
-    const v = await ctx.integration.connection.resolve(c)
-    return v && (v.key === token || v.access === token) ? c : null
+
+  // sync signs OpenCode in with what LOGINS holds now, one at a time; it
+  // says how it went ("" when there's nothing to sign in with).
+  sync() {
+    return (this.running = this.running.then(() => this.once()).catch((e) => "failed: " + String(e?.message ?? e)))
   }
-  let have = await current().catch(() => null)
-  if (!have) {
-    if (want.type === "key") {
-      await ctx.integration.connect.key({ integrationID: id, key: want.key, label: LABEL })
-    } else {
-      const value = { type: "oauth", methodID: want.methodID, access: want.access, refresh: want.refresh ?? "", expires: want.expires ?? 0 }
-      if (want.metadata) value.metadata = want.metadata
-      await ctx.integration.transform((editor) => {
-        editor.method.update({
-          integrationID: id,
-          method: { id: METHOD, type: "oauth", label: "agentyard: the host's sign-in" },
-          authorize: async () => ({ url: "https://agentyard.invalid/", instructions: "", mode: "auto", callback: Promise.resolve(value) }),
-        })
-      })
-      const attempt = data(await ctx.integration.oauth.connect({ integrationID: id, methodID: METHOD, label: LABEL }))
-      for (let i = 0; i < 100; i++) {
-        const st = data(await ctx.integration.oauth.status({ integrationID: id, attemptID: attempt.attemptID }))
-        if (st?.status !== "pending") break
-        await new Promise((r) => setTimeout(r, 50))
+
+  // look is sync when LOGINS has changed; one that didn't go is tried a few
+  // times.
+  async look() {
+    const want = await wanted()
+    if (!want || want.text === this.text) return
+    if (want.text !== this.trying) [this.trying, this.tries] = [want.text, 0]
+    if (this.tries++ < 5) await this.sync()
+  }
+
+  async once() {
+    const want = await wanted()
+    if (!want) return "failed: the logins couldn't be read"
+    const failed = []
+    for (const l of want.logins) {
+      try {
+        await this.signIn(l)
+      } catch (e) {
+        failed.push(l.integrationID + ": " + String(e?.message ?? e))
       }
     }
-    have = await current()
+    await this.forget(want.logins.map((l) => l.integrationID))
+    if (failed.length) return "failed: " + failed.join("; ")
+    this.text = want.text
+    return want.logins.length ? "ok" : ""
   }
-  if (!have) return "failed: OpenCode didn't take the login"
-  await forget(have.id)
-  return "ok"
+
+  // ours is agentyard's login of provider id that OpenCode uses now, or
+  // null.
+  async ours(id, l) {
+    const c = await this.ctx.integration.connection.active(id)
+    if (c?.type !== "credential" || c.label !== LABEL) return null
+    return same(await this.ctx.integration.connection.resolve(c).catch(() => null), l) ? c : null
+  }
+
+  // signIn stores l as the active login of its provider, unless it is
+  // already, or the user made one of their own in OpenCode's window.
+  async signIn(l) {
+    const id = l.integrationID
+    const connection = this.ctx.integration.connection
+    const text = JSON.stringify(l)
+    const active = await connection.active(id)
+    if (active?.type === "credential" && active.label !== LABEL) {
+      this.stored.delete(id)
+      return
+    }
+    if (active?.type !== "credential" && this.stored.get(id) === text) return // the user signed it out
+    if (!(await this.ours(id, l))) {
+      if (l.type === "key") {
+        await this.ctx.integration.connect.key({ integrationID: id, key: l.key, label: LABEL })
+      } else {
+        await this.offer(l)
+        const attempt = data(await this.ctx.integration.oauth.connect({ integrationID: id, methodID: METHOD, label: LABEL }))
+        for (let i = 0; i < 100; i++) {
+          const st = data(await this.ctx.integration.oauth.status({ integrationID: id, attemptID: attempt.attemptID }))
+          if (st?.status !== "pending") break
+          await new Promise((r) => setTimeout(r, 50))
+        }
+      }
+      if (!(await this.ours(id, l))) throw new Error("OpenCode didn't take the login")
+    }
+    this.stored.set(id, text)
+  }
+
+  // offer has l's provider take a sign-in that gives l.
+  async offer(l) {
+    const id = l.integrationID
+    const value = { type: "oauth", methodID: l.methodID, access: l.access, refresh: l.refresh ?? "", expires: l.expires ?? 0 }
+    if (l.metadata) value.metadata = l.metadata
+    const known = this.offers.has(id)
+    this.offers.set(id, value)
+    if (known) return
+    await this.ctx.integration.transform((editor) => {
+      editor.method.update({
+        integrationID: id,
+        method: { id: METHOD, type: "oauth", label: "agentyard: the host's sign-in" },
+        authorize: async () => ({ url: "https://agentyard.invalid/", instructions: "", mode: "auto", callback: Promise.resolve(this.offers.get(id)) }),
+      })
+    })
+  }
+
+  // forget removes agentyard's logins from the agent's own database (plugins
+  // have no removal in OpenCode's API), all but the active ones of the
+  // providers in keep. Where the user made another one there, that's the
+  // active one from now on.
+  async forget(keep) {
+    let gone = []
+    try {
+      const { Database } = await import("bun:sqlite")
+      const db = new Database(DB)
+      try {
+        db.exec("PRAGMA busy_timeout = 2000")
+        const active = new Set()
+        for (const id of keep) active.add((await this.ctx.integration.connection.active(id).catch(() => null))?.id)
+        const rows = db.query("SELECT id, integration_id AS provider FROM credential WHERE label = ?").all(LABEL)
+        gone = rows.filter((r) => !active.has(r.id) && !keep.includes(r.provider))
+        for (const r of gone) {
+          const other = db.query("SELECT id FROM credential WHERE integration_id = ? AND label != ? ORDER BY time_created DESC, id DESC").get(r.provider, LABEL)
+          if (other) await this.ctx.credential.activate({ credentialID: other.id }).catch(() => {})
+        }
+        const drop = db.query("DELETE FROM credential WHERE id = ? AND label = ?")
+        for (const r of rows) if (!active.has(r.id)) drop.run(r.id, LABEL)
+      } finally {
+        db.close()
+      }
+    } catch {}
+    for (const r of gone) this.stored.delete(r.provider)
+    if (gone.length) {
+      // OpenCode wasn't told: it looks again.
+      await this.ctx.integration.reload().catch(() => {})
+      await this.ctx.provider.reload().catch(() => {})
+    }
+  }
 }
 
 // latest is the conversation --continue opens: the folder's newest one
@@ -110,10 +209,10 @@ const latest = async (ctx) => {
 }
 
 // useModel gives the session sid MODEL if the setting isn't the one it was
-// last started with (kept beside LOGIN). Best effort: with no session yet
+// last started with (MODEL_FILE). Best effort: with no session yet
 // its first prompt takes the config's.
 const useModel = async (ctx, sid) => {
-  const file = Bun.file(LOGIN + ".model")
+  const file = Bun.file(MODEL_FILE)
   const last = (await file.exists()) ? await file.text() : null
   if (last === MODEL) return
   const slash = MODEL.indexOf("/")
@@ -150,16 +249,12 @@ const CREDENTIALS = ["authorization", "x-api-key", "x-goog-api-key", "x-org-id",
 // sendFree answers a free model's request itself, as a signed-out OpenCode
 // sends it: the key "public" and no account. The tunnel's bytes are the
 // service's and this process's alone, so nothing would be swapped there: a
-// header that holds the agent's placeholder is never sent.
+// header that holds one of the agent's placeholders is never sent.
 const sendFree = async (req, proxy) => {
   const headers = new Headers(req.headers)
-  let held = ""
-  try {
-    const l = await Bun.file(LOGIN).json()
-    held = l.key || l.access || ""
-  } catch {}
+  const held = ((await wanted())?.logins ?? []).map(tokenOf).filter(Boolean)
   for (const [k, v] of [...headers]) {
-    if (CREDENTIALS.includes(k) || (held && v.includes(held))) headers.delete(k)
+    if (CREDENTIALS.includes(k) || held.some((ph) => v.includes(ph))) headers.delete(k)
   }
   headers.set("authorization", "Bearer public")
   if (req.headers.has("x-api-key")) headers.set("x-api-key", "public")
@@ -211,8 +306,9 @@ export default {
     }
 
     // Signed in before anything else: the first prompt's turn needs it.
-    const login = await signIn(ctx).catch((e) => "failed: " + String(e?.message ?? e))
-    const reused = login === "ok"
+    const logins = new Logins(ctx)
+    const login = await logins.sync()
+    setInterval(() => logins.look().catch(() => {}), LOOK_EVERY).unref?.()
     const own = await latest(ctx).catch(() => "")
     await useModel(ctx, own).catch(() => {})
     report("start", { sessionID: own, directory: ctx.location?.directory ?? "", login }).then((out) => answer(own, out))
@@ -222,6 +318,12 @@ export default {
         const d = ev.data ?? {}
         const sid = d.sessionID ?? ""
         switch (ev.type) {
+          case "credential.updated":
+          case "credential.switched":
+            // The user signed in or out in OpenCode's window (or this is of
+            // a login just stored: then there's nothing to do).
+            logins.sync()
+            break
           case "session.created":
             if (d.parentID) {
               children.add(sid)
@@ -238,7 +340,7 @@ export default {
             report(ev.type, { sessionID: sid, sub: sub(sid) })
             break
           case "session.execution.failed":
-            report(ev.type, { sessionID: sid, sub: sub(sid), reused, error: errorText(d.error) })
+            report(ev.type, { sessionID: sid, sub: sub(sid), reused: logins.stored.size > 0, error: errorText(d.error) })
             break
           case "permission.asked":
             report(ev.type, { sessionID: sid, sub: sub(sid), action: d.action ?? "", resources: d.resources ?? [] })

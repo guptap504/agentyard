@@ -1,6 +1,7 @@
 package creds
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -123,39 +125,39 @@ type Lister interface {
 var ErrNoAccounts = errors.New("this login source keeps one login, not one per account")
 
 // AccountsOf lists the accounts src holds. Through a Fallback it's those of
-// every source that lists them, an account once: the first one's.
+// every source that lists them, in turn: an account that several have is
+// there several times, the first one's first.
 func AccountsOf(ctx context.Context, src Source) ([]Meta, error) {
+	all, listed, errs := listAccounts(ctx, src)
+	switch {
+	case listed:
+		return all, nil
+	case len(errs) == 0:
+		return nil, ErrNoAccounts
+	}
+	return nil, errors.Join(errs...)
+}
+
+// listAccounts is AccountsOf, with what went wrong in each source that has
+// such a list. listed: one could be read.
+func listAccounts(ctx context.Context, src Source) (all []Meta, listed bool, errs []error) {
 	switch s := src.(type) {
 	case Lister:
-		return s.Accounts(ctx)
+		ms, err := s.Accounts(ctx)
+		switch {
+		case err == nil:
+			return ms, true, nil
+		case errors.Is(err, ErrNoAccounts):
+			return nil, false, nil
+		}
+		return nil, false, []error{err}
 	case Fallback:
-		var errs []error
-		var all []Meta
-		listed := false
 		for _, sub := range s {
-			ms, err := AccountsOf(ctx, sub)
-			if err != nil {
-				if !errors.Is(err, ErrNoAccounts) {
-					errs = append(errs, err)
-				}
-				continue
-			}
-			listed = true
-			for _, m := range ms {
-				if !slices.ContainsFunc(all, func(o Meta) bool { return o.AuthMethod == m.AuthMethod }) {
-					all = append(all, m)
-				}
-			}
+			ms, l, es := listAccounts(ctx, sub)
+			all, listed, errs = append(all, ms...), listed || l, append(errs, es...)
 		}
-		if listed {
-			return all, nil
-		}
-		if len(errs) == 0 {
-			return nil, ErrNoAccounts
-		}
-		return nil, errors.Join(errs...)
 	}
-	return nil, ErrNoAccounts
+	return all, listed, errs
 }
 
 // HostLoginsOf is spec.Env.HostLogins from each harness's source: the
@@ -168,6 +170,53 @@ func HostLoginsOf(srcs map[string]Source) func(harness string) ([]Meta, error) {
 			return nil, fmt.Errorf("%w: no login source for %s", ErrNoLogin, name)
 		}
 		return AccountsOf(context.Background(), src)
+	}
+}
+
+// KnownLogins is HostLoginsOf for a daemon, which plans all the time: while
+// a source can't be read (another program locked the store), the accounts it
+// had are still there, as it last said, or as they're projected in home. An
+// agent's plan must not change for that.
+func KnownLogins(home string, srcs map[string]Source) func(harness string) ([]Meta, error) {
+	var mu sync.Mutex
+	last := map[string][]Meta{}
+	return func(name string) ([]Meta, error) {
+		src := srcs[name]
+		if src == nil {
+			return nil, fmt.Errorf("%w: no login source for %s", ErrNoLogin, name)
+		}
+		all, listed, errs := listAccounts(context.Background(), src)
+		mu.Lock()
+		defer mu.Unlock()
+		if !slices.ContainsFunc(errs, func(err error) bool { return !IsMissing(err) }) {
+			delete(last, name)
+			if listed {
+				last[name] = slices.Clone(all)
+				return all, nil
+			}
+			if len(errs) == 0 {
+				return nil, ErrNoAccounts
+			}
+			return nil, errors.Join(errs...)
+		}
+		was, ok := last[name]
+		if !ok {
+			for _, st := range accountStores(StoreNamed(home, name)) {
+				if m, ok, err := ReadMetaAt(st); err == nil && ok && m.AuthMethod == st.Account {
+					was = append(was, m)
+				}
+			}
+		}
+		for _, m := range was {
+			if !slices.ContainsFunc(all, func(o Meta) bool { return o.AuthMethod == m.AuthMethod && o.Via == m.Via }) {
+				all = append(all, m)
+			}
+		}
+		if len(all) == 0 {
+			return nil, errors.Join(errs...)
+		}
+		slices.SortStableFunc(all, func(a, b Meta) int { return cmp.Compare(min(len(a.Via), 1), min(len(b.Via), 1)) }) // own first
+		return all, nil
 	}
 }
 

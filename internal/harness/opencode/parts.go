@@ -15,16 +15,17 @@ import (
 // --- Auth ---
 
 // Logins are per provider (login.go has where each OpenCode version keeps
-// them). agentyard reuses any login the host's own OpenCode has, of every
-// provider it knows (providers.go): an API key, or a sign-in (OAuth:
-// ChatGPT, GitHub Copilot, OpenCode Zen, xAI, a Google AI plan). Each is
-// projected on its own (<home>/secrets/opencode-access-token.<provider>:
-// the access token or key only, never the refresh token), so agents of
-// different providers on one machine each reuse theirs. The agent's own
-// OpenCode signs in through agentyard's plugin with the same credential
-// shape and a placeholder: no refresh token, an expiry far ahead, so it
-// never refreshes; the daemon swaps the host's current token in on
-// requests to that provider's hosts (and paths) only. The host's OpenCode
+// them). An agent reuses every login the host's own OpenCode has of a
+// provider agentyard knows (providers.go), each provider's active one: an
+// API key, or a sign-in (OAuth: ChatGPT, GitHub Copilot, OpenCode Zen, xAI,
+// a Google AI plan). Each is projected on its own
+// (<home>/secrets/opencode-access-token.<provider>: the access token or key
+// only, never the refresh token). The agent's own OpenCode signs in through
+// agentyard's plugin with the same credential shapes and placeholders: no
+// refresh token, an expiry far ahead, so it never refreshes; the daemon
+// swaps the host's current token in on requests to that provider's hosts
+// (and paths) only. When the host's logins change, the plugin of an OpenCode
+// that runs takes up the new ones (LoginsRel). The host's OpenCode
 // refreshes its sign-ins when it's used, and the daemon re-reads them
 // before their expiry; agentyard never refreshes one itself.
 const (
@@ -59,6 +60,7 @@ func (Adapter) Auth() harness.Auth {
 			Accounts:    Accounts,
 			ReadAccount: ReadAccount,
 			Describe:    Describe,
+			Relogin:     writeLogins,
 			Margin:      Margin,
 			Text: harness.LoginText{
 				Optional: "its free models work without one",

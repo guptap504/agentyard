@@ -100,7 +100,7 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 	h, state := a.Auth().Host, s.StateDir(d.o.Dir)
 	acct, reuses, fresh := "", false, time.Duration(0)
 	for _, c := range p.Credentials {
-		if c.HostLogin {
+		if c.HostLogin && !c.Extra {
 			acct, reuses = c.Account, true
 		}
 	}
@@ -468,7 +468,7 @@ func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool
 	if a.Auth().Host.Accounts != nil {
 		ms, err := creds.AccountsOf(ctx, src)
 		for _, m := range ms {
-			if m.Fields["unusable"] == nil {
+			if m.Unusable() == "" {
 				return nil
 			}
 		}
@@ -702,7 +702,7 @@ func (d *Daemon) loginKey(ctx context.Context, a harness.Adapter) string {
 		}
 		some := false
 		for _, m := range ms {
-			if m.Fields["unusable"] != nil {
+			if m.Unusable() != "" {
 				continue
 			}
 			l, err := src.Login(creds.WithAccount(ctx, m.AuthMethod))

@@ -100,6 +100,14 @@ type Harness interface {
 	Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error
 }
 
+// Relogger is a Harness that can give an agent that runs the host logins as
+// they are now, where its harness looks at them by itself
+// (harness.HostLogin.Relogin). p's credentials are only those the running
+// instance was made for.
+type Relogger interface {
+	Relogin(ctx context.Context, s *spec.Spec, p *spec.Plan) error
+}
+
 // Block is a Rex block (pane): the agent's harness runs in one.
 type Block struct {
 	SessionID string

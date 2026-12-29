@@ -128,8 +128,13 @@ func TestReadAccountV2(t *testing.T) {
 	if strings.Contains(string(b), refreshMark) || strings.Contains(string(b), "sk-ant") || strings.Contains(string(b), "gho_copilot") {
 		t.Errorf("a secret in the list: %s", b)
 	}
-	if m, ok := pickLogin(list, ""); !ok || m.AuthMethod != "anthropic" {
+	if m, ok := first(reusable(list), time.Now()); !ok || m.AuthMethod != "anthropic" {
 		t.Errorf("default pick %+v", m)
+	}
+	for _, m := range reusable(list) {
+		if m.Unusable() != "" {
+			t.Errorf("reusable: %+v", m)
+		}
 	}
 }
 
@@ -288,11 +293,12 @@ func TestLoginFor(t *testing.T) {
 	}
 }
 
-// Render writes the login the plugin signs in with (reuse, a placeholder),
-// and removes it in any other mode; the refresh token is in nothing it
-// writes.
+// Render writes the logins the plugin signs in with (reuse, a placeholder
+// each), and removes them in any other mode, and the file with the one login
+// that agents had up to 0.9.7; the refresh token is in nothing it writes.
 func TestRenderLogin(t *testing.T) {
-	store := v2Store(t, [3]any{"github-copilot", oauth("device", "gho_real", 0, ""), 1})
+	store := v2Store(t, [3]any{"github-copilot", oauth("device", "gho_real", 0, ""), 1}, [3]any{"openrouter", `{"type":"key","key":"sk-or-real"}`, 1},
+		[3]any{"custom-llm", `{"type":"key","key":"sk-custom-real"}`, 1})
 	in := input(t, harness.IsolationVM)
 	in.Model = "github-copilot/gpt-5"
 	in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return Accounts(store) }
@@ -301,24 +307,65 @@ func TestRenderLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := openDir(t, c.Home.Host)
-	l, _ := ReadAccount(store, "github-copilot")
-	ri := harness.RenderInput{AuthMode: c.AuthMode, Credentials: len(c.Credentials), Now: time.Now(),
-		Placeholder: func() (string, error) { return "SMOL_PLACEHOLDER_1", nil },
-		Login:       func() (harness.LoginMeta, error) { return l.LoginMeta, nil }}
+	d.Write(oldLoginRel, []byte(`{"key":"SMOL_PLACEHOLDER_0"}`))
+	var ls []harness.ReusedLogin
+	for i, cr := range c.Credentials {
+		l, err := ReadAccount(store, cr.Account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls = append(ls, harness.ReusedLogin{Account: cr.Account, Placeholder: fmt.Sprintf("SMOL_PLACEHOLDER_%d", i+1), Meta: l.LoginMeta})
+	}
+	ri := harness.RenderInput{AuthMode: c.AuthMode, Credentials: len(c.Credentials), Now: time.Now(), Logins: func() ([]harness.ReusedLogin, error) { return ls, nil }}
 	if err := (Adapter{}).Render(d, c.Files, ri); err != nil {
 		t.Fatal(err)
 	}
-	b, ok, _ := d.Read(LoginRel)
-	if !ok || !strings.Contains(string(b), `"access": "SMOL_PLACEHOLDER_1"`) || !strings.Contains(string(b), `"methodID": "device"`) {
-		t.Errorf("login %s", b)
+	b, _, _ := d.Read(LoginsRel)
+	var got agentLogins
+	if err := json.Unmarshal(b, &got); err != nil || len(got.Logins) != 2 {
+		t.Fatalf("logins %s: %v", b, err)
 	}
-	scanForSecrets(t, c.Home.Host, "gho_real", refreshMark)
+	for _, l := range got.Logins {
+		switch l.IntegrationID {
+		case "github-copilot":
+			if l.MethodID != "device" || !strings.HasPrefix(l.Access, "SMOL_PLACEHOLDER_") || l.Key != "" {
+				t.Errorf("sign-in %+v", l)
+			}
+		case "openrouter":
+			if l.Type != "key" || !strings.HasPrefix(l.Key, "SMOL_PLACEHOLDER_") || l.Access != "" {
+				t.Errorf("key %+v", l)
+			}
+		default:
+			t.Errorf("a login of %s", l.IntegrationID)
+		}
+	}
+	if _, ok, _ := d.Read(oldLoginRel); ok {
+		t.Error("the one login from before is there still")
+	}
+	scanForSecrets(t, c.Home.Host, "gho_real", "sk-or-real", "sk-custom-real", refreshMark)
+
+	// While it runs: one gone, then all.
+	ls = ls[1:]
+	if err := (Adapter{}).Auth().Host.Relogin(d, ri); err != nil {
+		t.Fatal(err)
+	}
+	if b, _, _ = d.Read(LoginsRel); strings.Count(string(b), "integrationID") != 1 {
+		t.Errorf("one gone: %s", b)
+	}
+	// One that can't be read leaves what's there.
+	if err := (Adapter{}).Auth().Host.Relogin(d, harness.RenderInput{Logins: func() ([]harness.ReusedLogin, error) { return nil, errors.New("no") }}); err == nil {
+		t.Error("no error")
+	}
+	if now, _, _ := d.Read(LoginsRel); string(now) != string(b) {
+		t.Errorf("after an error: %s", now)
+	}
+	ls = nil
 	ri.AuthMode = harness.AuthLogin
 	if err := (Adapter{}).Render(d, c.Files, ri); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok, _ := d.Read(LoginRel); ok {
-		t.Error("login mode kept agentyard's login")
+	if _, ok, _ := d.Read(LoginsRel); ok {
+		t.Error("login mode kept agentyard's logins")
 	}
 }
 

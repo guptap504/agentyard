@@ -333,6 +333,14 @@ type Credential struct {
 	// Account is which of the harness's host logins it holds
 	// (harness.Credential.Account); "" for its one login.
 	Account string `json:"account,omitempty"`
+	// Extra: a login beside the one its model needs; Login names it, and
+	// Rev tells it from another in its place (harness.Credential).
+	Extra bool   `json:"extra,omitempty"`
+	Login string `json:"login,omitempty"`
+	Rev   string `json:"-"`
+	// Absent: the start goes on without this one (creds.Projector says so:
+	// an Extra the host has nothing to give for now).
+	Absent bool `json:"-"`
 	// Warn is what the start warns about this binding: in a VM, that
 	// smolvm can't keep it to Paths.
 	Warn string `json:"warn,omitempty"`

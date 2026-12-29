@@ -53,7 +53,10 @@ type Renderer struct {
 	Now  func() time.Time
 }
 
-var _ driver.Harness = (*Renderer)(nil)
+var (
+	_ driver.Harness  = (*Renderer)(nil)
+	_ driver.Relogger = (*Renderer)(nil)
+)
 
 // placeholderRE is the shape of a smolvm credential placeholder (P6).
 var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
@@ -62,16 +65,99 @@ var placeholderRE = regexp.MustCompile(`^SMOL_PLACEHOLDER_[A-Z0-9_]+$`)
 // placeholder is read from it), and the harness must not be.
 func (r *Renderer) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, created bool) error {
 	_ = created // every render rewrites the placeholder, created or not
-	return r.render(ctx, s, p, func() (string, error) { return r.placeholder(ctx, p) })
+	return r.render(ctx, s, p, r.fromVM(ctx, p))
 }
 
-// RenderWith renders with a placeholder the caller has (a dev container's,
-// from the daemon's swap proxy) instead of one read from a VM.
-func (r *Renderer) RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, ph string) error {
-	return r.render(ctx, s, p, func() (string, error) { return ph, nil })
+// RenderWith renders with the placeholders the caller has (a dev
+// container's, from the daemon's swap proxy), one for each of the plan's
+// credentials, instead of those read from a VM.
+func (r *Renderer) RenderWith(ctx context.Context, s *spec.Spec, p *spec.Plan, phs []string) error {
+	return r.render(ctx, s, p, held(phs))
 }
 
-func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, placeholder func() (string, error)) error {
+func held(phs []string) func(int) (string, error) {
+	return func(i int) (string, error) {
+		if i >= len(phs) {
+			return "", nil
+		}
+		return phs[i], nil
+	}
+}
+
+// Relogin gives the harness of an agent that runs, in its VM, the host
+// logins p binds as they are now (harness.HostLogin.Relogin).
+func (r *Renderer) Relogin(ctx context.Context, s *spec.Spec, p *spec.Plan) error {
+	if r.Creds != nil {
+		if err := r.Creds.Ensure(ctx, s, p); err != nil {
+			return err
+		}
+	}
+	return r.relogin(s, p, r.fromVM(ctx, p))
+}
+
+// ReloginWith is Relogin with the placeholders the caller has, as
+// RenderWith.
+func (r *Renderer) ReloginWith(_ context.Context, s *spec.Spec, p *spec.Plan, phs []string) error {
+	return r.relogin(s, p, held(phs))
+}
+
+func (r *Renderer) relogin(s *spec.Spec, p *spec.Plan, placeholder func(int) (string, error)) error {
+	a, ok := harness.Get(s.Harness)
+	if !ok || a.Auth().Host == nil || a.Auth().Host.Relogin == nil {
+		return fmt.Errorf("%s takes up a login only as it starts", s.Harness)
+	}
+	root, err := OpenHome(p.HarnessHome)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return a.Auth().Host.Relogin(Dir{root}, r.input(a, s, p, placeholder))
+}
+
+// input is what an adapter renders from. placeholder is the one of the
+// plan's credential i.
+func (r *Renderer) input(a harness.Adapter, s *spec.Spec, p *spec.Plan, placeholder func(int) (string, error)) harness.RenderInput {
+	now := time.Now
+	if r.Now != nil {
+		now = r.Now
+	}
+	return harness.RenderInput{
+		AuthMode:    p.AuthMode,
+		Credentials: len(p.Credentials),
+		Workdir:     s.Workdir(),
+		Placeholder: func() (string, error) { return placeholder(0) },
+		Login: func() (harness.LoginMeta, error) {
+			m, _, err := creds.ReadMetaAt(loginStore(r.Home, a, p))
+			return m, err
+		},
+		Logins: func() ([]harness.ReusedLogin, error) {
+			var out []harness.ReusedLogin
+			for i, c := range p.Credentials {
+				if !c.HostLogin || c.Absent {
+					continue
+				}
+				m, ok, err := creds.ReadMetaAt(creds.StoreAt(c.File, c.Account))
+				if err != nil {
+					return nil, err
+				}
+				if !ok {
+					continue // nothing was projected
+				}
+				ph, err := placeholder(i)
+				if err != nil {
+					return nil, err
+				}
+				if ph != "" {
+					out = append(out, harness.ReusedLogin{Account: c.Account, Placeholder: ph, Meta: m})
+				}
+			}
+			return out, nil
+		},
+		Now: now(),
+	}
+}
+
+func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, placeholder func(int) (string, error)) error {
 	a, ok := harness.Get(s.Harness)
 	if !ok {
 		return fmt.Errorf("%w: %s", spec.ErrNoAdapter, s.Harness)
@@ -108,21 +194,7 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 			return err
 		}
 	}
-	now := time.Now
-	if r.Now != nil {
-		now = r.Now
-	}
-	return a.Render(Dir{root}, files, harness.RenderInput{
-		AuthMode:    p.AuthMode,
-		Credentials: len(p.Credentials),
-		Workdir:     s.Workdir(),
-		Placeholder: placeholder,
-		Login: func() (harness.LoginMeta, error) {
-			m, _, err := creds.ReadMetaAt(loginStore(r.Home, a, p))
-			return m, err
-		},
-		Now: now(),
-	})
+	return a.Render(Dir{root}, files, r.input(a, s, p, placeholder))
 }
 
 // OpenHome makes a config home (0700, in a 0700 state dir) and opens it
@@ -154,23 +226,26 @@ func OpenHome(dir string) (*os.Root, error) {
 	return sr.OpenRoot(name)
 }
 
-func (r *Renderer) placeholder(ctx context.Context, p *spec.Plan) (string, error) {
-	if len(p.Credentials) == 0 {
-		return "", errors.New("no credential binding in the plan")
+// fromVM reads the placeholder of p's credential i from the agent's VM.
+func (r *Renderer) fromVM(ctx context.Context, p *spec.Plan) func(int) (string, error) {
+	return func(i int) (string, error) {
+		if i >= len(p.Credentials) {
+			return "", errors.New("no credential binding in the plan")
+		}
+		env := p.Credentials[i].Env
+		out, err := r.VM.Output(ctx, p.Instance.Name, smolvm.ExecOpts{}, []string{"sh", "-c", `printf %s "$` + env + `"`})
+		if err != nil {
+			return "", fmt.Errorf("reading the %s placeholder: %w", env, err)
+		}
+		ph := strings.TrimSpace(string(out))
+		clear(out)
+		if !placeholderRE.MatchString(ph) {
+			// Never write (or print) whatever it is instead: if the binding
+			// were missing, it could be a real secret.
+			return "", fmt.Errorf("%s in %s isn't a smolvm placeholder (%d chars); is --credential bound?", env, p.Instance.Name, len(ph))
+		}
+		return ph, nil
 	}
-	env := p.Credentials[0].Env
-	out, err := r.VM.Output(ctx, p.Instance.Name, smolvm.ExecOpts{}, []string{"sh", "-c", `printf %s "$` + env + `"`})
-	if err != nil {
-		return "", fmt.Errorf("reading the %s placeholder: %w", env, err)
-	}
-	ph := strings.TrimSpace(string(out))
-	clear(out)
-	if !placeholderRE.MatchString(ph) {
-		// Never write (or print) whatever it is instead: if the binding
-		// were missing, it could be a real secret.
-		return "", fmt.Errorf("%s in %s isn't a smolvm placeholder (%d chars); is --credential bound?", env, p.Instance.Name, len(ph))
-	}
-	return ph, nil
 }
 
 // Dir is a config home opened as a root (harness.Dir).

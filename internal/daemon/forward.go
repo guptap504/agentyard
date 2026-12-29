@@ -82,7 +82,7 @@ func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) 
 	}
 	if p.List {
 		ms, err := creds.AccountsOf(ctx, src)
-		if err != nil {
+		if err != nil && !harness.IsMissing(err) { // none is an empty list
 			return link.LoginResult{}, fmt.Errorf("no %s login here to forward: %w", name, err)
 		}
 		r := link.LoginResult{Accounts: []harness.LoginMeta{}}

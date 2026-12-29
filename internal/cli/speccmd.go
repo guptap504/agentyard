@@ -319,6 +319,9 @@ func writeHostPlan(w io.Writer, p *spec.Plan, short func(string) string) {
 		fmt.Fprintf(w, "       from   %s\n", c.Source)
 		fmt.Fprintf(w, "       file   %s (0600, host only)\n", short(c.File))
 		fmt.Fprintf(w, "       in VM  %s\n", c.InVM)
+		if c.Extra {
+			fmt.Fprintln(w, "       extra  its model doesn't need this one: a start that can't have it goes on without it")
+		}
 		for _, h := range c.Hosts {
 			if ps := c.Paths[h]; len(ps) > 0 {
 				fmt.Fprintf(w, "       paths  %s: %s only\n", h, strings.Join(ps, ", "))

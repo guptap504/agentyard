@@ -27,7 +27,7 @@ func hostInstall(version string) *harness.HostInstall {
 		Local:     HostDir(version),
 		Link:      "opencode",
 		SameLine:  true,
-		SignIn:    "agents reuse the login your own OpenCode has for their model's provider, an API key or a sign-in (add one once with opencode auth login), or set auth: { opencode: { api_key: keychain:<service> } }; providers agentyard doesn't know sign in inside the agent (/connect)",
+		SignIn:    "agents reuse the logins your own OpenCode has, API keys and sign-ins (add one once with opencode auth login), or set auth: { opencode: { api_key: keychain:<service> } }; providers agentyard doesn't know sign in inside the agent (/connect)",
 		Download:  filepath.Join(HostDir(version), "*download*"), // the scripts download to download*, or <name>.download
 		Package:   harness.PackageURL(Build, version),
 	}

@@ -56,6 +56,7 @@ type hostCred struct {
 	Expires     int64 // ms; 0: none
 	Metadata    map[string]any
 	Store       string // the file it's in, for messages
+	ID          string // its row's, which another login in its place doesn't have
 	token       string // the access token or key: kept only while it's projected
 }
 
@@ -126,7 +127,7 @@ var errNoTable = errors.New("no credential table")
 // in the order OpenCode picks its active one (active, then the newest).
 func readDB(path string) ([]hostCred, error) {
 	rows, err := sqliteQuery(path, sqliteOptions{},
-		"SELECT integration_id, value FROM credential WHERE integration_id IS NOT NULL ORDER BY integration_id, COALESCE(active, 0) DESC, time_created DESC, id DESC")
+		"SELECT integration_id, value, id FROM credential WHERE integration_id IS NOT NULL ORDER BY integration_id, COALESCE(active, 0) DESC, time_created DESC, id DESC")
 	if err != nil {
 		switch {
 		case errors.Is(err, errSQLiteBusy):
@@ -143,6 +144,7 @@ func readDB(path string) ([]hostCred, error) {
 		if err != nil {
 			continue // a value OpenCode itself wouldn't read
 		}
+		c.ID = r[2]
 		out = append(out, c)
 	}
 	return out, nil
@@ -258,7 +260,7 @@ func (c hostCred) usable() string {
 	case c.Method == "legacy-copilot":
 		return "this older OpenCode keeps a Copilot sign-in's GitHub token as its refresh token, which agentyard never reads: update OpenCode on the host (2.x keeps it as the access token too) and sign in again, or sign in inside the agent"
 	case !known:
-		return "agentyard doesn't know where OpenCode sends the " + c.Integration + " provider's " + map[string]string{"key": "key", "oauth": "token"}[c.Type]
+		return "agentyard doesn't know where OpenCode sends the " + p.Label + " provider's " + map[string]string{"key": "key", "oauth": "token"}[c.Type]
 	case c.Type == "key" && !p.keyReused():
 		return p.NoKey
 	case c.Type == "key" && c.token == "":
@@ -310,8 +312,11 @@ func (c hostCred) meta() harness.LoginMeta {
 			}
 		}
 	}
+	if c.ID != "" {
+		m.Fields["id"] = c.ID
+	}
 	if why := c.usable(); why != "" {
-		m.Fields["unusable"] = why
+		m.SetUnusable(why)
 	}
 	return m
 }
@@ -391,41 +396,94 @@ func haveMeta(ms []harness.LoginMeta) string {
 	return haveText(cs)
 }
 
+// kindOf names the login m in sentences.
+func kindOf(m harness.LoginMeta) string {
+	c := hostCred{Integration: m.AuthMethod, Type: m.TokenType}
+	c.Method, _ = m.Fields["method"].(string)
+	return c.kindText()
+}
+
+// notReused says which of the host's logins agents can't use, and why ("":
+// none). One of a provider that has another they can is no matter.
+func notReused(logins []harness.LoginMeta) string {
+	const most = 5
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range logins {
+		if seen[m.AuthMethod] {
+			continue
+		}
+		seen[m.AuthMethod] = true
+		if best, _ := loginOf(logins, m.AuthMethod); best.Unusable() != "" {
+			out = append(out, kindOf(best)+" ("+best.Unusable()+")")
+		}
+	}
+	if len(out) == 0 {
+		return ""
+	}
+	more := ""
+	if n := len(out) - most; n > 0 {
+		out, more = out[:most], fmt.Sprintf("; and %d more", n)
+	}
+	return "not reused: " + strings.Join(out, "; ") + more
+}
+
 // Describe says which host login an agent reuses (HostLogin.Describe).
 func Describe(m harness.LoginMeta) string {
-	c := hostCred{Integration: m.AuthMethod, Type: m.TokenType}
-	if s, ok := m.Fields["method"].(string); ok {
-		c.Method = s
-	}
-	what := c.kindText()
+	what := kindOf(m)
 	if m.Email != "" {
 		what += " (" + m.Email + ")"
 	}
 	return "reusing the host OpenCode's " + what
 }
 
-// pickLogin is the host login an agent of provider want ("": the first
-// usable one in Providers' order) reuses, from logins (HostLogins), and
-// whether there's one.
-func pickLogin(logins []harness.LoginMeta, want string) (harness.LoginMeta, bool) {
-	if want != "" {
-		for _, m := range logins {
-			if m.AuthMethod == want {
-				return m, true
-			}
+// loginOf is the login of provider id among logins (AuthInput.HostLogins):
+// the first agents can use, else the first.
+func loginOf(logins []harness.LoginMeta, id string) (m harness.LoginMeta, ok bool) {
+	for _, l := range logins {
+		if l.AuthMethod == id && (!ok || m.Unusable() != "" && l.Unusable() == "") {
+			m, ok = l, true
 		}
-		return harness.LoginMeta{}, false
 	}
-	for _, own := range []bool{true, false} { // before a forwarded one
-		for _, p := range Providers {
+	return m, ok
+}
+
+// reusable are the logins agents can reuse, one of each provider, in
+// Providers' order.
+func reusable(logins []harness.LoginMeta) []harness.LoginMeta {
+	var out []harness.LoginMeta
+	for _, p := range Providers {
+		if m, ok := loginOf(logins, p.ID); ok && m.Unusable() == "" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// first is the login, of those reusable gives, that an agent whose model
+// isn't set must have: one of this machine's own before a forwarded one,
+// and one that has ended only when all have.
+func first(logins []harness.LoginMeta, now time.Time) (harness.LoginMeta, bool) {
+	for _, lasts := range []bool{true, false} {
+		for _, own := range []bool{true, false} {
 			for _, m := range logins {
-				if (m.Via == "") == own && m.AuthMethod == p.ID && m.Fields["unusable"] == nil {
+				if (m.Via == "") == own && (m.ExpiresAt == 0 || m.Expires().After(now)) == lasts {
 					return m, true
 				}
 			}
 		}
 	}
 	return harness.LoginMeta{}, false
+}
+
+// revOf tells the host's login m from another in its place, or the same
+// renewed. It says nothing of the token.
+func revOf(m harness.LoginMeta) string {
+	b, err := json.Marshal([]any{m.TokenType, m.Via, m.ExpiresAt, m.Fields["id"], m.Fields["method"], m.Fields["metadata"]})
+	if err != nil {
+		return m.TokenType
+	}
+	return string(b)
 }
 
 // hostLogins is in's HostLogins; known is false when the plan has none.

@@ -76,7 +76,9 @@ func (f Forwarded) Accounts(ctx context.Context) ([]Meta, error) {
 	if err == nil {
 		return ms, nil
 	}
-	if errors.Is(err, ErrAway) {
+	// It's away, or can't say now (its store is locked): those here go on. One
+	// that has none any more says so, with an empty list.
+	if !errors.Is(err, context.Canceled) {
 		for _, st := range accountStores(StoreOf(f.Home, f.Adapter)) {
 			if m, ok, err := ReadMetaAt(st); err == nil && ok && f.usable(m) {
 				ms = append(ms, m)
@@ -130,20 +132,24 @@ func DropForwarded(home string, drop func(ForwardedCopy) bool) ([]ForwardedCopy,
 		if !drop(c) {
 			continue
 		}
-		var failed bool
-		if err := emptyHeader(c.store.Token); err != nil {
-			errs, failed = append(errs, err), true
-		}
-		for _, p := range []string{c.store.Token, c.store.Meta} {
-			if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				errs, failed = append(errs, err), true
-			}
-		}
-		if !failed {
+		if err := c.store.drop(); err != nil {
+			errs = append(errs, err)
+		} else {
 			gone = append(gone, c)
 		}
 	}
 	return gone, errors.Join(errs...)
+}
+
+// drop deletes the login projected in st.
+func (st Store) drop() error {
+	errs := []error{emptyHeader(st.Token)}
+	for _, p := range []string{st.Token, st.Meta} {
+		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // noSecret stands in a header file for a secret that was deleted, so that the

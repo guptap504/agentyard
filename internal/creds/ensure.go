@@ -1,11 +1,13 @@
 package creds
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,7 +77,8 @@ func span(d time.Duration) string {
 
 // Ensure writes every credential file p binds: the reused host login's
 // access token (projected afresh if missing or near expiry), or the API
-// key mesh.yaml names.
+// key mesh.yaml names. An Extra login it can't have now is marked Absent
+// instead: the agent goes on without it.
 //
 // It reports to progress.From(ctx) which kind of credential the agent gets
 // and when it expires: never a token, a key or any part of one.
@@ -93,7 +96,8 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			rep.Skip(progress.StepCreds, "no credentials to project", nil)
 		}
 	}
-	for _, c := range p.Credentials {
+	var got []reusedLogin
+	for i, c := range p.Credentials {
 		hosts := strings.Join(c.Hosts, ", ")
 		switch {
 		case s.Auth.Mode == spec.AuthAPIKey && s.Auth.APIKey != nil:
@@ -112,9 +116,19 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 			rep.OK(progress.StepCreds, fmt.Sprintf("API key %s, swapped in on egress to %s", from, hosts),
 				map[string]any{"kind": "api_key", "ref": s.Auth.APIKey.String(), "hosts": c.Hosts})
 		case pr.hostLogin(c) != "":
-			if err := pr.reuse(ctx, pr.hostLogin(c), c, hosts); err != nil {
+			l, err := pr.reuse(ctx, pr.hostLogin(c), c)
+			if c.Extra && err == nil && !l.st.Expires.IsZero() && !l.st.Expires.After(pr.now()) {
+				err = errors.New("it " + ExpiryText(l.st.Expires, pr.now()) + ", and nothing has renewed it since")
+			}
+			if c.Extra && err != nil {
+				p.Credentials[i].Absent = true
+				rep.Info(progress.StepCreds, "going on without the "+cmp.Or(c.Login, c.Account)+": "+err.Error(), map[string]any{"kind": "host_login", "account": c.Account})
+				continue
+			}
+			if err != nil {
 				return err
 			}
+			got = append(got, l)
 		default:
 			return fmt.Errorf("don't know how to fill credential %s (%s)", c.Env, c.File)
 		}
@@ -124,6 +138,10 @@ func (pr *Projector) Ensure(ctx context.Context, s *spec.Spec, p *spec.Plan) err
 		if c.Warn != "" {
 			rep.Warn(progress.StepCreds, c.Warn, map[string]any{"kind": "paths", "hosts": c.Hosts})
 		}
+	}
+	pr.told(rep, got)
+	if len(got) > 0 && p.AuthNote != "" && config.SpaceID(pr.Home) == "" {
+		rep.Info(progress.StepCreds, p.AuthNote, nil)
 	}
 	return nil
 }
@@ -205,16 +223,23 @@ func (pr *Projector) hostLogin(c spec.Credential) string {
 	return ""
 }
 
-// reuse projects a harness's host login for credential c, and says which
-// login the agent gets and how long it lasts.
-func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential, hosts string) error {
+// reusedLogin is a host login a start has.
+type reusedLogin struct {
+	a      harness.Adapter
+	c      spec.Credential
+	st     Status
+	what   string // "reusing the host …'s … sign-in"
+	detail map[string]any
+}
+
+// reuse projects a harness's host login for credential c.
+func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential) (reusedLogin, error) {
 	a, _ := AdapterOf(name)
-	rep := progress.From(ctx)
 	h := a.Auth().Host
 	t := h.Text
 	src := pr.Sources[name]
 	if src == nil {
-		return fmt.Errorf(t.NoSource, ErrNoLogin)
+		return reusedLogin{}, fmt.Errorf(t.NoSource, ErrNoLogin)
 	}
 	r := RefresherNamed(name, src, pr.Home)
 	r.Now, r.Reread = pr.Now, true
@@ -226,7 +251,12 @@ func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential, 
 	}
 	st, err := r.Check(ctx)
 	if err != nil {
-		return fmt.Errorf(t.NoReuse, err)
+		// One that's there and can't be read now (a locked store): the copy
+		// from before goes on.
+		if _, ok, merr := ReadMetaAt(r.store()); IsMissing(err) || merr != nil || !ok {
+			return reusedLogin{}, fmt.Errorf(t.NoReuse, err)
+		}
+		progress.From(ctx).Info(progress.StepCreds, "going on with the login as it was: "+err.Error(), nil)
 	}
 	msg := t.Reusing
 	detail := map[string]any{"kind": "host_login", "hosts": c.Hosts, "refreshed": st.Refreshed}
@@ -247,32 +277,102 @@ func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential, 
 			msg = h.Describe(m)
 		}
 	}
-	renew := t.Renew
-	switch {
-	case st.Via != "":
-		// "reusing the host …" is about a login of this machine's.
-		msg = ViaText(msg, st.Via)
-		renew = "renewed from " + st.Via + " while it's connected"
+	if st.Via != "" {
 		detail["kind"], detail["via"] = "forwarded_login", st.Via
-	case st.Refreshed:
-		msg += ", just re-read from the host"
 	}
-	msg += "; swapped in on egress to " + hosts
 	if !st.Expires.IsZero() {
-		msg += "; " + ExpiryText(st.Expires, pr.now()) + "; " + renew
 		detail["expires"] = st.Expires.UTC().Format(time.RFC3339)
 	}
-	rep.OK(progress.StepCreds, msg, detail)
-	expired := t.StaleIfExpired && !st.Expires.IsZero() && !st.Expires.After(pr.now())
-	switch {
-	case st.LoginEnding && t.Ending != "":
-		rep.Info(progress.StepCreds, fmt.Sprintf(t.Ending, st.LoginEnds.Local().Format("Jan 2 15:04")), nil)
-	case (st.Stale || expired) && st.Via != "":
-		rep.Info(progress.StepCreds, NoticeVia(a, st, pr.now()), nil)
-	case st.Stale || expired:
-		rep.Info(progress.StepCreds, t.Stale, nil)
+	return reusedLogin{a: a, c: c, st: st, what: msg, detail: detail}, nil
+}
+
+// told says which logins the agent gets and how long they last: those of one
+// computer in one line.
+func (pr *Projector) told(rep *progress.Reporter, got []reusedLogin) {
+	var from []string
+	for _, l := range got {
+		if !slices.Contains(from, l.st.Via) {
+			from = append(from, l.st.Via)
+		}
 	}
-	return nil
+	for _, via := range from {
+		var what, hosts, accounts, lasts []string
+		var detail map[string]any
+		refreshed := false
+		of := slices.DeleteFunc(slices.Clone(got), func(l reusedLogin) bool { return l.st.Via != via })
+		for _, l := range of {
+			t := l.a.Auth().Host.Text
+			what = append(what, l.what)
+			for _, h := range l.c.Hosts {
+				if !slices.Contains(hosts, h) {
+					hosts = append(hosts, h)
+				}
+			}
+			if l.c.Account != "" {
+				accounts = append(accounts, l.c.Account)
+			}
+			refreshed = refreshed || l.st.Refreshed
+			if detail == nil {
+				detail = l.detail
+			}
+			if l.st.Expires.IsZero() {
+				continue
+			}
+			renew := t.Renew
+			if via != "" {
+				// "reusing the host …" is about a login of this machine's.
+				renew = "renewed from " + via + " while it's connected"
+			}
+			which := ""
+			if len(of) > 1 {
+				which = "the " + cmp.Or(l.c.Login, l.c.Account) + " "
+			}
+			lasts = append(lasts, which+ExpiryText(l.st.Expires, pr.now())+"; "+renew)
+		}
+		msg := together(what)
+		detail["hosts"], detail["refreshed"] = hosts, refreshed
+		if len(accounts) > 1 {
+			detail["accounts"] = accounts
+		}
+		if via != "" {
+			msg = ViaText(msg, via)
+		} else if refreshed {
+			msg += ", just re-read from the host"
+		}
+		msg += "; swapped in on egress to " + strings.Join(hosts, ", ")
+		rep.OK(progress.StepCreds, strings.Join(append([]string{msg}, lasts...), "; "), detail)
+	}
+	for _, l := range got {
+		t, st := l.a.Auth().Host.Text, l.st
+		expired := t.StaleIfExpired && !st.Expires.IsZero() && !st.Expires.After(pr.now())
+		switch {
+		case st.LoginEnding && t.Ending != "":
+			rep.Info(progress.StepCreds, fmt.Sprintf(t.Ending, st.LoginEnds.Local().Format("Jan 2 15:04")), nil)
+		case !st.Stale && !expired || l.c.Extra:
+		case st.Via != "":
+			rep.Info(progress.StepCreds, NoticeVia(l.a, st, pr.now()), nil)
+		default:
+			rep.Info(progress.StepCreds, t.Stale, nil)
+		}
+	}
+}
+
+// together is several "reusing the host X's …" in one sentence.
+func together(what []string) string {
+	const of = "'s "
+	out := what[0]
+	i := strings.Index(out, of)
+	for n, w := range what[1:] {
+		if i >= 0 && strings.HasPrefix(w, out[:i+len(of)]) {
+			w = w[i+len(of):]
+		}
+		if n == len(what)-2 {
+			out += " and " + w
+		} else {
+			out += ", " + w
+		}
+	}
+	return out
 }
 
 // Resolve reads the secret a mesh.yaml reference names on this machine.

@@ -528,6 +528,15 @@ type Credential struct {
 	// (<Token>.<Account>), so agents on one machine may each reuse a
 	// different one. "": the harness's one host login.
 	Account string
+	// Extra: another of the host's logins, beside the one the agent's model
+	// needs, for a harness that holds several at once: a start goes on
+	// without it.
+	Extra bool
+	// Login is which of the host's logins it is ("OpenRouter API key"), and
+	// Rev changes when the host has another one in its place: a running
+	// agent's harness then gets that one (HostLogin.Relogin). Neither holds
+	// anything of the secret.
+	Login, Rev string
 	// Answered, in a VM: the daemon answers the harness's GuestAnswers
 	// with it.
 	Answered bool
@@ -562,7 +571,18 @@ type RenderInput struct {
 	Placeholder func() (string, error)
 	// Login reads the projected host login's non-secret fields.
 	Login func() (LoginMeta, error)
-	Now   time.Time
+	// Logins are the reused host logins the agent has now, in the order of
+	// the plan's credentials, for a harness that holds several at once. One
+	// that couldn't be had (Credential.Extra) isn't among them.
+	Logins func() ([]ReusedLogin, error)
+	Now    time.Time
+}
+
+// ReusedLogin is one host login an agent reuses: its account
+// (Credential.Account), its placeholder and its non-secret fields.
+type ReusedLogin struct {
+	Account, Placeholder string
+	Meta                 LoginMeta
 }
 
 // LoginMeta is the non-secret part of a host login, in the field names of
@@ -603,6 +623,21 @@ type LoginMeta struct {
 	// own copy needs, as its adapter picks them (an OpenCode sign-in's
 	// method and metadata): never a token, a key or a refresh token.
 	Fields map[string]any `json:"agentyard_fields,omitempty"`
+}
+
+// unusable is the field that says why agents can't use a login that's in
+// the host's list (HostLogin.Accounts).
+const unusable = "unusable"
+
+// Unusable is why agents can't use the login ("": they can).
+func (m LoginMeta) Unusable() string { s, _ := m.Fields[unusable].(string); return s }
+
+// SetUnusable says why agents can't use the login.
+func (m *LoginMeta) SetUnusable(why string) {
+	if m.Fields == nil {
+		m.Fields = map[string]any{}
+	}
+	m.Fields[unusable] = why
 }
 
 // Login kinds (LoginMeta.Kind).
@@ -781,6 +816,10 @@ type HostLogin struct {
 	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
 	// the start's progress and status; nil: Text.Reusing. Never a secret.
 	Describe func(m LoginMeta) string
+	// Relogin gives a running agent's harness the host logins as they are
+	// now (RenderInput.Logins), in a file it looks at by itself; nil: it
+	// gets them at its next start.
+	Relogin func(d Dir, in RenderInput) error
 	// SignIn is how the user makes this login with the harness's own
 	// program (nil: agentyard can't run it).
 	SignIn func(h HostEnv) SignIn

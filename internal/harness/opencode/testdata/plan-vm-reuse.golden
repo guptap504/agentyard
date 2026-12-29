@@ -6,7 +6,7 @@ continue: ["--continue"]
 keep: []
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_CLAUDE_CODE=1"]
 egress: ["api.anthropic.com" "models.dev" "opencode.ai"]
-credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.com] Source:the host OpenCode's Anthropic API key (its own login store: the key); rewritten when it changes there File:/ay/secrets/opencode-access-token.anthropic InVM:a placeholder in the agent's own OpenCode login (no refresh token, never expiring); smolvm swaps in the host's current one on requests to api.anthropic.com Prefix: InEnvFile:false HostLogin:true Header: HeaderFormat: Paths:map[] Account:anthropic Answered:false}
+credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.com] Source:the host OpenCode's Anthropic API key (its own login store: the key); rewritten when it changes there File:/ay/secrets/opencode-access-token.anthropic InVM:a placeholder in the agent's own OpenCode login (no refresh token, never expiring); smolvm swaps in the host's current one on requests to api.anthropic.com Prefix: InEnvFile:false HostLogin:true Header: HeaderFormat: Paths:map[] Account:anthropic Extra:false Login:Anthropic API key Rev:["","",0,null,null,null] Answered:false}
 --- /ay/state/web/opencode/config/opencode.json (keys; merged: update and sharing off, web search off, permissions, MCP servers (agentyard and the spec's), the claude-agent provider off)
 {
   "$schema": "https://opencode.ai/config.json",
@@ -55,7 +55,8 @@ credential: {Env:AGENTYARD_OPENCODE_TOKEN Binding:opencode Hosts:[api.anthropic.
 
 --- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
 const HOOK = ["agentyard","guest","hook","--harness","opencode"]
-const LOGIN = "/state/opencode/config/agentyard-login.json"
+const LOGINS = "/state/opencode/config/agentyard-logins.json"
+const MODEL_FILE = "/state/opencode/config/agentyard-login.json.model"
 const DB = "/state/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"
 const METHOD = "agentyard-host-login"
@@ -67,5 +68,5 @@ const FREE_HOST = "opencode.ai"
 
 --- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
 Be brief.
---- /ay/state/web/opencode/config/agentyard-login.json (login; the Anthropic API key OpenCode signs in with, through agentyard's plugin: the placeholder, no refresh token, never expiring (re-rendered at every start))
+--- /ay/state/web/opencode/config/agentyard-logins.json (login; what OpenCode signs in with, through agentyard's plugin: Anthropic API key (placeholders, no refresh token, never expiring; rewritten at every start, and when the host's logins change))
 

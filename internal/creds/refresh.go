@@ -2,11 +2,13 @@ package creds
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
@@ -57,6 +59,10 @@ type Refresher struct {
 	// each read with WithAccount, instead of one store.
 	Accounts   bool
 	AccountsOf *Store
+	// Spare says that no agent's model needs an account's login: it's kept
+	// fresh, but that nothing renews it isn't the user's to know. nil: each
+	// is needed.
+	Spare func(account string) bool
 	// Margin is how long before expiry to look for a newer token; default
 	// 30 min.
 	Margin time.Duration
@@ -168,7 +174,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		// A static key (no expiry) is re-read every time: the host's
 		// current one is what's swapped in, and the place it's found may
 		// change (a key exported now, a sign-in made since).
-		if err == nil && (!ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From || replaced) {
+		if err == nil && (!ok || again || l.ExpiresAt == 0 || l.ExpiresAt > cur.ExpiresAt || l.Kind != cur.Kind || l.From != cur.From || replaced || r.Reread && !sameFields(l.Meta, cur)) {
 			m, err := ProjectTo(ctx, staticSource{l}, r.store())
 			if err != nil {
 				return st, err
@@ -186,6 +192,15 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		r.Notify(st)
 	}
 	return st, nil
+}
+
+// sameFields reports whether two logins have the same fields of their
+// harness's own: another account, or the same one in another organization,
+// hasn't.
+func sameFields(a, b Meta) bool {
+	x, err := json.Marshal(a.Fields)
+	y, err2 := json.Marshal(b.Fields)
+	return err == nil && err2 == nil && string(x) == string(y)
 }
 
 // projected reports whether l's token is the one projected now.
@@ -215,14 +230,29 @@ func (r *Refresher) Run(ctx context.Context, onErr func(error)) {
 
 // checkAccounts checks each projected account (accountStores), and says
 // of them all: the earliest expiry, refreshed, stale or ending if any is.
-// A failed account doesn't stop the others; the errors are joined.
+// A failed account doesn't stop the others; the errors are joined. The copy
+// of one that the user removed from the host's harness is deleted.
 func (r *Refresher) checkAccounts(ctx context.Context) (Status, error) {
 	var all Status
 	var errs []error
 	for _, st := range accountStores(*r.AccountsOf) {
 		sub := *r
 		sub.Accounts, sub.Store = false, &st
+		spare := r.Spare != nil && r.Spare(st.Account)
+		if spare {
+			sub.Notify = nil
+		}
 		s, err := sub.Check(WithAccount(ctx, st.Account))
+		if errors.Is(err, ErrNoLogin) && r.removed(ctx, st) {
+			if err := st.drop(); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		if spare {
+			all.keys, all.Refreshed = true, all.Refreshed || s.Refreshed
+			continue
+		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", st.Account, err))
 			continue
@@ -242,6 +272,22 @@ func (r *Refresher) checkAccounts(ctx context.Context) (Status, error) {
 		all.LoginEnding = all.LoginEnding || s.LoginEnding
 	}
 	return all, errors.Join(errs...)
+}
+
+// removed reports whether the account st holds a copy of is one the host's
+// harness has no login of any more, as its whole list says.
+func (r *Refresher) removed(ctx context.Context, st Store) bool {
+	m, ok, err := ReadMetaAt(st)
+	if err != nil || !ok {
+		return false
+	}
+	src := r.Source
+	if fb, ok := src.(Fallback); ok && len(fb) > 0 && m.Via == "" {
+		src = fb[0] // this machine's own
+	}
+	ms, listed, errs := listAccounts(ctx, src)
+	return listed && !slices.ContainsFunc(errs, func(err error) bool { return !IsMissing(err) }) &&
+		!slices.ContainsFunc(ms, func(m Meta) bool { return m.AuthMethod == st.Account && m.Unusable() == "" })
 }
 
 type staticSource struct{ l Login }

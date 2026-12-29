@@ -54,7 +54,8 @@ egress: ["api.anthropic.com" "models.dev" "opencode.ai"]
 
 --- /ay/state/web/opencode/config/plugins/agentyard.js (replace; agentyard's plugin: reports OpenCode's events (13) to agentyard and puts the brief in the session's instructions)
 const HOOK = ["agentyard","guest","hook","--harness","opencode"]
-const LOGIN = "/state/opencode/config/agentyard-login.json"
+const LOGINS = "/state/opencode/config/agentyard-logins.json"
+const MODEL_FILE = "/state/opencode/config/agentyard-login.json.model"
 const DB = "/state/opencode/data/opencode/opencode.db"
 const LABEL = "agentyard"
 const METHOD = "agentyard-host-login"
@@ -66,5 +67,5 @@ const FREE_HOST = "opencode.ai"
 
 --- /ay/state/web/opencode/config/AGENTS.md (owned; the spec's instructions (the repo's own AGENTS.md is still read))
 Be brief.
---- /ay/state/web/opencode/config/agentyard-login.json (login; nothing to sign in with: agentyard's plugin removes its placeholder login (a login made in OpenCode's window stays))
+--- /ay/state/web/opencode/config/agentyard-logins.json (login; nothing to sign in with: agentyard's plugin removes its placeholder logins (a login made in OpenCode's window stays))
 

@@ -1,6 +1,7 @@
 package add
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"reflect"
@@ -294,6 +295,9 @@ func (p *project) write(plan core.AddPlan, allow bool) {
 				was, next := cur, merged(cur, set)
 				next.Was = &was
 				saved = a.Core.SaveSettings(name, next)
+				if saved == nil && cur.ShellStart == nil && next.ShellStart != nil {
+					saved = errors.New("The agentyard there is too old for start commands: update it.")
+				}
 			}
 		}
 		if saved == nil && asksNew(plan) {
@@ -357,6 +361,9 @@ func extras(v core.Settings) []string {
 	text(v.IdleTimeout, "idle timeout")
 	text(v.Inbound, "new tasks")
 	text(v.Check, "check")
+	if v.ShellStart != nil {
+		text(*v.ShellStart, "start commands")
+	}
 	text(v.Approval, "approval")
 	if v.Auth == "api_key" {
 		out = append(out, "where its API key is")
@@ -389,6 +396,9 @@ func merged(cur, v core.Settings) core.Settings {
 	put(&cur.IdleTimeout, v.IdleTimeout)
 	put(&cur.Inbound, v.Inbound)
 	put(&cur.Check, v.Check)
+	if v.ShellStart != nil && *v.ShellStart != "" {
+		cur.ShellStart = v.ShellStart
+	}
 	put(&cur.Approval, v.Approval)
 	put(&cur.Permissions, v.Permissions)
 	put(&cur.CPUs, v.CPUs)

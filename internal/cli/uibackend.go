@@ -669,7 +669,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Check: f.Check, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
-		Coordinates: f.Coordinates,
+		Coordinates: f.Coordinates, ShellStart: &f.ShellStart,
 	}
 	if f.ApprovalRequired != nil {
 		s.Approval = strconv.FormatBool(*f.ApprovalRequired)
@@ -816,6 +816,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
+	u.ShellStart = s.ShellStart
 	if s.Coordinates != nil {
 		of := s.Coordinates
 		u.Coordinates, u.Reads = &of, nil
@@ -926,6 +927,9 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	str(&u.IdleTimeout, s.IdleTimeout, was.IdleTimeout)
 	str(&u.Check, s.Check, was.Check)
 	str(&u.Instructions, s.Instructions, was.Instructions)
+	if s.ShellStart != nil && was.ShellStart != nil {
+		str(&u.ShellStart, *s.ShellStart, *was.ShellStart)
+	}
 	str(&u.Isolation, s.Isolation, was.Isolation)
 	list(&u.Egress, s.Egress, was.Egress)
 	list(&u.Init, s.Init, was.Init)

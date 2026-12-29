@@ -158,6 +158,9 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	if s.Check != "" {
 		kv.line("check", s.Check)
 	}
+	if s.Starts() {
+		kv.line("shell_start", firstLine(s.ShellStart))
+	}
 	kv.line("inbound", s.Inbound)
 	kv.line("approval_required", fmt.Sprint(s.Approval))
 	auth := "reuse the host's " + s.Harness + " login"

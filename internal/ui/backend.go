@@ -497,11 +497,14 @@ type Settings struct {
 	Inbound                     string // auto | ask | deny…
 	IdleTimeout                 string // e.g. 30m
 	Check                       string // the command that says if the project works, e.g. npm test
-	Approval                    string // "", "true", "false"
-	CPUs, Memory                string // as written
-	Egress, Init                []string
-	Remote                      bool   // on another host, which can't be reached to set it
-	Host                        string // the machine it's on and configured on ("" = this one)
+	// ShellStart are commands its shells and its harness start with, a line
+	// each. nil: the agentyard on its machine is from before them.
+	ShellStart   *string `json:",omitempty"`
+	Approval     string  // "", "true", "false"
+	CPUs, Memory string  // as written
+	Egress, Init []string
+	Remote       bool   // on another host, which can't be reached to set it
+	Host         string // the machine it's on and configured on ("" = this one)
 
 	// Coordinates are an orchestrator's projects, maybe none. nil: it's a
 	// project's agent.

@@ -7,3 +7,6 @@ func detach(*exec.Cmd) {}
 
 // LoginShell is "" on Windows.
 func LoginShell() string { return "" }
+
+// AccountShell is "" on Windows: its tabs run PowerShell.
+func AccountShell() string { return "" }

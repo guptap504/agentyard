@@ -62,6 +62,7 @@ type Layer struct {
 	Mounts       Opt[[]Mount]  // a mesh.yaml entry only: folders from this machine
 	SSH          Opt[SSH]      // a mesh.yaml entry only: the user's SSH keys it may use
 	Check        Opt[string]   // a mesh.yaml entry only: the command that says if the project works
+	ShellStart   Opt[string]   // a mesh.yaml entry only: commands its shells and harness start with
 
 	// repo spec `windows:`
 	Windows Opt[[]Window]
@@ -330,6 +331,7 @@ var fields = []field{
 	{"mounts", entryOnly, parseMounts},
 	{"ssh", entryOnly, parseSSH},
 	{"check", entryOnly, strField(func(l *Layer) *Opt[string] { return &l.Check })},
+	{"shell_start", entryOnly, strField(func(l *Layer) *Opt[string] { return &l.ShellStart })},
 
 	{"windows", secTop, parseWindows},
 

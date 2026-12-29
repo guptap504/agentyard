@@ -210,3 +210,34 @@ func TestHostPlanOnWindows(t *testing.T) {
 		t.Errorf("hook exe %q", got)
 	}
 }
+
+// An agent with start commands has its launch run them, at each isolation
+// that has one; without, its command line is what it was.
+func TestStartLaunch(t *testing.T) {
+	const with = "projects:\n  a: { path: $ROOT/a, shell_start: \"export SECRET=1\" }\n"
+	_, p, err := hostPlan(t, with, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	argv := p.Rex.NewSession.Argv
+	i := slices.Index(argv, "launch")
+	if i < 0 || argv[i+1] != "--start" || p.ShellStart != "export SECRET=1" || strings.Contains(strings.Join(argv, " "), "SECRET") {
+		t.Errorf("%v", argv)
+	}
+	if b, _ := json.Marshal(p); strings.Contains(string(b), "SECRET") {
+		t.Error("the plan says them")
+	}
+	if _, p, _ = hostPlan(t, "projects:\n  a: { path: $ROOT/a }\n", Env{}); slices.Contains(p.Rex.NewSession.Argv, "--start") {
+		t.Errorf("without: %v", p.Rex.NewSession.Argv)
+	}
+	was := hostOS
+	hostOS = "windows"
+	defer func() { hostOS = was }()
+	_, p, err = hostPlan(t, with, Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := strings.Join(p.Rex.NewSession.Argv, " "); !strings.Contains(a, "guest launch --start --report ") || !strings.Contains(a, " --keep ") || strings.Contains(a, "--login-env") {
+		t.Errorf("on Windows: %s", a)
+	}
+}

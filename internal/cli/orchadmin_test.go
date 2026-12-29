@@ -30,6 +30,7 @@ func TestOrchAdminSettings(t *testing.T) {
 		`{"modle":"opus"}`:           "modle isn't a setting",
 		`{"auth":"login"}`:           "auth is the user's to change",
 		`{"approval_required":"no"}`: "approval_required is true, false or null",
+		`{"shell_start":"echo hi"}`:  "shell_start is the user's to change",
 		`{"egress":"github.com"}`:    "wrong type",
 	} {
 		var m map[string]json.RawMessage

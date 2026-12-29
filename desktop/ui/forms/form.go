@@ -37,7 +37,7 @@ type Form struct {
 
 	Harness, Model, Description, Instructions *ui.Signal[string]
 	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
-	Check                                     *ui.Signal[string]
+	Check, ShellStart                         *ui.Signal[string]
 	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
 	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
@@ -67,7 +67,7 @@ func New(a *app.App) *Form {
 	return &Form{
 		a: a, spots: map[any]ui.Element{}, Machine: NewMachine(a), Tab: ui.NewSignal(0),
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
-		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(), Check: text(),
+		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(), Check: text(), ShellStart: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
 		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
@@ -100,6 +100,10 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.Inbound.Set(v.Inbound)
 	f.IdleTimeout.Set(v.IdleTimeout)
 	f.Check.Set(v.Check)
+	f.ShellStart.Set("")
+	if v.ShellStart != nil {
+		f.ShellStart.Set(*v.ShellStart)
+	}
 	f.Approval.Set(v.Approval)
 	f.CPUs.Set(v.CPUs)
 	f.Memory.Set(v.Memory)
@@ -189,6 +193,9 @@ func (f *Form) Settings() core.Settings {
 	v.Lifecycle, v.Inbound = f.Lifecycle.Peek(), f.Inbound.Peek()
 	v.IdleTimeout, v.Approval = trim(f.IdleTimeout), f.Approval.Peek()
 	v.Check = trim(f.Check)
+	if c := trim(f.ShellStart); c != "" || v.ShellStart != nil {
+		v.ShellStart = &c
+	}
 	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
 	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
 	v.Auth, v.APIKey, v.KeyHere, v.Python = f.Auth.Peek(), "", false, f.Python.Peek()
@@ -589,6 +596,9 @@ func (f *Form) whoSet() []string {
 	if strings.TrimSpace(f.Instructions.Get()) != "" {
 		out = append(out, "instructions")
 	}
+	if strings.TrimSpace(f.ShellStart.Get()) != "" {
+		out = append(out, "start commands")
+	}
 	return out
 }
 
@@ -644,6 +654,7 @@ func (f *Form) agentTab(o Options) {
 		kit.Field{Label: "Instructions", Icon: icon.MessageSquareText, Hint: instructions}.Show(func() {
 			kit.TextArea(f.Instructions, "Instructions", "e.g. Run make test before you reply.", 3)
 		})
+		f.shellStart()
 	})
 	if o.Tools != nil {
 		o.Tools()
@@ -683,6 +694,36 @@ func (f *Form) agentTab(o Options) {
 				})
 			})
 		}
+	})
+}
+
+// shellStart is the commands its shells start with.
+func (f *Form) shellStart() {
+	windows := func() bool { return f.iso() == "none" && f.Machine.Get().OS == "windows" }
+	kit.Field{Label: "Start commands", Icon: icon.SquareTerminal, HintOf: func() string {
+		where := "in its sandbox's bash"
+		if windows() {
+			where = "in PowerShell"
+		} else if f.iso() == "none" {
+			where = "in your own shell (fish needs activate.fish)"
+		}
+		if !f.lead {
+			where += ", in the project's folder"
+		}
+		return "Run " + where + ", as the agent starts and as each of its tabs opens. A change applies from its next start, and in new tabs."
+	}, Why: func() string {
+		if f.agent.Get() != "" && f.from.ShellStart == nil {
+			return "Update agentyard on " + Where(f.Machine.Host()) + " to set these."
+		}
+		return ""
+	}}.Show(func() {
+		ui.DynamicOn(windows, func(win bool) {
+			eg := "source .venv/bin/activate"
+			if win {
+				eg = `.venv\Scripts\Activate.ps1`
+			}
+			kit.TextArea(f.ShellStart, "Start commands", eg, 3).Style(kit.Mono, s.FontSize(12))
+		})
 	})
 }
 

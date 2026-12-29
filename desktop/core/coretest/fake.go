@@ -65,6 +65,7 @@ type Mesh struct {
 	GitDid       []control.GitDoParams // the writes asked for
 	Canvas       map[string]control.CanvasScene
 	Settings     map[string]ui.Settings
+	NoShellStart bool                  // the daemon is from before start commands
 	Machines     map[string]ui.Machine // "" is this one
 	Hosts        []ui.Host
 	HostRemovals map[string]ui.HostRemoval // what removing a machine would delete
@@ -1047,7 +1048,11 @@ func (f *Fake) Settings(agent string) (ui.Settings, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.Mesh.Settings[agent], nil
+	s := f.Mesh.Settings[agent]
+	if s.ShellStart == nil && !f.Mesh.NoShellStart { // as every daemon that knows them says
+		s.ShellStart = new("")
+	}
+	return s, nil
 }
 
 func (f *Fake) SaveSettings(agent string, s ui.Settings) error {

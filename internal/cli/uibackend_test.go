@@ -238,6 +238,55 @@ func TestSaveSettingsOverAHandEdit(t *testing.T) {
 	}
 }
 
+// Start commands are saved as they were typed, for a project and an
+// orchestrator; a form that knows none of them (an older app's) leaves them.
+func TestStartCommandsSettings(t *testing.T) {
+	f := newFixture(t)
+	b := newUIBackend(f.env)
+	path := filepath.Join(f.home, ".agentyard/mesh.yaml")
+	os.WriteFile(path, []byte("version: 1\nprojects:\n  backend: { path: ~/code/backend, model: opus } # mine\norchestrator:\n  lead: { coordinates: [backend] }\n"), 0o600)
+	for _, name := range []string{"backend", "lead"} {
+		for _, text := range []string{
+			"source .venv/bin/activate",
+			"source .venv/bin/activate\nexport A='it is' B=\"$HOME: #1\"\n\n  # 日本 \\ {x}\n",
+			"cat <<'X'\n---\n\ttab: yes\nX\n: \"%s\" `date` $(id)",
+		} {
+			was, err := b.Settings(name)
+			if err != nil || was.ShellStart == nil {
+				t.Fatalf("%s: %+v, %v", name, was, err)
+			}
+			next := was
+			next.Was, next.ShellStart = &was, &text
+			if err := b.SaveSettings(name, next); err != nil {
+				t.Fatalf("%s: %q: %v", name, text, err)
+			}
+			got, err := b.Settings(name)
+			if err != nil || strings.TrimSpace(*got.ShellStart) != strings.TrimSpace(text) {
+				t.Errorf("%s: saved %q, read %q (%v)", name, text, *got.ShellStart, err)
+			}
+		}
+		was, _ := b.Settings(name)
+		old := was
+		old.ShellStart, old.Description = nil, "changed"
+		old.Was = &was
+		if err := b.SaveSettings(name, old); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := b.Settings(name); *got.ShellStart != *was.ShellStart {
+			t.Errorf("%s: an older app's save changed them to %q", name, *got.ShellStart)
+		}
+		was, _ = b.Settings(name)
+		none, next := "", was
+		next.Was, next.ShellStart = &was, &none
+		if err := b.SaveSettings(name, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text, _ := os.ReadFile(path); strings.Contains(string(text), "shell_start") || !strings.Contains(string(text), "# mine") {
+		t.Errorf("after clearing them:\n%s", text)
+	}
+}
+
 // The settings of an orchestrator are read and saved like a project's, with
 // the projects it coordinates.
 func TestOrchestratorSettings(t *testing.T) {

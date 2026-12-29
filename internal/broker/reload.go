@@ -42,6 +42,9 @@ func planPrint(p *spec.Plan) string {
 	if p.Runs != nil {
 		put(p.Runs.Content)
 	}
+	if p.ShellStart != "" { // not in the others' prints: they stay as they were
+		put(p.ShellStart)
+	}
 	for _, a := range p.Launch.Fresh(p.Rex.NewWindow.Argv) {
 		put(a)
 	}
@@ -91,6 +94,7 @@ type specSummary struct {
 	Memory      int      `json:"memory,omitempty"`
 	Session     string   `json:"session,omitempty"`
 	Instr       string   `json:"instructions,omitempty"` // a hash
+	Start       string   `json:"shell_start,omitempty"`  // a hash
 	Reads       []string `json:"reads,omitempty"`
 	Mounts      []string `json:"mounts,omitempty"` // "at ← path", with " (writable)"
 }
@@ -115,10 +119,14 @@ func summarize(s *spec.Spec) *specSummary {
 	for _, m := range s.MCP {
 		sum.MCP = append(sum.MCP, m.Name)
 	}
-	if s.Instructions != "" {
-		h := sha256.Sum256([]byte(s.Instructions))
-		sum.Instr = hex.EncodeToString(h[:6])
+	hashed := func(text string) string {
+		if text == "" {
+			return ""
+		}
+		h := sha256.Sum256([]byte(text))
+		return hex.EncodeToString(h[:6])
 	}
+	sum.Instr, sum.Start = hashed(s.Instructions), hashed(s.ShellStart)
 	return sum
 }
 
@@ -175,6 +183,9 @@ func changes(old, new *specSummary) []string {
 	val("session", old.Session, new.Session)
 	if old.Instr != new.Instr {
 		out = append(out, "instructions changed")
+	}
+	if old.Start != new.Start {
+		out = append(out, "start commands changed")
 	}
 	return out
 }

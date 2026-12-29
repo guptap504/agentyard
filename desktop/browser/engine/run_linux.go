@@ -162,7 +162,7 @@ func downloads() string {
 	b, _ := os.ReadFile(filepath.Join(config, "user-dirs.dirs"))
 	for l := range strings.Lines(string(b)) {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(l), "XDG_DOWNLOAD_DIR="); ok {
-			v = strings.Trim(v, `"`)
+			v = strings.TrimSuffix(strings.TrimPrefix(v, `"`), `"`)
 			if rest, ok := strings.CutPrefix(v, "$HOME"); ok {
 				v = home + rest
 			}

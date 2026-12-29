@@ -12,11 +12,14 @@ import (
 	"github.com/guptap504/agentyard/desktop/browser/wire"
 )
 
+// displays needs the app's main loop, which a test hasn't.
+var displays = mygo.Screen.Displays
+
 // starts is what the engine is told as it starts: the main screen's size, and
 // whether the app's windows are on Wayland and drawn by a GPU.
 func (e *engine) starts() (args, env []string) {
 	e.clip.apart = wayland()
-	if d := mygo.Screen.Displays(); len(d) > 0 && d[0].Bounds.Width > 0 && d[0].Bounds.Height > 0 {
+	if d := displays(); len(d) > 0 && d[0].Bounds.Width > 0 && d[0].Bounds.Height > 0 {
 		args = append(args, "--screen", fmt.Sprintf("%dx%d", d[0].Bounds.Width, d[0].Bounds.Height))
 	}
 	if node, modifiers := layouts(); len(modifiers) > 0 {

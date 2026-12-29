@@ -46,9 +46,9 @@ DESK_HOME ?= $(HOME)/.cache/agentyard-desktop-dev
 DESK_ENV = AGENTYARD_HOME=$(DESK_HOME)/mesh SMOLVM_DATA_DIR=$(DESK_HOME)/smolvm AGENTYARD_APP_DIR=$(DESK_HOME)/app AGENTYARD_BIN=$(CURDIR)/bin/agentyard
 desktop: host guest canvas
 	cd desktop && CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o ../bin/agentyard-desktop .
-	@# The browser pane's engine program, where there is one. Windows' is built
-	@# with Zig, which that downloads (or ZIG=<one of yours>).
-	case "$$(go env GOOS)" in darwin|windows) cd desktop && go run ./packaging browser ../bin;; esac
+	@# The browser pane's engine program. Windows' is built with Zig, which that
+	@# downloads (or ZIG=<one of yours>).
+	cd desktop && go run ./packaging browser ../bin
 
 desktop-run: desktop
 	mkdir -p $(DESK_HOME)/mesh $(DESK_HOME)/smolvm $(DESK_HOME)/app
@@ -73,12 +73,13 @@ canvas-check: canvas
 # Vet, tests, and a build for each platform (Windows without a console).
 # The browser's pages in a real window, against a site of its own: needs a
 # desktop, and CEF as FRAMEWORK=<"Chromium Embedded Framework.framework", or on
-# Windows the folder Chromium, of agentyard's runtime/browser/VERSION>.
+# Windows and Linux the folder Chromium, of agentyard's runtime/browser/VERSION>.
+# Linux has one window at a time: one that's behind another isn't drawn.
 browser-check: desktop
 	cd desktop && CGO_ENABLED=0 go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check
-	@d=$$(mktemp -d); b=bin/agentyard-browser; parts="links text rest gestures"; \
-	if [ "$$(go env GOOS)" = windows ]; then b=$$b.dll; parts="$$parts system"; fi; for p in $$parts; do mkdir -p $$d/$$p; \
-	  (CHECK_PART=$$p bin/browser-check $$b "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
+	@d=$$(mktemp -d); b=bin/agentyard-browser; parts="links text rest gestures"; each=:; \
+	case "$$(go env GOOS)" in windows) b=$$b.dll; parts="$$parts system";; linux) parts="$$parts system"; each=wait;; esac; for p in $$parts; do mkdir -p $$d/$$p; \
+	  (CHECK_PART=$$p bin/browser-check $$b "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & $$each; done; wait; \
 	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
 
 # The second build has the tags of a packaged app (mygo build).

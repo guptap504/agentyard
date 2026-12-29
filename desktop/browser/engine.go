@@ -13,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -276,7 +277,7 @@ func (r *process) life(program, framework, data string, more, env []string) erro
 	// Chromium's processes open the folder they're started in. In one that
 	// macOS guards, as Documents, that waits for an answer that never comes, and
 	// pages stay blank.
-	cmd.Dir = framework
+	cmd.Dir = filepath.Dir(program)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

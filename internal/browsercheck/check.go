@@ -166,7 +166,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		return Result{}, err
 	}
 	cmd := sys.CommandContext(tctx, exe, "check", "--framework", framework, "--data", o.Data)
-	cmd.Dir = framework // not in the user's folder, which Chromium's processes would open
+	cmd.Dir = filepath.Dir(exe) // not in the user's folder, which Chromium's processes would open
 	cmd.WaitDelay = 2 * time.Second // its helpers may hold on to its output
 	var said bytes.Buffer
 	cmd.Stderr = &said

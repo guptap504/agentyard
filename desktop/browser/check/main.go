@@ -526,7 +526,10 @@ func rest(u func(string) string, secure, dir string) {
 		return r>>8 > 240 && g>>8 > 240 && bl>>8 > 240
 	}, func() string { return "see again.png" })
 	do(func() { q.Load("chrome://crash") })
+	within = 60 * time.Second // a system's crash reporter may read it first
+	crashed := time.Now()
 	q.told("a page that crashes", "gone", "The page crashed.")
+	fmt.Println("      after", time.Since(crashed).Round(10*time.Millisecond))
 	do(q.Close)
 
 	do(func() { p.Close() })

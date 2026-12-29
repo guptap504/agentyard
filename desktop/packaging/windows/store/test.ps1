@@ -58,8 +58,8 @@ try {
   # As the Store would, but trusted here alone.
   $cert = New-SelfSignedCertificate -Type Custom -Subject $publisher -KeyUsage DigitalSignature -FriendlyName 'agentyard test' `
     -CertStoreLocation 'Cert:\CurrentUser\My' -TextExtension '2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}'
-  Export-Certificate $cert -FilePath "$tmp\test.cer" | Out-Null
-  Import-Certificate "$tmp\test.cer" -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
+  Export-Certificate -Cert $cert -FilePath "$tmp\test.cer" | Out-Null
+  Import-Certificate -FilePath "$tmp\test.cer" -CertStoreLocation 'Cert:\LocalMachine\TrustedPeople' | Out-Null
   $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1
   Copy-Item $Old "$tmp\old.msix"; Copy-Item $New "$tmp\new.msix"
   foreach ($f in "$tmp\old.msix", "$tmp\new.msix") {

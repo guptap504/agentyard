@@ -2,12 +2,14 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/internal/caught"
+	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
 )
 
@@ -530,5 +532,36 @@ func TestUnknownProgressRate(t *testing.T) {
 		if n < 250 || n > 420 || tt.h.frameRate != 30 {
 			t.Errorf("%v Hz: %d frames in 10 s, and the display told %v a second; want 30 a second", hz, n, tt.h.frameRate)
 		}
+	}
+}
+
+type hearsKeys struct {
+	TextClient
+	heard []string
+}
+
+func (h *hearsKeys) InsertText(s string, _ bool, _, _ int) { h.heard = append(h.heard, "text "+s) }
+func (h *hearsKeys) EndComposition()                       {}
+func (h *hearsKeys) TextInputState() TextInputState        { return TextInputState{} }
+func (h *hearsKeys) KeyComes(ev KeyEvent, down bool) {
+	h.heard = append(h.heard, fmt.Sprint(ev.Key == KeyA, ev.Code == CodeKeyA, ev.Repeat, down))
+}
+
+// A key is told of before the input method makes a text of it.
+func TestKeyComes(t *testing.T) {
+	h := &hearsKeys{}
+	var el Element
+	tt := NewTester(func() { el = Box().TextClient(h).Style(style.Size(100, 100)) }, 300, 300)
+	tt.Advance(time.Second)
+	key := platform.SurfaceEvent{Kind: platform.KeyComes, Key: platform.KeyA, Code: platform.CodeKeyA}
+	tt.send(key) // it hasn't the focus
+	el.Focus()
+	tt.Advance(time.Second)
+	tt.send(key)
+	tt.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: "a"})
+	key.Kind = platform.KeyGoes
+	tt.send(key)
+	if want := []string{"true true false true", "text a", "true true false false"}; !slices.Equal(h.heard, want) {
+		t.Errorf("%q, want %q", h.heard, want)
 	}
 }

@@ -41,7 +41,7 @@ var kernel32 = syscall.NewLazyDLL("kernel32.dll") // every process has it
 
 // prepare keeps Windows from slowing this program down as one that's in the
 // background without a window: its pages are in the app's.
-func prepare() error {
+func (*engine) prepare() error {
 	const powerThrottling, speed, timer = 4, 1, 4 // ProcessPowerThrottling, PROCESS_POWER_THROTTLING_*
 	state := struct{ version, control, state uint32 }{1, speed | timer, 0}
 	self, _ := syscall.GetCurrentProcess()
@@ -106,10 +106,12 @@ var screen struct {
 	w, h int
 }
 
-// framed makes a window of Chromium's own one with a frame and a title.
-func framed(w c.P) {
+// framed makes the window of the developer tools one of Chromium's own, with a
+// frame and a title.
+func framed(_ *engine, _ *page, w, _ c.P) (client c.P) {
 	const overlapped, clip, visible = 0xcf0000, 0x6000000, 0x10000000 // WS_OVERLAPPEDWINDOW, WS_CLIPCHILDREN and WS_CLIPSIBLINGS, WS_VISIBLE
 	c.Set(w, c.CefWindowInfo_Style, uint32(overlapped|clip|visible))
+	return 0
 }
 
 // switches are Chromium's that only Windows needs: the GPU that the app shows
@@ -125,30 +127,6 @@ func switches(o options) map[string]string {
 	return m
 }
 
-// look makes pages that ask see a dark or a light system, whatever Windows'
-// own is.
-func (e *engine) look(dark bool) {
-	e.dark = dark
-	for _, p := range e.pages {
-		e.looks(p)
-	}
-}
-
-// looks tells a page. CEF has a setting only for its own windows, so it's the
-// DevTools protocol's. That one leaves out frames from other sites, which have
-// what the engine started with (switches).
-func (e *engine) looks(p *page) {
-	type feature struct {
-		Name  string `json:"name"`
-		Value string `json:"value"`
-	}
-	f := feature{"prefers-color-scheme", "light"}
-	if e.dark {
-		f.Value = "dark"
-	}
-	p.send("Emulation.setEmulatedMedia", map[string]any{"features": []feature{f}})
-}
-
 // wheels is what CEF counts for a point that the wheel scrolls: a touchpad's
 // pixels. A mouse's wheel has its own measure.
 func wheels(p *page, precise bool) float64 {
@@ -156,19 +134,4 @@ func wheels(p *page, precise bool) float64 {
 		return p.scale
 	}
 	return 1
-}
-
-// notched is a turn of a mouse's wheel with Ctrl. The page hears of it, as of a
-// pinch, and if it does nothing with it, it gets larger or smaller.
-func (e *engine) notched(p *page, dy int) {
-	if p.notch != 0 || dy == 0 {
-		return // one is asked about
-	}
-	p.notch = 1
-	if dy < 0 {
-		p.notch = -1
-	}
-	p.notches++
-	n := p.notches
-	e.unanswered(p, func() bool { return p.notch != 0 && p.notches == n })
 }

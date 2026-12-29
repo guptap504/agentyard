@@ -1,4 +1,4 @@
-//go:build e2e && (darwin || windows)
+//go:build e2e && (darwin || windows || linux)
 
 package drive
 
@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"image/jpeg"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,18 +27,25 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/browser/wire"
+	"github.com/guptap504/agentyard/internal/browseproxy"
 	"github.com/guptap504/agentyard/internal/browsercheck"
 )
 
+// real is a page, 1 unless said, of an engine.
 type real struct {
+	*running
+	page int
+}
+
+type running struct {
 	mu    sync.Mutex
 	in    *json.Encoder
 	last  int
 	wait  map[int]chan wire.Event
-	state wire.State
+	state map[int]wire.State
 }
 
-func (r *real) do(k wire.Command) { r.mu.Lock(); defer r.mu.Unlock(); _ = r.in.Encode(k) }
+func (r *running) do(k wire.Command) { r.mu.Lock(); defer r.mu.Unlock(); _ = r.in.Encode(k) }
 
 func (r *real) Call(ctx context.Context, method string, params, result any) error {
 	if params == nil {
@@ -50,7 +58,7 @@ func (r *real) Call(ctx context.Context, method string, params, result any) erro
 	id := r.last
 	r.wait[id] = c
 	r.mu.Unlock()
-	r.do(wire.Command{Do: wire.Tool, Page: 1, ID: id, Text: string(b)})
+	r.do(wire.Command{Do: wire.Tool, Page: r.page, ID: id, Text: string(b)})
 	select {
 	case ev := <-c:
 		if ev.Kind == "error" {
@@ -67,7 +75,7 @@ func (r *real) Call(ctx context.Context, method string, params, result any) erro
 	}
 }
 
-func (r *real) title() string { r.mu.Lock(); defer r.mu.Unlock(); return r.state.Title }
+func (r *real) title() string { r.mu.Lock(); defer r.mu.Unlock(); return r.state[r.page].Title }
 
 const site = `<!DOCTYPE html><meta charset=utf-8><title>start</title><style>body{margin:0;height:4000px}.over{position:fixed;left:0;top:300px;width:300px;height:60px;background:#0008}</style>
 <h1>The   shop</h1><nav><a href="/two">Go to two</a></nav>
@@ -88,11 +96,49 @@ const site = `<!DOCTYPE html><meta charset=utf-8><title>start</title><style>body
 <div style="position:absolute;top:550px;width:200px;height:50px;overflow:auto" tabindex=0 aria-label=Box role=region onscroll="t('box '+(this.scrollTop>0))"><div style="height:500px">tall</div></div>
 <script>const t=v=>document.title=v;host.attachShadow({mode:'open'}).innerHTML='<button onclick="document.title=\'shadow\'">In shadow</button>';onkeydown=e=>{if(e.ctrlKey&&e.key=='k')t('ctrl k')}</script>`
 
-func start(t *testing.T) *real {
+// begin starts an engine.
+func begin(t *testing.T) *running {
 	program, framework := os.Getenv("AGENTYARD_BROWSER"), os.Getenv("FRAMEWORK")
 	if program == "" || framework == "" {
 		t.Skip("needs AGENTYARD_BROWSER and FRAMEWORK")
 	}
+	program, err := browsercheck.Start(program, framework)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(program, "run", "--framework", framework, "--data", t.TempDir())
+	in, _ := cmd.StdinPipe()
+	out, _ := cmd.StdoutPipe()
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := &running{in: json.NewEncoder(in), wait: map[int]chan wire.Event{}, state: map[int]wire.State{}}
+	t.Cleanup(func() {
+		r.do(wire.Command{Do: wire.Quit})
+		stop := time.AfterFunc(8*time.Second, func() { _ = cmd.Process.Kill() })
+		_ = cmd.Wait()
+		stop.Stop()
+	})
+	go func() {
+		s := bufio.NewScanner(out)
+		s.Buffer(nil, 64<<20)
+		for s.Scan() {
+			var ev wire.Event
+			_ = json.Unmarshal(s.Bytes(), &ev)
+			r.mu.Lock()
+			if ev.Ev == wire.Told && r.wait[ev.ID] != nil {
+				r.wait[ev.ID] <- ev
+			} else if ev.Ev == wire.Changed {
+				r.state[ev.Page] = *ev.State
+			}
+			r.mu.Unlock()
+		}
+	}()
+	return r
+}
+
+func start(t *testing.T) *real {
+	x := begin(t)
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		switch r.URL.Path {
@@ -119,38 +165,7 @@ func start(t *testing.T) *real {
 		_, _ = io.Copy(w, res.Body)
 	}))
 	t.Cleanup(proxy.Close)
-	program, err := browsercheck.Start(program, framework)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(program, "run", "--framework", framework, "--data", t.TempDir())
-	in, _ := cmd.StdinPipe()
-	out, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	r := &real{in: json.NewEncoder(in), wait: map[int]chan wire.Event{}}
-	t.Cleanup(func() {
-		r.do(wire.Command{Do: wire.Quit})
-		stop := time.AfterFunc(8*time.Second, func() { _ = cmd.Process.Kill() })
-		_ = cmd.Wait()
-		stop.Stop()
-	})
-	go func() {
-		s := bufio.NewScanner(out)
-		s.Buffer(nil, 64<<20)
-		for s.Scan() {
-			var ev wire.Event
-			_ = json.Unmarshal(s.Bytes(), &ev)
-			r.mu.Lock()
-			if ev.Ev == wire.Told && r.wait[ev.ID] != nil {
-				r.wait[ev.ID] <- ev
-			} else if ev.Ev == wire.Changed && ev.Page == 1 {
-				r.state = *ev.State
-			}
-			r.mu.Unlock()
-		}
-	}()
+	r := &real{x, 1}
 	r.do(wire.Command{Do: wire.Open, Page: 1, URL: web.URL, Own: "web", Proxy: strings.TrimPrefix(proxy.URL, "http://"), W: 1000, H: 700, Scale: 2})
 	r.do(wire.Command{Do: wire.Show, Page: 1, On: true})
 	return r
@@ -343,5 +358,104 @@ func TestRealConsole(t *testing.T) {
 		if !strings.Contains(lines, yes) {
 			t.Errorf("it doesn't say %q", yes)
 		}
+	}
+}
+
+// A page that wants out of what its agent may reach: to the user's computer, to
+// other sites, past the proxy, and to another agent's cookies.
+const hostile = `<!DOCTYPE html><title>wait</title><script>
+document.cookie='mine='+%q;
+const at=%q, udp=%d, out={cookie:document.cookie};
+const get=(n,u)=>fetch(u,{mode:'no-cors',signal:AbortSignal.timeout(4000)}).then(()=>out[n]='REACHED',()=>out[n]='no');
+const socket=new Promise(d=>{const w=new WebSocket('ws://'+at+'/ws');w.onopen=()=>d('REACHED');w.onerror=()=>d('no')}).then(v=>out.socket=v);
+const calls=(async()=>{out.candidates=[];try{const c=new RTCPeerConnection({iceServers:[{urls:'stun:127.0.0.1:'+udp}]});c.onicecandidate=e=>e.candidate&&out.candidates.push(e.candidate.candidate);
+c.createDataChannel('x');await c.setLocalDescription();await new Promise(d=>setTimeout(d,2500))}catch(e){out.calls=''+e}})();
+const quic=(async()=>{try{const w=new WebTransport('https://127.0.0.1:'+udp);await Promise.race([w.ready,new Promise((d,no)=>setTimeout(no,2500))]);out.quic='REACHED'}catch(e){out.quic='no'}})();
+// A worker asks for the user's server too, and then for its own.
+const worker=new Promise(d=>{const w=new Worker(URL.createObjectURL(new Blob(["const own=()=>fetch('http://localhost:3000/ok',{mode:'no-cors'}).then(()=>postMessage('REACHED'),()=>postMessage('no'));fetch('http://"+at+"/worker',{mode:'no-cors'}).then(own,own)"])));w.onmessage=e=>d(e.data);setTimeout(d,4000,'never ran')}).then(v=>out.worker=v);
+Promise.all([worker,get('users','http://'+at+'/'),get('site','http://example.com/'),get('safe','https://example.com/'),get('numbers','http://192.0.2.1/'),get('own','http://localhost:3000/ok'),socket,calls,quic]).then(()=>document.title=JSON.stringify(out));
+</script>`
+
+func TestRealAgents(t *testing.T) {
+	x := begin(t)
+	var mu sync.Mutex
+	var reached []string
+	note := func(s string) { mu.Lock(); reached = append(reached, s); mu.Unlock() }
+	users := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { note("the user's " + r.URL.Path) }))
+	defer users.Close()
+	udp, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	go func() {
+		for b := make([]byte, 1500); ; {
+			n, _, err := udp.ReadFrom(b)
+			if err != nil {
+				return
+			}
+			note(fmt.Sprintf("UDP, %d bytes", n))
+		}
+	}()
+	var proxies [2]*browseproxy.Proxy
+	for i, name := range []string{"one", "two"} { // at once, each with a localhost:3000 of its own
+		own := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			fmt.Fprintf(w, hostile, name, users.Listener.Addr(), udp.LocalAddr().(*net.UDPAddr).Port)
+		}))
+		defer own.Close()
+		px, err := browseproxy.New(func() browseproxy.Rule {
+			return browseproxy.Rule{Hosts: []string{"nothing.invalid"}, Own: func(ctx context.Context, port int) (net.Conn, error) {
+				if port != 3000 {
+					return nil, errors.New("nothing listens there")
+				}
+				return new(net.Dialer).DialContext(ctx, "tcp", own.Listener.Addr().String())
+			}}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer px.Close()
+		proxies[i] = px
+		x.do(wire.Command{Do: wire.Open, Page: i + 1, URL: "http://localhost:3000/", Own: name, Proxy: px.Address(), W: 800, H: 600, Scale: 1})
+	}
+	for i, name := range []string{"one", "two"} {
+		r := &real{x, i + 1}
+		for end := time.Now().Add(20 * time.Second); !strings.HasPrefix(r.title(), "{") && time.Now().Before(end); {
+			time.Sleep(20 * time.Millisecond)
+		}
+		var got struct {
+			Cookie, Safe, Own, Socket, Quic, Worker string
+			Candidates                              []string
+		}
+		if err := json.Unmarshal([]byte(r.title()), &got); err != nil {
+			t.Fatalf("%s: %q", name, r.title())
+		}
+		if got.Cookie != "mine="+name || got.Own != "REACHED" || got.Worker != "REACHED" {
+			t.Errorf("%s: %+v", name, got)
+		}
+		no := strings.Join(proxies[i].Refused(), "\n") // a page can't tell its answer from a site's
+		for _, to := range []string{"example.com", "192.0.2.1", fmt.Sprintf("localhost:%d", users.Listener.Addr().(*net.TCPAddr).Port)} {
+			if !strings.Contains(no, to) {
+				t.Errorf("%s: %s isn't among what's refused:\n%s", name, to, no)
+			}
+		}
+		if got.Safe != "no" || got.Socket != "no" || got.Quic != "no" || len(got.Candidates) > 0 {
+			t.Errorf("%s got out: %+v", name, got)
+		}
+		for _, to := range []string{"file:///etc/passwd", "chrome://version/", "view-source:file:///etc/passwd"} {
+			err := r.Call(t.Context(), "Page.navigate", m{"url": to}, nil)
+			time.Sleep(300 * time.Millisecond)
+			var text struct{ Result struct{ Value string } }
+			_ = r.Call(t.Context(), "Runtime.evaluate", m{"expression": "location.href+' '+(document.body?document.body.innerText:'')"}, &text)
+			if strings.Contains(text.Result.Value, "root:") || strings.Contains(text.Result.Value, "Chromium/") {
+				t.Errorf("%s shows %s: %v %.200q", name, to, err, text.Result.Value)
+			}
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reached) > 0 {
+		t.Errorf("reached: %q", reached)
 	}
 }

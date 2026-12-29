@@ -51,7 +51,7 @@ func run(o options) error {
 	})
 }
 
-func prepare() error { return errors.Join(application(), attentive()) }
+func (*engine) prepare() error { return errors.Join(application(), attentive()) }
 
 // sandbox is nothing here: each helper shuts itself in (c.Sandbox).
 func sandbox() c.P { return 0 }
@@ -67,8 +67,9 @@ func shut() (framework string, err error) {
 	return framework, c.Sandbox(framework)
 }
 
-// framed is for a window of Chromium's own: macOS gives it a frame.
-func framed(c.P) {}
+// framed is for the window of the developer tools, Chromium's own: macOS gives
+// it a frame.
+func framed(*engine, *page, c.P, c.P) (client c.P) { return 0 }
 
 // switches are Chromium's that only macOS needs.
 func switches(options) map[string]string {

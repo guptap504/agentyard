@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package main
 
@@ -23,22 +23,7 @@ var named = map[int]struct {
 // The page hears of the key first, and may keep it. CEF's own way to press
 // one takes no commands; the DevTools protocol's does.
 func (e *engine) command(p *page, k wire.Command) {
-	type params struct {
-		Type      string   `json:"type"`
-		Modifiers int      `json:"modifiers"`
-		Key       string   `json:"key"`
-		Code      string   `json:"code"`
-		Number    int      `json:"windowsVirtualKeyCode"`
-		Native    int      `json:"nativeVirtualKeyCode"`
-		Repeat    bool     `json:"autoRepeat"`
-		Commands  []string `json:"commands"`
-	}
-	x := params{Type: "rawKeyDown", Native: k.Native, Repeat: k.Mods&(1<<13) != 0, Commands: k.Commands}
-	for bit, m := range map[uint32]int{1 << 3: 1, 1 << 2: 2, 1 << 7: 4, 1 << 1: 8} { // alt, control, command, shift
-		if k.Mods&bit != 0 {
-			x.Modifiers |= m
-		}
-	}
+	x := strokeOf(k)
 	if n, ok := named[k.Native]; ok {
 		x.Key, x.Code, x.Number = n.key, n.key, n.number
 	} else {
@@ -49,4 +34,29 @@ func (e *engine) command(p *page, k wire.Command) {
 		}
 	}
 	p.send("Input.dispatchKeyEvent", x)
+}
+
+// stroke is a key for the DevTools protocol.
+type stroke struct {
+	Type      string   `json:"type"`
+	Modifiers int      `json:"modifiers"`
+	Key       string   `json:"key"`
+	Code      string   `json:"code"`
+	Number    int      `json:"windowsVirtualKeyCode"`
+	Native    int      `json:"nativeVirtualKeyCode"`
+	Repeat    bool     `json:"autoRepeat"`
+	Commands  []string `json:"commands,omitempty"`
+}
+
+func strokeOf(k wire.Command) stroke {
+	x := stroke{Type: "rawKeyDown", Native: k.Native, Repeat: k.Mods&(1<<13) != 0, Commands: k.Commands}
+	if !k.On {
+		x.Type = "keyUp"
+	}
+	for bit, m := range map[uint32]int{1 << 3: 1, 1 << 2: 2, 1 << 7: 4, 1 << 1: 8} { // alt, control, command, shift
+		if k.Mods&bit != 0 {
+			x.Modifiers |= m
+		}
+	}
+	return x
 }

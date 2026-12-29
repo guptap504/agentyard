@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package browser
 
@@ -85,6 +85,9 @@ func (p *page) Reload(ignoreCache bool) {
 }
 
 func (p *page) Edit(what app.PageEdit) {
+	if what == app.Paste || what == app.PastePlain {
+		p.gives()
+	}
 	k := command(wire.Edit, p.id)
 	k.Text = string(what)
 	p.send(k)
@@ -206,6 +209,8 @@ func (p *page) hear(ev wire.Event) {
 		p.view.pointer(ev.Cursor)
 	case wire.Composed:
 		p.view.boxes = ev.Boxes
+	case wire.Copied:
+		p.copied(ev.Clip)
 	case wire.Edge:
 		p.view.edge()
 	case wire.Found:

@@ -1,4 +1,4 @@
-//go:build e2e && (darwin || windows)
+//go:build e2e && (darwin || windows || linux)
 
 package main
 
@@ -38,9 +38,13 @@ func swipe(p *seenPage, y, dx float64, end int) {
 	time.Sleep(200 * time.Millisecond)
 }
 
+// slack is how many points a pinch may be off.
+var slack = 5.0
+
 func gestures(u func(string) string, _, dir string) {
 	do(allowSwipes)
 	p := open(u("/pinch"))
+	do(func() { slack = off(p) })
 	defer func() { do(p.Close) }()
 	p.title("a page to pinch", "1.00 0 0")
 	// at is the page's scale, and what of it is at the pointer.
@@ -49,7 +53,7 @@ func gestures(u func(string) string, _, dir string) {
 			var s, l, t float64
 			title := p.at().Title
 			n, _ := fmt.Sscan(title, &s, &l, &t)
-			return n == 3 && len(strings.Fields(title)) == 3 && math.Abs(s/scale-1) < .03 && math.Abs(l+x/s-px) < 5 && math.Abs(t+y/s-py) < 5
+			return n == 3 && len(strings.Fields(title)) == 3 && math.Abs(s/scale-1) < .03 && math.Abs(l+x/s-px) < slack && math.Abs(t+y/s-py) < slack
 		}
 	}
 	title := func() string { return p.at().Title }

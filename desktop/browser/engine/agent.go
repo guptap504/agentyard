@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package main
 
@@ -157,9 +157,15 @@ func (e *engine) tool(p *page, k wire.Command) {
 }
 
 // send makes a call of the DevTools protocol, numbered p.sent.
-func (p *page) send(method string, params any) bool {
+func (p *page) send(method string, params any) bool { return p.sendTo("", method, params) }
+
+// sendTo is send to a part of the page that has a session of its own.
+func (p *page) sendTo(session, method string, params any) bool {
 	p.sent++
 	call := map[string]any{"id": p.sent, "method": method}
+	if session != "" {
+		call["sessionId"] = session
+	}
 	if params != nil {
 		call["params"] = params
 	}
@@ -199,5 +205,6 @@ func (e *engine) watching() c.P {
 		p.console.failed(c.Bytes(params, int(size)))
 		return 0
 	})
+	e.overhear(h)
 	return h
 }

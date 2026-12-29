@@ -152,11 +152,12 @@ func untarGzWith(file, dst string, rename func(string) string) error {
 	if err != nil {
 		return err
 	}
-	return untarTo(zr, dst, rename)
+	return untarTo(zr, dst, rename, nil)
 }
 
-// untarXzWith is untarGzWith for a .tar.xz.
-func untarXzWith(file, dst string, rename func(string) string) error {
+// untarXzWith is untarGzWith for a .tar.xz. part, unless nil, picks what's written
+// of a file, by its path under dst.
+func untarXzWith(file, dst string, rename func(string) string, part func(rel string, r io.Reader) io.Reader) error {
 	f, err := os.Open(file)
 	if err != nil {
 		return err
@@ -166,15 +167,15 @@ func untarXzWith(file, dst string, rename func(string) string) error {
 	if err != nil {
 		return err
 	}
-	return untarTo(zr, dst, rename)
+	return untarTo(zr, dst, rename, part)
 }
 
-func untarTo(r io.Reader, dst string, rename func(string) string) error {
+func untarTo(r io.Reader, dst string, rename func(string) string, part func(rel string, r io.Reader) io.Reader) error {
 	tmp := dst + ".new"
 	if err := os.RemoveAll(tmp); err != nil {
 		return err
 	}
-	if err := untar(tar.NewReader(r), rename, tmp); err != nil {
+	if err := untar(tar.NewReader(r), rename, tmp, part); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
@@ -185,7 +186,7 @@ func untarTo(r io.Reader, dst string, rename func(string) string) error {
 }
 
 // untar writes the entries rename maps to a path ("" skips one) under dst.
-func untar(tr *tar.Reader, rename func(string) string, dst string) error {
+func untar(tr *tar.Reader, rename func(string) string, dst string, part func(rel string, r io.Reader) io.Reader) error {
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -218,7 +219,11 @@ func untar(tr *tar.Reader, rename func(string) string, dst string) error {
 			if err != nil {
 				return err
 			}
-			_, err = io.Copy(w, tr)
+			from := io.Reader(tr)
+			if part != nil {
+				from = part(rel, tr)
+			}
+			_, err = io.Copy(w, from)
 			if cerr := w.Close(); err == nil {
 				err = cerr
 			}
@@ -307,7 +312,7 @@ func unpackRexDeb(file, dir, terminfo string) error {
 			return filepath.Join("terminfo", strings.TrimPrefix(name, "usr/share/terminfo/"))
 		}
 		return ""
-	}, tmp)
+	}, tmp, nil)
 	if err != nil {
 		os.RemoveAll(tmp)
 		return err

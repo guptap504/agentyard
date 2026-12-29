@@ -21,7 +21,7 @@
 //	macOS    Contents/MacOS/agentyard (the command) and agentyard-browser
 //	         (the browser's engine program), Contents/Resources/…
 //	Windows  agentyard.exe and agentyard-browser.dll beside agentyard-gui.exe
-//	Linux    agentyard beside agentyard-gui
+//	Linux    agentyard and agentyard-browser beside agentyard-gui
 //
 // The command's path is the one the Wails app had: the daemon, agents that
 // run, the login service and people's PATH name it. On Windows it must be at
@@ -30,7 +30,9 @@
 //
 // The browser's engine program for Windows is a library, which a program of
 // CEF's own starts (internal/browsercheck). Go makes those with a C compiler:
-// Zig (packaging/zig), for this one alone.
+// Zig (packaging/zig), for this one alone. The one for Linux starts in a few
+// lines of assembly, before Go does (browser/engine/start_linux.go): -E names
+// them.
 package main
 
 import (
@@ -79,7 +81,7 @@ func run(args []string) error {
 		return sign(a[0])
 	case cmd == "update" && len(a) == 0:
 		return toNewest("..", fetch)
-	case cmd == "browser" && len(a) == 1 && hasBrowser(runtime.GOOS):
+	case cmd == "browser" && len(a) == 1:
 		bin, err := command(browser, "dev", runtime.GOOS, runtime.GOARCH)
 		if err != nil {
 			return err
@@ -185,12 +187,9 @@ type shippedCommand struct{ name, path, goos, goarch string }
 
 // shipped is every program that an app holds, by its path among the app's
 // files: the command's own build, those of the VMs and Linux machines, and
-// the Windows one, but none twice; and the browser's, where there is one.
+// the Windows one, but none twice; and the browser's.
 func shipped(goos, goarch string) []shippedCommand {
-	list := []shippedCommand{{program, fileName(program, goos), goos, goarch}}
-	if hasBrowser(goos) {
-		list = append(list, shippedCommand{browser, fileName(browser, goos), goos, goarch})
-	}
+	list := []shippedCommand{{program, fileName(program, goos), goos, goarch}, {browser, fileName(browser, goos), goos, goarch}}
 	for _, p := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}} {
 		if p != [2]string{goos, goarch} {
 			list = append(list, shippedCommand{program, filepath.Join(p[0]+"-"+p[1], fileName(program, p[0])), p[0], p[1]})
@@ -198,10 +197,6 @@ func shipped(goos, goarch string) []shippedCommand {
 	}
 	return list
 }
-
-// hasBrowser: the browser pane is on this system (internal/setup's
-// browserPlatforms).
-func hasBrowser(goos string) bool { return goos == "darwin" || goos == "windows" }
 
 func fileName(name, goos string) string {
 	switch {
@@ -224,7 +219,11 @@ func command(name, ver, goos, goarch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := sys.Command("go", "build", "-trimpath", "-ldflags", "-s -w -X "+version+"="+ver, "-o", abs)
+	flags := "-s -w -X " + version + "=" + ver
+	if name == browser && goos == "linux" {
+		flags += " -E=main.start"
+	}
+	c := sys.Command("go", "build", "-trimpath", "-ldflags", flags, "-o", abs)
 	c.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS="+goos, "GOARCH="+goarch)
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr
 	switch {

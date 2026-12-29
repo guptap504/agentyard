@@ -45,3 +45,5 @@ func scrolling(p *seenPage, phase int, x, y, dx, dy float64) {
 func doubleTap(*seenPage, float64, float64) {}
 func threeFingers(*seenPage, float64)       {}
 func allowSwipes()                          {}
+
+func off(*seenPage) float64 { return 5 }

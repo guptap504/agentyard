@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,12 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	a := os.Args[1:]
+	if len(a) == 1 && a[0] == "able" && how == "fails" {
+		fmt.Fprintln(os.Stderr, "noise\nagentyard-browser: it has no sandbox")
+		os.Exit(1)
+	} else if len(a) == 1 && a[0] == "able" {
+		os.Exit(0)
+	}
 	if len(a) != 5 || a[0] != "check" || a[1] != "--framework" || a[3] != "--data" || filepath.Base(a[2]) != Framework {
 		fmt.Fprintf(os.Stderr, "asked %q\n", a)
 		os.Exit(2)
@@ -30,7 +37,13 @@ func TestMain(m *testing.M) {
 	case "noisy":
 		fmt.Fprintln(os.Stderr, "[0101/INFO] hello")
 	case "fails":
-		fmt.Fprint(os.Stderr, "starting\nthe page stayed blank\n\n")
+		fmt.Fprint(os.Stderr, "starting\nagentyard-browser: the page stayed blank\nmore noise\n\n")
+		os.Exit(1)
+	case "crashes":
+		fmt.Fprint(os.Stderr, "[0101/INFO] hello\nSIGTRAP: trace trap\nPC=0x1\n\ngoroutine 1:\nx.go:1\n")
+		os.Exit(2)
+	case "talks":
+		fmt.Fprint(os.Stderr, "something is\nwrong\n")
 		os.Exit(1)
 	case "silent":
 		os.Exit(3)
@@ -45,7 +58,7 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for how, want := range map[string]string{"works": "", "noisy": "", "fails": "the page stayed blank", "silent": "exit status 3", "hangs": "it didn't finish within 2s"} {
+	for how, want := range map[string]string{"works": "", "noisy": "", "fails": "the page stayed blank", "silent": "exit status 3", "crashes": "Chromium crashed (SIGTRAP: trace trap)", "talks": "wrong", "hangs": "it didn't finish within 2s"} {
 		t.Setenv("BROWSERCHECK_STANDIN", how)
 		o := Options{Program: self, Dir: "/runtime/browser/1.2.3", Data: filepath.Join(t.TempDir(), "data")}
 		if how == "hangs" {
@@ -66,6 +79,36 @@ func TestRun(t *testing.T) {
 	time.AfterFunc(200*time.Millisecond, func() { cancel(gone) })
 	if res, err := Run(ctx, Options{Program: self, Data: t.TempDir()}); !errors.Is(err, gone) {
 		t.Errorf("cancelled: %+v %v", res, err)
+	}
+}
+
+func TestAble(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BROWSERCHECK_STANDIN", "works")
+	if err := Able(t.Context(), self); err != nil {
+		t.Error(err)
+	}
+	t.Setenv("BROWSERCHECK_STANDIN", "fails")
+	err = Able(t.Context(), self)
+	if runtime.GOOS != "linux" {
+		if err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	if err == nil || err.Error() != "it has no sandbox" {
+		t.Error(err)
+	}
+	// What a program made for glibc is on Alpine.
+	foreign := filepath.Join(t.TempDir(), "x")
+	if err := os.WriteFile(foreign, []byte("#!/lib/no-such-loader\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := Able(t.Context(), foreign); err == nil || !strings.Contains(err.Error(), "glibc") {
+		t.Error(err)
 	}
 }
 

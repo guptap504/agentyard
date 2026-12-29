@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package main
 
@@ -100,15 +100,7 @@ func (e *engine) handlers() c.P {
 		l := c.Call(m, c.CefProcessMessage_GetArgumentList)
 		what := int(int32(c.Call(l, c.CefListValue_GetInt, 0)))
 		c.Release(l)
-		switch {
-		case what&atEdge != 0:
-			e.tell(wire.Event{Ev: wire.Edge, Page: p.id})
-		case what&(taken|given) != 0:
-			now(func() { e.answered(p, what) })
-		default:
-			p.frames[c.Take(c.Call(frame, c.CefFrame_GetIdentifier))] = what
-			e.changed(p)
-		}
+		e.said(p, c.Take(c.Call(frame, c.CefFrame_GetIdentifier)), what)
 		return 1
 	})
 	e.icon = c.Handler(c.SizeofCefDownloadImageCallback)
@@ -125,6 +117,19 @@ func (e *engine) handlers() c.P {
 		return 0
 	})
 	return client
+}
+
+// said is what watch.js says of a frame.
+func (e *engine) said(p *page, frame string, what int) {
+	switch {
+	case what&atEdge != 0:
+		e.tell(wire.Event{Ev: wire.Edge, Page: p.id})
+	case what&(taken|given) != 0:
+		now(func() { e.answered(p, what) })
+	default:
+		p.frames[frame] = what
+		e.changed(p)
+	}
 }
 
 func png(image c.P) []byte {
@@ -179,14 +184,18 @@ func (e *engine) render() c.P {
 		return 0
 	})
 	c.On(h, c.CefRenderHandler_OnPaint, func(_, b c.P, kind int32, n uintptr, rects, pixels c.P, w, h int32) uintptr {
-		// Only where the GPU can't be used, which every Mac's can.
-		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup {
+		// Where the GPU can't be used, which every Mac's can.
+		if p := e.of(b); p != nil && p.id < 0 {
+			e.paintedOwn(p, 0)
+		} else if p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
 			e.came(p, kind, p.of[kind].draw(pixels, int(w), int(h)))
 		}
 		return 0
 	})
 	c.On(h, c.CefRenderHandler_OnAcceleratedPaint, func(_, b c.P, kind int32, n uintptr, rects, info c.P) uintptr {
-		if p := e.of(b); p != nil && p.shown && kind <= wire.FramePopup {
+		if p := e.of(b); p != nil && p.id < 0 {
+			e.paintedOwn(p, info)
+		} else if p != nil && p.shown && kind <= wire.FramePopup && !p.arriving() {
 			e.came(p, kind, p.of[kind].take(info))
 		}
 		return 0
@@ -246,7 +255,11 @@ func (e *engine) loads() c.P {
 	h := c.Handler(c.SizeofCefLoadHandler)
 	c.On(h, c.CefLoadHandler_OnLoadingStateChange, func(_, b c.P, loading, back, forward int32) uintptr {
 		if p := e.of(b); p != nil {
-			p.state.Loading, p.state.Back, p.state.Forward = loading != 0, back != 0, forward != 0
+			if p.arriving() {
+				return 0
+			}
+			p.state.Loading, p.state.Back, p.state.Forward = loading != 0, back != 0 && !p.arrival.goes, forward != 0
+			p.arrived(loading == 0)
 			e.changed(p)
 		}
 		return 0
@@ -262,6 +275,7 @@ func (e *engine) loads() c.P {
 			clear(p.frames)
 			p.zoomed = 1
 			p.console = console{}
+			p.arrived(false)
 		} else {
 			delete(p.frames, c.Take(c.Call(frame, c.CefFrame_GetIdentifier)))
 		}
@@ -288,14 +302,14 @@ func (e *engine) display() c.P {
 	c.On(h, c.CefDisplayHandler_OnAddressChange, func(_, b, frame, url c.P) uintptr {
 		defer c.Release(frame)
 		p := e.of(b)
-		if u := c.GoString(url); p != nil && c.CallBool(frame, c.CefFrame_IsMain) && !strings.HasPrefix(u, "chrome-error:") && p.state.Error == "" {
+		if u := c.GoString(url); p != nil && c.CallBool(frame, c.CefFrame_IsMain) && !strings.HasPrefix(u, "chrome-error:") && p.state.Error == "" && !p.arriving() {
 			p.state.URL, p.state.Secure = u, strings.HasPrefix(u, "https:") && !local(u)
 			e.changed(p)
 		}
 		return 0
 	})
 	c.On(h, c.CefDisplayHandler_OnTitleChange, func(_, b, title c.P) uintptr {
-		if p := e.of(b); p != nil && p.state.Error == "" {
+		if p := e.of(b); p != nil && p.state.Error == "" && !p.arriving() {
 			p.state.Title = c.GoString(title)
 			e.changed(p)
 			if e.titled != nil {
@@ -337,8 +351,12 @@ func (e *engine) display() c.P {
 		return 1
 	})
 	c.On(h, c.CefDisplayHandler_OnConsoleMessage, func(_, b c.P, level int32, text, from c.P, line int32) uintptr {
-		if p := e.of(b); p != nil && p.own != "" {
-			p.console.add(int(level), c.GoString(text), c.GoString(from), int(line))
+		p := e.of(b)
+		if p == nil {
+			return 1
+		}
+		if t := c.GoString(text); !e.heard(p, t) && p.own != "" {
+			p.console.add(int(level), t, c.GoString(from), int(line))
 		}
 		return 1 // not in the log
 	})
@@ -358,6 +376,11 @@ const (
 	inOwnPicture = 11
 )
 
+// opens tells the app of a page that another one opens.
+func (e *engine) opens(p, x *page, behind bool) {
+	e.tell(wire.Event{Ev: wire.Popup, Page: p.id, New: x.id, URL: x.url, Behind: behind})
+}
+
 func (e *engine) life() c.P {
 	h := c.Handler(c.SizeofCefLifeSpanHandler)
 	c.On(h, c.CefLifeSpanHandler_OnBeforePopup, func(_, b, frame c.P, n int32, url, name c.P, how, byUser int32, features, window, client, settings, extra, noScript c.P) uintptr {
@@ -374,7 +397,7 @@ func (e *engine) life() c.P {
 		e.coming = append(e.coming, x)
 		// Told once it's there (begin): the page keeps its opener, as signing
 		// in with another site's account needs.
-		e.tell(wire.Event{Ev: wire.Popup, Page: p.id, New: x.id, URL: x.url, Behind: how == inBehindTab})
+		e.opens(p, x, how == inBehindTab)
 		return 0
 	})
 	c.On(h, c.CefLifeSpanHandler_OnBeforePopupAborted, func(_, b c.P, n int32) uintptr {

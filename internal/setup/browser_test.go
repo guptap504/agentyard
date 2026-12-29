@@ -3,6 +3,7 @@ package setup
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net/http"
@@ -45,12 +46,14 @@ func TestNewestBrowser(t *testing.T) {
 	list := map[string][]string{
 		"macosarm64": {"stable " + old + " minimal", "stable " + want + " minimal", "beta 157.0.1+g3+chromium-157.0.0.1 minimal",
 			"stable 156.0.36+g4+chromium-156.0.3.5 standard", "stable 156.0.9+g4+chromium-156.0.3.1 minimal", "stable 158.0.1+g5+chromium-158.0.0.1 minimal", "stable ../../9+g6 minimal"},
-		"macosx64":  {"stable " + old + " minimal", "stable " + want + " minimal", "stable 156.0.36+g4+chromium-156.0.3.5 minimal"},
-		"windows64": {"stable " + old + " minimal", "stable " + want + " minimal", "stable 199.0.1+g7 minimal"},
-		"linux64":   {"stable 199.0.2+g7 minimal"},
+		"macosx64":   {"stable " + old + " minimal", "stable " + want + " minimal", "stable 156.0.36+g4+chromium-156.0.3.5 minimal"},
+		"windows64":  {"stable " + old + " minimal", "stable " + want + " minimal", "stable 199.0.1+g7 minimal"},
+		"linux64":    {"stable " + old + " minimal", "stable " + want + " minimal", "stable 199.0.2+g7 minimal"},
+		"linuxarm64": {"stable " + want + " minimal"},
 	}
-	r, err := NewestBrowser(t.Context(), pages(map[string]string{cefIndex: cefPage(list), at(want, "macosarm64"): sum + "\n", at(want, "macosx64"): sum, at(want, "windows64"): sum}))
-	if err != nil || r.Version != "156.0.35" || r.Build != "g2222222+chromium-156.0.3.4" || len(r.Sums) != 3 || r.Sums["darwin/arm64"] != sum {
+	r, err := NewestBrowser(t.Context(), pages(map[string]string{cefIndex: cefPage(list), at(want, "macosarm64"): sum + "\n", at(want, "macosx64"): sum, at(want, "windows64"): sum,
+		at(want, "linux64"): sum, at(want, "linuxarm64"): sum}))
+	if err != nil || r.Version != "156.0.35" || r.Build != "g2222222+chromium-156.0.3.4" || len(r.Sums) != 5 || r.Sums["darwin/arm64"] != sum {
 		t.Errorf("%+v %v", r, err)
 	}
 	if err := browserBuiltIn().Check(); err != nil {
@@ -61,9 +64,11 @@ func TestNewestBrowser(t *testing.T) {
 		"nothing":             {cefIndex: "{}"},
 		"one platform":        {cefIndex: cefPage(map[string][]string{"macosx64": list["macosx64"]})},
 		"no sum":              {cefIndex: cefPage(list)},
-		"a sum that's a page": {cefIndex: cefPage(list), at(want, "macosarm64"): "<html>", at(want, "macosx64"): sum, at(want, "windows64"): sum},
-		"a strange build": {cefIndex: cefPage(map[string][]string{"macosarm64": {"stable 1.2.3+a/../b minimal"}, "macosx64": {"stable 1.2.3+a/../b minimal"}, "windows64": {"stable 1.2.3+a/../b minimal"}}),
-			at("1.2.3+a%2F..%2Fb", "macosarm64"): sum, at("1.2.3+a%2F..%2Fb", "macosx64"): sum, at("1.2.3+a%2F..%2Fb", "windows64"): sum},
+		"a sum that's a page": {cefIndex: cefPage(list), at(want, "macosarm64"): "<html>", at(want, "macosx64"): sum, at(want, "windows64"): sum, at(want, "linux64"): sum, at(want, "linuxarm64"): sum},
+		"a strange build": {cefIndex: cefPage(map[string][]string{"macosarm64": {"stable 1.2.3+a/../b minimal"}, "macosx64": {"stable 1.2.3+a/../b minimal"}, "windows64": {"stable 1.2.3+a/../b minimal"},
+			"linux64": {"stable 1.2.3+a/../b minimal"}, "linuxarm64": {"stable 1.2.3+a/../b minimal"}}),
+			at("1.2.3+a%2F..%2Fb", "macosarm64"): sum, at("1.2.3+a%2F..%2Fb", "macosx64"): sum, at("1.2.3+a%2F..%2Fb", "windows64"): sum,
+			at("1.2.3+a%2F..%2Fb", "linux64"): sum, at("1.2.3+a%2F..%2Fb", "linuxarm64"): sum},
 	} {
 		if r, err := NewestBrowser(t.Context(), pages(ps)); err == nil {
 			t.Errorf("%s: %+v", what, r)
@@ -95,7 +100,11 @@ func browserTar(goos, version string) []entry {
 		return append(list, entry{name: top + "Release/cef_sandbox.a", body: "x"},
 			entry{name: fw + "Chromium Embedded Framework", body: "engine " + version}, entry{name: fw + "Resources/en.lproj/locale.pak", body: "x"})
 	}
-	for _, f := range []string{"Release/bootstrap.exe", "Release/bootstrapc.exe", "Release/libcef.dll", "Release/libcef.lib", "Resources/icudtl.dat", "Resources/locales/en-US.pak"} {
+	files := []string{"Release/chrome-sandbox", "Release/libcef.so", "Release/libvulkan.so.1", "Resources/icudtl.dat", "Resources/locales/en-US.pak"}
+	if goos == "windows" {
+		files = []string{"Release/bootstrap.exe", "Release/bootstrapc.exe", "Release/libcef.dll", "Release/libcef.lib", "Resources/icudtl.dat", "Resources/locales/en-US.pak"}
+	}
+	for _, f := range files {
 		list = append(list, entry{name: top + f, body: "x"})
 	}
 	return list
@@ -105,6 +114,7 @@ func browserTar(goos, version string) []entry {
 var browserUnpacked = map[string][]string{
 	"darwin":  {"CREDITS.html", "Chromium Embedded Framework.framework/Chromium Embedded Framework", "Chromium Embedded Framework.framework/Resources/en.lproj/locale.pak", "LICENSE.txt"},
 	"windows": {"CREDITS.html", "Chromium/bootstrap.exe", "Chromium/icudtl.dat", "Chromium/libcef.dll", "Chromium/locales/en-US.pak", "LICENSE.txt"},
+	"linux":   {"CREDITS.html", "Chromium/icudtl.dat", "Chromium/libcef.so", "Chromium/libvulkan.so.1", "Chromium/locales/en-US.pak", "LICENSE.txt"},
 }
 
 func filesIn(dir string) (got []string) {
@@ -158,10 +168,7 @@ func TestBrowserKeeps(t *testing.T) {
 }
 
 func TestInstallBrowser(t *testing.T) {
-	goos := "windows" // a computer without a browser has its files as that
-	if runtime.GOOS == "darwin" {
-		goos = "darwin"
-	}
+	goos := runtime.GOOS
 	o, files, n := browserHome(t, goos, "amd64")
 	if _, _, ok := BrowserInstalled(o.Home); ok {
 		t.Error("installed in an empty home")
@@ -232,9 +239,36 @@ func TestInstallBrowser(t *testing.T) {
 	if left, _ := filepath.Glob(filepath.Join(browserDirs(o.Home), "*")); len(left) != 1 {
 		t.Errorf("left %q", left)
 	}
-	o.GOOS = "linux"
+	o.GOOS = "freebsd"
 	if _, err := InstallBrowser(t.Context(), o, nil, "9.8.7"); !errors.Is(err, ErrNoBrowser) {
-		t.Errorf("on Linux: %v", err)
+		t.Errorf("on FreeBSD: %v", err)
+	}
+}
+
+// Of a library only what's loaded is kept, and it's still one.
+func TestLoaded(t *testing.T) {
+	le := binary.LittleEndian
+	b := make([]byte, 64+2*56)
+	copy(b, "\x7fELF\x02\x01")
+	le.PutUint64(b[32:], 64)    // e_phoff
+	le.PutUint64(b[40:], 5000)  // e_shoff
+	le.PutUint16(b[54:], 56)    // e_phentsize
+	le.PutUint16(b[56:], 2)     // e_phnum
+	le.PutUint16(b[58:], 64)    // e_shentsize
+	le.PutUint16(b[60:], 9)     // e_shnum
+	le.PutUint16(b[62:], 8)     // e_shstrndx
+	le.PutUint64(b[64+32:], 60) // p_filesz
+	le.PutUint64(b[120+8:], 1000)
+	le.PutUint64(b[120+32:], 500)
+	whole := append(slices.Clone(b), bytes.Repeat([]byte("x"), 6000)...)
+	got, err := io.ReadAll(loaded(bytes.NewReader(whole)))
+	if err != nil || len(got) != 1500 || le.Uint64(got[40:]) != 0 || le.Uint32(got[60:]) != 0 || !bytes.Equal(got[64:], whole[64:1500]) {
+		t.Errorf("%d bytes, %v", len(got), err)
+	}
+	for _, cut := range [][]byte{whole[:1200], whole[:100], whole[:20], nil, []byte(strings.Repeat("no library ", 20))} {
+		if got, err := io.ReadAll(loaded(bytes.NewReader(cut))); err != nil || len(got) != len(cut) {
+			t.Errorf("%d of %d bytes, %v", len(got), len(cut), err)
+		}
 	}
 }
 

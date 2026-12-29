@@ -56,10 +56,7 @@ func licenses(goos, goarch string) ([]byte, error) {
 		}
 	}
 	modules := map[string]string{} // by path and version: the folder
-	from := []struct{ dir, pkg string }{{".", "."}, {"..", "./cmd/agentyard"}}
-	if hasBrowser(goos) {
-		from = append(from, struct{ dir, pkg string }{".", "./browser/engine"})
-	}
+	from := []struct{ dir, pkg string }{{".", "."}, {"..", "./cmd/agentyard"}, {".", "./browser/engine"}}
 	for _, p := range from {
 		if err := listModules(p.dir, p.pkg, goos, goarch, modules); err != nil {
 			return nil, err

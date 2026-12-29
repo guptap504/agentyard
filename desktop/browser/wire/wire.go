@@ -48,10 +48,12 @@ type Command struct {
 	// is a dropped one's), tool (Text is a call of the DevTools protocol,
 	// {"method":…,"params":…}, answered with ID; only of a page with Own)
 	Text   string   `json:",omitempty"`
+	HTML   string   `json:",omitempty"`
+	PNG    []byte   `json:",omitempty"`
 	Secret string   `json:",omitempty"`
 	Start  int      `json:",omitempty"`
 	Len    int      `json:",omitempty"`
-	ID     int      `json:",omitempty"` // of what's answered or cancelled
+	ID     int      `json:",omitempty"` // of what's answered, cancelled or done with
 	Files  []string `json:",omitempty"`
 
 	// On: a button or key is down, a page is shown or has the keyboard, an
@@ -92,6 +94,9 @@ const (
 	Dark     = "dark"
 	Drag     = "drag" // files over the page: Text enter, over, leave, drop
 	Tool     = "tool"
+	Clip     = "clip"   // Linux: what the user's clipboard has (Text, HTML, PNG), before a paste
+	Done     = "done"   // Linux: the picture ID isn't shown any more
+	Memory   = "memory" // Linux: the app can't show pictures of the GPU's
 	Quit     = "quit"
 )
 
@@ -124,6 +129,8 @@ type Event struct {
 	Click    *Clicked  `json:",omitempty"`
 	Download *Download `json:",omitempty"`
 
+	Clip *Clipping `json:",omitempty"` // copied
+
 	Cursor int   `json:",omitempty"` // CEF's cef_cursor_type_t
 	Boxes  []Box `json:",omitempty"` // composed: where each character is
 }
@@ -148,6 +155,7 @@ const (
 	Composed   = "composed"
 	Edge       = "edge"   // nothing scrolls on to the side the wheel turned to
 	Zoomed     = "zoomed" // Ctrl and the wheel, by Count steps, which the page has no use for
+	Copied     = "copied" // Linux: a page put something in the clipboard, which the user's doesn't have
 	Told       = "told"   // what tool gave: Text is its result, or with Kind "error" that
 )
 
@@ -182,6 +190,12 @@ type Download struct {
 	Got, All   int64
 	Done       bool
 	Err        string
+}
+
+// Clipping is what a clipboard has.
+type Clipping struct {
+	Text, HTML string `json:",omitempty"`
+	PNG        []byte `json:",omitempty"`
 }
 
 // Box is a rectangle in points.

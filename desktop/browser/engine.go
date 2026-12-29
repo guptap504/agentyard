@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package browser
 
@@ -40,6 +40,7 @@ type engine struct {
 	idle  *time.Timer
 	dark  bool
 	ended bool
+	clip  clip
 }
 
 func (e *engine) Ready() error {
@@ -148,7 +149,11 @@ func (e *engine) start() error {
 		return err
 	}
 	r := &process{e: e, more: make(chan struct{}, 1), came: make(chan painted, 8), done: make(chan struct{})}
-	before, dark := e.old, e.dark
+	before := e.old
+	args, env := e.starts()
+	if e.dark {
+		args = append(args, "--dark")
+	}
 	e.run = r
 	r.send(wire.Command{Do: wire.Dark, On: e.dark})
 	crash.Go(func() {
@@ -156,7 +161,7 @@ func (e *engine) start() error {
 		if before != nil { // two can't have one profile
 			<-before.done
 		}
-		why := r.life(program, framework, e.o.Data, dark)
+		why := r.life(program, framework, e.o.Data, args, env)
 		e.o.Post(func() { e.over(r, why) })
 	})
 	return nil
@@ -228,7 +233,10 @@ func (r *process) kill() {
 // it has no use for, as keys the app was started with.
 var kept = []string{"HOME", "USER", "LOGNAME", "TMPDIR", "PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "__CF_USER_TEXT_ENCODING",
 	"SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
-	"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"}
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "COMMONPROGRAMFILES", "TEMP", "TMP", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+	"LANGUAGE", "LC_MESSAGES", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_DATA_DIRS", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS",
+	"PULSE_SERVER", "FONTCONFIG_FILE", "FONTCONFIG_PATH", "LD_LIBRARY_PATH", "XCURSOR_THEME", "XCURSOR_SIZE",
+	"DRI_PRIME", "LIBGL_ALWAYS_SOFTWARE", "MESA_LOADER_DRIVER_OVERRIDE", "__EGL_VENDOR_LIBRARY_FILENAMES", "__GLX_VENDOR_LIBRARY_NAME", "__NV_PRIME_RENDER_OFFLOAD"}
 
 func environment() []string {
 	var out []string
@@ -241,7 +249,7 @@ func environment() []string {
 }
 
 // life runs the program until it ends.
-func (r *process) life(program, framework, data string, dark bool) error {
+func (r *process) life(program, framework, data string, more, env []string) error {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	name := "dev.agentyard.browser." + hex.EncodeToString(b) // only the two of them know it
@@ -258,12 +266,8 @@ func (r *process) life(program, framework, data string, dark bool) error {
 	if program, err = browsercheck.Start(program, framework); err != nil {
 		return err
 	}
-	args := []string{"run", "--framework", framework, "--data", data, "--port", name}
-	if dark {
-		args = append(args, "--dark")
-	}
-	cmd := sys.Command(program, args...)
-	cmd.Env = environment()
+	cmd := sys.Command(program, append([]string{"run", "--framework", framework, "--data", data, "--port", name}, more...)...)
+	cmd.Env = append(environment(), env...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return err

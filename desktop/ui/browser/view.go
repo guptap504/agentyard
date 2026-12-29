@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -108,13 +109,28 @@ func (b *browser) missing(why string, t *tabs) {
 	}
 }
 
+// onDisk and toDownload are how large Chromium is, in megabytes.
+var onDisk = map[string]string{"darwin": "350", "windows": "450", "linux": "450"}[runtime.GOOS]
+
+func toDownload() string {
+	switch {
+	case runtime.GOOS == "windows":
+		return "145"
+	case runtime.GOOS == "linux" && runtime.GOARCH == "arm64":
+		return "320"
+	case runtime.GOOS == "linux":
+		return "260"
+	}
+	return "105"
+}
+
 func (b *browser) installer(elsewhere func()) {
 	kit.Scroll(func() {
 		ui.Column().Style(s.MinHeight(s.Fill), kit.Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 			ui.Icon(icon.Globe).Style(kit.Square(40), kit.Muted)
 			ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(440)).Children(func() {
 				ui.Text("Web pages beside your agent").Style(s.FontSize(16), s.FontWeight(s.Medium))
-				ui.Text("The browser is Chromium, the open source part of Chrome. It isn't part of agentyard's own download: it's about 105 MB to download, and takes about 350 MB on disk.").
+				ui.Text("The browser is Chromium, the open source part of Chrome. It isn't part of agentyard's own download: it's about "+toDownload()+" MB to download, and takes about "+onDisk+" MB on disk.").
 					Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center))
 				ui.Text("agentyard keeps it up to date by itself. You can choose its version in Machines.").Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center))
 			})

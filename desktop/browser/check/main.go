@@ -1,4 +1,4 @@
-//go:build e2e && (darwin || windows)
+//go:build e2e && (darwin || windows || linux)
 
 // Command check runs the browser pane's pages in the real engine, in a window
 // that takes no focus, against sites of its own, and checks what tests with a
@@ -256,11 +256,20 @@ let n=0;for(const x of ['click','keydown'])addEventListener(x,()=>setTimeout(()=
 	"/heavy": head + `<title>…</title><div id=d style="width:24px"></div><script>let s='';for(let y=0;y<8000;y++)s+='<p style="height:1px;background:rgb('+[y>>8&15,y>>4&15,y&15].map(v=>v*17)+')"></p>';$('d').innerHTML=s;for(let y=0;y<8000;y+=40)document.body.insertAdjacentHTML('beforeend','<span style="position:absolute;left:60px;top:'+y+'px">A line of text to scroll, number '+y/40+', as wide as many are on a page.</span>');for(let i=0;i<300;i++)document.body.insertAdjacentHTML('beforeend','<div style="position:absolute;left:'+(400+i%4*90)+'px;top:'+i*26+'px;width:80px;height:90px;border-radius:12px;box-shadow:0 4px 24px #0006;background:linear-gradient('+i*7+'deg,#fa0,#08f);filter:saturate(1.4)"></div>');document.body.insertAdjacentHTML('beforeend','<header style="position:fixed;left:40px;right:0;top:0;height:60px;backdrop-filter:blur(16px);background:#fff8">A header</header>');addEventListener('scroll',()=>{const e=performance.now()+4;while(performance.now()<e);});t('heavy')</script>`,
 	// How far a pinch took it, and whether it heard of fingers. Its middle is
 	// for fingers that go up and down only, as rows of cards are.
-	"/pinch": head + painted + `<title>…</title><body style="width:3000px;height:3000px"><div style="position:absolute;left:250px;top:150px;width:100px;height:100px;background:#fa0;touch-action:pan-y"></div><script>shown('pinch');const seen=new Set(),v=visualViewport;for(const n of ['touchstart','touchmove','touchend','touchcancel','pointerdown','pointermove','pointerover','pointercancel','click','contextmenu','gotpointercapture'])for(const x of [window,document,document.body])x.addEventListener(n,e=>{if(e.pointerType!=='mouse')seen.add(n)},{capture:true,passive:false});let was='';setInterval(()=>{const w=[v.scale.toFixed(2),Math.round(v.pageLeft),Math.round(v.pageTop),[...seen]].join(' ');if(w!==was)t(was=w)},50)</script>`,
+	"/pinch": head + painted + `<title>…</title><body style="width:3000px;height:3000px"><div style="position:absolute;left:250px;top:150px;width:100px;height:100px;background:#fa0;touch-action:pan-y"></div><script>shown('pinch');const seen=new Set(),v=visualViewport;for(const n of ['touchstart','touchmove','touchend','touchcancel','pointerdown','pointermove','pointerover','pointercancel','click','contextmenu','gotpointercapture'])for(const x of [window,document,document.body])x.addEventListener(n,e=>{if(e.pointerType!=='mouse')seen.add(n)},{capture:true,passive:false});let was='';setInterval(()=>{const w=[v.scale.toFixed(2),Math.round(v.pageLeft),Math.round(v.pageTop),[...seen]].join(' ');if(w!==was&&document.title!=='…')t(was=w)},50)</script>`,
 	"/map":   head + painted + `<title>…</title><script>shown('map');let by=0;addEventListener('wheel',e=>{e.preventDefault();by+=e.ctrlKey?e.deltaY:1e6;t('map '+Math.round(by)+' '+visualViewport.scale)},{passive:false})</script>`,
 	// Rows: one that scrolls, one that keeps its scroll, one that a script
 	// scrolls, and the page itself.
 	"/sides": head + painted + `<title>…</title><style>div{position:absolute;left:0;width:500px;height:80px;overflow-x:auto;background:#cde}i{display:block;width:1500px;height:40px}</style><script>shown('sides')</script><div style="top:0" onscroll="t('sides '+Math.round(this.scrollLeft))"><i></i></div><div style="top:100px;overscroll-behavior-x:contain"><i></i></div><div id=d style="top:200px"></div><script>$('d').addEventListener('wheel',e=>e.preventDefault(),{passive:false})</script>`,
+	// Which kinds of workers answer: its own, one of a worker, one for sound, and
+	// one of a frame from another site.
+	"/workers": head + `<title>…</title><script>const seen=new Set(),say=n=>{seen.add(n);t([...seen].sort().join())};
+const js=s=>URL.createObjectURL(new Blob([s],{type:'text/javascript'})),work=(s,n)=>new Worker(js(s)).onmessage=()=>say(n);
+if(top===self){work('postMessage(1)','own');work('new Worker(URL.createObjectURL(new Blob(["postMessage(1)"]))).onmessage=()=>postMessage(1)','inner');
+new OfflineAudioContext(1,128,44100).audioWorklet.addModule(js('')).then(()=>say('sound'));onmessage=()=>say('framed');
+const f=document.createElement('iframe');f.src=location.href.replace('127.0.0.1','localhost');document.documentElement.append(f)}
+else work('postMessage(1)','own'),setInterval(()=>seen.size&&top.postMessage(1,'*'),50)</script>`,
+	"/mouse": head + `<script>t(['(pointer:fine)','(hover:hover)'].map(q=>matchMedia(q).matches))</script>`,
 	// How often its animations get a turn.
 	"/moves":  head + `<title>…</title><script>let n=0;const f=()=>{n++;requestAnimationFrame(f)};f();setInterval(()=>{t(n);n=0},1000)</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
@@ -333,6 +342,7 @@ func links(u func(string) string, _, dir string) {
 	p.title("a page opens", "one")
 	fmt.Println("      first page after", time.Since(begin).Round(time.Millisecond))
 	p.told("its icon", "icon", "PNG")
+	check("there's nothing to go back to", func() bool { return !p.at().Back && !p.at().Loading }, func() string { return fmt.Sprint(p.at()) })
 	check("it's painted", func() bool {
 		m := picture(win, filepath.Join(dir, "one.png"))
 		b := m.Bounds()
@@ -360,6 +370,7 @@ func links(u func(string) string, _, dir string) {
 	x = <-opened
 	p.title("a script's window talks to its opener", "child said hello")
 	do(x.Close)
+	time.Sleep(100 * time.Millisecond) // the page is on the screen again: until then Chromium drops clicks
 	click(p, 60, 235, 0)
 	p.title("alert, confirm and prompt", "c:false p:typed")
 	click(p, 60, 285, 0)
@@ -475,6 +486,10 @@ func rest(u func(string) string, secure, dir string) {
 		hz := refreshRate()
 		return n > hz*8/10 && n < hz*12/10
 	}, func() string { return p.at().Title + " a second" })
+	do(func() { p.Load(u("/workers")) })
+	p.title("workers", "framed,inner,own,sound")
+	do(func() { p.Load(u("/mouse")) })
+	p.title("a mouse", "true,true")
 	do(func() { p.Load(u("/dark")) })
 	p.title("light", "light")
 	if d, ok := engine.(interface{ SetDark(bool) }); ok {

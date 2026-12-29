@@ -6,10 +6,12 @@ package browsercheck
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,6 +116,27 @@ func put(path string, b []byte) error {
 	return os.Rename(f.Name(), path)
 }
 
+// Able says why this computer can run no engine, whichever its version: it's
+// asked before one is downloaded. Only Linux has reasons.
+func Able(ctx context.Context, program string) error {
+	if runtime.GOOS != "linux" {
+		return nil
+	}
+	if _, err := os.Stat(program); err != nil {
+		return err
+	}
+	b, err := sys.CommandContext(ctx, program, "able").CombinedOutput()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, fs.ErrNotExist): // what loads it
+		return errors.New("Chromium runs on a Linux with glibc only, and this one has another C library (as Alpine has musl)")
+	case reason(string(b)) != "":
+		return errors.New(reason(string(b)))
+	}
+	return err
+}
+
 // Options say what to try.
 type Options struct {
 	Program string // agentyard-browser (Program)
@@ -159,7 +182,7 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		return res, nil
 	}
 	res.Failed = "it shows a page"
-	if res.Why = lastLine(said.String()); tctx.Err() != nil {
+	if res.Why = reason(said.String()); tctx.Err() != nil {
 		res.Why = late.Error()
 	} else if _, ran := errors.AsType[*exec.ExitError](err); !ran {
 		return Result{}, err
@@ -169,7 +192,20 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	return res, nil
 }
 
-func lastLine(s string) string {
-	s = strings.TrimSpace(s)
-	return strings.TrimSpace(s[strings.LastIndexByte(s, '\n')+1:])
+// reason is why the program ended, by what it said: its own last line, or how
+// Chromium crashed, or the last line of all.
+func reason(said string) string {
+	var own, crash, last string
+	for l := range strings.Lines(said) {
+		l = strings.TrimSpace(l)
+		if x, ok := strings.CutPrefix(l, program+": "); ok {
+			own = x
+		} else if crash == "" && strings.HasPrefix(l, "SIG") { // as Go says it
+			crash = "Chromium crashed (" + l + ")"
+		}
+		if l != "" {
+			last = l
+		}
+	}
+	return cmp.Or(own, crash, last)
 }

@@ -1,4 +1,4 @@
-//go:build darwin || windows
+//go:build darwin || windows || linux
 
 package main
 
@@ -38,13 +38,15 @@ type page struct {
 	list    [4]int32       // where the open drop-down is
 	of      [2]pictures    // the page's, and its drop-down's
 	find    string
-	found   bool        // find is at a match
-	own     string      // whose page it is, "" for the user's
-	sent    int         // messages of the DevTools protocol
-	calls   map[int]int // the app's number of each that waits
-	watch   c.P         // what hears the answers, while it lives
-	turned  [2]float64  // of the wheel, less than CEF counts
-	console console     // of the document it shows, of an agent's page
+	found   bool           // find is at a match
+	own     string         // whose page it is, "" for the user's
+	sent    int            // messages of the DevTools protocol
+	calls   map[int]int    // the app's number of each that waits
+	watch   c.P            // what hears the answers, while it lives
+	turned  [2]float64     // of the wheel, less than CEF counts
+	console console        // of the document it shows, of an agent's page
+	arrival arrival        // Linux
+	down    map[int]string // keys that the page was told of by what they type (foreign)
 }
 
 func (e *engine) settings(p *page) (window, browser c.P) {
@@ -54,13 +56,13 @@ func (e *engine) settings(p *page) (window, browser c.P) {
 	return window, browser
 }
 
-// dress sets how a page is made: painted off screen, by the GPU.
+// dress sets how a page is made: painted off screen, by the GPU if it can.
 func (p *page) dress(window, browser c.P) {
 	if p.w == 0 {
 		p.w, p.h, p.scale = 1000, 700, 2 // until it's shown
 	}
 	c.Set(window, c.CefWindowInfo_WindowlessRenderingEnabled, int32(1))
-	c.Set(window, c.CefWindowInfo_SharedTextureEnabled, int32(1))
+	c.Set(window, c.CefWindowInfo_SharedTextureEnabled, int32(c.Bool(byGPU)))
 	c.Set(window, c.CefWindowInfo_RuntimeStyle, int32(2))                    // CEF_RUNTIME_STYLE_ALLOY: Chrome's own can't be painted off screen
 	c.Set(browser, c.CefBrowserSettings_WindowlessFrameRate, int32(60))      // until it's told the screen's (Tick)
 	c.Set(browser, c.CefBrowserSettings_BackgroundColor, uint32(0xffffffff)) // pages take white for granted
@@ -104,7 +106,11 @@ func (e *engine) open(p *page, proxy string) {
 	e.coming = append(e.coming, p)
 	window, browser := e.settings(p)
 	var b c.P
-	c.WithString(p.url, func(url c.P) {
+	first := p.url
+	if byTools {
+		first = blank // it goes there once it's watched (watch_linux.go)
+	}
+	c.WithString(first, func(url c.P) {
 		b = c.Fn("cef_browser_host_create_browser_sync", window, e.client, url, browser, 0, context)
 	})
 	c.Free(window)
@@ -134,11 +140,14 @@ func (e *engine) begin(b c.P) {
 	p.hz = 60
 	p.number, p.browser, p.host, p.frames = number, c.AddRef(b), host, map[string]int{}
 	e.pages[number], e.byID[p.id] = p, p
-	if p.own != "" {
+	if p.own != "" || byTools {
 		p.watch = c.Call(host, c.CefBrowserHost_AddDevToolsMessageObserver, c.AddRef(e.tools))
+	}
+	if p.own != "" {
 		p.send("Log.enable", nil) // for its console (failed)
 	}
 	e.looks(p)
+	e.watches(p)
 	if !p.shown {
 		c.Call(host, c.CefBrowserHost_WasHidden, 1)
 	}
@@ -168,7 +177,9 @@ func (e *engine) end(p *page) {
 	}
 	p.of[0].free()
 	p.of[1].free()
-	e.tell(wire.Event{Ev: wire.Closed, Page: p.id})
+	if p.id > 0 {
+		e.tell(wire.Event{Ev: wire.Closed, Page: p.id})
+	}
 	c.Release(p.watch, p.host, p.browser)
 	if e.quitting && len(e.pages) == 0 {
 		c.Fn("cef_quit_message_loop")
@@ -182,7 +193,7 @@ func (e *engine) changed(p *page) {
 		p.state.Audible = p.state.Audible || v&sounds != 0
 		p.state.Edited = p.state.Edited || v&edited != 0
 	}
-	if p.state == p.told {
+	if p.state == p.told || p.arriving() || p.id < 0 {
 		return
 	}
 	p.told = p.state
@@ -209,6 +220,9 @@ var edits = map[string]uintptr{
 const nowhere = uint32(math.MaxUint32)
 
 func (e *engine) do(k wire.Command) {
+	if e.hold(k) {
+		return
+	}
 	switch k.Do {
 	case wire.Open:
 		if !e.quitting {
@@ -225,6 +239,9 @@ func (e *engine) do(k wire.Command) {
 		if d := e.downloads[k.ID]; d != 0 {
 			c.Call(d, c.CefDownloadItemCallback_Cancel)
 		}
+		return
+	case wire.Memory:
+		e.toMemory()
 		return
 	case wire.Quit:
 		e.quit()
@@ -299,9 +316,14 @@ func (e *engine) do(k wire.Command) {
 		e.magnify(p, k)
 	case wire.Tool:
 		e.tool(p, k)
+	case wire.Done:
+		e.returned(p, int32(k.ID))
 	case wire.Key, wire.Type:
 		if len(k.Commands) > 0 && k.On {
 			e.command(p, k)
+			return
+		}
+		if k.Do == wire.Key && e.foreign(p, k) {
 			return
 		}
 		ev := c.New(c.SizeofCefKeyEvent)
@@ -391,8 +413,7 @@ func (e *engine) do(k wire.Command) {
 		w, b, at := c.New(c.SizeofCefWindowInfo), c.New(c.SizeofCefBrowserSettings), c.Zero(c.SizeofCefPoint)
 		c.SetString(w, c.CefWindowInfo_WindowName, "Developer tools")
 		c.Set(w, c.CefWindowInfo_Bounds, [4]int32{120, 120, 1000, 700})
-		framed(w)
-		c.Call(p.host, c.CefBrowserHost_ShowDevTools, w, 0, b, at)
+		c.Call(p.host, c.CefBrowserHost_ShowDevTools, w, framed(e, p, w, b), b, at)
 		c.Free(w)
 		c.Free(b)
 		c.Free(at)

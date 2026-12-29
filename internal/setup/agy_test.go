@@ -40,7 +40,7 @@ func TestEnsureHostAgy(t *testing.T) {
 	if err != nil || len(m.installed) != 1 || m.installed[0] != agy.Version {
 		t.Fatalf("%+v %v, installs %v", p, err, m.installed)
 	}
-	if p.Path != filepath.Join(BinDir(m.o.Home), "agy") || p.Version != "1.6.4" {
+	if p.Path != filepath.Join(BinDir(m.o.Home), "agy") || p.Version != "1.6.5" {
 		t.Errorf("%+v", p)
 	}
 	if r, _ := filepath.EvalSymlinks(p.Path); !strings.HasSuffix(r, filepath.Join(agy.HostDir(agy.Version), "agy")) {

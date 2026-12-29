@@ -216,6 +216,11 @@ type Daemon struct {
 	links atomic.Pointer[link.Manager] // the links to other hosts (link.go)
 
 	pm *portsMgr // agents' ports and this machine's forwards (ports.go); under mu
+
+	// vmTool gets the smolvm in use ready (nil: no microVMs here), one call
+	// at a time with vmTooling.
+	vmTool    func(ctx context.Context, rep *progress.Reporter) (string, error)
+	vmTooling sync.Mutex
 }
 
 // Run runs the daemon until ctx ends or a client asks it to stop.
@@ -479,10 +484,9 @@ func Run(ctx context.Context, o Options) error {
 		// smolvm comes with an agent's first start in a microVM, not with
 		// setup: one install at a time, then this process and the Rex
 		// windows it opens use it.
-		var mu sync.Mutex
 		bcfg.VMTool = func(ctx context.Context, rep *progress.Reporter) (string, error) {
-			mu.Lock()
-			defer mu.Unlock()
+			d.vmTooling.Lock()
+			defer d.vmTooling.Unlock()
 			t, err := setup.EnsureSmolvm(ctx, setup.Options{Home: o.Dir, User: o.UserHome}, rep)
 			if err != nil {
 				return "", fmt.Errorf("setting up smolvm: %w", err)
@@ -491,6 +495,7 @@ func Run(ctx context.Context, o Options) error {
 			spec.SetSmolvmBin(t.Path)
 			return t.Version, nil
 		}
+		d.vmTool = bcfg.VMTool
 	}
 	if man, ok := setup.Load(o.Dir); o.Drivers == nil && ok && man.Sandbox == setup.SandboxGVisor {
 		bcfg.Isolation = spec.IsolationGVisor

@@ -30,7 +30,7 @@ func TestLoadReleases(t *testing.T) {
 		}
 	}
 
-	r := load(`{"go":{"1.27":"1.27.10","1.28":"1.28.0"},"node":{"24":"24.99.0","28":"28.1.0"},"node_default":28,"rust":"1.200.0","uv":"0.99.0","miniforge":"26.9.4-10"}`)
+	r := load(`{"go":{"1.27":"1.27.10","1.28":"1.28.0"},"node":{"24":"24.99.0","28":"28.1.0"},"node_default":28,"rust":"1.200.0","uv":"0.99.0","miniforge":"26.11.0-10"}`)
 	layers := func(files map[string]string, o Options) []string {
 		o.Releases = r
 		return Propose(ScanWith(project(t, files), o)).Layers
@@ -48,7 +48,7 @@ func TestLoadReleases(t *testing.T) {
 		{map[string]string{"package.json": "{}", ".nvmrc": "v24.1.0"}, Options{}, []string{"node@24.1.0"}},
 		{map[string]string{"Cargo.toml": ""}, Options{}, []string{"rust@1.200.0"}},
 		{map[string]string{"requirements.txt": ""}, Options{}, []string{"uv@0.99.0", "python@" + DebianPy}},
-		{map[string]string{"requirements.txt": ""}, Options{Python: PyConda}, []string{"conda@26.9.4-10"}},
+		{map[string]string{"requirements.txt": ""}, Options{Python: PyConda}, []string{"conda@26.11.0-10"}},
 	} {
 		if got := layers(c.files, c.o); !slices.Equal(got, c.want) {
 			t.Errorf("%v: %v, not %v", c.files, got, c.want)

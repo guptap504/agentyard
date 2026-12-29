@@ -165,7 +165,7 @@ func TestPins(t *testing.T) {
 		t.Error("a build for a platform agy has none for")
 	}
 	in := agy.Adapter{}.Info()
-	if in.MinVersion != "1.5.30" || !strings.HasPrefix(in.Version, "1.6.4-") || len(in.Artifacts[agy.Version]) != 6 {
+	if in.MinVersion != "1.5.30" || !strings.HasPrefix(in.Version, "1.6.5-") || len(in.Artifacts[agy.Version]) != 6 {
 		t.Errorf("info %s %s %v", in.Version, in.MinVersion, in.Artifacts[agy.Version])
 	}
 }

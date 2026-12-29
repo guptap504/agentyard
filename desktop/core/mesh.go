@@ -166,6 +166,37 @@ func (c *Core) Models(host, harness string) ([]Choice, error) {
 	return c.b.Models(c.ctx, host, harness)
 }
 
+// InstallVersion gets version of harness ("": the newest that works) onto
+// host ("" = this machine) before an agent there needs it; say gets how far
+// it is, on another goroutine.
+func (c *Core) InstallVersion(host, harness, version string, say func(string)) error {
+	ctx, cancel := c.call(30 * time.Minute)
+	defer cancel()
+	defer c.forceRefresh()
+	crash.Go(func() {
+		for c.sleep(2*time.Second, nil); ctx.Err() == nil; c.sleep(2*time.Second, nil) {
+			m, err := c.b.Machine(ctx, host)
+			if err != nil {
+				continue // the link may be down for a moment
+			}
+			for _, v := range slices.Concat(m.Versions, m.Available) {
+				if v.Harness == harness && v.Doing != "" && ctx.Err() == nil {
+					say(v.Doing)
+				}
+			}
+		}
+	})
+	return c.b.InstallVersion(ctx, host, harness, version)
+}
+
+// RemoveVersion removes harness, which no agent uses, from host.
+func (c *Core) RemoveVersion(host, harness string) error {
+	ctx, cancel := c.call(time.Minute)
+	defer cancel()
+	defer c.forceRefresh()
+	return c.b.RemoveVersion(ctx, host, harness)
+}
+
 // CheckVersions has host ("" = this machine) look for newer versions of its
 // agents' harnesses now and try them, and returns how that ended.
 func (c *Core) CheckVersions(host string) ([]versions.Status, error) {

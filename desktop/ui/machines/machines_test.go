@@ -425,9 +425,86 @@ func TestVersions(t *testing.T) {
 	// An agentyard that's too old to say, or a machine without agents.
 	r = rig(t, func(m *coretest.Mesh) {
 		m.Snap.Versions = nil
+		for _, host := range []string{"", "devbox"} {
+			v := m.Machines[host]
+			v.Versions, v.Available = nil, nil
+			m.Machines[host] = v
+		}
+	})
+	r.Hasnt("Versions", "Check now")
+}
+
+// What no agent uses is in the list too: installed at a version of the
+// user's choice before an agent needs it, and removed again.
+func TestInstallAhead(t *testing.T) {
+	r := rig(t)
+	all := core.HarnessChoices()
+	absent, had := all[2], all[3]
+	here := func() []versions.Status { return r.App.Snap.Peek().Versions }
+	r.Click("Versions on " + forms.Here())
+	r.Has("Not used by an agent here", "not installed", "installed", "devcontainer CLI")
+	r.Shots("machines-available")
+	if r.Tester.Click("Install devcontainer CLI on "+forms.Here()) == nil || r.Tester.Click("Remove "+absent.Label+" from "+forms.Here()) == nil || r.Tester.Click("Remove "+all[0].Label+" from "+forms.Here()) == nil {
+		t.Error("what setup put there can be installed, or what isn't there or is used removed")
+	}
+
+	// It fails, and works with the version that's chosen.
+	r.Daemon.Fail("InstallVersion", errors.New("the network is away"))
+	r.Click("Install " + absent.Label + " on " + forms.Here())
+	r.Called("InstallVersion " + absent.ID)
+	r.Has("the network is away", "not installed")
+	r.Shots("machines-available-failed")
+	r.Daemon.Fail("InstallVersion", nil)
+	r.Click(absent.Label + "'s version on " + forms.Here())
+	r.Click("Stay on 1.8.0")
+	release := r.Daemon.Hold("InstallVersion")
+	_ = r.Tester.Click("Install " + absent.Label + " on " + forms.Here())
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		v := m.Machines[""]
+		v.Available = slices.Clone(v.Available)
+		v.Available[0].State, v.Available[0].Doing = versions.Checking, "downloading it: 12.0 MB of 80.0 MB"
+		m.Machines[""] = v
+	})
+	for end := time.Now().Add(5 * time.Second); !r.HasText("downloading it: 12.0 MB of 80.0 MB") && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		r.App.Drain()
+		r.Frame()
+	}
+	r.Has("downloading it: 12.0 MB of 80.0 MB")
+	r.Shots("machines-available-installing")
+	if !r.Off("Install "+absent.Label+" on "+forms.Here()) || r.Off("Install smolvm on "+forms.Here()) {
+		t.Error("the button pressed isn't the one that's busy")
+	}
+	release()
+	r.Settle()
+	r.Called("InstallVersion " + absent.ID + " 1.8.0")
+	if !slices.ContainsFunc(here(), func(v versions.Status) bool { return v.Harness == absent.ID && v.Kept }) {
+		t.Errorf("installed: %+v", here())
+	}
+	r.Has("you keep it at this version")
+	r.Shots("machines-available-installed")
+
+	// Another version of one that no agent uses is installed when chosen.
+	r.Click(absent.Label + "'s version on " + forms.Here())
+	r.Click("Newest that works")
+	r.Called("InstallVersion " + absent.ID)
+	r.Daemon.Fail("RemoveVersion", errors.New("an agent uses it"))
+	r.Click("Remove " + absent.Label + " from " + forms.Here())
+	r.Has("an agent uses it")
+	r.Daemon.Fail("RemoveVersion", nil)
+	r.Click("Remove " + absent.Label + " from " + forms.Here())
+	r.Called("RemoveVersion " + absent.ID)
+	r.Has("Install " + absent.Label)
+	r.Click("Keep ready " + had.Label + " on " + forms.Here())
+	r.Called("InstallVersion " + had.ID)
+
+	// Another machine's, one with no agents.
+	r = rig(t, func(m *coretest.Mesh) {
 		v := m.Machines["devbox"]
 		v.Versions = nil
 		m.Machines["devbox"] = v
 	})
-	r.Hasnt("Versions", "Check now")
+	r.Has("nothing in use yet")
+	r.Click("Versions on devbox")
+	r.Click("Install smolvm on devbox")
+	r.Called("InstallVersion devbox smolvm")
 }

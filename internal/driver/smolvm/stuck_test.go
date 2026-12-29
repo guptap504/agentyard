@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -122,5 +123,35 @@ func TestDropScratch(t *testing.T) {
 		if _, err := os.Stat(d); err != nil {
 			t.Error(err)
 		}
+	}
+}
+
+func TestPackEnv(t *testing.T) {
+	const helper = "SMOLVM_EXPORT_HELPER_MEMORY_MIB="
+	for _, c := range []struct {
+		goos string
+		env  []string
+		want string
+	}{
+		{"windows", []string{"A=1"}, "A=1 " + helper + "1024"},
+		{"windows", []string{helper + "512"}, helper + "512"}, // the user's
+		{"darwin", []string{"A=1"}, "A=1"},
+	} {
+		if got := strings.Join(packEnv(c.goos, c.env), " "); got != c.want {
+			t.Errorf("%s %q: %q", c.goos, c.env, got)
+		}
+	}
+}
+
+func TestTriesOfACheck(t *testing.T) {
+	c := &CLI{Try: time.Minute}
+	if got := c.tries(triesOn("windows", 5*time.Minute, 30*time.Minute)); !slices.Equal(got, tries{time.Minute, time.Minute, time.Minute}) {
+		t.Errorf("windows: %v", got)
+	}
+	if got := c.tries(triesOn("linux", 5*time.Minute, 30*time.Minute)); !slices.Equal(got, tries{30 * time.Minute}) {
+		t.Errorf("linux: %v", got)
+	}
+	if got := (&CLI{}).tries(triesOn("windows", 1, 2)); !slices.Equal(got, tries{1, 1, 2}) {
+		t.Errorf("no check: %v", got)
 	}
 }

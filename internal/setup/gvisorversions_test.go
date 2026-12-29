@@ -21,13 +21,13 @@ import (
 // pages, with both platforms' SHA-512s.
 func TestNewestGVisor(t *testing.T) {
 	sum := strings.Repeat("ab", 64)
-	first := gvisorList + "&startOffset=releases/release/20261214"
+	first := gvisorList + "&startOffset=releases/release/20261229"
 	pages := map[string]string{
-		first: `{"prefixes":["releases/release/20261214.0/","releases/release/20261214/","releases/release/20261221.9/"],"nextPageToken":"Cg=="}`,
-		first + "&pageToken=Cg==": `{"prefixes":["releases/release/20261221.10/","releases/release/20261221/","releases/release/20261299/",
+		first: `{"prefixes":["releases/release/20261229.0/","releases/release/20261229/","releases/release/20261230.9/"],"nextPageToken":"Cg=="}`,
+		first + "&pageToken=Cg==": `{"prefixes":["releases/release/20261230.10/","releases/release/20261230/","releases/release/20261299/",
 			"releases/release/containerd-shim-runsc-v1/","releases/release/latest/","releases/release/../20270101.0/"]}`,
-		gvisorURL("20261221.10", "linux/amd64") + ".sha512": sum + "  gvisor.tar.zstd\n",
-		gvisorURL("20261221.10", "linux/arm64") + ".sha512": sum + "  gvisor.tar.zstd\n",
+		gvisorURL("20261230.10", "linux/amd64") + ".sha512": sum + "  gvisor.tar.zstd\n",
+		gvisorURL("20261230.10", "linux/arm64") + ".sha512": sum + "  gvisor.tar.zstd\n",
 	}
 	get := func(_ context.Context, url string) ([]byte, error) {
 		if b, ok := pages[url]; ok {
@@ -36,14 +36,14 @@ func TestNewestGVisor(t *testing.T) {
 		return nil, errors.New("asked for " + url)
 	}
 	r, err := newestGVisor(t.Context(), get)
-	if err != nil || r.Version != "20261221.10" || r.Sums["linux/amd64"] != sum || r.Sums["linux/arm64"] != sum {
+	if err != nil || r.Version != "20261230.10" || r.Sums["linux/amd64"] != sum || r.Sums["linux/arm64"] != sum {
 		t.Errorf("%+v %v", r, err)
 	}
-	pages[gvisorURL("20261221.10", "linux/arm64")+".sha512"] = "<Error>"
+	pages[gvisorURL("20261230.10", "linux/arm64")+".sha512"] = "<Error>"
 	if r, err := newestGVisor(t.Context(), get); err == nil {
 		t.Errorf("no checksum: %+v", r)
 	}
-	delete(pages, gvisorURL("20261221.10", "linux/amd64")+".sha512")
+	delete(pages, gvisorURL("20261230.10", "linux/amd64")+".sha512")
 	if r, err := newestGVisor(t.Context(), get); err == nil {
 		t.Errorf("half of it is there: %+v", r)
 	}

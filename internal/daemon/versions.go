@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,9 +14,11 @@ import (
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/gvisorcheck"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
@@ -58,6 +61,29 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				used[setup.Browser] = nil // one that runs is seen as it's removed
 			}
 			return used
+		},
+		Can: func() map[string]versions.Have {
+			man, ok := setup.Load(d.o.Dir)
+			if !ok {
+				return nil
+			}
+			return d.canHave(man, so, dev)
+		},
+		First: func(ctx context.Context, rep *progress.Reporter, name string) (bool, error) {
+			if name != setup.Smolvm {
+				return false, nil
+			}
+			if d.vmTool == nil {
+				return true, errors.New("no microVM runs on this computer")
+			}
+			_, err := d.vmTool(ctx, rep)
+			return true, err
+		},
+		Remove: func(ctx context.Context, name string) error {
+			if name == setup.Smolvm {
+				return d.dropSmolvm(ctx, so)
+			}
+			return setup.DropHarness(so, name)
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
 			switch name {
@@ -193,6 +219,50 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 	})
 }
 
+// canHave is what a machine that was set up as man can have of what's kept
+// at its newest version: the coding agents, and what its kinds of isolation
+// run with.
+func (d *Daemon) canHave(man setup.Manifest, so setup.Options, dev devTools) map[string]versions.Have {
+	out := map[string]versions.Have{}
+	levels := []string{spec.IsolationNone}
+	if man.Sandbox == setup.SandboxSmolvm && d.vmTool != nil {
+		levels = append(levels, spec.IsolationVM)
+		out[setup.Smolvm] = versions.Have{Here: man.Smolvm != nil}
+	}
+	if man.GVisor.Ready() {
+		levels = append(levels, spec.IsolationGVisor)
+		out[spec.GVisorTool] = versions.Have{Here: true, Setup: true}
+	}
+	if dev.ctr != nil && man.Container.Ready() {
+		levels = append(levels, spec.IsolationContainer)
+		for _, name := range dev.used(true) {
+			out[name] = versions.Have{Here: true, Setup: true}
+		}
+	}
+	for _, a := range harness.All() {
+		if slices.ContainsFunc(levels, func(l string) bool { return harness.Runs(a, l) }) {
+			name := a.Info().Name
+			out[name] = versions.Have{Here: setup.HasHarness(so, name)}
+		}
+	}
+	return out
+}
+
+// dropSmolvm removes the smolvm that no agent uses. While there are
+// templates, clean needs it, for the machines that may be left.
+func (d *Daemon) dropSmolvm(ctx context.Context, so setup.Options) error {
+	if d.anyTemplate("*.smolmachine") != "" {
+		return errors.New("what agents' microVMs were made from is still here: remove it first (agentyard clean)")
+	}
+	d.vmTooling.Lock()
+	defer d.vmTooling.Unlock()
+	if err := setup.DropSmolvm(ctx, so); err != nil {
+		return err
+	}
+	spec.SetSmolvmBin(setup.Smolvm)
+	return nil
+}
+
 // gvisor is the runsc that this machine's sandboxes start with now ("":
 // gVisor doesn't run here).
 func (d *Daemon) gvisor() string {
@@ -236,6 +306,34 @@ func (d *Daemon) UseVersion(ctx context.Context, p control.VersionsParams) error
 	return d.onVersions(ctx, control.MethodUseVersion, p, func(m *versions.Manager) error { return m.Choose(p.Harness, p.Version) })
 }
 
+// InstallVersion installs a coding agent or a tool on this machine, or on a
+// host it dials, before any agent there needs it, and returns once it's
+// there and checked (control.VersionInstaller).
+func (d *Daemon) InstallVersion(ctx context.Context, p control.VersionsParams) error {
+	return d.onVersions(ctx, control.MethodInstallVersion, p, func(m *versions.Manager) error {
+		// It goes on if whoever asked is gone: the link to them may only be
+		// down for a moment.
+		done := make(chan error, 1)
+		crash.Go(func() {
+			err := errors.New("installing it went wrong: the daemon's log says how")
+			defer func() { done <- err }()
+			err = m.Preinstall(d.ctx, p.Harness, p.Version)
+		})
+		select {
+		case err := <-done:
+			return err
+		case <-ctx.Done():
+			return context.Cause(ctx)
+		}
+	})
+}
+
+// RemoveVersion takes one there that no agent uses off it
+// (control.VersionInstaller).
+func (d *Daemon) RemoveVersion(ctx context.Context, p control.VersionsParams) error {
+	return d.onVersions(ctx, control.MethodRemoveVersion, p, func(m *versions.Manager) error { return m.Remove(ctx, p.Harness) })
+}
+
 func (d *Daemon) onVersions(ctx context.Context, method string, p control.VersionsParams, here func(*versions.Manager) error) error {
 	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
 		if d.Broker.Mesh().Host(p.Host) == nil {
@@ -268,4 +366,15 @@ func (d *Daemon) HarnessStatus() []versions.Status {
 	return d.versions.Status()
 }
 
-var _ control.VersionChecker = (*Daemon)(nil)
+// available is what this machine can have besides (Manager.Available).
+func (d *Daemon) available() []versions.Status {
+	if d.versions == nil {
+		return nil
+	}
+	return d.versions.Available()
+}
+
+var (
+	_ control.VersionChecker   = (*Daemon)(nil)
+	_ control.VersionInstaller = (*Daemon)(nil)
+)

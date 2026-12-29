@@ -1,6 +1,8 @@
 package machines
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -17,8 +19,9 @@ import (
 // ("" this one) agents run: in a line how they are, which opens to which
 // version each has, whether that's the newest, and a button that looks for
 // newer ones now. A menu keeps agents on one version, or lets them
-// follow the newest. Nothing for a machine without agents, or whose
-// agentyard is too old to say.
+// follow the newest. Below them is what else the machine can have, to
+// install before an agent needs it. Nothing for a machine whose agentyard is
+// too old to say.
 func (f *feature) versions(host string, m *forms.Machine) {
 	call := f.a.NewCall()
 	all := func() []versions.Status {
@@ -27,11 +30,26 @@ func (f *feature) versions(host string, m *forms.Machine) {
 		}
 		return m.Get().Versions
 	}
+	more := func() []versions.Status { // m may have been read before an agent got one of them
+		used := all()
+		return slices.DeleteFunc(slices.Clone(m.Get().Available), func(v versions.Status) bool {
+			return slices.ContainsFunc(used, func(u versions.Status) bool { return u.Harness == v.Harness })
+		})
+	}
+	jobs := installs{f: f, host: host, m: m, of: map[string]*install{}}
 	open := ui.NewSignal(false)
-	ui.Show(func() bool { return len(all()) > 0 }, func() {
+	ui.Show(func() bool { return len(all())+len(more()) > 0 }, func() {
 		forms.Fact("Versions", func() {
 			co := ui.CollapsibleBase(open)
-			line := func() string { t, _ := versionsLine(all(), call.Busy.Get()); return t }
+			line := func() string {
+				for _, v := range slices.Concat(all(), more()) {
+					if j := jobs.get(v); v.Doing != "" || j.call.Busy.Get() {
+						return v.Label + ": " + j.text(v)
+					}
+				}
+				t, _ := versionsLine(all(), call.Busy.Get())
+				return t
+			}
 			co.Trigger.Label("Versions on "+where(host)).Style(kit.Row, s.Gap(6), s.MaxWidth(s.Percent(100)), s.Radius(6), s.AlignSelf(s.Start), s.Hover(s.Underline(true))).Children(func() {
 				ui.Text(line).Role(ui.RoleStatus).Style(kit.One, s.Dynamic(func() s.Attr {
 					if _, bad := versionsLine(all(), call.Busy.Get()); bad {
@@ -43,7 +61,8 @@ func (f *feature) versions(host string, m *forms.Machine) {
 			})
 			co.Panel(func(p ui.Element) {
 				p.Style(kit.Wide, s.Align(s.Start), s.Gap(4), s.Padding(4, 0, 0, 0))
-				f.versionList(host, m, all, call)
+				f.versionList(host, m, all, call, &jobs)
+				f.moreList(host, m, more, &jobs)
 			})
 			ui.Show(func() bool { return !open.Get() }, func() { kit.ErrorBox(call.Err.Get) })
 		})
@@ -89,22 +108,26 @@ func versionsLine(all []versions.Status, busy bool) (text string, bad bool) {
 	case len(unseen) > 0:
 		return say(unseen, "not looked at yet"), false
 	}
+	if len(all) == 0 {
+		return "nothing in use yet", false
+	}
 	return kit.Plural(len(all), "program") + ", up to date", false
 }
 
-func (f *feature) versionList(host string, m *forms.Machine, all func() []versions.Status, call *app.Call) {
+func (f *feature) versionList(host string, m *forms.Machine, all func() []versions.Status, call *app.Call, jobs *installs) {
 	ui.For(all, func(v versions.Status) string {
-		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ")
+		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable)
 	}, func(v versions.Status) {
+		job := jobs.get(v)
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
 			if len(v.Choices) == 0 { // an agentyard that can't keep one
 				ui.Text(v.Label + " " + harness.Plain(v.Version))
 			} else {
 				ui.Text(v.Label).Style(s.Width(110), s.Margin(7, 0, 0, 0))
-				f.version(host, v, m)
+				f.version(host, v, m, job)
 			}
 			ui.Dynamic(func() {
-				text, look, top := v.Text(), kit.Muted, float32(0)
+				text, look, top := job.text(v), kit.Muted, float32(0)
 				if len(v.Choices) > 0 {
 					top = 7 // beside the menu's text
 				}
@@ -119,8 +142,16 @@ func (f *feature) versionList(host string, m *forms.Machine, all func() []versio
 					kit.Tip(t, v.Failed.Why, "")
 				}
 			})
+			if v.Removable {
+				job.remove(v)
+			}
+			kit.ErrorBox(job.call.Err.Get)
 		})
 	})
+	ui.Show(func() bool { return len(all()) > 0 }, func() { f.checkNow(host, m, call) })
+}
+
+func (f *feature) checkNow(host string, m *forms.Machine, call *app.Call) {
 	b := kit.BusyButton(kit.Outline, kit.XS, icon.Update, "Check now", call.Busy, func() {
 		call.Run(func() error { _, err := f.a.Core.CheckVersions(host); return err }, func() { m.Reload() })
 	})
@@ -129,8 +160,111 @@ func (f *feature) versionList(host string, m *forms.Machine, all func() []versio
 	kit.ErrorBox(call.Err.Get)
 }
 
-// version is the menu of the versions that agents can use.
-func (f *feature) version(host string, v versions.Status, m *forms.Machine) {
+// moreList is what else the machine can have.
+func (f *feature) moreList(host string, m *forms.Machine, more func() []versions.Status, jobs *installs) {
+	ui.Show(func() bool { return len(more()) > 0 }, func() {
+		ui.Text("Not used by an agent here").Style(kit.Small, s.Margin(8, 0, 0, 0))
+	})
+	ui.For(more, func(v versions.Status) string {
+		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ")
+	}, func(v versions.Status) {
+		job := jobs.get(v)
+		ours := v.State == versions.Idle && !v.Removable // setup's: it's there already
+		ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
+			ui.Text(v.Label).Style(s.Width(110), s.Margin(7, 0, 0, 0))
+			if ours {
+				f.version(host, v, m, job)
+			} else {
+				ui.Column().Style(s.Width(230)).Children(func() {
+					kit.Select(job.pick, v.Label+"'s version on "+where(host), func() []kit.Option {
+						out := []kit.Option{{Label: "Newest that works"}}
+						for _, c := range v.Choices {
+							out = append(out, kit.Option{Value: c, Label: "Stay on " + harness.Plain(c)})
+						}
+						return out
+					})
+				})
+			}
+			ui.Text(func() string { return job.text(v) }).Role(ui.RoleStatus).Style(kit.Muted, kit.Grow, s.MinWidth(120), s.Margin(7, 0, 0, 0), s.MaxLines(4)).Selectable()
+			if v.State == versions.Absent || v.Removable {
+				do, tip := "Install", "Downloads and checks it now, so a first agent starts sooner, and keeps it up to date. What goes inside a sandbox is still made at that agent's first start."
+				if v.Removable {
+					do, tip = "Keep ready", "Keeps it up to date though no agent uses it, so the next one starts sooner."
+				}
+				kit.Tip(kit.BusyButton(kit.Outline, kit.XS, icon.ArrowDown, do, job.call.Busy, func() { job.install(v, job.pick.Peek(), nil) }).
+					Label(do+" "+v.Label+" on "+where(host)).Style(s.Margin(5, 0, 0, 0)), tip, "")
+			}
+			if v.Removable {
+				job.remove(v)
+			}
+			kit.ErrorBox(job.call.Err.Get)
+		})
+	})
+}
+
+// installs are the installs and removals asked for here, kept while the
+// list's rows come and go.
+type installs struct {
+	f    *feature
+	host string
+	m    *forms.Machine
+	of   map[string]*install
+}
+
+type install struct {
+	in   *installs
+	call *app.Call
+	pick *ui.Signal[string] // the version to install
+	line *ui.Signal[string] // how far it is
+}
+
+func (in *installs) get(v versions.Status) *install {
+	j := in.of[v.Harness]
+	if j == nil {
+		pick := ""
+		if v.Kept {
+			pick = v.Version
+		}
+		j = &install{in: in, call: in.f.a.NewCall(), pick: ui.NewSignal(pick), line: ui.NewSignal("")}
+		in.of[v.Harness] = j
+	}
+	return j
+}
+
+func (j *install) text(v versions.Status) string {
+	if line := j.line.Get(); j.call.Busy.Get() && line != "" {
+		return line
+	}
+	return v.Text()
+}
+
+func (j *install) install(v versions.Status, version string, failed func()) {
+	a := j.in.f.a
+	if j.call.Busy.Peek() {
+		return
+	}
+	j.line.Set("installing")
+	j.call.Run(func() error {
+		err := a.Core.InstallVersion(j.in.host, v.Harness, version, func(line string) { a.Post(func() { j.line.Set(line) }) })
+		if err != nil && failed != nil {
+			a.Post(failed)
+		}
+		return err
+	}, j.in.m.Reload)
+}
+
+// remove is the button that takes v off the machine.
+func (j *install) remove(v versions.Status) {
+	b := kit.IconButton(kit.XS, icon.Trash2, "Remove "+v.Label+" from "+where(j.in.host), "", func() {
+		j.line.Set("removing")
+		j.call.Run(func() error { return j.in.f.a.Core.RemoveVersion(j.in.host, v.Harness) }, j.in.m.Reload)
+	})
+	b.Disabled(j.call.Busy).Style(s.Margin(5, 0, 0, 0))
+}
+
+// version is the menu of the versions that agents can use. One that no agent
+// uses yet is installed when it's chosen.
+func (f *feature) version(host string, v versions.Status, m *forms.Machine, job *install) {
 	call := f.a.NewCall()
 	now := func() string {
 		if v.Kept {
@@ -141,6 +275,10 @@ func (f *feature) version(host string, v versions.Status, m *forms.Machine) {
 	pick := ui.NewSignal(now())
 	ui.Watch(pick.Get, func(to, _ string) {
 		if to == now() {
+			return
+		}
+		if v.Removable {
+			job.install(v, to, func() { pick.Set(now()) })
 			return
 		}
 		call.Run(func() error {

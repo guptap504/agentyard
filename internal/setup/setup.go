@@ -38,7 +38,7 @@ import (
 // The pins: what this agentyard was tested against. A new pin is a new
 // install (the old one stays until agentyard clean).
 const (
-	SmolvmVersion = "1.45.1"
+	SmolvmVersion = "1.46.4"
 	RexVersion    = "1.0.1"
 )
 
@@ -52,11 +52,11 @@ type asset struct {
 // smolvmAssets are smolvm's release tarballs, by GOOS/GOARCH (the SHA-256s
 // from the release's checksums.sha256).
 var smolvmAssets = map[string]asset{
-	"darwin/arm64": {smolvmURL(SmolvmVersion, "darwin/arm64"), "585f411a30c39bbaa7bc918608050307a1116cf80fb8ad06f21056b61d6c047e", 48354783},
-	"linux/arm64":  {smolvmURL(SmolvmVersion, "linux/arm64"), "f8f453c5aebadf64f65b533ff0657cae81c5dcf41e998ee852d9720c2763491b", 57156069},
-	"linux/amd64":  {smolvmURL(SmolvmVersion, "linux/amd64"), "358ec05f60c112beecfa13fa715eaedb638c5f9c2556b18f9c1f417e84d76999", 59833021},
+	"darwin/arm64": {smolvmURL(SmolvmVersion, "darwin/arm64"), "f95d6736083b109c74090432dc6322e035e4c28b6bbd0addf40b7d0f0b5548ce", 48855680},
+	"linux/arm64":  {smolvmURL(SmolvmVersion, "linux/arm64"), "e21936ce861787d7b82d72151e7eac74bdddf829a69abd30e1f4820463f5ebc6", 57618677},
+	"linux/amd64":  {smolvmURL(SmolvmVersion, "linux/amd64"), "598dff501b451e143ce98d59f8d982a543183c65a546865d09f091c82cf7f671", 60248731},
 	// A zip: smolvm.exe with its DLLs, guest root and disk templates.
-	"windows/amd64": {smolvmURL(SmolvmVersion, "windows/amd64"), "03cc2dc909a471e875d47ddf52301106056577dad9406b57f2bf20ec55ff2855", 47884520},
+	"windows/amd64": {smolvmURL(SmolvmVersion, "windows/amd64"), "4c7d5e57416d51ca13d226edfc2159c4df99a3b59dd627966a2030abbf4b3416", 48123513},
 }
 
 // rexAssets are Superlogical's own packages: the zip of the build "latest"

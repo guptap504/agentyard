@@ -175,6 +175,12 @@ type Backend interface {
 	// use, now: its own binary with the user's own login there. Its
 	// default isn't in them.
 	Models(ctx context.Context, host, harness string) ([]Choice, error)
+	// InstallVersion gets version ("": the newest that works) of harness,
+	// one of host's Machine.Available, before an agent needs it, and returns
+	// once it's there: until then Available says how far it is.
+	// RemoveVersion removes one that no agent uses (Status.Removable).
+	InstallVersion(ctx context.Context, host, harness, version string) error
+	RemoveVersion(ctx context.Context, host, harness string) error
 	// CheckVersions has host ("" = this machine) look for newer versions of
 	// its agents' harnesses now, and try them: Machine.Versions says how
 	// that goes.
@@ -352,6 +358,9 @@ type Machine struct {
 	// Versions are the harnesses' that its agents have (nil from an older
 	// agentyard).
 	Versions []versions.Status
+	// Available are the others that it can have, installed or not (nil from
+	// an older agentyard).
+	Available []versions.Status
 }
 
 // Sandbox is one isolation level (spec isolation: vm, gvisor or none).

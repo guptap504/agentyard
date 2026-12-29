@@ -31,3 +31,23 @@ func TestNotTriedIsNoFailure(t *testing.T) {
 		t.Errorf("left %v", left)
 	}
 }
+
+// smolvm on Windows names the pack t.exe.smolmachine; elsewhere it's right
+// already.
+func TestPackedName(t *testing.T) {
+	for _, name := range []string{"t.exe.smolmachine", "t.smolmachine"} {
+		c := &try{dir: t.TempDir()}
+		if err := os.WriteFile(c.at(name), []byte("pack"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.packed(); err != nil {
+			t.Error(err)
+		}
+		if b, err := os.ReadFile(c.at("t.smolmachine")); err != nil || string(b) != "pack" {
+			t.Errorf("%s: %q %v", name, b, err)
+		}
+	}
+	if limitOn("windows") <= 3*stepIn || limitOn("darwin") != stepIn {
+		t.Error("no time to try a stuck step again")
+	}
+}

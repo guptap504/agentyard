@@ -100,6 +100,9 @@ type CLI struct {
 	Home string
 	// Env is what smolvm runs with; nil is this process's environment.
 	Env []string
+	// Try, if set, is how long a start or a pack may take before it counts as
+	// stuck, where that's tried again (Windows).
+	Try time.Duration
 	// Run replaces the real process runner in tests.
 	Run Runner
 	// Disk, if set, is the free-space preflight Create runs first: too
@@ -245,6 +248,7 @@ func (c *CLI) exec(ctx context.Context, args []string, stdin []byte) ([]byte, []
 	packs := len(args) > 1 && args[0] == "pack" && args[1] == "create"
 	var err error
 	if packs {
+		cmd.Env = packEnv(runtime.GOOS, cmd.Environ())
 		err = sys.RunWhole(cmd)
 	} else {
 		err = cmd.Run()
@@ -400,7 +404,7 @@ func (c *CLI) Command(ctx context.Context, argv []string) ([]byte, error) {
 	case argv[1] == "machine" && argv[2] == "start":
 		return c.startTemplate(ctx, argv[1:], flagValue(argv, "--name"))
 	case argv[1] == "pack" && argv[2] == "create":
-		return c.again(ctx, packTries, "packing the template", argv[1:], nil)
+		return c.again(ctx, c.tries(packTries), "packing the template", argv[1:], nil)
 	}
 	return c.run(ctx, 2, argv[1:], nil)
 }
@@ -503,7 +507,7 @@ func (c *CLI) ensureMountDirs(argv []string) error {
 // longer than startTries fails, with what smolvm said last, and is stopped, so
 // that the next start is a whole one.
 func (c *CLI) Start(ctx context.Context, name string) error {
-	_, err := c.again(ctx, startTries, "starting the microVM "+name, []string{"machine", "start", "--name", name}, func() error {
+	_, err := c.again(ctx, c.tries(startTries), "starting the microVM "+name, []string{"machine", "start", "--name", name}, func() error {
 		kctx, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
 		return c.Stop(kctx, name)

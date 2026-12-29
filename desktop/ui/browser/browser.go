@@ -45,7 +45,7 @@ func with(a *app.App, c clock) app.Feature {
 	return app.Feature{
 		Name: "browser",
 		Panes: map[app.Pane]app.PaneOf{app.Browser: {
-			Title: "Browser", About: "web pages beside the agent, with tabs and folders of their own", Words: "web internet page chromium chrome url site tabs", Icon: icon.Globe,
+			Title: "Browser", Words: "web internet page chromium chrome url site tabs", Icon: icon.Globe,
 			View: b.view, Focus: b.focus, Do: b.do, MayClose: b.mayClose,
 			Missing: func() bool { return errors.Is(a.Engine().Ready(), app.ErrNoBrowser) },
 		}},

@@ -204,6 +204,8 @@ func (p *page) hear(ev wire.Event) {
 		p.view.pointer(ev.Cursor)
 	case wire.Composed:
 		p.view.boxes = ev.Boxes
+	case wire.Edge:
+		p.view.edge()
 	case wire.Found:
 		if o.OnFind != nil && p.find != "" {
 			o.OnFind(app.TermFind{Query: p.find, Active: ev.Active, Count: ev.Count, Searching: !ev.Done})

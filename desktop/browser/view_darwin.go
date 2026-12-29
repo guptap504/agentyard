@@ -69,11 +69,12 @@ type view struct {
 	inside   bool              // the pointer is over the page
 	cursor   int               // the page's
 	rest     point             // of scrolling, less than a point
-	boxes    []wire.Box        // of what's being composed
-	at       point             // of the last right click, in the window's page area
-	typing   *typing           // in keyDown:
-	marked   string            // what an input method is composing
-	chosen   span              // in marked
+	swipe    swipe
+	boxes    []wire.Box // of what's being composed
+	at       point      // of the last right click, in the window's page area
+	typing   *typing    // in keyDown:
+	marked   string     // what an input method is composing
+	chosen   span       // in marked
 }
 
 // typing is what an input method made of a key.
@@ -144,6 +145,7 @@ func (v *view) close() {
 	}
 	v.p = nil
 	v.blank()
+	v.unswipe()
 	delete(views, v.v)
 	send(send(class("NSNotificationCenter"), "defaultCenter"), "removeObserver:", v.v)
 	if v.link != 0 {
@@ -490,6 +492,9 @@ func (v *view) button(n int, down bool) func(ev id) {
 }
 
 func (v *view) wheel(ev id) {
+	if v.swiped(ev) {
+		return
+	}
 	k := v.mouse(wire.Wheel, ev)
 	d := point{objc.Send[float64](ev, sel("scrollingDeltaX")), objc.Send[float64](ev, sel("scrollingDeltaY"))}
 	if objc.Send[bool](ev, sel("hasPreciseScrollingDeltas")) {
@@ -748,6 +753,9 @@ func register() {
 		}),
 		on("mouseDragged:", drags), on("rightMouseDragged:", drags), on("otherMouseDragged:", drags),
 		on("scrollWheel:", func(v *view, ev id) { v.wheel(ev) }),
+		on("magnifyWithEvent:", func(v *view, ev id) { v.pinched(ev) }),
+		on("smartMagnifyWithEvent:", func(v *view, ev id) { v.p.send(v.mouse(wire.Magnify, ev)) }),
+		on("swipeWithEvent:", func(v *view, ev id) { v.travel(objc.Send[float64](ev, sel("deltaX"))) }), // three fingers
 		on("keyDown:", func(v *view, ev id) { v.keyDown(ev) }),
 		on("keyUp:", func(v *view, ev id) { v.p.send(v.key(ev, false)) }),
 		on("flagsChanged:", func(v *view, ev id) {

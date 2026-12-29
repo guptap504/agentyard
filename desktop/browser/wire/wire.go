@@ -29,7 +29,7 @@ type Command struct {
 	Mods   uint32  `json:",omitempty"` // CEF's flags; key has them too
 	Button int     `json:",omitempty"` // 0 left, 1 middle, 2 right
 	Clicks int     `json:",omitempty"`
-	Zoom   float64 `json:",omitempty"` // zoom: 1 is as made
+	Zoom   float64 `json:",omitempty"` // zoom: 1 is as made. pinch: by how much since the last
 
 	// key: Char and Plain are what it types, with and without modifiers.
 	Native int    `json:",omitempty"`
@@ -51,7 +51,7 @@ type Command struct {
 	Files  []string `json:",omitempty"`
 
 	// On: a button or key is down, a page is shown or has the keyboard, an
-	// answer is yes, the look is dark. Back: find and reload the other way.
+	// answer is yes, the look is dark, fingers pinch. Back: find and reload the other way.
 	On   bool `json:",omitempty"`
 	Back bool `json:",omitempty"`
 }
@@ -68,6 +68,8 @@ const (
 	Leave    = "leave"
 	Click    = "click"
 	Wheel    = "wheel"
+	Pinch    = "pinch"
+	Magnify  = "magnify" // a double tap with two fingers
 	Key      = "key"
 	Compose  = "compose"
 	Commit   = "commit"
@@ -138,6 +140,7 @@ const (
 	Menu       = "menu"
 	Downloaded = "download"
 	Composed   = "composed"
+	Edge       = "edge" // nothing scrolls on to the side the wheel turned to
 	Told       = "told" // what tool gave: Text is its result, or with Kind "error" that
 )
 

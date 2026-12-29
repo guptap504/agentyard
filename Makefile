@@ -74,7 +74,7 @@ canvas-check: canvas
 # desktop, and CEF as FRAMEWORK=<Chromium Embedded Framework.framework>.
 browser-check: desktop
 	cd desktop && CGO_ENABLED=0 go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check
-	@d=$$(mktemp -d); for p in links text rest; do mkdir -p $$d/$$p; \
+	@d=$$(mktemp -d); for p in links text rest gestures; do mkdir -p $$d/$$p; \
 	  (CHECK_PART=$$p bin/browser-check bin/agentyard-browser "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & done; wait; \
 	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
 

@@ -190,18 +190,13 @@ func drag(url string) {
 	time.Sleep(3 * time.Second)
 	held := true
 	do(func() { // as AppKit says in a drag
-		oc := dlopen("/usr/lib/libobjc.A.dylib")
-		replace, _ := purego.Dlsym(oc, "class_replaceMethod")
-		meta, _ := purego.Dlsym(oc, "object_getClass")
-		events, _, _ := purego.SyscallN(meta, uintptr(class("NSEvent")))
-		button := objc.NewIMP(func(id, objc.SEL) uint {
+		always("NSEvent", true, "pressedMouseButtons", "Q@:", func(id, objc.SEL) uint {
 			if held {
 				return 1
 			}
 			return 0
 		})
-		purego.SyscallN(replace, events, uintptr(sel("pressedMouseButtons")), uintptr(button), uintptr(unsafe.Pointer(&[]byte("Q@:\x00")[0])))
-		purego.SyscallN(replace, uintptr(class("NSView")), uintptr(sel("inLiveResize")), uintptr(objc.NewIMP(func(id, objc.SEL) bool { return held })), uintptr(unsafe.Pointer(&[]byte("B@:\x00")[0])))
+		always("NSView", false, "inLiveResize", "B@:", func(id, objc.SEL) bool { return held })
 	})
 	const steps = 180
 	var room, off, gaps []float64

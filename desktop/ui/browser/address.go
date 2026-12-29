@@ -56,9 +56,11 @@ func address(text string) string {
 }
 
 // search asks the search engine for a text.
-func search(text string) string {
-	return "https://www.google.com/search?q=" + url.QueryEscape(text)
-}
+func search(text string) string { return searchAt + url.QueryEscape(text) }
+
+const searchAt = "https://www.google.com/search?q="
+
+func searches(url string) bool { return strings.HasPrefix(url, searchAt) }
 
 // web says that a text is a whole address of the web's.
 func web(raw string) bool {

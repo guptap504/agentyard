@@ -48,7 +48,7 @@ const (
 type files struct {
 	dir  string // "" keeps nothing
 	mu   sync.Mutex
-	done map[string]int // the write each file is at
+	done map[string]int // the write each file is at, by its path
 }
 
 func openFiles(dir string) *files {
@@ -61,7 +61,7 @@ func openFiles(dir string) *files {
 
 // The names of the files; the prefix keeps an agent called con apart from
 // Windows' device.
-const prefix, suffix = "tabs-", ".json"
+const prefix, suffix, damaged = "tabs-", ".json", ".damaged"
 
 // file is an agent's: its address, with what a file's name can't have
 // written as %XX.
@@ -80,62 +80,84 @@ func (f *files) file(agent string) string {
 // read is what an agent's file has; nothing when it has none. One that can't
 // be read is put aside, not written over.
 func (f *files) read(agent string) saved {
-	none := saved{Shown: -1}
-	if f.dir == "" {
-		return none
+	if v, ok := load(f, f.file(agent), func(v saved) bool { return v.Agent == agent }); ok {
+		return v
 	}
-	name := f.file(agent)
+	return saved{Shown: -1}
+}
+
+// history is what the history's file has.
+func (f *files) history() savedHistory {
+	v, _ := load(f, f.past(), func(savedHistory) bool { return true })
+	return v
+}
+
+func (f *files) past() string { return filepath.Join(f.dir, "history"+suffix) }
+
+func load[T any](f *files, name string, good func(T) bool) (v T, ok bool) {
+	var none T
+	if f.dir == "" {
+		return none, false
+	}
 	info, err := os.Lstat(name)
 	if err != nil || !info.Mode().IsRegular() {
-		return none
+		return none, false
 	}
-	var v saved
 	if info.Size() <= maxFile {
 		b, err := sys.ReadAtomic(name)
 		if err != nil {
-			return none
+			return none, false
 		}
-		if json.Unmarshal(b, &v) == nil && v.Agent == agent {
-			return v
+		if json.Unmarshal(b, &v) == nil && good(v) {
+			return v, true
 		}
 	}
-	_ = os.Rename(name, name+".damaged")
-	return none
+	_ = os.Rename(name, name+damaged)
+	return none, false
 }
 
 // write keeps an agent's tabs, unless a later write (n) was there first.
-func (f *files) write(agent string, n int, v saved) error {
-	if f.dir == "" {
-		return nil
-	}
-	b, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return f.put(agent, n, func(name string) error { return sys.WriteAtomic(name, b, 0o600) })
-}
+func (f *files) write(agent string, n int, v saved) error { return f.put(f.file(agent), n, v) }
 
 // remove deletes an agent's file.
-func (f *files) remove(agent string, n int) error {
+func (f *files) remove(agent string, n int) error { return f.put(f.file(agent), n, nil) }
+
+// keep keeps the history. An empty one has no file, nor one put aside.
+func (f *files) keep(n int, v savedHistory) error {
+	if len(v.Pages) == 0 {
+		if f.dir != "" {
+			_ = os.Remove(f.past() + damaged)
+		}
+		return f.put(f.past(), n, nil)
+	}
+	return f.put(f.past(), n, v)
+}
+
+// put writes a file, or deletes it if v is nil.
+func (f *files) put(name string, n int, v any) error {
 	if f.dir == "" {
 		return nil
 	}
-	return f.put(agent, n, func(name string) error {
-		if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	var b []byte
+	if v != nil {
+		var err error
+		if b, err = json.Marshal(v); err != nil {
 			return err
 		}
-		return nil
-	})
-}
-
-func (f *files) put(agent string, n int, fn func(name string) error) error {
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if n < f.done[agent] {
+	if n < f.done[name] {
 		return nil
 	}
-	f.done[agent] = n
-	return fn(f.file(agent))
+	f.done[name] = n
+	if v != nil {
+		return sys.WriteAtomic(name, b, 0o600)
+	}
+	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // agents are those that have a file.

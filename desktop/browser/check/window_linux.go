@@ -49,8 +49,15 @@ func pressed(p app.Page, x, y float64, button int, flags uint) {
 }
 
 func click(p app.Page, x, y float64, flags uint) { pressed(p, x, y, 0, flags) }
-func rightClick(p app.Page, x, y float64)        { pressed(p, x, y, 1, 0) }
-func hover(p app.Page, x, y float64)             { do(func() { viewOf(p).Hover(x, y) }) }
+
+// tap can't be here: no window of a program's own takes input that it makes.
+// What's in front of a drawn page is found as on Windows.
+func tap(app.Page, float64, float64) {}
+
+const canTap = false
+
+func rightClick(p app.Page, x, y float64) { pressed(p, x, y, 1, 0) }
+func hover(p app.Page, x, y float64)      { do(func() { viewOf(p).Hover(x, y) }) }
 
 type named struct {
 	key  ui.Key

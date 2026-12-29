@@ -60,6 +60,11 @@ type tab struct {
 	gone *ui.Signal[string] // why the page on screen ended
 	zoom *ui.Signal[float64]
 	asks *ui.Signal[bool] // its page waits for an answer
+
+	// For the history (history.go):
+	noted app.PageState // the last that's in it, its address and title
+	typed bool          // the user typed the address it's on its way to
+	went  bool          // it loaded something since
 }
 
 type folder struct {
@@ -166,6 +171,7 @@ func (s *tabs) read(v saved) {
 			f = folders[x.Folder-1]
 		}
 		t := s.newTab(app.PageState{URL: x.URL, Title: calm(x.Title)}, f)
+		t.noted = t.at.Peek()
 		if png := v.Icons[x.Icon]; x.Icon != "" && len(png) > 0 && len(png) <= maxIcon {
 			if _, ok := pictures[x.Icon]; !ok {
 				pictures[x.Icon], _ = ui.DecodeBitmapScaled(png, 32)
@@ -449,6 +455,7 @@ func (s *tabs) reopen() {
 		x.folder = nil
 	}
 	t := s.newTab(x.at, x.folder)
+	t.noted = x.at
 	t.picture(x.png)
 	all := s.all.Peek()
 	s.all.Set(slices.Insert(slices.Clone(all), min(x.place, len(all)), t))
@@ -459,6 +466,7 @@ func (s *tabs) reopen() {
 func (s *tabs) copyOf(t *tab) {
 	at := t.at.Peek()
 	n := s.newTab(app.PageState{URL: at.URL, Title: at.Title}, t.folder.Peek())
+	n.noted = n.at.Peek()
 	n.icon.Set(t.icon.Peek())
 	n.png = t.png
 	n.zoom.Set(t.zoom.Peek())

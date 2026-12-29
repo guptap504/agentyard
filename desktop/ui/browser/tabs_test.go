@@ -90,7 +90,7 @@ func (r *rig) menu(name string, path ...string) {
 
 func (r *rig) address() string {
 	r.T.Helper()
-	x, ok := r.AccessByRole(ui.RoleTextField, "Address or search")
+	x, ok := r.AccessByRole(ui.RoleComboBox, "Address or search")
 	if !ok {
 		r.T.Fatal("no address field")
 	}
@@ -624,7 +624,7 @@ func TestPaneClosed(t *testing.T) {
 	r.App.CloseTab("web", app.Tab{Pane: app.Browser})
 	r.Settle()
 	r.loaded()
-	if len(r.waits) != 1 { // the file's
+	if len(r.waits) != 2 { // the tabs' file's, and the history's
 		t.Errorf("%d timers", len(r.waits))
 	}
 	for _, x := range p {
@@ -735,11 +735,13 @@ func TestRestart(t *testing.T) {
 	r.clickRow("C")
 	r.Click("Hide the tabs")
 	r.Pass(2 * time.Second)
-	if len(files()) != 1 {
+	if len(files()) != 2 { // the tabs, and the history
 		t.Fatalf("files %q", files())
 	}
-	if i, err := os.Stat(files()[0]); err != nil || runtime.GOOS != "windows" && i.Mode().Perm() != 0o600 {
-		t.Errorf("%v %v", i.Mode(), err)
+	for _, f := range files() {
+		if i, err := os.Stat(f); err != nil || runtime.GOOS != "windows" && i.Mode().Perm() != 0o600 {
+			t.Errorf("%v %v", i.Mode(), err)
+		}
 	}
 	r.App.Quitting(false)
 

@@ -308,6 +308,7 @@ func (x *page) state(at app.PageState) {
 		return
 	}
 	t.at.Set(at)
+	t.note(at)
 	if at.URL != was.URL || at.Title != was.Title {
 		t.s.save()
 	}

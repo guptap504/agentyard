@@ -38,12 +38,12 @@ func TextArea(v *ui.Signal[string], label, placeholder string, rows int) ui.Elem
 func SearchField(v *ui.Signal[string], label, placeholder string) ui.Element {
 	return ui.Row().Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(10), s.Background(AccentHalf)).Children(func() {
 		ui.Icon(icon.Search).Style(I16, Muted)
-		ui.TextInput(v).Label(label).Placeholder(placeholder).Style(bareInput)
+		ui.TextInput(v).Label(label).Placeholder(placeholder).Style(BareInput)
 	})
 }
 
-// bareInput is a field inside something that has the look of one.
-var bareInput = s.Of(Grow, s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(14), s.PlaceholderColor(s.Palette.TextMuted), s.Padding(0))
+// BareInput is a field inside something that has the look of one.
+var BareInput = s.Of(Grow, s.BorderWidth(0), s.Background(s.Transparent), s.FontSize(14), s.PlaceholderColor(s.Palette.TextMuted), s.Padding(0))
 
 // Field is a row of a form: its name on the left; the control, and under it
 // a hint, an error in its place, or why it doesn't apply.
@@ -135,6 +135,10 @@ type Option struct {
 
 var popShadow = s.Shadow(s.BoxShadow{Y: 4, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, 0.1)}, s.BoxShadow{Y: 2, Blur: 4, Spread: -2, Color: s.RGBA(0, 0, 0, 0.1)})
 var popLook = s.Of(s.Background(Popover), s.BorderWidth(1), s.BorderColor(Ring), s.Radius(10), popShadow, s.FontSize(14), s.TextColor(s.Palette.Text))
+
+// Suggestions is the look of a list under a field, of what may be meant.
+var Suggestions = s.Of(popLook, s.Padding(4), s.MaxHeight(360), s.Overflow(s.Scroll))
+
 var optionLook = s.Of(Row, s.Align(s.Start), Wide, s.Gap(8), s.Padding(6, 8), s.Radius(8), s.FontSize(14))
 
 func optionBody(o Option, chosen func() bool) {
@@ -373,7 +377,7 @@ func (c Chips) Show() ui.Element {
 				})
 			})
 			in := ui.TextInput(text)
-			in.Label(c.Label).Style(bareInput, s.MinWidth(112), Mono, s.FontSize(12), s.Height(20))
+			in.Label(c.Label).Style(BareInput, s.MinWidth(112), Mono, s.FontSize(12), s.Height(20))
 			in.Placeholder(func() string {
 				if len(c.Values.Get()) > 0 {
 					return ""

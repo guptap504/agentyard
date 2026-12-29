@@ -133,6 +133,12 @@ func click(p app.Page, x, y float64, flags uint) {
 	})
 }
 
+// tap clicks where a point of the page is, on whatever is in front there: as
+// click does, by a message to the window.
+func tap(p app.Page, x, y float64) { click(p, x, y, 0) }
+
+const canTap = true
+
 func rightClick(p app.Page, x, y float64) {
 	do(func() {
 		tell(content(), rightDown, 2, at(p, x, y))

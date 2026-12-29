@@ -137,12 +137,17 @@ jobs:
           Get-CimInstance Win32_VideoController | ForEach-Object { "screen: $($_.Name) $($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution)" }
           "session $((Get-Process -Id $PID).SessionId), interactive $([Environment]::UserInteractive)"
 
+      # Not in Git's bash: its tar takes C: for another computer.
       - name: Build
+        shell: pwsh
         run: |
-          mkdir -p bin pics
-          (cd desktop && go run ./packaging browser ../bin)
-          (cd desktop && go build -trimpath -tags e2e -o ../bin/browser-check.exe ./browser/check)
-          ls -la bin
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          $env:Path = "$env:SystemRoot\System32;$env:Path"
+          New-Item -ItemType Directory -Force bin, pics | Out-Null
+          cd desktop
+          go run ./packaging browser ../bin
+          go build -trimpath -tags e2e -o ../bin/browser-check.exe ./browser/check
+          Get-ChildItem ../bin
 
       - name: Install Chromium as the app does
         run: |

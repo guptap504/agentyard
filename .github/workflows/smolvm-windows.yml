@@ -58,7 +58,7 @@ jobs:
             want=$(gh api repos/smol-machines/smolvm/releases/tags/v$v --jq ".assets[]|select(.name==\"$f\")|.digest")
             curl -fsSL -o bin/$f https://github.com/smol-machines/smolvm/releases/download/v$v/$f
             echo "${want#sha256:}  bin/$f" | sha256sum -c -
-            unzip -q bin/$f -d bin/smolvm-$v
+            mkdir bin/smolvm-$v; /c/Windows/System32/tar.exe -xf bin/$f -C bin/smolvm-$v
           done
           exe() { echo "$(pwd -W)/$(find bin/smolvm-$1 -name smolvm.exe | head -1)"; }
           "$(exe $NEW)" --version

@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/broker"
@@ -48,7 +49,7 @@ func TestBrowseInTheApp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hub := &progress.Hub{}
-	d := &Daemon{ctx: ctx, hub: hub, o: Options{Dir: state, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler)}
+	d := &Daemon{ctx: ctx, hub: hub, o: Options{Dir: state, UserHome: "/home/me"}, quit: func() {}, started: time.Now().Add(-appBack), log: slog.New(slog.DiscardHandler)}
 	d.Broker, err = broker.New(broker.Config{Dir: state, Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: tpl, Harness: &fake.Harness{}, Progress: hub, Browse: d.doBrowse})
 	if err != nil {
 		t.Fatal(err)
@@ -154,4 +155,41 @@ func TestBrowseInTheApp(t *testing.T) {
 	refused("api", wire.MethodBrowserRun, `{"script":"hang"}`, "the agentyard app was closed")
 	<-done
 	refused("api", wire.MethodBrowserRead, ``, "no agentyard app with a browser is open")
+}
+
+// A daemon that took another's place waits for the app that was open, which
+// is on its way; not for long, and not once the agent gives up.
+func TestBrowseAfterARestart(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := &Daemon{ctx: t.Context(), started: time.Now()}
+		ask := func(ctx context.Context) (string, time.Duration, error) {
+			begin := time.Now()
+			a, err := d.doBrowse(ctx, wire.BrowseCall{Agent: "free", Method: wire.MethodBrowserRead, Any: true, Proxy: "none"})
+			return a.Text, time.Since(begin), err
+		}
+		if _, took, err := ask(t.Context()); err == nil || !strings.Contains(err.Error(), "ask the user to open it") || took < appBack || took > appBack+time.Second {
+			t.Errorf("with no app: %v after %s", err, took)
+		}
+		if _, took, err := ask(t.Context()); err == nil || took != 0 {
+			t.Errorf("a while after its start: %v after %s", err, took)
+		}
+		d.started = time.Now()
+		short, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		if _, took, err := ask(short); err == nil || took > 2*time.Second {
+			t.Errorf("given up: %v after %s", err, took)
+		}
+		d.started = time.Now()
+		time.AfterFunc(3*time.Second, func() {
+			d.BrowseIn(func(n control.BrowseNews) error {
+				return d.Browsed(wire.BrowseAnswer{ID: n.Call.ID, Text: "a page"})
+			})
+		})
+		if got, took, err := ask(t.Context()); err != nil || got != "a page" || took > 4*time.Second {
+			t.Errorf("once it's back: %q, %v after %s", got, err, took)
+		}
+		for _, px := range d.browse.proxies {
+			px.Close()
+		}
+	})
 }

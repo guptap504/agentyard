@@ -9,7 +9,8 @@
 # made here (which takes an administrator), and uses the user's own home,
 # since Windows gives an app it opens none of this script's environment. It
 # refuses to run where there is an agentyard.
-param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Agent)
+# -Pictures DIR keeps what was on the screen.
+param([Parameter(Mandatory)][string]$Old, [Parameter(Mandatory)][string]$New, [Parameter(Mandatory)][string]$Agent, [string]$Pictures)
 $ErrorActionPreference = 'Stop'
 $Agent = (Resolve-Path $Agent).Path
 $yard = "$env:USERPROFILE\.agentyard"
@@ -26,6 +27,10 @@ $tmp = Join-Path $env:TEMP "agentyard-store-test-$PID"
 New-Item -ItemType Directory $tmp | Out-Null
 $noted = "$env:APPDATA\agentyard-store-test"
 $script:failed = 0
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.Forms, System.Drawing
+if (-not $Pictures) { $Pictures = $tmp }
+New-Item -ItemType Directory -Force $Pictures | Out-Null
+$Pictures = (Resolve-Path $Pictures).Path
 
 function Check([string]$what, $ok) {
   if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:failed++ }
@@ -42,6 +47,50 @@ function Daemon { Pids 'agentyard.exe' $yard ' daemon\s*$' }
 function App { Pids 'agentyard-gui.exe' "$env:ProgramFiles\WindowsApps" '' }
 function Version([string]$exe) { try { "$(& $exe version)" -replace '^agentyard\s+', '' } catch { '' } }
 function Open-App { Start-Process "shell:AppsFolder\$((Get-AppxPackage $name).PackageFamilyName)!App" }
+# The app is used as a screen reader does: by what its things are called.
+function Named([string]$what) {
+  $of = [Windows.Automation.AutomationElement]
+  $mine = New-Object Windows.Automation.PropertyCondition($of::ProcessIdProperty, [int](App))
+  foreach ($w in $of::RootElement.FindAll('Children', $mine)) {
+    foreach ($x in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
+      if ($x.Current.Name -like $what) { $x }
+    }
+  }
+}
+function Press([string]$what, [int]$seconds = 20) {
+  for ($i = 0; $i -lt $seconds; $i++) {
+    foreach ($x in @(try { Named $what } catch { })) {
+      foreach ($how in [Windows.Automation.InvokePattern]::Pattern, [Windows.Automation.SelectionItemPattern]::Pattern) {
+        $p = $null
+        if (-not $x.TryGetCurrentPattern($how, [ref]$p)) { continue }
+        # On its own: what opens a menu ends with the menu.
+        $script:presses += , [powershell]::Create().AddScript('param($p) if ($p.Invoke) { $p.Invoke() } else { $p.Select() }').AddArgument($p)
+        $null = $script:presses[-1].BeginInvoke()
+        Start-Sleep 1
+        return $true
+      }
+    }
+    Start-Sleep 1
+  }
+  "      nothing to press is called '$what'. There are: $(@(try { Named '?*' } catch { "$_" }).ForEach({ $_.Current.Name }) -join ' | ')" | Out-Host
+  return $false
+}
+$script:presses = @()
+# A picture of the screen, and whether much of it is the colour of the agent's page.
+function Shows-Page([string]$name) {
+  $r = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $b = New-Object Drawing.Bitmap $r.Width, $r.Height
+  $g = [Drawing.Graphics]::FromImage($b)
+  $g.CopyFromScreen($r.Location, [Drawing.Point]::Empty, $r.Size)
+  $b.Save("$Pictures\$name.png")
+  $in = 0; $of = 0
+  for ($x = 0; $x -lt $r.Width; $x += 8) { for ($y = 0; $y -lt $r.Height; $y += 8) {
+    $c = $b.GetPixel($x, $y); $of++
+    if ([Math]::Abs($c.R - 255) -lt 16 -and $c.G -lt 16 -and [Math]::Abs($c.B - 170) -lt 16) { $in++ }
+  } }
+  $g.Dispose(); $b.Dispose()
+  return $in -gt $of / 10
+}
 # What the agent reads on a page that it opens in the app's browser.
 function Browse {
   Remove-Item "$noted\page" -ErrorAction SilentlyContinue
@@ -97,12 +146,19 @@ try {
   Check 'and stays' (App)
   Check 'with the daemon that ran' ((Daemon) -eq $daemonPid)
 
-  # The browser: downloaded, checked, and showing an agent's page in the app.
-  & "$Agent\claude.exe" browser
-  Check 'the browser installs' ($LASTEXITCODE -eq 0)
+  # The browser: the app's own button installs it, and an agent's page shows.
+  Check 'the agent has a browser to open' ((Press 'Open proj') -and (Press 'Agent actions') -and (Press 'Open browser'))
+  $null = Shows-Page 'install'
+  Check 'which offers to install Chromium' (Press 'Install')
+  Check 'and does' (Wait-For { Test-Path "$yard\runtime\browser\*\passed" } 400)
+  $null = Shows-Page 'installed'
+  & "$Agent\claude.exe" browser # if the button didn't
+  Check "the daemon says it's installed" ($LASTEXITCODE -eq 0)
   $page = Browse
   Check 'and the app opens a page in it' ($page -match 'six times seven is 42')
   if ($page -notmatch 'six times seven is 42') { $page }
+  Check "it's in the list of tabs" (Press 'Store test*')
+  Check 'and shows in the window' (Wait-For { Shows-Page 'page' } 30)
 
   Add-AppxPackage "$tmp\new.msix" -ForceApplicationShutdown
   $second = Get-AppxPackage $name

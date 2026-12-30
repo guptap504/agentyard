@@ -25,6 +25,11 @@ import (
 // browseWait is how long a call may take: more than the app gives itself.
 const browseWait = 100 * time.Second
 
+// appBack is how long after its start a daemon believes that an app which was
+// open is only on its way back: an app follows a daemon that was replaced
+// within seconds, and one on another computer once its link is up.
+const appBack = 20 * time.Second
+
 type browseHub struct {
 	mu      sync.Mutex
 	apps    []*browseApp // the newest last
@@ -93,6 +98,30 @@ func (d *Daemon) Browsed(a wire.BrowseAnswer) error {
 func (d *Daemon) doBrowse(ctx context.Context, c wire.BrowseCall) (wire.BrowseAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, browseWait)
 	defer cancel()
+	a, err := d.browseAnywhere(ctx, c)
+	for errors.Is(err, link.ErrNoApp) && time.Since(d.started) < appBack && ctx.Err() == nil { // nobody did it, so it can be asked again
+		select {
+		case <-ctx.Done():
+		case <-time.After(200 * time.Millisecond):
+		}
+		a, err = d.browseAnywhere(ctx, c)
+	}
+	switch {
+	case errors.Is(err, link.ErrNoApp):
+		return a, errors.New("no agentyard app with a browser is open on the user's computer, and your browser is in it: ask the user to open it")
+	case errors.Is(err, context.DeadlineExceeded):
+		return a, errors.New("the browser didn't answer in time. browser_read shows the page as it is")
+	case err != nil:
+		return a, err
+	case a.Error != "":
+		return a, errors.New(a.Error)
+	}
+	return a, nil
+}
+
+// browseAnywhere has an app on this machine do a call, or else one on a
+// computer that links to it.
+func (d *Daemon) browseAnywhere(ctx context.Context, c wire.BrowseCall) (wire.BrowseAnswer, error) {
 	a, err := d.browseHere(ctx, c)
 	if errors.Is(err, link.ErrNoApp) {
 		if mgr := d.links.Load(); mgr != nil {
@@ -111,17 +140,7 @@ func (d *Daemon) doBrowse(ctx context.Context, c wire.BrowseCall) (wire.BrowseAn
 			}
 		}
 	}
-	switch {
-	case errors.Is(err, link.ErrNoApp):
-		return a, errors.New("no agentyard app with a browser is open on the user's computer, and your browser is in it: ask the user to open it")
-	case errors.Is(err, context.DeadlineExceeded):
-		return a, errors.New("the browser didn't answer in time. browser_read shows the page as it is")
-	case err != nil:
-		return a, err
-	case a.Error != "":
-		return a, errors.New(a.Error)
-	}
-	return a, nil
+	return a, err
 }
 
 // browseHere has an app that's open on this machine do a call. Its agent may

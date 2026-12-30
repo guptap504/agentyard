@@ -111,7 +111,15 @@ jobs:
           compression-level: 0
 
       - name: Install, update with an agent running, and uninstall
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/store/test.ps1 -Old out/agentyard-store-amd64.msix -New next.msix -Agent files/standin
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File desktop/packaging/windows/store/test.ps1 -Old out/agentyard-store-amd64.msix -New next.msix -Agent files/standin -Pictures pictures
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Signs in to Partner Center with a token GitHub makes for this job alone
   # (OpenID Connect): Microsoft Entra trusts what runs in this repository's

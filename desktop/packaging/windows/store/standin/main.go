@@ -85,7 +85,7 @@ func page() (string, error) {
 	defer l.Close()
 	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
-		fmt.Fprint(w, "<title>Store test</title><p id=p></p><script>p.textContent = 'six times seven is ' + 6 * 7</script>")
+		fmt.Fprint(w, "<title>Store test</title><body style='background:#ff00aa'><p id=p></p><script>p.textContent = 'six times seven is ' + 6 * 7</script>")
 	}))
 	config := ""
 	for i, a := range os.Args[1:] {

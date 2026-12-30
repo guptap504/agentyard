@@ -281,20 +281,13 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 			}
 			return ":" + strconv.Itoa(p[0]) + strings.Repeat("+", min(1, len(p)-1))
 		}).Style(kit.Mono, s.FontSize(10), s.SingleLine(true))
-		if t.Window != nil {
-			ui.Text(func() string {
-				i := 0
-				for _, x := range a.Tabs(addr).Tabs() {
-					if x.ID == id && i < 9 {
-						return a.Keys.Label(keys.WindowAt(i))
-					}
-					if x.Window != nil {
-						i++
-					}
-				}
+		ui.Text(func() string {
+			i := slices.IndexFunc(a.Tabs(addr).Named(), func(x app.Tab) bool { return x.ID == id })
+			if i < 0 || i > 8 {
 				return ""
-			}).Style(s.FontSize(10), s.SingleLine(true), s.TextColor(kit.Muted70))
-		}
+			}
+			return a.Keys.Label(keys.WindowAt(i))
+		}).Style(s.FontSize(10), s.SingleLine(true), s.TextColor(kit.Muted70))
 		if !own {
 			tabs.CloseButton().Label("Close "+ui.Untrack(title)).Style(kit.Row, s.Justify(s.Center), s.Size(16, 16), s.Radius(4), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(kit.Faint)), s.Dynamic(func() s.Attr {
 				if a.Tabs(addr).Shown() == id {

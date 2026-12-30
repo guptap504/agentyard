@@ -176,6 +176,9 @@ func TestPageKeys(t *testing.T) {
 			if mods == 0 && (key < ui.KeyF1 || key > ui.KeyF12) {
 				t.Errorf("mac %v: %s is a key without ⌘ or Ctrl", m.Mac, a)
 			}
+			if shared := a == PageFind || a == PageLarger || a == PageSmaller || a == PageUsual; m.Mac && mods&ui.Super != 0 && (mods&ui.Alt == 0) != shared {
+				t.Errorf("%s is %s: on macOS the page's own have ⌥, and only they", a, m.PageLabel(a))
+			}
 			same := map[Action]Action{Find: PageFind, TextLarger: PageLarger, TextSmaller: PageSmaller, TextUsual: PageUsual}
 			if x := m.ActionOf(mods, key); x != "" && same[x] != a {
 				t.Errorf("mac %v: %s has the app's key for %s", m.Mac, a, x)

@@ -149,21 +149,22 @@ type pageChord struct {
 	label  string
 }
 
-// pageChords are the keys every browser has, but for those that are the app's
-// own for something else: a new shell, closing a tab of the agent's and going
-// to an agent work here as anywhere, so on macOS the page's have ⌥ too, and
-// elsewhere the closed page comes back with Alt+Shift+T. The pane has them
-// only while it's on screen, when no shell is: so off macOS they can be Ctrl
-// and a letter. The first of an action is the one shown.
+// pageChords are the browser pane's own keys. ⌘ alone is the app's, here as
+// anywhere, so on macOS each has ⌥ too: with it, the arrows that go through the
+// agent's tabs go through the pages. Finding and the size have the app's keys,
+// which mean what's on screen, whatever it is. Elsewhere, where the app's are
+// Ctrl+Shift, they're Ctrl and a letter as in every browser (the pane has them
+// only while it's on screen, when no shell is), and the closed page comes back
+// with Alt+Shift+T. The first of an action is the one shown.
 func (m Map) pageChords() []pageChord {
 	if m.Mac {
-		const up, own = ui.Super | ui.Shift, ui.Super | ui.Alt
+		const own = ui.Super | ui.Alt
 		return []pageChord{
-			{PageNew, own, ui.KeyT, "⌥⌘T"}, {PageClose, own, ui.KeyW, "⌥⌘W"}, {PageReopen, up, ui.KeyT, "⌘⇧T"},
-			{PageNext, ui.Ctrl, ui.KeyTab, "⌃Tab"}, {PagePrev, ui.Ctrl | ui.Shift, ui.KeyTab, "⌃⇧Tab"},
-			{PageAddress, own, ui.KeyL, "⌥⌘L"}, {PageReload, ui.Super, ui.KeyR, "⌘R"}, {PageReloadAll, up, ui.KeyR, "⌘⇧R"},
-			{PageBack, ui.Super, ui.KeyBracketLeft, "⌘["}, {PageForward, ui.Super, ui.KeyBracketRight, "⌘]"}, {PageFind, ui.Super, ui.KeyF, "⌘F"},
-			{PageLarger, ui.Super, ui.KeyEqual, "⌘+"}, {PageLarger, up, ui.KeyEqual, "⌘+"}, {PageSmaller, ui.Super, ui.KeyMinus, "⌘-"}, {PageUsual, ui.Super, ui.Key0, "⌘0"},
+			{PageNew, own, ui.KeyT, "⌥⌘T"}, {PageClose, own, ui.KeyW, "⌥⌘W"}, {PageReopen, own | ui.Shift, ui.KeyT, "⌥⌘⇧T"},
+			{PageNext, own, ui.KeyRight, "⌥⌘→"}, {PageNext, ui.Ctrl, ui.KeyTab, "⌃Tab"}, {PagePrev, own, ui.KeyLeft, "⌥⌘←"}, {PagePrev, ui.Ctrl | ui.Shift, ui.KeyTab, "⌃⇧Tab"},
+			{PageAddress, own, ui.KeyL, "⌥⌘L"}, {PageReload, own, ui.KeyR, "⌥⌘R"}, {PageReloadAll, own | ui.Shift, ui.KeyR, "⌥⌘⇧R"},
+			{PageBack, own, ui.KeyBracketLeft, "⌥⌘["}, {PageForward, own, ui.KeyBracketRight, "⌥⌘]"}, {PageFind, ui.Super, ui.KeyF, "⌘F"},
+			{PageLarger, ui.Super, ui.KeyEqual, "⌘+"}, {PageLarger, ui.Super | ui.Shift, ui.KeyEqual, "⌘+"}, {PageSmaller, ui.Super, ui.KeyMinus, "⌘-"}, {PageUsual, ui.Super, ui.Key0, "⌘0"},
 			{PageTools, own, ui.KeyI, "⌥⌘I"},
 		}
 	}
@@ -383,7 +384,7 @@ func (m Map) Sheet() []Group {
 			{nil, "A view's key again goes back to Agents"},
 		}},
 		{"Windows", []Item{
-			{[]string{m.Label(Window0) + "–9"}, "A window of this agent, by its place"},
+			{[]string{m.Label(Window0) + "–9"}, "A tab of this agent, by its place in the bar"},
 			{k(NextWindow, PrevWindow), "Next, previous tab: the agent, its canvas and editor (once opened), its shells"},
 			{k(NewShell), "A new shell where the agent runs"},
 			{k(CloseWindow), "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)"},

@@ -335,6 +335,26 @@ func TestKeysInAPage(t *testing.T) {
 	if p.Key(0, ui.KeyA) || p.Key(ui.Cmd, ui.KeyC) || p.Key(0, ui.KeyEnter) {
 		t.Error("the app took a key of the page's")
 	}
+	if r.App.Keys.Mac {
+		for _, k := range []ui.Key{ui.KeyR, ui.KeyBracketLeft, ui.KeyBracketRight} { // the pane's have ⌥ too
+			if p.Key(ui.Super, k) {
+				t.Errorf("the app took ⌘ and %v from a page", k)
+			}
+		}
+	}
+	at := slices.IndexFunc(r.App.PeekTabs("web").Named(), func(x app.Tab) bool { return x.Pane == app.Browser })
+	if !p.Key(r.App.Keys.Of(keys.WindowAt(0))) {
+		t.Error("the first tab's key did nothing in a page")
+	}
+	r.Settle()
+	if r.App.PeekTabs("web").Pane == app.Browser {
+		t.Error("the browser is still on screen")
+	}
+	r.Press(keys.WindowAt(at))
+	if r.App.PeekTabs("web").Pane != app.Browser {
+		t.Error("the browser's own number doesn't show it")
+	}
+	r.Settle()
 	if !p.Key(r.App.Keys.Of(keys.Palette)) {
 		t.Error("the app's own key did nothing")
 	}

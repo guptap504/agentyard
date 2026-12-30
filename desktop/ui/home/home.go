@@ -257,7 +257,7 @@ func hints(a *app.App) {
 		hint("commands", keys.Palette)
 		hint("whoever needs you", keys.Attention)
 		hint("next, previous", keys.NextAgent, keys.PrevAgent)
-		hint("… windows", keys.WindowAt(0))
+		hint("… tabs", keys.WindowAt(0))
 		hint("new shell", keys.NewShell)
 		ui.ButtonBase().Label("All shortcuts").OnClick(func() { a.Shortcuts.Set(true) }).Style(kit.Row, s.Gap(4), s.Radius(4), s.Hover(s.TextColor(s.Palette.Text))).Children(func() {
 			ui.Text("all shortcuts")

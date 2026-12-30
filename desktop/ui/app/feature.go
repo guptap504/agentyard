@@ -290,13 +290,13 @@ func (a *App) Do(act keys.Action) {
 	case keys.ViewMachines:
 		view(Machines)
 	default:
-		if i := act.Place(); i < 0 || a.WindowAt(i) {
+		if i := act.Place(); i < 0 || a.TabAt(i) {
 			return
 		}
 		if v.Kind != Agent {
-			a.Hint(noAgent, a.Keys.Label(act)+" goes to a window of the one on screen.")
+			a.Hint(noAgent, a.Keys.Label(act)+" goes to a tab of the one on screen.")
 		} else {
-			a.Hint(v.Agent+" has no window "+strconv.Itoa(act.Place()+1), "")
+			a.Hint(v.Agent+" has no tab "+strconv.Itoa(act.Place()+1), "")
 		}
 	}
 }

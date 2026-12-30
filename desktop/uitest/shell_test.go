@@ -179,6 +179,46 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	r.Hasnt("Open a file from the folder on the left.")
 }
 
+// The number keys count every tab, in the order of the bar, from whichever is
+// on screen, and each tab says its own.
+func TestNumbersCountEveryTab(t *testing.T) {
+	r := New(t)
+	r.Go("web")
+	n := len(r.App.PeekTabs("web").Named())
+	r.App.ShowPane("web", app.Canvas)
+	r.App.ShowPane("web", app.Editor)
+	r.App.ShowPane("web", app.Browser)
+	r.Settle()
+	try := func() {
+		t.Helper()
+		tabs := r.App.PeekTabs("web").Named()
+		if len(tabs) != n+3 {
+			t.Fatalf("%d tabs, want %d", len(tabs), n+3)
+		}
+		for from := range tabs {
+			for to := range tabs {
+				r.App.ShowTab("web", tabs[from])
+				r.Settle()
+				r.Press(keys.WindowAt(to))
+				r.Settle()
+				if got := r.App.PeekTabs("web").Shown(); got != tabs[to].ID {
+					t.Errorf("on %q, the key of %q shows %q", tabs[from].ID, tabs[to].ID, got)
+				}
+			}
+		}
+		for i := range tabs {
+			r.Has(r.App.Keys.Label(keys.WindowAt(i)))
+		}
+		r.Hasnt(r.App.Keys.Label(keys.WindowAt(len(tabs))))
+	}
+	try()
+	r.App.MoveTab("web", n+2, 0) // the browser first: the numbers follow the bar
+	r.Settle()
+	try()
+	r.Press(keys.WindowAt(8))
+	r.Has("web has no tab 9")
+}
+
 // The page of an agent that isn't running has no tab of its own, and takes
 // no place among those there are: the right one is checked, chosen and
 // closed.

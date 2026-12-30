@@ -599,21 +599,16 @@ func (a *App) StepTab(by int) bool {
 	return true
 }
 
-// WindowAt puts the window at a place on screen, from 0; canvas and editor
-// don't count. False if there's none.
-func (a *App) WindowAt(i int) bool {
+// TabAt puts the tab at a place in the bar on screen, from 0, whatever it is.
+// False if there's none.
+func (a *App) TabAt(i int) bool {
 	agent := a.View.Peek().Agent
-	for _, t := range a.PeekTabs(agent).Tabs() {
-		if t.Window == nil {
-			continue
-		}
-		if i == 0 {
-			a.ShowWindow(agent, t.ID)
-			return true
-		}
-		i--
+	tabs := a.PeekTabs(agent).Named()
+	if agent == "" || i >= len(tabs) {
+		return false
 	}
-	return false
+	a.ShowTab(agent, tabs[i])
+	return true
 }
 
 // NewShell opens a shell where an agent runs and shows it, opening the

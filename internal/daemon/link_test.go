@@ -392,11 +392,8 @@ peers:
 	if _, err := a.d.Manage(ctx, "b", "write", wr); err != nil {
 		t.Fatal(err)
 	}
-	// As agentyard edits it: on Windows a scanner may have the file for a
-	// moment, and what a plain read made of that emptied it.
-	if err := config.ReplaceMeshFile(filepath.Join(homeA, "mesh.yaml"), func(now []byte) ([]byte, error) {
-		return []byte(strings.Replace(string(now), "projects:\n", "projects:\n  z: { host: b }\n", 1)), nil
-	}); err != nil {
+	// As agentyard adds it: A may have, as it saw B's.
+	if err := config.AddRemoteProject(filepath.Join(homeA, "mesh.yaml"), a.d.o.UserHome, "z", "b"); err != nil {
 		t.Fatal(err)
 	}
 	a.d.ReloadConfig() // its control socket does this before each request

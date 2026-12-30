@@ -70,12 +70,20 @@ func TestLayOut(t *testing.T) {
 		Identity struct {
 			Name, Publisher, Version string `xml:",attr"`
 		}
+		Properties   struct{ Logo string }
 		Applications struct {
 			Application []struct {
 				Executable     string `xml:",attr"`
 				VisualElements struct {
+					AppListEntry      string `xml:",attr"`
 					Square150x150Logo string `xml:",attr"`
 					Square44x44Logo   string `xml:",attr"`
+				}
+				Extensions struct {
+					Extension []struct {
+						Category   string `xml:",attr"`
+						Executable string `xml:",attr"`
+					}
 				}
 			}
 		}
@@ -83,8 +91,19 @@ func TestLayOut(t *testing.T) {
 	if err := xml.Unmarshal(b, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.Identity.Version != "1.9.8.0" || m.Identity.Name != "PrashantGupta.agentyard" || !strings.HasPrefix(m.Identity.Publisher, "CN=") || len(m.Applications.Application) != 2 {
-		t.Errorf("%+v", m)
+	if m.Identity.Version != "1.9.8.0" || m.Identity.Name != "PrashantGupta.agentyard" || !strings.HasPrefix(m.Identity.Publisher, "CN=") || len(m.Applications.Application) != 1 {
+		t.Fatalf("%+v", m)
+	}
+	// What the Store refuses: an app that isn't in the Start menu, and a logo
+	// that's only there in sizes.
+	app1 := m.Applications.Application[0]
+	if x := app1.Extensions.Extension; app1.VisualElements.AppListEntry != "" || len(x) != 1 || x[0].Category != "windows.appExecutionAlias" || x[0].Executable != "agentyard.exe" {
+		t.Errorf("the app, with its command: %+v", app1)
+	}
+	for _, l := range []string{m.Properties.Logo, app1.VisualElements.Square150x150Logo, app1.VisualElements.Square44x44Logo} {
+		if fi, err := os.Stat(filepath.Join(out, strings.ReplaceAll(l, `\`, "/"))); l == "" || err != nil || fi.Size() == 0 {
+			t.Errorf("logo %q: %v", l, err)
+		}
 	}
 	for _, a := range m.Applications.Application {
 		if _, err := os.Stat(filepath.Join(out, a.Executable)); err != nil {

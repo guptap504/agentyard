@@ -27,15 +27,15 @@
     <rescap:Capability Name="runFullTrust" />
   </Capabilities>
   <Applications>
-    <Application Id="App" Executable="agentyard-gui.exe" EntryPoint="Windows.FullTrustApplication">
+    <!-- Several instances: for the command, a console's. The app itself sees to
+         having one window. -->
+    <Application Id="App" Executable="agentyard-gui.exe" EntryPoint="Windows.FullTrustApplication"
+        desktop4:SupportsMultipleInstances="true">
       <uap:VisualElements DisplayName="agentyard" Description="Coding agents in their own sandboxes, linked across machines"
           BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
-    </Application>
-    <!-- The command, on the PATH by an alias and not in the Start menu. -->
-    <Application Id="Command" Executable="agentyard.exe" EntryPoint="Windows.FullTrustApplication"
-        desktop4:Subsystem="console" desktop4:SupportsMultipleInstances="true">
-      <uap:VisualElements DisplayName="agentyard (command)" Description="The agentyard command" AppListEntry="none"
-          BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+      <!-- The command, on the PATH by an alias. It's the app's own, and not an
+           Application beside it: one that isn't in the Start menu is a
+           "headless app", which the Store refuses. -->
       <Extensions>
         <uap5:Extension Category="windows.appExecutionAlias" Executable="agentyard.exe" EntryPoint="Windows.FullTrustApplication">
           <uap5:AppExecutionAlias desktop4:Subsystem="console">

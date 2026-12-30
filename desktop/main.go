@@ -86,6 +86,7 @@ func run() error {
 			dir, _, ok := c.BrowserInstalled()
 			return filepath.Join(dir, browsercheck.Framework), ok
 		},
+		Ads:     func() (string, []string) { return c.AdBlocker(), c.Ads().Allowed },
 		Install: c.InstallBrowser, Data: c.BrowserDir(), Window: host.Window,
 		Post: func(fn func()) { a.Post(fn) },
 	})

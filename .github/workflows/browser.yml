@@ -6,7 +6,7 @@ name: Browser
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/browser.yml', 'desktop/browser/**', 'internal/browsercheck/**', 'internal/browseproxy/**', 'internal/setup/browser*.go']
+    paths: ['.github/workflows/browser.yml', 'desktop/browser/**', 'internal/browsercheck/**', 'internal/browseproxy/**', 'internal/setup/browser*.go', 'internal/adblock/**', 'internal/setup/adblock*.go']
   workflow_dispatch:
 
 permissions:
@@ -62,8 +62,9 @@ jobs:
 
       - name: Install Chromium as the app does
         run: |
-          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -v -run 'TestITBrowser$' ./internal/setup
+          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -v -run 'TestIT(Browser|AdBlocker)$' ./internal/setup
           F=$(echo "$HOME_OF"/runtime/browser/*/Chromium); du -sh "$F"; echo "FRAMEWORK=$F" >>"$GITHUB_ENV"
+          A=$(ls -d "$HOME_OF"/runtime/ublock/*/ | sort -V | tail -1); echo "CHECK_ADS=${A%/}" >>"$GITHUB_ENV"
 
       - name: A screen
         run: |
@@ -79,7 +80,7 @@ jobs:
       # One at a time: a window behind another isn't drawn.
       - name: The browser's checks
         run: |
-          for p in links text rest gestures system; do
+          for p in links text rest gestures system ads; do
             mkdir -p pics/$p; echo "== $p"
             CHECK_PART=$p timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/$p" 2>&1 || { echo "::error::part $p failed"; bad=1; }
           done; exit ${bad:-0}
@@ -152,12 +153,13 @@ jobs:
 
       - name: Install Chromium as the app does
         run: |
-          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -v -run 'TestITBrowser$' ./internal/setup
+          AGENTYARD_IT=1 AGENTYARD_BROWSER_HOME="$HOME_OF" go test -count=1 -v -run 'TestIT(Browser|AdBlocker)$' ./internal/setup
           F=$(cygpath -m "$(ls -d bin/home/runtime/browser/*/Chromium)"); F="$(pwd -W)/$F"; du -sh "$F"; echo "FRAMEWORK=$F" >>"$GITHUB_ENV"
+          A=$(cygpath -m "$(ls -d bin/home/runtime/ublock/*/ | sort -V | tail -1)"); echo "CHECK_ADS=$(pwd -W)/${A%/}" >>"$GITHUB_ENV"
 
       - name: The browser's checks
         run: |
-          for p in links text rest gestures system; do
+          for p in links text rest gestures system ads; do
             mkdir -p pics/$p; echo "== $p"
             CHECK_PART=$p timeout 150 bin/browser-check.exe "$AGENTYARD_BROWSER" "$FRAMEWORK" "$(pwd -W)/pics/$p" 2>&1 || { echo "::error::part $p failed"; bad=1; }
           done; exit ${bad:-0}

@@ -77,9 +77,9 @@ canvas-check: canvas
 # Linux has one window at a time: one that's behind another isn't drawn.
 browser-check: desktop
 	cd desktop && CGO_ENABLED=0 go build -trimpath -tags e2e -o ../bin/browser-check ./browser/check
-	@d=$$(mktemp -d); b=bin/agentyard-browser; parts="links text rest gestures"; each=:; \
+	@d=$$(mktemp -d); b=bin/agentyard-browser; parts="links text rest gestures $(if $(ADS),ads)"; each=:; \
 	case "$$(go env GOOS)" in windows) b=$$b.dll; parts="$$parts system";; linux) parts="$$parts system"; each=wait;; esac; for p in $$parts; do mkdir -p $$d/$$p; \
-	  (CHECK_PART=$$p bin/browser-check $$b "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & $$each; done; wait; \
+	  (CHECK_ADS="$(ADS)" CHECK_PART=$$p bin/browser-check $$b "$(FRAMEWORK)" $$d/$$p >$$d/$$p.txt 2>&1 || touch $$d/failed) & $$each; done; wait; \
 	  cat $$d/*.txt; echo "pictures in $$d"; test ! -e $$d/failed
 
 # The second build has the tags of a packaged app (mygo build).

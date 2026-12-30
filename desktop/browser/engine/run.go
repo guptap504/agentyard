@@ -41,6 +41,8 @@ type engine struct {
 	clip      clip // Linux
 	quitting  bool
 
+	ads ads
+
 	mu    sync.Mutex
 	queue []func()
 	task  c.P
@@ -50,6 +52,7 @@ type engine struct {
 
 	painted func() // for check
 	titled  func(string)
+	stopped func() // an ad was
 }
 
 // ownIDs is where the numbers begin of pages that pages open. The app's own
@@ -78,7 +81,7 @@ func serve(o options, at map[uintptr]string) error {
 	os.Args = os.Args[:1] // Chromium reads them
 	e := &engine{
 		pages: map[int32]*page{}, byID: map[int]*page{}, made: ownIDs, icons: map[string][]*page{}, contexts: map[string]*context{}, questions: map[int]question{},
-		downloads: map[int]c.P{}, paths: map[string]bool{}, out: json.NewEncoder(os.Stdout),
+		ads: ads{dir: o.ads}, downloads: map[int]c.P{}, paths: map[string]bool{}, out: json.NewEncoder(os.Stdout),
 	}
 	if err := startGPU(); err != nil {
 		return err
@@ -149,6 +152,10 @@ func (e *engine) initialize(o options, settings map[uintptr]string) error {
 		with := switches(o)
 		with["disable-features"] = "NetworkTimeServiceQuerying,OptimizationHints,OptimizationGuideModelDownloading,OptimizationGuideOnDeviceModel,MediaRouter," +
 			"AimServerRequestOnStartupEnabled,AimServerEligibilityEnabled,AimEnabled"
+		if o.ads != "" {
+			with["load-extension"] = o.ads
+			with["disable-features"] += ",DisableLoadExtensionCommandLineSwitch"
+		}
 		for n, v := range with {
 			c.WithString(n, func(n c.P) {
 				c.WithString(v, func(v c.P) { c.Call(line, c.CefCommandLine_AppendSwitchWithValue, n, v) })
@@ -215,10 +222,11 @@ func (e *engine) quit() {
 }
 
 // check opens a page with a script, and is content when it painted and its
-// script ran.
+// script ran, and the ad blocker, if there's one, stopped the ad on it.
 func (e *engine) check(done func(error)) {
 	const title = "agentyard sees this"
 	painted, titled, over := false, false, false
+	stopped := e.ads.dir == ""
 	end := func(err error) {
 		if !over {
 			over = true
@@ -226,13 +234,17 @@ func (e *engine) check(done func(error)) {
 		}
 	}
 	look := func() {
-		if painted && titled { // Chromium ends itself if a page closes while it tells of it
+		if painted && titled && stopped { // Chromium ends itself if a page closes while it tells of it
 			e.post(func() { end(nil) })
 		}
 	}
 	e.painted = func() { painted = true; look() }
 	e.titled = func(s string) { titled = titled || s == title; look() }
+	e.stopped = func() { stopped = true; look() }
 	blank := `data:text/html,<body style="background:teal"><h1>ok</h1><script>requestAnimationFrame(() => { document.title = "` + title + `" })</script>`
+	if e.ads.dir != "" { // again and again, as it takes a moment to be there
+		blank += `<iframe></iframe><script>let n = 0; setInterval(() => { document.querySelector("iframe").src = "` + anAd + `%26n=" + n++ }, 500)</script>`
+	}
 	e.open(&page{id: 1, url: blank, shown: true}, "")
 	time.AfterFunc(40*time.Second, func() {
 		e.post(func() {
@@ -242,6 +254,9 @@ func (e *engine) check(done func(error)) {
 			}
 			if !titled {
 				missing = append(missing, "its script didn't run")
+			}
+			if !stopped {
+				missing = append(missing, "the ad on it wasn't stopped")
 			}
 			end(fmt.Errorf("a page didn't come up in 40 seconds: %s", strings.Join(missing, ", ")))
 		})

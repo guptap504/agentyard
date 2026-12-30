@@ -221,6 +221,12 @@ func (b *uiBackend) BrowserInstalled() (dir, version string, ok bool) {
 	return setup.BrowserInstalled(b.env.dir())
 }
 
+func (b *uiBackend) AdBlockerInstalled() (dir string, ok bool) {
+	versions.Load(b.env.dir())
+	dir, _, ok = setup.AdBlockerInstalled(b.env.dir())
+	return dir, ok
+}
+
 func (b *uiBackend) Models(ctx context.Context, host, harness string) ([]ui.Choice, error) {
 	var ms []control.ModelInfo
 	if src, err := b.src(ctx); err == nil {

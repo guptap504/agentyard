@@ -52,11 +52,18 @@ type cef struct {
 	works map[string]string // by version: what its engine is
 	away  bool
 	got   []string // the versions downloaded
+
+	ads, adsAre string // GitHub's newest ad blocker, and what it is
 }
 
 func (c *cef) RoundTrip(r *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if b := adBlockerZip(c.adsAre); c.ads != "" && !c.away && r.URL.Host == "api.github.com" {
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(adBlockerPage(c.ads, b)))}, nil
+	} else if c.ads != "" && !c.away && strings.Contains(r.URL.Path, "/uBOLite_"+c.ads+".") {
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(b))}, nil
+	}
 	if c.away || r.URL.Host != "cef-builds.spotifycdn.com" {
 		return nil, errors.New("away")
 	}
@@ -170,6 +177,9 @@ func TestInstallBrowser(t *testing.T) {
 	var steps []string
 	sink := progress.SinkFunc(func(e progress.Event) { steps = append(steps, e.Msg) })
 
+	if err := d.InstallVersion(ctx, control.VersionsParams{Harness: setup.AdBlocker}); err == nil {
+		t.Error("an ad blocker without a browser")
+	}
 	if status() != "" {
 		t.Error("it's said to be here: " + status())
 	}
@@ -272,4 +282,5 @@ func TestInstallBrowser(t *testing.T) {
 	if _, v, ok := setup.BrowserInstalled(home); !ok || server.downloads() == "" {
 		t.Errorf("installed ahead: %s, %v", v, ok)
 	}
+	adBlocker(t, ctx, d, server, home)
 }

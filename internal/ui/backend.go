@@ -204,6 +204,9 @@ type Backend interface {
 	// folder, which holds browsercheck.Framework, and version. It's from disk,
 	// and quick.
 	BrowserInstalled() (dir, version string, ok bool)
+	// AdBlockerInstalled is the folder of the browser's ad blocker. It's got
+	// and removed as a version is (InstallVersion of setup.AdBlocker).
+	AdBlockerInstalled() (dir string, ok bool)
 	// Backup is agentyard's settings, to save in a file, with the app's own
 	// choices beside them. ImportPlan says what importing one changes here,
 	// and Import does it: takeID when this computer takes the place of the

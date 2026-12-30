@@ -374,7 +374,7 @@ func (t *tabs) more() []kit.MenuItem {
 		mods, key := t.b.a.Keys.OfPage(act)
 		return kit.MenuItem{Text: text, Mods: mods, Key: key, Disabled: off, Run: func() { t.do(act) }}
 	}
-	return []kit.MenuItem{
+	items := []kit.MenuItem{
 		item("Find on the page…", keys.PageFind, none),
 		{},
 		item("Larger", keys.PageLarger, none), item("Smaller", keys.PageSmaller, none), item("Usual size", keys.PageUsual, none || x.zoom.Peek() == 1),
@@ -382,10 +382,14 @@ func (t *tabs) more() []kit.MenuItem {
 		{Text: "Copy the address", Disabled: x == nil || x.empty(), Run: func() { t.b.copy(x.at.Peek().URL) }},
 		item("Load again with nothing kept", keys.PageReloadAll, x == nil || x.empty()),
 		{},
+	}
+	items = append(items, t.adItems()...)
+	return append(items, []kit.MenuItem{
+		{},
 		{Text: "Downloads", Run: func() { t.downs.Set(true) }},
 		{Text: "Clear the history…", Disabled: len(t.b.past().pages) == 0, Run: t.b.forget},
 		item("Developer tools", keys.PageTools, none),
-	}
+	}...)
 }
 
 func (b *browser) copy(text string) {

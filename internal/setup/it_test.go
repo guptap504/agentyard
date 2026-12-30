@@ -94,3 +94,24 @@ func TestITBrowser(t *testing.T) {
 		}
 	}
 }
+
+// TestITAdBlocker installs the real ad blocker, the built-in one and the
+// newest, where TestITBrowser does the browser.
+func TestITAdBlocker(t *testing.T) {
+	if os.Getenv("AGENTYARD_IT") == "" || !BrowserSupported() {
+		t.Skip("AGENTYARD_IT=1, on a computer that has the browser")
+	}
+	o := Options{Home: cmp.Or(os.Getenv("AGENTYARD_BROWSER_HOME"), t.TempDir()), User: t.TempDir()}
+	r, err := newestAdBlocker(t.Context(), versions.Fetch)
+	if err != nil || harness.Older(r.Version, AdBlockerVersion) {
+		t.Fatalf("the newest: %+v %v", r, err)
+	}
+	harness.Know(AdBlocker, r)
+	for _, v := range []string{AdBlockerVersion, r.Version} {
+		dir, err := InstallAdBlocker(t.Context(), o, nil, v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(dir)
+	}
+}

@@ -107,7 +107,7 @@ func (e *engine) open(p *page, proxy string) {
 	window, browser := e.settings(p)
 	var b c.P
 	first := p.url
-	if byTools {
+	if byTools && p.id != adsPage {
 		first = blank // it goes there once it's watched (watch_linux.go)
 	}
 	c.WithString(first, func(url c.P) {
@@ -220,7 +220,7 @@ var edits = map[string]uintptr{
 const nowhere = uint32(math.MaxUint32)
 
 func (e *engine) do(k wire.Command) {
-	if e.hold(k) {
+	if e.adsHold(k) || e.hold(k) {
 		return
 	}
 	switch k.Do {
@@ -239,6 +239,9 @@ func (e *engine) do(k wire.Command) {
 		if d := e.downloads[k.ID]; d != 0 {
 			c.Call(d, c.CefDownloadItemCallback_Cancel)
 		}
+		return
+	case wire.Allow:
+		e.allow(k.ID, k.Files)
 		return
 	case wire.Memory:
 		e.toMemory()

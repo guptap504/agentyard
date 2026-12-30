@@ -125,7 +125,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 	case "check":
 		want := 3
 		switch {
-		case len(args) > 1 && (args[1] == setup.Smolvm || args[1] == setup.Rex || args[1] == spec.GVisorTool):
+		case len(args) > 1 && (args[1] == setup.Smolvm || args[1] == setup.Rex || args[1] == spec.GVisorTool || args[1] == setup.AdBlocker):
 			want = 5
 		case len(args) > 1 && (args[1] == setup.Devcontainer || args[1] == setup.Node || args[1] == setup.Browser):
 			want = 4

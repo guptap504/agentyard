@@ -96,6 +96,7 @@ const (
 	Tool     = "tool"
 	Clip     = "clip"   // Linux: what the user's clipboard has (Text, HTML, PNG), before a paste
 	Done     = "done"   // Linux: the picture ID isn't shown any more
+	Allow    = "allow"  // the ad blocker is to leave alone the sites Files, and no others
 	Memory   = "memory" // Linux: the app can't show pictures of the GPU's
 	Quit     = "quit"
 )
@@ -153,10 +154,11 @@ const (
 	Menu       = "menu"
 	Downloaded = "download"
 	Composed   = "composed"
-	Edge       = "edge"   // nothing scrolls on to the side the wheel turned to
-	Zoomed     = "zoomed" // Ctrl and the wheel, by Count steps, which the page has no use for
-	Copied     = "copied" // Linux: a page put something in the clipboard, which the user's doesn't have
-	Told       = "told"   // what tool gave: Text is its result, or with Kind "error" that
+	Edge       = "edge"    // nothing scrolls on to the side the wheel turned to
+	Zoomed     = "zoomed"  // Ctrl and the wheel, by Count steps, which the page has no use for
+	Copied     = "copied"  // Linux: a page put something in the clipboard, which the user's doesn't have
+	Allowed    = "allowed" // it does, or Text is why not
+	Told       = "told"    // what tool gave: Text is its result, or with Kind "error" that
 )
 
 // Console is a call that the engine answers itself: what the console of the

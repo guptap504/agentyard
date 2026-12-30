@@ -42,6 +42,9 @@ type engine struct {
 	dark  bool
 	ended bool
 	clip  clip
+
+	asked int           // the number of the last change to what the ad blocker allows
+	told  []func(error) // who waits for it
 }
 
 func (e *engine) Ready() error {
@@ -88,6 +91,42 @@ func (e *engine) SetDark(dark bool) {
 	}
 	if e.run != nil {
 		e.run.send(wire.Command{Do: wire.Dark, On: dark})
+	}
+}
+
+func (e *engine) Restart() {
+	if e.idle != nil {
+		e.idle.Stop()
+		e.idle = nil
+	}
+	if e.run != nil {
+		e.stop()
+	}
+}
+
+func (e *engine) AllowAds(sites []string, done func(error)) {
+	if e.run == nil || !e.run.ads {
+		done(nil)
+		return
+	}
+	e.asked++
+	e.told = append(e.told, done)
+	e.run.send(wire.Command{Do: wire.Allow, ID: e.asked, Files: sites})
+}
+
+// allowed is that the ad blocker did as it was told.
+func (e *engine) allowed(id int, why string) {
+	if id != e.asked {
+		return // it answers the last
+	}
+	told := e.told
+	e.told = nil
+	var err error
+	if why != "" {
+		err = errors.New(why)
+	}
+	for _, done := range told {
+		done(err)
 	}
 }
 
@@ -155,7 +194,17 @@ func (e *engine) start() error {
 	if e.dark {
 		args = append(args, "--dark")
 	}
+	ads, sites := "", []string(nil)
+	if e.o.Ads != nil {
+		ads, sites = e.o.Ads()
+	}
 	e.run = r
+	if ads != "" { // before any page
+		r.ads = true
+		args = append(args, "--ads", ads)
+		e.asked++
+		r.send(wire.Command{Do: wire.Allow, ID: e.asked, Files: sites})
+	}
 	r.send(wire.Command{Do: wire.Dark, On: e.dark})
 	crash.Go(func() {
 		defer close(r.done)
@@ -175,6 +224,7 @@ func (e *engine) over(r *process, why error) {
 	}
 	if e.run == r {
 		e.run = nil
+		e.allowed(e.asked, "the browser stopped")
 	}
 	text := "The browser stopped."
 	if why != nil {
@@ -191,6 +241,7 @@ func (e *engine) over(r *process, why error) {
 type process struct {
 	e       *engine
 	leaving bool // main thread
+	ads     bool // it has an ad blocker
 
 	mu    sync.Mutex
 	queue []wire.Command
@@ -405,6 +456,12 @@ func (r *process) await(most time.Duration, done func() bool) bool {
 
 // hear is an event, on the main thread.
 func (e *engine) hear(r *process, ev wire.Event) {
+	if ev.Ev == wire.Allowed {
+		if e.run == r {
+			e.allowed(ev.ID, ev.Text)
+		}
+		return
+	}
 	p := e.pages[ev.Page]
 	if p == nil || p.on != r {
 		if ev.Ev == wire.Popup && ev.New != 0 { // nobody will show it

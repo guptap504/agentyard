@@ -43,6 +43,10 @@ func init() {
 		checkBrowser(os.Args[4])
 		os.Exit(0)
 	}
+	if len(os.Args) == 7 && os.Args[3] == setup.AdBlocker { // and with BROWSER
+		checkAdBlocker(os.Args[4], os.Args[6])
+		os.Exit(0)
+	}
 	c := exec.Command(cmp.Or(os.Getenv("AGENTYARD_IT_EXE"), "false"), os.Args[1:]...)
 	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 	_ = c.Run()

@@ -62,6 +62,9 @@ func runCheck(ctx context.Context, name, bin string, more []string, env Env) int
 	case setup.Browser:
 		res, err = browsercheck.Run(ctx, browsercheck.Options{Program: more[0], Dir: bin, Data: filepath.Join(home, "browser"),
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
+	case setup.AdBlocker:
+		res, err = browsercheck.Run(ctx, browsercheck.Options{Program: more[0], Dir: more[1], Ads: bin, Data: filepath.Join(home, "browser"),
+			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
 	case setup.Smolvm:
 		res, err = smolvmcheck.Run(ctx, smolvmcheck.Options{New: bin, Working: more[0], Template: more[1], Dir: home,
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})

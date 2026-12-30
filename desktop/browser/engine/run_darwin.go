@@ -38,7 +38,7 @@ func run(o options) error {
 		if app, err = assemble(exe, o.framework, o.data); err != nil {
 			return fmt.Errorf("preparing the browser: %w", err)
 		}
-		args := []string{os.Args[1], "--framework", o.framework, "--data", o.data, "--port", o.port}
+		args := []string{os.Args[1], "--framework", o.framework, "--data", o.data, "--port", o.port, "--ads", o.ads}
 		return syscall.Exec(filepath.Join(contents(app), "MacOS", bundle), append([]string{bundle}, args...), os.Environ())
 	}
 	os.Args[0] = exe

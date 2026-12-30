@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
@@ -83,6 +84,7 @@ type Mesh struct {
 	// Browser is the version of the browser that's installed ("": none), and
 	// BrowserSteps what InstallBrowser says, before it waits where Hold says.
 	Browser      string
+	AdBlocker    string // the ad blocker's version, likewise
 	BrowserSteps []string
 	// Recheck, unless nil, is what setting this machine up again changes,
 	// and says.
@@ -1215,6 +1217,16 @@ func (f *Fake) BrowserInstalled() (dir, version string, ok bool) {
 	return "", "", false
 }
 
+// AdBlockerInstalled is AdBlocker's.
+func (f *Fake) AdBlockerInstalled() (dir string, ok bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if v := f.Mesh.AdBlocker; v != "" {
+		return "/agentyard/runtime/" + setup.AdBlocker + "/" + v, true
+	}
+	return "", false
+}
+
 // CheckVersions finds NewVersions[host], if a test has any.
 func (f *Fake) CheckVersions(ctx context.Context, host string) error {
 	return f.do(ctx, "CheckVersions", host, func(m *Mesh) error {
@@ -1260,6 +1272,9 @@ func (f *Fake) UseVersion(ctx context.Context, host, harness, version string) er
 // after, and RemoveVersion back.
 func (f *Fake) InstallVersion(ctx context.Context, host, harness, version string) error {
 	return f.do(ctx, "InstallVersion", strings.TrimSpace(host+" "+harness+" "+version), func(m *Mesh) error {
+		if harness == setup.AdBlocker {
+			m.AdBlocker = cmp.Or(version, setup.AdBlockerVersion)
+		}
 		f.move(m, host, harness, func(v *versions.Status) {
 			v.State, v.Removable, v.Doing, v.Looked = versions.Current, true, "", time.Now()
 			if v.Kept = version != ""; v.Kept {

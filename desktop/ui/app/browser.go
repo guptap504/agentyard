@@ -24,6 +24,12 @@ type Engine interface {
 	NewPage(o PageOptions) (Page, error)
 	// SetDark tells the open pages which look the user prefers now.
 	SetDark(on bool)
+	// Restart ends the engine if it runs, as what it starts with changed: the
+	// next page starts another.
+	Restart()
+	// AllowAds has the ad blocker leave alone sites, and no others; done is
+	// told once it does, or at once when none runs.
+	AllowAds(sites []string, done func(error))
 	// Close ends the engine with its pages.
 	Close()
 }
@@ -199,4 +205,6 @@ func (noEngine) Ready() error                                { return ErrNoBrows
 func (noEngine) Install(context.Context, func(string)) error { return ErrNoBrowser }
 func (noEngine) NewPage(PageOptions) (Page, error)           { return nil, ErrNoBrowser }
 func (noEngine) SetDark(bool)                                {}
+func (noEngine) Restart()                                    {}
+func (noEngine) AllowAds(_ []string, done func(error))       { done(nil) }
 func (noEngine) Close()                                      {}

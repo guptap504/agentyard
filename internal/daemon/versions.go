@@ -60,6 +60,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if _, _, ok := setup.BrowserInstalled(d.o.Dir); ok {
 				used[setup.Browser] = nil // one that runs is seen as it's removed
 			}
+			if _, _, ok := setup.AdBlockerInstalled(d.o.Dir); ok {
+				used[setup.AdBlocker] = nil
+			}
 			return used
 		},
 		Can: func() map[string]versions.Have {
@@ -70,12 +73,18 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if _, err := browsercheck.Program(); err == nil && setup.BrowserSupported() { // a machine without the app has no use for it
 				_, _, here := setup.BrowserInstalled(d.o.Dir)
 				out[setup.Browser] = versions.Have{Here: here, Free: true}
+				if _, _, ok := setup.AdBlockerInstalled(d.o.Dir); ok || here { // the browser tries it
+					out[setup.AdBlocker] = versions.Have{Here: ok, Free: true}
+				}
 			}
 			return out
 		},
 		First: func(ctx context.Context, rep *progress.Reporter, name string) (bool, error) {
 			if name == setup.Browser {
 				return true, d.getBrowser(ctx, rep)
+			}
+			if name == setup.AdBlocker {
+				return true, d.getAdBlocker(ctx, rep)
 			}
 			if name != setup.Smolvm {
 				return false, nil
@@ -93,6 +102,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if name == setup.Browser {
 				return d.dropBrowser(ctx, so)
 			}
+			if name == setup.AdBlocker {
+				return setup.DropAdBlocker(ctx, so)
+			}
 			return setup.DropHarness(so, name)
 		},
 		Install: func(ctx context.Context, rep *progress.Reporter, name, version string) (string, error) {
@@ -103,6 +115,8 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				return setup.InstallGVisor(ctx, so, rep, version)
 			case setup.Browser:
 				return setup.InstallBrowser(ctx, so, rep, version)
+			case setup.AdBlocker:
+				return setup.InstallAdBlocker(ctx, so, rep, version)
 			}
 			if isDevTool(name) {
 				return dev.install(ctx, rep, name, version)
@@ -133,6 +147,16 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 					return versions.Result{}, err
 				}
 				more = []string{program}
+			case setup.AdBlocker:
+				program, err := browsercheck.Program()
+				if err != nil {
+					return versions.Result{}, err
+				}
+				browser, _, ok := setup.BrowserInstalled(d.o.Dir)
+				if !ok {
+					return versions.Result{}, errNoBrowserYet
+				}
+				more = []string{program, browser}
 			}
 			if isDevTool(name) {
 				opts, err := dev.try(ctx, name, bin)
@@ -153,6 +177,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if name == setup.Browser && err == nil && res.Failed == "" {
 				err = setup.PassBrowser(bin)
 			}
+			if name == setup.AdBlocker && err == nil && res.Failed == "" {
+				err = setup.PassAdBlocker(bin)
+			}
 			return res, err
 		},
 		Hold: func(name string) string {
@@ -165,6 +192,10 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			case setup.Browser:
 				if _, err := browsercheck.Program(); err != nil {
 					why = err.Error()
+				}
+			case setup.AdBlocker:
+				if _, _, ok := setup.BrowserInstalled(d.o.Dir); !ok {
+					why = "the browser, which tries it, isn't installed"
 				}
 			}
 			if why != "" {
@@ -190,6 +221,7 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				}
 				d.logSpecChange(d.Broker.Refresh())
 				d.keepBrowser(d.ctx)
+				d.keepAdBlocker(d.ctx)
 			}()
 		},
 		Prune: func(name string, keep []string) {
@@ -202,6 +234,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				return
 			case setup.Browser:
 				setup.RemoveBrowsers(d.ctx, so, keep)
+				return
+			case setup.AdBlocker:
+				setup.RemoveAdBlockers(d.ctx, so, keep)
 				return
 			}
 			if isDevTool(name) {

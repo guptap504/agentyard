@@ -85,12 +85,13 @@ type browser struct {
 	step    *ui.Signal[string]
 	cancel  context.CancelFunc
 
-	asking *ui.Signal[*question]
-	naming *ui.Signal[*naming]
-	downs  *ui.Signal[[]*download] // of this run of the app, the newest first
-	turns  sync.Map                // of each agent's calls: one at a time (chan struct{})
-	ended  bool
-	swept  bool // the files of agents removed while the app was closed are gone
+	asking  *ui.Signal[*question]
+	naming  *ui.Signal[*naming]
+	downs   *ui.Signal[[]*download] // of this run of the app, the newest first
+	getting bool                    // the ad blocker is downloaded (ads.go)
+	turns   sync.Map                // of each agent's calls: one at a time (chan struct{})
+	ended   bool
+	swept   bool // the files of agents removed while the app was closed are gone
 }
 
 // of is an agent's tabs.

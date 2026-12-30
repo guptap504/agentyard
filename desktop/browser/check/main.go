@@ -78,6 +78,8 @@ var (
 	}
 	upload string
 	data   string // the engine's
+	// An ad blocker's folder, for the part "ads": CHECK_ADS.
+	blocker = os.Getenv("CHECK_ADS")
 )
 
 func (p *seenPage) options(url string) app.PageOptions {
@@ -214,6 +216,7 @@ func main() {
 		queue := make(chan func(), 10000)
 		engine = browser.New(browser.Options{
 			Program: func() (string, error) { return program, nil }, Data: data, Framework: func() (string, bool) { return framework, true },
+			Ads:  func() (string, []string) { return blocker, nil },
 			Post: func(f func()) { queue <- f }, Window: func() *mygo.Window { return win },
 		})
 		go func() {
@@ -330,6 +333,13 @@ func site() http.Handler {
 		}
 		fmt.Fprint(w, "<title>in</title>")
 	})
+	m.HandleFunc("/adhandler/ad-server.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		fmt.Fprint(w, "t('an ad')")
+	})
+	m.HandleFunc("/ads", func(w http.ResponseWriter, r *http.Request) { // the ad is another site's
+		fmt.Fprintf(w, `%s<title>…</title><script src="http://localhost:%s/adhandler/ad-server.js?ad_pos=1" onerror="t('no ad')"></script>`, head, r.Host[strings.LastIndex(r.Host, ":")+1:])
+	})
 	m.HandleFunc("/icon.png", func(w http.ResponseWriter, r *http.Request) {
 		m := image.NewRGBA(image.Rect(0, 0, 32, 32))
 		draw.Draw(m, m.Bounds(), image.NewUniform(color.RGBA{200, 30, 30, 255}), image.Point{}, draw.Src)
@@ -360,7 +370,7 @@ func all(data, dir string) {
 	for _, part := range []struct {
 		name string
 		run  func(u func(string) string, secure, dir string)
-	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"system", system}, {"pace", pace}} {
+	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"system", system}, {"pace", pace}, {"ads", ads}} {
 		if only := os.Getenv("CHECK_PART"); only == "" || only == part.name {
 			part.run(u, secure.URL, dir)
 		}
@@ -368,6 +378,44 @@ func all(data, dir string) {
 	show(nil)
 	time.Sleep(9 * time.Second) // it lingers
 	check("the engine ends once no page is open", func() bool { return !running(data) }, func() string { return "it still runs" })
+}
+
+// ads is with an ad blocker, and as the user turns it off and on.
+func ads(u func(string) string, _, _ string) {
+	if blocker == "" {
+		return
+	}
+	begin := time.Now()
+	p := open(u("/ads"))
+	p.title("the first page has no ad", "no ad")
+	fmt.Println("      first page after", time.Since(begin).Round(time.Millisecond))
+	allow := func(name string, sites ...string) {
+		told := make(chan error, 1)
+		do(func() { engine.AllowAds(sites, func(err error) { told <- err }) })
+		select {
+		case err := <-told:
+			check(name, func() bool { return err == nil }, func() string { return err.Error() })
+		case <-time.After(10 * time.Second):
+			check(name, func() bool { return false }, func() string { return "no answer" })
+		}
+		do(func() { p.Reload(false) })
+	}
+	allow("a site may have them", "127.0.0.1")
+	p.title("and has", "an ad")
+	allow("and not any more")
+	p.title("so it has none", "no ad")
+	was := blocker
+	for _, to := range []struct{ dir, title string }{{"", "an ad"}, {was, "no ad"}} {
+		do(func() {
+			p.Close()
+			blocker = to.dir
+			engine.Restart()
+		})
+		within = 20 * time.Second
+		p = open(u("/ads"))
+		p.title(map[bool]string{true: "a new start without it", false: "and one with it"}[to.dir == ""], to.title)
+	}
+	do(p.Close)
 }
 
 func links(u func(string) string, _, dir string) {

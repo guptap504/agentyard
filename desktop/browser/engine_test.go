@@ -57,6 +57,13 @@ func standIn(how, data string) {
 		}
 		note(strings.TrimSpace(fmt.Sprint(k.Do, " ", k.Page, " ", k.URL)))
 		switch {
+		case k.Do == wire.Allow:
+			note("allows " + strings.Join(k.Files, ",") + " with " + strings.Join(os.Args[6:], " "))
+			if how == "deaf" {
+				_ = out.Encode(wire.Event{Ev: wire.Allowed, ID: k.ID, Text: "no answer"})
+			} else {
+				_ = out.Encode(wire.Event{Ev: wire.Allowed, ID: k.ID})
+			}
 		case k.Do == wire.Open || k.Do == wire.Load:
 			if k.URL == "crash:" {
 				os.Remove(lock)
@@ -247,5 +254,54 @@ func TestCalls(t *testing.T) {
 	}
 	_, state, _ = w.open("https://c.dev")
 	w.until("loaded again", func() bool { return state.Title == "seen" })
+	w.e.Close()
+}
+
+// The ad blocker: the engine starts with it before any page, a change of what
+// it leaves alone reaches the one that runs, and Restart begins another.
+func TestAds(t *testing.T) {
+	w := newWorld(t, "fine")
+	dir, sites := "", []string{"a.dev"}
+	w.e.o.Ads = func() (string, []string) { return dir, sites }
+	said := []error{}
+	done := func(err error) { said = append(said, err) }
+	w.e.Restart() // nothing runs
+	w.e.AllowAds(sites, done)
+	p, state, gone := w.open("https://a.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" })
+	if w.e.AllowAds(sites, done); len(said) != 2 || said[0] != nil || said[1] != nil || strings.Contains(w.log(), "allow") {
+		t.Errorf("with none: %v\n%s", said, w.log())
+	}
+	dir = "/ublock/1"
+	p.Close()
+	w.e.Restart()
+	_, state, gone = w.open("https://b.dev")
+	w.until("loaded again", func() bool { return state.Title == "seen" })
+	s := w.log()
+	if i, j := strings.Index(s, "allows a.dev with"), strings.Index(s, "https://b.dev"); i < 0 || j < i || !strings.Contains(s, "--ads /ublock/1") || strings.Contains(s, "TWO") {
+		t.Error(s)
+	}
+	said = nil
+	w.e.AllowAds([]string{"first"}, done)
+	w.e.AllowAds([]string{"b.dev", "c.dev"}, done)
+	w.until("allowed", func() bool { return len(said) == 2 })
+	if said[0] != nil || said[1] != nil || !strings.Contains(w.log(), "allows b.dev,c.dev") {
+		t.Error(said, w.log())
+	}
+	w.e.AllowAds(nil, done)
+	w.e.Restart() // before it answers, with a page open
+	w.until("the page is gone", func() bool { return *gone != "" })
+	w.e.Close()
+
+	w = newWorld(t, "deaf")
+	w.e.o.Ads = func() (string, []string) { return "/ublock/1", nil }
+	_, state, _ = w.open("https://a.dev")
+	w.until("loaded", func() bool { return state.Title == "seen" })
+	said = nil
+	w.e.AllowAds(nil, done)
+	w.until("refused", func() bool { return len(said) == 1 })
+	if said[0] == nil || said[0].Error() != "no answer" {
+		t.Error(said)
+	}
 	w.e.Close()
 }

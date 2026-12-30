@@ -71,16 +71,47 @@ func (d *Daemon) dropBrowser(ctx context.Context, so setup.Options) error {
 	return setup.DropBrowser(ctx, so)
 }
 
+// getAdBlocker has the version of the ad blocker in use be here, or for a
+// first install the newest that works.
+func (d *Daemon) getAdBlocker(ctx context.Context, rep *progress.Reporter) error {
+	d.adBlocker.Lock()
+	defer d.adBlocker.Unlock()
+	if _, v, ok := setup.AdBlockerInstalled(d.o.Dir); ok && v == setup.AdBlockerInUse() {
+		return nil
+	}
+	if _, _, ok := setup.BrowserInstalled(d.o.Dir); !ok {
+		return errNoBrowserYet // which tries it
+	}
+	err := d.versions.Get(ctx, setup.AdBlocker, rep)
+	if err != nil { // what didn't work isn't kept
+		setup.RemoveAdBlockers(context.WithoutCancel(ctx), setup.Options{Home: d.o.Dir}, nil)
+	}
+	return err
+}
+
+// keepAdBlocker is keepBrowser for the ad blocker.
+func (d *Daemon) keepAdBlocker(ctx context.Context) {
+	if _, v, ok := setup.AdBlockerInstalled(d.o.Dir); !ok || v == setup.AdBlockerInUse() {
+		return
+	}
+	if err := d.getAdBlocker(ctx, nil); err != nil && ctx.Err() == nil {
+		d.log.Warn("couldn't get the ad blocker's version in use: the browser goes on with another one that's here", "version", setup.AdBlockerInUse(), "error", err)
+	}
+}
+
 // notTheirs is mi for another host: this machine's browser is for whoever
 // sits at it, so nobody else installs or removes it.
 func notTheirs(mi control.MachineInfo) control.MachineInfo {
-	is := func(s versions.Status) bool { return s.Harness == setup.Browser }
-	mi.Available = slices.DeleteFunc(mi.Available, is)
-	if i := slices.IndexFunc(mi.Versions, is); i >= 0 {
-		mi.Versions[i].Removable = false
+	mi.Available = slices.DeleteFunc(mi.Available, func(s versions.Status) bool { return ofBrowser(s.Harness) })
+	for i := range mi.Versions {
+		if ofBrowser(mi.Versions[i].Harness) {
+			mi.Versions[i].Removable = false
+		}
 	}
 	return mi
 }
+
+func ofBrowser(name string) bool { return name == setup.Browser || name == setup.AdBlocker }
 
 var errNotYourBrowser = errors.New("a machine's browser is installed and removed in its own agentyard app")
 

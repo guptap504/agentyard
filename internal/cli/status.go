@@ -189,6 +189,9 @@ func (env Env) offlineStatus(ctx context.Context, asJSON bool) error {
 	if _, _, ok := setup.BrowserInstalled(env.dir()); ok {
 		used[setup.Browser] = nil
 	}
+	if _, _, ok := setup.AdBlockerInstalled(env.dir()); ok {
+		used[setup.AdBlocker] = nil
+	}
 	st.Versions = versions.Read(env.dir(), used)
 	if asJSON {
 		return json.NewEncoder(env.Stdout).Encode(statusOutput{Status: st, Disk: du})

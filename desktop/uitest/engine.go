@@ -26,6 +26,10 @@ type Engine struct {
 	Closed  bool
 	Dark    bool
 
+	Restarts int
+	Allowed  []string // the sites of the last AllowAds
+	Deaf     error    // what comes of AllowAds
+
 	Installs int
 
 	mu   sync.Mutex
@@ -72,6 +76,19 @@ func (e *Engine) page(o app.PageOptions) *Page {
 }
 
 func (e *Engine) SetDark(on bool) { e.Dark = on }
+
+// Restart ends what's still open, as a page that downloads.
+func (e *Engine) Restart() {
+	e.Restarts++
+	for _, p := range e.Live() {
+		e.post(func() { p.Crash("The browser stopped.") })
+	}
+}
+
+func (e *Engine) AllowAds(sites []string, done func(error)) {
+	e.Allowed = sites
+	e.post(func() { done(e.Deaf) })
+}
 
 func (e *Engine) Close() {
 	e.Closed = true

@@ -261,6 +261,9 @@ func (e *engine) loads() c.P {
 			p.state.Loading, p.state.Back, p.state.Forward = loading != 0, back != 0 && !p.arrival.goes, forward != 0
 			p.arrived(loading == 0)
 			e.changed(p)
+			if p.id == adsPage && loading == 0 {
+				e.tellAds()
+			}
 		}
 		return 0
 	})
@@ -285,11 +288,18 @@ func (e *engine) loads() c.P {
 	c.On(h, c.CefLoadHandler_OnLoadError, func(_, b, frame c.P, code int32, text, url c.P) uintptr {
 		defer c.Release(frame)
 		p := e.of(b)
+		if e.stopped != nil && code == blockedByClient && isAd(c.GoString(url)) {
+			e.stopped()
+		}
 		const aborted = -3 // the user went elsewhere, or it's a download
 		if p == nil || code == aborted || !c.CallBool(frame, c.CefFrame_IsMain) {
 			return 0
 		}
 		p.state.URL = c.GoString(url)
+		if p.id == adsPage {
+			e.adsFailed(p)
+			return 0
+		}
 		p.state.Error, p.state.Secure, p.state.Title = problem(int(code), c.GoString(text), p.state.URL), false, ""
 		e.changed(p)
 		return 0
@@ -312,6 +322,9 @@ func (e *engine) display() c.P {
 		if p := e.of(b); p != nil && p.state.Error == "" && !p.arriving() {
 			p.state.Title = c.GoString(title)
 			e.changed(p)
+			if p.id == adsPage {
+				e.adsTitled(p, p.state.Title)
+			}
 			if e.titled != nil {
 				e.titled(p.state.Title)
 			}
@@ -495,6 +508,10 @@ func (e *engine) requests() c.P {
 			why = "The page ran out of memory."
 		case 4, 5, 6:
 			why = "The page's process didn't start."
+		}
+		if p.id == adsPage {
+			e.adsOver(p, "The ad blocker stopped.")
+			return 0
 		}
 		e.tell(wire.Event{Ev: wire.Gone, Page: p.id, Text: why})
 		return 0

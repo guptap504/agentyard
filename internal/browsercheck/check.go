@@ -145,6 +145,7 @@ type Options struct {
 	Program string // agentyard-browser (Program)
 	Dir     string // the version's folder, which holds Framework
 	Data    string // an empty folder for what the browser writes
+	Ads     string // an ad blocker's folder, if that's what is tried: Dir is known to work
 	Log     func(string)
 	Timeout time.Duration // 0: a minute
 }
@@ -168,7 +169,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	cmd := sys.CommandContext(tctx, exe, "check", "--framework", framework, "--data", o.Data)
+	args := []string{"check", "--framework", framework, "--data", o.Data}
+	if o.Ads != "" {
+		args = append(args, "--ads", o.Ads)
+	}
+	cmd := sys.CommandContext(tctx, exe, args...)
 	cmd.Dir = o.Data                // not in the user's folder, which Chromium's processes would open
 	cmd.WaitDelay = 2 * time.Second // its helpers may hold on to its output
 	var said bytes.Buffer
@@ -185,7 +190,9 @@ func Run(ctx context.Context, o Options) (Result, error) {
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return res, nil
 	}
-	res.Failed = "it shows a page"
+	if res.Failed = "it shows a page"; o.Ads != "" {
+		res.Failed = "it blocks an ad"
+	}
 	if res.Why = reason(said.String()); tctx.Err() != nil {
 		res.Why = late.Error()
 	} else if _, ran := errors.AsType[*exec.ExitError](err); !ran {

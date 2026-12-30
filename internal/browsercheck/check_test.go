@@ -25,6 +25,10 @@ func TestMain(m *testing.M) {
 	} else if len(a) == 1 && a[0] == "able" {
 		os.Exit(0)
 	}
+	if how == "ads" && len(a) == 7 && a[5] == "--ads" && a[6] == "/runtime/ublock/1" {
+		fmt.Fprintln(os.Stderr, "agentyard-browser: the ad on it wasn't stopped")
+		os.Exit(1)
+	}
 	if len(a) != 5 || a[0] != "check" || a[1] != "--framework" || a[3] != "--data" || filepath.Base(a[2]) != Framework {
 		fmt.Fprintf(os.Stderr, "asked %q\n", a)
 		os.Exit(2)
@@ -68,6 +72,10 @@ func TestRun(t *testing.T) {
 		if err != nil || res.Why != want || (res.Failed == "") != (want == "") {
 			t.Errorf("%s: %+v %v", how, res, err)
 		}
+	}
+	t.Setenv("BROWSERCHECK_STANDIN", "ads")
+	if res, err := Run(t.Context(), Options{Program: self, Dir: "/runtime/browser/1.2.3", Ads: "/runtime/ublock/1", Data: t.TempDir()}); err != nil || res.Failed != "it blocks an ad" || res.Why != "the ad on it wasn't stopped" {
+		t.Errorf("an ad blocker: %+v %v", res, err)
 	}
 	// What can't be tried isn't the version's fault.
 	if res, err := Run(t.Context(), Options{Program: filepath.Join(t.TempDir(), "none"), Data: t.TempDir()}); err == nil {

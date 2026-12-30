@@ -20,6 +20,9 @@ type Options struct {
 	Program func() (string, error)
 	// Framework is where Chromium is installed; false while it isn't.
 	Framework func() (dir string, ok bool)
+	// Ads is the ad blocker to start with, "" for none, and the sites it leaves
+	// alone.
+	Ads func() (dir string, allowed []string)
 	// Install gets it (app.Engine.Install).
 	Install func(ctx context.Context, say func(string)) error
 	// Data is where the profile is kept: cookies, sign-ins, caches.

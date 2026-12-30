@@ -3,12 +3,12 @@
 // starts it with its first page and talks to it over stdin and stdout
 // (package wire); it ends when they close.
 //
-//	agentyard-browser run   --framework DIR --data DIR --port NAME [--dark] [--screen WxH] [--gpu GPU]
-//	agentyard-browser check --framework DIR --data DIR
+//	agentyard-browser run   --framework DIR --data DIR --port NAME [--ads DIR] [--dark] [--screen WxH] [--gpu GPU]
+//	agentyard-browser check --framework DIR --data DIR [--ads DIR]
 //
 // DIR is Chromium's folder (internal/browsercheck's Framework), and where the profile is
 // (cookies, sign-ins, caches). check paints a page and ends, to tell whether
-// that Chromium works here.
+// that Chromium works here, and with --ads that this ad blocker does.
 //
 // Chromium runs a page, the GPU and the network each in a process of its own,
 // shut in a sandbox. All of them are this program too, started by Chromium
@@ -25,6 +25,7 @@ import (
 
 type options struct {
 	framework, data, port string
+	ads                   string // the ad blocker's folder; "": there's none
 	check                 bool
 	dark                  bool   // as the app is when it starts
 	screen                string // Linux
@@ -56,6 +57,7 @@ func parse(args []string) (options, error) {
 	f.StringVar(&o.gpu, "gpu", "", "on Linux, the GPU that draws the app and how its pictures may be laid out, as /dev/dri/renderD128:0,1a (DRM's modifiers)")
 	f.StringVar(&o.framework, "framework", "", "the Chromium Embedded Framework")
 	f.StringVar(&o.data, "data", "", "where the profile is kept")
+	f.StringVar(&o.ads, "ads", "", "the ad blocker, an extension's folder")
 	f.StringVar(&o.port, "port", "", "where pictures go; none are sent without it")
 	if err := f.Parse(args[1:]); err != nil {
 		return o, err
@@ -63,7 +65,10 @@ func parse(args []string) (options, error) {
 	if o.framework == "" || o.data == "" {
 		return o, errors.New("it needs --framework and --data")
 	}
-	for _, p := range []*string{&o.framework, &o.data} {
+	for _, p := range []*string{&o.framework, &o.data, &o.ads} {
+		if *p == "" {
+			continue
+		}
 		var err error
 		if *p, err = filepath.Abs(*p); err != nil {
 			return o, err

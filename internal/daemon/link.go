@@ -655,7 +655,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, err
 		}
 		vp.Host = ""
-		if vp.Harness == setup.Browser && (p.Method == control.MethodInstallVersion || p.Method == control.MethodRemoveVersion) {
+		if ofBrowser(vp.Harness) && (p.Method == control.MethodInstallVersion || p.Method == control.MethodRemoveVersion) {
 			return nil, errNotYourBrowser
 		}
 		switch p.Method {

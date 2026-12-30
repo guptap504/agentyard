@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"maps"
+	"slices"
 
 	"github.com/guptap504/agentyard/internal/backup"
 )
@@ -25,7 +27,10 @@ var BackupName = backup.Name
 var (
 	carried = []string{"theme", "sidebar", "terminal-dark", "terminal-size", "launcher", "keep-awake", "keep-awake-lid",
 		"diff-unified", "diff-wrap", "editor-minimap", "editor-wrap", "editor-side"}
-	stay = []string{"last-agent", "panes", "own-login", lastVersion}
+	// joined are kept by agent: what this computer has stays, and the others of
+	// the backup come to it.
+	joined = []string{"own-browser"}
+	stay   = []string{"last-agent", "panes", "own-login", lastVersion}
 )
 
 // appChoices is the backup's app.json.
@@ -40,7 +45,7 @@ type appChoices struct {
 func (c *Core) appChoices() (json.RawMessage, error) {
 	v := appChoices{Prefs: map[string]json.RawMessage{}}
 	c.prefs.mu.Lock()
-	for _, k := range carried {
+	for _, k := range slices.Concat(carried, joined) {
 		if b, ok := c.prefs.values[k]; ok {
 			v.Prefs[k] = b
 		}
@@ -68,6 +73,18 @@ func (c *Core) takeChoices(raw json.RawMessage) {
 			c.prefs.values[k] = b
 		} else {
 			delete(c.prefs.values, k)
+		}
+	}
+	for _, k := range joined {
+		var all, own map[string]json.RawMessage
+		if json.Unmarshal(v.Prefs[k], &all) != nil || all == nil {
+			continue
+		}
+		if json.Unmarshal(c.prefs.values[k], &own) == nil {
+			maps.Copy(all, own)
+		}
+		if b, err := json.Marshal(all); err == nil {
+			c.prefs.values[k] = b
 		}
 	}
 	c.prefs.mu.Unlock()

@@ -187,7 +187,7 @@ func (g *guess) follow() {
 		if a, b := g.cb.Input.TextSelection(); erased || a != n || b != n || len(now) > maxVisited || strings.HasPrefix(was, now) && len(now) > 1 {
 			return
 		}
-		next := g.t.b.past().complete(now)
+		next := g.t.past().complete(now)
 		if next.rest == "" {
 			return
 		}
@@ -255,7 +255,7 @@ func (g *guess) take() bool {
 func (g *guess) forget() bool {
 	to, ok := "", false
 	ui.Untrack(func() bool { to, ok = g.cb.Highlighted(); return ok })
-	if !ok || !ui.Untrack(g.cb.Open) || g.t.b.past().pages[to] == nil {
+	if !ok || !ui.Untrack(g.cb.Open) || g.t.past().pages[to] == nil {
 		return false
 	}
 	g.drop(to)
@@ -263,7 +263,7 @@ func (g *guess) forget() bool {
 }
 
 func (g *guess) drop(to string) {
-	h := g.t.b.past()
+	h := g.t.past()
 	h.remove(to)
 	if on := g.on.Peek(); on.rest != "" && h.complete(g.typed.Peek()) != on {
 		if !g.adds() { // it's typed whole
@@ -285,7 +285,7 @@ type guessed struct {
 // rows are what Enter goes to with what's typed, and the pages of the history
 // that have it in them; none without such a page.
 func (g *guess) rows() []guessed {
-	h := g.t.b.past()
+	h := g.t.past()
 	h.changed.Get()
 	typed, on := g.typed.Get(), g.on.Get()
 	page := func(v *visited) guessed {
@@ -356,7 +356,13 @@ func (g *guess) list(panel ui.Element) {
 }
 
 // forget clears the history, after asking.
-func (b *browser) forget() {
-	b.a.Confirm(app.Confirm{Title: "Clear the browser's history?", Body: "The addresses you visited in every agent's browser are no longer suggested as you type. Tabs, cookies and sign-ins stay, and so does Chromium's own record of pages, which agentyard never shows.",
-		Action: "Clear", Danger: true, Run: b.past().clear})
+func (s *tabs) forget() {
+	whose := "in every agent's browser"
+	if a := s.b.a; a.BrowserProfile(s.agent) != "" {
+		whose = "in " + s.agent + "'s browser, which has a profile of its own,"
+	} else if len(a.BrowserProfiles()) > 0 {
+		whose = "in the agents' browsers, but for those with a profile of their own,"
+	}
+	s.b.a.Confirm(app.Confirm{Title: "Clear the browser's history?", Body: "The addresses you visited " + whose + " are no longer suggested as you type. Tabs, cookies and sign-ins stay, and so does Chromium's own record of pages, which agentyard never shows.",
+		Action: "Clear", Danger: true, Run: s.past().clear})
 }

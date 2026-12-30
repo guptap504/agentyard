@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,10 @@ type engine struct {
 	ended bool
 	clip  clip
 
+	keep   []string // the profiles that are somebody's, once the app said (KeepProfiles)
+	keeps  bool
+	sweeps chan struct{} // the last sweep; closed once it's done
+
 	asked int           // the number of the last change to what the ad blocker allows
 	told  []func(error) // who waits for it
 }
@@ -60,6 +65,9 @@ func (e *engine) NewPage(o app.PageOptions) (app.Page, error) {
 	if e.ended {
 		return nil, errors.New("agentyard is quitting")
 	}
+	if o.Profile != "" && !wire.ProfileOK(o.Profile) {
+		return nil, errors.New("there's no such profile")
+	}
 	if o.Dark != e.dark {
 		e.SetDark(o.Dark)
 	}
@@ -69,7 +77,7 @@ func (e *engine) NewPage(o app.PageOptions) (app.Page, error) {
 	e.last++
 	p := e.page(e.last, o)
 	k := p.shape(wire.Open)
-	k.URL, k.Own, k.Proxy = o.URL, o.Own, o.Proxy
+	k.URL, k.Own, k.Proxy, k.Profile = o.URL, o.Own, o.Proxy, o.Profile
 	e.run.send(k)
 	return p, nil
 }
@@ -114,6 +122,35 @@ func (e *engine) AllowAds(sites []string, done func(error)) {
 	e.run.send(wire.Command{Do: wire.Allow, ID: e.asked, Files: sites})
 }
 
+// KeepProfiles says which profiles are still somebody's. The others are
+// deleted, now or as soon as Chromium has ended, which has them open.
+func (e *engine) KeepProfiles(names []string) {
+	e.keep, e.keeps = slices.Clone(names), true
+	e.sweep()
+}
+
+// sweep deletes the profiles that are nobody's, off the main thread. A name is
+// never used again, so an engine that starts meanwhile has none of them.
+func (e *engine) sweep() {
+	if !e.keeps || e.run != nil || e.old != nil || e.o.Data == "" {
+		return
+	}
+	dir, keep, before, done := filepath.Join(e.o.Data, "profile"), e.keep, e.sweeps, make(chan struct{})
+	e.sweeps = done
+	crash.Go(func() {
+		defer close(done)
+		if before != nil {
+			<-before
+		}
+		list, _ := os.ReadDir(dir)
+		for _, x := range list {
+			if name, ok := strings.CutPrefix(x.Name(), wire.Own); ok && x.IsDir() && wire.ProfileOK(name) && !slices.Contains(keep, name) {
+				_ = os.RemoveAll(filepath.Join(dir, x.Name())) // what can't be now goes the next time
+			}
+		}
+	})
+}
+
 // allowed is that the ad blocker did as it was told.
 func (e *engine) allowed(id int, why string) {
 	if id != e.asked {
@@ -142,7 +179,14 @@ func (e *engine) Close() {
 	if e.old != nil {
 		select {
 		case <-e.old.done: // so that what the pages kept is on the disk
+			e.old = nil
 		case <-time.After(2 * time.Second):
+		}
+	}
+	if e.sweep(); e.sweeps != nil {
+		select {
+		case <-e.sweeps:
+		case <-time.After(2 * time.Second): // the rest goes as the app starts
 		}
 	}
 }
@@ -235,6 +279,7 @@ func (e *engine) over(r *process, why error) {
 			p.gone(text)
 		}
 	}
+	e.sweep()
 }
 
 // process is an engine that runs.

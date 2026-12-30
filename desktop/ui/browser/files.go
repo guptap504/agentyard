@@ -8,9 +8,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
+	"github.com/guptap504/agentyard/desktop/browser/wire"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -80,13 +82,35 @@ func (f *files) read(agent string) saved {
 	return saved{Shown: -1}
 }
 
-// history is what the history's file has.
-func (f *files) history() savedHistory {
-	v, _ := load(f, f.past(), func(savedHistory) bool { return true })
+// history is what the history's file has, of a profile.
+func (f *files) history(profile string) savedHistory {
+	v, _ := load(f, f.past(profile), func(savedHistory) bool { return true })
 	return v
 }
 
-func (f *files) past() string { return filepath.Join(f.dir, "history"+suffix) }
+func (f *files) past(profile string) string {
+	name := "history"
+	if profile != "" {
+		name += "-" + profile
+	}
+	return filepath.Join(f.dir, name+suffix)
+}
+
+// histories are the profiles that have a history's file, but for the shared one.
+func (f *files) histories() []string {
+	if f.dir == "" {
+		return nil
+	}
+	list, _ := os.ReadDir(f.dir)
+	var out []string
+	for _, x := range list {
+		name, ok := strings.CutSuffix(strings.TrimSuffix(x.Name(), damaged), suffix)
+		if name, ok = strings.CutPrefix(name, "history-"); ok && x.Type().IsRegular() && wire.ProfileOK(name) && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
 
 func load[T any](f *files, name string, good func(T) bool) (v T, ok bool) {
 	var none T
@@ -116,15 +140,15 @@ func (f *files) write(agent string, n int, v saved) error { return f.put(f.file(
 // remove deletes an agent's file.
 func (f *files) remove(agent string, n int) error { return f.put(f.file(agent), n, nil) }
 
-// keep keeps the history. An empty one has no file, nor one put aside.
-func (f *files) keep(n int, v savedHistory) error {
+// keep keeps a profile's history. An empty one has no file, nor one put aside.
+func (f *files) keep(profile string, n int, v savedHistory) error {
 	if len(v.Pages) == 0 {
 		if f.dir != "" {
-			_ = os.Remove(f.past() + damaged)
+			_ = os.Remove(f.past(profile) + damaged)
 		}
-		return f.put(f.past(), n, nil)
+		return f.put(f.past(profile), n, nil)
 	}
-	return f.put(f.past(), n, v)
+	return f.put(f.past(profile), n, v)
 }
 
 // put writes a file, or deletes it if v is nil.

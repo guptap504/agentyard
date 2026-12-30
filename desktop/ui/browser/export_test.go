@@ -34,8 +34,8 @@ type Been = visited
 type Past struct{ h *history }
 
 func PastOf(now time.Time, pages ...Been) Past {
-	b := &browser{clock: clock{now: func() time.Time { return now }}, files: openFiles("")}
-	h := b.past()
+	b := &browser{clock: clock{now: func() time.Time { return now }}, files: openFiles(""), been: map[string]*history{}}
+	h := b.past("")
 	for _, v := range pages {
 		if v.read() {
 			h.pages[v.URL] = &v
@@ -63,6 +63,6 @@ type Files struct{ f *files }
 
 func FilesIn(dir string) Files { return Files{openFiles(dir)} }
 func (x Files) Keep(n int, pages ...*Been) error {
-	return x.f.keep(n, savedHistory{Pages: pages})
+	return x.f.keep("", n, savedHistory{Pages: pages})
 }
-func (x Files) Read() []*Been { return x.f.history().Pages }
+func (x Files) Read() []*Been { return x.f.history("").Pages }

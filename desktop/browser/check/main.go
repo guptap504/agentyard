@@ -80,11 +80,12 @@ var (
 	data   string // the engine's
 	// An ad blocker's folder, for the part "ads": CHECK_ADS.
 	blocker = os.Getenv("CHECK_ADS")
+	profile string // of the pages made from now on
 )
 
 func (p *seenPage) options(url string) app.PageOptions {
 	return app.PageOptions{
-		URL: url,
+		URL: url, Profile: profile,
 		OnState: func(s app.PageState) {
 			p.mu.Lock()
 			defer p.mu.Unlock()
@@ -308,7 +309,10 @@ const f=document.createElement('iframe');f.src=location.href.replace('127.0.0.1'
 else work('postMessage(1)','own'),setInterval(()=>seen.size&&top.postMessage(1,'*'),50)</script>`,
 	"/mouse": head + `<script>t(['(pointer:fine)','(hover:hover)'].map(q=>matchMedia(q).matches))</script>`,
 	// How often its animations get a turn.
-	"/moves":  head + `<title>…</title><script>let n=0;const f=()=>{n++;requestAnimationFrame(f)};f();setInterval(()=>{t(n);n=0},1000)</script>`,
+	"/moves": head + `<title>…</title><script>let n=0;const f=()=>{n++;requestAnimationFrame(f)};f();setInterval(()=>{t(n);n=0},1000)</script>`,
+	// Who was here before, by a cookie that stays, one of the session's and the
+	// page's storage; and then it's who the address says.
+	"/who":    head + painted + `<title>…</title><button style="top:20px" onclick="window.open('/who')">another</button><script>const had=n=>(document.cookie.match(n+'=(\\w+)')||[,'nobody'])[1];shown(['stays','session'].map(had).concat(localStorage.who||'nobody').join());const me=location.search.slice(1);if(me){document.cookie='stays='+me+';max-age=99999';document.cookie='session='+me;localStorage.who=me}</script>`,
 	"/closes": head + painted + `<title>…</title><script>shown('closes')</script><button style="top:20px" onclick="window.close()">close</button>`,
 }
 
@@ -370,7 +374,7 @@ func all(data, dir string) {
 	for _, part := range []struct {
 		name string
 		run  func(u func(string) string, secure, dir string)
-	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"system", system}, {"pace", pace}, {"ads", ads}} {
+	}{{"links", links}, {"text", typing}, {"rest", rest}, {"gestures", gestures}, {"system", system}, {"pace", pace}, {"ads", ads}, {"profiles", profiles}} {
 		if only := os.Getenv("CHECK_PART"); only == "" || only == part.name {
 			part.run(u, secure.URL, dir)
 		}
@@ -416,6 +420,79 @@ func ads(u func(string) string, _, _ string) {
 		p.title(map[bool]string{true: "a new start without it", false: "and one with it"}[to.dir == ""], to.title)
 	}
 	do(p.Close)
+}
+
+// profiles is the user's pages with the sign-ins that all agents share, and with
+// an agent's own.
+func profiles(u func(string) string, _, _ string) {
+	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	at := func(name string) string { return filepath.Join(data, "profile", "own-"+name) }
+	there := func(name string) bool { _, err := os.Stat(at(name)); return err == nil }
+	was := func(who string) string { return who + "," + who + "," + who }
+	var pages []*seenPage
+	end := func() {
+		show(nil)
+		for _, p := range pages {
+			do(p.Close)
+		}
+		pages, profile = nil, ""
+	}
+	in := func(name, to string) *seenPage {
+		profile = name
+		if to != "" {
+			to = "?" + to
+		}
+		p := open(u("/who" + to))
+		pages = append(pages, p)
+		return p
+	}
+	first := in("", "shared")
+	first.title("nobody was in the shared one", was("nobody"))
+	begin := time.Now()
+	within = 20 * time.Second
+	pa := in(a, "anna")
+	pa.title("nor in an agent's own", was("nobody"))
+	fmt.Println("      its first page after", time.Since(begin).Round(time.Millisecond))
+	in(b, "ben").title("nor in another's", was("nobody"))
+	in("", "").title("the shared one knows its own", was("shared"))
+	in(b, "").title("and so does the other's", was("ben"))
+	pa2 := in(a, "")
+	pa2.title("and the first", was("anna"))
+	click(pa2, 60, 35, 0)
+	x := <-opened
+	pages = append(pages, x)
+	show(x)
+	x.title("a window that its page opens is in it too", was("anna"))
+	if blocker != "" {
+		p := open(u("/ads"))
+		pages = append(pages, p)
+		p.title("it has the ad blocker", "no ad")
+		told := make(chan error, 1)
+		do(func() { engine.AllowAds([]string{"127.0.0.1"}, func(err error) { told <- err }) })
+		check("which is told of a site", func() bool { return len(told) == 1 && <-told == nil }, func() string { return "it wasn't" })
+		do(func() { p.Reload(false) })
+		p.title("and leaves it alone", "an ad")
+	}
+	// Written, and the engine ends at once.
+	in(a, "alice").title("somebody else comes", was("anna"))
+	in("", "all").title("in both", was("shared"))
+	do(func() { engine.KeepProfiles([]string{a}) })
+	check("a profile of nobody's stays while Chromium runs", func() bool { return there(b) }, func() string { return "it's gone" })
+	end()
+	do(engine.Restart)
+	within = 15 * time.Second
+	check("and then goes", func() bool { return !there(b) && there(a) }, func() string { return fmt.Sprint(there(a), there(b)) })
+	within = 20 * time.Second
+	in(a, "").title("the own one is there after a new start", was("alice"))
+	in("", "").title("and the shared one", was("all"))
+	in(b, "").title("the one that was deleted has nothing", was("nobody"))
+	end()
+	do(func() { engine.KeepProfiles(nil); engine.Restart() })
+	within = 15 * time.Second
+	check("the last goes too", func() bool { return !there(a) && !there(b) }, func() string { return "it's there" })
+	within = 20 * time.Second
+	in("", "").title("and the shared one stays", was("all"))
+	end()
 }
 
 func links(u func(string) string, _, dir string) {

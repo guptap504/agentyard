@@ -16,8 +16,9 @@ import (
 )
 
 // The history: the pages that the user opened, in any agent's browser, as
-// they share their cookies and sign-ins. What's typed in the address field is
-// completed from it. An agent's own pages aren't in it, and no tool reads it.
+// they share their cookies and sign-ins; one with a profile of its own has its
+// own history too. What's typed in the address field is completed from it. An
+// agent's own pages aren't in it, and no tool reads it.
 
 const (
 	maxHistory  = 5000 // pages; those of least use go first
@@ -46,6 +47,7 @@ type savedHistory struct {
 // history is the main thread's.
 type history struct {
 	b       *browser
+	profile string              // that it goes with, "" the shared one
 	pages   map[string]*visited // by address
 	changed *ui.Signal[int]
 	version int  // of its file
@@ -53,24 +55,29 @@ type history struct {
 	due     bool // it's to be written soon
 }
 
-// past is the history, read when it's first needed.
-func (b *browser) past() *history {
-	if b.been == nil {
-		b.been = &history{b: b, pages: map[string]*visited{}, changed: ui.NewSignal(0)}
-		for _, v := range b.files.history().Pages {
-			if v == nil || !v.read() {
-				continue
-			}
-			v.Title, v.Visits = calm(v.Title), min(max(1, v.Visits), math.MaxInt32)
-			if now := b.clock.now().Unix(); v.Last > now { // the clock was wrong
-				v.Last = now
-			}
-			b.been.pages[v.URL] = v
-		}
-		b.been.trim()
+// past is the history that goes with a profile, read when it's first needed.
+func (b *browser) past(profile string) *history {
+	if h := b.been[profile]; h != nil {
+		return h
 	}
-	return b.been
+	h := &history{b: b, profile: profile, pages: map[string]*visited{}, changed: ui.NewSignal(0)}
+	b.been[profile] = h
+	for _, v := range b.files.history(profile).Pages {
+		if v == nil || !v.read() {
+			continue
+		}
+		v.Title, v.Visits = calm(v.Title), min(max(1, v.Visits), math.MaxInt32)
+		if now := b.clock.now().Unix(); v.Last > now { // the clock was wrong
+			v.Last = now
+		}
+		h.pages[v.URL] = v
+	}
+	h.trim()
+	return h
 }
+
+// past is the history that the agent's browser adds to and suggests from.
+func (s *tabs) past() *history { return s.b.past(s.b.a.BrowserProfile(s.agent)) }
 
 // read takes the address apart; false for one that isn't kept: not the web's,
 // a page written into its address, or one with a name and password.
@@ -128,7 +135,7 @@ func (t *tab) note(at app.PageState) {
 	if name == "" { // nothing came: it was stopped, or is a download
 		return
 	}
-	h := t.s.b.past()
+	h := t.s.past()
 	switch {
 	case at.URL == t.noted.URL: // it loaded again, was left for a download, or has another title
 		if v := h.pages[at.URL]; v != nil && v.Title != name {
@@ -377,7 +384,7 @@ func (h *history) write(now bool) {
 		c := *x
 		v.Pages = append(v.Pages, &c)
 	}
-	put := func() error { return f.keep(n, v) }
+	put := func() error { return f.keep(h.profile, n, v) }
 	if now {
 		_ = put() // nobody is left to tell
 		return

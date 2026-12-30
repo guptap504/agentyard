@@ -55,6 +55,8 @@ type Options struct {
 // Get in a binding (a func, a Dynamic, an Effect) and Peek elsewhere; change
 // them through the methods, but for the requests, which any feature sets.
 type App struct {
+	awaited map[string]bool // agents given a browser profile that the list hasn't yet (profiles.go)
+
 	Core *core.Core
 	Sys  native.System
 	Keys keys.Map

@@ -735,6 +735,54 @@ func TestSettingsCheck(t *testing.T) {
 	r.Hasnt("goes back to be fixed")
 }
 
+// Whose sign-ins its browser has is the app's to keep: a switch in its
+// settings, off at first, and gone with the agent.
+func TestBrowserOfItsOwn(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	set := func(agent string) {
+		r.App.AgentSettings.Set(&app.AgentSettings{Agent: agent})
+		r.Settle()
+		r.Click("Access")
+	}
+	set("api")
+	r.Shots("settings-browser")
+	r.Click("A browser profile of its own")
+	r.Click("Cancel")
+	if r.App.OwnBrowser("api") {
+		t.Fatal("cancelled, and it has one")
+	}
+	set("api")
+	r.Click("A browser profile of its own")
+	r.Click("Save")
+	id := r.App.BrowserProfile("api")
+	if id == "" || r.App.BrowserProfile("web") != "" {
+		t.Fatalf("api has %q", id)
+	}
+	set("api") // it's on, and saving something else leaves it
+	r.Has("its own profile is kept")
+	r.Click("Save")
+	if got := r.App.BrowserProfile("api"); got != id {
+		t.Errorf("saved again: %q", got)
+	}
+	set("api")
+	r.Click("A browser profile of its own")
+	r.Click("Save")
+	if r.App.BrowserProfile("api") != "" || !slices.Equal(r.Engine.Kept, []string{id}) {
+		t.Errorf("off: %q, kept %q", r.App.BrowserProfile("api"), r.Engine.Kept)
+	}
+	r.App.SetOwnBrowser("api", true)
+	if got := r.App.BrowserProfile("api"); got != id {
+		t.Errorf("on again: %q, not %q", got, id)
+	}
+	r.Choose("api", "Remove from agentyard…")
+	r.Has("Its browser's own profile is deleted, with the cookies, sign-ins and history in it.")
+	r.Click("Remove")
+	r.Called("Remove api")
+	if r.App.OwnBrowser("api") || len(r.Engine.Kept) != 0 {
+		t.Errorf("removed: kept %q", r.Engine.Kept)
+	}
+}
+
 // The commands every shell of an agent starts with, an orchestrator's too,
 // saved as they were typed; one on a machine that doesn't know them yet
 // says so.

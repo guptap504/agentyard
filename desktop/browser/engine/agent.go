@@ -16,10 +16,19 @@ import (
 // Pages of an agent's. They have cookies of their own, in memory, and a proxy,
 // which the app runs, decides where they get to.
 
-// context is where a page's cookies and settings are: 0 is the user's.
-func (e *engine) context(own, proxy string) (c.P, error) {
+// context is where a page's cookies and settings are: 0 is the user's,
+// or of the place that it's in.
+func (e *engine) context(p *page, proxy string) (c.P, error) {
+	own := p.own
 	if own == "" {
-		return 0, nil
+		x := e.places[p.profile]
+		if p.profile == "" {
+			return 0, nil
+		}
+		if x == nil || !x.there {
+			return 0, errors.New("Chromium couldn't open the profile that this agent's browser has to itself")
+		}
+		return c.AddRef(x.at), nil
 	}
 	if proxy == "" {
 		return 0, errors.New("an agent's page needs a proxy")

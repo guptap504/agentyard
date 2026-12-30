@@ -44,6 +44,8 @@ type Form struct {
 	Allow, Toolchains                         *ui.Signal[[]string]
 	Coordinates                               *ui.Signal[[]string] // an orchestrator's projects
 	lead                                      bool                 // it's an orchestrator's
+	ownBrowser                                *ui.Signal[bool]     // its browser has a profile of its own: the app's to keep
+	hadBrowser                                bool
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
 	more                                      *ui.Signal[bool] // a new agent's "More options" show
 	mounts                                    *ui.Signal[[]*mount]
@@ -77,7 +79,7 @@ func New(a *app.App) *Form {
 		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
 		modelsOf: ui.NewSignal([2]string{}),
 		ssh:      app.NewLoad(a, func() (core.SSHStatus, error) { return core.SSHStatus{}, nil }),
-		agent:    text(),
+		agent:    text(), ownBrowser: ui.NewSignal(false),
 	}
 }
 
@@ -89,6 +91,8 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.Tab.Set(TabAgent)
 	f.more.Set(false)
 	f.Machine.At(host)
+	f.hadBrowser = agent != "" && f.a.BrowserProfile(agent) != ""
+	f.ownBrowser.Set(f.hadBrowser)
 	f.from = v
 	f.lead = v.Coordinates != nil
 	f.Coordinates.Set(slices.Clone(v.Coordinates))
@@ -272,7 +276,13 @@ func (f *Form) AddPort(port int) {
 }
 
 // Changed says that something differs from what was opened, in a handler.
-func (f *Form) Changed() bool { return !reflect.DeepEqual(f.Settings(), f.was) }
+func (f *Form) Changed() bool {
+	return f.ownBrowser.Peek() != f.hadBrowser || !reflect.DeepEqual(f.Settings(), f.was)
+}
+
+// OwnBrowser says that the agent's browser is to have a profile of its own
+// (App.SetOwnBrowser, once the agent is there).
+func (f *Form) OwnBrowser() bool { return f.ownBrowser.Peek() }
 
 // spot has el, a control, take the keyboard when what it edits (a signal, a
 // folder, a server) keeps the form from being saved. Call it in a view.
@@ -740,8 +750,30 @@ func (f *Form) typed(v *ui.Signal[string], label string, ic *ui.SVG, empty, hint
 
 var hostsOffered = []string{"github.com", "registry.npmjs.org", "proxy.golang.org", "sum.golang.org", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io"}
 
+// Browser is the choice of whose cookies and sign-ins its browser has, for a
+// form without Tabs.
+func (f *Form) Browser() {
+	if f.a.CanOwnBrowser() {
+		kit.Section(icon.Globe, "Browser", "", f.browser)
+	}
+}
+
+func (f *Form) browser() {
+	detail := "The pages you open in its browser have cookies, sign-ins and a history of their own, apart from the profile that agents' browsers share. They're deleted when you remove the agent."
+	if f.agent.Peek() != "" {
+		detail += " A change loads its open tabs again."
+		if f.a.OwnBrowser(f.agent.Peek()) {
+			detail += " While this is off, its own profile is kept."
+		}
+	}
+	kit.Switch(f.ownBrowser, "A browser profile of its own", detail)
+}
+
 func (f *Form) accessTab() {
 	const vmOnly = "Only in a sandbox."
+	if f.a.CanOwnBrowser() {
+		kit.Field{Label: "Browser", Icon: icon.Login}.Show(f.browser)
+	}
 	ui.Show(func() bool { return f.iso() == "none" }, func() {
 		kit.Note(kit.Warn, icon.AlertTriangle, "These apply only in a sandbox",
 			"With no isolation the agent reaches whatever your account can: any host, any folder, any port. They're kept for when it runs isolated again.")

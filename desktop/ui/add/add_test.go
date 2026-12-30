@@ -581,6 +581,65 @@ func TestOrchestratorOfNone(t *testing.T) {
 	}
 }
 
+// A throwaway one: none of the agents, and a browser of its own.
+func TestOrchestratorThrownAway(t *testing.T) {
+	r := rig(t)
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Has("5 of 7 picked") // devbox's isn't at first
+	r.Click("Select all")
+	r.Has("7 of 7 picked")
+	r.Click("Select none")
+	r.Has("0 of 7 picked", "None picked")
+	r.Click("api")
+	r.Has("1 of 7 picked")
+	r.Click("Select all")
+	r.Click("web")
+	r.Has("6 of 7 picked")
+	r.Click("Select all")
+	r.Click("Select none")
+	r.Shots("orchestrator-thrown-away")
+	r.Click("A browser profile of its own")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator lead-2")
+	if of := r.Daemon.Mesh.Settings["lead-2"].Coordinates; of == nil || len(of) != 0 {
+		t.Errorf("its projects: %#v, want none", of)
+	}
+	id := r.App.BrowserProfile("lead-2")
+	if id == "" || !slices.Equal(r.Engine.Kept, []string{id}) || r.App.BrowserProfile("lead") != "" {
+		t.Errorf("its browser has %q, kept %q", id, r.Engine.Kept)
+	}
+	// Another has the shared one, unless it's asked for again.
+	r.App.AddOrchestrator.Set(true)
+	r.Settle()
+	r.Click("Add and start")
+	if id := r.App.BrowserProfile("lead-3"); id != "" {
+		t.Errorf("lead-3's browser has %q", id)
+	}
+}
+
+// A project's agent can have one from the start, and what fails gives none.
+func TestAddWithABrowserOfItsOwn(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.Fill("Folder", "/code/shop")
+	r.Click("Access")
+	r.Click("A browser profile of its own")
+	r.Click("Review")
+	r.Daemon.Fail("Add", errors.New("no space left on device"))
+	r.Click("Add and start shop")
+	if len(r.App.BrowserProfiles()) > 0 {
+		t.Error("it has a profile and isn't there")
+	}
+	r.Daemon.Fail("Add", nil)
+	r.Click("Add and start shop")
+	r.Called("Add shop")
+	if r.App.BrowserProfile("shop") == "" {
+		t.Error("it has none")
+	}
+}
+
 // Adding that fails says why, and pressing it again tries again.
 func TestAddAgainAfterAFailure(t *testing.T) {
 	r := rig(t)

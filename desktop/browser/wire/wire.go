@@ -4,6 +4,16 @@
 // them (frame_*.go).
 package wire
 
+import "strings"
+
+// Own begins the name of a folder with such a profile, in Chromium's own.
+const Own = "own-"
+
+// ProfileOK says that a profile has a name that the app makes.
+func ProfileOK(name string) bool {
+	return len(name) == 32 && strings.Trim(name, "0123456789abcdef") == ""
+}
+
 // Command is one from the app. Do says which; the fields are its own.
 type Command struct {
 	Do   string
@@ -19,8 +29,11 @@ type Command struct {
 	// and sign-ins with that one's others alone, until the engine ends, and
 	// reaches everything, this computer too, through Proxy
 	// (name:secret@host:port).
-	Own   string `json:",omitempty"`
-	Proxy string `json:",omitempty"`
+	// Profile, of a page of the user's, is where its cookies and sign-ins are
+	// kept if not with the others': a name that the app made (ProfileOK).
+	Own     string `json:",omitempty"`
+	Profile string `json:",omitempty"`
+	Proxy   string `json:",omitempty"`
 
 	// move, click, wheel, leave
 	X      int     `json:",omitempty"`

@@ -57,6 +57,12 @@ func Button(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element 
 	})
 }
 
+// TurnButton is a Button whose label follows what a press does next. It stays
+// the same one, so that the keyboard stays on it.
+func TurnButton(v Variant, sz Size, label func() string, fn func()) ui.Element {
+	return ui.ButtonBase().Style(btnBase, btnSize[sz], btnLook[v]).OnClick(fn).Children(func() { ui.Text(label) })
+}
+
 // LongButton is a Button for a label of any length, with a name in it: it's
 // cut short, its whole text as the tooltip, where there's no room.
 func LongButton(v Variant, sz Size, ic *ui.SVG, label string, fn func()) ui.Element {

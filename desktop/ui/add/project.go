@@ -282,6 +282,7 @@ func (p *project) write(plan core.AddPlan, allow bool) {
 	if p.req.Host != "" {
 		name += "@" + p.req.Host
 	}
+	ownBrowser := p.form.OwnBrowser()
 	j.busy.Set(true)
 	j.err.Set("")
 	var saved error
@@ -309,6 +310,9 @@ func (p *project) write(plan core.AddPlan, allow bool) {
 	}, func(_ struct{}, err error) {
 		j.busy.Set(false)
 		showing := run == p.run && p.open.Peek()
+		if err == nil && plan.Already == "" {
+			a.SetOwnBrowser(name, ownBrowser)
+		}
 		switch {
 		case err != nil && showing:
 			p.tried = plan

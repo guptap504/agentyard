@@ -261,8 +261,8 @@ func (e *engine) loads() c.P {
 			p.state.Loading, p.state.Back, p.state.Forward = loading != 0, back != 0 && !p.arrival.goes, forward != 0
 			p.arrived(loading == 0)
 			e.changed(p)
-			if p.id == adsPage && loading == 0 {
-				e.tellAds()
+			if p.ads != nil && loading == 0 {
+				e.tellAds(p.ads)
 			}
 		}
 		return 0
@@ -296,7 +296,7 @@ func (e *engine) loads() c.P {
 			return 0
 		}
 		p.state.URL = c.GoString(url)
-		if p.id == adsPage {
+		if p.ads != nil {
 			e.adsFailed(p)
 			return 0
 		}
@@ -322,7 +322,7 @@ func (e *engine) display() c.P {
 		if p := e.of(b); p != nil && p.state.Error == "" && !p.arriving() {
 			p.state.Title = c.GoString(title)
 			e.changed(p)
-			if p.id == adsPage {
+			if p.ads != nil {
 				e.adsTitled(p, p.state.Title)
 			}
 			if e.titled != nil {
@@ -405,7 +405,7 @@ func (e *engine) life() c.P {
 			return 1
 		}
 		e.made++
-		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, own: p.own}
+		x := &page{id: e.made, opener: number, url: c.GoString(url), w: p.w, h: p.h, scale: p.scale, own: p.own, profile: p.profile}
 		x.dress(window, settings)
 		e.coming = append(e.coming, x)
 		// Told once it's there (begin): the page keeps its opener, as signing
@@ -509,7 +509,7 @@ func (e *engine) requests() c.P {
 		case 4, 5, 6:
 			why = "The page's process didn't start."
 		}
-		if p.id == adsPage {
+		if p.ads != nil {
 			e.adsOver(p, "The ad blocker stopped.")
 			return 0
 		}

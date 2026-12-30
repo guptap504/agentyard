@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -37,11 +38,17 @@ func TestEveryPrefIsCarriedOrStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	for k := range seen {
-		if slices.Contains(carried, k) == slices.Contains(stay, k) {
-			t.Errorf("%q has to be in one of carried and stay (backup.go)", k)
+		n := 0
+		for _, l := range [][]string{carried, joined, stay} {
+			if slices.Contains(l, k) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%q has to be in one of carried, joined and stay (backup.go)", k)
 		}
 	}
-	for _, k := range slices.Concat(carried, stay) {
+	for _, k := range slices.Concat(carried, joined, stay) {
 		if !seen[k] {
 			t.Errorf("nothing keeps %q any more", k)
 		}
@@ -74,6 +81,7 @@ func TestBackupHasTheAppsChoices(t *testing.T) {
 	r.SetAutoUpdate(false, true)
 	SetPref(r.Core, "last-agent", "web")
 	SetPref(r.Core, "editor-wrap", true)
+	SetPref(r.Core, "own-browser", map[string]int{"web": 1, "api": 1})
 	if left, err := r.SaveBackup(path); err != nil || len(left) > 0 {
 		t.Fatal(left, err)
 	}
@@ -82,6 +90,7 @@ func TestBackupHasTheAppsChoices(t *testing.T) {
 	o.daemon.Update(func(m *coretest.Mesh) { m.Dir = homeOf(t, nil) })
 	SetPref(o.Core, "last-agent", "api")
 	SetPref(o.Core, "editor-minimap", true)
+	SetPref(o.Core, "own-browser", map[string]int{"api": 2, "docs": 2})
 	b, p, err := o.OpenBackup(path)
 	if err != nil || !p.TakeID {
 		t.Fatalf("%+v, %v", p, err)
@@ -95,6 +104,9 @@ func TestBackupHasTheAppsChoices(t *testing.T) {
 	check, download := o.sys.AutoUpdate()
 	if o.Theme() != "dark" || o.KeepAwakeMode() != AwakeAlways || check || !download || !Pref(o.Core, "editor-wrap", false) || Pref(o.Core, "editor-minimap", false) || Pref(o.Core, "last-agent", "") != "api" {
 		t.Errorf("the choices are %s, updates %v %v", o.prefs.values, check, download)
+	}
+	if got := Pref(o.Core, "own-browser", map[string]int{}); !maps.Equal(got, map[string]int{"web": 1, "api": 2, "docs": 2}) {
+		t.Errorf("the browsers of their own are %v", got)
 	}
 	if len(events[PrefsChanged](o)) != 1 {
 		t.Errorf("%d events", len(events[PrefsChanged](o)))

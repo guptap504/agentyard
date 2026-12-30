@@ -27,6 +27,9 @@ type Engine interface {
 	// Restart ends the engine if it runs, as what it starts with changed: the
 	// next page starts another.
 	Restart()
+	// KeepProfiles says which profiles (PageOptions.Profile) are still
+	// somebody's: the others are deleted, once no page is open in them.
+	KeepProfiles(names []string)
 	// AllowAds has the ad blocker leave alone sites, and no others; done is
 	// told once it does, or at once when none runs.
 	AllowAds(sites []string, done func(error))
@@ -110,6 +113,9 @@ type PageOptions struct {
 	// cookies with that agent's others alone, and gets everything through
 	// Proxy (name:secret@host:port).
 	Own, Proxy string
+	// Profile is where a page of the user's has its cookies and sign-ins, if
+	// not with the others (App.BrowserProfile).
+	Profile string
 
 	OnState func(PageState) // each time something of it changed
 	OnIcon  func(png []byte)
@@ -207,4 +213,5 @@ func (noEngine) NewPage(PageOptions) (Page, error)           { return nil, ErrNo
 func (noEngine) SetDark(bool)                                {}
 func (noEngine) Restart()                                    {}
 func (noEngine) AllowAds(_ []string, done func(error))       { done(nil) }
+func (noEngine) KeepProfiles([]string)                       {}
 func (noEngine) Close()                                      {}

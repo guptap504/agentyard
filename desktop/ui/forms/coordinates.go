@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"fmt"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -28,6 +29,7 @@ func (f *Form) Coordinated() {
 		ui.Show(func() bool { return len(projects()) == 0 }, func() {
 			ui.Text("There are no agents yet. It can add them for you: ask it to, once it runs.").Style(kit.Muted, s.FontSize(14))
 		}, func() {
+			ui.Show(func() bool { return len(projects()) > 1 }, func() { f.pickAll(projects) })
 			box := ui.Box().Role(ui.RoleGroup).Label("Agents it manages").Style(kit.Wide, s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(8))
 			box.Children(func() {
 				ui.For(projects, func(x core.Agent) string { return x.Address }, f.coordinate)
@@ -39,15 +41,45 @@ func (f *Form) Coordinated() {
 	})
 }
 
+// pickAll picks every agent at once, or none.
+func (f *Form) pickAll(projects func() []core.Agent) {
+	picked := func() (n, of int) {
+		have := f.Coordinates.Get()
+		for _, x := range projects() {
+			of++
+			if slices.Contains(have, x.Address) {
+				n++
+			}
+		}
+		return n, of
+	}
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+		ui.Text(func() string { n, of := picked(); return fmt.Sprintf("%d of %d picked", n, of) }).Style(kit.Grow, kit.Small)
+		all := func() bool { n, of := picked(); return n == of }
+		kit.TurnButton(kit.Outline, kit.XS, func() string {
+			if all() {
+				return "Select none"
+			}
+			return "Select all"
+		}, func() {
+			var have []string // none leaves out what isn't listed too
+			if !ui.Untrack(all) {
+				have = slices.Clone(f.Coordinates.Peek())
+				for _, x := range ui.Untrack(projects) {
+					if !slices.Contains(have, x.Address) {
+						have = append(have, x.Address)
+					}
+				}
+			}
+			f.Coordinates.Set(have)
+		})
+	})
+}
+
 // coordinate is one project to coordinate or not.
 func (f *Form) coordinate(x core.Agent) {
-	on := ui.NewSignal(slices.Contains(f.Coordinates.Peek(), x.Address))
-	ui.Watch(on.Get, func(v, _ bool) {
-		have := f.Coordinates.Peek()
-		if v == slices.Contains(have, x.Address) {
-			return
-		}
-		rest := slices.DeleteFunc(slices.Clone(have), func(t string) bool { return t == x.Address })
+	on := kit.Bind(func() bool { return slices.Contains(f.Coordinates.Get(), x.Address) }, func(v bool) {
+		rest := slices.DeleteFunc(slices.Clone(f.Coordinates.Peek()), func(t string) bool { return t == x.Address })
 		if v {
 			rest = append(rest, x.Address)
 		}

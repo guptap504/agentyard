@@ -28,6 +28,7 @@ type Engine struct {
 
 	Restarts int
 	Allowed  []string // the sites of the last AllowAds
+	Kept     []string // the profiles of the last KeepProfiles
 	Deaf     error    // what comes of AllowAds
 
 	Installs int
@@ -89,6 +90,8 @@ func (e *Engine) AllowAds(sites []string, done func(error)) {
 	e.Allowed = sites
 	e.post(func() { done(e.Deaf) })
 }
+
+func (e *Engine) KeepProfiles(names []string) { e.Kept = slices.Clone(names) }
 
 func (e *Engine) Close() {
 	e.Closed = true

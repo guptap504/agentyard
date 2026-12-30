@@ -62,6 +62,9 @@ type Feature struct {
 	// Ended runs once an agent stopped, or was started anew. asked: the user
 	// had it do so here.
 	Ended func(agent string, asked bool)
+	// Profiles runs once an agent's browser has other sign-ins than before
+	// (App.SetOwnBrowser), or those of one were dropped.
+	Profiles func()
 	// Quit runs as the app quits, after MayQuit. ending: nobody was asked, as
 	// the system shuts down.
 	Quit func(ending bool)

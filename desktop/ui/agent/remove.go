@@ -22,6 +22,7 @@ type removal struct {
 	takes                *ui.Signal[*core.Removal] // what goes with it, once asked
 	why                  *ui.Signal[string]        // why that couldn't be told
 	purge                *ui.Signal[bool]
+	browser              bool // its browser has a profile of its own
 }
 
 // remove asks before an agent is taken out: what stays, what closes, and
@@ -31,7 +32,7 @@ func (v *view) remove(agent string) {
 	if x == nil {
 		return
 	}
-	q := &removal{agent: agent, where: "mesh.yaml", unsaved: a.Unsaved(agent),
+	q := &removal{agent: agent, where: "mesh.yaml", unsaved: a.Unsaved(agent), browser: a.OwnBrowser(agent),
 		asked: ui.NewSignal(false), takes: ui.NewSignal(&core.Removal{}), why: ui.NewSignal(""), purge: ui.NewSignal(false)}
 	if h := app.Host(x.Card); h != "" {
 		q.where = h + "'s mesh.yaml (and this computer's list)"
@@ -125,6 +126,9 @@ func (q *removal) body() {
 		return out + ", and so does what agentyard keeps for the agent: its saved state (history, logins) and its sandbox, if it has one. " +
 			"Adding the folder again picks them up; agentyard remove --purge" + q.there + " deletes them."
 	}).Style(kit.Wide)
+	if q.browser {
+		ui.Text("Its browser's own profile is deleted, with the cookies, sign-ins and history in it.").Style(kit.Wide)
+	}
 	ui.Show(func() bool { return !q.asked.Get() }, func() {
 		ui.Text("Looking at what it has open and keeps…").Role(ui.RoleStatus).Style(kit.Wide, kit.Small)
 	})

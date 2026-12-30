@@ -387,7 +387,7 @@ func (t *tabs) more() []kit.MenuItem {
 	return append(items, []kit.MenuItem{
 		{},
 		{Text: "Downloads", Run: func() { t.downs.Set(true) }},
-		{Text: "Clear the history…", Disabled: len(t.b.past().pages) == 0, Run: t.b.forget},
+		{Text: "Clear the history…", Disabled: len(t.past().pages) == 0, Run: t.forget},
 		item("Developer tools", keys.PageTools, none),
 	}...)
 }

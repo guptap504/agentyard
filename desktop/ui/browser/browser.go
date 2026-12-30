@@ -40,7 +40,7 @@ type clock struct {
 }
 
 func with(a *app.App, c clock) app.Feature {
-	b := &browser{a: a, clock: c, files: openFiles(a.Core.BrowserDir()), all: map[string]*tabs{}, views: map[string]int{},
+	b := &browser{a: a, clock: c, files: openFiles(a.Core.BrowserDir()), all: map[string]*tabs{}, been: map[string]*history{}, views: map[string]int{},
 		ready: ui.NewSignal(""), install: a.NewCall(), step: ui.NewSignal(""), asking: ui.NewSignal[*question](nil), downs: ui.NewSignalFunc[[]*download](nil, nil), naming: ui.NewSignal[*naming](nil)}
 	return app.Feature{
 		Name: "browser",
@@ -55,14 +55,20 @@ func with(a *app.App, c clock) app.Feature {
 		Sheet:    b.sheet,
 		Start: func() {
 			b.look()
+			b.profiles()
+			app.On(a, func(core.PrefsChanged) { b.profiles() })
 			if b.ready.Peek() != noBrowser {
 				a.Core.Browse(b.serve)
 			}
 			app.On(a, func(e core.SnapshotChanged) { b.dropGone(e.Snapshot) })
 		},
-		Ended:   b.agentEnded,
-		Discard: func(agent string) { b.of(agent).clear() },
-		Quit:    func(bool) { b.quit() },
+		Ended: b.agentEnded,
+		Discard: func(agent string) {
+			b.of(agent).clear()
+			a.ForgetBrowser(agent)
+		},
+		Profiles: b.profiles,
+		Quit:     func(bool) { b.quit() },
 	}
 }
 
@@ -72,8 +78,8 @@ type browser struct {
 	clock clock
 	files *files
 	all   map[string]*tabs
-	views map[string]int // the views of each agent's pane there are in the window
-	been  *history       // nil until it's needed: past()
+	views map[string]int      // the views of each agent's pane there are in the window
+	been  map[string]*history // by profile, read when it's needed: past()
 	ids   int
 
 	pages []*page // those loaded
@@ -480,6 +486,36 @@ func (b *browser) dropGone(sn core.Snapshot) {
 			s.clear()
 		}
 	}
+	b.a.ForgetBrowsers(known)
+}
+
+// profiles follows which profile each agent's browser has: a page of another
+// is loaded again, and what was kept for one that's nobody's is deleted.
+func (b *browser) profiles() {
+	if b.ended {
+		return
+	}
+	keep := b.a.BrowserProfiles()
+	for _, x := range slices.Clone(b.pages) {
+		if x.t != nil && !x.own() && x.profile != b.a.BrowserProfile(x.t.s.agent) {
+			b.free(x.t)
+		}
+	}
+	for _, name := range b.files.histories() {
+		if h := b.been[name]; h == nil && !slices.Contains(keep, name) {
+			b.a.Act("Forgetting a browser's history", func() error { return b.files.keep(name, 0, savedHistory{}) })
+		}
+	}
+	for name, h := range b.been {
+		if name != "" && !slices.Contains(keep, name) {
+			clear(h.pages)
+			h.dirty = true
+			h.write(false)
+			delete(b.been, name)
+		}
+	}
+	b.a.Engine().KeepProfiles(keep)
+	b.update()
 }
 
 // clear is what's left once the agent is gone: nothing, and no file.
@@ -512,7 +548,7 @@ func (b *browser) quit() {
 	for _, s := range b.all {
 		s.write(true)
 	}
-	if b.been != nil {
-		b.been.write(true)
+	for _, h := range b.been {
+		h.write(true)
 	}
 }

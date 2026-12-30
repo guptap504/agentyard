@@ -33,9 +33,10 @@ type page struct {
 	busy      bool      // it wasn't to be closed, when last looked at
 	loads     int       // downloads under way
 	questions []*question
-	asked     int  // questions since the user last loaded it
-	quiet     bool // the user wants no more of them
-	over      bool // it ended, or was closed
+	asked     int    // questions since the user last loaded it
+	quiet     bool   // the user wants no more of them
+	over      bool   // it ended, or was closed
+	profile   string // that it was loaded with (App.BrowserProfile), but for an agent's own page
 
 	// Of an agent's own (agent.go):
 	proxy   string       // what it goes through
@@ -52,6 +53,9 @@ func (b *browser) load(t *tab) {
 		return
 	}
 	x := &page{t: t, fresh: true, left: b.clock.now(), proxy: t.proxy}
+	if !x.own() {
+		x.profile = b.a.BrowserProfile(t.s.agent)
+	}
 	made, err := b.a.Engine().NewPage(b.options(x, t.at.Peek().URL))
 	if err != nil {
 		if b.look(); b.ready.Peek() == "" {
@@ -190,7 +194,7 @@ func (b *browser) options(x *page, url string) app.PageOptions {
 		own = x.t.s.agent
 	}
 	return app.PageOptions{
-		URL: url, Dark: a.Dark.Peek(), Own: own, Proxy: x.proxy,
+		URL: url, Dark: a.Dark.Peek(), Own: own, Proxy: x.proxy, Profile: x.profile,
 		OnState: func(at app.PageState) { x.state(at) },
 		OnIcon: func(png []byte) {
 			if x.t != nil {
@@ -329,7 +333,7 @@ func (b *browser) opened(x *page, url string, behind bool, adopt func(app.PageOp
 	}
 	t := s.newTab(app.PageState{URL: url}, x.t.folder.Peek())
 	t.proxy = x.proxy
-	n := &page{t: t, fresh: true, left: b.clock.now(), proxy: x.proxy}
+	n := &page{t: t, fresh: true, left: b.clock.now(), proxy: x.proxy, profile: x.profile}
 	made := adopt(b.options(n, url))
 	if made == nil {
 		return

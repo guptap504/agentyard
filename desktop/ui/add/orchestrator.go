@@ -104,11 +104,15 @@ func (o *orchestrator) submit() {
 	v := o.form.Settings()
 	r := core.OrchestratorRequest{Name: strings.TrimSpace(o.name.Peek()), Description: v.Description, Coordinates: v.Coordinates,
 		Harness: v.Harness, Model: v.Model, Isolation: v.Isolation, Auth: v.Auth, APIKey: v.APIKey}
+	ownBrowser := o.form.OwnBrowser()
 	j.busy.Set(true)
 	j.err.Set("")
 	app.Go(a, func() (struct{}, error) { return struct{}{}, a.Core.AddOrchestrator(r) }, func(_ struct{}, err error) {
 		j.busy.Set(false)
 		showing := run == o.run && a.AddOrchestrator.Peek()
+		if err == nil {
+			a.SetOwnBrowser(r.Name, ownBrowser)
+		}
 		switch {
 		case err != nil && showing:
 			j.err.Set(err.Error())
@@ -148,6 +152,7 @@ func (o *orchestrator) body() {
 	})
 	o.form.Coordinated()
 	o.form.Contained(forms.AlwaysContained, forms.InPlaceOfFolder)
+	o.form.Browser()
 	ui.Show(o.noSandbox, func() {
 		kit.Note(kit.Warn, icon.AlertTriangle, "No sandbox on this computer yet", "An orchestrator needs a microVM, gVisor or a dev container. The steps under Isolation set one up.")
 	})

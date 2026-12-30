@@ -40,6 +40,8 @@ type page struct {
 	find    string
 	found   bool           // find is at a match
 	own     string         // whose page it is, "" for the user's
+	profile string         // the place that the user's is in
+	ads     *adsIn         // it's the ad blocker's own
 	sent    int            // messages of the DevTools protocol
 	calls   map[int]int    // the app's number of each that waits
 	watch   c.P            // what hears the answers, while it lives
@@ -98,7 +100,7 @@ func (e *engine) hurry(p *page) {
 }
 
 func (e *engine) open(p *page, proxy string) {
-	context, err := e.context(p.own, proxy)
+	context, err := e.context(p, proxy)
 	if err != nil {
 		e.tell(wire.Event{Ev: wire.Gone, Page: p.id, Text: err.Error()})
 		return
@@ -107,7 +109,7 @@ func (e *engine) open(p *page, proxy string) {
 	window, browser := e.settings(p)
 	var b c.P
 	first := p.url
-	if byTools && p.id != adsPage {
+	if byTools && p.ads == nil {
 		first = blank // it goes there once it's watched (watch_linux.go)
 	}
 	c.WithString(first, func(url c.P) {
@@ -220,13 +222,13 @@ var edits = map[string]uintptr{
 const nowhere = uint32(math.MaxUint32)
 
 func (e *engine) do(k wire.Command) {
-	if e.adsHold(k) || e.hold(k) {
+	if e.holds(k) || e.hold(k) {
 		return
 	}
 	switch k.Do {
 	case wire.Open:
 		if !e.quitting {
-			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, own: k.Own}, k.Proxy)
+			e.open(&page{id: k.Page, url: k.URL, w: k.W, h: k.H, scale: k.Scale, own: k.Own, profile: k.Profile}, k.Proxy)
 		}
 		return
 	case wire.Dark:

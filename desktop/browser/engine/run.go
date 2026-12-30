@@ -41,7 +41,9 @@ type engine struct {
 	clip      clip // Linux
 	quitting  bool
 
-	ads ads
+	ads     ads
+	places  map[string]*place
+	profile string // the folder that they are in
 
 	mu    sync.Mutex
 	queue []func()
@@ -81,7 +83,7 @@ func serve(o options, at map[uintptr]string) error {
 	os.Args = os.Args[:1] // Chromium reads them
 	e := &engine{
 		pages: map[int32]*page{}, byID: map[int]*page{}, made: ownIDs, icons: map[string][]*page{}, contexts: map[string]*context{}, questions: map[int]question{},
-		ads: ads{dir: o.ads}, downloads: map[int]c.P{}, paths: map[string]bool{}, out: json.NewEncoder(os.Stdout),
+		ads: ads{dir: o.ads}, places: map[string]*place{}, profile: filepath.Join(o.data, "profile"), downloads: map[int]c.P{}, paths: map[string]bool{}, out: json.NewEncoder(os.Stdout),
 	}
 	if err := startGPU(); err != nil {
 		return err
@@ -122,6 +124,7 @@ func serve(o options, at map[uintptr]string) error {
 		go e.listen()
 	}
 	c.Fn("cef_run_message_loop")
+	e.leave()
 	c.Fn("cef_shutdown")
 	if result != nil {
 		return result
@@ -166,10 +169,17 @@ func (e *engine) initialize(o options, settings map[uintptr]string) error {
 	})
 	log := filepath.Join(o.data, "log.txt")
 	_ = os.Remove(log)
-	profile := filepath.Join(o.data, "profile")
+	// Chromium keeps an agent's own profile in memory alone if its path isn't
+	// under this one as it's really called (/private/var, not /var).
+	if err := os.MkdirAll(e.profile, 0o700); err != nil {
+		return err
+	}
+	if real, err := filepath.EvalSymlinks(e.profile); err == nil {
+		e.profile = real
+	}
 	s := c.New(c.SizeofCefSettings)
 	maps.Copy(settings, map[uintptr]string{
-		c.CefSettings_RootCachePath: profile, c.CefSettings_CachePath: profile, c.CefSettings_LogFile: log, c.CefSettings_AcceptLanguageList: languages(),
+		c.CefSettings_RootCachePath: e.profile, c.CefSettings_CachePath: e.profile, c.CefSettings_LogFile: log, c.CefSettings_AcceptLanguageList: languages(),
 	})
 	for at, v := range settings {
 		c.SetString(s, at, v)

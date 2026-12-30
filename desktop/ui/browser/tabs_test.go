@@ -255,7 +255,7 @@ func shortcuts(t *testing.T) {
 	if r.address() != "https://e.com/2" || !slices.Contains(e.Did, "back") || !slices.Contains(e.Did, "forward") {
 		t.Errorf("at %s, did %q", r.address(), e.Did)
 	}
-	// ⌘W closes tabs, then the pane; ⇧⌘T has them back.
+	// The key closes tabs, then the pane; another has them back.
 	r.key(keys.PageClose)
 	r.key(keys.PageClose)
 	r.key(keys.PageReopen)
@@ -293,16 +293,32 @@ func shortcuts(t *testing.T) {
 func TestMenuBar(t *testing.T) {
 	r := browse(t)
 	five(r)
-	r.App.Do(keys.NewShell)
+	r.App.Do(keys.Find)
 	r.Settle()
-	if n := len(r.names()); n != 6 {
-		t.Fatalf("%d tabs", n)
+	if !r.Focused("Find") {
+		t.Error("Find isn't the page's")
 	}
-	r.App.Do(keys.CloseWindow)
-	r.App.Do(keys.CloseWindow)
-	r.Settle()
-	if n := len(r.names()); n != 4 {
-		t.Errorf("%d tabs", n)
+	// A new shell and closing the agent's tab are what they are anywhere, from
+	// the menu bar, in the pane and in a page.
+	for _, do := range []func(keys.Action){r.App.Do, r.Press, func(act keys.Action) { r.Engine.Live()[0].Key(r.App.Keys.Of(act)) }} {
+		r.App.ShowPane("web", app.Browser)
+		r.Settle()
+		n := len(r.Daemon.Calls())
+		do(keys.NewShell)
+		r.Settle()
+		if p := r.App.PeekTabs("web").Pane; len(r.Daemon.Calls()) == n || p != "" {
+			t.Errorf("no new shell: %q is on screen", p)
+		}
+		r.App.ShowPane("web", app.Browser)
+		r.Settle()
+		do(keys.CloseWindow)
+		r.Settle()
+		if slices.Contains(r.App.PeekTabs("web").Panes, app.Browser) {
+			t.Error("the browser stays")
+		}
+		r.App.ShowPane("web", app.Browser)
+		r.Settle()
+		r.listed("A", "B", "C", "D", "E")
 	}
 }
 

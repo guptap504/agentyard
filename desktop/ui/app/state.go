@@ -159,7 +159,15 @@ func (a *App) set(agent string, fn func(*Open)) {
 // ---- what core says
 
 func (a *App) took(s core.Snapshot) {
+	was := a.Snap.Peek()
 	a.Snap.Set(s)
+	defer func() {
+		for _, x := range was.Agents {
+			if now := s.Agent(x.Address); x.Running && now != nil && now.State == state.Stopped && !now.Away && s.Daemon != nil {
+				a.AgentEnded(x.Address, false)
+			}
+		}
+	}()
 	if !a.Loaded.Peek() && a.View.Peek() == (View{Kind: Home}) && a.last == (View{}) {
 		// It opens on the agent it was left on.
 		if last := core.Pref(a.Core, "last-agent", ""); last != "" && s.Agent(last) != nil {
@@ -476,6 +484,15 @@ func (a *App) forget(agent string) {
 	})
 }
 
+// AgentEnded tells the features that an agent stopped, or was started anew.
+func (a *App) AgentEnded(agent string, asked bool) {
+	for _, f := range a.Features {
+		if f.Ended != nil {
+			f.Ended(agent, asked)
+		}
+	}
+}
+
 // Restart restarts an agent and opens its session again if it was open.
 func (a *App) Restart(agent string) {
 	if o := a.PeekTabs(agent); o.asking || o.restarting {
@@ -497,6 +514,7 @@ func (a *App) restart(agent string) {
 			a.Fail("Restarting "+agent, err)
 		} else {
 			active = "" // its window is a new one
+			a.AgentEnded(agent, true)
 		}
 		if was && a.View.Peek() == (View{Agent, agent}) {
 			a.openRun(agent, active) // it was just started, was stopped since, or runs on as it was

@@ -157,7 +157,7 @@ func TestSheetHasTheTextSize(t *testing.T) {
 }
 
 // The browser pane's keys: each does one thing, a page's own typing isn't
-// among them, and the menu bar leaves the ones that mean another thing there.
+// among them, and none is the app's for another thing.
 func TestPageKeys(t *testing.T) {
 	for _, m := range []Map{{Mac: true}, {}} {
 		seen := map[[2]int]Action{}
@@ -176,10 +176,9 @@ func TestPageKeys(t *testing.T) {
 			if mods == 0 && (key < ui.KeyF1 || key > ui.KeyF12) {
 				t.Errorf("mac %v: %s is a key without ⌘ or Ctrl", m.Mac, a)
 			}
-			// What the menu bar would take first must come to the same.
-			same := map[Action]Action{NewShell: PageNew, CloseWindow: PageClose, Find: PageFind, TextLarger: PageLarger, TextSmaller: PageSmaller, TextUsual: PageUsual}
-			if x := m.ActionOf(mods, key); x != "" && m.Accelerator(x) != "" && same[x] != a {
-				t.Errorf("mac %v: the menu bar has %s's key for %s", m.Mac, a, x)
+			same := map[Action]Action{Find: PageFind, TextLarger: PageLarger, TextSmaller: PageSmaller, TextUsual: PageUsual}
+			if x := m.ActionOf(mods, key); x != "" && same[x] != a {
+				t.Errorf("mac %v: %s has the app's key for %s", m.Mac, a, x)
 			}
 		})
 		for _, x := range []ui.Key{ui.KeyA, ui.KeyC, ui.KeyV, ui.KeyX, ui.KeyZ} {

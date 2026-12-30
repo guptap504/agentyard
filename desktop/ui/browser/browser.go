@@ -60,6 +60,7 @@ func with(a *app.App, c clock) app.Feature {
 			}
 			app.On(a, func(e core.SnapshotChanged) { b.dropGone(e.Snapshot) })
 		},
+		Ended:   b.agentEnded,
 		Discard: func(agent string) { b.of(agent).clear() },
 		Quit:    func(bool) { b.quit() },
 	}
@@ -153,13 +154,10 @@ func (b *browser) update() {
 
 // ---- the pane
 
-// do does the app's shortcuts for the pane on screen, as from the menu bar.
+// do does the app's shortcuts that mean the page on screen, as from the menu
+// bar too.
 func (b *browser) do(agent string, act keys.Action) bool {
 	switch act {
-	case keys.NewShell:
-		act = keys.PageNew
-	case keys.CloseWindow:
-		act = keys.PageClose
 	case keys.Find:
 		act = keys.PageFind
 	case keys.TextLarger:
@@ -343,6 +341,22 @@ func (b *browser) mayClose(agent string, done func()) {
 	b.a.Confirm(app.Confirm{Title: "Close the browser?", Body: unsent(typed) + ", which is lost. The tabs themselves stay for the next time.", Action: "Close", Danger: true, Run: end})
 }
 
+// agentEnded closes the browser of an agent that stopped, or began again: its
+// own pages for good, as what they were for is over, and the pane, whose tabs
+// of the user's are back when it's opened again. One that stopped by itself
+// leaves the user the page they're looking at.
+func (b *browser) agentEnded(agent string, asked bool) {
+	s := b.all[agent]
+	if s == nil && !slices.Contains(b.a.PeekTabs(agent).Panes, app.Browser) {
+		return
+	}
+	s = b.of(agent)
+	s.close(s.owned()...)
+	if on := s.shown.Peek(); asked || b.onScreen() != s || on == nil || on.empty() {
+		b.a.CloseTab(agent, app.Tab{Pane: app.Browser})
+	}
+}
+
 // unsent names tabs with text in them that wasn't sent.
 func unsent(ts []*tab) string {
 	var names []string
@@ -388,7 +402,7 @@ func (b *browser) sheet() []keys.Group {
 		return out
 	}
 	return []keys.Group{{Title: "Browser", Items: []keys.Item{
-		{Text: "While an agent's browser is on screen, these come before the keys above"},
+		{Text: "While an agent's browser is on screen"},
 		{Keys: k(keys.PageNew, keys.PageClose, keys.PageReopen), Text: "New tab, close it, open the closed one again"},
 		{Keys: k(keys.PageNext, keys.PagePrev), Text: "Next, previous tab"},
 		{Keys: k(keys.PageAddress), Text: "The address: type one, or what to search for (↑ ↓ choose a suggestion, Tab completes, Shift+Delete forgets a page)"},

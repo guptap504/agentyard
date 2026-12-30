@@ -149,24 +149,27 @@ type pageChord struct {
 	label  string
 }
 
-// pageChords are the keys every browser has. The pane has them only while
-// it's on screen, when no shell is: so off macOS they can be Ctrl and a
-// letter. The first of an action is the one shown.
+// pageChords are the keys every browser has, but for those that are the app's
+// own for something else: a new shell, closing a tab of the agent's and going
+// to an agent work here as anywhere, so on macOS the page's have ⌥ too, and
+// elsewhere the closed page comes back with Alt+Shift+T. The pane has them
+// only while it's on screen, when no shell is: so off macOS they can be Ctrl
+// and a letter. The first of an action is the one shown.
 func (m Map) pageChords() []pageChord {
 	if m.Mac {
-		const up = ui.Super | ui.Shift
+		const up, own = ui.Super | ui.Shift, ui.Super | ui.Alt
 		return []pageChord{
-			{PageNew, ui.Super, ui.KeyT, "⌘T"}, {PageClose, ui.Super, ui.KeyW, "⌘W"}, {PageReopen, up, ui.KeyT, "⌘⇧T"},
+			{PageNew, own, ui.KeyT, "⌥⌘T"}, {PageClose, own, ui.KeyW, "⌥⌘W"}, {PageReopen, up, ui.KeyT, "⌘⇧T"},
 			{PageNext, ui.Ctrl, ui.KeyTab, "⌃Tab"}, {PagePrev, ui.Ctrl | ui.Shift, ui.KeyTab, "⌃⇧Tab"},
-			{PageAddress, ui.Super, ui.KeyL, "⌘L"}, {PageReload, ui.Super, ui.KeyR, "⌘R"}, {PageReloadAll, up, ui.KeyR, "⌘⇧R"},
+			{PageAddress, own, ui.KeyL, "⌥⌘L"}, {PageReload, ui.Super, ui.KeyR, "⌘R"}, {PageReloadAll, up, ui.KeyR, "⌘⇧R"},
 			{PageBack, ui.Super, ui.KeyBracketLeft, "⌘["}, {PageForward, ui.Super, ui.KeyBracketRight, "⌘]"}, {PageFind, ui.Super, ui.KeyF, "⌘F"},
 			{PageLarger, ui.Super, ui.KeyEqual, "⌘+"}, {PageLarger, up, ui.KeyEqual, "⌘+"}, {PageSmaller, ui.Super, ui.KeyMinus, "⌘-"}, {PageUsual, ui.Super, ui.Key0, "⌘0"},
-			{PageTools, ui.Super | ui.Alt, ui.KeyI, "⌥⌘I"},
+			{PageTools, own, ui.KeyI, "⌥⌘I"},
 		}
 	}
 	const up = ui.Ctrl | ui.Shift
 	return []pageChord{
-		{PageNew, ui.Ctrl, ui.KeyT, "Ctrl+T"}, {PageClose, ui.Ctrl, ui.KeyW, "Ctrl+W"}, {PageReopen, up, ui.KeyT, "Ctrl+Shift+T"},
+		{PageNew, ui.Ctrl, ui.KeyT, "Ctrl+T"}, {PageClose, ui.Ctrl, ui.KeyW, "Ctrl+W"}, {PageReopen, ui.Alt | ui.Shift, ui.KeyT, "Alt+Shift+T"},
 		{PageNext, ui.Ctrl, ui.KeyTab, "Ctrl+Tab"}, {PagePrev, up, ui.KeyTab, "Ctrl+Shift+Tab"},
 		{PageAddress, ui.Ctrl, ui.KeyL, "Ctrl+L"}, {PageReload, ui.Ctrl, ui.KeyR, "Ctrl+R"}, {PageReload, 0, ui.KeyF5, "F5"}, {PageReloadAll, ui.Ctrl, ui.KeyF5, "Ctrl+F5"},
 		{PageBack, ui.Alt, ui.KeyLeft, "Alt+←"}, {PageForward, ui.Alt, ui.KeyRight, "Alt+→"}, {PageFind, ui.Ctrl, ui.KeyF, "Ctrl+F"},
@@ -287,11 +290,11 @@ func (m Map) Mod(key string) string {
 
 // Accelerator is an action's key for the window's menu, "" for one the menu
 // mustn't take: a menu's keys go before what has the keyboard, and these a
-// text field, the editor, the browser or (on macOS, where the menu is first)
-// the canvas may keep.
+// text field, the editor or (on macOS, where the menu is first) the canvas may
+// keep.
 func (m Map) Accelerator(a Action) string {
 	c, ok := m.find(a)
-	if !ok || TextKeeps(a) || m.EditorKeeps(a) || m.browserKeeps(a) || m.Mac && PageKeeps(a) {
+	if !ok || TextKeeps(a) || m.EditorKeeps(a) || m.Mac && PageKeeps(a) {
 		return ""
 	}
 	switch {
@@ -328,15 +331,6 @@ func PageKeeps(a Action) bool {
 		return true
 	}
 	return false
-}
-
-// browserKeeps says that a key is another one in the browser pane: ⌘L is its
-// address on macOS, and Ctrl+Shift+T elsewhere opens a tab again.
-func (m Map) browserKeeps(a Action) bool {
-	if m.Mac {
-		return a == Agents
-	}
-	return a == NewShell
 }
 
 // ProgramGets says whether a terminal's program sees a key: never the app's,

@@ -7,13 +7,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/browser"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -324,5 +327,77 @@ func TestAnAgentsPageFloods(t *testing.T) {
 	}
 	if a := r.asAgent(wire.MethodBrowserOpen, wire.BrowseParams{URL: "https://more.test/"}); !strings.Contains(a.Error, "30 tabs open already") {
 		t.Errorf("%+v", a)
+	}
+}
+
+// The browser of an agent that stopped or began again closes, with the pages
+// the agent opened; the user's are there when it's opened again.
+func TestItEndsWithItsAgent(t *testing.T) {
+	open := func(r *rig) bool { return slices.Contains(r.App.PeekTabs("web").Panes, app.Browser) }
+	for name, end := range map[string]func(r *rig){
+		"stop": func(r *rig) {
+			for _, c := range r.App.AgentMenu("web") {
+				if c.Text == "Stop" {
+					c.Run()
+				}
+			}
+		},
+		"restart": func(r *rig) { r.App.Restart("web") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := browse(t)
+			r.visit("https://mine.test/")
+			if a := r.asAgent(wire.MethodBrowserOpen, wire.BrowseParams{URL: "https://shop.test/"}); a.Error != "" {
+				t.Fatal(a.Error)
+			}
+			end(r)
+			r.Until("the browser closes", func() bool { return !open(r) })
+			r.Settle()
+			if n := len(r.Engine.Live()); n != 0 {
+				t.Errorf("%d pages are still loaded", n)
+			}
+			r.App.ShowPane("web", app.Browser)
+			r.Settle()
+			r.listed("Page https://mine.test/")
+			r.Hasnt("Opened by the agent")
+		})
+	}
+
+	// By itself: the page the user looks at stays, the agent's go.
+	r := browse(t)
+	r.visit("https://mine.test/")
+	r.asAgent(wire.MethodBrowserOpen, wire.BrowseParams{URL: "https://shop.test/"})
+	r.Daemon.SetState("web", state.Stopped, "")
+	r.Until("the agent's page closes", func() bool { return !r.HasText("Opened by the agent") })
+	if !open(r) || r.address() != "https://mine.test/" {
+		t.Error("the user's page was taken away")
+	}
+	// Seen from elsewhere it closes; one of another agent's doesn't.
+	r = browse(t)
+	r.visit("https://mine.test/")
+	r.App.Show(app.View{Kind: app.Home})
+	r.Settle()
+	r.Daemon.SetState("infra", state.Stopped, "")
+	r.Settle()
+	if !open(r) {
+		t.Error("another agent's end closed it")
+	}
+	r.Daemon.SetState("web", state.Stopped, "")
+	r.Until("the browser closes", func() bool { return !open(r) })
+
+	// Text that wasn't sent is asked about.
+	r = browse(t)
+	p := r.visit("https://mine.test/")
+	p.Set(func(s *app.PageState) { s.Edited = true })
+	r.Settle()
+	asked := false
+	r.Sys.Answer = func(q native.Question) int {
+		asked = strings.Contains(q.Detail, "has text you typed")
+		return 1
+	}
+	r.App.Restart("web")
+	r.Until("it asks", func() bool { return asked })
+	if !open(r) {
+		t.Error("it closed all the same")
 	}
 }

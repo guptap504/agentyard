@@ -125,7 +125,7 @@ func (v *view) actions(agent string) []app.Command {
 	return append([]app.Command{
 		{ID: "restart", Title: restart, Icon: icon.RotateCw, Run: func() { v.restart(agent) }},
 		{ID: "stop", Title: "Stop", Icon: icon.Square, Run: func() {
-			a.Act("Stopping "+agent, func() error { return a.Core.Stop(agent) })
+			a.Act("Stopping "+agent, func() error { return a.Core.Stop(agent) }, func() { a.AgentEnded(agent, true) })
 		}},
 	}, more...)
 }

@@ -98,6 +98,7 @@ func TestForwardedLoginsFollow(t *testing.T) {
 		t.Error("whose the logins are")
 	}
 	launches := func() int { return len(l.b.agents.rex.Launches()) }
+	waitUntil(t, "its first start", 20*time.Second, func() bool { return launches() > 0 }) // the logins are there just before
 	was := launches()
 
 	// Its machine's own changes; then this one's.

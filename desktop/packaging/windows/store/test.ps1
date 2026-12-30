@@ -60,11 +60,11 @@ function Named([string]$what) {
 function Press([string]$what, [int]$seconds = 20) {
   for ($i = 0; $i -lt $seconds; $i++) {
     foreach ($x in @(try { Named $what } catch { })) {
-      foreach ($how in [Windows.Automation.InvokePattern]::Pattern, [Windows.Automation.SelectionItemPattern]::Pattern) {
+      foreach ($how in [Windows.Automation.InvokePattern]::Pattern, [Windows.Automation.ExpandCollapsePattern]::Pattern, [Windows.Automation.SelectionItemPattern]::Pattern) {
         $p = $null
         if (-not $x.TryGetCurrentPattern($how, [ref]$p)) { continue }
         # On its own: what opens a menu ends with the menu.
-        $script:presses += , [powershell]::Create().AddScript('param($p) if ($p.Invoke) { $p.Invoke() } else { $p.Select() }').AddArgument($p)
+        $script:presses += , [powershell]::Create().AddScript('param($p) if ($p.Invoke) { $p.Invoke() } elseif ($p.Expand) { $p.Expand() } else { $p.Select() }').AddArgument($p)
         $null = $script:presses[-1].BeginInvoke()
         Start-Sleep 1
         return $true
@@ -157,7 +157,7 @@ try {
   $page = Browse
   Check 'and the app opens a page in it' ($page -match 'six times seven is 42')
   if ($page -notmatch 'six times seven is 42') { $page }
-  Check "it's in the list of tabs" (Press 'Store test*')
+  Check "it's in the list of tabs" ((Press 'Browser') -and (Press 'Store test*'))
   Check 'and shows in the window' (Wait-For { Shows-Page 'page' } 30)
 
   Add-AppxPackage "$tmp\new.msix" -ForceApplicationShutdown

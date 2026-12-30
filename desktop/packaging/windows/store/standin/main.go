@@ -17,13 +17,13 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -88,9 +88,9 @@ func page() (string, error) {
 		fmt.Fprint(w, "<title>Store test</title><body style='background:#ff00aa'><p id=p></p><script>p.textContent = 'six times seven is ' + 6 * 7</script>")
 	}))
 	config := ""
-	for i, a := range os.Args[1:] {
-		if a == "--mcp-config" && i+2 < len(os.Args) {
-			config = os.Args[i+2]
+	for _, a := range os.Args[1:] {
+		if filepath.Base(a) == "mcp.json" {
+			config = a
 		}
 	}
 	b, err := os.ReadFile(config)
@@ -113,7 +113,7 @@ func page() (string, error) {
 	}
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
-	cmd := exec.CommandContext(ctx, s.Command, s.Args...)
+	cmd := sys.CommandContext(ctx, s.Command, s.Args...)
 	cmd.Env = os.Environ()
 	for k, v := range s.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)

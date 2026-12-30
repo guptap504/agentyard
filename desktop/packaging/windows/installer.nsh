@@ -90,7 +90,7 @@ Var fresh     ; the installer's: "1" when no agentyard is installed
 !macro customUnPage
   nsDialogs::Create 1018
   Pop $0
-  ${NSD_CreateLabel} 0 0 100% 36u "agentyard's data stays on this computer: your agents' homes, the logins agentyard stored, its settings. Your projects are never touched."
+  ${NSD_CreateLabel} 0 0 100% 36u "agentyard's data stays on this computer: your agents' homes, the logins agentyard stored, its browser's sign-ins, its settings. Your projects are never touched."
   Pop $0
   ${NSD_CreateCheckBox} 0 44u 100% 12u "Also remove agentyard's data"
   Pop $purgeBox
@@ -121,7 +121,7 @@ Var fresh     ; the installer's: "1" when no agentyard is installed
       ${AndIf} $1 != ""
         StrCpy $2 "They stop, with their VMs and agentyard's daemon. Their state is kept."
         ${If} $purge != ""
-          StrCpy $2 "They stop, with their VMs and agentyard's daemon, and agentyard's data is removed: their state, the logins it stored, settings."
+          StrCpy $2 "They stop, with their VMs and agentyard's daemon, and agentyard's data is removed: their state, the logins it stored, its browser's sign-ins, settings."
         ${EndIf}
         ${If} ${Cmd} `MessageBox MB_ICONQUESTION|MB_OKCANCEL "These agents are running:$\r$\n$\r$\n$1$\r$\n$2" IDCANCEL`
           Abort

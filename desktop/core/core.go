@@ -25,6 +25,7 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -69,6 +70,9 @@ type Options struct {
 	Version string
 	// StateDir is where the app keeps its own choices (prefs.go).
 	StateDir string
+	// BrowserDir is where the browser pane keeps its tabs, history and
+	// sign-ins ("": browser in StateDir).
+	BrowserDir string
 	// Quit ends the app, once agentyard stopped. It's called off the UI
 	// goroutine.
 	Quit func()
@@ -184,7 +188,41 @@ func NewHost(sys native.System, stateDir string, quit func()) (*Core, error) {
 	build := update.BuildIDOf(path)
 	g := cli.NewGUI(cli.HostEnv(path, os.Stdin, os.Stdout, os.Stderr), build)
 	return New(Options{Backend: g.Backend(), Sessions: g, System: sys, CLIPath: path, CLIBuild: build,
-		StateDir: stateDir, Quit: quit}), nil
+		StateDir: stateDir, BrowserDir: browserDir(stateDir), Quit: quit}), nil
+}
+
+// browserDir is in agentyard's home, with the rest of its data: it stays and
+// goes with that, where the app's own folder goes with the app. 0.10.0 had it
+// there, so what that kept is moved, but only to the home everyone has: one
+// that AGENTYARD_HOME names may be a try. An app with a folder of its own is a
+// second copy, which can't share an engine's files.
+func browserDir(stateDir string) string {
+	old := filepath.Join(stateDir, "browser")
+	user, err := os.UserHomeDir()
+	if err != nil || os.Getenv("AGENTYARD_APP_DIR") != "" {
+		return old
+	}
+	home := config.Dir(os.Getenv, user)
+	if os.Getenv("AGENTYARD_HOME") != "" {
+		return filepath.Join(home, "browser")
+	}
+	return movedTo(home, old)
+}
+
+// movedTo is the browser's folder in home, with what old has moved there; old
+// if it can't be moved.
+func movedTo(home, old string) string {
+	dir := filepath.Join(home, "browser")
+	if _, err := os.Lstat(dir); err == nil {
+		return dir
+	}
+	if _, err := os.Lstat(old); err != nil {
+		return dir
+	}
+	if os.MkdirAll(home, 0o700) != nil || os.Rename(old, dir) != nil {
+		return old
+	}
+	return dir
 }
 
 // findCLI is the agentyard binary the app drives (it starts the daemon with
@@ -324,6 +362,15 @@ func (c *Core) Info() Info {
 
 // StateDir is the folder the app keeps its own choices in, "" for none.
 func (c *Core) StateDir() string { return c.opts.StateDir }
+
+// BrowserDir is the folder of the browser pane's tabs, history and sign-ins,
+// "" for none.
+func (c *Core) BrowserDir() string {
+	if c.opts.BrowserDir == "" && c.opts.StateDir != "" {
+		return filepath.Join(c.opts.StateDir, "browser")
+	}
+	return c.opts.BrowserDir
+}
 
 // OpenURL opens a link in the user's browser: http and https alone, since
 // agents write links too.

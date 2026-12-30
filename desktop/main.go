@@ -86,7 +86,7 @@ func run() error {
 			dir, _, ok := c.BrowserInstalled()
 			return filepath.Join(dir, browsercheck.Framework), ok
 		},
-		Install: c.InstallBrowser, Data: filepath.Join(dir, "browser"), Window: host.Window,
+		Install: c.InstallBrowser, Data: c.BrowserDir(), Window: host.Window,
 		Post: func(fn func()) { a.Post(fn) },
 	})
 	a = app.New(app.Options{Core: c, Engine: engine, Bugs: log, Recovery: recovery.Open(dir), Terminal: newTerminal, Web: pages, Wake: host.Wake, ToFront: host.ToFront, Quit: func() { mygo.App.Quit() }})

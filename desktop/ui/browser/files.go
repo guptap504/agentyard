@@ -51,13 +51,7 @@ type files struct {
 	done map[string]int // the write each file is at, by its path
 }
 
-func openFiles(dir string) *files {
-	f := &files{done: map[string]int{}}
-	if dir != "" {
-		f.dir = filepath.Join(dir, "browser")
-	}
-	return f
-}
+func openFiles(dir string) *files { return &files{dir: dir, done: map[string]int{}} }
 
 // The names of the files; the prefix keeps an agent called con apart from
 // Windows' device.
@@ -152,6 +146,9 @@ func (f *files) put(name string, n int, v any) error {
 	}
 	f.done[name] = n
 	if v != nil {
+		if _, err := os.Stat(filepath.Dir(f.dir)); errors.Is(err, fs.ErrNotExist) {
+			return nil // agentyard's data was deleted, and the app quits
+		}
 		return sys.WriteAtomic(name, b, 0o600)
 	}
 	if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {

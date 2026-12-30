@@ -164,7 +164,7 @@ func TestQuick(t *testing.T) {
 func TestHistoryFile(t *testing.T) {
 	dir := t.TempDir()
 	name := filepath.Join(dir, "browser", "history.json")
-	f := browser.FilesIn(dir)
+	f := browser.FilesIn(filepath.Dir(name))
 	// Many writes at the same time: the last one asked for stays, whole.
 	var wg sync.WaitGroup
 	for n := 1; n <= 40; n++ {
@@ -176,7 +176,7 @@ func TestHistoryFile(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	if got := browser.FilesIn(dir).Read(); len(got) != 1 || got[0].Visits != 40 {
+	if got := browser.FilesIn(filepath.Dir(name)).Read(); len(got) != 1 || got[0].Visits != 40 {
 		t.Errorf("read %+v", got)
 	}
 	if i, err := os.Stat(name); err != nil || runtime.GOOS != "windows" && i.Mode().Perm() != 0o600 {
@@ -613,5 +613,18 @@ func TestRestingPointer(t *testing.T) {
 	r.press(0, ui.KeyEnter)
 	if d := r.did(); d != "load https://a.test/" {
 		t.Errorf("Enter did %q", d)
+	}
+}
+
+// Deleting agentyard's data has the folder's parent gone, and what the app
+// writes as it quits doesn't bring it back.
+func TestFilesStayDeleted(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "home")
+	v := been("https://a.com/", "A", 1, 0, false)
+	if err := browser.FilesIn(filepath.Join(home, "browser")).Keep(1, &v); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(home); err == nil {
+		t.Error("the write made the home again")
 	}
 }

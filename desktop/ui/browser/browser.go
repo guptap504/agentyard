@@ -40,7 +40,7 @@ type clock struct {
 }
 
 func with(a *app.App, c clock) app.Feature {
-	b := &browser{a: a, clock: c, files: openFiles(a.Core.StateDir()), all: map[string]*tabs{}, views: map[string]int{},
+	b := &browser{a: a, clock: c, files: openFiles(a.Core.BrowserDir()), all: map[string]*tabs{}, views: map[string]int{},
 		ready: ui.NewSignal(""), install: a.NewCall(), step: ui.NewSignal(""), asking: ui.NewSignal[*question](nil), downs: ui.NewSignalFunc[[]*download](nil, nil), naming: ui.NewSignal[*naming](nil)}
 	return app.Feature{
 		Name: "browser",

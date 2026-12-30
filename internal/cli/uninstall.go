@@ -30,7 +30,7 @@ import (
 // processes from this install, so its files can be removed. It never
 // starts a daemon, and never touches a Rex server agentyard didn't start
 // (your own sessions). --purge then removes this agentyard home (agents'
-// state, the logins it stored, settings). --list only prints the agents
+// state, the logins it stored, the browser's sign-ins, settings). --list only prints the agents
 // that run, one a line, for the uninstaller to ask about.
 
 // StopOwnRex stops the Rex server agentyard runs for home, when it runs

@@ -107,7 +107,7 @@ func (d *daemon) whatStops() {
 	line(func() string { return failing(snap()) }, s.TextColor(kit.Amber))
 	line(func() string { return elsewhere(snap()) }, kit.Small)
 	if d.a.Update.Peek().Store { // its uninstall can't ask
-		kit.Checkbox(d.a.DeleteData, "Also delete agentyard's data", "Agents' history, the logins agentyard keeps, tasks and settings: they can't be brought back. Your projects stay. Windows' list of apps opens after, to uninstall agentyard.")
+		kit.Checkbox(d.a.DeleteData, "Also delete agentyard's data", "Agents' history, the logins agentyard keeps, the browser's tabs and sign-ins, tasks and settings: they can't be brought back. Your projects stay. Windows' list of apps opens after, to uninstall agentyard.")
 	}
 }
 
@@ -137,11 +137,16 @@ func (d *daemon) stopNow() {
 		d.phase.Set(stopping)
 		stop := d.a.Core.StopAgentyard
 		if d.a.DeleteData.Peek() {
+			d.a.Engine().Close() // Windows deletes nothing that's open
 			stop = d.a.Core.StopAndDelete
 		}
 		app.Go(d.a, func() (struct{}, error) { return struct{}{}, stop() }, func(_ struct{}, err error) {
 			if err != nil {
-				d.notStopped(err.Error())
+				why := err.Error()
+				if d.a.DeleteData.Peek() {
+					why += ". The browser is closed until agentyard is opened again."
+				}
+				d.notStopped(why)
 				return
 			}
 			d.phase.Set(stopped)

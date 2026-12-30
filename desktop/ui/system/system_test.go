@@ -363,6 +363,9 @@ func TestDeleteData(t *testing.T) {
 	if !r.Daemon.Called("Purge") || r.Daemon.Called("Down") {
 		t.Error("it wasn't deleted")
 	}
+	if !r.Engine.Closed {
+		t.Error("the browser still had its files open")
+	}
 	if o := r.Sys.Opened(); len(o) != 1 || o[0] != "ms-settings:appsfeatures" {
 		t.Errorf("opened %v", o)
 	}

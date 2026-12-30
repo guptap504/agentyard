@@ -349,7 +349,7 @@
         <li>
           <strong>Crash notes.</strong> When the app fails, it writes where in its own code to a file in its folder. It sends them nowhere.
         </li>
-        <li><strong>The browser's tabs, history, cookies and sign-ins</strong> are kept in <code>~/.agentyard/browser</code>. agentyard doesn't give them to agents, whose pages have cookies of their own that are gone soon after they last used them. An agent without a sandbox runs as you, though, and can read any file of yours, these included. You can clear the history in the pane's menu.</li>
+        <li><strong>The browser's tabs, history, cookies and sign-ins</strong> are kept in <code>~/.agentyard/browser</code>. (Version 0.10.0 keeps them in the app's own folder, <code>agentyard/browser</code> in <code>~/Library/Application Support</code> on a Mac, <code>%APPDATA%</code> on Windows and <code>~/.config</code> on Linux. The next version moves them.) agentyard doesn't give them to agents, whose pages have cookies of their own that are gone soon after they last used them. An agent without a sandbox runs as you, though, and can read any file of yours, these included. The pane's menu clears the addresses it suggests. Deleting the folder, with agentyard closed, removes everything, Chromium's own record of pages too.</li>
         <li>
           <strong>Configuration and state</strong> live under <code>~/.agentyard</code> (or <code>$AGENTYARD_HOME</code>): <code>mesh.yaml</code>, templates, each agent's state (its harness login state and conversation history), the daemon's log, and an audit database (<code>audit.db</code>) of tasks and events.
         </li>

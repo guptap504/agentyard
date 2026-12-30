@@ -47,11 +47,15 @@ function Daemon { Pids 'agentyard.exe' $yard ' daemon\s*$' }
 function App { Pids 'agentyard-gui.exe' "$env:ProgramFiles\WindowsApps" '' }
 function Version([string]$exe) { try { "$(& $exe version)" -replace '^agentyard\s+', '' } catch { '' } }
 function Open-App { Start-Process "shell:AppsFolder\$((Get-AppxPackage $name).PackageFamilyName)!App" }
+Add-Type -Namespace Store -Name Win -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);'
 # The app is used as a screen reader does: by what its things are called.
 function Named([string]$what) {
   $of = [Windows.Automation.AutomationElement]
   $mine = New-Object Windows.Automation.PropertyCondition($of::ProcessIdProperty, [int](App))
-  foreach ($w in $of::RootElement.FindAll('Children', $mine)) {
+  $in = @($of::RootElement.FindAll('Children', $mine))
+  $menu = [Store.Win]::FindWindow('#32768', [NullString]::Value) # an open menu is a window that isn't among them
+  if ($menu -ne [IntPtr]::Zero) { $in += $of::FromHandle($menu) }
+  foreach ($w in $in) {
     foreach ($x in $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition)) {
       if ($x.Current.Name -like $what) { $x }
     }
@@ -147,7 +151,9 @@ try {
   Check 'with the daemon that ran' ((Daemon) -eq $daemonPid)
 
   # The browser: the app's own button installs it, and an agent's page shows.
-  Check 'the agent has a browser to open' ((Press 'Open proj') -and (Press 'Agent actions') -and (Press 'Open browser'))
+  $menu = (Press 'Open proj') -and (Press 'Agent actions')
+  if (-not (Press 'Open browser' 5)) { [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}') } # below the canvas and the editor
+  Check 'the agent has a browser to open' ($menu -and (Wait-For { Named 'Browser' } 20))
   $null = Shows-Page 'install'
   Check 'which offers to install Chromium' (Press 'Install')
   Check 'and does' (Wait-For { Test-Path "$yard\runtime\browser\*\passed" } 400)

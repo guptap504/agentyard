@@ -112,7 +112,8 @@ func layOut(app, out, ver string) error {
 }
 
 // logos draws the manifest's from the app's icon, each in the sizes Windows
-// asks for by name. Unplated ones are the taskbar's, which otherwise puts the
+// asks for by name, and once by the name that the manifest has: the Store
+// looks for that file. Unplated ones are the taskbar's, which otherwise puts the
 // icon on a square of its own.
 func logos(dir string) error {
 	f, err := os.Open("packaging/icon.png")
@@ -132,6 +133,9 @@ func logos(dir string) error {
 		size int
 		fill float64 // how much of it the icon takes
 	}{{"StoreLogo", 50, 1}, {"Square44x44Logo", 44, 1}, {"Square150x150Logo", 150, 2. / 3}} {
+		if err := logo(icon, filepath.Join(dir, l.name+".png"), l.size, l.fill); err != nil {
+			return err
+		}
 		for _, scale := range []int{100, 125, 150, 200, 400} {
 			if err := logo(icon, filepath.Join(dir, fmt.Sprintf("%s.scale-%d.png", l.name, scale)), (l.size*scale+50)/100, l.fill); err != nil {
 				return err

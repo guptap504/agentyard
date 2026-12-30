@@ -5,8 +5,8 @@ name: Browser
 # GitHub's Windows has a desktop. There's no GPU in either.
 on:
   push:
-    branches: [browser]
-    paths-ignore: ['.github/workflows/smolvm-windows.yml']
+    branches: [main]
+    paths: ['.github/workflows/browser.yml', 'desktop/browser/**', 'internal/browsercheck/**', 'internal/browseproxy/**', 'internal/setup/browser*.go']
   workflow_dispatch:
 
 permissions:

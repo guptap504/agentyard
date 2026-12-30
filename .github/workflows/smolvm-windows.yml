@@ -5,7 +5,7 @@ name: smolvm on Windows
 # is what each computer runs before its agents get a new one.
 on:
   push:
-    branches: [browser]
+    branches: [main]
     paths: ['.github/workflows/smolvm-windows.yml', 'internal/smolvmcheck/**', 'internal/driver/smolvm/**']
   workflow_dispatch:
 

@@ -124,13 +124,18 @@ jobs:
   # Signs in to Partner Center with a token GitHub makes for this job alone
   # (OpenID Connect): Microsoft Entra trusts what runs in this repository's
   # `store` environment, and there's no secret to keep.
+  #
+  # Only with the variable STORE_UPLOAD on: while the Store reviews a version, or
+  # a new one needs other answers in Partner Center first (the age ratings), a
+  # release goes to GitHub alone.
   upload:
     name: Upload
     needs: package
     if: >-
       github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
       vars.PARTNER_CENTER_TENANT_ID != '' && vars.PARTNER_CENTER_SELLER_ID != '' &&
-      vars.PARTNER_CENTER_CLIENT_ID != '' && vars.STORE_PRODUCT_ID != ''
+      vars.PARTNER_CENTER_CLIENT_ID != '' && vars.STORE_PRODUCT_ID != '' &&
+      vars.STORE_UPLOAD == 'on'
     runs-on: windows-latest
     timeout-minutes: 90
     environment: store

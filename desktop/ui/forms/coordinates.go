@@ -12,18 +12,60 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
-// AlwaysContained and InPlaceOfFolder are what Contained says of an
-// orchestrator, which has no project of its own.
+// What Contained says of an agent with no folder.
 const (
 	AlwaysContained = "It runs in a sandbox of its own, always: it can change agentyard for you, so never without isolation."
-	InPlaceOfFolder = "no project folders (it asks their agents)"
+	ScratchPad      = "It has no folder to work in, so it always runs in a sandbox, and works in that."
+	InPlaceOfFolder = "no project folders"
 )
 
-// Coordinated chooses the agents an orchestrator manages: its projects, in
-// mesh.yaml its coordinates. None is fine, it can take some on later.
+// Manageable are the agents that an orchestrator may manage: those with a
+// folder, and this computer's scratch agents.
+func Manageable(m core.Snapshot, but string) []core.Agent {
+	return slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool {
+		return x.Address == but || string(x.Kind) != app.KindProject && (string(x.Kind) != app.KindScratch || app.Host(x.Card) != "")
+	})
+}
+
+// whatItIs says whether an agent with no folder manages others, and changes it.
+func (f *Form) whatItIs() {
+	at := kit.Bind(func() string {
+		if f.leads.Get() {
+			return app.KindLead
+		}
+		return app.KindScratch
+	}, func(v string) {
+		me := f.agent.Peek()
+		if v == app.KindLead && len(f.Coordinates.Peek()) == 0 { // those it works with already, at first
+			m := f.a.Snap.Peek()
+			f.Coordinates.Set(slices.DeleteFunc(slices.Clone(m.Peers[me]), func(p string) bool {
+				return !slices.ContainsFunc(Manageable(m, me), func(x core.Agent) bool { return x.Address == p })
+			}))
+		}
+		f.leads.Set(v == app.KindLead)
+	})
+	kit.Section(icon.Agent, "What it is", "", func() {
+		kit.Segments(at, "What it is", []kit.Option{{Value: app.KindScratch, Label: "Scratch", Icon: icon.Scratch}, {Value: app.KindLead, Label: "Orchestrator", Icon: icon.Lead}})
+		ui.Text(func() string {
+			was := f.was.Coordinates != nil
+			switch leads := f.leads.Get(); {
+			case leads && !was:
+				return "It will manage agentyard and the agents picked below for you. Its links in Peers go: no agent sends an orchestrator tasks. It takes effect on its next start."
+			case leads:
+				return "It manages agentyard and the agents picked below for you."
+			case was:
+				return "It will manage no agents, and nothing of agentyard. Link it with others in Peers. It takes effect on its next start."
+			}
+			return "It has no folder and manages no agents. Link it with others in Peers."
+		}).Style(kit.Small)
+	})
+}
+
+// Coordinated chooses the agents an orchestrator manages: in mesh.yaml its
+// coordinates. None is fine, it can take some on later.
 func (f *Form) Coordinated() {
 	projects := func() []core.Agent {
-		return slices.DeleteFunc(slices.Clone(f.a.Snap.Get().Agents), func(x core.Agent) bool { return x.Kind != "project" })
+		return Manageable(f.a.Snap.Get(), f.agent.Get())
 	}
 	kit.Section(icon.Lead, "Agents it manages", "Optional. It sends them tasks, asks them about their code, and may start, stop and restart them, on this computer or another. It gets no copy of their folders, so it can't change them itself.", func() {
 		ui.Show(func() bool { return len(projects()) == 0 }, func() {
@@ -76,7 +118,7 @@ func (f *Form) pickAll(projects func() []core.Agent) {
 	})
 }
 
-// coordinate is one project to coordinate or not.
+// coordinate is one agent to coordinate or not.
 func (f *Form) coordinate(x core.Agent) {
 	on := kit.Bind(func() bool { return slices.Contains(f.Coordinates.Get(), x.Address) }, func(v bool) {
 		rest := slices.DeleteFunc(slices.Clone(f.Coordinates.Peek()), func(t string) bool { return t == x.Address })

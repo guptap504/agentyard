@@ -215,7 +215,7 @@ func (w *world) addMachine(name, target string) error {
 	if b, _ := os.ReadFile(w.in("m", "mesh.yaml")); !strings.Contains(string(b), name+":") {
 		return errors.New("mesh.yaml has no " + name)
 	}
-	_, err := w.find(want{Role: "button", Label: "Add a project on " + name}, 30*time.Second)
+	_, err := w.find(want{Role: "button", Label: "Add an agent on " + name}, 30*time.Second)
 	return err
 }
 
@@ -261,7 +261,7 @@ func (w *world) removeMachine(name string) error {
 	if err := w.until(3*time.Minute, name+" removed", func() (bool, string) { return !w.known(name), tail(w.texts(), 900) }); err != nil {
 		return err
 	}
-	if err := errors.Join(w.gone(want{Role: "dialog", Label: removingDialog}, 10*time.Second), w.gone(want{Role: "button", Label: "Add a project on " + name}, 10*time.Second)); err != nil {
+	if err := errors.Join(w.gone(want{Role: "dialog", Label: removingDialog}, 10*time.Second), w.gone(want{Role: "button", Label: "Add an agent on " + name}, 10*time.Second)); err != nil {
 		return err
 	}
 	return w.nothingThere()

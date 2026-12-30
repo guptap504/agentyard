@@ -47,12 +47,12 @@ type Mesh struct {
 	// listening ports here by itself (defaults.forward_ports):
 	// ForwardAuto ("" too) for ports already reachable on the agent's
 	// machine, ForwardAsk for none until you forward one in the app.
-	ForwardPorts  string
-	Projects      []*Project      // in file order
-	Orchestrators []*Orchestrator // in file order
-	Peers         map[string][]string
-	A2A           *A2A // the A2A HTTP endpoint (a2a.go); nil: off
-	Warnings      []string
+	ForwardPorts string
+	Projects     []*Project    // in file order
+	Folderless   []*Folderless // in file order
+	Peers        map[string][]string
+	A2A          *A2A // the A2A HTTP endpoint (a2a.go); nil: off
+	Warnings     []string
 }
 
 // Host is a remote host (§7). With a URL this daemon keeps a link to it
@@ -115,10 +115,13 @@ type Project struct {
 // Address is the project's mesh address.
 func (p *Project) Address() Address { return Address{Name: p.Name, Host: p.Host} }
 
-// Orchestrator is an agent with no project of its own (§2).
-type Orchestrator struct {
+// Folderless is an agent with no project folder: an orchestrator (§2), which
+// manages agentyard and the agents it coordinates, or a scratch agent, which
+// manages none and is any other agent's peer like a project's.
+type Folderless struct {
 	Name        string
-	Coordinates []string // addresses
+	Scratch     bool
+	Coordinates []string // addresses; a scratch agent's are nil
 	Overrides   Layer
 	Line        int
 }
@@ -171,7 +174,7 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 	// Collect the top-level sections first, then parse them in dependency
 	// order: hosts before projects, agents before peers.
 	sections := map[string]*yaml.Node{}
-	top := []string{"version", "self", "hosts", "defaults", "projects", "orchestrator", "peers", "a2a"}
+	top := []string{"version", "self", "hosts", "defaults", "projects", "scratch", "orchestrator", "peers", "a2a"}
 	d.mapping(root, "mesh", func(key string, k, v *yaml.Node) {
 		if !contains(top, key) {
 			hint := ""
@@ -192,7 +195,8 @@ func ParseMesh(file string, data []byte, home string) (*Mesh, error) {
 	m.parseSelf(d, sections["self"])
 	m.parseDefaults(d, sections["defaults"])
 	m.parseProjects(d, sections["projects"])
-	m.parseOrchestrators(d, sections["orchestrator"])
+	m.parseFolderless(d, sections["scratch"], true) // orchestrators coordinate these too
+	m.parseFolderless(d, sections["orchestrator"], false)
 	m.checkReads(d, sections["projects"])
 	m.parsePeers(d, sections["peers"])
 	m.parseA2A(d, sections["a2a"])
@@ -487,29 +491,41 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 	})
 }
 
-func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
-	allowed := []string{"coordinates"}
+func (m *Mesh) parseFolderless(d *decoder, n *yaml.Node, scratch bool) {
+	section, a, allowed := sectionOf(scratch), "an orchestrator", []string{"coordinates"}
+	if scratch {
+		a, allowed = "a scratch agent", nil
+	}
 	for _, f := range fields {
 		if f.key != "reads" && f.key != "land" {
 			allowed = append(allowed, f.key)
 		}
 	}
-	d.mapping(n, "orchestrator", func(name string, k, v *yaml.Node) {
-		what := "orchestrator." + name
+	d.mapping(n, section, func(name string, k, v *yaml.Node) {
+		what := section + "." + name
 		if err := ValidName(name); err != nil {
 			d.errorf(k, "%s: %v", what, err)
 			return
 		}
-		o := &Orchestrator{Name: name, Line: k.Line, Coordinates: []string{}} // none is a list too: a project's is nil
+		o := &Folderless{Name: name, Scratch: scratch, Line: k.Line}
+		if !scratch {
+			o.Coordinates = []string{} // none is a list too: another agent's is nil
+		}
 		var coordNode *yaml.Node
 		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
 			switch {
+			case key == "coordinates" && scratch:
+				d.unknownKey(kk, what, allowed, "only an orchestrator coordinates other agents: write it under orchestrator:")
 			case key == "coordinates":
 				coordNode = vv
+			case key == "reads" && scratch:
+				d.unknownKey(kk, what, allowed, "a scratch agent reads folders you share with it (mounts)")
+			case key == "path":
+				d.unknownKey(kk, what, allowed, a+" has no folder: write one that has under projects:")
 			case key == "reads":
 				d.unknownKey(kk, what, allowed, "an orchestrator reads the projects in its coordinates list (mounted read-only)")
 			case key == "land":
-				d.unknownKey(kk, what, allowed, "an orchestrator has no project of its own to land changes in")
+				d.unknownKey(kk, what, allowed, a+" has no project of its own to land changes in")
 			case fieldByKey(key) != nil:
 				fieldByKey(key).parse(d, vv, what+"."+key, &o.Overrides)
 			default:
@@ -525,8 +541,8 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 				switch {
 				case err != nil:
 					d.errorf(item, "%s.coordinates[%d]: %v", what, i, err)
-				case m.ProjectAt(a) == nil:
-					d.errorf(item, "%s.coordinates[%d]: %q is not a project", what, i, s)
+				case !m.coordinable(a):
+					d.errorf(item, "%s.coordinates[%d]: %q is not a project or a scratch agent", what, i, s)
 				default:
 					o.Coordinates = append(o.Coordinates, a.String())
 				}
@@ -536,7 +552,7 @@ func (m *Mesh) parseOrchestrators(d *decoder, n *yaml.Node) {
 			d.errorf(k, "%s: the name %q is already used by another agent", what, name)
 			return
 		}
-		m.Orchestrators = append(m.Orchestrators, o)
+		m.Folderless = append(m.Folderless, o)
 	})
 }
 
@@ -610,7 +626,7 @@ func (m *Mesh) lookupAddress(s string) (Address, error) {
 	if err != nil {
 		return Address{}, err
 	}
-	if m.ProjectAt(a) != nil || a.Host == "" && m.Orchestrator(a.Name) != nil {
+	if m.ProjectAt(a) != nil || a.Host == "" && m.WithoutFolder(a.Name) != nil {
 		return a, nil
 	}
 	switch where, write := m.Meant(a.Name); {
@@ -713,13 +729,13 @@ func andText(list []string) string {
 // agentNamed says whether one of this machine's own agents is called name:
 // they share a state folder, a socket and a bare address.
 func (m *Mesh) agentNamed(name string) bool {
-	return m.Project(name) != nil || m.Orchestrator(name) != nil
+	return m.Project(name) != nil || m.WithoutFolder(name) != nil
 }
 
 // NameUsed says whether any agent listed, on any machine, is called name:
 // what a machine can't be called.
 func (m *Mesh) NameUsed(name string) bool {
-	return m.Orchestrator(name) != nil || slices.ContainsFunc(m.Projects, func(p *Project) bool { return p.Name == name })
+	return m.WithoutFolder(name) != nil || slices.ContainsFunc(m.Projects, func(p *Project) bool { return p.Name == name })
 }
 
 // Project returns this machine's project called name, or nil. Another
@@ -743,14 +759,14 @@ func (m *Mesh) ProjectAt(a Address) *Project {
 // typed: name@host is that machine's; a bare name is this machine's agent,
 // and where it has none of that name, the one other machine's project
 // called that. With several it's an error that names them, never a guess;
-// nil with no error when there's none (the name is an orchestrator's, or
+// nil with no error when there's none (the name is one without a folder, or
 // isn't a name).
 func (m *Mesh) FindProject(s string) (*Project, error) {
 	a, err := ParseAddress(s)
 	if err != nil {
 		return nil, nil
 	}
-	if p := m.ProjectAt(a); p != nil || a.Host != "" || m.Orchestrator(a.Name) != nil {
+	if p := m.ProjectAt(a); p != nil || a.Host != "" || m.WithoutFolder(a.Name) != nil {
 		return p, nil
 	}
 	switch at := m.Addresses(a.Name); len(at) {
@@ -784,8 +800,22 @@ func (m *Mesh) keyed(key string) *Project {
 }
 
 // Orchestrator returns the named orchestrator, or nil.
-func (m *Mesh) Orchestrator(name string) *Orchestrator {
-	for _, o := range m.Orchestrators {
+func (m *Mesh) Orchestrator(name string) *Folderless {
+	if o := m.WithoutFolder(name); o != nil && !o.Scratch {
+		return o
+	}
+	return nil
+}
+
+// coordinable says whether an orchestrator may coordinate the agent at a.
+func (m *Mesh) coordinable(a Address) bool {
+	o := m.WithoutFolder(a.Name)
+	return m.ProjectAt(a) != nil || a.Host == "" && o != nil && o.Scratch
+}
+
+// WithoutFolder returns the orchestrator or scratch agent called name, or nil.
+func (m *Mesh) WithoutFolder(name string) *Folderless {
+	for _, o := range m.Folderless {
 		if o.Name == name {
 			return o
 		}
@@ -799,7 +829,7 @@ func (m *Mesh) Names() []string {
 	for _, p := range m.Projects {
 		out = append(out, p.Name)
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		out = append(out, o.Name)
 	}
 	sort.Strings(out)

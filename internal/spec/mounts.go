@@ -11,9 +11,9 @@ import (
 // ("boot process exited (code 0) before the agent was ready").
 const MaxVMMounts = 11
 
-// OrchestratorWorkdir is an orchestrator's working directory: the agent
-// user's home, since it has no project folder.
-const OrchestratorWorkdir = "/home/agent"
+// FolderlessWorkdir is the working directory of an agent without a project
+// folder: the agent user's home.
+const FolderlessWorkdir = "/home/agent"
 
 // ErrTooManyFolders: the VM would share more folders than smolvm boots
 // with. Retrying can't help; fewer folders can.

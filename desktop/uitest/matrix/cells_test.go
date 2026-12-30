@@ -141,9 +141,9 @@ const dialog = "Add a project"
 // addButton is what opens the form for the cell's machine.
 func (c cell) addButton() want {
 	if c.Host != "" {
-		return want{Role: "button", Label: "Add a project on " + c.Host}
+		return want{Role: "button", Label: "Add an agent on " + c.Host}
 	}
-	return want{Role: "button", Label: "Add a project…"}
+	return want{Role: "button", Label: "Add an agent…"}
 }
 
 // form fills "Add a project" in for a cell, up to the button that checks it.

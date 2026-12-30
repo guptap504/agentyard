@@ -3,6 +3,8 @@ package app
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -24,6 +26,73 @@ var toneLooks = [...]toneLook{
 	ToneStarting: {s.Background(ld("#0284c7", "#38bdf8")), kit.Sky},
 	ToneError:    {s.Background(s.Hex("#ef4444")), ld("#b91c1c", "#f87171")},
 	ToneStopped:  {s.Of(s.BorderWidth(1), s.BorderColor(s.Hex("#71717a"))), s.Palette.TextMuted},
+}
+
+// KindIcon is what an agent is at a glance: one with a folder, one without, or
+// one that manages others. Grey: colours are for how it is.
+func (a *App) KindIcon(addr string) ui.Element {
+	kind := OfAgent(a, addr, func(x *core.Agent) string { return string(x.Kind) })
+	return ui.Box().Style(s.NoShrink(true), s.Size(14, 14)).Tooltip(func() string { return KindWords(a.Snap.Get(), addr) }).Children(func() {
+		ui.DynamicOn(kind, func(k string) { ui.Icon(IconOf(k)).Style(kit.I14, s.TextColor(kit.Muted70)) })
+	})
+}
+
+// Folderless is what stands where an agent with a folder has its path: that
+// this has none, or how many it manages, which opens where that's set.
+func (a *App) Folderless(addr string) {
+	ui.DynamicOn(OfAgent(a, addr, func(x *core.Agent) string { return string(x.Kind) }), func(k string) {
+		switch k {
+		case KindScratch:
+			ui.Text("No folder").Style(kit.One, kit.Small)
+		case KindLead:
+			ui.ButtonBase().Label("The agents it manages").OnClick(func() { a.AgentSettings.Set(&AgentSettings{Agent: addr}) }).
+				Tooltip("Choose the agents it manages").Style(s.Radius(4), s.MinWidth(0), s.Padding(1, 4), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+				ui.Text(func() string { return Manages(a.Snap.Get(), addr) }).Style(kit.One, kit.Small)
+			})
+		}
+	})
+}
+
+// IconOf is a kind's icon.
+func IconOf(kind string) *ui.SVG {
+	switch kind {
+	case KindScratch:
+		return icon.Scratch
+	case KindLead:
+		return icon.Lead
+	case "worker":
+		return icon.Worker
+	}
+	return icon.Folder
+}
+
+// KindWords says what KindIcon shows.
+func KindWords(m core.Snapshot, addr string) string {
+	x := m.Agent(addr)
+	if x == nil {
+		return ""
+	}
+	switch string(x.Kind) {
+	case KindScratch:
+		return "No folder"
+	case KindLead:
+		return Manages(m, addr)
+	case "worker":
+		return "A worker, for one task"
+	}
+	if x.Path == nil || *x.Path == "" {
+		return "Works in a folder"
+	}
+	return "Works in " + *x.Path
+}
+
+// Manages says how many agents an orchestrator has.
+func Manages(m core.Snapshot, addr string) string {
+	n := len(m.Peers[addr])
+	if n == 0 {
+		return "Manages no agents yet"
+	}
+	return "Manages " + kit.Plural(n, "agent")
 }
 
 // StateDot is the dot of an agent's state. (It doesn't pulse, as the web

@@ -315,6 +315,8 @@ func (b *Broker) brief(a *agent) string {
 	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Name)
 	if orch {
 		w.WriteString(", an orchestrator in an agentyard mesh of project agents. You have no project of your own, and no copy of the projects you coordinate: their agents know their code. To learn how a project works, ask its agent with a2a_send_task; to change one, delegate the change to its agent.")
+	} else if s.Kind == spec.KindScratch {
+		w.WriteString(", a scratch agent in an agentyard mesh of project agents. You have no project: your home folder is yours to work in. It's inside your sandbox, where the user doesn't see it, and it goes when that's deleted, so put what they're to keep in your answers.")
 	} else {
 		where := "/workspace"
 		if host {

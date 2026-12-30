@@ -104,6 +104,8 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	}
 	if a := b.agents[t.To]; a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator {
 		where = "Do it through the agents you coordinate."
+	} else if a != nil && a.spec != nil && a.spec.Kind == spec.KindScratch {
+		where = "You have no project and nothing to commit: put what they need in the reply, as they can't see your files."
 	}
 	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",
 		t.Message, t.ID, t.From, where, t.ID, t.From)
@@ -588,7 +590,7 @@ func (b *Broker) checkpoint(a *agent, t *Task) {
 	dir := a.spec.Path
 	b.mu.Unlock()
 	if dir == "" {
-		return // an orchestrator has no folder of its own
+		return // it has no folder of its own
 	}
 	sha, err := b.cfg.Checkpoints.Checkpoint(b.ctx, dir, t.ID)
 	b.mu.Lock()

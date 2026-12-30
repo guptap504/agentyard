@@ -38,7 +38,7 @@ type Card struct {
 	Inbox            *Inbox      `json:"inbox"`
 	Task             *string     `json:"task"`
 	Trace            *string     `json:"trace"`
-	Path             *string     `json:"path"` // ~-abbreviated; null for orchestrators
+	Path             *string     `json:"path"` // ~-abbreviated; null for those without a folder
 	RexSession       string      `json:"rex_session"`
 	Description      *string     `json:"description"`
 	UpdatedAt        *time.Time  `json:"updated_at"`

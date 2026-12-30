@@ -43,7 +43,8 @@ type Form struct {
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
 	Allow, Toolchains                         *ui.Signal[[]string]
 	Coordinates                               *ui.Signal[[]string] // an orchestrator's projects
-	lead                                      bool                 // it's an orchestrator's
+	folderless                                bool                 // an orchestrator's, or a scratch agent's
+	leads                                     *ui.Signal[bool]     // the first of those
 	ownBrowser                                *ui.Signal[bool]     // its browser has a profile of its own: the app's to keep
 	hadBrowser                                bool
 	useSSH, hasTools, tookKey                 *ui.Signal[bool]
@@ -79,7 +80,7 @@ func New(a *app.App) *Form {
 		models:   app.NewLoad(a, func() ([]core.Choice, error) { return nil, nil }),
 		modelsOf: ui.NewSignal([2]string{}),
 		ssh:      app.NewLoad(a, func() (core.SSHStatus, error) { return core.SSHStatus{}, nil }),
-		agent:    text(), ownBrowser: ui.NewSignal(false),
+		agent:    text(), ownBrowser: ui.NewSignal(false), leads: ui.NewSignal(false),
 	}
 }
 
@@ -94,7 +95,8 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.hadBrowser = agent != "" && f.a.BrowserProfile(agent) != ""
 	f.ownBrowser.Set(f.hadBrowser)
 	f.from = v
-	f.lead = v.Coordinates != nil
+	f.folderless = v.Coordinates != nil || v.Scratch
+	f.leads.Set(v.Coordinates != nil)
 	f.Coordinates.Set(slices.Clone(v.Coordinates))
 	f.Harness.Set(v.Harness)
 	f.Model.Set(v.Model)
@@ -174,6 +176,30 @@ func SignedIn(m core.Machine, first ...string) string {
 	return ""
 }
 
+// Carry takes over what a new agent's other form has that goes for any agent,
+// so that choosing another kind of agent doesn't start over. It isn't a change
+// of the user's unless it was one there.
+func (f *Form) Carry(from *Form) {
+	fresh := !from.Changed() && !f.Changed()
+	if h := from.Harness.Peek(); h != "" {
+		f.Harness.Set(h)
+	}
+	f.Model.Set(from.Model.Peek())
+	f.Description.Set(from.Description.Peek())
+	f.ownBrowser.Set(from.ownBrowser.Peek())
+	if from.Machine.host.Peek() == f.Machine.host.Peek() { // another machine has its own logins and sandboxes
+		if iso := from.Isolation.Peek(); iso != "" && iso != "none" {
+			f.Isolation.Set(iso)
+		}
+		f.Auth.Set(from.Auth.Peek())
+		f.APIKey.Set(from.APIKey.Peek())
+		f.KeyAt.Set(from.KeyAt.Peek())
+	}
+	if fresh {
+		f.was = f.Settings()
+	}
+}
+
 // Move takes a new agent's form to another machine, and drops what belonged
 // to the last one: its folders, keys and projects.
 func (f *Form) Move(host string) {
@@ -213,8 +239,8 @@ func (f *Form) Settings() core.Settings {
 		v.SSHKeys = slices.Clone(f.SSHKeys.Peek())
 	}
 	v.Allow = slices.Clone(f.Allow.Peek())
-	v.Coordinates = nil
-	if f.lead {
+	v.Coordinates, v.Scratch = nil, f.folderless && !f.leads.Peek()
+	if f.leads.Peek() {
 		v.Coordinates = append([]string{}, f.Coordinates.Peek()...)
 	}
 	v.Toolchains = nil
@@ -427,8 +453,8 @@ func (f *Form) Tabs(o Options) {
 			f.moreOptions(o)
 		})},
 		{Label: "Isolation & login", Icon: icon.Isolation, Mark: at(TabIsolation, attention), View: page(func() {
-			if f.lead {
-				f.Contained(AlwaysContained+" A change takes effect on its next start.", InPlaceOfFolder)
+			if f.folderless {
+				f.Contained("It has no folder to work in, so it always runs in a sandbox of its own. A change takes effect on its next start.", InPlaceOfFolder)
 				return
 			}
 			f.IsolationAndLogin()
@@ -646,12 +672,13 @@ func (f *Form) agentTab(o Options) {
 	if o.Peers != nil {
 		o.Peers()
 	}
-	if f.lead {
-		f.Coordinated()
+	if f.folderless {
+		f.whatItIs()
+		ui.Show(f.leads.Get, f.Coordinated)
 	}
 	about, instructions := "what this project is", "Extra text for its system prompt. The repo's own instructions are still read as usual."
-	if f.lead {
-		about, instructions = "e.g. Plans releases across the web app and its API", "Extra text for its system prompt."
+	if f.folderless {
+		about, instructions = "what it's for", "Extra text for its system prompt."
 	}
 	kit.Section(icon.Agent, "Who it is", "", func() {
 		if o.Lead == nil {
@@ -674,7 +701,7 @@ func (f *Form) agentTab(o Options) {
 	kit.Section(icon.Messages, "How it takes work", "", func() {
 		kit.Field{Label: "Runs", Icon: icon.Power, Error: f.runsProblem}.Show(func() {
 			kit.Select(f.Lifecycle, "Runs", func() []kit.Option {
-				if f.lead {
+				if f.folderless {
 					return pick("on demand, unless your defaults say otherwise", always, onDemand)()
 				}
 				return pick("on demand, unless the project or your defaults say otherwise", always, onDemand,
@@ -697,7 +724,7 @@ func (f *Form) agentTab(o Options) {
 				kit.Option{Value: "false", Label: "No approval", Detail: "tasks sent to it go straight in", Icon: icon.Zap},
 				kit.Option{Value: "true", Label: "Approve each task", Detail: "every task sent to it waits for you in Messages", Icon: icon.Approval}))
 		})
-		if !f.lead {
+		if !f.folderless {
 			ui.Show(func() bool { return f.Lifecycle.Get() != "ephemeral" }, func() {
 				kit.Field{Label: "Check", Icon: icon.CircleCheck, Hint: "The command that says if this project works. When agents did a piece of work together, agentyard runs it in each project that changed, and what fails goes back to be fixed."}.Show(func() {
 					kit.TextField(f.Check, "Check", "e.g. npm test")
@@ -717,7 +744,7 @@ func (f *Form) shellStart() {
 		} else if f.iso() == "none" {
 			where = "in your own shell (fish needs activate.fish)"
 		}
-		if !f.lead {
+		if !f.folderless {
 			where += ", in the project's folder"
 		}
 		return "Run " + where + ", as the agent starts and as each of its tabs opens. A change applies from its next start, and in new tabs."
@@ -779,13 +806,13 @@ func (f *Form) accessTab() {
 			"With no isolation the agent reaches whatever your account can: any host, any folder, any port. They're kept for when it runs isolated again.")
 	})
 	reach := "Hosts it may reach, besides its model's API, the project's own list and what detection found."
-	if f.lead {
+	if f.folderless {
 		reach = "Hosts it may reach, besides its model's API."
 	}
 	kit.Field{Label: "Network", Icon: icon.Globe, Why: f.only(vmOnly), Hint: reach}.Show(func() {
 		kit.Chips{Values: f.Egress, Label: "Allowed hosts", Placeholder: "type a host, then Enter", Suggestions: func() []string { return hostsOffered }, Check: hostProblem}.Show()
 	})
-	if !f.lead { // it asks its projects' agents
+	if !f.folderless { // it asks its projects' agents
 		kit.Field{Label: "Reads", Icon: icon.FolderSymlink, Why: f.only(vmOnly), Hint: "Other projects mounted read-only at /peers/<name>, to read their code without asking them. Its own folder is /workspace."}.Show(func() {
 			ui.Show(func() bool { return len(f.others())+len(f.Reads.Get()) > 0 }, func() { kit.PickChips(f.Reads, "Reads", f.others) }, func() {
 				ui.Text(func() string { return "No other projects on " + Where(f.Machine.Host()) + " yet." }).Style(kit.Muted, s.FontSize(14), s.Padding(6, 0))
@@ -822,7 +849,7 @@ func (f *Form) toolsTab() {
 	kit.Section(icon.Wrench, "Permissions", "", func() {
 		ui.Text(func() string {
 			t := "Whether it asks before using a tool."
-			if file := f.Machine.Get().ProjectSettings; file != "" && !f.lead {
+			if file := f.Machine.Get().ProjectSettings; file != "" && !f.folderless {
 				t += " The repo's own " + file + " applies as well."
 			}
 			return t
@@ -851,7 +878,10 @@ func (f *Form) toolsTab() {
 	kit.Section(icon.Plug, "MCP servers", "", func() {
 		ui.Text(func() string {
 			t := "On top of the repo's own .mcp.json; agentyard's own (messages to peers) is always there. "
-			if f.lead {
+			if f.folderless {
+				t = "agentyard's own (messages to its peers) is always there. "
+			}
+			if f.leads.Get() {
 				t = "agentyard's own (its projects, and messages to them) is always there. "
 			}
 			if f.iso() == "none" {

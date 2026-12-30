@@ -157,6 +157,7 @@ func (v *view) who(agent string) {
 	a := v.a
 	ui.Row().Style(kit.Row, s.Gap(8), s.Margin(0, 0, 4, 0)).Children(func() {
 		app.StateDot(10, app.OfAgent(a, agent, func(x *core.Agent) state.State { return x.State }))
+		a.KindIcon(agent)
 		ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string { return x.Address })).Role(ui.RoleHeading).Style(s.FontSize(18), s.FontWeight(s.Semibold))
 	})
 	ui.Text(app.OfAgent(a, agent, func(x *core.Agent) string {
@@ -171,6 +172,7 @@ func (v *view) who(agent string) {
 	ui.Show(func() bool { return path() != "" }, func() {
 		ui.Text(path).Style(kit.Wide, kit.Mono, s.FontSize(12), kit.Muted, s.TextAlign(s.Center)).Selectable()
 	})
+	a.Folderless(agent)
 	ui.Box().Style(s.Height(24))
 }
 

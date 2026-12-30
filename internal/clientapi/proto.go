@@ -128,7 +128,7 @@ type Agent struct {
 	Address     string `json:"address"`
 	Name        string `json:"name"`
 	Machine     string `json:"machine,omitempty"` // "": the computer connected to
-	Kind        string `json:"kind"`              // project, orchestrator or worker
+	Kind        string `json:"kind"`              // project, scratch, orchestrator or worker
 	Path        string `json:"path,omitempty"`    // its folder there
 	Description string `json:"description,omitempty"`
 	Harness     string `json:"harness"`

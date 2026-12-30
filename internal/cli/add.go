@@ -162,7 +162,7 @@ func (env Env) planAdd(req addRequest) (addPlan, error) {
 	if err := config.NewName(name); err != nil {
 		return addPlan{}, err
 	}
-	if m.Project(name) != nil || m.Orchestrator(name) != nil {
+	if m.Project(name) != nil || m.WithoutFolder(name) != nil {
 		return addPlan{}, fmt.Errorf("%s is already an agent on this machine (pick another name with --name)", name)
 	}
 	if why := m.HostNameTaken(name); why != "" {

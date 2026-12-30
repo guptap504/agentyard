@@ -87,8 +87,8 @@ func runShell(ctx context.Context, args []string, env Env) error {
 
 	where := "in its VM"
 	switch {
-	case res.Host && isOrchestrator(env, agent):
-		where = "on the Mac, in your home folder (an orchestrator has no folder of its own)"
+	case res.Host && folderless(env, agent):
+		where = "on the Mac, in your home folder (it has no project folder)"
 	case res.Host:
 		where = "on the Mac, in the project folder"
 	case res.RemoteHost == "" && unisolated(env):
@@ -185,8 +185,9 @@ func firstNonEmpty(a, b string) string {
 	return b
 }
 
-// isOrchestrator reports whether agent is one of the mesh's orchestrators.
-func isOrchestrator(env Env, agent string) bool {
+// folderless reports whether agent has no project folder: an orchestrator, or
+// a scratch agent.
+func folderless(env Env, agent string) bool {
 	m, err := env.loadMesh()
-	return err == nil && m.Orchestrator(agent) != nil
+	return err == nil && m.WithoutFolder(agent) != nil
 }

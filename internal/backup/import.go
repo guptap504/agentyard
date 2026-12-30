@@ -83,7 +83,7 @@ func (b *Backup) Plan(home, userHome string) (Plan, error) {
 		}
 		p.Agents = append(p.Agents, a)
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		p.Agents = append(p.Agents, Agent{Address: o.Name})
 	}
 	for _, h := range m.Hosts {
@@ -114,7 +114,7 @@ func addresses(m *config.Mesh) (out []string) {
 	for _, p := range m.Projects {
 		out = append(out, p.Address().String())
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		out = append(out, o.Name)
 	}
 	return out
@@ -159,7 +159,7 @@ func keys(m, here *config.Mesh, home string) []string {
 		for _, p := range m.Projects {
 			add(p.Address().String(), p.Overrides)
 		}
-		for _, o := range m.Orchestrators {
+		for _, o := range m.Folderless {
 			add(o.Name, o.Overrides)
 		}
 		if m.A2A == nil {

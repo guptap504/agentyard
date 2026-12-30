@@ -161,9 +161,13 @@ func (f *feature) here() {
 						}
 					}
 					var out []string
-					for _, k := range []string{"project", "orchestrator"} {
+					for _, k := range []string{app.KindProject, app.KindScratch, app.KindLead} {
 						if n[k] > 0 {
-							out = append(out, kit.Plural(n[k], k))
+							what := k
+							if k == app.KindScratch {
+								what = "scratch agent"
+							}
+							out = append(out, kit.Plural(n[k], what))
 						}
 					}
 					if len(out) == 0 {

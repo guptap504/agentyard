@@ -36,7 +36,7 @@ func TestEdges(t *testing.T) {
 	refused := func(folder, name string, says ...string) func() (string, error) {
 		return func() (string, error) {
 			defer w.clear()
-			if err := w.click(want{Role: "button", Label: "Add a project…"}); err != nil {
+			if err := w.click(want{Role: "button", Label: "Add an agent…"}); err != nil {
 				return "", err
 			}
 			if err := w.fill(want{Role: "textField", Label: "Folder", In: dialog}, folder); err != nil {
@@ -69,7 +69,7 @@ func TestEdges(t *testing.T) {
 	r.do("the name is taken", false, refused(dir, mate, mate+" is already an agent"))
 	r.do("what this computer hasn't says why", false, func() (string, error) {
 		defer w.clear()
-		if err := w.click(want{Role: "button", Label: "Add a project…"}); err != nil {
+		if err := w.click(want{Role: "button", Label: "Add an agent…"}); err != nil {
 			return "", err
 		}
 		if err := w.click(want{Role: "tab", Label: "Isolation & login", In: dialog}); err != nil {

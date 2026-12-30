@@ -28,6 +28,7 @@ What agentyard is not: a terminal multiplexer (that's Rex) or a sandbox (that's 
 - **Every tab in a project's session runs in that project's VM.** That includes tabs you open yourself with Rex's "new tab", not just the ones agentyard opens. A shell next to the agent must see what the agent sees: the same OS, tools, PATH and egress. Otherwise a command that works for the agent fails in your tab, or the reverse, with nothing on screen to say why. A Mac shell appears only if you ask for one (`agentyard shell --host`, or `host: true` on a `windows:` entry). See §5 for how, and open decision 7 for the build output both sides share.
 - **Mesh:** the set of projects registered with your agentyard daemon(s), plus who may talk to whom. It is personal config, not checked into any repo.
 - **Orchestrator:** an agent with no project of its own. It has read-only mounts of the projects it coordinates and may message all of them. It gets its own Rex session, `mesh`.
+- **Scratch agent:** an agent with no project folder that manages no others, for a question or an experiment. It always runs in a sandbox, works in `/home/agent` there, and is any agent's peer as a project's is. It has a window in `mesh`, beside the orchestrators'.
 
 ### Agent lifecycle
 
@@ -764,6 +765,9 @@ projects:
     shell_start: |                 # run in its harness's shell and each tab's (§10 "Start commands")
       source .venv/bin/activate
 
+scratch:                       # agents with no folder that manage no others
+  notes: { harness: codex }
+
 orchestrator:
   lead: { coordinates: [frontend, backend, infra, trainer@devbox] }
 
@@ -815,6 +819,8 @@ windows:                           # Rex windows besides `agent`; all run in the
 - **Default `permissions: skip`.** An unattended worker must not block at its first prompt. Skipping is rendered together with `disableAutoMode: "disable"` (§2.1).
 - **`session: resume`** passes `--continue` only when the agent's state dir already has a conversation.
 - **Orchestrators** take the same override keys as projects, minus `reads` and `land`. The app's settings form edits them like a project's, with `coordinates`; no agent may (only the user). `coordinates` may be empty or left out: such an orchestrator manages agentyard and takes on agents later, by a link or a new project the user approves. They use Rex session `mesh` with one window per orchestrator. They mount none of their projects: a microVM boots with at most 11 shared folders, and an orchestrator of many projects would pass that, so it asks their agents instead. It works in `/home/agent`.
+- **Scratch agents** (`scratch:`) take an orchestrator's keys but `coordinates`, run on this computer only, and are parsed with the orchestrators (`Mesh.Folderless`). `isolation: none` is refused, as there's no folder to keep them to. The user may make one an orchestrator, or that a scratch agent, in its settings: the entry moves between the two sections with its other keys, and the links others had with it go, since those of an orchestrator are its `coordinates`. No agent can. A mesh.yaml with `scratch:` isn't read by agentyard before 0.11.
+- **One add dialog** (`desktop/ui/add`): Project, Scratch and Orchestrator are its first choice, and what was filled in goes along to another. The kinds are told apart by a grey icon, never a colour, which is for state.
 - **Start timers are the broker's.** Each harness says how long it may take to SessionStart (`Status.StartTimeout`; 15 s by default, 30 s for opencode). Past that the start is **late**: a warning in its progress (with what its window shows), and it stays `starting`; if it comes up, the start ends ready ("its start was late"). Only at four times that (60 s by default) is it `error` (`start_timeout`).
 - **`unknown` carries a reason** (`broker_restart`, `signals_disagree` or `daemon_down`), shown by `list --json`.
 - **Toolchain detection** (`add`, `detect`):
@@ -926,7 +932,7 @@ Personal `mesh.yaml` entries can override any spec key per project (e.g. `backen
 `status` is a dashboard for people. `list` is the stable, scriptable view: one record per agent, and every other command takes that record's first field as its argument.
 
 ```text
-agentyard list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator] [--watch]
+agentyard list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|scratch|orchestrator|worker] [--watch]
 ```
 
 **Output format: there are three, and the default depends on where stdout goes** (the same rule `gh` and `ls` use):
@@ -948,7 +954,7 @@ Why JSON Lines and not one JSON array, and why it isn't the default:
 | # | Column | Example |
 |---|---|---|
 | 1 | `address` | `backend`, `trainer@devbox`, `lead` |
-| 2 | `kind` | `project` / `orchestrator` |
+| 2 | `kind` | `project` / `scratch` / `orchestrator` / `worker` |
 | 3 | `state` | `stopped` / `building` / `starting` / `idle` / `waiting` / `working` / `blocked` / `error` / `unknown` |
 | 4 | `host` | `local`, `devbox` |
 | 5 | `harness` | `claude`, `agy` |

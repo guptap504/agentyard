@@ -163,7 +163,7 @@ func hostTools(b *uiBackend) []hostTool {
 
 	return []hostTool{
 		def("agentyard_status", "agentyard status",
-			"Every agent agentyard runs, on this computer and the machines it's linked to: address, kind (project or orchestrator), state, "+
+			"Every agent agentyard runs, on this computer and the machines it's linked to: address, kind (project, scratch or orchestrator), state, "+
 				"harness, model, isolation, its folder, who it may send tasks to, whether a restart would apply changed settings (stale) "+
 				"and why its start failed (start_error). Also the open and recent tasks, and whether delivery is paused.",
 			obj(map[string]any{}), "read", func(ctx context.Context, _ json.RawMessage) (any, error) {
@@ -361,8 +361,24 @@ func hostTools(b *uiBackend) []hostTool {
 					Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
 				return "added orchestrator " + p.Name, err
 			}),
+		def("agentyard_add_scratch", "Add a scratch agent",
+			"Add a scratch agent: one with no project folder, for a question or an experiment. It works in its own sandbox, always, and manages no other agent.",
+			obj(map[string]any{
+				"name":        str("Its name ([a-z0-9-], unique)."),
+				"description": str("What it's for, in a line."),
+				"harness":     str(harnessList("(the default)") + "."),
+				"model":       str("The model. Default: the harness's."),
+				"isolation":   str("vm, gvisor or container. Default: the machine's best sandbox."),
+			}, "name"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
+				var p struct{ Name, Description, Harness, Model, Isolation string }
+				if err := json.Unmarshal(args, &p); err != nil {
+					return nil, err
+				}
+				err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: true, Name: p.Name, Description: p.Description, Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
+				return "added scratch agent " + p.Name, err
+			}),
 		def("agentyard_remove_project", "Remove a project",
-			"Take a project or orchestrator out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
+			"Take a project, a scratch agent or an orchestrator out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
 				"so adding it again carries on; purge deletes them too, and can't be undone. Its folder is never touched.",
 			obj(map[string]any{"agent": str("The agent's address."), "purge": boolean("Also delete its VM, logins and conversation history.")}, "agent"),
 			"destructive", func(ctx context.Context, args json.RawMessage) (any, error) {

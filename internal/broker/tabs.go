@@ -74,10 +74,10 @@ func (b *Broker) agentOfSession(id string) *agent {
 
 // replacesTabs says whether plain tabs in the agent's session become VM
 // shells: rex: host with tabs: vm (under rex: vm they're Linux already).
-// Never in an orchestrator's: every orchestrator shares the mesh session,
+// Never in one of an agent without a folder: they all share the mesh session,
 // so a plain tab there has no one VM it belongs to.
 func replacesTabs(s *spec.Spec) bool {
-	return s != nil && !s.RexInVM() && s.Tabs != config.TabsHost && s.Kind != spec.KindOrchestrator
+	return s != nil && !s.RexInVM() && s.Tabs != config.TabsHost && !s.Folderless()
 }
 
 // tabsSettle is how long a "tabs changed" cue waits for more changes: a
@@ -452,7 +452,7 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 	case w.Host && s.Path != "":
 		flags = append(flags, "--cwd", s.Path)
 	case w.Host && b.cfg.UserHome != "":
-		flags = append(flags, "--cwd", b.cfg.UserHome) // an orchestrator has no folder: your home
+		flags = append(flags, "--cwd", b.cfg.UserHome) // it has no folder: your home
 	case !w.Host:
 		flags = append(flags, "--cwd", s.Workdir())
 	}

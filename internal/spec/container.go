@@ -223,7 +223,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	}
 	ws := s.Path
 	if s.Kind != KindProject {
-		ws = filepath.Join(dir, "workspace") // an orchestrator has no folder of its own
+		ws = filepath.Join(dir, "workspace") // it has no folder of its own
 	}
 	if err := bind(ws, "/workspace", false); err != nil {
 		return nil, err

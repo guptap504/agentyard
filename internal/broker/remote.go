@@ -668,7 +668,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 			shared[addr] = true
 		}
 	}
-	for _, o := range m.Orchestrators { // an orchestrator here coordinating an agent there
+	for _, o := range m.Folderless { // an orchestrator here coordinating an agent there
 		for _, c := range o.Coordinates {
 			if hostOf(c) == host {
 				shared[o.Name] = true

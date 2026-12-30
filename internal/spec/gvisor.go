@@ -235,7 +235,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	// 3. The sandbox: config.json (the OCI bundle) and relay.json.
 	ws := s.Path
 	if s.Kind != KindProject {
-		ws = filepath.Join(dir, "workspace") // an orchestrator has no folder of its own
+		ws = filepath.Join(dir, "workspace") // it has no folder of its own
 	}
 	binds := append([][3]string{{ws, "/workspace", ""}}, sandboxBinds(s, env, state, guestDir, tools)...)
 	var shown []string

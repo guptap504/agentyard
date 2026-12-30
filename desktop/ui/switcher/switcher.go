@@ -121,12 +121,12 @@ func groups(o Options, q string) []kit.PickGroup {
 
 func agentItem(mesh core.Snapshot, x core.Agent, here string, choose func(app.Target)) kit.PickItem {
 	it := kit.PickItem{ID: "agent:" + x.Address, Title: x.Name, Label: x.Address, Badge: app.Host(x.Card), BadgeIcon: icon.Machine, Hint: first(x.Attention, string(x.State)),
-		Dot: func() { app.StateDot(8, func() state.State { return x.State }) }, DotKey: string(x.State),
+		Dot: func() { app.StateDot(8, func() state.State { return x.State }) }, DotKey: string(x.State) + string(x.Kind), Kind: app.IconOf(string(x.Kind)),
 		Run: func() { choose(app.Target{Agent: x.Address}) }}
 	if x.Address == here {
 		it.Mark = "here"
 	}
-	if x.Description != nil && *x.Description != "" || x.Kind == "orchestrator" {
+	if x.Description != nil && *x.Description != "" || string(x.Kind) == app.KindLead || string(x.Kind) == app.KindScratch {
 		it.Detail = app.Subtitle(mesh, x, "")
 	}
 	return it

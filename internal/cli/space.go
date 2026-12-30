@@ -192,7 +192,7 @@ func (env Env) aboutSpace(ctx context.Context, id string) (spaceAbout, error) {
 					Running: slices.ContainsFunc(running, func(r string) bool { return r == p.Name || strings.HasPrefix(r, p.Name+" ") })})
 			}
 		}
-		for _, o := range m.Orchestrators {
+		for _, o := range m.Folderless {
 			a.Agents = append(a.Agents, spaceAgent{Name: o.Name, Running: slices.Contains(running, o.Name)})
 		}
 	}

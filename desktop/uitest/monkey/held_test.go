@@ -35,9 +35,9 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.Settle()
 		},
 		"orch": func(r *uitest.Rig) {
-			r.App.AddOrchestrator.Set(true)
+			r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 			r.Settle()
-			r.App.AddOrchestrator.Set(false)
+			r.App.AddProject.Set(nil)
 			r.Settle()
 		},
 		"settings": func(r *uitest.Rig) {

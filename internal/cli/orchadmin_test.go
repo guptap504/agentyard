@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/ui"
 )
 
 // An orchestrator reads and changes a project's settings by snake_case
@@ -48,6 +49,37 @@ func TestOrchAdminSettings(t *testing.T) {
 	}
 	if err := o.SetSettings(ctx, "boss", map[string]json.RawMessage{"model": json.RawMessage(`"opus"`)}); err == nil || !strings.Contains(err.Error(), "only the user changes its settings") {
 		t.Errorf("an orchestrator's settings: %v", err)
+	}
+	// Nor makes a scratch agent one: no setting of that name.
+	b := newUIBackend(f.env)
+	if err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: true, Name: "notes", Isolation: "none"}); err == nil || !strings.Contains(err.Error(), "needs a sandbox") {
+		t.Errorf("a scratch agent with no isolation: %v", err)
+	}
+	if err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: true, Name: "notes", Model: "opus"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"scratch", "coordinates"} {
+		if err := o.SetSettings(ctx, "notes", map[string]json.RawMessage{k: json.RawMessage(`false`)}); err == nil || !strings.Contains(err.Error(), "isn't a setting") {
+			t.Errorf("%s: %v", k, err)
+		}
+	}
+	// The user does, in its settings.
+	st, err := b.Settings("notes")
+	if err != nil || !st.Scratch || st.Coordinates != nil {
+		t.Fatalf("notes = %+v, %v", st, err)
+	}
+	for _, lead := range []bool{true, false} {
+		was := st
+		if st.Scratch, st.Coordinates = !lead, nil; lead {
+			st.Coordinates = []string{"frontend"}
+		}
+		st.Was = &was
+		if err := b.SaveSettings("notes", st); err != nil {
+			t.Fatal(err)
+		}
+		if st, err = b.Settings("notes"); err != nil || st.Scratch == lead || (st.Coordinates != nil) != lead || st.Model != "opus" {
+			t.Fatalf("notes as lead %v = %+v, %v", lead, st, err)
+		}
 	}
 	e, err := config.ProjectEntry(config.MeshFile(f.env.dir()), f.home, "frontend")
 	if err != nil {

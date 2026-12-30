@@ -171,6 +171,28 @@ orchestrator:
 	}
 }
 
+func TestResolveScratch(t *testing.T) {
+	mesh := `
+projects:
+  a: { path: $ROOT/a }
+scratch:
+  notes: { model: opus }
+peers:
+  notes: [a]
+`
+	m, _ := setup(t, mesh, map[string]string{"a": ""})
+	s := mustResolve(t, m, "notes")
+	if s.Kind != KindScratch || !s.Folderless() || s.RexSession() != "mesh" || s.RexWindow() != "notes" || s.Workdir() != FolderlessWorkdir || s.Path != "" || s.Model != "opus" || !slices.Equal(s.Peers, []string{"a"}) {
+		t.Errorf("notes = %+v", s)
+	}
+	m, _ = setup(t, strings.Replace(mesh, "model: opus", "isolation: none", 1), map[string]string{"a": ""})
+	if s, err := Resolve(m, "notes"); err == nil {
+		if _, err = PlanSpawn(s, Env{}); err == nil {
+			t.Error("a scratch agent runs with no isolation")
+		}
+	}
+}
+
 func TestWarnings(t *testing.T) {
 	mesh := "projects:\n  a: { path: $ROOT/a }\n  gone: { path: $ROOT/gone }\n  x: { path: $ROOT/x, harness_version: latest }\n  y: { path: $ROOT/y, harness: agy }\n"
 	m, _ := setup(t, mesh, map[string]string{
@@ -703,11 +725,11 @@ projects:
 // config.ReservedMountPaths names every path agentyard mounts in a sandbox.
 func TestReservedMountPaths(t *testing.T) {
 	own := config.ReservedMountPaths[:8]
-	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, RexDebMount, OrchestratorWorkdir} {
+	for _, p := range []string{"/workspace", "/state", "/peers", "/out", GuestMount, ContainerTrust, toollayer.Mount, RexDebMount, FolderlessWorkdir} {
 		if !slices.Contains(own, p) && !slices.Contains(config.ReservedMountPaths, p) {
 			t.Errorf("%s isn't reserved", p)
 		}
-		if why := config.MountAtProblem(p + "/x"); p != OrchestratorWorkdir && why == "" {
+		if why := config.MountAtProblem(p + "/x"); p != FolderlessWorkdir && why == "" {
 			t.Errorf("%s/x is allowed", p)
 		}
 	}

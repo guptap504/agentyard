@@ -40,8 +40,8 @@ func TestEditsAtOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.Projects) != 24 || len(m.Hosts) != 8 || len(m.Orchestrators) != 8 {
-		t.Errorf("%d of 24 projects, %d of 8 hosts, %d of 8 orchestrators", len(m.Projects), len(m.Hosts), len(m.Orchestrators))
+	if len(m.Projects) != 24 || len(m.Hosts) != 8 || len(m.Folderless) != 8 {
+		t.Errorf("%d of 24 projects, %d of 8 hosts, %d of 8 orchestrators", len(m.Projects), len(m.Hosts), len(m.Folderless))
 	}
 }
 

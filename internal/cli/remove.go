@@ -38,15 +38,11 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 		return flagErr(err)
 	}
 	if len(pos) != 1 {
-		return usagef("remove takes one project: its name, or name@machine for another machine's")
+		return usagef("remove takes one agent: its name, or name@machine for another machine's")
 	}
 	name := pos[0]
 	m, err := env.loadMesh()
 	if err != nil {
-		return err
-	}
-	if m.Orchestrator(name) != nil {
-		_, err := config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, name) // refuses it, saying what to do
 		return err
 	}
 	// name@host is that machine's; a bare name this machine's, or the one
@@ -108,8 +104,8 @@ func (env Env) removeElsewhere(ctx context.Context, p *config.Project, purge, he
 	return nil
 }
 
-// removeAgent removes one of this machine's agents, a project or an
-// orchestrator: it's stopped, its terminals are closed and its entry goes;
+// removeAgent removes one of this machine's agents, with a folder or
+// without: it's stopped, its terminals are closed and its entry goes;
 // with purge, so does what agentyard keeps of it. Every way to remove one
 // ends here.
 func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
@@ -117,8 +113,8 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 	if err != nil {
 		return err
 	}
-	hash, orch := "", m.Orchestrator(name) != nil
-	if orch || m.Project(name) != nil {
+	hash, folderless := "", m.WithoutFolder(name) != nil
+	if folderless || m.Project(name) != nil {
 		if s, err := spec.Resolve(m, name); err == nil {
 			hash = s.TemplateHash()
 		}
@@ -132,8 +128,8 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 		return err
 	}
 	var refs []string
-	if orch {
-		err = config.RemoveOrchestrator(config.MeshFile(env.dir()), env.UserHome, name)
+	if folderless {
+		refs, err = config.RemoveFolderless(config.MeshFile(env.dir()), env.UserHome, name)
 	} else {
 		refs, err = config.RemoveProject(config.MeshFile(env.dir()), env.UserHome, name)
 	}
@@ -164,7 +160,7 @@ func localSpecs(m *config.Mesh) []*spec.Spec {
 			names = append(names, p.Name)
 		}
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		names = append(names, o.Name)
 	}
 	slices.Sort(names)
@@ -384,7 +380,7 @@ func (env Env) purgeOf(ctx context.Context, name string) (*ui.Purge, error) {
 	}
 	without := *m // the mesh as it is once it's gone
 	without.Projects = slices.DeleteFunc(slices.Clone(m.Projects), func(p *config.Project) bool { return p.Host == "" && p.Name == name })
-	without.Orchestrators = slices.DeleteFunc(slices.Clone(m.Orchestrators), func(o *config.Orchestrator) bool { return o.Name == name })
+	without.Folderless = slices.DeleteFunc(slices.Clone(m.Folderless), func(o *config.Folderless) bool { return o.Name == name })
 	p, err := clean.Make(ctx, env.cleanInputs(&without, false))
 	if err != nil {
 		return nil, err

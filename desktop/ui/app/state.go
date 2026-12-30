@@ -899,8 +899,8 @@ func HarnessName(name string) string {
 	return name
 }
 
-// Subtitle is the line under an agent's name: its description, or for an
-// orchestrator what it coordinates, or how it runs; model stands for an
+// Subtitle is the line under an agent's name: its description, or what
+// it is without a folder, or how it runs; model stands for an
 // unset one.
 func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	if t := About(s, x); t != "" {
@@ -909,17 +909,20 @@ func Subtitle(s core.Snapshot, x core.Agent, model string) string {
 	return RunsOn(x, model)
 }
 
-// About is what an agent is for: its description, or for an orchestrator what
-// it coordinates; "" where nothing says.
+// About is what an agent is for: its description, or for one without a folder
+// what it is; "" where nothing says.
 func About(s core.Snapshot, x core.Agent) string {
 	if x.Description != nil && *x.Description != "" {
 		return kit.Calm(cut(*x.Description, 500))
 	}
-	if x.Kind == "orchestrator" {
+	switch string(x.Kind) {
+	case KindLead:
 		if of := s.Peers[x.Address]; len(of) > 0 {
-			return "orchestrator · coordinates " + strings.Join(of, ", ")
+			return "orchestrator · manages " + strings.Join(of, ", ")
 		}
-		return "orchestrator · coordinates no projects yet"
+		return "orchestrator · manages no agents yet"
+	case KindScratch:
+		return "scratch · no folder"
 	}
 	return ""
 }

@@ -58,7 +58,7 @@ func (d *Daemon) usesKeyCopy(c creds.KeyCopy) bool {
 	}
 	if s == nil { // in mesh.yaml, but its settings don't resolve
 		m := d.Broker.Mesh()
-		if m.Project(c.Agent) != nil || m.Orchestrator(c.Agent) != nil {
+		if m.Project(c.Agent) != nil || m.WithoutFolder(c.Agent) != nil {
 			return true
 		}
 	}

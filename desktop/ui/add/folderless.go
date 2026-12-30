@@ -15,46 +15,61 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 )
 
-// orchestrator is the dialog that adds one: an agent with no project of its
-// own that manages agentyard and other agents for the user, and plans across
-// their projects. It may have none yet.
-type orchestrator struct {
+// folderless is the part of the dialog that adds an agent with no folder: an
+// orchestrator, which manages agentyard and other agents for the user, and
+// plans across their projects (it may have none yet), or a scratch agent.
+type folderless struct {
 	a    *app.App
+	kind *ui.Signal[string] // the dialog's
+	open *ui.Signal[bool]
 	form *forms.Form
 	name *ui.Signal[string]
 	job  *job
 	run  int
 	shut func()
-	was  string // the name it opened with
+	was  string // the name it was given at first
 }
 
-func newOrchestrator(a *app.App) *orchestrator {
-	return &orchestrator{a: a, form: forms.New(a), name: ui.NewSignal(""), job: newJob()}
+func newFolderless(a *app.App, kind *ui.Signal[string], open *ui.Signal[bool]) *folderless {
+	return &folderless{a: a, kind: kind, open: open, form: forms.New(a), name: ui.NewSignal(""), job: newJob()}
 }
 
-// reset is a fresh form: a name that's free, and every project of this
-// computer.
-func (o *orchestrator) reset() {
+// reset is a fresh form: a name that's free, and every agent of this computer
+// to manage.
+func (o *folderless) reset() {
 	o.run++
 	o.job = newJob()
-	snap := o.a.Snap.Peek()
-	name := "lead"
-	for i := 2; taken(snap, name); i++ {
-		name = "lead-" + strconv.Itoa(i)
-	}
-	o.name.Set(name)
+	o.suggest()
 	all := []string{}
-	for _, x := range snap.Agents {
-		if x.Kind == "project" && app.Host(x.Card) == "" {
+	for _, x := range forms.Manageable(o.a.Snap.Peek(), "") {
+		if app.Host(x.Card) == "" {
 			all = append(all, x.Address)
 		}
 	}
-	o.was = name
 	o.form.Open("", "", core.Settings{Coordinates: all})
 }
 
-// taken says that an agent of this computer or a machine has the name: an
-// orchestrator runs here. Another machine's agent may have it too.
+func (o *folderless) scratch() bool { return o.kind.Get() == app.KindScratch }
+
+// named says that the name is the user's.
+func (o *folderless) named() bool { return o.name.Peek() != o.was }
+
+// suggest gives it a name that's free.
+func (o *folderless) suggest() {
+	base := "lead"
+	if ui.Untrack(o.scratch) {
+		base = "scratch"
+	}
+	name := base
+	for i := 2; taken(o.a.Snap.Peek(), name); i++ {
+		name = base + "-" + strconv.Itoa(i)
+	}
+	o.name.Set(name)
+	o.was = name
+}
+
+// taken says that an agent of this computer or a machine has the name: one
+// without a folder runs here. Another machine's agent may have it too.
 func taken(snap core.Snapshot, name string) bool {
 	for _, l := range snap.Links {
 		if l.Host == name {
@@ -64,7 +79,7 @@ func taken(snap core.Snapshot, name string) bool {
 	return slices.ContainsFunc(snap.Agents, func(x core.Agent) bool { return x.Name == name && app.Host(x.Card) == "" })
 }
 
-func (o *orchestrator) nameProblem() string {
+func (o *folderless) nameProblem() string {
 	name := strings.TrimSpace(o.name.Get())
 	switch {
 	case name == "":
@@ -78,11 +93,11 @@ func (o *orchestrator) nameProblem() string {
 }
 
 // noSandbox says that this computer has nothing to contain it.
-func (o *orchestrator) noSandbox() bool {
+func (o *folderless) noSandbox() bool {
 	return o.form.Machine.Loaded() && !slices.ContainsFunc(o.form.Machine.Get().Sandboxes, func(b core.Sandbox) bool { return b.Isolated && b.Available })
 }
 
-func (o *orchestrator) blocked() string {
+func (o *folderless) blocked() string {
 	switch why := o.nameProblem(); {
 	case why != "":
 		return why
@@ -96,20 +111,23 @@ func (o *orchestrator) blocked() string {
 	return o.form.Blocked()
 }
 
-func (o *orchestrator) submit() {
+func (o *folderless) submit() {
 	j, run, a := o.job, o.run, o.a
 	if j.busy.Peek() || !o.form.Machine.Ready() || ui.Untrack(o.blocked) != "" {
 		return
 	}
 	v := o.form.Settings()
-	r := core.OrchestratorRequest{Name: strings.TrimSpace(o.name.Peek()), Description: v.Description, Coordinates: v.Coordinates,
+	r := core.OrchestratorRequest{Scratch: ui.Untrack(o.scratch), Name: strings.TrimSpace(o.name.Peek()), Description: v.Description, Coordinates: v.Coordinates,
 		Harness: v.Harness, Model: v.Model, Isolation: v.Isolation, Auth: v.Auth, APIKey: v.APIKey}
+	if r.Scratch {
+		r.Coordinates = nil
+	}
 	ownBrowser := o.form.OwnBrowser()
 	j.busy.Set(true)
 	j.err.Set("")
 	app.Go(a, func() (struct{}, error) { return struct{}{}, a.Core.AddOrchestrator(r) }, func(_ struct{}, err error) {
 		j.busy.Set(false)
-		showing := run == o.run && a.AddOrchestrator.Peek()
+		showing := run == o.run && o.open.Peek()
 		if err == nil {
 			a.SetOwnBrowser(r.Name, ownBrowser)
 		}
@@ -128,34 +146,29 @@ func (o *orchestrator) submit() {
 	})
 }
 
-func (o *orchestrator) dialog() {
-	keep, shut := forms.Keep(o.a, o.a.AddOrchestrator, "Discard this orchestrator?", "What you chose for it isn't kept.", func() bool {
-		return !o.job.busy.Peek() && (o.form.Changed() || o.was != o.name.Peek())
-	})
-	o.shut = shut
-	kit.Dialog{Title: "Add an orchestrator", Icon: icon.Lead, Width: 780, Keep: keep, DescriptionOf: func() string {
-		return "An agent with no project of its own: it manages agentyard and your other agents for you, plans work across their projects and sends each its part. It goes in " + meshFile(o.a.Snap.Get()) + "."
-	}, Body: func() {
-		ui.Column().Style(kit.Wide, s.Gap(24)).Children(o.body)
-	}, Footer: o.footer}.Show(o.a.AddOrchestrator)
-}
-
-func (o *orchestrator) body() {
+func (o *folderless) body() {
 	kit.Section(icon.Harness, "Who it is", "", func() {
 		kit.Field{Label: "Name", Icon: icon.Tag, Error: o.nameProblem, Hint: "How you, the command line and its window name it."}.Show(func() {
-			kit.TextField(o.name, "Name", "lead").OnSubmit(o.submit).AutoFocus()
+			kit.TextField(o.name, "Name", "").OnSubmit(o.submit).AutoFocus()
 		})
 		kit.Field{Label: "Description", Icon: icon.FileText, Hint: "What it's for, in a line. Optional."}.Show(func() {
-			kit.TextField(o.form.Description, "Description", "e.g. Plans releases across the web app and its API")
+			kit.TextField(o.form.Description, "Description", "what it's for")
 		})
 		o.form.Who()
 	})
-	o.form.Coordinated()
-	o.form.Contained(forms.AlwaysContained, forms.InPlaceOfFolder)
+	ui.Show(o.scratch, func() { o.form.Contained(forms.ScratchPad, forms.InPlaceOfFolder) }, func() {
+		o.form.Coordinated()
+		o.form.Contained(forms.AlwaysContained, forms.InPlaceOfFolder)
+	})
 	o.form.Browser()
 	ui.Show(o.noSandbox, func() {
-		kit.Note(kit.Warn, icon.AlertTriangle, "No sandbox on this computer yet", "An orchestrator needs a microVM, gVisor or a dev container. The steps under Isolation set one up.")
+		kit.Note(kit.Warn, icon.AlertTriangle, "No sandbox on this computer yet", "An agent with no folder needs a microVM, gVisor or a dev container. The steps under Isolation set one up.")
 	})
+	ui.Show(func() bool { return !o.scratch() }, o.may)
+}
+
+// may says what an orchestrator may do.
+func (o *folderless) may() {
 	kit.Section(icon.ShieldCheck, "What it may do", "", func() {
 		for _, t := range []string{
 			"Send the agents it manages tasks, and start, stop and restart them, even ones you stopped.",
@@ -172,7 +185,7 @@ func (o *orchestrator) body() {
 	})
 }
 
-func (o *orchestrator) footer() {
+func (o *folderless) footer() {
 	j := o.job
 	ui.Column().Style(kit.Wide, s.Gap(8)).Children(func() {
 		kit.ErrorBox(func() string { return j.err.Get() })
@@ -187,7 +200,7 @@ func (o *orchestrator) footer() {
 					}
 				})
 			})
-			kit.Button(kit.Ghost, kit.MD, nil, "Cancel", func() { o.a.AddOrchestrator.Set(false) })
+			kit.Button(kit.Ghost, kit.MD, nil, "Cancel", func() { o.open.Set(false) })
 			kit.BusyButton(kit.Default, kit.MD, nil, "Add and start", j.busy, o.submit).Disabled(func() bool { return j.busy.Get() || !o.form.Machine.Loaded() || o.blocked() != "" })
 		})
 	})

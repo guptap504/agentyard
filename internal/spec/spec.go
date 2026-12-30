@@ -30,6 +30,9 @@ type Kind string
 const (
 	KindProject      Kind = "project"
 	KindOrchestrator Kind = "orchestrator"
+	// KindScratch is an agent with no project folder that manages no others:
+	// for a question, or an experiment.
+	KindScratch Kind = "scratch"
 	// KindWorker is an ephemeral project's per-task worker (worker.go): it
 	// has no spec of its own, only the project's, made for one task.
 	KindWorker Kind = "worker"
@@ -221,23 +224,26 @@ func (s *Spec) StateDir(dir string) string {
 }
 
 // Workdir is the agent's working directory in the VM: /workspace for a
-// project; for an orchestrator, which has no folder of its own and no copy
-// of its projects (it asks their agents), its home.
+// project; for an agent without a folder, its home.
 func (s *Spec) Workdir() string {
-	if s.Kind == KindOrchestrator {
-		return OrchestratorWorkdir
+	if s.Folderless() {
+		return FolderlessWorkdir
 	}
 	return "/workspace"
 }
+
+// Folderless reports whether the agent has no project folder: an
+// orchestrator, or a scratch agent.
+func (s *Spec) Folderless() bool { return s.Kind == KindOrchestrator || s.Kind == KindScratch }
 
 // RexInVM reports whether the project's Rex session lives on a Rex server
 // inside its VM (rex: vm, P8).
 func (s *Spec) RexInVM() bool { return s.Rex == config.RexVM }
 
 // RexSession is the Rex session the agent's window lives in: the project's
-// own session, or `mesh` for orchestrators (§2).
+// own session, or `mesh` for agents without a folder (§2).
 func (s *Spec) RexSession() string {
-	if s.Kind == KindOrchestrator {
+	if s.Folderless() {
 		return config.OrchestratorSession
 	}
 	return s.Name
@@ -246,7 +252,7 @@ func (s *Spec) RexSession() string {
 // RexWindow is the label of the agent's own window in it.
 func (s *Spec) RexWindow() string {
 	switch {
-	case s.Kind == KindOrchestrator:
+	case s.Folderless():
 		return s.Name
 	case s.Worker():
 		return s.Task // one window per worker in the project's session
@@ -399,7 +405,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	builtin := Builtin()
 	s := &Spec{Name: a.Name, VMPrefix: VMPrefix(m.Dir, m.Home), Sources: map[string]Source{}, EntrySources: map[string][]Source{}, Warnings: []string{}, ReadPaths: map[string]string{}}
 	var layers []layer
-	switch p, o := m.ProjectAt(a), m.Orchestrator(a.Name); {
+	switch p, o := m.ProjectAt(a), m.WithoutFolder(a.Name); {
 	case p != nil:
 		s.Kind, s.Host, s.Path = KindProject, p.Host, p.Path
 		var repo *config.Layer
@@ -431,10 +437,12 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		layers = []layer{{FromMesh, &p.Overrides}, {FromRepo, repo}, {FromDefaults, &m.Defaults}, {FromBuiltin, &builtin}}
 		s.Peers = m.PeersOf(s.Address())
 	case o != nil && a.Host == "":
-		s.Kind = KindOrchestrator
+		if s.Kind = KindOrchestrator; o.Scratch {
+			s.Kind = KindScratch
+		}
 		layers = []layer{{FromMesh, &o.Overrides}, {FromDefaults, &m.Defaults}, {FromBuiltin, &builtin}}
 		s.Coordinates = o.Coordinates
-		s.Peers = o.Coordinates
+		s.Peers = m.PeersOf(o.Name)
 	default:
 		// A project of that name is somewhere else: on another machine, on
 		// several, or here when a machine was named.
@@ -607,7 +615,7 @@ func ResolveAnyway(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 }
 
 // ResolveAll resolves every agent in the mesh, in mesh order (projects,
-// then orchestrators), a project as ResolveAnyway: its agent can write its
+// then those without a folder), a project as ResolveAnyway: its agent can write its
 // .agentyard.yaml, and mustn't stop the daemon or every other agent with it.
 func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 	var out []*Spec
@@ -618,7 +626,7 @@ func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 		}
 		out = append(out, s)
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		s, err := Resolve(m, o.Name)
 		if err != nil {
 			return nil, err

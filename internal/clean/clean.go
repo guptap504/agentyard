@@ -242,7 +242,7 @@ func meshAgents(m *config.Mesh) agents {
 			a.names[p.Name] = true
 		}
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		addrs = append(addrs, o.Name)
 		a.names[o.Name] = true
 	}

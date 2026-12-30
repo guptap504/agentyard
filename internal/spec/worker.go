@@ -143,7 +143,7 @@ func (s *Spec) SocketPath(dir string) string {
 // are known.
 func (s *Spec) resolveEphemeral(layers []layer) {
 	if s.Kind != KindProject {
-		s.Warnings = append(s.Warnings, "lifecycle: ephemeral is for projects; an orchestrator runs on-demand")
+		s.Warnings = append(s.Warnings, "lifecycle: ephemeral is for projects; an agent without a folder runs on-demand")
 		s.Lifecycle = "on-demand"
 		return
 	}

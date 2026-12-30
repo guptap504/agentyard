@@ -249,19 +249,20 @@ func TestBrokenRemoveIsntAskedStill(t *testing.T) {
 	}
 }
 
-// Two dialogs that broke one after the other: Try again opens the last.
+// A dialog that broke twice, asked for another kind of agent: Try again opens
+// it at that.
 func TestTwoBrokenDialogs(t *testing.T) {
 	r, bug := breaking(t, "add")
 	bug.Set(true)
 	r.App.AddProject.Set(&app.AddProject{})
 	r.Settle()
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	bug.Set(false)
 	r.Click("Try again")
 	r.Settle()
-	if n := look(r.Tester).modals(); n != 1 || !r.App.AddOrchestrator.Peek() {
-		t.Errorf("%d dialogs, the last %v", n, r.App.AddOrchestrator.Peek())
+	if n := look(r.Tester).modals(); n != 1 || !r.HasText("Add an orchestrator") {
+		t.Errorf("%d dialogs, asked for %+v", n, r.App.AddProject.Peek())
 	}
 }
 

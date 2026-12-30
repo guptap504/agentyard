@@ -398,7 +398,7 @@ func (m Map) Sheet() []Group {
 		}},
 		{"Agents", []Item{
 			{[]string{"Enter"}, "Start a stopped agent, on its page"},
-			{k(AddProject), "Add a project"},
+			{k(AddProject), "Add an agent"},
 			{[]string{"Shift+Enter"}, "A new line in an agent's prompt"},
 			{k(Settings), "The app's settings"},
 			{k(Shortcuts), "This list"},

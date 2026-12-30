@@ -19,7 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/state"
 )
 
-const listSynopsis = "list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|orchestrator|worker] [--watch]"
+const listSynopsis = "list [--format table|tsv|json] [--json] [-q] [--state S,…] [--host H] [--kind project|scratch|orchestrator|worker] [--watch]"
 
 // runList is `agentyard list` (PLAN.md §8.1).
 func runList(ctx context.Context, args []string, env Env) error {
@@ -29,7 +29,7 @@ func runList(ctx context.Context, args []string, env Env) error {
 	quiet := fs.Bool("q", false, "print addresses only, one per line")
 	states := fs.String("state", "", "only agents in these states, comma-separated")
 	host := fs.String("host", "", "only agents on this host (local, or a host name)")
-	kind := fs.String("kind", "", "only project, orchestrator or worker agents")
+	kind := fs.String("kind", "", "only project, scratch, orchestrator or worker agents")
 	watch := fs.Bool("watch", false, "with --json: keep printing a line per agent each time its state changes (needs the daemon)")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
@@ -68,10 +68,10 @@ func runList(ctx context.Context, args []string, env Env) error {
 	}
 	filter.Host = *host
 	switch spec.Kind(*kind) {
-	case "", spec.KindProject, spec.KindOrchestrator, spec.KindWorker:
+	case "", spec.KindProject, spec.KindOrchestrator, spec.KindScratch, spec.KindWorker:
 		filter.Kind = spec.Kind(*kind)
 	default:
-		return usagef("--kind %q: use project, orchestrator or worker", *kind)
+		return usagef("--kind %q: use project, scratch, orchestrator or worker", *kind)
 	}
 
 	m, err := env.loadMesh()

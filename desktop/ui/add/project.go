@@ -21,7 +21,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 )
 
-// project is the dialog that adds one: a folder with its agent's settings,
+// project is the part of the dialog that adds one: a folder with its agent's settings,
 // then what that writes, then it's written and started.
 type project struct {
 	a          *app.App
@@ -429,38 +429,19 @@ func merged(cur, v core.Settings) core.Settings {
 	return cur
 }
 
-// ---- the dialog
+// ---- its part of the dialog
 
-func (p *project) dialog() {
-	keep, shut := forms.Keep(p.a, p.open, "Discard this project's settings?", "What you chose for its agent isn't kept.", func() bool {
-		return !p.job.busy.Peek() && (p.plan.Peek().Token != "" || p.form.Changed() || strings.TrimSpace(p.name.Peek()) != "")
-	})
-	p.shut = shut
-	file := func() string {
-		if h := p.host(); h != "" {
-			return h + "'s mesh.yaml"
-		}
-		return meshFile(p.a.Snap.Get())
+func (p *project) file() string {
+	if h := p.host(); h != "" {
+		return h + "'s mesh.yaml"
 	}
-	kit.Dialog{Title: "Add a project", Icon: icon.AddProject, Width: 780, Keep: keep, TitleOf: func() string {
-		if p.planned() {
-			return "Add " + config.Address{Name: p.plan.Get().Name, Host: p.host()}.String() + "?"
-		}
-		return "Add a project"
-	}, DescriptionOf: func() string {
-		if p.planned() {
-			if p.stopped && asksNew(p.plan.Get()) {
-				return "Its folder asks for more than your defaults allow. Nothing is added until you answer."
-			}
-			return "Nothing in the folder changes. All of it can be changed later in the agent's settings."
-		}
-		return "Its folder is all it needs: the rest has defaults, and can be changed later. Nothing in the folder changes."
-	}, Body: func() {
-		ui.Show(p.planned, func() { p.review(file) }, func() {
-			p.form.Tabs(forms.Options{Lead: p.lead, Peers: p.peersField, Tools: p.tools, Set: p.chosen, Asks: func() bool { return p.found.Err.Get() != "" }})
-		})
-		p.follow()
-	}, Footer: p.footer}.Show(p.open)
+	return meshFile(p.a.Snap.Get())
+}
+
+func (p *project) body() {
+	ui.Show(p.planned, func() { p.review(p.file) }, func() {
+		p.form.Tabs(forms.Options{Lead: p.lead, Peers: p.peersField, Tools: p.tools, Set: p.chosen, Asks: func() bool { return p.found.Err.Get() != "" }})
+	})
 }
 
 // follow keeps the toolchains ticked at what the folder has, until they're

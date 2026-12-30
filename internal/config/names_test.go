@@ -640,7 +640,7 @@ func TestNewNames(t *testing.T) {
 		}
 	}
 	m, err = LoadMesh(path, home)
-	if err != nil || len(m.Projects) != 4 || len(m.Orchestrators) != 1 {
+	if err != nil || len(m.Projects) != 4 || len(m.Folderless) != 1 {
 		t.Errorf("after it all: %v, %d projects", err, len(m.Projects))
 	}
 }

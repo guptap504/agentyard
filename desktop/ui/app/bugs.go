@@ -351,7 +351,7 @@ func Asked[T comparable](v *ui.Signal[T]) Request {
 func (a *App) Requests(feature string) []Request {
 	switch feature {
 	case "add":
-		return []Request{Asked(a.AddProject), Asked(a.AddOrchestrator)}
+		return []Request{Asked(a.AddProject)}
 	case "machines":
 		return []Request{Asked(a.AddMachine), Asked(a.HostSheet), Asked(a.RemoveMachine)}
 	case "agent":

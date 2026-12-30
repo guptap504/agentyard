@@ -62,7 +62,8 @@ type PickItem struct {
 	Spans  []ui.Span
 	Icon   *ui.SVG // before the title, or
 	Dot    func()  // what draws in its place
-	DotKey string  // changes with what Dot draws
+	DotKey string  // changes with what Dot draws, and Kind
+	Kind   *ui.SVG // what it is, in grey before the title, after Dot
 	Run    func()
 
 	BadgeIcon *ui.SVG
@@ -151,6 +152,9 @@ func (p Pick) Show(q *ui.Signal[string]) {
 						ui.Icon(r.Icon).Style(I16, Muted)
 					}
 				})
+				if r.Kind != nil {
+					ui.Icon(r.Kind).Style(I14, s.TextColor(Muted70), s.NoShrink(true))
+				}
 				// The detail gives way first, all of it; then the title, which
 				// can be as long as the row (an agent's name has up to 40
 				// letters, a task's row two of them) and pushed the rest out

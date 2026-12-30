@@ -75,7 +75,7 @@ func TestSetupExportImport(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := config.LoadMesh(config.MeshFile(home), g.home)
-	if err != nil || len(a.Projects) != len(b.Projects) || len(a.Orchestrators) != len(b.Orchestrators) || len(a.Hosts) != len(b.Hosts) {
+	if err != nil || len(a.Projects) != len(b.Projects) || len(a.Folderless) != len(b.Folderless) || len(a.Hosts) != len(b.Hosts) {
 		t.Errorf("%+v is now %+v, %v", a, b, err)
 	}
 }

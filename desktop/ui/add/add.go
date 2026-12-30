@@ -1,4 +1,5 @@
-// Package add adds projects and orchestrators.
+// Package add adds agents: a project's, which works in its folder, and those
+// without one, scratch agents and orchestrators. It's one dialog (dialog.go).
 //
 //   - A folder of this computer is picked with the system's picker; one of
 //     another machine is browsed through the daemon (folders.go). A path of
@@ -11,49 +12,23 @@
 package add
 
 import (
-	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
-	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	p, o := newProject(a), newOrchestrator(a)
+	d := newDialog(a)
+	open := func(kind string) func() { return func() { a.AddProject.Set(&app.AddProject{Kind: kind}) } }
 	return app.Feature{
-		Name: "add",
-		Overlay: func() {
-			ui.Watch(a.AddProject.Get, func(to, _ *app.AddProject) {
-				if to != nil {
-					p.reset(to.Host)
-				}
-				p.open.Set(to != nil)
-				if to != nil && to.Pick && to.Host == "" {
-					p.pick()
-				}
-			})
-			ui.Watch(p.open.Get, func(on, was bool) {
-				if was && !on && a.AddProject.Peek() != nil {
-					kit.NextFrame(func() { // unless it asked, and stays
-						if !p.open.Peek() {
-							a.AddProject.Set(nil)
-						}
-					})
-				}
-			})
-			p.dialog()
-			ui.Watch(a.AddOrchestrator.Get, func(on, _ bool) {
-				if on {
-					o.reset()
-				}
-			})
-			o.dialog()
-		},
+		Name:    "add",
+		Overlay: d.show,
 		Commands: func() []app.Command {
 			return []app.Command{
-				{ID: "add", Group: "agentyard", Title: "Add a project…", Words: "new agent folder", Icon: icon.AddProject, Action: keys.AddProject, Run: func() { a.AddProject.Set(&app.AddProject{}) }},
-				{ID: "orchestrator", Group: "agentyard", Title: "Add an orchestrator…", Words: "lead coordinate", Icon: icon.Lead, Run: func() { a.AddOrchestrator.Set(true) }},
+				{ID: "add", Group: "agentyard", Title: "Add a project…", Words: "new agent folder", Icon: icon.AddProject, Action: keys.AddProject, Run: open(app.KindProject)},
+				{ID: "scratch", Group: "agentyard", Title: "Add a scratch agent…", Words: "new agent no folder empty throwaway", Icon: icon.Scratch, Run: open(app.KindScratch)},
+				{ID: "orchestrator", Group: "agentyard", Title: "Add an orchestrator…", Words: "new agent no folder lead coordinate manage", Icon: icon.Lead, Run: open(app.KindLead)},
 			}
 		},
 	}

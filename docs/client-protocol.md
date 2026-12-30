@@ -74,7 +74,7 @@ Within a version, nothing an app relies on goes away: no method, field or notifi
 |---|---|
 | `address` | names it in every call: `api`, or `api@devbox` for one on a linked machine |
 | `name`, `machine` | the address's two parts; no machine for this computer's |
-| `kind` | `project`, `orchestrator` or `worker` |
+| `kind` | `project`, `scratch` (no folder, and it manages no others), `orchestrator` or `worker` |
 | `path`, `description` | its folder, and what it's for |
 | `harness`, `model` | the coding agent it runs |
 | `state` | `stopped`, `building`, `starting`, `idle`, `waiting`, `working`, `blocked`, `error` or `unknown` |

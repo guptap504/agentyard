@@ -85,7 +85,7 @@ func read(m core.Snapshot) mesh {
 	for _, a := range app.Listed(m) {
 		known[a.Address] = map[string]way{}
 		x.agents++
-		if a.Kind == "orchestrator" {
+		if string(a.Kind) == app.KindLead {
 			x.orchestrators++
 		}
 	}
@@ -181,7 +181,7 @@ func name(m *core.Snapshot, addr string) string {
 
 func orchestrator(m *core.Snapshot, addr string) bool {
 	x := m.Agent(addr)
-	return x != nil && x.Kind == "orchestrator"
+	return x != nil && string(x.Kind) == app.KindLead
 }
 
 // say is what a link between two addresses means, in words.
@@ -378,6 +378,7 @@ func row(a *app.App, m *ui.Memo[mesh], addr string) {
 	ui.Row().Role(ui.RoleGroup).Label("Links of "+addr).Style(kit.Wide, s.Align(s.Start), s.Gap(16), s.Padding(10, 16)).Children(func() {
 		ui.Row().Style(kit.Row, s.Width(176), s.Shrink(1), s.MinWidth(80), s.Height(28), s.AlignSelf(s.Start), s.Gap(8)).Tooltip(addr).Children(func() {
 			app.StateDot(8, app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State }))
+			a.KindIcon(addr)
 			ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium))
 		})
 		ui.Row().Style(kit.Row, kit.Grow, s.Wrap(true), s.Gap(6)).Children(func() {
@@ -443,7 +444,7 @@ func add(a *app.App, m *ui.Memo[mesh], me string) {
 		x := m.Get()
 		return slices.DeleteFunc(app.Listed(x.Snapshot), func(y core.Agent) bool {
 			return y.Address == me || slices.ContainsFunc(x.links[me], func(l link) bool { return l.peer == y.Address }) ||
-				orchestrator(&x.Snapshot, me) && y.Kind == "orchestrator" // two of them can't be linked
+				orchestrator(&x.Snapshot, me) && string(y.Kind) == app.KindLead // two of them can't be linked
 		})
 	}
 	ui.Show(func() bool { x := m.Get(); return x.more(me) }, func() {
@@ -462,8 +463,8 @@ func add(a *app.App, m *ui.Memo[mesh], me string) {
 						at[host] = i
 						groups = append(groups, kit.PickGroup{Title: cmp.Or(host, "This computer")})
 					}
-					groups[i].Items = append(groups[i].Items, kit.PickItem{ID: y.Address, Title: y.Name, Label: y.Address, Badge: host, DotKey: string(y.State),
-						Dot: func() { app.StateDot(8, func() state.State { return y.State }) },
+					groups[i].Items = append(groups[i].Items, kit.PickItem{ID: y.Address, Title: y.Name, Label: y.Address, Badge: host, DotKey: string(y.State) + string(y.Kind),
+						Dot: func() { app.StateDot(8, func() state.State { return y.State }) }, Kind: app.IconOf(string(y.Kind)),
 						Run: func() {
 							m := a.Snap.Peek()
 							want := both

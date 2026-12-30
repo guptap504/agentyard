@@ -24,7 +24,7 @@ func (b *Broker) auditMeshChange(old, m *config.Mesh) {
 		for _, p := range m.Projects {
 			out = append(out, p.Address().String())
 		}
-		for _, o := range m.Orchestrators {
+		for _, o := range m.Folderless {
 			out = append(out, o.Name)
 		}
 		return out

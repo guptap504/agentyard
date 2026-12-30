@@ -191,6 +191,7 @@ func row(a *app.App, addr string) {
 			ui.Box().Style(s.NoShrink(true), s.Padding(6, 0, 0, 0)).Children(func() { app.StateDot(8, stateOf(a, addr)) })
 			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+					a.KindIcon(addr)
 					ui.Text(name(a, addr)).Style(kit.One, s.FontSize(14), s.FontWeight(s.Medium)).TooltipTruncated()
 					ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
 						kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")

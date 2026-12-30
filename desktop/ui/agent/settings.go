@@ -115,7 +115,7 @@ func (x *sheet) heading() {
 			file = host + "'s mesh.yaml"
 		}
 		follows := "the project's .agentyard.yaml and your own defaults"
-		if x.was.Coordinates != nil {
+		if x.was.Coordinates != nil || x.was.Scratch {
 			follows = "your own defaults"
 		}
 		ui.Text("What's at Default follows "+follows+". The rest is kept in "+file+".").Style(s.FontSize(14), kit.Muted)

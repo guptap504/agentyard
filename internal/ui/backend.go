@@ -481,9 +481,11 @@ type AddRequest struct {
 	Toolchains []string
 }
 
-// OrchestratorRequest is a new orchestrator: an agent with no project of
-// its own that coordinates (and manages) the projects named.
+// OrchestratorRequest is a new agent without a project folder: an
+// orchestrator, which coordinates (and manages) the agents named, or a
+// scratch agent, which manages none.
 type OrchestratorRequest struct {
+	Scratch                   bool
 	Name, Description         string
 	Coordinates               []string // project addresses
 	Harness, Model, Isolation string   // "" = the mesh's defaults
@@ -529,9 +531,12 @@ type Settings struct {
 	Remote       bool   // on another host, which can't be reached to set it
 	Host         string // the machine it's on and configured on ("" = this one)
 
-	// Coordinates are an orchestrator's projects, maybe none. nil: it's a
-	// project's agent.
+	// Coordinates are an orchestrator's projects, maybe none. nil: it
+	// isn't one.
 	Coordinates []string `json:",omitzero"`
+	// Scratch says it's a scratch agent, with no folder either. Saving it the
+	// other way, with Coordinates to match, makes one the other.
+	Scratch bool `json:",omitempty"`
 
 	// Access, tools and MCP.
 	Reads  []string // projects mounted read-only at /peers/<name>

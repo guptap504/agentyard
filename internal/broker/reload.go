@@ -260,7 +260,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 		all = append(all, resolved{p.Address().String(), s, err})
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		s, err := spec.Resolve(m, o.Name)
 		all = append(all, resolved{o.Name, s, err})
 	}

@@ -140,20 +140,19 @@ func (sh *Shell) group(host string) {
 				}
 			})
 			if host == "" {
-				sh.small(icon.Lead, "Add an orchestrator: an agent that plans across your projects and hands their agents the work", "", func() { a.AddOrchestrator.Set(true) })
-				sh.small(icon.Plus, "Add a project", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
+				sh.small(icon.Plus, "Add an agent", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
 			} else {
 				sh.small(icon.Settings2, host+": isolation and login", "", func() { a.HostSheet.Set(host) })
-				sh.small(icon.Plus, "Add a project on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
+				sh.small(icon.Plus, "Add an agent on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 			}
 		})
 		ui.For(list, func(x string) string { return x }, sh.agent)
 		ui.Show(func() bool { return a.Loaded.Get() && len(list()) == 0 }, func() {
-			tip := "Add a project folder: its agent runs here"
+			tip := "Add one for a project's folder, or without one"
 			if host != "" {
 				tip = "Add a project folder on " + host + ": its agent runs there"
 			}
-			sh.item(icon.AddProject, "Add a project…", tip, func() { a.AddProject.Set(&app.AddProject{Host: host}) })
+			sh.item(icon.AddProject, "Add an agent…", tip, func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 		})
 	})
 }
@@ -181,6 +180,7 @@ func (sh *Shell) agent(addr string) {
 		kit.NextFrame(func() { a.ToView() }) // once; also when it's on screen already: what's typed next is for it
 	}).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
 		app.StateDot(8, st)
+		a.KindIcon(addr)
 		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
 		ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
 			kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")

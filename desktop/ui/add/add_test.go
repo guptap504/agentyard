@@ -310,7 +310,7 @@ func TestAddThere(t *testing.T) {
 			"~/shop": {Path: "~/shop", Parent: "~", Git: true},
 		}
 	})
-	r.Click("Add a project on devbox")
+	r.Click("Add an agent on devbox")
 	r.Has("The folder is on devbox", "goes in devbox's mesh.yaml")
 	r.Hasnt("Choose…")
 	r.Click("Browse…")
@@ -450,7 +450,7 @@ func TestDiscardAndHalfSaved(t *testing.T) {
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
 	r.Has("Add a project", "Description")
-	if q := r.Sys.Asked(); len(q) != 1 || q[0].Message != "Discard this project's settings?" {
+	if q := r.Sys.Asked(); len(q) != 1 || q[0].Message != "Discard this agent's settings?" {
 		t.Fatalf("asked %+v", q)
 	}
 	r.Daemon.Fail("SaveSettings", errors.New("the disk is full"))
@@ -525,7 +525,7 @@ func TestModels(t *testing.T) {
 
 func TestOrchestrator(t *testing.T) {
 	r := rig(t)
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Has("Add an orchestrator", "It gets no copy of their folders", "Its own Linux kernel", "Log in once in its window")
 	r.Hasnt("It runs as you, with everything you can reach.")
@@ -540,7 +540,7 @@ func TestOrchestrator(t *testing.T) {
 
 func TestOrchestratorProblems(t *testing.T) {
 	r := rig(t, noSandbox)
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Has("No sandbox on this computer yet", "has no sandbox for it yet.")
 	if !r.Off("Add and start") {
@@ -554,7 +554,7 @@ func TestOrchestratorProblems(t *testing.T) {
 // none of those there are.
 func TestOrchestratorAlone(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Snap.Cards = nil })
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Has("There are no agents yet. It can add them for you")
 	r.Click("Add and start")
@@ -566,7 +566,7 @@ func TestOrchestratorAlone(t *testing.T) {
 
 func TestOrchestratorOfNone(t *testing.T) {
 	r := rig(t)
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Hasnt("None picked")
 	for _, x := range []string{"web", "api", "docs", "billing", "mobile"} {
@@ -584,7 +584,7 @@ func TestOrchestratorOfNone(t *testing.T) {
 // A throwaway one: none of the agents, and a browser of its own.
 func TestOrchestratorThrownAway(t *testing.T) {
 	r := rig(t)
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Has("5 of 7 picked") // devbox's isn't at first
 	r.Click("Select all")
@@ -610,12 +610,98 @@ func TestOrchestratorThrownAway(t *testing.T) {
 		t.Errorf("its browser has %q, kept %q", id, r.Engine.Kept)
 	}
 	// Another has the shared one, unless it's asked for again.
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Click("Add and start")
 	if id := r.App.BrowserProfile("lead-3"); id != "" {
 		t.Errorf("lead-3's browser has %q", id)
 	}
+}
+
+// One + for the three kinds, and what was filled in goes along from one to
+// another.
+func TestKinds(t *testing.T) {
+	r := rig(t)
+	r.Click("Add an agent")
+	r.Has("Add a project", "Works in a folder", "An empty workspace, no folder", "Manages your other agents", "Folder")
+	r.Shots("kinds-project")
+	r.Fill("Folder", "/code/shop")
+	r.Click("Scratch")
+	r.Has("Add a scratch agent", "it always runs in a sandbox, and works in that")
+	r.Hasnt("Agents it manages", "What it may do", "It runs as you, with everything you can reach.")
+	r.Shots("kinds-scratch")
+	r.Fill("Description", "Odd jobs")
+	r.Click("Orchestrator")
+	r.Has("Add an orchestrator", "Agents it manages", "What it may do", "5 of 7 picked")
+	r.Shots("kinds-orchestrator")
+	r.Fill("Name", "boss")
+	r.Click("Scratch")
+	r.Click("Project")
+	r.Has("Add a project")
+	r.Until("what the folder calls for", func() bool { return r.HasText("Go, from go.mod") }) // it's still there
+	r.Click("Review")
+	r.Has("Add boss?")
+	r.Hasnt("Works in a folder")
+	r.Click("Back")
+	r.Click("Scratch")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator boss")
+	got := settings(r, "boss")
+	if !got.Scratch || got.Coordinates != nil || got.Description != "Odd jobs" {
+		t.Errorf("added %+v", got)
+	}
+	if v := r.App.View.Peek(); v.Agent != "boss" {
+		t.Errorf("shows %+v", v)
+	}
+	r.Has("No folder")
+	r.Shots("scratch-page")
+	r.App.ShowAgent("lead")
+	r.Settle()
+	r.Has("Manages 3 agents")
+	r.Shots("lead-page")
+	r.Click("The agents it manages")
+	r.Has("Agents it manages", "What it is")
+}
+
+// Each kind has a name of its own at first, and choosing one asks nothing as
+// the dialog closes.
+func TestKindsNames(t *testing.T) {
+	r := rig(t)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindScratch})
+	r.Settle()
+	r.Click("Orchestrator")
+	r.Click("Project")
+	r.Click("Scratch")
+	r.Click("Cancel")
+	if q := r.Sys.Asked(); len(q) != 0 || r.App.AddProject.Peek() != nil {
+		t.Errorf("asked %+v, %+v", q, r.App.AddProject.Peek())
+	}
+	for _, want := range []string{"scratch", "scratch-2"} {
+		r.App.AddProject.Set(&app.AddProject{Kind: app.KindScratch})
+		r.Settle()
+		r.Click("Add and start")
+		r.Called("AddOrchestrator " + want)
+	}
+	// No isolation, chosen for a project, isn't a scratch agent's.
+	r.App.AddProject.Set(&app.AddProject{})
+	r.Settle()
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
+	r.Settle()
+	r.Has("7 of 9 picked", "scratch-2") // the first two scratch agents can be managed too
+}
+
+// Another machine's + adds a project there; what has no folder runs here.
+func TestKindsElsewhere(t *testing.T) {
+	r := rig(t)
+	r.Click("Add an agent on devbox")
+	r.Fill("Folder", "/srv/shop")
+	r.Click("Scratch")
+	r.Has("on this computer")
+	r.Click("Project")
+	r.Has("The folder is on devbox")
+	r.Click("Scratch")
+	r.Click("Add and start")
+	r.Called("AddOrchestrator scratch")
 }
 
 // A project's agent can have one from the start, and what fails gives none.
@@ -723,7 +809,7 @@ func TestNamesAreByMachine(t *testing.T) {
 		m.Folders = map[string]uib.Dirs{"~": {Path: "~", Parent: "/home", Dirs: []uib.Dir{{Name: "shop", Git: true}}}, "~/shop": {Path: "~/shop", Parent: "~", Git: true}}
 	})
 	// On devbox: this computer's names are free, devbox's own aren't.
-	r.Click("Add a project on devbox")
+	r.Click("Add an agent on devbox")
 	r.Click("Browse…")
 	r.Click("Choose shop")
 	for _, name := range []string{"web", "api", "lead"} {
@@ -784,7 +870,7 @@ func TestNamesAreByMachine(t *testing.T) {
 	r.Hasnt("agentyard keeps the name")
 
 	r = rig(t)
-	r.App.AddOrchestrator.Set(true)
+	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	for _, name := range []string{"infra", "etl"} {
 		r.Fill("Name", name)

@@ -45,6 +45,7 @@ type ProjectUpdate struct {
 	Layers *[]string // layers: tool layers (name@version), written as [a, b]
 
 	Coordinates  *[]string // coordinates: an orchestrator's projects
+	Scratch      *bool     // makes an orchestrator a scratch agent, or that an orchestrator
 	Reads        *[]string // reads: projects mounted read-only at /peers/<name>
 	Mounts       *[]Mount  // mounts: this machine's folders in the sandbox
 	SSH          *SSH      // ssh: keys and hosts; no keys removes it
@@ -73,7 +74,8 @@ type ProjectFields struct {
 	CPUs, Memory                                    int
 	Egress, Init, Layers                            []string // empty but not nil: set to []
 
-	Coordinates  []string // an orchestrator's projects (nil: it's a project)
+	Coordinates  []string // an orchestrator's projects (nil: it isn't one)
+	Scratch      bool     // it's a scratch agent
 	Reads, Ports []string
 	Mounts       []Mount
 	SSH          SSH
@@ -139,17 +141,28 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	if e.host != "" && !remote {
 		return fmt.Errorf("%s runs on host %s: change its settings in the mesh.yaml on %s", Address{Name: e.name, Host: e.host}, e.host, e.host)
 	}
-	if e.section == "orchestrator" {
+	section := e.section
+	if e.section != "projects" {
+		if u.Scratch != nil {
+			section = sectionOf(*u.Scratch)
+		}
 		switch {
 		case u.Path != nil || u.Reads != nil && len(*u.Reads) > 0:
-			return fmt.Errorf("%s is an orchestrator: it has no project folder, and reads no other's", name)
+			return fmt.Errorf("%s is under %s: in %s: it has no project folder, and reads no other's", name, e.section, m.File)
+		case u.Isolation != nil && *u.Isolation == "none" && section == "scratch":
+			return fmt.Errorf("%s is a scratch agent: with no folder to work in, it always has a sandbox", name)
 		case u.Isolation != nil && *u.Isolation == "none":
 			return fmt.Errorf("%s is an orchestrator: it manages agentyard for you, so it always has a sandbox", name)
 		}
+	} else if u.Scratch != nil {
+		return fmt.Errorf("%s has a project folder: it can't become an agent without one", name)
+	}
+	if section == "scratch" && u.Coordinates != nil && len(*u.Coordinates) == 0 {
+		u.Coordinates = nil
 	}
 	if u.Coordinates != nil {
-		if e.section != "orchestrator" {
-			return fmt.Errorf("%s is a project: only an orchestrator coordinates others", name)
+		if section != "orchestrator" {
+			return fmt.Errorf("%s isn't an orchestrator: only an orchestrator coordinates others", name)
 		}
 		of, err := m.coordinateAddresses(*u.Coordinates)
 		if err != nil {
@@ -171,17 +184,35 @@ func editEntry(path, home, name string, u ProjectUpdate, remote bool) error {
 	if entry.Kind != yaml.MappingNode || entry.Anchor != "" {
 		return fmt.Errorf("%s.%s in %s is an alias or anchor: edit it by hand", e.section, e.key, m.File)
 	}
-	if !u.apply(entry) {
+	moves := section != e.section
+	if !u.apply(entry) && !moves {
 		return nil
 	}
 	restyleEntry(key, entry, key.Column-1)
+
+	if moves {
+		// What it may do changes, so who it works with is said anew.
+		k, v := takeFolderless(root, e.key, e.section == "scratch")
+		if section == "scratch" {
+			deleteMapKey(v, "coordinates")
+		} else {
+			dropLinks(root, e.name)
+			if u.Coordinates == nil {
+				setMapValue(v, "coordinates", seqNode(nil, yaml.FlowStyle))
+			}
+		}
+		in := folderlessSection(root, section == "scratch")
+		in.Content = append(in.Content, k, v)
+	}
 
 	nodeOut, err := encodeDoc(&doc)
 	if err != nil {
 		return err
 	}
 	out := nodeOut
-	if spliced, ok := spliceEntry(data, root, projects, idx); ok && sameYAML(spliced, nodeOut) {
+	if moves {
+		// The whole file is written anew.
+	} else if spliced, ok := spliceEntry(data, root, projects, idx); ok && sameYAML(spliced, nodeOut) {
 		out = spliced
 	}
 	if _, err := ParseMesh(m.File, out, home); err != nil {
@@ -212,6 +243,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	f := ProjectFields{
 		Host:        e.host,
 		Coordinates: e.coordinates,
+		Scratch:     e.section == "scratch",
 		Harness:     o.Harness.V,
 		Model:       o.Model.V,
 		Description: o.Description.V,
@@ -298,7 +330,7 @@ func readMeshForEdit(path, home string) (data, was []byte, m *Mesh, err error) {
 // agentEntry is where an agent's settings are in mesh.yaml, and what they
 // are.
 type agentEntry struct {
-	section, key string // projects or orchestrator, and its key there
+	section, key string // projects, orchestrator or scratch, and its key there
 	name, host   string // its address
 	overrides    Layer
 	coordinates  []string // an orchestrator's
@@ -314,8 +346,8 @@ func (m *Mesh) entryOf(name string) (agentEntry, error) {
 	if p != nil {
 		return agentEntry{section: "projects", key: p.Key, name: p.Name, host: p.Host, overrides: p.Overrides}, nil
 	}
-	if o := m.Orchestrator(name); o != nil {
-		return agentEntry{section: "orchestrator", key: o.Name, name: o.Name, overrides: o.Overrides, coordinates: slices.Clone(o.Coordinates)}, nil
+	if o := m.WithoutFolder(name); o != nil {
+		return agentEntry{section: sectionOf(o.Scratch), key: o.Name, name: o.Name, overrides: o.Overrides, coordinates: slices.Clone(o.Coordinates)}, nil
 	}
 	return agentEntry{}, m.NoAgent(name)
 }

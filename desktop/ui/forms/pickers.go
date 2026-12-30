@@ -534,7 +534,11 @@ func (f *Form) harness() {
 	}}.Show(func() {
 		kit.Select(f.Harness, "Agent", func() []kit.Option {
 			m := f.Machine.Get()
-			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless the project or your defaults say otherwise", Icon: icon.Sparkles}}
+			says := "the project or your defaults say"
+			if f.folderless {
+				says = "your defaults say"
+			}
+			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless " + says + " otherwise", Icon: icon.Sparkles}}
 			for _, h := range m.Harnesses {
 				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
 				if !h.Available && h.ID != f.Harness.Get() {

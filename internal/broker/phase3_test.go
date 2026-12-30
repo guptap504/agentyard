@@ -158,6 +158,45 @@ func TestOrchestratorSpawn(t *testing.T) {
 	}
 }
 
+// A scratch agent has no folder either, and manages none: its brief says so,
+// it has the agents' tools and not the orchestrators', and its peers.
+func TestScratchSpawn(t *testing.T) {
+	h := newHarness(t, withMesh(twoLeads+"scratch:\n  notes: { description: \"Odd jobs.\" }\n"))
+	h.up("notes")
+	argv := h.createOf("notes-agent")
+	for _, m := range mountsOf(argv) {
+		if strings.Contains(m, h.root) || strings.Contains(m, ":/workspace") {
+			t.Errorf("notes mounts %s", m)
+		}
+	}
+	if flagValue(argv, "-w") != "/home/agent" {
+		t.Errorf("workdir = %q", flagValue(argv, "-w"))
+	}
+	if l := h.rex.Launches(); len(l) != 1 || !slices.Equal(l[0].Argv[:6], []string{"rex", "new", "mesh", "--window", "notes", "--json"}) {
+		t.Errorf("rex launches = %q", l)
+	}
+	if k := h.b.Kinds(); k["notes"] != "scratch" {
+		t.Errorf("kinds = %v", k)
+	}
+	if replacesTabs(h.b.agents["notes"].spec) {
+		t.Error("its session, which others share, replaces plain tabs")
+	}
+	brief := h.briefOf("notes")
+	for _, want := range []string{"you are `notes`, a scratch agent", "You have no project", "no one to delegate to"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("its brief lacks %q:\n%s", want, brief)
+		}
+	}
+	for _, no := range []string{"/workspace", "You also manage agentyard", "agentyard_add_project"} {
+		if strings.Contains(brief, no) {
+			t.Errorf("its brief has %q:\n%s", no, brief)
+		}
+	}
+	if _, err := h.call("notes", wire.MethodStatus, nil); err == nil || !strings.Contains(err.Error(), "only for orchestrators") {
+		t.Errorf("it uses an orchestrator's tool: %v", err)
+	}
+}
+
 // --- reads: read-only peeks at /peers/<name> ---
 
 const readsMesh = `

@@ -36,7 +36,7 @@ type LeftOut []string
 func (l LeftOut) key() string { return strings.Join(l, "\x00") }
 
 func (l LeftOut) String() string {
-	if len(l) > 2 && (l[0] == "projects" || l[0] == "orchestrator") {
+	if len(l) > 2 && (l[0] == "projects" || l[0] == "orchestrator" || l[0] == "scratch") {
 		return l[1] + ": " + strings.Join(l[2:], ".")
 	}
 	return strings.Join(l, ".")

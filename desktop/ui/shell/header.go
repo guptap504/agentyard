@@ -99,8 +99,10 @@ func (sh *Shell) agentHeader(addr string) {
 	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
 	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
 		app.StateDot(8, st)
+		a.KindIcon(addr)
 		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
 		app.StateText(st).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
+		a.Folderless(addr)
 	})
 	ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(102), s.Gap(2)).Children(func() {
 		sh.tabs(addr)

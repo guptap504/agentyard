@@ -1068,8 +1068,12 @@ func (f *Fake) AddOrchestrator(ctx context.Context, r ui.OrchestratorRequest) er
 		if slices.ContainsFunc(m.Hosts, func(h ui.Host) bool { return h.Name == r.Name }) {
 			return fmt.Errorf("%s is a machine's name: give the agent another, such as %s-app", r.Name, r.Name)
 		}
-		m.Settings[r.Name] = ui.Settings{Coordinates: slices.Clone(r.Coordinates), Description: r.Description, Harness: r.Harness, Model: r.Model, Isolation: r.Isolation, Auth: r.Auth, APIKey: r.APIKey}
-		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: r.Name, Name: r.Name, Kind: "orchestrator",
+		kind := spec.KindOrchestrator
+		if r.Scratch {
+			kind = spec.KindScratch
+		}
+		m.Settings[r.Name] = ui.Settings{Coordinates: slices.Clone(r.Coordinates), Scratch: r.Scratch, Description: r.Description, Harness: r.Harness, Model: r.Model, Isolation: r.Isolation, Auth: r.Auth, APIKey: r.APIKey}
+		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: r.Name, Name: r.Name, Kind: kind,
 			State: state.Idle, Harness: r.Harness, Lifecycle: "resident", Inbound: "auto", Description: &r.Description})
 		return nil
 	})

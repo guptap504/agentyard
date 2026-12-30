@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -91,26 +92,25 @@ type App struct {
 	// Requests: setting one opens a dialog or sheet of the feature named,
 	// which sets it back as it closes. This is how features reach each
 	// other.
-	AddProject      *ui.Signal[*AddProject]    // add
-	AddOrchestrator *ui.Signal[bool]           // add
-	AddMachine      *ui.Signal[*AddMachine]    // machines
-	HostSheet       *ui.Signal[string]         // machines: a linked machine's settings, by its name
-	RemoveMachine   *ui.Signal[string]         // machines: asks before it removes one, by its name
-	AgentSettings   *ui.Signal[*AgentSettings] // agent
-	RepoSpec        *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
-	SignIn          *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
-	OpenFile        *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
-	OpenPage        *ui.Signal[*OpenPage]      // browser: an address to open in an agent's browser; Browse sets it
-	StopAgentyard   *ui.Signal[bool]           // system
-	DeleteData      *ui.Signal[bool]           // system: that stop deletes agentyard's data too
-	Shortcuts       *ui.Signal[bool]           // system
-	Settings        *ui.Signal[bool]           // settings: the app's own
-	ImportSettings  *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
-	Report          *ui.Signal[*ReportAsk]     // problem: a report of one; ReportProblem sets it
-	Palette         *ui.Signal[bool]           // the shell
-	Switcher        *ui.Signal[bool]           // the shell
-	Files           *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
-	FindInFiles     *ui.Signal[bool]           // the shell: a text in those files
+	AddProject     *ui.Signal[*AddProject]    // add
+	AddMachine     *ui.Signal[*AddMachine]    // machines
+	HostSheet      *ui.Signal[string]         // machines: a linked machine's settings, by its name
+	RemoveMachine  *ui.Signal[string]         // machines: asks before it removes one, by its name
+	AgentSettings  *ui.Signal[*AgentSettings] // agent
+	RepoSpec       *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
+	SignIn         *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
+	OpenFile       *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
+	OpenPage       *ui.Signal[*OpenPage]      // browser: an address to open in an agent's browser; Browse sets it
+	StopAgentyard  *ui.Signal[bool]           // system
+	DeleteData     *ui.Signal[bool]           // system: that stop deletes agentyard's data too
+	Shortcuts      *ui.Signal[bool]           // system
+	Settings       *ui.Signal[bool]           // settings: the app's own
+	ImportSettings *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
+	Report         *ui.Signal[*ReportAsk]     // problem: a report of one; ReportProblem sets it
+	Palette        *ui.Signal[bool]           // the shell
+	Switcher       *ui.Signal[bool]           // the shell
+	Files          *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
+	FindInFiles    *ui.Signal[bool]           // the shell: a text in those files
 
 	// Setup is this computer being set up again (CheckAgain): one at a time,
 	// whichever form asked, and it goes on when that closes. SetUp is what
@@ -154,8 +154,16 @@ type App struct {
 // AddProject opens the add dialog on a machine ("" this one).
 type AddProject struct {
 	Host string
-	Pick bool // with the system's folder picker over it, here
+	Pick bool   // with the system's folder picker over it, here
+	Kind string // what it starts at: KindProject (as ""), KindScratch or KindLead
 }
+
+// What an agent is, as its card's Kind says.
+const (
+	KindProject = string(spec.KindProject)
+	KindScratch = string(spec.KindScratch)
+	KindLead    = string(spec.KindOrchestrator)
+)
 
 // AddMachine opens the add-a-machine dialog with what to fill in. Update:
 // set up again a machine that's there.
@@ -228,7 +236,7 @@ func New(o Options) *App {
 		Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil), OpenPage: ui.NewSignal[*OpenPage](nil),
 		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
-		AddProject: ui.NewSignal[*AddProject](nil), AddOrchestrator: ui.NewSignal(false), AddMachine: ui.NewSignal[*AddMachine](nil),
+		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},

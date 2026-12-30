@@ -379,7 +379,7 @@ func (m *Mesh) NoAgent(name string) error {
 	for _, p := range m.Projects {
 		names = append(names, p.Address().String())
 	}
-	for _, o := range m.Orchestrators {
+	for _, o := range m.Folderless {
 		names = append(names, o.Name)
 	}
 	slices.Sort(names)

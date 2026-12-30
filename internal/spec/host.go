@@ -78,6 +78,8 @@ func PlanHost(s *Spec, env Env) (*Plan, error) {
 		return nil, fmt.Errorf("%w, %s: an ephemeral project's worker gets its own clone in a VM", ErrNeedsSandbox, why)
 	case s.Kind == KindOrchestrator:
 		return nil, fmt.Errorf("%w, %s: an orchestrator's projects are mounted into its sandbox, and it manages agentyard for you, so it never runs unisolated", ErrNeedsSandbox, why)
+	case s.Kind == KindScratch:
+		return nil, fmt.Errorf("%w, %s: a scratch agent has no folder to work in, so it never runs unisolated", ErrNeedsSandbox, why)
 	case s.RexInVM():
 		return nil, fmt.Errorf("%w, %s: rex: vm puts the session on a Rex server in the VM; use rex: host", ErrNeedsSandbox, why)
 	case env.HostExe == "":

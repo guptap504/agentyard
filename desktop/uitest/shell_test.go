@@ -344,7 +344,7 @@ func TestKeyboardLeavesATerminal(t *testing.T) {
 					break
 				}
 			}
-			for _, want := range []string{"Agents", "Add a project", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Messages", "Machines", "Terminal"} {
+			for _, want := range []string{"Agents", "Add an agent", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Messages", "Machines", "Terminal"} {
 				if !slices.Contains(stops, want) {
 					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
 				}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -22,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	uib "github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -944,7 +946,7 @@ func TestOrchestratorSettings(t *testing.T) {
 	r.Click("billing")
 	r.Hasnt("None picked")
 	r.Click("Isolation & login")
-	r.Has("It runs in a sandbox of its own, always")
+	r.Has("it always runs in a sandbox of its own")
 	r.Hasnt("Your files, your account")
 	r.Click("Access")
 	r.Has("Allowed hosts")
@@ -965,6 +967,56 @@ func TestOrchestratorSettings(t *testing.T) {
 	if got := r.Daemon.Mesh.Settings["web"]; got.Coordinates != nil {
 		t.Errorf("a project coordinates %q", got.Coordinates)
 	}
+}
+
+// An agent with no folder is made the other kind in its settings: one that
+// manages those it worked with, and one that manages none.
+func TestScratchBecomesAnOrchestrator(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1700})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Cards = append(slices.Clone(m.Snap.Cards), registry.Card{Address: "notes", Name: "notes", Kind: "scratch", State: state.Idle, Lifecycle: "resident", Inbound: "auto"})
+		peers := maps.Clone(m.Snap.Peers)
+		peers["notes"] = []string{"web", "lead"}
+		m.Snap.Peers = peers
+		m.Settings["notes"] = uib.Settings{Scratch: true, Model: "opus"}
+	})
+	open := func() {
+		r.App.AgentSettings.Set(&app.AgentSettings{Agent: "notes"})
+		r.Settle()
+	}
+	open()
+	r.Has("It has no folder and manages no agents", "How it takes work")
+	r.Hasnt("Agents it manages", "Check", ".agentyard.yaml")
+	r.Click("Save")
+	if got := r.Daemon.Mesh.Settings["notes"]; !got.Scratch || got.Coordinates != nil || !got.Was.Scratch {
+		t.Errorf("saved %+v", got)
+	}
+	open()
+	r.Click("Orchestrator")
+	r.Has("Agents it manages", "It will manage agentyard", "1 of 7 picked")
+	r.Shots("settings-scratch-to-orchestrator")
+	r.Click("Scratch")
+	r.Hasnt("Agents it manages")
+	r.Click("Orchestrator")
+	r.Click("Save")
+	got := r.Daemon.Mesh.Settings["notes"]
+	if got.Scratch || !slices.Equal(got.Coordinates, []string{"web"}) || got.Model != "opus" || !got.Was.Scratch {
+		t.Errorf("saved %+v", got)
+	}
+	open()
+	r.Has("It manages agentyard and the agents picked below")
+	r.Click("Scratch")
+	r.Has("It will manage no agents")
+	r.Click("Isolation & login")
+	r.Hasnt("Your files, your account")
+	r.Click("Save")
+	if got := r.Daemon.Mesh.Settings["notes"]; !got.Scratch || got.Coordinates != nil {
+		t.Errorf("saved %+v", got)
+	}
+	// A project has no such choice.
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Hasnt("What it is")
 }
 
 // A key in an agent's settings is never on screen; one that's there already

@@ -693,7 +693,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s := ui.Settings{
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Check: f.Check, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
-		Coordinates: f.Coordinates, ShellStart: &f.ShellStart,
+		Coordinates: f.Coordinates, Scratch: f.Scratch, ShellStart: &f.ShellStart,
 	}
 	if f.ApprovalRequired != nil {
 		s.Approval = strconv.FormatBool(*f.ApprovalRequired)
@@ -712,7 +712,7 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	s.Isolation = f.Isolation
 	s.Layers, s.Python = f.Layers, detect.PyFlavorOf(f.Layers)
 	s.Toolchains = detect.ToolchainsOf(f.Layers, f.Init)
-	if f.Coordinates != nil { // it has no folder to look at for others
+	if f.Coordinates != nil || f.Scratch { // it has no folder to look at for others
 		s.Python, s.Toolchains = "", nil
 	}
 	harness := f.Harness
@@ -843,7 +843,10 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	u.ShellStart = s.ShellStart
 	if s.Coordinates != nil {
 		of := s.Coordinates
-		u.Coordinates, u.Reads = &of, nil
+		u.Coordinates, u.Reads, u.Scratch = &of, nil, new(bool)
+	}
+	if s.Scratch {
+		u.Coordinates, u.Reads, u.Scratch = nil, nil, &s.Scratch
 	}
 	mounts, err := mountsOf(s.Mounts)
 	if err != nil {
@@ -959,6 +962,9 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	list(&u.Init, s.Init, was.Init)
 	list(&u.Reads, s.Reads, was.Reads)
 	list(&u.Coordinates, s.Coordinates, was.Coordinates)
+	if s.Scratch == was.Scratch {
+		u.Scratch = nil
+	}
 	list(&u.Ports, s.Ports, was.Ports)
 	if s.CPUs == was.CPUs {
 		u.CPUs = nil
@@ -1098,11 +1104,11 @@ func (b *uiBackend) Remove(ctx context.Context, agent string, purge bool) error 
 }
 
 func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequest) error {
+	if req.Isolation == "none" && req.Scratch {
+		return errors.New("a scratch agent needs a sandbox: it has no folder to work in, so it never runs unisolated")
+	}
 	if req.Isolation == "none" {
 		return errors.New("an orchestrator needs a sandbox: it manages agentyard for you, so it never runs unisolated")
-	}
-	if m, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil && m.Orchestrator(req.Name) != nil {
-		return fmt.Errorf("there's an orchestrator %s already", req.Name)
 	}
 	ha, err := harnessAuth(req.Auth, req.APIKey)
 	if err != nil {
@@ -1118,7 +1124,7 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	}
 	_ = config.RegisterHome(b.env.UserHome, b.env.dir())
 	err = config.SetOrchestrator(b.meshFile(), b.env.UserHome, req.Name, config.OrchestratorEntry{
-		Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description, Auth: auth, New: true,
+		Scratch: req.Scratch, Coordinates: req.Coordinates, Harness: req.Harness, Model: req.Model, Isolation: req.Isolation, Description: req.Description, Auth: auth, New: true,
 	})
 	if err != nil {
 		return err

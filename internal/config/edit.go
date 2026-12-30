@@ -369,8 +369,8 @@ func RemoveProject(path, home, addr string) ([]string, error) {
 		}
 		p := m.ProjectAt(at)
 		if p == nil {
-			if at.Host == "" && m.Orchestrator(at.Name) != nil {
-				return fmt.Errorf("%s is an orchestrator, not a project: edit %s to remove it", addr, m.File)
+			if o := m.WithoutFolder(at.Name); at.Host == "" && o != nil {
+				return fmt.Errorf("%s is %s, not a project (it's under %s: in %s)", addr, map[bool]string{true: "a scratch agent", false: "an orchestrator"}[o.Scratch], sectionOf(o.Scratch), m.File)
 			}
 			if where, write := m.Meant(at.Name); where != "" { // it's on another machine than the one written
 				return fmt.Errorf("no agent %q: %s is %s, so write %s", addr, at.Name, where, write)
@@ -386,23 +386,7 @@ func RemoveProject(path, home, addr string) ([]string, error) {
 				refs = append(refs, "projects."+other+".reads")
 			}
 		}
-		if orch := resolve(mapValue(root, "orchestrator")); orch != nil && orch.Kind == yaml.MappingNode {
-			for i := 0; i+1 < len(orch.Content); i += 2 {
-				if removeFromSeq(mapValue(orch.Content[i+1], "coordinates"), addr) {
-					refs = append(refs, "orchestrator."+orch.Content[i].Value+".coordinates")
-				}
-			}
-		}
-		if peers := resolve(mapValue(root, "peers")); peers != nil && peers.Kind == yaml.MappingNode {
-			if deleteMapKey(peers, addr) {
-				refs = append(refs, "peers."+addr)
-			}
-			for i := 0; i+1 < len(peers.Content); i += 2 {
-				if removeFromSeq(peers.Content[i+1], addr) {
-					refs = append(refs, "peers."+peers.Content[i].Value)
-				}
-			}
-		}
+		refs = append(refs, dropLinks(root, addr)...)
 		return nil
 	})
 	return refs, err

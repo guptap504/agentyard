@@ -116,6 +116,8 @@ var (
 	Worker = parse(`<path d="M8 5V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><rect x="2" y="8" width="14" height="14" rx="3"/><path d="M6.5 13v3M11.5 13v3"/>`)
 	// The lead: a filled pen that hands work to two below it.
 	Lead = parse(`<rect x="9" y="2" width="6" height="6" rx="1.5" fill="currentColor"/><path d="M12 8v4M6 12h12M6 12v4M18 12v4"/><rect x="3" y="16" width="6" height="6" rx="1.5"/><rect x="15" y="16" width="6" height="6" rx="1.5"/>`)
+	// A scratch agent: a pad, with no folder.
+	Scratch = parse(`<path d="M8 2v4M12 2v4M16 2v4"/><rect x="4" y="4" width="16" height="18" rx="2"/><path d="M8 11h8M8 16h5"/>`)
 	// The yard, the home view: four pens, two with agents, linked.
 	Yard = parse(`<rect x="3" y="3" width="7" height="7" rx="1.5" fill="currentColor"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5" fill="currentColor"/>`)
 	// Add a project: a new pen in the yard.

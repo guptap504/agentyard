@@ -18,8 +18,7 @@ import (
 
 // Devcontainer and Node are the devcontainer CLI's name, and that of the
 // Node.js agentyard gets for it, where versions are looked after
-// (internal/versions; internal/devcheck tries them). Node is only needed
-// where the machine's own is missing or older than 22.12.
+// (internal/versions; internal/devcheck tries them).
 const (
 	Devcontainer = "devcontainer"
 	Node         = "node"
@@ -194,24 +193,26 @@ func InstallNode(ctx context.Context, o Options, rep *progress.Reporter, version
 // DevcontainerTool is what makes a dev container on this machine.
 type DevcontainerTool struct {
 	Node, Script string
-	// Version is the CLI's, NodeVersion the Node.js's ("": the machine's own
-	// is used, whose version isn't agentyard's to choose).
+	// Version is the CLI's, NodeVersion the Node.js's ("": it's the
+	// machine's own, as agentyard's couldn't be had).
 	Version, NodeVersion string
 }
 
 // EnsureDevcontainer is the devcontainer CLI in use, installed if it isn't
-// here, and recorded in the manifest. When it can't be, one that's here goes
-// on being used.
+// here, and recorded in the manifest, with agentyard's own Node.js. When
+// they can't be had, ones that are here go on being used.
 func EnsureDevcontainer(ctx context.Context, o Options, rep *progress.Reporter) (DevcontainerTool, error) {
 	o.fill()
-	t, err := ensureDevcontainer(ctx, o, rep)
+	t, err := ensureDevcontainer(ctx, o, rep, "")
 	if m, ok := o.load(); err == nil && ok && m.Container != nil && (m.Container.CLI != t.Script || m.Container.Node != t.Node) {
 		err = o.record(func(m *Manifest) { m.Container.CLI, m.Container.Node = t.Script, t.Node })
 	}
 	return t, err
 }
 
-func ensureDevcontainer(ctx context.Context, o Options, rep *progress.Reporter) (DevcontainerTool, error) {
+// ensureDevcontainer is EnsureDevcontainer without the record; node, if it's
+// given, is what runs the CLI, and none is installed.
+func ensureDevcontainer(ctx context.Context, o Options, rep *progress.Reporter, node string) (DevcontainerTool, error) {
 	t := DevcontainerTool{Version: devcontainerInUse()}
 	var err error
 	if t.Script, err = InstallDevcontainer(ctx, o, rep, t.Version); err != nil {
@@ -220,15 +221,23 @@ func ensureDevcontainer(ctx context.Context, o Options, rep *progress.Reporter) 
 		}
 		rep.Warn(StepContainer, fmt.Sprintf("%s: agents go on with the devcontainer CLI %s", err, t.Version), nil)
 	}
-	if t.Node = ownNode(ctx, o); t.Node != "" {
+	if t.Node = node; node != "" {
 		return t, nil
 	}
 	t.NodeVersion = nodeInUse()
 	if t.Node, err = InstallNode(ctx, o, rep, t.NodeVersion); err != nil {
-		if t.NodeVersion, t.Node = lastHere(o, Node, "node"); t.Node == "" {
-			return t, fmt.Errorf("this machine's Node.js is missing or older than 22.12: %w", err)
+		if ctx.Err() != nil {
+			return t, err
 		}
-		rep.Warn(StepContainer, fmt.Sprintf("%s: agents go on with Node.js %s", err, t.NodeVersion), nil)
+		what := ""
+		if t.NodeVersion, t.Node = lastHere(o, Node, "node"); t.Node != "" {
+			what = t.NodeVersion
+		} else if t.Node = theirNode(ctx, o); t.Node != "" {
+			what = "at " + t.Node
+		} else {
+			return t, fmt.Errorf("agentyard's Node.js couldn't be installed, and this machine's is missing or older than 22.12: %w", err)
+		}
+		rep.Warn(StepContainer, fmt.Sprintf("%s: agents go on with Node.js %s", err, what), nil)
 	}
 	return t, nil
 }
@@ -254,7 +263,7 @@ func lastHere(o Options, name, file string) (version, path string) {
 }
 
 // RunsOwnNode reports whether the devcontainer CLI last ran on agentyard's
-// own Node.js in home, the machine having none it can use.
+// own Node.js in home: it does from the first container made here.
 func RunsOwnNode(home string) bool {
 	m, ok := Load(home)
 	return ok && m.Container != nil && strings.HasPrefix(m.Container.Node, nodeDirs(home)+string(filepath.Separator))

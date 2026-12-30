@@ -20,7 +20,10 @@ func (d *Daemon) keepRex(ctx context.Context, sup *rex.Own) {
 	sup.Program = func(v string) string { return setup.RexProgram(d.o.Dir, v) }
 	uctx, cancel := context.WithTimeout(ctx, 20*time.Second) // a download may take longer: the next start's
 	defer cancel()
-	if v, err := d.useRex(uctx, setup.RexInUse()); err == nil {
+	want := setup.RexInUse()
+	if setup.LinkedRex(uctx, d.rexSetup()) == want { // the user's own copy too, until keepOwnTools has ours
+		sup.Renew(ctx, want)
+	} else if v, err := d.useRex(uctx, want); err == nil {
 		sup.Renew(ctx, v)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,55 +21,123 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
-// ensureSmolvm finds the version of smolvm in use (runtime/bin, then the
-// PATH), else installs it into runtime/smolvm-<version>.
-func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
-	rep.Begin(StepSmolvm)
-	version := func(path string) string { return smolvmSays(ctx, o, path) }
-	want := SmolvmInUse()
-	ours := toolPath(o.GOOS, o.Home, "smolvm")
-	if v := version(ours); ours != "" && v == want {
-		target := linkedTarget(o.GOOS, o.Home, "smolvm")
-		t := &Tool{Path: ours, Version: v, Source: sourceOf(o.Home, target)}
-		rep.OK(StepSmolvm, "smolvm "+v+" ("+t.Source+")", map[string]any{"path": target})
-		return t, nil
+// ownTool is a program that agentyard gets a copy of its own of: whatever
+// installed another one may move, update or remove it.
+type ownTool struct {
+	name, label, step string
+	want              string                               // the version in use
+	dir               func(version string) string          // where agentyard's own is
+	asset             func(version string) (asset, bool)   // its download for this machine
+	install           func(version string) (string, error) // gets it, unless it's here, and returns its program
+	version           func(path string) string             // what the program at path says ("": it isn't this tool)
+	// theirs are where the user's own copy may be, and serves says whether one
+	// at version v will do. They're used only when agentyard's can't be had.
+	theirs []string
+	serves func(v string) bool
+	goOn   string // who goes on with another one
+}
+
+// ensureOwn has runtime/bin link agentyard's own copy of t, installed if it
+// isn't here. Without the network, the one that's linked goes on if it runs,
+// else the user's own; the next call tries again (see Astray).
+func ensureOwn(ctx context.Context, o Options, rep *progress.Reporter, install bool, t ownTool) (*Tool, error) {
+	rep.Begin(t.step)
+	at := toolPath(o.GOOS, o.Home, t.name)
+	linked := linkedTarget(o.GOOS, o.Home, t.name)
+	have := ""
+	if linked != "" {
+		have = t.version(at)
 	}
-	if p, err := o.LookPath("smolvm"); err == nil {
-		if v := version(p); v == want {
-			if !install {
-				rep.Info(StepSmolvm, "smolvm "+v+" at "+p+": setup will use it", nil)
-				return nil, ErrMissing
-			}
-			target, err := filepath.EvalSymlinks(p)
-			if err != nil {
-				return nil, err
-			}
-			if err := link(o.GOOS, o.Home, "smolvm", target); err != nil {
-				return nil, err
-			}
-			rep.OK(StepSmolvm, "smolvm "+v+", already installed at "+p, map[string]any{"path": target})
-			return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: v, Source: p}, nil
-		} else if v != "" {
-			rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s at %s isn't the version agentyard uses (%s): it's left as it is, and agentyard uses its own", v, p, want), nil)
+	if have == t.want && o.inHome(linked) {
+		rep.OK(t.step, t.label+" "+have+" ("+installedByAgentyard+")", map[string]any{"path": linked})
+		return &Tool{Path: at, Version: have, Source: installedByAgentyard}, nil
+	}
+	use := func(target, v, source string) (*Tool, error) {
+		if err := link(o.GOOS, o.Home, t.name, target); err != nil {
+			return nil, err
 		}
-	}
-	a, ok := o.smolvmAsset(want)
-	if !ok {
-		return nil, fmt.Errorf("no smolvm release for %s", o.platform())
+		return &Tool{Path: toolPath(o.GOOS, o.Home, t.name), Version: v, Source: source}, nil
 	}
 	if !install {
-		rep.Info(StepSmolvm, fmt.Sprintf("smolvm %s will be downloaded (%s)", want, mb(a.Size)), nil)
+		if p := filepath.Join(t.dir(t.want), exe(o.GOOS, t.name)); t.version(p) == t.want {
+			rep.Info(t.step, fmt.Sprintf("%s %s in %s: setup will use it", t.label, t.want, filepath.Dir(p)), nil)
+			return nil, ErrMissing
+		}
+		a, ok := t.asset(t.want)
+		if !ok {
+			return nil, fmt.Errorf("no %s %s for %s", t.label, t.want, o.platform())
+		}
+		rep.Info(t.step, fmt.Sprintf("%s %s will be downloaded (%s)", t.label, t.want, mb(a.Size)), nil)
 		return nil, ErrMissing
 	}
-	bin, err := installSmolvm(ctx, o, rep, want, a)
-	if err != nil {
+	bin, err := t.install(t.want)
+	if err == nil {
+		tool, err := use(bin, t.want, installedByAgentyard)
+		if err == nil {
+			rep.OK(t.step, t.label+" "+t.want+" installed in "+filepath.Dir(bin), map[string]any{"path": bin})
+		}
+		return tool, err
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return nil, err
 	}
-	if err := link(o.GOOS, o.Home, "smolvm", bin); err != nil {
-		return nil, err
+	other := func(target, v, source string) (*Tool, error) {
+		rep.Warn(t.step, fmt.Sprintf("%s %s: %s: %s with %s (%s)", t.label, t.want, err, t.goOn, v, source), nil)
+		return use(target, v, source)
 	}
-	rep.OK(StepSmolvm, "smolvm "+want+" installed in "+filepath.Dir(bin), map[string]any{"path": bin})
-	return &Tool{Path: toolPath(o.GOOS, o.Home, "smolvm"), Version: want, Source: installedByAgentyard}, nil
+	if have != "" && !harness.Avoided(t.name, have) {
+		return other(linked, have, sourceOf(o.Home, linked))
+	}
+	for _, p := range t.theirs {
+		target, err := filepath.EvalSymlinks(p)
+		if err != nil {
+			continue
+		}
+		if v := t.version(target); v != "" && t.serves(v) && !harness.Avoided(t.name, v) {
+			return other(target, v, p)
+		}
+	}
+	return nil, err
+}
+
+// onPath is where the user's own name is, if it's on the PATH.
+func (o Options) onPath(name string) []string {
+	if p, err := o.LookPath(name); err == nil {
+		return []string{p}
+	}
+	return nil
+}
+
+// Astray are the tools that runtime/bin links to a copy that isn't
+// agentyard's own, or to one that's gone: ensureOwn puts them right.
+func Astray(home string) (names []string) {
+	o := Options{Home: home}
+	for _, name := range []string{Smolvm, Rex} {
+		p := filepath.Join(BinDir(home), name)
+		if runtime.GOOS == "windows" {
+			p = linkRecord(home, name)
+		}
+		if _, err := os.Lstat(p); err != nil {
+			continue // not set up
+		}
+		if t := linkedTarget(runtime.GOOS, home, name); !fileExists(t) || !o.inHome(t) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// ensureSmolvm has the version of smolvm in use linked (ensureOwn).
+func ensureSmolvm(ctx context.Context, o Options, rep *progress.Reporter, install bool) (*Tool, error) {
+	want := SmolvmInUse()
+	return ensureOwn(ctx, o, rep, install, ownTool{
+		name: Smolvm, label: "smolvm", step: StepSmolvm, want: want, asset: o.smolvmAsset,
+		dir: func(v string) string { return smolvmDir(o, v) }, goOn: "agents go on",
+		install: func(v string) (string, error) { return InstallSmolvm(ctx, o, rep, v) },
+		version: func(p string) string { return smolvmSays(ctx, o, p) },
+		theirs:  o.onPath("smolvm"),
+		serves:  func(v string) bool { return v == want }, // another one may not read this one's VMs
+	})
 }
 
 // rexInApp is the rex command inside a Rex.app.
@@ -93,16 +162,20 @@ func rexVersion(ctx context.Context, o Options, path string) string {
 	return strings.TrimPrefix(strings.TrimSpace(firstLine(s)), "rex ")
 }
 
-// sourceOf says where runtime/bin's link leads.
-func sourceOf(home, target string) string {
-	dirs := []string{Dir(home)}
+// inHome reports whether target, where runtime/bin's link leads, is a copy
+// that agentyard installed in this home.
+func (o Options) inHome(target string) bool {
+	dirs := []string{Dir(o.Home)}
 	if d, err := filepath.EvalSymlinks(dirs[0]); err == nil {
 		dirs = append(dirs, d) // a link's target is resolved (/var is /private/var on macOS); a record's isn't
 	}
-	for _, dir := range dirs {
-		if strings.HasPrefix(target, dir+string(filepath.Separator)) {
-			return "installed by agentyard"
-		}
+	return slices.ContainsFunc(dirs, func(d string) bool { return strings.HasPrefix(target, d+string(filepath.Separator)) })
+}
+
+// sourceOf says where runtime/bin's link leads.
+func sourceOf(home, target string) string {
+	if (Options{Home: home}).inHome(target) {
+		return installedByAgentyard
 	}
 	if target == "" {
 		return "runtime/bin"

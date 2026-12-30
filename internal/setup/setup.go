@@ -477,22 +477,15 @@ func Check(ctx context.Context, o Options, rep *progress.Reporter) (Manifest, er
 
 // EnsureSmolvm gets the version of smolvm in use (SmolvmInUse) ready for an
 // agent that runs in a microVM, and returns it: setup leaves it out until
-// one does. It links that version if it's installed (Homebrew's), else
-// downloads it into runtime/smolvm-<version>, and records it in the
-// manifest. If it can't be had, the one that's linked goes on. The caller
-// serializes calls.
+// one does. It's agentyard's own copy, in runtime/smolvm-<version>, and
+// recorded in the manifest; if it can't be had, the one that's linked goes
+// on. The caller serializes calls.
 func EnsureSmolvm(ctx context.Context, o Options, rep *progress.Reporter) (*Tool, error) {
 	o.fill()
-	m, ok := o.load()
-	have := ok && m.Smolvm != nil && fileExists(m.Smolvm.Path)
-	if have && m.Smolvm.Version == SmolvmInUse() {
+	if m, ok := o.load(); ok && m.Smolvm != nil && m.Smolvm.Version == SmolvmInUse() && o.inHome(linkedTarget(o.GOOS, o.Home, Smolvm)) {
 		return m.Smolvm, nil
 	}
 	t, err := ensureSmolvm(ctx, o, rep, true)
-	if err != nil && have && ctx.Err() == nil {
-		rep.Warn(StepSmolvm, fmt.Sprintf("smolvm %s: %s: agents go on with %s", SmolvmInUse(), err, m.Smolvm.Version), nil)
-		return m.Smolvm, nil
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -513,17 +506,12 @@ func smolvmInUse(goos, home string) bool {
 
 // smolvmLater is what setup says of smolvm on a machine that hasn't used
 // it yet: what an agent's first start in a microVM will do.
-func smolvmLater(ctx context.Context, o Options) string {
-	when := "an agent's first start in a microVM sets it up"
-	if p, err := o.LookPath("smolvm"); err == nil {
-		if out, err := o.Run(ctx, p, "--version"); err == nil && strings.TrimPrefix(strings.TrimSpace(firstLine(string(out))), "smolvm ") == SmolvmInUse() {
-			return fmt.Sprintf("smolvm %s: %s, with the one at %s", SmolvmInUse(), when, p)
-		}
-	}
+func smolvmLater(o Options) string {
+	when := "smolvm " + SmolvmInUse() + ": an agent's first start in a microVM sets it up"
 	if a, ok := o.smolvmAsset(SmolvmInUse()); ok {
-		return fmt.Sprintf("smolvm %s: %s (a %s download)", SmolvmInUse(), when, mb(a.Size))
+		return when + " (a " + mb(a.Size) + " download)"
 	}
-	return "smolvm " + SmolvmInUse() + ": " + when
+	return when
 }
 
 // EnsureHostHarness gets the program of harness name that unisolated agents
@@ -634,7 +622,7 @@ func run(ctx context.Context, o Options, rep *progress.Reporter, install bool) (
 		// it (EnsureSmolvm), as an unisolated agent's harness comes on its
 		// first start. A machine whose agents never use one downloads
 		// nothing for them.
-		rep.Skip(StepSmolvm, smolvmLater(ctx, o), nil)
+		rep.Skip(StepSmolvm, smolvmLater(o), nil)
 	} else if m.Sandbox == SandboxSmolvm {
 		t, err := ensureSmolvm(ctx, o, rep, install)
 		if err != nil {

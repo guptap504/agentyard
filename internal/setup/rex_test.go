@@ -147,9 +147,9 @@ func TestRexBesideTheOneInUse(t *testing.T) {
 	}
 }
 
-// The version in use, chosen by the user or not, wins over their own newer
-// copy; theirs is used while it's that version, or there's nothing else.
-func TestRexNotTheUsersOther(t *testing.T) {
+// agentyard's own copy is used though the user's is the same version, or a
+// newer one; theirs is used while there's nothing else.
+func TestRexIsAgentyardsOwn(t *testing.T) {
 	ctx := context.Background()
 	m, _ := aRex(t, "9.8.7")
 	own := filepath.Join(t.TempDir(), "rex.exe")
@@ -157,8 +157,12 @@ func TestRexNotTheUsersOther(t *testing.T) {
 	own, _ = filepath.EvalSymlinks(own)
 	m.onPath["rex"] = own
 	m.version[own] = "rex " + RexVersion + "\ncommit: x\n"
-	if got, err := EnsureRex(ctx, m.o, m.rep(), RexInUse()); err != nil || got.Source != own {
-		t.Fatalf("theirs is the one in use: %+v %v", got, err)
+	// A home that was set up with theirs.
+	if err := link("windows", m.o.Home, "rex", own); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := EnsureRex(ctx, m.o, m.rep(), RexInUse()); err != nil || got.Source != installedByAgentyard || !m.o.inHome(linkedTarget("windows", m.o.Home, "rex")) {
+		t.Fatalf("theirs is the same version: %+v %v", got, err)
 	}
 	m.version[own] = "rex 9.9.9\ncommit: x\n" // it updated itself
 	for _, kept := range []bool{false, true} {
@@ -167,15 +171,19 @@ func TestRexNotTheUsersOther(t *testing.T) {
 			t.Errorf("kept %v, theirs is newer: %+v %v", kept, got, err)
 		}
 	}
-	if !m.said(progress.Info, StepRex, "Rex 9.9.9 at "+own+" isn't the version agentyard uses ("+RexVersion+")") {
-		t.Errorf("events %+v", m.events)
-	}
 	m2, _ := aRex(t, "9.8.7")
 	m2.onPath["rex"], m2.version[own] = own, "rex 9.9.9\ncommit: x\n"
 	m2.o.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })}
 	if got, err := EnsureRex(ctx, m2.o, m2.rep(), RexInUse()); err != nil || got.Version != "9.9.9" {
 		t.Errorf("offline, theirs is all there is: %+v %v", got, err)
 	}
+	m2.o.HTTP = m.o.HTTP
+	if got, err := EnsureRex(ctx, m2.o, m2.rep(), RexInUse()); err != nil || got.Source != installedByAgentyard {
+		t.Errorf("online again: %+v %v", got, err)
+	}
+	link("windows", m2.o.Home, "rex", own)
+	m2.o.HTTP = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline") })}
+	os.RemoveAll(rexDir(m2.o, RexVersion))
 	harness.Avoid(Rex, "9.9.9")
 	defer harness.Avoid(Rex, "")
 	os.Remove(linkRecord(m2.o.Home, "rex"))

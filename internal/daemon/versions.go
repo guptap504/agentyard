@@ -66,10 +66,10 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			return used
 		},
 		Can: func() map[string]versions.Have {
-			out := map[string]versions.Have{}
-			if man, ok := setup.Load(d.o.Dir); ok {
-				out = d.canHave(man, so, dev)
-			}
+			// Also with a record that's no longer right (a program that was
+			// removed): what this machine can have is the same.
+			man, _ := setup.Load(d.o.Dir)
+			out := d.canHave(man, so, dev)
 			if _, err := browsercheck.Program(); err == nil && setup.BrowserSupported() { // a machine without the app has no use for it
 				_, _, here := setup.BrowserInstalled(d.o.Dir)
 				out[setup.Browser] = versions.Have{Here: here, Free: true}
@@ -272,7 +272,7 @@ func (d *Daemon) canHave(man setup.Manifest, so setup.Options, dev devTools) map
 	levels := []string{spec.IsolationNone}
 	if man.Sandbox == setup.SandboxSmolvm && d.vmTool != nil {
 		levels = append(levels, spec.IsolationVM)
-		out[setup.Smolvm] = versions.Have{Here: man.Smolvm != nil}
+		out[setup.Smolvm] = versions.Have{Here: man.Smolvm != nil && setup.ToolPath(d.o.Dir, setup.Smolvm) != ""}
 	}
 	if man.GVisor.Ready() {
 		levels = append(levels, spec.IsolationGVisor)

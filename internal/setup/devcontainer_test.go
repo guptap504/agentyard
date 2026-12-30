@@ -91,8 +91,8 @@ func devMachine(t *testing.T) (m *machine, files map[string][]byte) {
 		b, err := os.ReadFile(name)
 		return []byte(strings.Replace(string(b), "node ", "v", 1)), err
 	}
-	was := ownNodes
-	ownNodes = nil
+	was := theirNodes
+	theirNodes = nil
 	know := func(name, v, platform, url string) {
 		sum := shaOf(files[url])
 		if name == Devcontainer {
@@ -108,7 +108,7 @@ func devMachine(t *testing.T) (m *machine, files map[string][]byte) {
 		know(Node, v, "linux/arm64", nodeURL(v, "linux/arm64"))
 	}
 	t.Cleanup(func() {
-		ownNodes = was
+		theirNodes = was
 		harness.Use(Devcontainer, "")
 		harness.Use(Node, "")
 	})
@@ -181,20 +181,31 @@ func TestDevcontainerInUseIsTheOneThatRuns(t *testing.T) {
 	harness.Avoid(Devcontainer, "")
 	runs("9.8.7", "98.6.0", "new", "node 98.6.0")
 
-	// The machine's own node is used, whatever its version, unless the user
-	// chose one of agentyard's.
+	// The machine's own node is used only while agentyard's can't be had.
 	own := filepath.Join(t.TempDir(), "node")
 	if err := os.WriteFile(own, []byte("node 99.0.0"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ownNodes = []string{own}
-	if got, err := EnsureDevcontainer(t.Context(), m.o, m.rep()); err != nil || got.Node != own || got.NodeVersion != "" || RunsOwnNode(m.o.Home) {
-		t.Errorf("with a node of its own: %+v %v", got, err)
+	theirNodes = []string{own}
+	if got, err := EnsureDevcontainer(t.Context(), m.o, m.rep()); err != nil || got.NodeVersion != "98.6.0" || !RunsOwnNode(m.o.Home) {
+		t.Errorf("with a node of the machine's too: %+v %v", got, err)
 	}
 	use("9.8.7", "98.6.0")
-	for _, name := range []string{Devcontainer, Node} {
-		harness.Keep(name, true)
-		defer harness.Keep(name, false)
+	runs("9.8.7", "98.6.0", "new", "node 98.6.0")
+	nodes := nodeDirs(m.o.Home)
+	if err := os.Rename(nodes, nodes+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	if node, cli := findCLI(m.o); node != own || cli == "" {
+		t.Errorf("setup finds %q %q", node, cli)
+	}
+	m.events = nil
+	if got, err := EnsureDevcontainer(t.Context(), m.o, m.rep()); err != nil || got.Node != own || got.NodeVersion != "" || RunsOwnNode(m.o.Home) || !m.said(progress.Warn, StepContainer, "agents go on with Node.js at "+own) {
+		t.Errorf("offline, the machine's is all there is: %+v %v", got, err)
+	}
+	os.RemoveAll(nodes) // the download's empty folder
+	if err := os.Rename(nodes+"-away", nodes); err != nil {
+		t.Fatal(err)
 	}
 	runs("9.8.7", "98.6.0", "new", "node 98.6.0")
 

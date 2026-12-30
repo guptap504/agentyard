@@ -126,86 +126,22 @@ func RexProgram(home, version string) string {
 	return p
 }
 
-// ensureRex finds version want of Superlogical's rex (runtime/bin, the PATH,
-// Rex.app), else installs it into runtime/rex-<version>. Without the
-// network another version that's there will do.
+// ensureRex has version want of Superlogical's rex linked (ensureOwn).
 func ensureRex(ctx context.Context, o Options, rep *progress.Reporter, install bool, want string) (*Tool, error) {
-	rep.Begin(StepRex)
-	ours := toolPath(o.GOOS, o.Home, "rex")
-	linked := linkedTarget(o.GOOS, o.Home, "rex")
-	have := rexVersion(ctx, o, ours)
-	if have == want {
-		t := &Tool{Path: ours, Version: have, Source: sourceOf(o.Home, linked)}
-		rep.OK(StepRex, "Rex "+have+" ("+t.Source+")", map[string]any{"path": linked})
-		return t, nil
-	}
-	use := func(target, v, source string) (*Tool, error) {
-		if err := link(o.GOOS, o.Home, "rex", target); err != nil {
-			return nil, err
-		}
-		return &Tool{Path: toolPath(o.GOOS, o.Home, "rex"), Version: v, Source: source}, nil
-	}
-	var found []string
-	if p, err := o.LookPath("rex"); err == nil {
-		found = append(found, p)
-	}
+	theirs := o.onPath("rex")
 	if o.GOOS == "darwin" {
 		for _, d := range o.Apps {
-			found = append(found, rexInApp(filepath.Join(d, "Rex.app")))
+			theirs = append(theirs, rexInApp(filepath.Join(d, "Rex.app")))
 		}
 	}
-	type other struct{ target, version, source string }
-	var others []other
-	if have != "" {
-		others = append(others, other{linked, have, sourceOf(o.Home, linked)})
-	}
-	for _, p := range found {
-		target, err := filepath.EvalSymlinks(p)
-		if err != nil {
-			continue
-		}
-		switch v := rexVersion(ctx, o, target); v {
-		case "":
-			rep.Info(StepRex, p+" isn't Superlogical's Rex (Homebrew's rex is another program): it's left alone", nil)
-		case want:
-			if !install {
-				rep.Info(StepRex, "Rex "+v+" at "+p+": setup will use it", nil)
-				return nil, ErrMissing
-			}
-			t, err := use(target, v, p)
-			if err == nil {
-				rep.OK(StepRex, "Rex "+v+", already installed at "+p, map[string]any{"path": target})
-			}
-			return t, err
-		default:
-			rep.Info(StepRex, fmt.Sprintf("Rex %s at %s isn't the version agentyard uses (%s): it's left as it is, and agentyard uses its own", v, p, want), nil)
-			others = append(others, other{target, v, p})
-		}
-	}
-	if !install {
-		a, ok := o.rexAsset(want)
-		if !ok {
-			return nil, fmt.Errorf("no Rex %s for %s", want, o.platform())
-		}
-		rep.Info(StepRex, fmt.Sprintf("Rex %s will be downloaded from Superlogical (%s)", want, mb(a.Size)), nil)
-		return nil, ErrMissing
-	}
-	bin, err := InstallRex(ctx, o, rep, want)
-	if err != nil {
-		for _, x := range others { // the linked one, else the user's own
-			if harness.Avoided(Rex, x.version) {
-				continue
-			}
-			rep.Warn(StepRex, fmt.Sprintf("Rex %s: %s: agentyard goes on with %s", want, err, x.version), nil)
-			return use(x.target, x.version, x.source)
-		}
-		return nil, err
-	}
-	t, err := use(bin, want, installedByAgentyard)
-	if err == nil {
-		rep.OK(StepRex, "Rex "+want+" installed in "+filepath.Dir(bin), map[string]any{"path": bin})
-	}
-	return t, err
+	return ensureOwn(ctx, o, rep, install, ownTool{
+		name: Rex, label: "Rex", step: StepRex, want: want, asset: o.rexAsset,
+		dir: func(v string) string { return rexDir(o, v) }, goOn: "agentyard goes on",
+		install: func(v string) (string, error) { return InstallRex(ctx, o, rep, v) },
+		version: func(p string) string { return rexVersion(ctx, o, p) },
+		theirs:  theirs,
+		serves:  func(string) bool { return true },
+	})
 }
 
 // installRex downloads version's build into its own folder, unless it's

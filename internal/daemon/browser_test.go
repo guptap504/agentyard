@@ -272,7 +272,7 @@ func TestInstallBrowser(t *testing.T) {
 	if s := find(d.available()); s == nil || s.State != versions.Absent || find(d.HarnessStatus()) != nil {
 		t.Errorf("one that was removed: %+v; here: %+v", s, find(d.HarnessStatus()))
 	}
-	if len(notTheirs(control.MachineInfo{Available: d.available()}).Available) != 0 {
+	if find(notTheirs(control.MachineInfo{Available: d.available()}).Available) != nil {
 		t.Error("another host can have it")
 	}
 	server.downloads()

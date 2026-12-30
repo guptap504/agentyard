@@ -673,6 +673,7 @@ func Run(ctx context.Context, o Options) error {
 	if d.versions != nil {
 		go d.versions.Run(ctx)
 		go func() { d.keepBrowser(ctx); d.keepAdBlocker(ctx) }()
+		go d.keepOwnTools(ctx)
 		go d.keepFresh(ctx, templates)
 	}
 	if o.Drivers == nil || o.CheckLogins {

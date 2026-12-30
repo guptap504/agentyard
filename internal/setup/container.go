@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 )
 
@@ -184,8 +183,8 @@ const (
 	cliSize = 719172
 )
 
-// NodeVersion is the Node.js agentyard starts with for the CLI, where the
-// machine's own is missing or older than it needs (22.12).
+// NodeVersion is the Node.js agentyard starts with for the CLI, which needs
+// 22.12.
 const NodeVersion = "26.15.1"
 
 var nodeAssets = map[string]asset{
@@ -211,17 +210,10 @@ func nodeOK(ctx context.Context, o Options, path string) bool {
 	return major > 22 || major == 22 && minor >= 12
 }
 
-// ownNode is the machine's own node, if it's new enough for the CLI and the
-// user didn't choose agentyard's (harness.Kept).
-func ownNode(ctx context.Context, o Options) string {
-	if harness.Kept(Node) {
-		return ""
-	}
-	var cands []string
-	if p, err := o.LookPath("node"); err == nil {
-		cands = append(cands, p)
-	}
-	for _, p := range append(cands, ownNodes...) {
+// theirNode is the machine's own node, if it's new enough for the CLI: what
+// runs it until agentyard's is here.
+func theirNode(ctx context.Context, o Options) string {
+	for _, p := range append(o.onPath("node"), theirNodes...) {
 		if fi, err := os.Stat(p); err == nil && !fi.IsDir() && nodeOK(ctx, o, p) {
 			return p
 		}
@@ -229,15 +221,15 @@ func ownNode(ctx context.Context, o Options) string {
 	return ""
 }
 
-// ownNodes is where a node may be besides the PATH.
-var ownNodes = []string{"/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"}
+// theirNodes is where a node may be besides the PATH.
+var theirNodes = []string{"/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"}
 
 // findCLI is node and the devcontainer CLI in use, when they're there.
 func findCLI(o Options) (node, cli string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if node = ownNode(ctx, o); node == "" {
-		if node = nodeBin(o.Home, nodeInUse()); !nodeOK(ctx, o, node) {
+	if node = nodeBin(o.Home, nodeInUse()); !nodeOK(ctx, o, node) {
+		if node = theirNode(ctx, o); node == "" {
 			return "", ""
 		}
 	}
@@ -249,9 +241,9 @@ func findCLI(o Options) (node, cli string) {
 }
 
 // ensureContainer finds the engine and, when there is one, installs the
-// devcontainer CLI (and, if the machine's is missing or too old, Node),
-// as the user. No engine isn't an error: dev containers are one isolation
-// level of several.
+// devcontainer CLI, as the user. Its Node.js comes with the first container
+// (EnsureDevcontainer), or now if the machine has none that will do. No
+// engine isn't an error: dev containers are one isolation level of several.
 func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, install bool) *Container {
 	rep.Begin(StepContainer)
 	if o.GOOS == "windows" {
@@ -273,7 +265,7 @@ func ensureContainer(ctx context.Context, o Options, rep *progress.Reporter, ins
 			rep.Info(StepContainer, "the devcontainer CLI "+devcontainerInUse()+" will be installed into "+cliDirs(o.Home), nil)
 			return c
 		}
-		t, err := ensureDevcontainer(ctx, o, rep)
+		t, err := ensureDevcontainer(ctx, o, rep, theirNode(ctx, o))
 		if err != nil {
 			c.Why, c.Fix = "the devcontainer CLI couldn't be installed: "+err.Error(), "agentyard setup again"
 			rep.Warn(StepContainer, "dev containers: "+c.Why, nil)

@@ -372,7 +372,9 @@ func TestEnsureOnALinuxHostWithoutKVM(t *testing.T) {
 	}
 }
 
-func TestEnsureUsesWhatsThere(t *testing.T) {
+// The user's own smolvm and Rex are used only where agentyard's can't be had
+// (here smolvm has no download, and Rex's is damaged).
+func TestEnsureGoesOnWithWhatsThere(t *testing.T) {
 	testkit.NeedSymlinks(t)
 	m := newMachine(t, true, nil)
 	bin := t.TempDir()
@@ -387,11 +389,11 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// smolvm waits for an agent in a microVM; setup names the one it'll use.
+	// smolvm waits for an agent in a microVM.
 	if man.Sandbox != SandboxSmolvm || man.Smolvm != nil || man.Rex.Version != "1.2.0" {
 		t.Errorf("manifest %+v %+v %+v", man, man.Smolvm, man.Rex)
 	}
-	if !m.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up, with the one at "+smolvm) {
+	if !m.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up") {
 		t.Errorf("events %+v", m.events)
 	}
 	if _, err := os.Lstat(filepath.Join(BinDir(m.o.Home), "smolvm")); err == nil {
@@ -407,19 +409,18 @@ func TestEnsureUsesWhatsThere(t *testing.T) {
 	// From then on setup keeps it ready (a new pin is installed with
 	// setup: this home's VMs need it).
 	m.events = nil
-	if man, err := Ensure(context.Background(), m.o, m.rep()); err != nil || man.Smolvm == nil || !m.said(progress.OK, StepSmolvm, "smolvm "+SmolvmVersion) {
+	if man, err := Ensure(context.Background(), m.o, m.rep()); err != nil || man.Smolvm == nil || !m.said(progress.Warn, StepSmolvm, "agents go on with "+SmolvmVersion) {
 		t.Errorf("setup again: %v %+v %+v", err, man.Smolvm, m.events)
 	}
 
-	// Another smolvm version is left alone and agentyard downloads its own
-	// (here: no release for the platform, so it says so).
+	// Another version of the user's isn't for this version's VMs.
 	m2 := newMachine(t, true, nil)
 	m2.onPath["smolvm"], m2.onPath["rex"] = old, rex
 	m2.version[old], m2.version[rex] = "smolvm 1.30.0\n", "rex 1.2.0\ncommit: def\n"
 	if _, err := Ensure(context.Background(), m2.o, m2.rep()); err != nil || !m2.said(progress.Skip, StepSmolvm, "an agent's first start in a microVM sets it up") {
 		t.Errorf("setup with an old smolvm: %v %+v", err, m2.events)
 	}
-	if _, err := EnsureSmolvm(context.Background(), m2.o, m2.rep()); err == nil || !m2.said(progress.Info, StepSmolvm, "isn't the version agentyard uses") {
+	if _, err := EnsureSmolvm(context.Background(), m2.o, m2.rep()); err == nil || linkedTarget("linux", m2.o.Home, "smolvm") != "" {
 		t.Errorf("old smolvm: %v %+v", err, m2.events)
 	}
 }

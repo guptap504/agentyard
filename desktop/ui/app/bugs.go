@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/crash"
+	"github.com/guptap504/agentyard/internal/report"
 )
 
 // A bug in one part ends that part, not the app:
@@ -117,10 +118,38 @@ func (a *App) broke(part string, err error) (value any, stack []byte) {
 
 // details is what Copy details copies.
 func (a *App) copyDetails(part string, value any, stack []byte) {
-	a.copyText(bugs.Text(a.Core.Info().Version, part, value, stack, time.Now()))
+	a.Copy(bugs.Text(a.Core.Info().Version, part, value, stack, time.Now()))
 }
 
-func (a *App) copyText(text string) {
+// ReportAsk is a report to write: of an error, or of what the user saw.
+type ReportAsk struct {
+	Agent   string // the one it may be about
+	Problem *report.Problem
+}
+
+// ReportProblem opens the report of a problem, nil for one that only the user
+// knows of. Nothing is sent from there but by them.
+func (a *App) ReportProblem(p *report.Problem) {
+	ask := &ReportAsk{Problem: p}
+	if v := a.View.Peek(); v.Kind == Agent {
+		ask.Agent = v.Agent
+	}
+	a.Settings.Set(false) // one dialog at a time
+	a.Report.Set(ask)
+}
+
+// reports is a toast's button that reports p, or for a bug in that very
+// dialog copies it.
+func (a *App) reports(t *ui.Toast, p *report.Problem, copied func()) {
+	if p.Part == bugs.Part("problem") {
+		t.Action, t.OnAction = "Copy details", copied
+		return
+	}
+	t.Action, t.OnAction = "Report…", a.AfterDialogs(*t, func() { a.ReportProblem(p) })
+}
+
+// Copy puts text on the clipboard, window or not.
+func (a *App) Copy(text string) {
 	if a.ctx != nil {
 		a.ctx.WriteClipboard(text)
 		return
@@ -150,8 +179,8 @@ func (a *App) bugToast(title, text, part string, value any, stack []byte, again 
 			return // a pointer moving over what's broken, say
 		}
 	}
-	t := ui.Toast{ID: id, Type: "error", Title: title, Description: text + "\n" + crash.Line(value) + "\n" + a.where(), Timeout: -1,
-		Action: "Copy details", OnAction: func() { a.copyDetails(part, value, stack) }}
+	t := ui.Toast{ID: id, Type: "error", Title: title, Description: text + "\n" + crash.Line(value) + "\n" + a.where(), Timeout: -1}
+	a.reports(&t, report.Panicked(part, value, stack), func() { a.copyDetails(part, value, stack) })
 	if again == nil {
 		delete(a.seconds, id)
 		a.Toast(t)
@@ -166,10 +195,9 @@ func (a *App) LastCrash(trace string) {
 	if trace == "" {
 		return
 	}
-	a.Toast(ui.Toast{ID: "crashed", Type: "warning", Title: "agentyard stopped the last time because of a bug", Description: "Agents went on. " + a.where(), Timeout: -1,
-		Action: "Copy details", OnAction: func() {
-			a.copyText("agentyard " + a.Core.Info().Version + "\n" + trace)
-		}})
+	t := ui.Toast{ID: "crashed", Type: "warning", Title: "agentyard stopped the last time because of a bug", Description: "Agents went on. " + a.where(), Timeout: -1}
+	a.reports(&t, report.Crashed("The app", trace), nil)
+	a.Toast(t)
 }
 
 // Guard runs fn, a part of something shared by several (one feature's
@@ -214,6 +242,7 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 	value, stack := a.broke(name, err)
 	title := name + " hit a bug and stopped."
 	copied := func() { a.copyDetails(name, value, stack) }
+	reported := func() { a.ReportProblem(report.Panicked(name, value, stack)) }
 	note := func() ui.Element {
 		return kit.Note(kit.Bad, icon.TriangleAlert, title, crash.Line(value), func() {
 			if w := a.where(); w != "" {
@@ -221,6 +250,7 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 			}
 			ui.Row().Style(kit.Row, s.Gap(6), s.PaddingTop(4), s.Wrap(true)).Children(func() {
 				kit.Button(kit.Outline, kit.SM, icon.RotateCw, "Try again", again)
+				kit.Button(kit.Ghost, kit.SM, icon.MessageSquareText, "Report…", reported)
 				kit.Button(kit.Ghost, kit.SM, icon.Copy, "Copy details", copied)
 			})
 		})
@@ -241,6 +271,7 @@ func (a *App) fallback(name string, room Room, err error, again func()) {
 				ui.Text(name+" hit a bug").Style(kit.One, s.Shrink(1)).Tooltip(crash.Line(value) + "\n" + a.where())
 			}
 			kit.IconButton(kit.XS, icon.RotateCw, "Try again", "", again)
+			kit.IconButton(kit.XS, icon.MessageSquareText, "Report…", "", reported)
 			kit.IconButton(kit.XS, icon.Copy, "Copy details", "", copied)
 		})
 		if room == RoomIcons {
@@ -329,6 +360,8 @@ func (a *App) Requests(feature string) []Request {
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":
 		return []Request{Asked(a.Settings), Asked(a.ImportSettings)}
+	case "problem":
+		return []Request{Asked(a.Report)}
 	case "editor":
 		return []Request{Asked(a.Recovered)}
 	}

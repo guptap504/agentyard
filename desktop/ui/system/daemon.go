@@ -306,7 +306,8 @@ func (d *daemon) menu() []kit.MenuItem {
 	// The menu bar has the settings too, but off the Mac it hides behind Alt.
 	mods, key := a.Keys.Of(keys.Settings)
 	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Appearance", Items: look},
-		kit.MenuItem{Text: "Settings…", Mods: mods, Key: key, Run: func() { a.Do(keys.Settings) }})
+		kit.MenuItem{Text: "Settings…", Mods: mods, Key: key, Run: func() { a.Do(keys.Settings) }},
+		kit.MenuItem{Text: "Report a problem…", Run: func() { a.ReportProblem(nil) }})
 }
 
 func (d *daemon) commands() []app.Command {

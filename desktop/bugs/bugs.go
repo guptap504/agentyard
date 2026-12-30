@@ -115,8 +115,8 @@ func (l *Log) id(value any, stack []byte) uint64 {
 	var h maphash.Hash
 	h.SetSeed(l.seed)
 	fmt.Fprintf(&h, "%T", value)
-	for _, f := range frames(stack, 6) {
-		h.WriteString(f)
+	for _, f := range crash.Frames(stack, 6) {
+		h.WriteString(f.Func)
 	}
 	return h.Sum64()
 }
@@ -186,35 +186,11 @@ func (l *Log) Fatal() string {
 	return last
 }
 
-// frames are the first n functions of a stack that aren't the runtime's or
-// what caught the panic, the one that panicked first.
-func frames(stack []byte, n int) []string {
-	s := string(stack)
-	// What's above the last "panic(" is the catching.
-	if i := strings.LastIndex(s, "\npanic("); i >= 0 {
-		s = s[i+1:]
-	}
-	var out []string
-	lines := strings.Split(s, "\n")
-	for i := 0; i+1 < len(lines) && len(out) < n; i++ {
-		if strings.HasPrefix(lines[i], "\t") || !strings.HasPrefix(lines[i+1], "\t") {
-			continue
-		}
-		if fn := lines[i]; !strings.HasPrefix(fn, "runtime.") && !strings.HasPrefix(fn, "panic(") {
-			if j := strings.LastIndex(fn, "("); j > 0 { // its arguments
-				fn = fn[:j]
-			}
-			out = append(out, fn)
-		}
-	}
-	return out
-}
-
 // parts name the packages of the app, for "… hit a bug".
 var parts = map[string]string{
 	"activity": "The activity view", "add": "Adding an agent", "agent": "The agent's page", "canvas": "The canvas",
 	"changes": "The changes view", "code": "The editor", "editor": "The editor", "home": "The agents view", "launcher": "The launcher",
-	"machines": "The machines view", "messages": "Messages", "peers": "The peers view", "settings": "Settings", "shell": "The window",
+	"machines": "The machines view", "messages": "Messages", "peers": "The peers view", "problem": "The report", "settings": "Settings", "shell": "The window",
 	"switcher": "The list of agents", "palette": "The palette", "system": "A dialog", "term": "The terminal", "web": "The canvas", "core": "The app's work in the background",
 	"rexattach": "The terminal", "terminal": "The terminal",
 }
@@ -229,7 +205,8 @@ func Part(name string) string {
 
 // PartOf is the part of the app a stack is in, for people.
 func PartOf(stack []byte) string {
-	for _, f := range frames(stack, 60) {
+	for _, x := range crash.Frames(stack, 60) {
+		f := x.Func
 		dir, _, _ := strings.Cut(f[strings.LastIndex(f, "/")+1:], ".")
 		switch dir { // drawing for others
 		case "app", "kit", "forms", "ui", "reactive", "caught", "crash":

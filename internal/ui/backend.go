@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/report"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -33,6 +34,10 @@ type Backend interface {
 	// Log returns audit entries after the given id, oldest first, at most
 	// limit (0: no limit), as sentences for people.
 	Log(ctx context.Context, after int64, limit int) ([]LogLine, error)
+
+	// Report is what's known for a report of a problem; from is "app" or
+	// "cli".
+	Report(ctx context.Context, from string) *report.Facts
 
 	// Agents.
 	Start(ctx context.Context, agents []string) (map[string]string, error) // none: every resident agent

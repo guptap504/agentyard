@@ -347,7 +347,7 @@
       <h2>3. What stays on your machine</h2>
       <ul>
         <li>
-          <strong>Crash notes.</strong> When the app fails, it writes where in its own code to a file in its folder. It sends them nowhere.
+          <strong>Crash notes.</strong> When the app fails, it writes where in its own code to a file in its folder. It sends them nowhere. If you choose <em>Report a problem</em>, it writes an issue for GitHub, takes names, folders, addresses and keys out, and shows you all of it; your browser opens with it filled in, and only you can send it. GitHub issues are public.
         </li>
         <li><strong>The browser's tabs, history, cookies and sign-ins</strong> are kept in <code>~/.agentyard/browser</code>. (Version 0.10.0 kept them in the app's own folder, <code>agentyard/browser</code> in <code>~/Library/Application Support</code> on a Mac, <code>%APPDATA%</code> on Windows and <code>~/.config</code> on Linux. Later ones move them.) agentyard doesn't give them to agents, whose pages have cookies of their own that are gone soon after they last used them. An agent without a sandbox runs as you, though, and can read any file of yours, these included. The pane's menu clears the addresses it suggests. Deleting the folder, with agentyard closed, removes everything, Chromium's own record of pages too.</li>
         <li>

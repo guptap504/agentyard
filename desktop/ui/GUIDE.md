@@ -58,6 +58,7 @@ r.Shots("restart")                 // AGENTYARD_SHOTS=<folder>: light and dark. 
 
 ## Bugs and unsaved text
 - A panic ends its part, not the app: it goes to `bugs.log` in the app's folder and the user is told. `App.Part` shows a fallback in a part's place, `App.Overlay` closes a dialog; the shell puts them around all of a feature's parts. `uitest` fails a test on any panic unless it asks for `CatchBugs`.
+- A failure or a panic can be reported from its message (`a.ReportProblem`, package `problem`): `a.Fail` and `App.Part` do so by themselves. Word an error so that it can be found in the source by its fixed part.
 - Start goroutines with `app.Go` or `app.Act`; in `core` and below with `crash.Go`, `crash.AfterFunc` or, for a loop that must go on, `crash.Keep`. A plain `go` that panics ends the app. Unlock with `defer` where a panic could come between.
 - A dialog's request signal belongs in `App.Requests`, or it can't be opened again after a bug. One that's the feature's own (the question before an agent is removed) goes in the feature's `Asks`: left out, a dialog that breaks leaves it asked for, and it shows over the next dialog (`TestBrokenRemoveIsntAskedStill`).
 - Text the user could lose has a copy in `recovery` (the editor's does). Never log text.

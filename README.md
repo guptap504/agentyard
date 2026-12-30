@@ -39,6 +39,7 @@ You drive it from a native desktop app for macOS, Linux and Windows, or from a c
   & "$env:TEMP\agentyard-setup.exe"
   ```
 
+- **Something wrong?** Help › Report a Problem… writes the issue, with names and keys taken out; you read it and send it. Coding agents can [work from one](docs/reports.md).
 - **Read the [wiki](https://github.com/guptap504/agentyard/wiki)**: [install](https://github.com/guptap504/agentyard/wiki/Install), [quick start](https://github.com/guptap504/agentyard/wiki/Quick-start), [the app](https://github.com/guptap504/agentyard/wiki/The-app), [what's different from the old one](https://github.com/guptap504/agentyard/wiki/Whats-different-from-the-old-app), [isolation](https://github.com/guptap504/agentyard/wiki/Isolation), the [harnesses](https://github.com/guptap504/agentyard/wiki/Harnesses), every [command](https://github.com/guptap504/agentyard/wiki/Command-line) and [setting](https://github.com/guptap504/agentyard/wiki/Configuration), what [works today](https://github.com/guptap504/agentyard/wiki/Status), and [building from source](https://github.com/guptap504/agentyard/wiki/Development).
 - **Write your own app** for the agents on a computer, for a phone, the web or a script: [the client protocol](docs/client-protocol.md), with [a sample](examples/client/main.go).
 - **The site:** [prashgu.pt/agentyard](https://prashgu.pt/agentyard/).

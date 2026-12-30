@@ -145,6 +145,7 @@ Maintenance
   clean [--yes] [--seeds] [--json]   list (or, with --yes, remove) unused templates, build leftovers and removed agents' VMs
   daemon [-S server]                 run the daemon in the foreground (other commands start it on demand)
   daemon restart                     restart the daemon on this build, e.g. after an upgrade (agents keep running)
+  report [project] [-m text]         a problem as a GitHub issue to read and file: versions, errors, the last steps; no names or keys
   version
 
 Hosts (agents on other machines are name@host; see hosts: in mesh.yaml)
@@ -243,6 +244,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 		err = runEvents(ctx, rest, env)
 	case "log":
 		err = runLog(ctx, rest, env)
+	case "report":
+		err = runReport(ctx, rest, env)
 	case "rollback":
 		err = runRollback(ctx, rest, env)
 	case "build":

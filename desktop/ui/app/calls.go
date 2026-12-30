@@ -8,6 +8,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/crash"
+	"github.com/guptap504/agentyard/internal/report"
 )
 
 // Every call to core that may take time runs off the main thread, through
@@ -49,12 +50,13 @@ func (a *App) Act(what string, work func() error, then ...func()) {
 // Fail shows that something failed.
 func (a *App) Fail(what string, err error) {
 	c := a.ctx
-	a.Toast(ui.Toast{ID: "act:" + what, Type: "error", Title: what + " failed", Description: err.Error(), Timeout: -1, Action: "Copy",
+	t := ui.Toast{ID: "act:" + what, Type: "error", Title: what + " failed", Description: err.Error(), Timeout: -1, Action: "Copy",
 		OnAction: func() {
 			if c != nil {
 				c.WriteClipboard(what + " failed: " + err.Error())
 			}
-		}})
+		}}
+	a.ToastAsk(t, "Report…", a.AfterDialogs(t, func() { a.ReportProblem(&report.Problem{Part: what, Error: err.Error()}) }))
 }
 
 // Hint says briefly why what was just asked for did nothing.

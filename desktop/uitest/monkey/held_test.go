@@ -46,6 +46,13 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.App.AgentSettings.Set(nil)
 			r.Settle()
 		},
+		"report": func(r *uitest.Rig) {
+			r.App.ReportProblem(nil)
+			r.Settle()
+			r.Fill("What happened?", "x")
+			r.App.Report.Set(nil)
+			r.Settle()
+		},
 		"editor":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Editor); r.Settle(); r.Advance(time.Second) },
 		"canvas":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Canvas); r.Settle(); r.Advance(time.Second) },
 		"find":     func(r *uitest.Rig) { r.Go("web"); r.Press(keys.Find); r.Settle() },

@@ -240,7 +240,7 @@ func (h *Host) menu() *mygo.Menu {
 			{Label: "Quit (agents keep running)", Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }}}}
 	}
 	window := &mygo.MenuItem{Role: mygo.RoleWindowMenu}
-	help := []*mygo.MenuItem{item("Keyboard Shortcuts", keys.Shortcuts)}
+	help := []*mygo.MenuItem{item("Keyboard Shortcuts", keys.Shortcuts), {Label: "Report a Problem…", Click: h.run(func() { a.ReportProblem(nil) })}}
 	if !mac {
 		// The stock Window menu binds Ctrl+W, which deletes a word in every
 		// shell: this one binds nothing.

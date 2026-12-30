@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/report"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -73,6 +74,7 @@ type Mesh struct {
 	Hosts        []ui.Host
 	HostRemovals map[string]ui.HostRemoval // what removing a machine would delete
 	Targets      []ui.SSHTarget
+	DaemonLog    string // agentyardd.log, for a report
 	Lines        []ui.LogLine
 	Mac          *macperm.Status
 	SSH          sshagent.Status
@@ -309,6 +311,21 @@ func (f *Fake) Events(ctx context.Context) (<-chan progress.Event, error) {
 		close(ch)
 	})
 	return ch, nil
+}
+
+// Report is Facts, with the mesh's agents; "Report" can be held.
+func (f *Fake) Report(ctx context.Context, from string) *report.Facts {
+	_ = f.begin(ctx, "Report")
+	s := f.Snapshot(ctx)
+	k := report.Known{Home: "/Users/jane.doe", User: []string{"jane.doe"}}
+	x := &report.Facts{Env: report.Env{Version: "1.0.0", Commit: "0123456789abcdef0123456789abcdef01234567", From: from, OS: "darwin", Arch: "arm64", System: "macOS 27.2", Go: "go1.27.5", Daemon: "running", Agents: len(s.Cards)},
+		Log: report.ParseLog([]byte(f.DaemonLog)), Now: s.At}
+	for _, c := range s.Cards {
+		k.Agents = append(k.Agents, c.Address)
+		x.Agents = append(x.Agents, report.Agent{Address: c.Address, Kind: string(c.Kind), Harness: c.Harness, Remote: c.Host != nil, State: string(c.State), StartError: c.StartError})
+	}
+	x.Scrub = report.NewScrubber(k)
+	return x
 }
 
 func (f *Fake) Log(ctx context.Context, after int64, limit int) ([]ui.LogLine, error) {

@@ -1,0 +1,31 @@
+name: Report a problem
+description: Something doesn't work as it should
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The app can write this for you**, with the versions, the error and what it did before: Help → *Report a Problem…*, or `agentyard report` in a terminal. It takes names and keys out.
+
+        Issues are public: leave out names, addresses and keys.
+  - type: textarea
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What I expected
+  - type: textarea
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    attributes:
+      label: Error
+      description: The message, word for word.
+      render: text
+  - type: textarea
+    attributes:
+      label: Environment
+      description: What `agentyard report` prints under Environment, or agentyard's version and your system.
+    validations:
+      required: true

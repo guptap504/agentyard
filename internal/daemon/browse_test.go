@@ -93,6 +93,8 @@ func TestBrowseInTheApp(t *testing.T) {
 	mine := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "mine") }))
 	defer mine.Close()
 	hangs := make(chan string, 1)
+	gone := make(chan struct{})
+	defer close(gone)
 	app, quit := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
@@ -102,6 +104,8 @@ func TestBrowseInTheApp(t *testing.T) {
 				<-ctx.Done()
 				hangs <- "stopped"
 				return wire.BrowseAnswer{}
+			case "stay": // no answer may overtake the news that the app is gone
+				<-gone
 			case "fail":
 				return wire.BrowseAnswer{Error: "it fell over"}
 			case "get":
@@ -152,7 +156,7 @@ func TestBrowseInTheApp(t *testing.T) {
 	}
 	// The app is closed in the middle of one.
 	time.AfterFunc(50*time.Millisecond, quit)
-	refused("api", wire.MethodBrowserRun, `{"script":"hang"}`, "the agentyard app was closed")
+	refused("api", wire.MethodBrowserRun, `{"script":"stay"}`, "the agentyard app was closed")
 	<-done
 	refused("api", wire.MethodBrowserRead, ``, "no agentyard app with a browser is open")
 }

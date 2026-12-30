@@ -190,7 +190,7 @@ func TestURL(t *testing.T) {
 	big := testFacts(long.String()).Make(Words{Happened: "big", AllEvents: true})
 	before := big.Markdown()
 	u, fit := big.URL("linux")
-	if fit != Shorter || len(u) > maxURL || len(u) < maxURL*3/4 {
+	if n := len(url.QueryEscape(u)); fit != Shorter || n > maxEscaped || n < maxEscaped*3/4 {
 		t.Errorf("a big one is %v, %d long", fit, len(u))
 	}
 	b := block(t, body(u))
@@ -203,7 +203,7 @@ func TestURL(t *testing.T) {
 	if u, fit := big.URL("windows"); fit != Paste || len(u) > maxURLWindows || !strings.Contains(body(u), "paste it here") {
 		t.Errorf("on Windows it's %v, %d long", fit, len(u))
 	}
-	if u, fit := testFacts("").Make(Words{Happened: strings.Repeat("wörds ", 5000)}).URL("darwin"); fit != Paste || len(u) > maxURL {
+	if u, fit := testFacts("").Make(Words{Happened: strings.Repeat("wörds ", 5000)}).URL("darwin"); fit != Paste || !fits(u, "darwin") {
 		t.Errorf("a long story is %v, %d long", fit, len(u))
 	}
 	if n := len(testFacts(strings.Repeat(long.String(), 2)).Make(Words{Happened: strings.Repeat("x", 40000), Steps: strings.Repeat("é", 40000), AllEvents: true}).Issue()); n > maxBody+10 {
@@ -236,7 +236,7 @@ func FuzzLog(f *testing.F) {
 		x := testFacts(string(log))
 		r := x.Make(Words{Happened: happened, Agent: "web", AllEvents: true})
 		_ = r.Issue()
-		if u, _ := r.URL("darwin"); len(u) > maxURL {
+		if u, _ := r.URL("darwin"); !fits(u, "darwin") {
 			t.Errorf("an address of %d", len(u))
 		}
 	})

@@ -296,12 +296,19 @@ func fence(lang, text string) string {
 	return bar + lang + "\n" + text + "\n" + bar
 }
 
-// Limits of an address: GitHub refuses one of more than 8192 bytes, and
-// Windows cuts one it's to open at 2083 without a word.
+// Limits of an address. GitHub sends who isn't signed in to do so first, with
+// the address in that one's, escaped once more: from about 7700 bytes of that
+// on it forgets it without a word, and the report is gone (measured
+// 2026-12-30; signed in, 8192 as it is). Windows cuts an address it's to open
+// at 2083, as quietly.
 const (
-	maxURL        = 7500
+	maxEscaped    = 7000
 	maxURLWindows = 2000
 )
+
+func fits(address, goos string) bool {
+	return len(url.QueryEscape(address)) <= maxEscaped && (goos != "windows" || len(address) <= maxURLWindows)
+}
 
 // maxBody is what GitHub takes in an issue.
 const maxBody = 65000
@@ -320,16 +327,12 @@ const (
 // label: GitHub shows a page that isn't there to those who may not.
 func (r *Report) URL(goos string) (string, Fit) {
 	x := *r
-	most := maxURL
-	if goos == "windows" {
-		most = maxURLWindows
-	}
 	address := ""
-	fits := func() bool {
+	made := func() bool {
 		address = New + "?" + url.Values{"title": {x.Title}, "body": {x.Markdown()}}.Encode()
-		return len(address) <= most
+		return fits(address, goos)
 	}
-	if fits() {
+	if made() {
 		return address, Whole
 	}
 	if goos == "windows" { // what's left would say too little
@@ -346,14 +349,14 @@ func (r *Report) URL(goos string) (string, Fit) {
 		mark("events")
 		i := slices.IndexFunc(x.Events[:max(0, len(x.Events)-5)], func(e Event) bool { return !e.failed() })
 		x.Events = slices.Delete(x.Events, max(i, 0), max(i, 0)+1)
-		if fits() {
+		if made() {
 			return address, Shorter
 		}
 	}
 	for len(x.Frames) > 5 {
 		mark("stack")
 		x.Frames = x.Frames[:len(x.Frames)-1]
-		if fits() {
+		if made() {
 			return address, Shorter
 		}
 	}

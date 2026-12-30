@@ -1127,7 +1127,7 @@ P7 ssh link               deferred until just before Phase 4
 - Harness and toolchains mounted read-only from host folders run at the same speed as on the VM's disk, and each is stored once.
 - OrbStack: faster, shares layers, but one kernel for every agent. Apple `container`: flattens images like smolvm, with no egress or credential support. Keep smolvm.
 
-#### P15: a browser pane with CEF (built on macOS arm64, Windows and Linux; the installed app on Windows by hand and a real GPU under Linux are still to be tried)
+#### P15: a browser pane with CEF (built on macOS arm64, Windows and Linux; released as experimental in 0.10.0; a Windows touchpad's gestures, an Intel Mac and a real GPU under Linux are still to be tried)
 - **Question:** can agentyard show Chromium pages in its own window, from plain Go, with the engine downloaded and updated apart from releases?
 - **Shape that works:** an engine program of ours (Go, `CGO_ENABLED=0`, 5 MB) loads CEF through purego and runs apart from the app. The app shows its pages in a `ui.NativeView`. Struct offsets come from CEF's C headers through clang (`-fdump-record-layouts`), so one generator serves every platform.
 - **Versions:** built for CEF's stable API 14600, the same program ran on 156.0.34 and 156.0.35 with the interface's hash as published. Minimal builds: 105 MB to download on macOS arm64, 342 MB unpacked.

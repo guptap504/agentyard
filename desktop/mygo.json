@@ -15,7 +15,8 @@
     "signCommand": "go run ./packaging sign %1",
     "infoPlist": {
       "CFBundleGetInfoString": "agentyard: coding agents in their own sandboxes, working together",
-      "LSApplicationCategoryType": "public.app-category.developer-tools"
+      "LSApplicationCategoryType": "public.app-category.developer-tools",
+      "NSPrefersDisplaySafeAreaCompatibilityMode": false
     }
   },
   "windows": {

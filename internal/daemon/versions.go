@@ -63,13 +63,20 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			return used
 		},
 		Can: func() map[string]versions.Have {
-			man, ok := setup.Load(d.o.Dir)
-			if !ok {
-				return nil
+			out := map[string]versions.Have{}
+			if man, ok := setup.Load(d.o.Dir); ok {
+				out = d.canHave(man, so, dev)
 			}
-			return d.canHave(man, so, dev)
+			if _, err := browsercheck.Program(); err == nil && setup.BrowserSupported() { // a machine without the app has no use for it
+				_, _, here := setup.BrowserInstalled(d.o.Dir)
+				out[setup.Browser] = versions.Have{Here: here, Free: true}
+			}
+			return out
 		},
 		First: func(ctx context.Context, rep *progress.Reporter, name string) (bool, error) {
+			if name == setup.Browser {
+				return true, d.getBrowser(ctx, rep)
+			}
 			if name != setup.Smolvm {
 				return false, nil
 			}
@@ -82,6 +89,9 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 		Remove: func(ctx context.Context, name string) error {
 			if name == setup.Smolvm {
 				return d.dropSmolvm(ctx, so)
+			}
+			if name == setup.Browser {
+				return d.dropBrowser(ctx, so)
 			}
 			return setup.DropHarness(so, name)
 		},
@@ -350,7 +360,7 @@ func (d *Daemon) onVersions(ctx context.Context, method string, p control.Versio
 	if d.versions == nil {
 		return fmt.Errorf("agentyard on %s isn't set up yet", config.AbbrevPath(filepath.Clean(d.o.Dir), d.o.UserHome))
 	}
-	if p.Harness == setup.Browser { // asking for it doesn't install it
+	if p.Harness == setup.Browser && method != control.MethodInstallVersion { // asking for it doesn't install it
 		if _, _, ok := setup.BrowserInstalled(d.o.Dir); !ok {
 			return errNoBrowserYet
 		}

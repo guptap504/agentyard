@@ -182,6 +182,11 @@ peers:
 			t.Errorf("a version of the browser on b: %v", err)
 		}
 	}
+	for _, f := range []func(context.Context, control.VersionsParams) error{a.d.InstallVersion, a.d.RemoveVersion} {
+		if err := f(ctx, control.VersionsParams{Host: "b", Harness: setup.Browser}); err == nil || !strings.Contains(err.Error(), errNotYourBrowser.Error()) {
+			t.Errorf("the browser on b, ahead: %v", err)
+		}
+	}
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "nowhere"}); err == nil {
 		t.Error("newer versions on a host mesh.yaml doesn't have")
 	}

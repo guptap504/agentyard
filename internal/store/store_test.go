@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -32,6 +33,13 @@ func holds(t *testing.T, dir, text string) {
 		if b, err := os.ReadFile(filepath.Join(dir, f)); err != nil || string(b) != f+" "+text {
 			t.Errorf("%s: %q, %v; want %q", f, b, err, text)
 		}
+	}
+}
+
+// What the command looks for beside itself is all in the copy.
+func TestCopyHasTheBrowser(t *testing.T) {
+	if !slices.Contains(files, "agentyard-browser.dll") || files[len(files)-1] != command {
+		t.Errorf("the copy's files: %q", files)
 	}
 }
 

@@ -646,7 +646,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 	case "machine":
 		mi, err := l.d.Machine(ctx, control.MachineParams{})
 		mi.LoginsOf = l.d.loginsOf(host)
-		return mi, err
+		return notTheirs(mi), err
 	case control.ManageUseLogins:
 		return struct{}{}, l.d.useLogins(host)
 	case control.MethodVersions, control.MethodUseVersion, control.MethodInstallVersion, control.MethodRemoveVersion:
@@ -655,6 +655,9 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, err
 		}
 		vp.Host = ""
+		if vp.Harness == setup.Browser && (p.Method == control.MethodInstallVersion || p.Method == control.MethodRemoveVersion) {
+			return nil, errNotYourBrowser
+		}
 		switch p.Method {
 		case control.MethodUseVersion:
 			return struct{}{}, l.d.UseVersion(ctx, vp)

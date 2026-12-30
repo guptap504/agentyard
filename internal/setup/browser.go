@@ -272,6 +272,25 @@ func loaded(r io.Reader) io.Reader {
 	return io.MultiReader(bytes.NewReader(b), io.LimitReader(r, int64(end)-int64(len(b))))
 }
 
+// DropBrowser removes every version, unless one runs.
+func DropBrowser(ctx context.Context, o Options) error {
+	done, err := oneInstall(ctx, o.Home, Browser)
+	if err != nil {
+		return err
+	}
+	defer done()
+	all := browserDirs(o.Home)
+	if !dirExists(all) {
+		return nil
+	}
+	if used, err := sys.Running(ctx, all); err != nil {
+		return err
+	} else if used {
+		return errors.New("the browser is running: close its pages, and try again a moment later")
+	}
+	return os.RemoveAll(all)
+}
+
 // RemoveBrowsers removes the versions in the home that aren't one of keep,
 // nor what a browser starts with now, nor running.
 func RemoveBrowsers(ctx context.Context, o Options, keep []string) {

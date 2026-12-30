@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -237,5 +238,38 @@ func TestInstallBrowser(t *testing.T) {
 	waitUntil(t, "the chosen one", 20*time.Second, func() bool { _, v, _ := setup.BrowserInstalled(home); return v == "998.0.1" })
 	if got := server.downloads(); got != "998.0.1" {
 		t.Errorf("downloaded %s for it", got)
+	}
+
+	// In the list of what's here, to remove; then of what can be had, to
+	// install before a page is opened.
+	find := func(all []versions.Status) *versions.Status {
+		if i := slices.IndexFunc(all, func(s versions.Status) bool { return s.Harness == setup.Browser }); i >= 0 {
+			return &all[i]
+		}
+		return nil
+	}
+	if s := find(d.HarnessStatus()); s == nil || !s.Removable || find(d.available()) != nil {
+		t.Errorf("one that's here: %+v; to be had: %+v", s, find(d.available()))
+	}
+	theirs := notTheirs(control.MachineInfo{Versions: d.HarnessStatus()})
+	if s := find(theirs.Versions); s == nil || s.Removable {
+		t.Errorf("another host sees %+v", s)
+	}
+	waitUntil(t, "it to be removed", 20*time.Second, func() bool { // the chosen one may still be on its way through
+		return d.RemoveVersion(ctx, control.VersionsParams{Harness: setup.Browser}) == nil
+	})
+	installed("")
+	if s := find(d.available()); s == nil || s.State != versions.Absent || find(d.HarnessStatus()) != nil {
+		t.Errorf("one that was removed: %+v; here: %+v", s, find(d.HarnessStatus()))
+	}
+	if len(notTheirs(control.MachineInfo{Available: d.available()}).Available) != 0 {
+		t.Error("another host can have it")
+	}
+	server.downloads()
+	if err := d.InstallVersion(ctx, control.VersionsParams{Harness: setup.Browser}); err != nil {
+		t.Fatal(err)
+	}
+	if _, v, ok := setup.BrowserInstalled(home); !ok || server.downloads() == "" {
+		t.Errorf("installed ahead: %s, %v", v, ok)
 	}
 }

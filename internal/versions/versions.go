@@ -873,13 +873,13 @@ func (m *Manager) Last(name string) string {
 // Status is each harness's that this machine's agents have, and what the
 // user installed ahead of them.
 func (m *Manager) Status() []Status {
-	used := m.c.Agents()
+	used, can := m.c.Agents(), m.can()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := statuses(m.recs, used, func(name string) bool { return m.doing == name || m.asked[name] != nil || m.getting[name] != "" })
 	for i := range out {
 		_, has := used[out[i].Harness]
-		out[i].Removable, out[i].Doing = !has, m.getting[out[i].Harness]
+		out[i].Removable, out[i].Doing = !has || can[out[i].Harness].Free, m.getting[out[i].Harness]
 	}
 	return out
 }

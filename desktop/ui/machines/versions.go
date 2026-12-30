@@ -187,7 +187,7 @@ func (f *feature) moreList(host string, m *forms.Machine, more func() []versions
 			}
 			ui.Text(func() string { return job.text(v) }).Role(ui.RoleStatus).Style(kit.Muted, kit.Grow, s.MinWidth(120), s.Margin(7, 0, 0, 0), s.MaxLines(4)).Selectable()
 			if v.State == versions.Absent || v.Removable {
-				do, tip := "Install", "Downloads and checks it now, so a first agent starts sooner, and keeps it up to date. What goes inside a sandbox is still made at that agent's first start."
+				do, tip := "Install", "Downloads and checks it now, so it's here when it's first needed, and keeps it up to date. What goes inside a sandbox is still made at that agent's first start."
 				if v.Removable {
 					do, tip = "Keep ready", "Keeps it up to date though no agent uses it, so the next one starts sooner."
 				}

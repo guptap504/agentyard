@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -37,10 +38,11 @@ type Package struct {
 // agentyard home it works on.
 func Dir(userHome string) string { return filepath.Join(userHome, ".agentyard", "app") }
 
-// files are the copy's: the command, and the builds of it for VMs and Linux
-// machines, which it looks for beside itself. The command is the last, so
-// that one that's new finds the others new.
+// files are the copy's: the command, and what it looks for beside itself, the
+// builds of it for VMs and Linux machines and the browser's program. The
+// command is the last, so that one that's new finds the others new.
 var files = []string{
+	browsercheck.Library,
 	filepath.Join("linux-amd64", "agentyard"),
 	filepath.Join("linux-arm64", "agentyard"),
 	command,

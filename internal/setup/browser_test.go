@@ -309,4 +309,31 @@ func TestRemoveBrowsers(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("%q are left, want %q", got, want)
 	}
+	if runtime.GOOS != "windows" {
+		if err := DropBrowser(t.Context(), o); err == nil || !strings.Contains(err.Error(), "is running") || !dirExists(browserDir(o.Home, "1.0.1")) {
+			t.Errorf("dropped while it runs: %v", err)
+		}
+	}
+}
+
+func TestDropBrowser(t *testing.T) {
+	o := Options{Home: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(browserDir(o.Home, "1.0.0"), browsercheck.Framework), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pages := filepath.Join(o.Home, "browser", "tabs.json") // the user's
+	os.MkdirAll(filepath.Dir(pages), 0o755)
+	os.WriteFile(pages, nil, 0o600)
+	if err := PassBrowser(browserDir(o.Home, "1.0.0")); err != nil {
+		t.Fatal(err)
+	}
+	if err := DropBrowser(t.Context(), o); err != nil {
+		t.Fatal(err)
+	}
+	if _, v, ok := BrowserInstalled(o.Home); ok {
+		t.Errorf("%s is still here", v)
+	}
+	if !fileExists(pages) {
+		t.Error("the user's pages went with it")
+	}
 }

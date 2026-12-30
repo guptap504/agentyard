@@ -50,7 +50,7 @@ func Program() (string, error) {
 	}
 	name := program
 	if runtime.GOOS == "windows" {
-		name += library
+		name = Library
 	}
 	self, err := os.Executable()
 	if err != nil {
@@ -70,6 +70,9 @@ func Program() (string, error) {
 // needs a program of CEF's own, bootstrap.exe, to start it: that one loads the
 // library of its own name beside it, and Chromium from there too.
 const library = ".dll"
+
+// Library is the engine program's file on Windows.
+const Library = program + library
 
 // Start is what to run for the engine program with the Chromium in framework.
 // It's program itself, or on Windows a copy of bootstrap.exe beside a copy of

@@ -1,8 +1,9 @@
 # test.ps1 -Old A.msix -New B.msix -Agent DIR: the Microsoft Store's package on
 # a real Windows. It installs A, starts the app, the command and an agent
-# without isolation, updates to B, which has a higher version, uninstalls it,
-# and does it again with agentyard's data deleted. DIR has the claude.exe of
-# standin/, which stands in for Claude Code.
+# without isolation, installs the browser and has the agent open a page in it,
+# updates to B, which has a higher version, uninstalls it, and does it again with
+# agentyard's data deleted. DIR has the claude.exe of standin/, which stands in
+# for Claude Code.
 #
 # Only on a computer that's thrown away, as GitHub's: it trusts a certificate
 # made here (which takes an administrator), and uses the user's own home,
@@ -41,6 +42,12 @@ function Daemon { Pids 'agentyard.exe' $yard ' daemon\s*$' }
 function App { Pids 'agentyard-gui.exe' "$env:ProgramFiles\WindowsApps" '' }
 function Version([string]$exe) { try { "$(& $exe version)" -replace '^agentyard\s+', '' } catch { '' } }
 function Open-App { Start-Process "shell:AppsFolder\$((Get-AppxPackage $name).PackageFamilyName)!App" }
+# What the agent reads on a page that it opens in the app's browser.
+function Browse {
+  Remove-Item "$noted\page" -ErrorAction SilentlyContinue
+  Set-Content "$noted\open" 'x'
+  if (Wait-For { Test-Path "$noted\page" } 150) { Get-Content -Raw "$noted\page" } else { 'no answer' }
+}
 function Start-Agent {
   New-Item -ItemType Directory -Force "$tmp\proj", $yard | Out-Null
   Set-Content "$yard\mesh.yaml" "version: 1`nprojects:`n  proj:`n    path: '$tmp\proj'`n    isolation: none`n    auth: {claude: {api_key: 'env:AGENTYARD_TEST_KEY'}}"
@@ -75,6 +82,7 @@ try {
   Check 'the command is on the PATH' ((Test-Path $alias) -and (Get-Command agentyard.exe).Source -eq $alias)
   $v1 = Version $alias
   Check "which runs: $v1" ($v1 -and (Test-Path $copy) -and (Version $copy) -eq $v1)
+  Check "the browser's program is with it" (Test-Path "$yard\app\agentyard-browser.dll")
   & $alias no-such-command | Out-Null
   Check 'and gives its exit code' ($LASTEXITCODE -ne 0)
 
@@ -89,6 +97,13 @@ try {
   Check 'and stays' (App)
   Check 'with the daemon that ran' ((Daemon) -eq $daemonPid)
 
+  # The browser: downloaded, checked, and showing an agent's page in the app.
+  & "$Agent\claude.exe" browser
+  Check 'the browser installs' ($LASTEXITCODE -eq 0)
+  $page = Browse
+  Check 'and the app opens a page in it' ($page -match 'six times seven is 42')
+  if ($page -notmatch 'six times seven is 42') { $page }
+
   Add-AppxPackage "$tmp\new.msix" -ForceApplicationShutdown
   $second = Get-AppxPackage $name
   Check "updated: $($second.Version)" ([version]$second.Version -gt [version]$first.Version)
@@ -100,6 +115,9 @@ try {
   $v2 = Version $copy
   Check "at the same path: $v2" ($v2 -and $v2 -ne $v1 -and (Version $alias) -eq $v2)
   Check 'the agent runs on' ((Agents) -eq $agentPid)
+  $page = Browse
+  Check 'the browser opens a page in the new version' ($page -match 'six times seven is 42')
+  if ($page -notmatch 'six times seven is 42') { $page }
 
   Remove-AppxPackage $second.PackageFullName
   Check 'uninstalled: the app is closed, the command gone' ((Wait-For { -not (App) } 30) -and -not (Test-Path $alias))

@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 // browserRoom is the disk space that installing the browser needs: up to 320
@@ -58,6 +60,29 @@ func (d *Daemon) getBrowser(ctx context.Context, rep *progress.Reporter) error {
 	}
 	return err
 }
+
+// dropBrowser removes the browser's engine. The user's pages, and what they
+// keep, aren't with it and stay.
+func (d *Daemon) dropBrowser(ctx context.Context, so setup.Options) error {
+	if !d.browser.TryLock() {
+		return errors.New("the browser is being installed: try again once that's done")
+	}
+	defer d.browser.Unlock()
+	return setup.DropBrowser(ctx, so)
+}
+
+// notTheirs is mi for another host: this machine's browser is for whoever
+// sits at it, so nobody else installs or removes it.
+func notTheirs(mi control.MachineInfo) control.MachineInfo {
+	is := func(s versions.Status) bool { return s.Harness == setup.Browser }
+	mi.Available = slices.DeleteFunc(mi.Available, is)
+	if i := slices.IndexFunc(mi.Versions, is); i >= 0 {
+		mi.Versions[i].Removable = false
+	}
+	return mi
+}
+
+var errNotYourBrowser = errors.New("a machine's browser is installed and removed in its own agentyard app")
 
 // keepBrowser gets the version of an installed browser that the user chose,
 // if that one isn't here any more.

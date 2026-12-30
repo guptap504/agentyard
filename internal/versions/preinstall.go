@@ -15,6 +15,7 @@ import (
 type Have struct {
 	Here  bool // it's installed
 	Setup bool // setup installs it, so it's not the user's to remove
+	Free  bool // no agent needs it: it's the user's to remove whenever it's here
 }
 
 // used are what's looked after here: what this machine's agents have, and
@@ -139,17 +140,18 @@ func (m *Manager) getNow(ctx context.Context, t Tool) error {
 	return m.Get(ctx, t.Name, rep)
 }
 
-// Remove takes name, which no agent uses, off this machine.
+// Remove takes name, which no agent needs, off this machine.
 func (m *Manager) Remove(ctx context.Context, name string) error {
 	t, ok := get(name)
 	if !ok || m.c.Remove == nil {
 		return fmt.Errorf("there's no %q to remove", name)
 	}
 	name = t.Name
-	if _, used := m.c.Agents()[name]; used {
+	can := m.can()[name]
+	if _, used := m.c.Agents()[name]; used && !can.Free {
 		return fmt.Errorf("an agent on this computer uses %s", t.Label)
 	}
-	if m.can()[name].Setup {
+	if can.Setup {
 		return errors.New(t.Label + " came with agentyard's setup here")
 	}
 	m.mu.Lock()

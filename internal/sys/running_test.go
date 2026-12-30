@@ -50,6 +50,8 @@ func TestRunning(t *testing.T) {
 	if _, err := os.Stat(bin); err != nil {
 		t.Error("looking moved the folder:", err)
 	}
+	dir = filepath.Join(dir, "gone")
+	is(false)
 }
 
 func TestRunningChild(t *testing.T) {

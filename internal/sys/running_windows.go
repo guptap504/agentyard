@@ -13,6 +13,9 @@ import (
 // write to a program or a library that's in use. (Its folder can be renamed.)
 func Running(ctx context.Context, dir string) (used bool, err error) {
 	err = filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) && ctx.Err() == nil {
+			return nil // nothing runs in a folder that isn't there
+		}
 		if err != nil || ctx.Err() != nil {
 			return errors.Join(err, ctx.Err())
 		}

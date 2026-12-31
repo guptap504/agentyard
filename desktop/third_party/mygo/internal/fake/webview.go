@@ -115,7 +115,7 @@ func (s *Surface) Press(x, y float64) *WebView {
 
 func (v *WebView) Focus() {
 	v.mu.Lock()
-	v.Focused = true
+	v.Focused = v.Shown // out of the window it can't have it (agentyard)
 	v.mu.Unlock()
 }
 

@@ -22,9 +22,17 @@ func TestPageKeyboardFollowsFocus(t *testing.T) {
 	var win *mygo.Window
 	var field *ui.TextInputElement
 	open := ui.NewSignal(false)
-	show := ui.NewSignal(false)
+	show, hidden := ui.NewSignal(false), ui.NewSignal(false)
+	var web ui.Element
+	back := false
 	onMain(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{Width: 400, Height: 300, Content: ui.View(func() {
+			ui.AfterFrame(func() {
+				if back {
+					back = false
+					web.Focus()
+				}
+			})
 			ui.Column().Children(func() {
 				ui.DynamicOn(show.Get, func(on bool) {
 					if on {
@@ -33,7 +41,7 @@ func TestPageKeyboardFollowsFocus(t *testing.T) {
 							t.Error(err)
 							return
 						}
-						ui.WebView(v).Style(s.Height(200), s.Width(300))
+						web = ui.WebView(v).Hidden(hidden.Get).Style(s.Height(200), s.Width(300))
 					}
 				})
 				field = ui.TextInput(ui.NewSignal(""))
@@ -78,4 +86,16 @@ func TestPageKeyboardFollowsFocus(t *testing.T) {
 	has(true, "after the dialog")
 	onMain(func() { win.Update(func() { field.Focus() }) })
 	has(false, "the field has the focus")
+	onMain(func() { win.Update(func() { web.Focus() }) })
+	has(true, "given the focus")
+	onMain(func() { win.Update(func() { hidden.Set(true) }) })
+	has(false, "hidden")
+	// In the frame that shows it again, before the page is back in the window.
+	onMain(func() { win.Update(func() { hidden.Set(false); back = true }) })
+	has(true, "given the focus as it's shown again")
+	// Left and shown again with nothing else focused meanwhile.
+	onMain(func() { win.Update(func() { hidden.Set(true) }) })
+	has(false, "hidden again")
+	onMain(func() { win.Update(func() { hidden.Set(false); back = true }) })
+	has(true, "shown again, for the second time")
 }

@@ -54,52 +54,34 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 	})
 }
 
-// views are the two app-wide views that have news, and the menu, which has
-// all of them.
+// views is the app's menu, which has every view. It says how many tasks wait
+// for the user, and else, with a dot, that there are new results.
 func (sh *Shell) views() {
 	a := sh.a
+	held := func() int { return len(app.Held(a.Snap.Get())) }
 	ui.Row().Role(ui.RoleNavigation).Label("Views").Style(kit.Row, s.NoShrink(true), s.Gap(2)).Children(func() {
 		ui.Box().Style(s.Width(1), s.Height(20), s.Margin(0, 4), s.Background(kit.Hairline))
-		for _, v := range []struct {
-			kind       app.Kind
-			icon       *ui.SVG
-			label, tip string
-			key        keys.Action
-		}{
-			{app.Results, icon.Result, "Results", "What your agents published: reports, pages, pictures, files", keys.ViewResults},
-			{app.Messages, icon.Messages, "Messages", "Tasks between agents, and those held for you", keys.ViewMessages},
-		} {
-			on := func() bool { return a.View.Get().Kind == v.kind }
-			b := ui.ButtonBase().Label(func() string {
-				if n := a.NewResults(); v.kind == app.Results && n > 0 {
-					return v.label + ", " + strconv.Itoa(n) + " new"
-				}
-				return v.label
-			}).Checked(on).OnClick(func() { a.Do(v.key) }).
-				Style(kit.Row, s.Justify(s.Center), s.Height(28), s.Gap(4), s.Radius(8), kit.Muted, s.Dynamic(func() s.Attr {
-					if w := sh.head.Size().Get().Width; w > 0 && w < 560 {
-						return s.Of(s.MinWidth(24), s.Padding(0, 4))
-					}
-					return s.Of(s.MinWidth(28), s.Padding(0, 6))
-				}),
-					s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(kit.Accent), s.TextColor(s.Palette.Text))).Children(func() {
-				ui.Icon(v.icon).Style(kit.I16)
-				switch v.kind {
-				case app.Messages:
-					ui.DynamicOn(func() int { return len(app.Held(a.Snap.Get())) }, func(n int) {
-						if n > 0 {
-							kit.Count(strconv.Itoa(n), true)
-						}
-					})
-				case app.Results: // only a dot: it asks nothing of the user, and the header is narrow
-					ui.Show(func() bool { return a.NewResults() > 0 }, func() {
-						kit.Dot(7, kit.Sky).Style(s.Position(s.Absolute), s.Top(3), s.Right(3))
-					})
+		b := ui.ButtonBase().Label("Menu").Description(func() string {
+			switch n := held(); {
+			case n > 0:
+				return kit.Plural(n, "task") + " waiting for you"
+			case a.NewResults() > 0:
+				return kit.Plural(a.NewResults(), "new result")
+			}
+			return ""
+		}).Menu(kit.Menu(a.AppMenu)).
+			Style(kit.Row, s.Justify(s.Center), s.Height(28), s.MinWidth(28), s.Padding(0, 6), s.Gap(4), s.Radius(8), kit.Muted, s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text))).Children(func() {
+			ui.Icon(icon.Menu).Style(kit.I16)
+			ui.DynamicOn(held, func(n int) {
+				if n > 0 {
+					kit.Count(strconv.Itoa(n), true)
 				}
 			})
-			kit.Tip(b, v.label+" · "+v.tip, a.Keys.Label(v.key))
-		}
-		kit.IconButton(kit.SM, icon.Menu, "Menu", "", func() {}).Menu(kit.Menu(a.AppMenu))
+			ui.Show(func() bool { return held() == 0 && a.NewResults() > 0 }, func() {
+				kit.Dot(7, kit.Sky).Style(s.Position(s.Absolute), s.Top(3), s.Right(3))
+			})
+		})
+		kit.Tip(b, "Menu", "")
 	})
 }
 

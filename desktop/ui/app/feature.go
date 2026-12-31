@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"slices"
 	"strconv"
 
@@ -162,6 +163,12 @@ func (a *App) AppMenu() []kit.MenuItem {
 	for _, v := range AppViews {
 		it := a.MenuItem(v.Title, v.Key)
 		it.Checked = v.Kind == at
+		if n := len(Held(a.Snap.Peek())); v.Kind == Messages && n > 0 {
+			it.Text += fmt.Sprintf(" (%d waiting for you)", n)
+		}
+		if n := ui.Untrack(a.NewResults); v.Kind == Results && n > 0 {
+			it.Text += fmt.Sprintf(" (%d new)", n)
+		}
 		it.Run = func() { a.Show(View{Kind: v.Kind}) } // not Do, which leaves the one that's on screen
 		out = append(out, it)
 	}

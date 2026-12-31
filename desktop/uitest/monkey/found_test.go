@@ -149,7 +149,7 @@ func TestToastsLeaveSend(t *testing.T) {
 	for _, z := range sizes {
 		r := uitest.New(t, uitest.Options{Width: z[0], Height: z[1]})
 		r.App.Toast(ui.Toast{Type: "error", Title: strings.Repeat("a\n", 100), Description: long, Timeout: -1})
-		r.Click("Messages")
+		r.Press(keys.ViewMessages)
 		r.Fill("New message", "hello")
 		r.Settle()
 		r.Advance(time.Second)
@@ -256,7 +256,7 @@ func TestToastsInALowWindow(t *testing.T) {
 // Any text can be pasted into a search.
 func TestLongSearchInMessages(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Width: 900, Height: 460, TitleBar: uitest.WindowsBar})
-	r.Click("Messages")
+	r.Press(keys.ViewMessages)
 	r.Focus("Search messages")
 	r.Type(strings.Repeat("no such text ", 500))
 	r.Advance(time.Second)
@@ -392,7 +392,7 @@ func TestLongErrorInMessages(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Width: 760, Height: 460, TitleBar: uitest.MacBar})
 	r.Daemon.Fail("Snapshot", errors.New(strings.Repeat("a very long reason ", 60)))
 	r.Refresh()
-	r.Click("Messages")
+	r.Press(keys.ViewMessages)
 	clean(t, r, "Messages")
 }
 
@@ -774,7 +774,7 @@ func TestStopDialogFitsLongNames(t *testing.T) {
 // window. It has three lines, and all of it in its tooltip and its copy.
 func TestUnsentMessageFitsAShortWindow(t *testing.T) {
 	r := rig(t, 900, 460, nil)
-	r.Click("Messages")
+	r.Press(keys.ViewMessages)
 	r.Settle()
 	r.Daemon.Fail("Send", errors.New(strings.Repeat("a very long reason ", 60)))
 	r.Fill("New message", "hello")

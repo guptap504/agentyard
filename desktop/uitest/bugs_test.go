@@ -265,7 +265,7 @@ func TestBrokenDialog(t *testing.T) {
 			r.Press(keys.Palette)
 			r.Has("Buggy command")
 			r.Press(keys.Palette)
-			r.Click("Messages")
+			r.Press(keys.ViewMessages)
 			if r.App.View.Peek().Kind != app.Messages {
 				t.Error("the click went nowhere")
 			}

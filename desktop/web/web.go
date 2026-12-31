@@ -92,7 +92,7 @@ func (m *maker) open(o app.WebOptions) (app.Web, error) {
 	})
 	p.OnDidFailLoad(func(e *mygo.LoadError) { o.OnGone(e.Error()) })
 	p.OnRenderProcessGone(func(why string) { o.OnGone(why) })
-	return &page{m, v}, nil
+	return &page{m: m, v: v}, nil
 }
 
 // noPickers takes away Chromium's own file dialogs, a way to files that no
@@ -156,12 +156,31 @@ func Of(w app.Web) *mygo.WebView { return w.(*page).v }
 
 // page is an app.Web.
 type page struct {
-	m *maker
-	v *mygo.WebView
+	m  *maker
+	v  *mygo.WebView
+	el ui.Element // that shows it; the main thread's
 }
 
-func (p *page) View()  { ui.WebView(p.v).Style(s.Grow(1), kit.Wide, s.MinHeight(0)) }
-func (p *page) Focus() { p.v.Focus() }
+func (p *page) View() {
+	el := ui.WebView(p.v).Style(s.Grow(1), kit.Wide, s.MinHeight(0))
+	p.el = el
+	ui.OnCleanup(func() {
+		if p.el == el {
+			p.el = ui.Element{}
+		}
+	})
+}
+
+// Focus moves the focus to the page's element, which gives the page the
+// keyboard once it's on screen, and again after a dialog over it. An element
+// that has the focus already moves nothing: the page may still have lost the
+// keyboard.
+func (p *page) Focus() {
+	if p.el.Valid() {
+		p.el.Focus(ui.FocusOptions{NoRing: true})
+	}
+	p.v.Focus()
+}
 
 // Send fails only for a page that's gone, which OnGone tells.
 func (p *page) Send(name string, value any) { _ = toPage.EmitPage(p.v.Page(), message{name, value}) }

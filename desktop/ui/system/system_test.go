@@ -2,6 +2,7 @@ package system_test
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -69,7 +70,13 @@ func TestMenu(t *testing.T) {
 	}
 	for _, v := range app.AppViews {
 		for range 2 { // again: it stays there
-			pick(v.Title)
+			title := v.Title
+			if n := r.App.NewResults(); v.Kind == app.Results && n > 0 {
+				title += fmt.Sprintf(" (%d new)", n)
+			} else if v.Kind == app.Messages {
+				title += " (2 waiting for you)"
+			}
+			pick(title)
 			if got := r.App.View.Peek().Kind; got != v.Kind {
 				t.Errorf("%s shows %s", v.Title, got)
 			}

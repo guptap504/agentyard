@@ -171,9 +171,8 @@ type webViews struct {
 	placed []platform.WebViewPlacement
 	shown  []*webElem
 	// paged is set while a page that has the keyboard moves the focus to
-	// its element, and took once a page let go of the keyboard for
-	// something else (focusMoved, agentyard).
-	paged, took bool
+	// its element (focusMoved, agentyard).
+	paged bool
 }
 
 // webElem is an element showing a web view.
@@ -189,6 +188,9 @@ type webElem struct {
 	// faded says an element around it, or it, faded out whole in the
 	// frame that painted it last, which painted no hole.
 	faded bool
+	// wants is set from the focus coming to it until its page has the
+	// keyboard, which waits for the page to be on screen (give, agentyard).
+	wants bool
 }
 
 // fader hears of an element faded out whole, which paints nothing of
@@ -230,12 +232,16 @@ func (e *engine) webs() *webViews {
 
 // focusMoved has the keyboard follow the focus (agentyard): a page that has
 // it lets go when something else takes the focus, as a dialog over it does,
-// and gets it back when the focus comes back to its element. Without this
-// the page went on taking the keys, Escape too. A page that took it by a
-// press or a key has it already (paged). It's posted: the platform's own
-// focus events come at once, and the engine is in the middle of moving it.
+// and a page gets it when the focus comes to its element, for the first time
+// or back. Without this the page went on taking the keys, Escape too. A page
+// that took it by a press or a key has it already (paged). It's posted: the
+// platform's own focus events come at once, and the engine is in the middle
+// of moving it.
 func (w *webViews) focusMoved(_, id nodeID) {
 	e := w.e
+	for _, we := range w.elems {
+		we.wants = we.id == id && !w.paged
+	}
 	if id == 0 || w.paged {
 		return
 	}
@@ -246,22 +252,30 @@ func (w *webViews) focusMoved(_, id nodeID) {
 		}
 		if x := e.ext[id]; x != nil {
 			if we, ok := x.widget.(*webElem); ok {
-				if n := w.native(we); n != nil && w.took {
-					w.took = false
-					n.Focus()
-				}
+				w.give(we)
 				return
 			}
 		}
-		if h.takeKeyboard() {
-			w.took = true
-		}
+		h.takeKeyboard()
 	})
+}
+
+// give gives we's page the keyboard it wants, if the page is on screen:
+// place does as it comes there. A view out of the window can't have it, and
+// on macOS asking for it left the keyboard with nothing at all (agentyard).
+func (w *webViews) give(we *webElem) {
+	if !we.wants || !slices.Contains(w.shown, we) {
+		return
+	}
+	if n := w.native(we); n != nil {
+		we.wants = false
+		n.Focus()
+	}
 }
 
 // pageFocus moves the focus to the element of a page that has the keyboard.
 func (w *webViews) pageFocus(id nodeID) {
-	w.paged, w.took = true, false
+	w.paged = true
 	w.e.setFocus(id, false)
 	w.paged = false
 }
@@ -281,6 +295,7 @@ func (w *webViews) show(id nodeID, v NativeWebView) {
 	x.draw = func(p *Painter, r Rect) { w.hole(p, we, r) }
 	x.onTabIn = func(back bool) {
 		if n := w.native(we); n != nil {
+			we.wants = false // it has it, at its first element or its last
 			n.TabInto(back)
 		}
 	}
@@ -484,6 +499,15 @@ func (w *webViews) place() {
 		shown = append(shown, we)
 	}
 	w.shown = shown
+	for _, we := range shown {
+		if we.wants { // the keyboard, now that it's on screen (agentyard)
+			e.host.post(func() {
+				if !e.closed && e.focused == we.id {
+					w.give(we)
+				}
+			})
+		}
+	}
 	e.windowWebViews(list)
 	if !contentChanged && slices.EqualFunc(list, w.placed, samePlacement) {
 		return

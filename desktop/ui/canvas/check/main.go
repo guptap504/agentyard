@@ -256,23 +256,34 @@ func (c *check) run(a *app.App, win *mygo.Window, fake merging, sys *nativetest.
 			c.report("a real key: "+what, until(did), "")
 		}
 	}; keys.Here.Mac {
+		keyboard := func(when string) {
+			c.report("the page has the keyboard "+when, until(func() bool { return hasKeyboard(c.page) }), "")
+		}
+		again := func() {
+			a.Post(func() { a.ShowAgent("web"); a.ShowPane("web", app.Canvas) })
+			until(func() bool { return shown(a) == app.Canvas && a.View.Peek().Agent == "web" })
+		}
+		keyboard("as it opens")
 		press("⌘K opens the palette", ui.Super, "k", 40, a.Palette.Peek)
+		c.report("the palette has the keyboard", until(func() bool { return !hasKeyboard(c.page) }), "")
 		a.Post(func() { a.Palette.Set(false) })
-		time.Sleep(500 * time.Millisecond)
-		press("⌘2 goes to the second tab", ui.Super, "2", 19, func() bool { return shown(a) == "" })
-		a.Post(func() { a.ShowPane("web", app.Canvas) })
-		until(func() bool { return shown(a) == app.Canvas })
-		time.Sleep(300 * time.Millisecond) // the page has the keyboard again
+		keyboard("after the palette")
+		press("⌘1 goes to the first tab", ui.Super, "1", 18, func() bool { return shown(a) == "" })
+		again()
+		keyboard("back from another tab")
 		press("⌘← goes to the tab before", ui.Super, "\uf702", 123, func() bool { return shown(a) == "" })
-		a.Post(func() { a.ShowPane("web", app.Canvas) })
-		until(func() bool { return shown(a) == app.Canvas })
-		time.Sleep(300 * time.Millisecond) // the page has the keyboard again
+		again()
+		keyboard("back again")
+		press("⌘⇧M shows Messages", ui.Super|ui.Shift, "M", 46, func() bool { return a.View.Peek().Kind == app.Messages })
+		again()
+		keyboard("back from another view")
+		press("⌘+ is Excalidraw's zoom", ui.Super, "=", 24, func() bool { return c.eval(`document.querySelector(".reset-zoom-button")?.textContent`) == "110%" })
+		press("⌘0 too", ui.Super, "0", 29, func() bool { return c.eval(`document.querySelector(".reset-zoom-button")?.textContent`) == "100%" })
 		press("⌘F is Excalidraw's own search", ui.Super, "f", 3, func() bool { return c.eval(`!!document.querySelector(".layer-ui__search input")`) == true })
 		c.eval(`(document.querySelector(".layer-ui__search input")?.focus(), 1)`)
 		press("⌘J too, from a text field of the page", ui.Super, "j", 38, func() bool { return a.View.Peek().Agent != "web" })
-		a.Post(func() { a.ShowAgent("web"); a.ShowPane("web", app.Canvas) })
-		until(func() bool { return shown(a) == app.Canvas })
-		time.Sleep(300 * time.Millisecond) // the page has the keyboard again
+		again()
+		keyboard("back from another agent")
 	}
 	time.Sleep(300 * time.Millisecond)
 	// Nothing selected, so that the whole canvas is copied.

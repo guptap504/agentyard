@@ -326,7 +326,7 @@ func TestShotsOfToasts(t *testing.T) {
 	r := rig(t, 1000, 700, nil)
 	r.App.Toast(ui.Toast{ID: "a", Type: "error", Title: "Couldn't save the settings", Description: "The disk is full.", Timeout: -1, Action: "Settings"})
 	r.App.Toast(ui.Toast{ID: "b", Type: "success", Title: "Added and started docs", Timeout: -1, Action: "Show"})
-	r.Click("Messages")
+	r.Press(keys.ViewMessages)
 	r.Advance(time.Second)
 	r.Shots("toasts-messages")
 	r.Resize(800, 480)
@@ -516,7 +516,7 @@ func TestAListsEndIsReached(t *testing.T) {
 			m.Snap.Tasks = append(m.Snap.Tasks, wire.Task{TaskID: fmt.Sprintf("t-%d", 900+i), From: "web", To: "api", Message: fmt.Sprintf("Task number %d", i), Status: "completed", Created: time.Now().Format(time.RFC3339), Updated: time.Now().Format(time.RFC3339)})
 		}
 	})
-	r.Click("Messages")
+	r.Press(keys.ViewMessages)
 	r.Settle()
 	r.Advance(time.Second)
 	last := func() (low ui.Rect) {

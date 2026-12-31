@@ -3,6 +3,7 @@ package core
 // The services the user connected for their agents, on this computer.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/crash"
 )
 
 // Connector is one, with its sign-in's state and who may use it.
@@ -24,7 +26,7 @@ type ConnectorScript struct {
 	Replaces bool // one of the user's of the same name
 }
 
-// Connectors are agentyard's own and the user's.
+// Connectors are those the user added or wrote.
 func (c *Core) Connectors() ([]Connector, error) {
 	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsList})
 	return a.Connectors, err
@@ -81,6 +83,42 @@ func (c *Core) LetUse(name, agent, access string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAccess, Name: name, Agent: agent, Access: connectors.Access(access)})
 }
 
+// Plugins are the connectors people share.
+type Plugins = connectors.Plugins
+
+// Plugins lists them. now looks for newer ones even if that was just done.
+func (c *Core) Plugins(now bool) (Plugins, error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsPlugins, Now: now})
+	if err == nil && a.Plugins == nil {
+		err = errors.New("the daemon didn't list the plugins")
+	}
+	if err != nil {
+		return Plugins{}, err
+	}
+	return *a.Plugins, nil
+}
+
+// ReadPlugin is ReadConnector of a plugin.
+func (c *Core) ReadPlugin(name string) (*ConnectorScript, error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsReview, Name: name})
+	if err != nil {
+		return nil, err
+	}
+	if a.Script == nil || a.Text == nil {
+		return nil, errors.New("the daemon didn't say what's in it")
+	}
+	return &ConnectorScript{Connector: *a.Script, Source: a.Text.Source, Replaces: a.Replaces}, nil
+}
+
+// RestoreConnector makes one the plugin it came from again, as that is now.
+func (c *Core) RestoreConnector(name string) error {
+	x, err := c.ReadPlugin(name)
+	if err != nil {
+		return err
+	}
+	return c.AddConnector(x.Source)
+}
+
 // ReadConnector reads a script, for the user to see what it would do.
 func (c *Core) ReadConnector(path string) (*ConnectorScript, error) {
 	b, err := readSmall(path)
@@ -102,7 +140,96 @@ func (c *Core) AddConnector(source string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAdd, Source: source})
 }
 
-// RemoveConnector removes one of the user's own.
+// Writing one: its text, what's wrong with it, and how a tool of it did.
+type (
+	ConnectorText    = connectors.Script
+	ConnectorProblem = connectors.Problem
+	ConnectorTried   = connectors.Tried
+	ConnectorRequest = connectors.Request
+)
+
+// NewConnector makes one to start from.
+func (c *Core) NewConnector(name string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsNew, Name: name})
+}
+
+// ConnectorText is one's text as it's now.
+func (c *Core) ConnectorText(name string) (ConnectorText, error) {
+	return c.connectorText(control.ConnectorsParams{Action: control.ConnectorsText, Name: name})
+}
+
+// SaveConnector writes it: agents have it from then on.
+func (c *Core) SaveConnector(name, source string) (ConnectorText, error) {
+	return c.connectorText(control.ConnectorsParams{Action: control.ConnectorsSave, Name: name, Source: source})
+}
+
+func (c *Core) connectorText(p control.ConnectorsParams) (ConnectorText, error) {
+	a, err := c.b.Connectors(c.ctx, p)
+	if err == nil && a.Text == nil {
+		err = errors.New("the daemon didn't give the connector's text")
+	}
+	if err != nil {
+		return ConnectorText{}, err
+	}
+	return *a.Text, nil
+}
+
+// CheckedConnector is what a text that isn't saved declares, nil with a
+// Problem, and whether the user is signed in for it.
+type CheckedConnector struct {
+	Script  *connectors.Connector
+	Signed  bool
+	Problem *ConnectorProblem
+}
+
+// CheckConnector reads a text that isn't saved.
+func (c *Core) CheckConnector(name, source string) (CheckedConnector, error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsCheck, Name: name, Source: source})
+	if err == nil && a.Script == nil && a.Problem == nil {
+		err = errors.New("the daemon didn't say what's in it")
+	}
+	return CheckedConnector{Script: a.Script, Signed: a.Signed, Problem: a.Problem}, err
+}
+
+// TryConnector runs a tool of a text that isn't saved, for real.
+func (c *Core) TryConnector(name, source, tool string, input map[string]any) (*ConnectorTried, error) {
+	in, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsTry, Name: name, Source: source, Tool: tool, Input: in})
+	if err == nil && a.Tried == nil {
+		err = errors.New("the daemon didn't say how it went")
+	}
+	return a.Tried, err
+}
+
+// FollowConnector calls changed each time one's text isn't what it was, as
+// when the user saves it in another editor, until stop.
+func (c *Core) FollowConnector(name string, changed func(ConnectorText)) (stop func()) {
+	ctx, cancel := context.WithCancel(c.ctx)
+	go crash.Keep(ctx, func() {
+		var last ConnectorText
+		for first := true; ; {
+			if now, err := c.ConnectorText(name); err == nil && ctx.Err() == nil {
+				if !first && now != last {
+					changed(now)
+				}
+				last, first = now, false
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(followEvery):
+			}
+		}
+	})
+	return cancel
+}
+
+const followEvery = time.Second
+
+// RemoveConnector removes one, and its sign-in.
 func (c *Core) RemoveConnector(name string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsRemove, Name: name})
 }

@@ -37,14 +37,16 @@ type Connector struct {
 	Hosts []string `json:"hosts"` // the only ones it can call
 	Sign  Sign     `json:"sign_in"`
 	Tools []Tool   `json:"tools"`
+	// Setup is Markdown for the user: what they do before it can be used,
+	// such as where a key is made. Agents don't get it.
+	Setup string `json:"setup,omitempty"`
 
 	source string
 }
 
 // Sign is how a service knows the user.
 type Sign struct {
-	Kind string `json:"kind"`           // SignNone, SignKey or SignOAuth
-	Help string `json:"help,omitempty"` // where the user gets the key, or the app's id
+	Kind string `json:"kind"` // SignNone, SignKey or SignOAuth
 
 	// A key goes in this header, after Prefix.
 	Header string `json:"header,omitempty"`
@@ -91,6 +93,7 @@ type Input struct {
 const (
 	maxSource = 256 << 10
 	maxTools  = 40
+	maxSetup  = 20 << 10
 )
 
 var (
@@ -124,13 +127,17 @@ func Load(ctx context.Context, source string) (*Connector, error) {
 	return c, nil
 }
 
+var errName = errors.New("a connector's name is lower case letters, digits and _, up to 31, such as github")
+
 func (c *Connector) check() error {
 	if !nameRE.MatchString(c.Name) {
-		return errors.New("a connector's name is lower case letters, digits and _, up to 31, such as github")
+		return errName
 	}
 	c.Title = cmp.Or(oneLine(c.Title), c.Name)
 	c.About = oneLine(c.About)
-	c.Sign.Help = oneLine(c.Sign.Help)
+	if c.Setup = strings.TrimSpace(c.Setup); len(c.Setup) > maxSetup {
+		return fmt.Errorf("setup is over %d KB", maxSetup>>10)
+	}
 	if len(c.Hosts) == 0 {
 		return errors.New("a connector names the hosts it calls: hosts = { \"api.example.com\" }")
 	}

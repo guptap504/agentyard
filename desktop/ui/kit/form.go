@@ -34,6 +34,14 @@ func TextArea(v *ui.Signal[string], label, placeholder string, rows int) ui.Elem
 		Style(inputLook, s.Padding(8, 10), s.LineHeight(1.43), s.Height(float32(rows)*20+18))
 }
 
+// GrowingField is a field of one line that grows with its text, up to most
+// lines of it.
+func GrowingField(v *ui.Signal[string], label string, most int) *ui.TextAreaElement {
+	in := ui.TextArea(v).Lines(1, most)
+	in.Label(label).Style(inputLook, s.Padding(5, 10), s.LineHeight(1.43), s.MinHeight(0))
+	return in
+}
+
 // SearchField is a text field with a magnifier.
 func SearchField(v *ui.Signal[string], label, placeholder string) ui.Element {
 	return ui.Row().Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(10), s.Background(AccentHalf)).Children(func() {

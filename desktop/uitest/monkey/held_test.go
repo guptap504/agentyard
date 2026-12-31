@@ -2,7 +2,6 @@ package monkey
 
 import (
 	"fmt"
-	"os"
 	"runtime"
 	"testing"
 	"time"
@@ -53,11 +52,19 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.App.Report.Set(nil)
 			r.Settle()
 		},
-		"connectors": func(r *uitest.Rig) {
-			r.App.Connectors.Set(true)
+		"connectors": func(r *uitest.Rig) { // and its editor
+			r.App.Show(app.View{Kind: app.Connectors})
+			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
+			r.Click("Edit Gmail")
+			r.Until("its text", func() bool { return r.HasText("No mistakes found") })
+			r.Click("All connectors")
 			r.Settle()
-			r.Click("Set up Gmail")
-			r.App.Connectors.Set(false)
+		},
+		"connector, in its editor": func(r *uitest.Rig) {
+			r.App.Show(app.View{Kind: app.Connectors})
+			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
+			r.Click("Edit Gmail")
+			r.Until("its text", func() bool { return r.HasText("No mistakes found") })
 			r.Settle()
 		},
 		"editor":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Editor); r.Settle(); r.Advance(time.Second) },
@@ -198,15 +205,9 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 	}
 }
 
-// Known, and not fixed: with two files open in an agent's editor, the one
-// behind the other keeps the window it was last shown in, closed, until it's
-// shown again or closed (macOS, where the app outlives its window). What
-// keeps it is the editor feature's, and wasn't found: the soak's count of
-// closed windows still held is this. AGENTYARD_KNOWN=1 runs it.
-func TestClosedWindowIsHeldByAFileBehindAnother(t *testing.T) {
-	if os.Getenv("AGENTYARD_KNOWN") == "" {
-		t.Skip("a known fault: AGENTYARD_KNOWN=1 shows it")
-	}
+// With two files open in an agent's editor, the one behind the other kept the
+// window it was last shown in.
+func TestClosedWindowIsLetGoByAFileBehindAnother(t *testing.T) {
 	r := uitest.New(t)
 	r.App.ShowPane("web", app.Editor)
 	r.Until("the files", func() bool { return r.HasText("README.md") })

@@ -169,8 +169,7 @@ func TestSoak(t *testing.T) {
 	t.Logf("%d steps, failures: %v", steps, failures)
 	// A call that waits for its answer keeps what asked, a closed window's
 	// too, and the monkey holds answers back: with each given, and what the
-	// app does then done, no closed window may be left. (One known cause is
-	// left: TestClosedWindowIsHeldByAFileBehindAnother.)
+	// app does then done, no closed window may be left.
 	w.g.open()
 	_ = guard(w.settle)
 	left := held()

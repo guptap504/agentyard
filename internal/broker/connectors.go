@@ -47,7 +47,7 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 	if err := d.Decode(&p); err != nil {
 		return nil, toolErr("invalid arguments: %v", strings.TrimPrefix(err.Error(), "json: "))
 	}
-	call, err := b.connectors.Check(caller, connectors.Call{Connector: p.Connector, Tool: p.Tool, Input: p.Input})
+	call, err := b.connectors.May(caller, connectors.Call{Connector: p.Connector, Tool: p.Tool, Input: p.Input})
 	if err == nil && call.Asks {
 		err = b.connectors.Signed(ctx, call)
 	}
@@ -156,7 +156,7 @@ func (b *Broker) useApproved(ctx context.Context, caller string, raw json.RawMes
 	if err := json.Unmarshal(raw, &call); err != nil || call.Script == "" {
 		return nil, toolErr("what was approved can't be read, so nothing was done")
 	}
-	call, err := b.connectors.Check(caller, call)
+	call, err := b.connectors.May(caller, call)
 	if err != nil {
 		return nil, toolErr("%v", err)
 	}

@@ -2,9 +2,6 @@ package connectors
 
 import (
 	"context"
-	"crypto/sha256"
-	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,9 +17,6 @@ import (
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
-//go:embed builtin/*.lua
-var builtin embed.FS
-
 // Access is what an agent may do with a connector.
 type Access string
 
@@ -34,16 +28,16 @@ const (
 	Write Access = "write" // all of it
 )
 
-// Set is this machine's connectors: agentyard's own, and the user's in
-// <home>/connectors.
+// Set is this machine's connectors: the scripts in <home>/connectors.
 type Set struct {
 	home   string
 	client *http.Client
 
-	renew   sync.Mutex // held while a sign-in is renewed, before mu
-	mu      sync.Mutex
-	signing map[string]*signing
-	parsed  map[string]*Connector // by the hash of the source
+	renew    sync.Mutex // held while a sign-in is renewed, before mu
+	mu       sync.Mutex
+	fetching sync.Mutex // held while the plugins are got
+	signing  map[string]*signing
+	parsed   map[string]*Connector // by the hash of the source
 }
 
 // Open is the set of an agentyard home.
@@ -54,7 +48,7 @@ func Open(home string) *Set {
 // Info is a connector as the user sees it.
 type Info struct {
 	Connector
-	Own     bool              `json:"own,omitempty"`     // the user added it
+	Origin
 	Broken  string            `json:"broken,omitempty"`  // why it can't be used; then only Name is known
 	Signed  bool              `json:"signed,omitempty"`  // or it needs no sign-in
 	App     bool              `json:"app,omitempty"`     // the client ID is known from the last time
@@ -69,8 +63,7 @@ func errNone(name string) error { return fmt.Errorf("there's no connector %q", n
 
 // parse is Load, once for each script.
 func (s *Set) parse(source string) (*Connector, error) {
-	sum := sha256.Sum256([]byte(source))
-	k := hex.EncodeToString(sum[:])
+	k := hash(source)
 	s.mu.Lock()
 	c := s.parsed[k]
 	s.mu.Unlock()
@@ -90,24 +83,19 @@ func (s *Set) parse(source string) (*Connector, error) {
 	return c, nil
 }
 
-// source is a connector's script. The user can't have one of the name of
-// agentyard's, so that a file can't take its place, and its sign-in.
-func (s *Set) source(name string) (src string, own bool, err error) {
+func (s *Set) source(name string) (string, error) {
 	if !nameRE.MatchString(name) {
-		return "", false, errNone(name)
+		return "", errNone(name)
 	}
-	if b, err := builtin.ReadFile("builtin/" + name + ".lua"); err == nil {
-		return string(b), false, nil
-	}
-	b, err := sys.ReadAtomic(filepath.Join(s.dir(), name+".lua"))
+	b, err := sys.ReadAtomic(s.file(name))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", true, errNone(name)
+		return "", errNone(name)
 	}
-	return string(b), true, err
+	return string(b), err
 }
 
 func (s *Set) get(name string) (*Connector, error) {
-	src, _, err := s.source(name)
+	src, err := s.source(name)
 	if err != nil {
 		return nil, err
 	}
@@ -123,18 +111,12 @@ func (s *Set) get(name string) (*Connector, error) {
 
 func (s *Set) names() []string {
 	var out []string
-	add := func(des []fs.DirEntry) {
-		for _, de := range des {
-			if n, ok := strings.CutSuffix(de.Name(), ".lua"); ok && nameRE.MatchString(n) && !slices.Contains(out, n) {
-				out = append(out, n)
-			}
+	des, _ := os.ReadDir(s.dir())
+	for _, de := range des {
+		if n, ok := strings.CutSuffix(de.Name(), ".lua"); ok && nameRE.MatchString(n) {
+			out = append(out, n)
 		}
 	}
-	des, _ := builtin.ReadDir("builtin")
-	add(des)
-	des, _ = os.ReadDir(s.dir())
-	add(des)
-	slices.Sort(out)
 	return out
 }
 
@@ -144,10 +126,12 @@ func (s *Set) List() ([]Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := []Info{}
+	out, added := []Info{}, s.added()
 	for _, name := range s.names() {
 		i := Info{Access: all[name]}
-		_, i.Own, _ = s.source(name)
+		if src, err := s.source(name); err == nil {
+			i.Origin = s.origin(name, src, added)
+		}
 		c, err := s.get(name)
 		if err != nil {
 			i.Name, i.Title, i.Broken = name, name, err.Error()
@@ -172,36 +156,36 @@ func (s *Set) List() ([]Info, error) {
 	return out, nil
 }
 
-// Review reads a script the user might add, and says which it would replace.
+// Review reads a script the user might add, and says whether it would replace
+// one.
 func (s *Set) Review(source string) (c *Connector, replaces bool, err error) {
 	if c, err = Load(context.Background(), source); err != nil {
 		return nil, false, err
 	}
-	if _, err := builtin.ReadFile("builtin/" + c.Name + ".lua"); err == nil {
-		return nil, false, fmt.Errorf("agentyard has a connector named %s already: give this one another name", c.Name)
-	}
-	_, err = os.Stat(filepath.Join(s.dir(), c.Name+".lua"))
-	return c, err == nil, nil
+	return c, s.exists(c.Name), nil
 }
 
-// Add adds the user's own, or replaces the one of its name.
+// Add adds one, or replaces the one of its name. One of the plugins
+// repository is known by its text.
 func (s *Set) Add(source string) (*Connector, error) {
 	c, _, err := s.Review(source)
 	if err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(s.dir(), 0o700); err != nil {
+	if err := s.write(c.Name, source); err != nil {
 		return nil, err
 	}
-	return c, sys.WriteAtomic(filepath.Join(s.dir(), c.Name+".lua"), []byte(source), 0o600)
+	sum := ""
+	if src, ok := s.plugin(c.Name); ok && src == source {
+		sum = hash(source)
+	}
+	return c, s.note(c.Name, sum)
 }
 
-// Remove removes one of the user's own, its sign-in and who had it.
+// Remove removes one, its sign-in and who had it.
 func (s *Set) Remove(name string) error {
-	if _, own, err := s.source(name); err != nil {
+	if _, err := s.source(name); err != nil {
 		return err
-	} else if !own {
-		return errors.New("agentyard comes with this one: sign out of it, and no agent can use it")
 	}
 	if err := s.SignOut(name); err != nil {
 		return err
@@ -209,7 +193,10 @@ func (s *Set) Remove(name string) error {
 	if err := s.changeAccess(func(all map[string]map[string]Access) { delete(all, name) }); err != nil {
 		return err
 	}
-	return os.Remove(filepath.Join(s.dir(), name+".lua"))
+	if err := os.Remove(s.file(name)); err != nil {
+		return err
+	}
+	return s.note(name, "")
 }
 
 // ---- who may use them
@@ -255,7 +242,7 @@ func (s *Set) SetAccess(name, agent string, a Access) error {
 	if !slices.Contains([]Access{None, Read, Ask, Write}, a) {
 		return fmt.Errorf("%q is no access: read, ask or write", a)
 	}
-	if _, _, err := s.source(name); err != nil {
+	if _, err := s.source(name); err != nil {
 		return err
 	}
 	return s.changeAccess(func(all map[string]map[string]Access) {
@@ -363,9 +350,9 @@ type Call struct {
 	in   map[string]any
 }
 
-// Check is whether agent may make a call, now. With a Script it's one the
+// May is whether agent may make a call, now. With a Script it's one the
 // user said yes to, which still needs that they'd be asked, or not even that.
-func (s *Set) Check(agent string, call Call) (Call, error) {
+func (s *Set) May(agent string, call Call) (Call, error) {
 	all, err := s.access()
 	if err != nil {
 		return call, err
@@ -393,8 +380,7 @@ func (s *Set) Check(agent string, call Call) (Call, error) {
 	if err != nil {
 		return call, fmt.Errorf("%s: %v", t.Name, err)
 	}
-	sum := sha256.Sum256([]byte(c.source))
-	script := hex.EncodeToString(sum[:8])
+	script := hash(c.source)[:16]
 	if call.Script != "" && call.Script != script {
 		return call, fmt.Errorf("the connector %s changed after this was asked, so nothing was done: ask again", c.Name)
 	}
@@ -410,7 +396,7 @@ func (s *Set) Signed(ctx context.Context, call Call) error {
 	return err
 }
 
-// Run makes a call that Check gave.
+// Run makes a call that May gave.
 func (s *Set) Run(ctx context.Context, call Call) (string, error) {
 	if call.c == nil {
 		return "", errors.New("the call wasn't checked")

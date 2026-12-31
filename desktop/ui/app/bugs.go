@@ -362,8 +362,6 @@ func (a *App) Requests(feature string) []Request {
 		return []Request{Asked(a.Settings), Asked(a.ImportSettings)}
 	case "problem":
 		return []Request{Asked(a.Report)}
-	case "connectors":
-		return []Request{Asked(a.Connectors)}
 	case "editor":
 		return []Request{Asked(a.Recovered)}
 	}

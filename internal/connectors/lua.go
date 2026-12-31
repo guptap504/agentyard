@@ -58,6 +58,7 @@ type run struct {
 	auth   func(*http.Request) error // adds the user's sign-in
 	secret []string                  // which its text never says
 	asked  int
+	tried  *Tried // the user tries it: what it does is noted here
 }
 
 // caller is what a run calls services with.
@@ -67,20 +68,22 @@ type caller struct {
 	client *http.Client
 	auth   func(*http.Request) error
 	secret []string
+	tried  *Tried
 }
 
 func newRun(ctx context.Context, by *caller) (*run, error) {
 	x := &run{ctx: ctx, r: rt.New(io.Discard), tools: map[string]rt.Value{}}
 	if by != nil {
-		x.c, x.tool, x.client, x.auth, x.secret = by.c, by.tool, by.client, by.auth, by.secret
+		x.c, x.tool, x.client, x.auth, x.secret, x.tried = by.c, by.tool, by.client, by.auth, by.secret, by.tried
 	}
 	for _, l := range []packagelib.Loader{packagelib.LibLoader, base.LibLoader, stringlib.LibLoader, tablelib.LibLoader, mathlib.LibLoader, utf8lib.LibLoader} {
 		l.Run(x.r)
 	}
 	env := x.r.GlobalEnv()
-	for _, name := range []string{"package", "require", "dofile", "loadfile", "load", "collectgarbage", "print", "warn"} {
+	for _, name := range []string{"package", "require", "dofile", "loadfile", "load", "collectgarbage", "warn"} {
 		x.r.SetEnv(env, name, rt.NilValue)
 	}
+	x.def(env, "print", x.print)
 	x.def(env, "connector", x.connector)
 	x.def(env, "tool", x.addTool)
 	x.def(env, "key", signer(SignKey))
@@ -295,11 +298,11 @@ func (x *run) connector(args []rt.Value) ([]rt.Value, error) {
 	if x.declared != nil {
 		return nil, errors.New("a script declares one connector")
 	}
-	t, err := fields("connector", args, "name", "title", "about", "hosts", "sign_in")
+	t, err := fields("connector", args, "name", "title", "about", "hosts", "sign_in", "setup")
 	if err != nil {
 		return nil, err
 	}
-	c := &Connector{Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
+	c := &Connector{Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
 	for i := range c.Hosts {
 		c.Hosts[i] = strings.ToLower(c.Hosts[i])
 	}
@@ -387,9 +390,9 @@ func fields(what string, args []rt.Value, names ...string) (map[string]any, erro
 // signer is key { … } and oauth { … }.
 func signer(kind string) func([]rt.Value) ([]rt.Value, error) {
 	return func(args []rt.Value) ([]rt.Value, error) {
-		names := []string{"header", "prefix", "help"}
+		names := []string{"header", "prefix"}
 		if kind == SignOAuth {
-			names = []string{"authorize", "token", "scopes", "params", "help"}
+			names = []string{"authorize", "token", "scopes", "params"}
 		}
 		m, err := fields(kind, args, names...)
 		if err != nil {
@@ -524,19 +527,22 @@ func (x *run) http(method string, args []rt.Value) ([]rt.Value, error) {
 			return nil, err
 		}
 	}
+	began := time.Now()
 	res, err := client.Do(req)
 	if err != nil {
 		if x.ctx.Err() != nil {
-			return nil, fmt.Errorf("%s: it took too long", u.Host)
+			err = errors.New("it took too long")
 		}
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err // without the address, which may have a key in its query
 		}
+		x.note(Request{Method: method, Address: u.String(), Error: err.Error()}, began, nil)
 		return nil, fmt.Errorf("%s: %v", u.Host, err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, maxAnswer+1))
+	x.note(Request{Method: method, Address: u.String(), Status: res.StatusCode}, began, b)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %v", u.Host, err)
 	}
@@ -558,6 +564,46 @@ func (x *run) http(method string, args []rt.Value) ([]rt.Value, error) {
 	}
 	delete(headers, "set-cookie")
 	return []rt.Value{x.toLua(got), x.toLua(map[string]any{"status": int64(res.StatusCode), "headers": headers})}, nil
+}
+
+// note keeps a request for the user who tries the script.
+func (x *run) note(r Request, began time.Time, answer []byte) {
+	if x.tried == nil {
+		return
+	}
+	r.Millis = time.Since(began).Milliseconds()
+	r.Address, r.Error = clip(x.hide(r.Address), maxPrint), x.hide(r.Error)
+	if utf8.Valid(answer) {
+		r.Answer = clip(x.hide(string(answer)), maxAnswered)
+	} else {
+		r.Answer = fmt.Sprintf("(%d bytes that aren't text)", len(answer))
+	}
+	x.tried.Requests = append(x.tried.Requests, r)
+}
+
+// print is for whoever writes the script: agents don't get it.
+func (x *run) print(args []rt.Value) ([]rt.Value, error) {
+	if x.tried == nil || x.client == nil || len(x.tried.Printed) >= maxPrinted {
+		return nil, nil
+	}
+	out := make([]string, len(args))
+	for i, a := range args {
+		v, n, err := toGoSized(a)
+		x.r.RequireCPU(uint64(n))
+		switch s, isText := v.(string); {
+		case err != nil:
+			out[i] = a.TypeName()
+		case isText:
+			out[i] = s
+		case v == nil:
+			out[i] = "nil"
+		default:
+			b, _ := json.Marshal(v)
+			out[i] = string(b)
+		}
+	}
+	x.tried.Printed = append(x.tried.Printed, clip(x.hide(strings.ToValidUTF8(strings.Join(out, "  "), "�")), maxPrint))
+	return nil, nil
 }
 
 // why is what a service said was wrong.

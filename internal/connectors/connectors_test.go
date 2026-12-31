@@ -47,7 +47,7 @@ func open(t *testing.T, source string, a Access) *Set {
 }
 
 func use(s *Set, connector, tool, input string) (string, error) {
-	c, err := s.Check("web", Call{Connector: connector, Tool: tool, Input: json.RawMessage(input)})
+	c, err := s.May("web", Call{Connector: connector, Tool: tool, Input: json.RawMessage(input)})
 	if err != nil {
 		return "", err
 	}
@@ -181,7 +181,7 @@ func TestReadsOnly(t *testing.T) {
 	if u, _ := s.For("other"); len(u) != 0 {
 		t.Errorf("an agent with nothing sees %+v", u)
 	}
-	if _, err := s.Check("other", Call{Connector: "fake", Tool: "go"}); err == nil {
+	if _, err := s.May("other", Call{Connector: "fake", Tool: "go"}); err == nil {
 		t.Error("an agent with nothing could call it")
 	}
 	// Without a word on access it's taken to write.
@@ -260,7 +260,7 @@ func TestSetKeeps(t *testing.T) {
 			t.Errorf("the key %q was taken", bad)
 		}
 	}
-	c, err := s.Check("web", Call{Connector: "fake", Tool: "go"})
+	c, err := s.May("web", Call{Connector: "fake", Tool: "go"})
 	if err != nil || !c.Asks {
 		t.Fatalf("%+v, %v", c, err)
 	}
@@ -268,7 +268,7 @@ func TestSetKeeps(t *testing.T) {
 	if _, err := s.Add(strings.Replace(src, "Does it", "Does something else", 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Check("web", c); err == nil || !strings.Contains(err.Error(), "changed after") {
+	if _, err := s.May("web", c); err == nil || !strings.Contains(err.Error(), "changed after") {
 		t.Errorf("a changed script ran: %v", err)
 	}
 	// A script with other hosts doesn't get the key.
@@ -277,13 +277,6 @@ func TestSetKeeps(t *testing.T) {
 	}
 	if _, err := use(s, "fake", "go", ``); err == nil || !strings.Contains(err.Error(), "isn't signed in") {
 		t.Errorf("another host got the key: %v", err)
-	}
-	// Nor can one take the place of agentyard's.
-	if _, err := s.Add(strings.Replace(src, `"fake"`, `"gmail"`, 1)); err == nil {
-		t.Error("a script took gmail's name")
-	}
-	if err := s.Remove("gmail"); err == nil {
-		t.Error("gmail was removed")
 	}
 	for _, name := range []string{"../../x", "", "nope", "a/b"} {
 		if s.SetKey(name, "k") == nil || s.Remove(name) == nil || s.SetAccess(name, "web", Read) == nil {
@@ -307,12 +300,55 @@ func TestSetKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, err := s.List()
-	if err != nil || len(l) != 3 || l[0].Name != "bad" || l[0].Broken == "" || l[1].Name != "github" || l[2].Name != "gmail" {
+	if err != nil || len(l) != 1 || l[0].Name != "bad" || l[0].Broken == "" {
 		t.Errorf("%+v, %v", l, err)
 	}
 }
 
-// ---- OAuth, and agentyard's own two, against services of the test
+// ---- the plugins that sign in, against services of the test
+
+// shared is a set with one of the plugins repository. Its scripts aren't
+// here: AGENTYARD_PLUGINS is the folder of a clone, as in that one's CI.
+func shared(t *testing.T, name string) *Set {
+	t.Helper()
+	if dir, clone := Open(t.TempDir()).pluginsDir(); clone {
+		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone of " + dir)
+	}
+	s := Open(t.TempDir())
+	_, src, _, err := s.ReviewPlugin(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(src); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Every plugin of the repository can be added, and says how it's set up.
+func TestShared(t *testing.T) {
+	dir, clone := Open(t.TempDir()).pluginsDir()
+	if clone {
+		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone")
+	}
+	p := Open(t.TempDir()).Plugins(t.Context(), true)
+	if p.Error != "" || len(p.Broken) > 0 || len(p.List) == 0 {
+		t.Fatalf("%s: %s %q", dir, p.Error, p.Broken)
+	}
+	has := map[string]bool{}
+	for _, c := range p.List {
+		has[c.Name] = true
+		if c.About == "" || c.Setup == "" && c.Sign.Kind != SignNone {
+			t.Errorf("%s has no about, or no setup", c.Name)
+		}
+	}
+	des, _ := os.ReadDir(dir)
+	for _, de := range des {
+		if n := de.Name(); de.IsDir() && n[0] != '.' && !has[n] {
+			t.Errorf("the folder %s has no %s.lua", n, n)
+		}
+	}
+}
 
 type tripper func(*http.Request) (*http.Response, error)
 
@@ -400,7 +436,7 @@ func TestGmail(t *testing.T) {
 			fmt.Fprint(w, `{"error":{"code":404,"message":"Requested entity was not found."}}`)
 		}
 	})
-	s := Open(t.TempDir())
+	s := shared(t, "gmail")
 	s.client = to(at)
 	if err := s.SetAccess("gmail", "web", Write); err != nil {
 		t.Fatal(err)
@@ -554,7 +590,7 @@ func TestGitHub(t *testing.T) {
 			fmt.Fprint(w, issue)
 		}
 	})
-	s := Open(t.TempDir())
+	s := shared(t, "github")
 	s.client = to(at)
 	_ = s.SetAccess("github", "web", Write)
 	_ = s.SetKey("github", "wrong-key")

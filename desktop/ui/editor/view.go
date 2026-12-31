@@ -429,6 +429,11 @@ func (x *session) file(d *doc, preview bool) {
 	ui.Row().Style(s.Align(s.Stretch), kit.Grow, kit.Wide, s.MinHeight(0)).Children(func() {
 		el := editor.View(d.st).Style(kit.Grow, s.Height(s.Fill), s.MinHeight(0))
 		d.el = el
+		ui.OnCleanup(func() {
+			if d.el == el {
+				d.el = ui.Element{} // it would keep the window, once closed
+			}
+		})
 		if x.take {
 			x.take = false
 			el.Focus()

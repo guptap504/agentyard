@@ -1,6 +1,8 @@
 package coretest
 
 import (
+	"context"
+	"embed"
 	"encoding/json"
 	"time"
 
@@ -167,7 +169,7 @@ func Sample() *Mesh {
 				Files: []results.File{{Name: "app.js", Size: 12}, {Name: "index.html", Size: 60}}}}},
 			{ID: "r-1", Agent: "gone", Title: "Old trace", Seen: 1, Versions: []results.Version{{N: 1, At: now.Add(-90 * time.Hour), Kind: results.Other, Files: []results.File{{Name: "trace.bin", Size: 9}}}}},
 		},
-		Connectors: sampleConnectors(),
+		Connectors: sampleConnectors(), ConnectorTexts: samplePlugins("github", "gmail"), Plugins: samplePlugins("github", "gmail", "tracker"),
 		ResultFiles: map[string][]byte{
 			"r-4/1/0":        []byte("# Three layouts\n\nA first look at them.\n"),
 			"r-4/2/0":        []byte("# Three layouts\n\nThe **single column** wins: people finish it faster, and make fewer mistakes.\n\n| Layout | Time | Errors |\n|---|---|---|\n| Single column | 21 s | 2% |\n| Two columns | 34 s | 7% |\n| Steps | 29 s | 3% |\n\n![Time by layout](chart.png)\n\nMore in [the test](https://example.com/test).\n"),
@@ -205,17 +207,35 @@ func Sample() *Mesh {
 // onePixel is a picture: a PNG of one pixel.
 var onePixel = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\b\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\fIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82")
 
-// sampleConnectors are agentyard's own, with GitHub signed in and web asking
+//go:embed plugins/*.lua
+var plugins embed.FS
+
+// samplePlugins are what the plugins repository has, in short: their tools do
+// nothing.
+func samplePlugins(names ...string) map[string]string {
+	out := map[string]string{}
+	for _, n := range names {
+		b, err := plugins.ReadFile("plugins/" + n + ".lua")
+		if err != nil {
+			panic(err)
+		}
+		out[n] = string(b)
+	}
+	return out
+}
+
+// sampleConnectors are two of them, with GitHub signed in and web asking
 // before it changes something there.
 func sampleConnectors() []connectors.Info {
-	all, err := connectors.Open("no-such-folder").List()
-	if err != nil {
-		panic(err)
-	}
-	for i := range all {
-		if all[i].Name == "github" {
-			all[i].Signed, all[i].Access = true, map[string]connectors.Access{"web": connectors.Ask}
+	var out []connectors.Info
+	texts := samplePlugins("github", "gmail")
+	for _, name := range []string{"github", "gmail"} {
+		c, err := connectors.Load(context.Background(), texts[name])
+		if err != nil {
+			panic(err)
 		}
+		out = append(out, connectors.Info{Connector: *c, Origin: connectors.Origin{Plugin: true}})
 	}
-	return all
+	out[0].Signed, out[0].Access = true, map[string]connectors.Access{"web": connectors.Ask}
+	return out
 }

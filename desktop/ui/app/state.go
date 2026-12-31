@@ -28,6 +28,8 @@ const (
 	Activity Kind = "activity"
 	Peers    Kind = "peers"
 	Machines Kind = "machines"
+	// Connectors are the services agents use, and their editor.
+	Connectors Kind = "connectors"
 )
 
 // View is what's on screen: a view, and with Kind Agent, whose.

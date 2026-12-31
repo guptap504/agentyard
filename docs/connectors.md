@@ -2,7 +2,7 @@
 
 A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's one Lua file. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
 
-agentyard comes with two, which are good to start from: [github.lua](../internal/connectors/builtin/github.lua) (a key) and [gmail.lua](../internal/connectors/builtin/gmail.lua) (a sign-in in the browser).
+Those people share are in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), a folder for each. Two are good to start from: [github.lua](https://github.com/guptap504/agentyard-plugins/blob/main/github/github.lua) (a key) and [gmail.lua](https://github.com/guptap504/agentyard-plugins/blob/main/gmail/gmail.lua) (a sign-in in the browser).
 
 ## A whole one
 
@@ -12,7 +12,11 @@ connector {
   title = "Tracker",
   about = "The team's issue tracker",
   hosts = { "tracker.example.com" },
-  sign_in = key { help = "Make a key at https://tracker.example.com/keys" },
+  sign_in = key {},
+  setup = [[
+1. Open [your keys](https://tracker.example.com/keys) and make one that may read and write issues.
+2. Paste it below.
+]],
 }
 
 tool {
@@ -39,7 +43,18 @@ tool {
 }
 ```
 
-Save it as `tracker.lua`, then **Settings › Connectors… › Add a script…**. You see what it declares before it's added. To change it, edit your file and add it again.
+## Writing it in agentyard
+
+**Connectors › New connector…** asks for a name and opens a small one that works. **Edit** opens any other. Saving a change to one that came from the plugins makes it your version, and you can go back.
+
+- **As you type** it's checked. A mistake is underlined, with what's wrong under the text.
+- **Try it** runs a tool with what you give it. It runs the text as it is in the editor, saved or not, with your sign-in, so a tool that changes something changes it for real. You see what an agent would get, what the script printed, and every request with its answer.
+- **Setup** shows your `setup` as the user will read it.
+- **Saving** (⌘S, or Ctrl+S) gives it to agents at once. Nothing has to restart.
+
+It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents.
+
+To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`. It's then in everybody's list, under **Plugins**.
 
 ## connector { … }
 
@@ -47,19 +62,18 @@ It comes first, once.
 
 | Field | |
 |---|---|
-| `name` | Lower case letters, digits and `_`, up to 31. Not the name of one of agentyard's own. |
+| `name` | Lower case letters, digits and `_`, up to 31. It stays the same: the sign-in and what agents may do are kept by it. |
 | `title` | What people call it |
 | `about` | A line for people and agents |
 | `hosts` | Every host it calls: `"api.example.com"`, or `"*.example.com"` for all under that. No request goes anywhere else. They're https; `"localhost:8080"` and `"127.0.0.1:8080"` may be http. |
+| `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
 
 | Sign-in | |
 |---|---|
-| `key { help, header, prefix }` | The user pastes a key. It's sent as `Authorization: Bearer …`, or in `header`, after `prefix`. |
-| `oauth { authorize, token, scopes, params, help }` | The user signs in in the browser, with a client ID and secret of their own app at the service, whose redirect address is `http://127.0.0.1` with any port. PKCE is always used. `params` are added to the sign-in address. agentyard renews the sign-in. |
+| `key { header, prefix }` | The user pastes a key. It's sent as `Authorization: Bearer …`, or in `header`, after `prefix`. |
+| `oauth { authorize, token, scopes, params }` | The user signs in in the browser, with a client ID and secret of their own app at the service, whose redirect address is `http://127.0.0.1` with any port. PKCE is always used. `params` are added to the sign-in address. agentyard renews the sign-in. |
 | `google { "scope", … }` | OAuth, set up for Google |
-
-Put the link where the user gets a key in `help`: it shows as a button.
 
 If a new version of a script changes its hosts or how it signs in, the user signs in again: a sign-in is only for what it was given to.
 
@@ -87,6 +101,7 @@ Input is checked before `run`: what's required is there, each value has its type
 | `base64.encode(text)`, `base64.url(text)`, `base64.decode(text)` | `url` is the kind for addresses. `decode` takes both. |
 | `url.escape(text)` | For a part of a path |
 | `html.text(html)` | What a page or mail says, without its markup |
+| `print(…)` | Shows in **Try it**. Agents don't get it. |
 | `time.now()` | Now, such as `2026-12-31T09:30:00+01:00` |
 
 The options are `query`, `headers`, and one of `json`, `form` and `body`. Always give values in `query`, or through `url.escape`, never by joining them into an address: they're an agent's.

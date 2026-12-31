@@ -102,6 +102,7 @@ state params.agents[].machine string
 state params.agents[].model string
 state params.agents[].name string
 state params.agents[].needs_you bool
+state params.agents[].parent string
 state params.agents[].path string
 state params.agents[].peers[] string
 state params.agents[].queued number
@@ -146,6 +147,7 @@ state.get result.agents[].machine string
 state.get result.agents[].model string
 state.get result.agents[].name string
 state.get result.agents[].needs_you bool
+state.get result.agents[].parent string
 state.get result.agents[].path string
 state.get result.agents[].peers[] string
 state.get result.agents[].queued number
@@ -190,6 +192,7 @@ state.watch result.agents[].machine string
 state.watch result.agents[].model string
 state.watch result.agents[].name string
 state.watch result.agents[].needs_you bool
+state.watch result.agents[].parent string
 state.watch result.agents[].path string
 state.watch result.agents[].peers[] string
 state.watch result.agents[].queued number

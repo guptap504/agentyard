@@ -95,9 +95,29 @@ func golden(t *testing.T, file, got string) {
 	}
 }
 
+// saySomething gives an agent's OpenCode a conversation.
+func saySomething(t *testing.T, stateDir string) {
+	t.Helper()
+	os.MkdirAll(filepath.Dir(DB(stateDir)), 0o700)
+	db, err := sql.Open("sqlite", "file:"+DB(stateDir))
+	if err == nil {
+		_, err = db.Exec("CREATE TABLE session_v2 (id text PRIMARY KEY); INSERT INTO session_v2 VALUES ('ses_x')")
+		db.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLaunch(t *testing.T) {
 	in := input(t, harness.IsolationVM)
 	c, _ := Adapter{}.Configure(in)
+	// With none to continue, OpenCode would leave the prompt it's given.
+	if want := []string{"opencode", "--standalone", "--auto", "--prompt", harness.Envelope}; !slices.Equal(c.Launch.Argv, want) || c.Continues {
+		t.Errorf("a first start: argv %q", c.Launch.Argv)
+	}
+	saySomething(t, in.StateDir)
+	c, _ = Adapter{}.Configure(in)
 	if want := []string{"opencode", "--standalone", "--auto", "--continue", "--prompt", harness.Envelope}; !slices.Equal(c.Launch.Argv, want) {
 		t.Errorf("argv %q", c.Launch.Argv)
 	}
@@ -525,6 +545,30 @@ func TestHasConversation(t *testing.T) {
 	db.Close()
 	if !(Adapter{}).HasConversation(st, "") {
 		t.Error("the agent's session")
+	}
+
+	// Killed, it leaves what it wrote in the log beside the database.
+	for _, said := range []bool{false, true} {
+		st := t.TempDir()
+		os.MkdirAll(filepath.Dir(DB(st)), 0o700)
+		live := filepath.Join(t.TempDir(), "opencode.db")
+		db, _ := sql.Open("sqlite", "file:"+live+"?_pragma=journal_mode(wal)")
+		db.SetMaxOpenConns(1)
+		db.Exec("CREATE TABLE session_v2 (id text PRIMARY KEY)")
+		if said {
+			db.Exec("INSERT INTO session_v2 VALUES ('ses_x')")
+		}
+		for _, end := range []string{"", "-wal"} {
+			b, err := os.ReadFile(live + end)
+			if err != nil || len(b) == 0 {
+				t.Fatalf("%s: %d bytes, %v", end, len(b), err)
+			}
+			os.WriteFile(DB(st)+end, b, 0o600)
+		}
+		db.Close()
+		if got := (Adapter{}).HasConversation(st, ""); got != said {
+			t.Errorf("in the log alone, a session %v: %v", said, got)
+		}
 	}
 }
 

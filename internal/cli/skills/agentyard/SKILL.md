@@ -69,6 +69,10 @@ or with the MCP tools below. In `mesh.yaml`
 `orchestrator: { lead: { coordinates: [api, web] } }`, and a scratch agent is
 `scratch: { notes: {} }`.
 
+An agent can have subagents, which work in its folder and sandbox with
+conversations of their own. Their address is `web/review`, in every command:
+`agentyard send web/review "Look at the last commit"`.
+
 ## Be careful
 
 - Ask the user before `remove --purge` (deletes the agent's VM, logins and
@@ -86,6 +90,7 @@ or with the MCP tools below. In `mesh.yaml`
 (`agentyard_status`, `agentyard_send_task`, `agentyard_get_task`,
 `agentyard_start` and the rest), and more: `agentyard_add_agent` for every
 kind of agent, `agentyard_inspect` to see how one is doing,
+`agentyard_add_subagent` (one more agent in an agent's folder and sandbox),
 `agentyard_set_settings`, an agent's tabs and ports, what
 agents published, and machines and versions. For Claude Code:
 `claude mcp add agentyard -- agentyard mcp`.

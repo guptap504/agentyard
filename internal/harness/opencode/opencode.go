@@ -25,7 +25,7 @@
 //
 // It always runs --standalone: its own in-process server, never the
 // user's shared background one. A resume is --continue: the newest
-// conversation in the agent's own database, or a new one. agentyard never
+// conversation in the agent's own database, if it has one. agentyard never
 // names a session: OpenCode sends the id to the model's provider with every
 // request (x-opencode-session), so one fixed id would be every agent's.
 //
@@ -317,7 +317,7 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	}
 	c.Files = files
 	c.Continues = in.Session == "resume" && a.HasConversation(in.StateDir, in.Workdir)
-	c.Launch = launch(in)
+	c.Launch = launch(in, c.Continues)
 	return c, nil
 }
 
@@ -622,8 +622,8 @@ func ownDirs(in harness.Input, home string) error {
 // takes: it opens the TUI and submits it.
 const PromptFlag = "--prompt"
 
-// Continue resumes the agent's newest conversation (or starts one, with
-// the id OpenCode gives it).
+// Continue resumes the agent's newest conversation. With none to resume,
+// OpenCode opens its first page and leaves the prompt it was given (2.7.0).
 var Continue = []string{"--continue"}
 
 // KeepVars are what a login shell may not change for an unisolated
@@ -644,9 +644,9 @@ func KeepVars() []string {
 
 // launch is OpenCode's command line: --standalone (its own server, never
 // the user's shared one), --auto with permissions skipped, its
-// last conversation (a resume), and the envelope with --prompt, so it's the first
+// last conversation (resume), and the envelope with --prompt, so it's the first
 // turn of the interactive session (never `opencode run`).
-func launch(in harness.Input) harness.Launch {
+func launch(in harness.Input, resume bool) harness.Launch {
 	exe := "opencode"
 	if in.Isolation == harness.IsolationNone && in.HostBinary != "" {
 		exe = in.HostBinary
@@ -655,7 +655,7 @@ func launch(in harness.Input) harness.Launch {
 	if in.Permissions.Mode == harness.PermSkip {
 		argv = append(argv, "--auto")
 	}
-	if in.Session == "resume" {
+	if resume {
 		argv = append(argv, Continue...)
 	}
 	l := harness.Launch{Argv: append(argv, PromptFlag, harness.Envelope), Continue: Continue, PromptFlag: PromptFlag}
@@ -828,15 +828,46 @@ func shellWords(s string) []string {
 	return out
 }
 
+// exists reports whether there's a file at p with something in it.
+func exists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Size() > 0
+}
+
 // HasConversation reports whether the agent's OpenCode database holds a
 // session. The database may be a sandbox's, written through a
 // shared folder whose locks the host doesn't see, so it's read as it is on
 // disk; one that can't be read but is there counts.
 func (Adapter) HasConversation(stateDir, _ string) bool {
 	db := DB(stateDir)
-	if fi, err := os.Stat(db); err != nil || fi.Size() == 0 {
+	if !exists(db) {
 		return false
 	}
-	rows, err := sqliteQuery(db, sqliteOptions{Immutable: true}, "SELECT 1 FROM session_v2 LIMIT 1")
-	return err != nil || len(rows) > 0
+	const query = "SELECT 1 FROM session_v2 LIMIT 1"
+	rows, err := sqliteQuery(db, sqliteOptions{Immutable: true}, query)
+	if len(rows) > 0 {
+		return true
+	}
+	if !exists(db + "-wal") {
+		return err != nil
+	}
+	// It ended before its log was written into the database: what the log has
+	// is read in a copy, for the agent's own may be a sandbox's.
+	dir, mkErr := os.MkdirTemp("", "agentyard-opencode-")
+	if mkErr != nil {
+		return true
+	}
+	defer os.RemoveAll(dir)
+	at := filepath.Join(dir, "opencode.db")
+	for _, end := range []string{"", "-wal"} {
+		b, err := os.ReadFile(db + end)
+		if err == nil {
+			err = os.WriteFile(at+end, b, 0o600)
+		}
+		if err != nil {
+			return true
+		}
+	}
+	rows, err = sqliteQuery(at, sqliteOptions{}, query)
+	return len(rows) > 0 || err != nil && !strings.Contains(err.Error(), "no such table")
 }

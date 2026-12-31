@@ -1,7 +1,7 @@
 home: {Host:/ay/state/web/opencode Guest:/state/opencode Env:OPENCODE_CONFIG_DIR=/state/opencode/config}
 auth: login ()
 continues: false
-argv: ["opencode" "--standalone" "--auto" "--continue" "--prompt" "<envelope>"]
+argv: ["opencode" "--standalone" "--auto" "--prompt" "<envelope>"]
 continue: ["--continue"]
 keep: []
 env: ["AGENTYARD_HARNESS=opencode" "OPENCODE_DISABLE_AUTOUPDATE=1" "OPENCODE_DISABLE_CLAUDE_CODE=1"]

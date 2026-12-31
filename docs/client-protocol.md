@@ -72,8 +72,9 @@ Within a version, nothing an app relies on goes away: no method, field or notifi
 
 | Agent | |
 |---|---|
-| `address` | names it in every call: `api`, or `api@devbox` for one on a linked machine |
+| `address` | names it in every call: `api`, or `api@devbox` for one on a linked machine. `api/review` is a subagent of `api` |
 | `name`, `machine` | the address's two parts; no machine for this computer's |
+| `parent` | a subagent's: the address of the agent it's one of. It works in that one's folder and sandbox, with a conversation, state, terminal and tasks of its own. After v0.12.3 |
 | `kind` | `project`, `scratch` (no folder, and it manages no others), `orchestrator` or `worker` |
 | `path`, `description` | its folder, and what it's for |
 | `harness`, `model` | the coding agent it runs |
@@ -99,6 +100,8 @@ Within a version, nothing an app relies on goes away: no method, field or notifi
 | `folders.list` | `path`, `machine` | a folder's subfolders, to pick one: `path`, `parent`, `git`, and `folders` with `name` and `git` |
 | `agent.options` | `machine` | the choices for a new agent: `harnesses` and `isolations`, each with `id` (what `agent.add` takes), `label`, `detail`, `default`, `available` and `why` it isn't |
 
+A subagent is started, stopped, restarted and removed as any agent.
+
 An agent added or removed by one app is in the next `state` of every other, and on every computer that lists this one's agents.
 
 ## Tasks
@@ -117,7 +120,7 @@ A task has `id`, `status`, `from`, `to`, `message`, `held` (why it isn't deliver
 
 | Method | Params | |
 |---|---|---|
-| `tab.list` | `agent` | `tabs`, each with `id`, `label` and `agent` (true: the agent's own). Its own is first |
+| `tab.list` | `agent` | `tabs`, each with `id`, `label` and `agent` (true: the agent's own). Its own is first. A subagent has only that; shells are its main agent's |
 | `tab.open` | `agent`, `command`, `label` | a login shell, or a command given as an array, in the agent's sandbox and folder |
 | `tab.close` | `agent`, `tab` | ends what runs in it. The agent's own can't be closed: stop the agent |
 | `terminal.attach` | `agent`, `tab`, `cols`, `rows`, `read_only`, `history`, `window` | shows a tab (none: the agent's own). Answers with `terminal`, which names it from here on, and `tab` |

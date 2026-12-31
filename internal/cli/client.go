@@ -127,6 +127,11 @@ func (c *clientBackend) read(ctx context.Context) (clientapi.State, error) {
 		a := clientapi.Agent{Address: k.Address, Name: k.Name, Machine: str(k.Host), Kind: string(k.Kind), Path: str(k.Path), Description: str(k.Description),
 			Harness: k.Harness, Model: str(k.Model), State: string(k.State), Reason: str(k.StateReason), Error: k.StartError,
 			Running: ui.Running(k), NeedsYou: ui.NeedsYou(k), Changed: k.Stale != nil && *k.Stale, Changes: k.Changes, Task: str(k.Task), Peers: s.Peers[k.Address]}
+		if k.Parent != "" { // the address's part, as every name
+			if at, err := config.ParseAddress(k.Address); err == nil {
+				a.Name, a.Parent = at.There(), k.Parent
+			}
+		}
 		if k.Inbox != nil {
 			a.Queued = k.Inbox.Total()
 		}
@@ -265,14 +270,15 @@ func (c *clientBackend) Tabs(ctx context.Context, agent string) (clientapi.Tabs,
 	if err != nil {
 		return clientapi.Tabs{}, err
 	}
-	out := clientapi.Tabs{Tabs: []clientapi.Tab{}}
-	for _, w := range t.Windows {
-		tab := clientapi.Tab{ID: w.ID, Label: w.Label, Agent: w.ID == t.Agent}
-		if tab.Agent {
-			out.Tabs = append([]clientapi.Tab{tab}, out.Tabs...)
-		} else {
-			out.Tabs = append(out.Tabs, tab)
+	var subs []string
+	for _, k := range c.b.Snapshot(ctx).Cards {
+		if k.Parent == agent {
+			subs = append(subs, k.Address)
 		}
+	}
+	out := clientapi.Tabs{Tabs: []clientapi.Tab{}}
+	for _, w := range ui.OwnWindows(t.Windows, t.Agent, agent, subs) {
+		out.Tabs = append(out.Tabs, clientapi.Tab{ID: w.ID, Label: w.Label, Agent: w.ID == t.Agent})
 	}
 	return out, nil
 }

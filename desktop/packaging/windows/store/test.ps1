@@ -151,7 +151,7 @@ try {
   Check 'with the daemon that ran' ((Daemon) -eq $daemonPid)
 
   # The browser: the app's own button installs it, and an agent's page shows.
-  $menu = (Press 'Open proj') -and (Press 'Agent actions')
+  $menu = (Press 'proj') -and (Press 'Agent actions')
   if (-not (Press 'Open browser' 5)) { [Windows.Forms.SendKeys]::SendWait('{DOWN}{DOWN}{DOWN}{ENTER}') } # below the canvas and the editor
   Check 'the agent has a browser to open' ($menu -and (Wait-For { Named 'Browser' } 20))
   $null = Shows-Page 'install'

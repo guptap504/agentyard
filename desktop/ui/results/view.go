@@ -132,7 +132,9 @@ func (f *feature) remove(r core.Result) {
 // reply is where the user says what to change.
 func (f *feature) reply(x *shelf, r core.Result, v results.Version) {
 	a := f.a
-	ui.Column().Style(kit.Wide, s.NoShrink(true), s.Padding(8, 12), s.Gap(8), s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline)).Children(func() {
+	bar := ui.Column().Style(kit.Wide, s.NoShrink(true), s.Padding(8, 12), s.Gap(8), s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline))
+	kit.Foot(bar, func() bool { return f.onScreen(x) })
+	bar.Children(func() {
 		ui.Show(func() bool { return a.Agent(r.Agent) != nil }, func() {
 			ui.Show(func() bool { return x.send.Err.Get() != "" }, func() { kit.ErrorBox(x.send.Err.Get) })
 			ui.Row().Style(kit.Wide, s.Align(s.Center), s.Gap(8)).Children(func() {
@@ -270,7 +272,7 @@ func (f *feature) markdown(r core.Result, v results.Version, text string) {
 			return true
 		},
 	}
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Row().Style(kit.Wide, s.Justify(s.Center), s.Padding(24)).Children(func() {
 			page = markdown.View(func() string { return code.Text(text) }, opt)
 			page.Style(kit.Grow, s.MaxWidth(760), s.FontSize(14))

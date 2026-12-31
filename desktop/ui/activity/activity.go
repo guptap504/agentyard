@@ -79,7 +79,7 @@ func (v *view) body() {
 }
 
 var (
-	list = s.Of(s.Grow(1), s.MinHeight(0), kit.Wide, s.Padding(12, 0))
+	list = s.Of(s.Grow(1), s.MinHeight(0), kit.Wide)
 	line = s.Of(kit.Wide, s.Align(s.Start), s.Gap(12), s.FontSize(12), s.LineHeight(20.0/12))
 	dim  = s.Of(kit.Muted, s.SingleLine(true), s.NoShrink(true))
 )
@@ -111,7 +111,7 @@ func (v *view) live() {
 					msg.Style(s.TextColor(kit.Red))
 				}
 			})
-		}).Label("Steps").FollowEnd().EstimatedRowHeight(22).RowStyle(s.Padding(1, 16)).Style(list)
+		}).Label("Steps").FollowEnd().EstimatedRowHeight(22).RowStyle(s.Padding(1, 16)).Style(list, kit.ListPadding(12, 0, 12, 0))
 	})
 }
 
@@ -157,7 +157,7 @@ func (v *view) log() {
 						ui.Text(l.Task).Selectable().Style(dim, kit.Mono, s.FontSize(11))
 					}
 				})
-			}).Label("Audit log").FollowEnd().EstimatedRowHeight(31).RowStyle(s.Of(s.Padding(5, 16), s.Radius(0), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline))).Style(list)
+			}).Label("Audit log").FollowEnd().EstimatedRowHeight(31).RowStyle(s.Of(s.Padding(5, 16), s.Radius(0), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline))).Style(list, kit.ListPadding(12, 0, 12, 0))
 		})
 	})
 }

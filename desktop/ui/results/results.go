@@ -324,7 +324,7 @@ func (f *feature) side(x *shelf) {
 						{Text: "Delete…", Danger: true, Run: func() { f.remove(r) }},
 					}
 				}))
-			}).Label("Results").EstimatedRowHeight(56).RowStyle(s.Padding(1, 8)).Style(s.Grow(1), s.MinHeight(0), kit.Wide)
+			}).Label("Results").EstimatedRowHeight(56).RowStyle(s.Padding(1, 8)).Style(s.Grow(1), s.MinHeight(0), kit.Wide, kit.ListPadding(0, 0, 0, 0))
 		}, func() {
 			ui.Text("Nothing matches.").Style(kit.Small, kit.Wide, s.Padding(16), s.TextAlign(s.Center))
 		})

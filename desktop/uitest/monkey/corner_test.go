@@ -10,10 +10,10 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
-	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // keyboard is what has it.
@@ -75,29 +75,84 @@ func TestToastWaitsForTheDialog(t *testing.T) {
 	}
 }
 
-// A page ends above the toasts at any size, and gets its room back.
-func TestToastsLeaveThePage(t *testing.T) {
+// Toasts float over a page at any size: nothing of it moves for them. They're
+// above the bar at its foot, and at the window's bottom where there's none, as
+// once a terminal shows in place of that page.
+func TestToastsFloat(t *testing.T) {
 	for _, z := range sizes {
-		r := rig(t, z[0], z[1], nil)
-		r.Go("web")
-		r.App.ShowPane("web", app.Editor)
-		r.Settle()
-		box := func() ui.Rect { b, _ := r.Find("No file open"); return b }
-		was := box()
-		r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Description: "The reason why", Timeout: -1, Action: "Settings"})
-		r.Settle()
-		r.Advance(time.Second)
-		at, ok := r.Find("It failed")
-		if b := box(); !ok || b.Y+b.H > at.Y {
-			t.Errorf("at %v the page is under the toast: %v, %v", z, b, at)
-		}
-		clean(t, r, "the page")
-		r.App.CloseToast("x")
-		r.Settle()
-		r.Advance(time.Second)
-		if b := box(); b != was {
-			t.Errorf("at %v the page stays short: %v, was %v", z, b, was)
-		}
+		t.Run(fmt.Sprint(z), func(t *testing.T) { // one window at a time, as the app has
+			r := rig(t, z[0], z[1], nil)
+			r.Go("web")
+			r.App.ShowPane("web", app.Editor)
+			r.Settle()
+			at := func(what string) ui.Rect {
+				t.Helper()
+				r.Settle()
+				r.Advance(time.Second)
+				b, ok := r.Find(what)
+				if !ok {
+					t.Fatalf("at %v no %q", z, what)
+				}
+				return b
+			}
+			was := at("No file open")
+			r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Timeout: -1, Action: "Settings"})
+			over := at("It failed")
+			if b := at("No file open"); b != was {
+				t.Errorf("at %v the page moved: %v, was %v", z, b, was)
+			}
+			clean(t, r, "the editor")
+			r.App.ShowPane("web", "")
+			r.App.CloseTab("web", app.Tab{Pane: app.Editor})
+			if b := at("It failed"); b.Y <= over.Y {
+				t.Errorf("at %v a terminal has no foot, and it's as high: %v, was %v", z, b, over)
+			}
+			r.Press(keys.ViewMessages)
+			if b, box := at("It failed"), at("New task"); b.Y+b.H > box.Y {
+				t.Errorf("at %v it's over the message box: %v, %v", z, b, box)
+			}
+			clean(t, r, "Messages")
+			r.App.CloseToast("x")
+		})
+	}
+}
+
+// The editor stays as it is while a terminal shows; its foot doesn't count.
+func TestAHiddenFoot(t *testing.T) {
+	r := rig(t, 1280, 800, nil)
+	r.Go("web")
+	r.App.Toast(ui.Toast{ID: "x", Title: "It's done", Timeout: -1})
+	r.Settle()
+	r.Advance(time.Second)
+	was, _ := r.Find("It's done")
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
+	r.Advance(time.Second)
+	if b, _ := r.Find("It's done"); b.Y >= was.Y {
+		t.Errorf("it's over the editor's foot: %v, was %v", b, was)
+	}
+	r.App.ShowPane("web", "")
+	r.Settle()
+	r.Advance(time.Second)
+	if b, _ := r.Find("It's done"); b != was {
+		t.Errorf("the hidden editor's foot counts: %v, was %v", b, was)
+	}
+}
+
+// A page scrolls on until its end is above the toasts, so that all of it can
+// be reached.
+func TestAPagesEndIsReached(t *testing.T) {
+	r := rig(t, 1000, 600, nil)
+	r.Click("Agents")
+	r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Description: strings.Repeat("the reason ", 40), Timeout: -1})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Scroll(ui.Point{X: 600, Y: 200}, 0, 9000)
+	r.Settle()
+	r.Advance(time.Second)
+	last, ok := r.Find("Open etl@devbox")
+	if toast, _ := r.Find("It failed"); !ok || last.Y+last.H > toast.Y {
+		t.Errorf("the last agent is under the toast: %v, %v, %v", last, ok, toast)
 	}
 }
 
@@ -336,8 +391,7 @@ func TestTwoToastsWait(t *testing.T) {
 	one("the second", func() bool { return r.App.AddProject.Peek() != nil })
 }
 
-// Toasts beside a sheet are whole in a low window, and the page under it isn't
-// squeezed for them.
+// Toasts beside a sheet are whole in a low window.
 func TestSheetInALowWindow(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Mesh: meshes["hostile"](), Width: 900, Height: 460})
 	r.Go("api") // with a strip of long changes over its editor
@@ -348,9 +402,6 @@ func TestSheetInALowWindow(t *testing.T) {
 	r.App.HostSheet.Set("devbox")
 	r.Settle()
 	clean(t, r, "the sheet")
-	if n := ui.Untrack(kit.ToastRoom); n != 0 {
-		t.Errorf("the page leaves %.0f to them", n)
-	}
 }
 
 // What a slow check before a start asks doesn't open over a dialog the user
@@ -454,5 +505,39 @@ func TestFindUnderADialog(t *testing.T) {
 	r.Settle()
 	if k := keyboard(r); !strings.Contains(k, "Find in the terminal") {
 		t.Errorf("closed, the keyboard is on %s", k)
+	}
+}
+
+// So does a list: its last row can be had from under the toasts, and one that
+// stays at its end shows it above them as they come.
+func TestAListsEndIsReached(t *testing.T) {
+	r := rig(t, 1000, 600, func(m *coretest.Mesh) {
+		for i := range 60 {
+			m.Snap.Tasks = append(m.Snap.Tasks, wire.Task{TaskID: fmt.Sprintf("t-%d", 900+i), From: "web", To: "api", Message: fmt.Sprintf("Task number %d", i), Status: "completed", Created: time.Now().Format(time.RFC3339), Updated: time.Now().Format(time.RFC3339)})
+		}
+	})
+	r.Click("Messages")
+	r.Settle()
+	r.Advance(time.Second)
+	last := func() (low ui.Rect) {
+		for _, b := range look(r.Tester).boxes {
+			if strings.HasPrefix(b.Text, "Task number ") && b.Shown.Y > low.Y {
+				low = b.Shown
+			}
+		}
+		return low
+	}
+	if last().H == 0 {
+		t.Fatal("no tasks are listed")
+	}
+	r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Timeout: -1})
+	r.Settle()
+	r.Advance(time.Second)
+	r.Scroll(ui.Point{X: 600, Y: 200}, 0, 90000)
+	r.Settle()
+	r.Advance(time.Second)
+	toast, _ := r.Find("It failed")
+	if b := last(); b.Y+b.H > toast.Y {
+		t.Errorf("the last task is under the toast: %v, %v", b, toast)
 	}
 }

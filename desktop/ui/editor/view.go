@@ -688,7 +688,9 @@ func (x *session) menu() {
 }
 
 func (x *session) status() {
-	ui.Row().Style(kit.Row, kit.Wide, s.Height(24), s.NoShrink(true), s.Gap(12), s.Padding(0, 12), s.FontSize(11), kit.Muted, s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline)).Children(func() {
+	bar := ui.Row().Style(kit.Row, kit.Wide, s.Height(24), s.NoShrink(true), s.Gap(12), s.Padding(0, 12), s.FontSize(11), kit.Muted, s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline))
+	kit.Foot(bar, x.onScreen)
+	bar.Children(func() {
 		ui.DynamicOn(x.shown, func(d *doc) {
 			if d == nil {
 				ui.Text(func() string {

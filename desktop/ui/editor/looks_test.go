@@ -259,7 +259,7 @@ func TestLooks(t *testing.T) {
 // gives way where the text has too little room.
 func TestMinimap(t *testing.T) {
 	dir := t.TempDir()
-	r := open(t, uitest.Options{Before: looks, StateDir: dir}, "long.go")
+	r := open(t, uitest.Options{Mesh: calm(), Before: looks, StateDir: dir}, "long.go")
 	full := textWidth(r, "long.go")
 	pick(r, "Minimap")
 	with := textWidth(r, "long.go")

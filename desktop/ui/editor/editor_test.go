@@ -30,6 +30,14 @@ func open(t *testing.T, o uitest.Options, files ...string) *uitest.Rig {
 	return r
 }
 
+// calm is the sample without tasks that wait for the user: their toasts float
+// over the code.
+func calm() *coretest.Mesh {
+	m := coretest.Sample()
+	m.Snap.Tasks = nil
+	return m
+}
+
 // show opens a file through the tree.
 func show(r *uitest.Rig, file string) {
 	r.T.Helper()

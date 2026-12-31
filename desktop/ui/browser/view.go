@@ -125,7 +125,7 @@ func toDownload() string {
 }
 
 func (b *browser) installer(elsewhere func()) {
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Column().Style(s.MinHeight(s.Fill), kit.Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 			ui.Icon(icon.Globe).Style(kit.Square(40), kit.Muted)
 			ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(440)).Children(func() {
@@ -240,7 +240,7 @@ func (t *tabs) main() {
 
 // sorry stands where a page can't.
 func (t *tabs) sorry(title string, why func() string, again string, x *tab) {
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Column().Style(s.MinHeight(s.Fill), kit.Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24)).Children(func() {
 			ui.Column().Style(s.Align(s.Center), s.Gap(8), s.MaxWidth(440)).Children(func() {
 				ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Medium))
@@ -267,7 +267,7 @@ func (t *tabs) start() {
 		}
 		return out
 	}
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Column().Style(s.MinHeight(s.Fill), kit.Wide, s.Align(s.Center), s.Justify(s.Center), s.Gap(20), s.Padding(24)).Children(func() {
 			ui.Icon(icon.Globe).Style(kit.Square(32), s.TextColor(kit.Muted70))
 			ui.Text("Type an address above, or what to search the web for.").Style(s.FontSize(14), kit.Muted, s.TextAlign(s.Center))

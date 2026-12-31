@@ -81,7 +81,7 @@ func (f *feature) view() {
 		}
 		return strings.Join(names, ",")
 	}, func(string, string) { f.hosts.Reload() })
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
 			ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
 				kit.ErrorBox(func() string {

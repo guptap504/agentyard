@@ -66,7 +66,7 @@ func (v *view) page(agent string) {
 			x := a.Agent(agent)
 			return !busy() && (!failed() || x.StartError != "")
 		}
-		kit.Scroll(func() {
+		kit.Page(func() {
 			ui.Column().Style(kit.Wide, s.MinHeight(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Padding(40)).Children(func() {
 				ui.Column().Style(kit.Wide, s.MaxWidth(576), s.Align(s.Center)).Children(func() {
 					ui.Show(func() bool { return !busy() && !failed() }, func() {

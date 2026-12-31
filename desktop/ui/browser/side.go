@@ -80,7 +80,7 @@ func (t *tabs) side() {
 					}
 				}
 				return ""
-			}).Label("Tabs").Style(s.Grow(1), kit.Wide, s.MinHeight(0), s.Padding(0, 6, 6, 6))
+			}).Label("Tabs").Style(s.Grow(1), kit.Wide, s.MinHeight(0), kit.ListPadding(0, 6, 6, 6))
 		list.OnKey(func(e ui.KeyEvent) bool { return t.listKey(e, rows.Peek()) })
 		list.OnDrop(func(r row, _ ui.Point) { t.drop(r, row{}, below) }) // under the last one
 		ui.Watch(func() rowKey { return t.at.Get() }, func(k, _ rowKey) {

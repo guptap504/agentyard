@@ -34,7 +34,7 @@ func view(a *app.App) {
 	machine.Follow()
 
 	empty := func() bool { m := a.Snap.Get(); return a.Loaded.Get() && len(m.Agents) == 0 && m.Error == "" }
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Column().Style(kit.Wide, s.Grow(1), s.Align(s.Center), s.Padding(24, 24, 40, 24)).Children(func() {
 			ui.Column().Style(kit.Wide, s.Grow(1), s.MaxWidth(880), s.Gap(32)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {

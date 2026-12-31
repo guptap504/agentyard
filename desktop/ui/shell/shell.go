@@ -130,13 +130,6 @@ func (sh *Shell) window() {
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			a.Part("The window's header", app.RoomLine, func() { sh.header(bar) })
 			a.Part("The view", app.RoomFill, sh.main)
-			// A page ends above the toasts, which are over a terminal.
-			ui.Box().Style(kit.Wide, s.NoShrink(true), s.Dynamic(func() s.Attr {
-				if t := a.Term.Get(); t != nil && t.Status.Get().State != app.TermEnded {
-					return s.Height(0)
-				}
-				return s.Height(kit.ToastRoom())
-			}))
 		})
 	}).Blur(sh.behind)
 

@@ -337,7 +337,7 @@ func (v *view) rows() {
 			return s.Attr{}
 		}))
 	}).Label("Messages").Header(func(i item) bool { return i.title != "" }).FollowEnd().EstimatedRowHeight(46).RowStyle(s.Of(s.Padding(0), s.Radius(0)))
-	v.list.Style(s.Grow(1), s.MinHeight(0), kit.Wide, s.Padding(0, 0, 12, 0))
+	v.list.Style(s.Grow(1), s.MinHeight(0), kit.Wide, kit.ListPadding(0, 0, 12, 0))
 	v.a.Post(v.reach)
 }
 
@@ -379,7 +379,9 @@ func (v *view) compose() {
 			v.goal.Set(sent.TaskID) // its reply shows there
 		})
 	}
-	ui.Column().Role(ui.RoleGroup).Label("New task").Style(kit.Wide, s.NoShrink(true), s.Align(s.Center), s.Padding(12, 24), s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline)).Children(func() {
+	bar := ui.Column().Role(ui.RoleGroup).Label("New task").Style(kit.Wide, s.NoShrink(true), s.Align(s.Center), s.Padding(12, 24), s.BorderWidth(1, 0, 0, 0), s.BorderColor(kit.Hairline))
+	kit.Foot(bar, func() bool { return true }) // the view is made only while it shows
+	bar.Children(func() {
 		ui.Column().Style(column, s.Gap(8)).Children(func() {
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8), s.FontSize(14)).Children(func() {
 				ui.Text("You").Style(s.FontWeight(s.Medium))

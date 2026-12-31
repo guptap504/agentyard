@@ -311,7 +311,7 @@ func view(a *app.App) {
 		}
 		return got
 	}
-	kit.Scroll(func() {
+	kit.Page(func() {
 		ui.Show(func() bool { return a.Loaded.Get() && !enough() }, func() {
 			kit.Empty("peers", "Peers need two agents", "Add another project; then choose here which agents may ask which for help.")
 		})

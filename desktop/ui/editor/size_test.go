@@ -34,7 +34,7 @@ func inkBottom(r *uitest.Rig, file string) int {
 // keyboard and while a terminal has: in the files open, and in those opened
 // after.
 func TestTextSizeInTheEditor(t *testing.T) {
-	r := open(t, uitest.Options{}, "src/App.tsx")
+	r := open(t, uitest.Options{Mesh: calm()}, "src/App.tsx")
 	usual := inkBottom(r, "src/App.tsx")
 	if usual < 20 {
 		t.Fatalf("the text ends %d px down", usual)

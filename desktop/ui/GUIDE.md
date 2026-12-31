@@ -10,6 +10,7 @@ Read your package's doc comment first: what it must provide, and the React files
 ## State and calls
 - Read state in a binding (`func() string { return a.Snap.Get()… }`, `app.OfAgent(a, addr, …)`, `a.Tabs(addr)`); in handlers use `Peek`, `PeekAgent`, `PeekTabs`.
 - `core` blocks: never call it in a view or handler. `a.Act("Stopping web", func() error {…})` shows a failure as a toast. `a.NewCall()` has `Busy` and `Err` for a form (`kit.BusyButton`, `kit.ErrorBox`). `app.NewLoad(a, fetch)` is a value read off the main thread. `app.Go` is what they're made of; from a goroutine of your own use `a.Post`.
+- Toasts float over the view and move nothing. A page that scrolls is `kit.Page` (`kit.ListPadding` for a list), so that its end can be scrolled out from under them; a bar of controls at the window's bottom is marked with `kit.Foot`, and they stay above it.
 - Core's events: `app.On(a, func(e core.TaskHeld) {…})` in `Start`.
 - An error shows where the user acted. Say what failed and what to do. No harness names: ask `core.Machine`. Isolation and the login's source are always shown.
 

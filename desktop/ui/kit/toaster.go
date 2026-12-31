@@ -8,11 +8,13 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 )
 
-// Toasts are over nothing that can be pressed, by one rule:
+// Toasts float: nothing moves or gets smaller for them, and by one rule they
+// take the press of nothing that can't be reached otherwise:
 //
-//   - With no dialog open they're at the bottom right, and a page ends above
-//     them (ToastRoom). A terminal, which has no controls of ours there,
-//     doesn't: its program would draw anew for each.
+//   - With no dialog open they're at the bottom right, above the bar of
+//     controls at the page's foot, if it has one (Foot). A page scrolls on
+//     past its end while they show, so that its end can be seen (Page,
+//     ListPadding); an editor does anyway.
 //     In a low window they're one line each, of which the newest shows.
 //   - With one open, at the bottom left, no wider than the room beside it.
 //   - Without room beside it (a narrow window), at the top, over its title:
@@ -99,10 +101,58 @@ func place(window float32, open []*panel) (width float32, beside bool) {
 // toastHeight is how high the toasts at the bottom right are now.
 var toastHeight = ui.NewSignal(float32(0))
 
-// ToastRoom is the height at the window's bottom that toasts take, for a page
-// to leave free: none under a dialog, where they're whole in a low window too
-// and nothing of the page can be pressed. It follows them.
-func ToastRoom() float32 {
+// feet are the bars at the feet of the pages that are made, shown or not.
+var feet = ui.NewSignalFunc[[]*footBar](nil, nil)
+
+type footBar struct {
+	size ui.Reader[ui.Size]
+	on   func() bool
+}
+
+// Foot has toasts stay above a bar of controls at the window's bottom, while
+// on says that it shows: a tab that's hidden keeps its size. Call it in the
+// view that makes the bar.
+func Foot(bar ui.Element, on func() bool) {
+	x, gone := &footBar{bar.Size(), on}, false
+	ui.Current().Post(func() { // a view's body writes no signal
+		if !gone {
+			feet.Set(append(slices.Clone(feet.Peek()), x))
+		}
+	})
+	ui.OnCleanup(func() {
+		gone = true
+		feet.Set(slices.DeleteFunc(slices.Clone(feet.Peek()), func(y *footBar) bool { return y == x }))
+	})
+}
+
+// foot is how high the bar at the foot of what shows is.
+func foot() (h float32) {
+	for _, x := range feet.Get() {
+		if x.on() {
+			h = max(h, x.size.Get().Height)
+		}
+	}
+	return h
+}
+
+// Page is a Scroll that fills the window's view to its foot: while toasts
+// show, it scrolls on until its end is above them.
+func Page(fn func()) ui.Element {
+	return Scroll(func() {
+		fn()
+		ui.Box().Style(Wide, s.NoShrink(true), s.Dynamic(func() s.Attr { return s.Height(toastRoom()) }))
+	})
+}
+
+// ListPadding is the padding of a list that reaches the view's foot: while
+// toasts show, it scrolls on as a Page does.
+func ListPadding(top, right, bottom, left float32) s.Attr {
+	return s.Dynamic(func() s.Attr { return s.Padding(top, right, bottom+toastRoom(), left) })
+}
+
+// toastRoom is the height above the page's foot that toasts are over: none
+// under a dialog, where nothing of the page can be pressed. It follows them.
+func toastRoom() float32 {
 	if h := toastHeight.Get(); h > 0 && len(panels.Get()) == 0 {
 		return h + toastEdge
 	}
@@ -170,9 +220,9 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 			w, beside := place(size.Get().Width, open)
 			switch {
 			case low():
-				return s.Of(s.Width(min(toastLong, size.Get().Width-toastSide)), s.MaxHeight(toastLine), s.Bottom(toastEdge/2), s.Right(toastEdge))
+				return s.Of(s.Width(min(toastLong, size.Get().Width-toastSide)), s.MaxHeight(toastLine), s.Bottom(foot()+toastEdge/2), s.Right(toastEdge))
 			case len(open) == 0:
-				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height*0.45), s.Bottom(toastEdge), s.Right(toastEdge))
+				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height*0.45), s.Bottom(foot()+toastEdge), s.Right(toastEdge))
 			case beside:
 				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge), s.Bottom(toastEdge), s.Left(toastEdge))
 			}

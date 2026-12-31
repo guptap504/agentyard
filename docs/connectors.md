@@ -54,7 +54,35 @@ tool {
 
 It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a plugin too: **Add** makes a connector of it.
 
-To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`. It's then in everybody's list, under **Plugins**.
+To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Plugins**.
+
+## An MCP server instead
+
+If the service has an MCP server on the web, there's nothing to write: **Connectors › Add an MCP server…** takes its address, finds out how you sign in, and makes the plugin. That plugin says `mcp` instead of having tools:
+
+```lua
+connector {
+  api = 2,
+  name = "linear",
+  title = "Linear",
+  mcp = "https://mcp.linear.app/mcp",
+  sign_in = oauth {
+    authorize = "https://mcp.linear.app/authorize",
+    token = "https://mcp.linear.app/token",
+    register = "https://mcp.linear.app/register",
+    scopes = { "read", "write" },
+    params = { resource = "https://mcp.linear.app/mcp" },
+  },
+}
+```
+
+- Its tools are what the server says it has, for whoever is signed in. agentyard asks for them as you sign in, when you choose **Look again**, and once they're an hour old as an agent looks.
+- A tool that the server marks as read only is one that reads. All others change something, so an agent that may only read can't use them.
+- `hosts` and `tool { … }` are left out: it calls that server, and nothing else.
+- An agent gets the tools in short, and asks for all that one takes before it uses it.
+- It has to speak Streamable HTTP. Questions a server asks in the middle of a call, and pictures in its answers, aren't passed on.
+
+Share it as any plugin, with an `about` and a `setup`.
 
 ## With an agent
 
@@ -77,12 +105,13 @@ It comes first, once.
 | `hosts` | Every host it calls: `"api.example.com"`, or `"*.example.com"` for all under that. No request goes anywhere else. They're https; `"localhost:8080"` and `"127.0.0.1:8080"` may be http. |
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
-| `api` | What it needs of agentyard. All that's on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
+| `mcp` | The address of an MCP server, whose tools it then has ([above](#an-mcp-server-instead)). It needs `api = 2`. |
+| `api` | What it needs of agentyard. `2` for `mcp` and `register`; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
 
 | Sign-in | |
 |---|---|
 | `key { header, prefix }` | The user pastes a key. It's sent as `Authorization: Bearer …`, or in `header`, after `prefix`. |
-| `oauth { authorize, token, scopes, params }` | The user signs in in the browser, with a client ID and secret of their own app at the service, whose redirect address is `http://127.0.0.1` with any port. PKCE is always used. `params` are added to the sign-in address. agentyard renews the sign-in. |
+| `oauth { authorize, token, scopes, params, register }` | The user signs in in the browser, with a client ID and secret of their own app at the service, whose redirect address is `http://127.0.0.1` with any port. PKCE is always used. `params` are added to the sign-in address. agentyard renews the sign-in. With `register`, an address where apps register themselves (RFC 7591), the user needs no app of their own. |
 | `google { "scope", … }` | OAuth, set up for Google |
 
 If a new version of a script changes its hosts or how it signs in, the user signs in again: a sign-in is only for what it was given to.

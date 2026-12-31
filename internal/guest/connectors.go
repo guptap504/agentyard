@@ -16,8 +16,22 @@ const connectorInstructions = ` The user may have connected services to agentyar
 func connectorTools() []toolDef {
 	def := adminDef()
 	list := def(wire.MethodConnectorList, "List the services the user connected",
-		"List the services the user connected for you (mail, issues, a calendar…), and each one's tools with what they take. It can change while you run. Call it before connector_use.",
-		obj(map[string]any{}), true, false)
+		"List the services the user connected for you (mail, issues, a calendar…), and each one's tools with what they take. It can change while you run. Call it before connector_use. "+
+			"Some services have many tools, which are listed in short: give connector and tool for all that one takes.",
+		obj(map[string]any{
+			"connector": str("Only this one, by its name."),
+			"tool":      str("With connector: this tool of it, with everything it takes."),
+		}), true, false)
+	list.params = func(args json.RawMessage, _ string) (any, error) {
+		var p wire.ConnectorList
+		if err := decode(args, &p); err != nil {
+			return nil, err
+		}
+		if p.Tool != "" && p.Connector == "" {
+			return nil, errors.New("give connector too: whose tool it is")
+		}
+		return p, nil
+	}
 	use := def(wire.MethodConnectorUse, "Use a service the user connected",
 		"Use a tool of a service from connector_list. Where that says asks_the_user, the user is asked first, with exactly what you give here: "+
 			"if they don't answer soon you get a task id, and what came of it is typed into your pane later. Don't repeat the call meanwhile.",

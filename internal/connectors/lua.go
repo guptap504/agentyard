@@ -266,11 +266,16 @@ func (x *run) call(source string, in map[string]any) (out string, err error) {
 	if err != nil {
 		return "", err
 	}
+	return x.answer(out), nil
+}
+
+// answer is a text as the agent gets it.
+func (x *run) answer(out string) string {
 	out = x.hide(strings.ToValidUTF8(out, "�"))
 	if len(out) > maxOut {
 		out = clip(out, maxOut) + "\n[agentyard cut this: it was longer. Ask for less at once.]"
 	}
-	return out, nil
+	return out
 }
 
 // hide takes the user's sign-in out of a text: a service may say it back.
@@ -314,11 +319,11 @@ func (x *run) connector(args []rt.Value) ([]rt.Value, error) {
 			}
 		}
 	}
-	t, err := fields("connector", args, "api", "name", "title", "about", "hosts", "sign_in", "setup")
+	t, err := fields("connector", args, "api", "name", "title", "about", "hosts", "mcp", "sign_in", "setup")
 	if err != nil {
 		return nil, err
 	}
-	c := &Connector{API: need, Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
+	c := &Connector{API: need, Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), MCP: str(t["mcp"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
 	for i := range c.Hosts {
 		c.Hosts[i] = strings.ToLower(c.Hosts[i])
 	}
@@ -408,7 +413,7 @@ func signer(kind string) func([]rt.Value) ([]rt.Value, error) {
 	return func(args []rt.Value) ([]rt.Value, error) {
 		names := []string{"header", "prefix"}
 		if kind == SignOAuth {
-			names = []string{"authorize", "token", "scopes", "params"}
+			names = []string{"authorize", "token", "scopes", "params", "register"}
 		}
 		m, err := fields(kind, args, names...)
 		if err != nil {

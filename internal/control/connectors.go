@@ -21,6 +21,8 @@ const (
 	ConnectorsSignOut = "sign_out" // or stop a sign-in under way
 	ConnectorsAccess  = "access"   // Agent may do Access with ID
 	ConnectorsReview  = "review"   // what the script Source declares, or the plugin Name, whose Text it gives: Script, and Replaces
+	ConnectorsServer  = "server"   // as review, of a plugin written for the MCP server at URL; How "key": the user has a key for it
+	ConnectorsLook    = "look"     // ask the MCP server of ID for its tools again
 	ConnectorsAdd     = "add"      // add it, or replace the one of its name, and with Called make a connector of it: ID
 	ConnectorsMake    = "make"     // make one named Called of the plugin Name: ID
 	ConnectorsRename  = "rename"   // ID is named Called
@@ -50,6 +52,8 @@ type ConnectorsParams struct {
 	Tool         string            `json:"tool,omitempty"`
 	Input        json.RawMessage   `json:"input,omitempty"`
 	Now          bool              `json:"now,omitempty"`
+	URL          string            `json:"url,omitempty"` // an MCP server's
+	How          string            `json:"how,omitempty"`
 }
 
 // ConnectorsAnswer is its answer.

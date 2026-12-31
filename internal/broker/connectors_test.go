@@ -14,6 +14,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/wire"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // withService connects "notes", which reads and adds notes at a service of
@@ -199,5 +200,54 @@ func TestConnectors(t *testing.T) {
 	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Write)
 	if a, err := useNote(h, ctx, "add", "five"); err != nil || a.Text != "made five" {
 		t.Errorf("allowed: %+v, %v", a, err)
+	}
+}
+
+// An MCP server's tools come in short, and one with all it takes.
+func TestMCPConnector(t *testing.T) {
+	h := newHarness(t, withStore())
+	h.up("backend")
+	m := mcp.NewServer(&mcp.Implementation{Name: "notes", Version: "1"}, nil)
+	m.AddTool(&mcp.Tool{Name: "notes.add", Description: "Adds one", InputSchema: json.RawMessage(`{"type":"object","properties":{"note":{"type":"object","properties":{"text":{"type":"string"}}}},"required":["note"]}`)},
+		func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "added " + string(r.Params.Arguments)}}}, nil
+		})
+	srv := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return m }, &mcp.StreamableHTTPOptions{Stateless: true}))
+	t.Cleanup(srv.Close)
+	set := h.b.Connectors()
+	src, err := set.Server(t.Context(), srv.URL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id, err := set.Add(src, "Notes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := set.SetAccess(id, "backend", connectors.Write); err != nil {
+		t.Fatal(err)
+	}
+	// Nobody has asked the server for its tools yet: the agent's look does.
+	list := func(params any) (string, error) {
+		raw, _ := json.Marshal(params)
+		r, err := h.b.Call(t.Context(), "backend", wire.MethodConnectorList, raw, nil)
+		b, _ := json.Marshal(r)
+		return string(b), err
+	}
+	if got, err := list(nil); err != nil || !strings.Contains(got, `"takes":"note*"`) || strings.Contains(got, "schema\"") {
+		t.Errorf("%s %v", got, err)
+	}
+	if got, err := list(wire.ConnectorList{Connector: "notes", Tool: "notes.add"}); err != nil || !strings.Contains(got, `"text":{"type":"string"}`) {
+		t.Errorf("%s %v", got, err)
+	}
+	if _, err := list(wire.ConnectorList{Connector: "mail"}); err == nil {
+		t.Error("one it doesn't have")
+	}
+	if _, err := list([]int{1}); err == nil {
+		t.Error("not an object")
+	}
+	raw, _ := json.Marshal(wire.ConnectorUse{Connector: "Notes", Tool: "notes.add", Input: json.RawMessage(`{"note":{"text":"x"}}`)})
+	r, err := h.b.Call(t.Context(), "backend", wire.MethodConnectorUse, raw, nil)
+	if a, _ := r.(wire.ConnectorAnswer); err != nil || a.Text != `added {"note":{"text":"x"}}` {
+		t.Errorf("%+v %v", r, err)
 	}
 }

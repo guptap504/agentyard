@@ -23,7 +23,7 @@ import (
 
 // Checked is how a plugin's script did.
 type Checked struct {
-	Plugin  string   `json:"plugin"`
+	Plugin  string   `json:"plugin"` // with the folder it's in
 	OK      bool     `json:"ok"`
 	Problem *Problem `json:"problem,omitempty"`
 	*Connector
@@ -57,19 +57,17 @@ func CheckAt(ctx context.Context, path string) ([]Checked, error) {
 		return nil, err
 	}
 	defer root.Close()
-	des, err := os.ReadDir(path)
+	all, err := places(root)
 	if err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
 	var out []Checked
 	some := false // folders with no script are a mistake only among plugins
-	for _, de := range des {
-		name := de.Name()
-		if !de.IsDir() || strings.HasPrefix(name, ".") {
-			continue
-		}
-		x := Checked{Plugin: name}
-		src, err := readScript(root, name)
+	for _, at := range all {
+		name := at.name
+		x := Checked{Plugin: filepath.ToSlash(at.path())}
+		src, err := readScript(root, at)
 		some = some || err == nil
 		var c *Connector
 		if err == nil {
@@ -78,6 +76,13 @@ func CheckAt(ctx context.Context, path string) ([]Checked, error) {
 		if err == nil {
 			err = c.shareable(name)
 		}
+		if err == nil {
+			err = at.named()
+		}
+		if err == nil && seen[name] {
+			err = errors.New("another folder has a plugin of this name")
+		}
+		seen[name] = true
 		if err != nil {
 			x.Problem = problem(err)
 		} else {
@@ -185,6 +190,9 @@ func Rehearse(ctx context.Context, path, tool string, input json.RawMessage, ans
 	c, err := Load(ctx, src)
 	if err != nil {
 		return fail(err)
+	}
+	if c.MCP != "" {
+		return nil, errors.New("its tools are the MCP server's, so there's nothing of its own to try: the user can try it in the app, Connectors")
 	}
 	t, ok := c.Tool(tool)
 	if !ok {

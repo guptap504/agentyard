@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/plaintext"
@@ -178,9 +179,10 @@ func (s *Set) Remove(id string) error {
 	if err := s.changeAccess(func(all map[string]map[string]Access) { delete(all, id) }); err != nil {
 		return err
 	}
-	return s.changeMade(func(all []made) ([]made, error) {
+	err := s.changeMade(func(all []made) ([]made, error) {
 		return slices.DeleteFunc(all, func(m made) bool { return m.ID == id }), nil
 	})
+	return cmp.Or(err, s.forgetList(id))
 }
 
 // RemovePlugin removes a script, and every connector made of it.
@@ -225,6 +227,10 @@ type Info struct {
 	Signing bool              `json:"signing,omitempty"` // it waits for the user's browser
 	Error   string            `json:"error,omitempty"`   // why the last sign-in failed, or ended
 	Access  map[string]Access `json:"access,omitempty"`  // by agent
+	// Of an MCP server: when its tools were last asked for, and why that
+	// failed. Then Tools are those from before.
+	Looked  time.Time `json:"looked,omitzero"`
+	Trouble string    `json:"trouble,omitempty"`
 }
 
 // List is all of them, by name.
@@ -246,7 +252,11 @@ func (s *Set) List() ([]Info, error) {
 			out = append(out, i)
 			continue
 		}
-		i.Connector = *c
+		i.Connector = *s.whole(m.ID, c)
+		if c.MCP != "" {
+			l := s.listed(m.ID, c)
+			i.Looked, i.Trouble = l.Checked, l.Error
+		}
 		s.mu.Lock()
 		h := s.held(m.ID, c)
 		i.Signed, i.App = c.Sign.Kind == SignNone || h.in(), h.ClientID != ""

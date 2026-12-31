@@ -535,6 +535,12 @@ func (d *draft) given(t lua.Tool) (map[string]any, error) {
 			in[p.Name] = n
 		case "boolean":
 			in[p.Name] = text == "true"
+		case "json":
+			var x any
+			if json.Unmarshal([]byte(text), &x) != nil {
+				return nil, errors.New(p.Name + ` must be JSON, such as {"a": 1} or "a text"`)
+			}
+			in[p.Name] = x
 		case "list":
 			var l []string
 			for line := range strings.Lines(text) {
@@ -612,6 +618,10 @@ func (d *draft) trySide() {
 					ui.Text("Its tools show here once the script has no mistakes.").Style(kit.Small)
 					return
 				}
+				if len(c.Tools) == 0 { // an MCP server's
+					ui.Text("Its tools show here once you're signed in and its server gave them: look in the connector.").Style(kit.Small)
+					return
+				}
 				kit.Select(d.tool, "Tool", func() []kit.Option {
 					var out []kit.Option
 					for _, t := range c.Tools {
@@ -682,7 +692,7 @@ func (d *draft) inputField(t lua.Tool, p lua.Input) {
 	ui.Column().Style(kit.Wide, s.Gap(4)).Children(func() {
 		ui.Row().Style(kit.Row, s.Gap(6)).Children(func() {
 			ui.Text(p.Name).Style(kit.Mono, s.FontSize(12))
-			kind := map[string]string{"list": "list, one on each line", "string": "", "boolean": ""}
+			kind := map[string]string{"list": "list, one on each line", "string": "", "boolean": "", "json": "JSON"}
 			k, ok := kind[p.Type]
 			if !ok {
 				k = p.Type
@@ -697,7 +707,7 @@ func (d *draft) inputField(t lua.Tool, p lua.Input) {
 			kit.Select(at, p.Name, func() []kit.Option {
 				return []kit.Option{{Value: "", Label: "Not given"}, {Value: "true", Label: "true"}, {Value: "false", Label: "false"}}
 			})
-		case "list":
+		case "list", "json":
 			kit.TextArea(at, p.Name, "", 3)
 		case "string":
 			kit.GrowingField(at, p.Name, 10).OnSubmit(d.run)

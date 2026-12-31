@@ -239,7 +239,7 @@ func TestReadIndex(t *testing.T) {
 	list, broken, err := readIndex([]byte(`{"format":1,"more":{},"plugins":[` + strings.Join([]string{
 		good("one", `,"stars":[5],"connector":{"hosts":["a.example"],"limits":{}}`),
 		`{"name":"dark","kind":"theme","files":7}`,
-		`{"name":"late","kind":"connector","api":2,"title":"Late\u001b[31m","files":{"now":"a table"}}`,
+		`{"name":"late","kind":"connector","api":99,"title":"Late\u001b[31m","files":{"now":"a table"}}`,
 		good("one", ""),
 		good("../up", ""),
 		`{"name":"none","kind":"connector","api":1,"files":[]}`,

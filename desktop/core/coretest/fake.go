@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -82,6 +83,8 @@ type Mesh struct {
 	Plugins        map[string]string
 	PluginsError   string
 	PluginsNewer   map[string]bool // those that need a newer agentyard
+	PluginFolders  map[string]string
+	ServerTools    []connectors.Tool // what each MCP server has, once it's signed in to
 	Tried          *connectors.Tried
 	ResultFiles    map[string][]byte // by "id/version/file"
 	NoResults      map[string]string // why a machine's can't be read
@@ -703,6 +706,9 @@ func (m *Mesh) connectors() []connectors.Info {
 		} else {
 			x.Connector = *c
 			x.Signed = x.Signed || c.Sign.Kind == connectors.SignNone
+			if c.MCP != "" && x.Signed {
+				x.Tools, x.Looked = m.ServerTools, time.Now()
+			}
 		}
 	}
 	slices.SortStableFunc(out, func(a, b connectors.Info) int {
@@ -913,7 +919,8 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 				a.Plugins.Broken = append(a.Plugins.Broken, name+": "+err.Error())
 				continue
 			}
-			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name]})
+			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name], Folder: f.Mesh.PluginFolders[name],
+				Connector: &connectors.Summary{Hosts: c.Hosts, MCP: c.MCP, Sign: c.Sign.Kind, Tools: summaries(c.Tools)}})
 		}
 		return a, nil
 	case control.ConnectorsReview:
@@ -929,6 +936,31 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			return a, e
 		}
 		return a, err
+	case control.ConnectorsServer:
+		if err := f.do(ctx, "ReadServer", strings.TrimSpace(p.URL+" "+p.How), func(*Mesh) error { return nil }); err != nil {
+			return a, err
+		}
+		u, err := url.Parse(p.URL)
+		if err != nil || u.Scheme != "https" {
+			return a, errors.New("it has to be an https:// address, or one on this computer")
+		}
+		name := strings.Split(strings.TrimPrefix(u.Hostname(), "mcp."), ".")[0]
+		sign := fmt.Sprintf(`oauth { authorize = "https://%[1]s/authorize", token = "https://%[1]s/token", register = "https://%[1]s/register", scopes = { "read", "write" } }`, u.Host)
+		if p.How != "" {
+			sign = "key {}"
+		}
+		src := fmt.Sprintf("connector {\n  api = 2,\n  name = %q,\n  title = %q,\n  mcp = %q,\n  sign_in = %s,\n}\n", name, strings.ToUpper(name[:1])+name[1:], p.URL, sign)
+		a.Text = &connectors.Script{Source: src}
+		if e := see("ReadConnector", func(m *Mesh) {
+			if a.Script, err = connectors.Load(ctx, src); err == nil {
+				_, a.Replaces = m.ConnectorTexts[a.Script.Name]
+			}
+		}); e != nil {
+			return a, e
+		}
+		return a, err
+	case control.ConnectorsLook:
+		return a, change("LookAgain", p.ID, func(x *connectors.Info) { x.Looked = time.Now() })
 	case control.ConnectorsAdd:
 		c, err := connectors.Load(ctx, p.Source)
 		if err != nil {
@@ -952,6 +984,13 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		})
 	}
 	return a, fmt.Errorf("unknown connectors action %q", p.Action)
+}
+
+func summaries(l []connectors.Tool) (out []connectors.ToolSummary) {
+	for _, t := range l {
+		out = append(out, connectors.ToolSummary{Name: t.Name, About: t.About, Write: t.Write})
+	}
+	return out
 }
 
 func (m *Mesh) connectorText(name string) (a control.ConnectorsAnswer, err error) {

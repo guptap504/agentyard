@@ -3,9 +3,11 @@ package connectors_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -50,7 +52,7 @@ func TestConnectors(t *testing.T) {
 
 	// A row opens it, and closes it again; another closes the first.
 	r.Click("GitHub")
-	r.Has("create_issue", "Changes", "Reads", "It calls api.github.com.", "Agents on other machines can't use connectors yet.")
+	r.Has("create_issue", "Changes", "Reads", "It calls api.github.com.", "web (asks you to change)")
 	r.Hasnt("infra@devbox may", "Repository access") // signed in: the steps are folded
 	r.Click("GitHub")
 	r.Hasnt("create_issue")
@@ -59,16 +61,6 @@ func TestConnectors(t *testing.T) {
 	r.Hasnt("Client ID")
 	r.Has("create_issue")
 	r.Shots("connectors-open")
-	click(r, "web may")
-	r.Click("Everything, without asking")
-	r.Called("LetUse github web write")
-	click(r, "docs may")
-	r.Click("Read only")
-	r.Called("LetUse github docs read")
-	click(r, "web may")
-	r.Click("Nothing")
-	r.Called("LetUse github web")
-
 	click(r, "Sign out")
 	r.Called("SignOutConnector github")
 	r.Until("signed out", func() bool { return !r.HasText("Signed in") })
@@ -328,7 +320,7 @@ func TestPlugins(t *testing.T) {
 		m.PluginsNewer = map[string]bool{"tracker": true}
 	})
 	click(r, "Look for new ones")
-	r.Until("none", func() bool { return r.HasText("You have none yet. Add one from a plugin below.") })
+	r.Until("none", func() bool { return r.HasText("You have none yet. Add one from a plugin below, or an MCP server.") })
 	r.Has("the list of plugins couldn't be got: example.com didn't answer in time", "Issues in the team's tracker", "Needs a newer agentyard")
 	if _, ok := r.AccessByRole(ui.RoleButton, "Add Issue tracker"); ok {
 		t.Error("one that needs a newer agentyard can be added")
@@ -389,8 +381,9 @@ func TestTwoAccounts(t *testing.T) {
 	r.Fill("Client ID", "id-2")
 	click(r, "Sign in")
 	r.Called("SignInConnector gmail-2 id-2")
-	click(r, "web may")
-	r.Click("Read only")
+	click(r, "Choose agents…")
+	r.Click("web")
+	r.Click("Save")
 	r.Called("LetUse gmail-2 web read")
 	r.Settle()
 	r.Shots("connectors-two")
@@ -430,4 +423,185 @@ func TestTwoAccounts(t *testing.T) {
 	if !strings.Contains(asked.Message+asked.Detail, "Work mail and Gmail") {
 		t.Errorf("it doesn't say which go: %+v", asked)
 	}
+}
+
+// Who may use one is chosen in a dialog, and nothing changes until it's saved.
+func TestChooseAgents(t *testing.T) {
+	r := open(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range 14 {
+			x := m.Snap.Cards[1]
+			x.Address, x.Name = fmt.Sprintf("many-%02d", i), fmt.Sprintf("many-%02d", i)
+			m.Snap.Cards = append(slices.Clone(m.Snap.Cards), x)
+		}
+	})
+	r.Click("GitHub")
+	click(r, "Choose agents…")
+	there := func(who string) bool { _, ok := r.AccessByRole(ui.RoleCheckBox, who); return ok }
+	r.Until("the agents", func() bool { return r.HasText("Agents that may use GitHub") && there("docs") && there("many-03") })
+	if there("infra@devbox") {
+		t.Error("one on another machine can be chosen")
+	}
+	r.Hasnt("docs may")
+	r.Shots("connectors-agents")
+	r.Click("web may")
+	r.Click("Everything, without asking")
+	r.Click("docs")
+	r.Click("Cancel")
+	r.Until("closed", func() bool { return !r.HasText("Agents that may use GitHub") })
+	r.Has("web (asks you to change)")
+	if strings.Contains(strings.Join(r.Daemon.Calls(), "\n"), "LetUse") {
+		t.Error("Cancel kept something")
+	}
+
+	click(r, "Choose agents…")
+	r.Fill("Search the agents", "MANY 1")
+	r.Until("those that match", func() bool { return there("many-13") && !there("docs") })
+	r.Click("What new ones may do")
+	r.Click("Read, and ask me to change")
+	r.Click("Select all")
+	r.Fill("Search the agents", "no such agent")
+	r.Until("none", func() bool { return r.HasText("No agent matches.") })
+	r.Fill("Search the agents", "")
+	r.Until("all again", func() bool { return there("docs") })
+	r.Click("web") // no more
+	r.Shots("connectors-agents-chosen")
+	r.Click("Save")
+	r.Until("saved", func() bool { return !r.HasText("Agents that may use GitHub") })
+	r.Called("LetUse github web")
+	r.Called("LetUse github many-01 ask")
+	r.Called("LetUse github many-13 ask")
+	r.Until("who may", func() bool { return strings.Contains(strings.Join(r.Texts(), "\n"), "others") })
+	r.Shots("connectors-agents-many")
+
+	click(r, "Choose agents…")
+	r.Daemon.Fail("LetUse", errors.New("the disk is full"))
+	r.Click("many-01")
+	r.Click("Save")
+	r.Until("why not", func() bool { return r.HasText("the disk is full") && r.HasText("Agents that may use GitHub") })
+}
+
+func many(m *coretest.Mesh) {
+	m.Plugins, m.PluginFolders = maps.Clone(m.Plugins), map[string]string{"gmail": "google"}
+	for i := range 24 {
+		n := fmt.Sprintf("thing_%02d", i)
+		m.Plugins[n] = fmt.Sprintf(`connector { name = %q, title = "Thing %02d", about = "A thing", hosts = { "x.example" } } tool { name = "poke_%02d", about = "a", run = function() end }`, n, i, i)
+		if i < 12 {
+			m.PluginFolders[n] = "google"
+		}
+	}
+}
+
+func TestFindPlugins(t *testing.T) {
+	r := open(t)
+	find := func(text string) {
+		t.Helper()
+		click(r, "Search the plugins")
+		r.Fill("Search the plugins", text)
+	}
+	r.Daemon.Update(many)
+	click(r, "Look for new ones")
+	r.Until("the folder", func() bool { return r.HasText("Google") && r.HasText("12 plugins") })
+	r.Has("On this computer", "Available", "1–10 of 14", "Thing 12")
+	r.Hasnt("Thing 00", "Thing 23")
+	r.Shots("plugins-pages")
+	click(r, "Next, Available")
+	r.Until("the next page", func() bool { return r.HasText("11–14 of 14") && r.HasText("Thing 23") })
+	if !r.Off("Next, Available") || r.Off("Previous, Available") {
+		t.Error("the buttons aren't as the last page's")
+	}
+	click(r, "Previous, Available")
+	click(r, "The folder Google")
+	r.Until("what's in it", func() bool { return r.HasText("Thing 00") && r.HasText("1–10 of 12") })
+	r.Hasnt("Thing 12", "Issue tracker")
+	r.Shots("plugins-folder")
+	click(r, "Back to all available")
+	r.Until("all", func() bool { return r.HasText("Thing 12") && !r.HasText("Thing 00") })
+
+	// A search goes through the folders and what's here, and by a tool's name.
+	find("google poke_03")
+	r.Until("it", func() bool { return r.HasText("Thing 03") && !r.HasText("Thing 04") })
+	r.Hasnt("Issue tracker", "On this computer")
+	find("google")
+	r.Until("Google's", func() bool {
+		return r.HasText("Thing 04") && r.HasText("On this computer") && r.HasText("1–10 of 12")
+	})
+	r.Shots("plugins-search")
+	click(r, "Next, Available")
+	find("thing")
+	r.Until("the first page again", func() bool { return r.HasText("1–10 of 24") })
+	find("nothing like it")
+	r.Until("none", func() bool { return r.HasText("No plugin matches nothing like it.") })
+	find("")
+
+	// One whose last plugin was added closes.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.PluginFolders = map[string]string{"tracker": "work"}
+	})
+	click(r, "Look for new ones")
+	r.Until("the folder", func() bool { return r.HasText("Work") })
+	click(r, "The folder Work")
+	click(r, "Add Issue tracker")
+	r.Until("the review", func() bool { return r.HasText("It calls tracker.example.com.") })
+	r.Click("Add")
+	r.Until("it's out of it", func() bool { return !r.HasText("Work") && r.HasText("Thing 00") })
+}
+
+func TestServer(t *testing.T) {
+	r := open(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range 30 {
+			m.ServerTools = append(m.ServerTools, connectors.Tool{Name: fmt.Sprintf("issues.%02d", i), About: "Does it.\n\nMuch more.", Write: i%2 == 0})
+		}
+	})
+	r.Click("Add an MCP server…")
+	if !r.Off("Continue") {
+		t.Error("there's no address")
+	}
+	r.Fill("Address", "http://mcp.linear.app/mcp")
+	r.Click("Continue")
+	r.Until("why not", func() bool { return r.HasText("it has to be an https:// address, or one on this computer") })
+	r.Shots("server-address")
+	r.Fill("Address", "https://mcp.linear.app/mcp")
+	r.Key(0, ui.KeyEnter)
+	r.Until("the review", func() bool { return r.HasText("Add this plugin?") })
+	r.Has("It calls mcp.linear.app, where you sign in too.", "Signing in asks for:", "write")
+	r.Shots("server-review")
+	r.Click("Add")
+	r.Until("it's open", func() bool { return r.HasText("Its server says which tools it has, once you're signed in.") })
+	r.Called("AddPlugin linear Linear")
+	r.Hasnt("Client ID", "issues.00")
+	r.Shots("server-sign-in")
+	click(r, "With an app of my own")
+	r.Has("Client ID")
+	click(r, "With an app of my own")
+	r.Hasnt("Client ID")
+	click(r, "Sign in")
+	r.Until("its tools", func() bool { return r.HasText("issues.07") })
+	r.Hasnt("issues.08", "Much more")
+	r.Shots("server-tools")
+	click(r, "Show all 30 tools")
+	r.Has("issues.29")
+	click(r, "Show fewer")
+	r.Hasnt("issues.29")
+	click(r, "Look again")
+	r.Called("LookAgain linear")
+
+	// Its address again is for another login.
+	r.App.Palette.Set(false)
+	r.Click("Add an MCP server…")
+	r.Fill("Address", "https://mcp.linear.app/mcp")
+	r.Click("Continue")
+	r.Until("a second", func() bool { return r.HasText("Add a connector for Linear") })
+	r.Click("Cancel")
+
+	r.Click("Add an MCP server…")
+	r.Fill("Address", "https://mcp.other.example/mcp")
+	r.Click("How you sign in")
+	r.Click("With a key or token")
+	r.Click("Continue")
+	r.Until("the review", func() bool { return r.HasText("Add this plugin?") })
+	r.Called("ReadServer https://mcp.other.example/mcp key")
+	r.Click("Add")
+	r.Until("a key", func() bool { return r.HasText("Key") && !r.HasText("Add this plugin?") })
 }

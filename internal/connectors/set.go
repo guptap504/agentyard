@@ -243,6 +243,7 @@ type Usable struct {
 	Service   string       `json:"service,omitempty"` // what it is, if that's another
 	About     string       `json:"about,omitempty"`
 	Tools     []UsableTool `json:"tools"`
+	Trouble   string       `json:"trouble,omitempty"`
 	Note      string       `json:"note,omitempty"`
 }
 
@@ -251,6 +252,10 @@ type UsableTool struct {
 	Tool  string  `json:"tool"`
 	About string  `json:"about"`
 	Input []Input `json:"input,omitempty"`
+	// Takes is Input in short, of a tool that has to be asked about: Schema
+	// is there then.
+	Takes  string          `json:"takes,omitempty"`
+	Schema json.RawMessage `json:"schema,omitempty"`
 	// Asks: the user is asked each time.
 	Asks bool `json:"asks_the_user,omitempty"`
 }
@@ -276,14 +281,76 @@ func (s *Set) For(agent string) ([]Usable, error) {
 		} else if a == Read && slices.ContainsFunc(i.Tools, func(t Tool) bool { return t.Write }) {
 			u.Note = "You may only read with it. What changes something isn't listed: the user can allow it in agentyard, Connectors."
 		}
+		u.Trouble = i.Trouble
 		for _, t := range i.Tools {
-			if !t.Write || a != Read {
-				u.Tools = append(u.Tools, UsableTool{Tool: t.Name, About: t.About, Input: t.Input, Asks: t.Write && a == Ask})
+			if t.Write && a == Read {
+				continue
 			}
+			x := UsableTool{Tool: t.Name, About: t.About, Input: t.Input, Asks: t.Write && a == Ask}
+			if i.MCP != "" { // all of it is more than an agent can read at once
+				x.Input, x.Takes, x.About = nil, t.brief(), clip(oneLine(strings.SplitN(t.About, "\n\n", 2)[0]), 240)
+			}
+			u.Tools = append(u.Tools, x)
+		}
+		if i.MCP != "" && len(u.Tools) > 0 {
+			u.Note = strings.TrimSpace(u.Note + " This is in short: before you use a tool, get all it takes with connector_list { connector, tool }. In takes, * is what it needs.")
 		}
 		out = append(out, u)
 	}
 	return out, nil
+}
+
+// Detail is one tool of a connector agent has, with all it takes.
+func (s *Set) Detail(agent, connector, tool string) (*UsableTool, error) {
+	m, a, err := s.theirs(agent, Call{Connector: connector})
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.get(m.Plugin)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.whole(m.ID, c).toolOf(m.Name, tool)
+	if err != nil {
+		return nil, err
+	}
+	u := &UsableTool{Tool: t.Name, About: t.About, Input: t.Input, Asks: t.Write && a == Ask}
+	if t.schema != nil {
+		u.Input, u.Schema = nil, t.schema
+	}
+	if t.Write && a == Read {
+		u.About = "You may only read with this connector, so you can't use this tool. " + u.About
+	}
+	return u, nil
+}
+
+// brief is what a tool takes, by name alone.
+func (t Tool) brief() string {
+	var out []string
+	for _, p := range t.Input {
+		if p.Optional {
+			out = append(out, p.Name)
+		} else {
+			out = append(out, p.Name+"*")
+		}
+	}
+	return clip(strings.Join(out, ", "), 400)
+}
+
+// toolOf is the tool of that name of the connector who.
+func (c *Connector) toolOf(who, name string) (Tool, error) {
+	t, ok := c.Tool(name)
+	if ok {
+		return t, nil
+	}
+	names := make([]string, len(c.Tools))
+	for i, t := range c.Tools {
+		names[i] = t.Name
+	}
+	if len(names) == 0 {
+		return t, fmt.Errorf("%s has no tools now: its server gave none", who)
+	}
+	return t, fmt.Errorf("%s has no tool %q: it has %s", who, name, strings.Join(names, ", "))
 }
 
 // Call is one use of a tool, checked and not made yet.
@@ -319,13 +386,9 @@ func (s *Set) May(agent string, call Call) (Call, error) {
 	if err != nil {
 		return call, err
 	}
-	t, ok := c.Tool(call.Tool)
-	if !ok {
-		names := make([]string, len(c.Tools))
-		for i, t := range c.Tools {
-			names[i] = t.Name
-		}
-		return call, fmt.Errorf("%s has no tool %q: it has %s", m.Name, call.Tool, strings.Join(names, ", "))
+	t, err := s.whole(m.ID, c).toolOf(m.Name, call.Tool)
+	if err != nil {
+		return call, err
 	}
 	if t.Write && a == Read {
 		return call, fmt.Errorf("the user lets you only read with %s, and %s changes something. Don't do it another way: tell them, if it's needed. They can allow it in agentyard, Connectors", called(m.Name, c.Title), t.Name)
@@ -334,7 +397,11 @@ func (s *Set) May(agent string, call Call) (Call, error) {
 	if err != nil {
 		return call, fmt.Errorf("%s: %v", t.Name, err)
 	}
-	script := hash(c.source)[:16]
+	is := c.source
+	if t.schema != nil { // and the tool as the server has it
+		is += fmt.Sprint("\x00", t.Name, "\x00", t.Write, "\x00", t.About, "\x00", string(t.schema))
+	}
+	script := hash(is)[:16]
 	if call.Script != "" && call.Script != script {
 		return call, fmt.Errorf("the connector %s changed after this was asked, so nothing was done: ask again", m.Name)
 	}
@@ -359,6 +426,9 @@ func (s *Set) Run(ctx context.Context, call Call) (string, error) {
 	auth, secret, err := s.sign(ctx, call.ID, call.Title, call.c)
 	if err != nil {
 		return "", err
+	}
+	if call.c.MCP != "" {
+		return s.ask(ctx, call.c, call.tool, auth, secret, call.in)
 	}
 	x, err := newRun(ctx, &caller{c: call.c, tool: call.tool, client: s.client, auth: auth, secret: secret})
 	if err != nil {

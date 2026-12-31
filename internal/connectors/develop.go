@@ -182,6 +182,7 @@ func (s *Set) Check(name, id, source string) (c *Connector, signed bool, p *Prob
 	if err != nil {
 		return nil, false, problem(err)
 	}
+	c = s.whole(id, c)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return c, c.Sign.Kind == SignNone || s.held(id, c).in(), nil
@@ -208,6 +209,12 @@ func (s *Set) Try(ctx context.Context, name, id, source, tool string, input json
 		return fail(err)
 	}
 	out := &Tried{}
+	if c.MCP != "" {
+		if out.Text, err = s.ask(ctx, c, t, auth, secret, in); err != nil {
+			out.Problem = problem(err)
+		}
+		return out
+	}
 	x, err := newRun(ctx, &caller{c: c, tool: t, client: s.client, auth: auth, secret: secret, tried: out})
 	if err != nil {
 		return fail(err)

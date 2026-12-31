@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,9 +33,28 @@ const connectorWait = 2 * time.Minute
 // connectorCall runs a connector tool for caller.
 func (b *Broker) connectorCall(ctx context.Context, caller, method string, params json.RawMessage) (any, error) {
 	if method == wire.MethodConnectorList {
+		var p wire.ConnectorList
+		if len(params) > 0 && json.Unmarshal(params, &p) != nil {
+			return nil, toolErr("invalid arguments: connector and tool are texts")
+		}
+		b.connectors.Freshen(ctx, caller)
+		if p.Tool != "" {
+			t, err := b.connectors.Detail(caller, p.Connector, p.Tool)
+			if err != nil {
+				return nil, toolErr("%v", err)
+			}
+			return t, nil
+		}
 		has, err := b.connectors.For(caller)
 		if err != nil {
 			return nil, toolErr("%v", err)
+		}
+		if p.Connector != "" {
+			one := slices.DeleteFunc(slices.Clone(has), func(u connectors.Usable) bool { return !strings.EqualFold(u.Connector, strings.TrimSpace(p.Connector)) })
+			if len(one) == 0 && len(has) > 0 {
+				return nil, toolErr("you have no connector %q", p.Connector)
+			}
+			has = one
 		}
 		if len(has) == 0 {
 			return map[string]any{"connectors": has, "note": "The user gave you none. They can, in agentyard, Connectors: tell them if one would help."}, nil

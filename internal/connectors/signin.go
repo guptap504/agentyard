@@ -1,6 +1,8 @@
 package connectors
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -18,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"golang.org/x/oauth2"
 
 	"github.com/guptap504/agentyard/internal/sys"
@@ -35,6 +39,8 @@ type held struct {
 
 	ClientID     string        `json:"client_id,omitempty"`
 	ClientSecret string        `json:"client_secret,omitempty"`
+	Own          bool          `json:"own,omitempty"`    // agentyard registered it, as the user signed in
+	Method       string        `json:"method,omitempty"` // how the service wants to know that app
 	Tok          *oauth2.Token `json:"token,omitempty"`
 	// Ended: the service took the sign-in back.
 	Ended bool `json:"ended,omitempty"`
@@ -134,14 +140,36 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 		return "", fmt.Errorf("%s has no sign-in of this kind", c.Title)
 	}
 	client, secret = strings.TrimSpace(client), strings.TrimSpace(secret)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	started := false
+	defer func() {
+		if !started {
+			ln.Close()
+		}
+	}()
+	back := "http://" + ln.Addr().String()
+	s.mu.Lock()
+	h := s.held(id, c)
+	s.mu.Unlock()
+	own, method := false, ""
+	if c.Sign.Register != "" && client == "" && (h.ClientID == "" || h.Own) {
+		// Anew each time: it's for this address, and the port is another.
+		if client, secret, method, err = s.register(c, back); err != nil {
+			return "", err
+		}
+		own = true
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	h := s.held(id, c)
+	h = s.held(id, c)
 	if client != "" {
 		if client != h.ClientID {
 			h.Tok = nil // another app's
 		}
-		h.ClientID, h.ClientSecret = client, secret
+		h.ClientID, h.ClientSecret, h.Own, h.Method = client, secret, own, method
 		if err := s.hold(id, c, h); err != nil { // so a second try needn't ask for it
 			return "", err
 		}
@@ -152,12 +180,9 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 	if at := s.signing[id]; at != nil && at.stop != nil {
 		at.stop()
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
-	}
+	started = true
 	conf := oauthConf(c, h)
-	conf.RedirectURL = "http://" + ln.Addr().String()
+	conf.RedirectURL = back
 	ctx, stop := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), signInFor)
 	at := &signing{stop: stop, busy: true}
 	s.signing[id] = at
@@ -182,7 +207,11 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 				}
 				return fmt.Errorf("%s said %q", c.Title, clip(oneLine(e+" "+q.Get("error_description")), 200))
 			}
-			tok, err := conf.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
+			opts := []oauth2.AuthCodeOption{oauth2.VerifierOption(verifier)}
+			if r := c.Sign.Params["resource"]; r != "" { // both want it
+				opts = append(opts, oauth2.SetAuthURLParam("resource", r))
+			}
+			tok, err := conf.Exchange(ctx, q.Get("code"), opts...)
 			if err != nil {
 				return errors.New(oauthSays(err))
 			}
@@ -218,6 +247,11 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 		case <-ctx.Done():
 			err = errors.New("nothing came back from the browser")
 		}
+		if err == nil && c.MCP != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), listFor)
+			_ = s.Refresh(ctx, id) // the list says how it went
+			cancel()
+		}
 		end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = srv.Shutdown(end) // the page is on its way
 		cancel()
@@ -237,7 +271,7 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 // needs.
 func granted(c *Connector, tok *oauth2.Token) error {
 	got, _ := tok.Extra("scope").(string)
-	if !c.Sign.Google || got == "" {
+	if !c.Sign.Google || got == "" || c.MCP != "" { // a server does what it can with what it got
 		return nil
 	}
 	have := strings.Fields(got)
@@ -249,9 +283,51 @@ func granted(c *Connector, tok *oauth2.Token) error {
 	return nil
 }
 
+// register makes agentyard an app of its own at a service that lets it.
+func (s *Set) register(c *Connector, back string) (client, secret, method string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), listFor)
+	defer cancel()
+	r, err := oauthex.RegisterClient(ctx, c.Sign.Register, &oauthex.ClientRegistrationMetadata{ClientName: "agentyard", ClientURI: "https://github.com/guptap504/agentyard", ApplicationType: "native",
+		RedirectURIs: []string{back}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, TokenEndpointAuthMethod: "none", Scope: strings.Join(c.Sign.Scopes, " ")}, s.client)
+	if err != nil {
+		return "", "", "", fmt.Errorf("%s didn't let agentyard register itself: %s. Make an app there, and give its client ID", c.Title, clip(oneLine(err.Error()), 300))
+	}
+	return r.ClientID, r.ClientSecret, r.TokenEndpointAuthMethod, nil
+}
+
+// resourced adds the resource that a service's tokens are for to what's asked
+// of it as they're renewed.
+type resourced struct {
+	to       http.RoundTripper
+	resource string
+}
+
+func (r resourced) RoundTrip(q *http.Request) (*http.Response, error) {
+	if q.Method != http.MethodPost || q.Body == nil {
+		return r.to.RoundTrip(q)
+	}
+	b, err := io.ReadAll(q.Body)
+	q.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	b = append(b, "&resource="+url.QueryEscape(r.resource)...)
+	q = q.Clone(q.Context())
+	q.Body, q.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+	q.GetBody = nil
+	return r.to.RoundTrip(q)
+}
+
 func oauthConf(c *Connector, h held) *oauth2.Config {
+	style := oauth2.AuthStyleAutoDetect
+	switch {
+	case h.Method == "client_secret_basic":
+		style = oauth2.AuthStyleInHeader
+	case h.Method != "" || h.ClientSecret == "":
+		style = oauth2.AuthStyleInParams
+	}
 	return &oauth2.Config{ClientID: h.ClientID, ClientSecret: h.ClientSecret, Scopes: c.Sign.Scopes,
-		Endpoint: oauth2.Endpoint{AuthURL: c.Sign.Authorize, TokenURL: c.Sign.Token}}
+		Endpoint: oauth2.Endpoint{AuthURL: c.Sign.Authorize, TokenURL: c.Sign.Token, AuthStyle: style}}
 }
 
 // oauthSays is what a service said was wrong, without what was sent to it.
@@ -313,7 +389,11 @@ func (s *Set) sign(ctx context.Context, id, who string, c *Connector) (func(*htt
 		return func(r *http.Request) error { r.Header.Set(c.Sign.Header, c.Sign.Prefix+h.Key); return nil }, []string{h.Key}, nil
 	}
 	if !h.Tok.Valid() {
-		ctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, s.client), oneRequest)
+		client := s.client
+		if r := c.Sign.Params["resource"]; r != "" {
+			client = &http.Client{Transport: resourced{cmp.Or[http.RoundTripper](s.client.Transport, http.DefaultTransport), r}}
+		}
+		ctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, client), oneRequest)
 		defer cancel()
 		was := h.Tok
 		tok, err := oauthConf(c, h).TokenSource(ctx, was).Token()

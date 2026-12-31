@@ -1327,6 +1327,7 @@ func (f *Form) server(x *server) {
 		})
 		ui.Show(func() bool { return x.kind.Get() == "url" }, func() {
 			kit.TextField(x.url, "URL", "https://mcp.example.com/mcp").Password(mask(x.maskURL, x.url, func() bool { return secretText(x.url.Get()) })).Style(kit.Mono, s.FontSize(12))
+			ui.Text("If it wants a sign-in, or several agents use it, add it in Connectors instead: you sign in once, and no agent gets the sign-in.").Style(kit.Small)
 		}, func() {
 			kit.TextField(x.cmd, "Command", "npx -y @modelcontextprotocol/server-github").Password(mask(x.maskCmd, x.cmd, func() bool { return secretText(x.cmd.Get()) })).Style(kit.Mono, s.FontSize(12))
 		})

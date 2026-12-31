@@ -27,6 +27,12 @@ var ConnectorMethods = []string{MethodConnectorList, MethodConnectorUse}
 // IsConnector reports whether method is one of them.
 func IsConnector(method string) bool { return slices.Contains(ConnectorMethods, method) }
 
+// ConnectorList is connector_list: all, or one tool with everything it takes.
+type ConnectorList struct {
+	Connector string `json:"connector,omitempty"`
+	Tool      string `json:"tool,omitempty"`
+}
+
 // ConnectorUse is connector_use.
 type ConnectorUse struct {
 	Connector string          `json:"connector"`

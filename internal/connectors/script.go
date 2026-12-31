@@ -37,8 +37,11 @@ type Connector struct {
 	Title string   `json:"title"`
 	About string   `json:"about,omitempty"`
 	Hosts []string `json:"hosts"` // the only ones it can call
-	Sign  Sign     `json:"sign_in"`
-	Tools []Tool   `json:"tools"`
+	// MCP is the address of an MCP server: then the tools are what it says it
+	// has, for a connector that's signed in (mcp.go), and the script has none.
+	MCP   string `json:"mcp,omitempty"`
+	Sign  Sign   `json:"sign_in"`
+	Tools []Tool `json:"tools"`
 	// Setup is Markdown for the user: what they do before it can be used,
 	// such as where a key is made. Agents don't get it.
 	Setup string `json:"setup,omitempty"`
@@ -59,6 +62,9 @@ type Sign struct {
 	Token     string            `json:"token,omitempty"`
 	Scopes    []string          `json:"scopes,omitempty"`
 	Params    map[string]string `json:"params,omitempty"`
+	// Register is where agentyard makes itself an app of its own as the user
+	// signs in, so they needn't.
+	Register string `json:"register,omitempty"`
 	// Google: the app's id and secret may come from the file it gives, and
 	// what the user left unticked is known.
 	Google bool `json:"google,omitempty"`
@@ -82,12 +88,14 @@ type Tool struct {
 	// read can't.
 	Posts bool    `json:"posts,omitempty"`
 	Input []Input `json:"input,omitempty"`
+
+	schema json.RawMessage // what it takes, of an MCP server's
 }
 
 // Input is a value a tool takes.
 type Input struct {
 	Name     string `json:"name"`
-	Type     string `json:"type"` // string, integer, number, boolean or list (of strings)
+	Type     string `json:"type"` // string, integer, number, boolean or list (of strings); json of an MCP server's, for all else
 	About    string `json:"about,omitempty"`
 	Optional bool   `json:"optional,omitempty"`
 }
@@ -140,6 +148,20 @@ func (c *Connector) check() error {
 	if c.Setup = strings.TrimSpace(c.Setup); len(c.Setup) > maxSetup {
 		return fmt.Errorf("setup is over %d KB", maxSetup>>10)
 	}
+	if c.MCP != "" {
+		u, err := url.Parse(c.MCP)
+		switch {
+		case err != nil || !secure(u) || u.User != nil:
+			return fmt.Errorf("mcp: %q is no https:// address", c.MCP)
+		case c.API < 2:
+			return errors.New("an MCP server needs api = 2")
+		case len(c.Hosts) > 0:
+			return errors.New("an MCP server is all it calls: leave out hosts")
+		case len(c.Tools) > 0:
+			return errors.New("an MCP server says which tools it has: leave out tool { … }")
+		}
+		c.Hosts = []string{strings.ToLower(u.Host)}
+	}
 	if len(c.Hosts) == 0 {
 		return errors.New("a connector names the hosts it calls: hosts = { \"api.example.com\" }")
 	}
@@ -155,13 +177,16 @@ func (c *Connector) check() error {
 			return fmt.Errorf("sign_in: %q is no header", s.Header)
 		}
 	case SignOAuth:
-		for _, at := range []string{s.Authorize, s.Token} {
+		if s.Register != "" && c.API < 2 {
+			return errors.New("sign_in: register needs api = 2")
+		}
+		for _, at := range []string{s.Authorize, s.Token, cmp.Or(s.Register, s.Token)} {
 			if u, err := url.Parse(at); err != nil || !secure(u) {
 				return fmt.Errorf("sign_in: %q is no https:// address", at)
 			}
 		}
 	}
-	if len(c.Tools) == 0 {
+	if len(c.Tools) == 0 && c.MCP == "" {
 		return errors.New("a connector has at least one tool { … }")
 	}
 	if len(c.Tools) > maxTools {
@@ -252,14 +277,14 @@ func (t Tool) arguments(raw json.RawMessage) (map[string]any, error) {
 		}
 	}
 	for name := range in {
-		if !slices.ContainsFunc(t.Input, func(p Input) bool { return p.Name == name }) {
+		if t.schema == nil && !slices.ContainsFunc(t.Input, func(p Input) bool { return p.Name == name }) {
 			return nil, fmt.Errorf("it takes no %q: %s", name, t.takes())
 		}
 	}
 	for _, p := range t.Input {
 		v, ok := in[p.Name]
 		if v == nil {
-			if ok {
+			if ok && t.schema == nil {
 				delete(in, p.Name)
 			}
 			if !p.Optional {
@@ -269,6 +294,8 @@ func (t Tool) arguments(raw json.RawMessage) (map[string]any, error) {
 		}
 		fits := false
 		switch p.Type {
+		case "json":
+			fits = true
 		case "string":
 			_, fits = v.(string)
 		case "boolean":
@@ -320,12 +347,26 @@ func (t Tool) takes() string {
 // text can pass for another value.
 func (t Tool) shown(in map[string]any) string {
 	var b strings.Builder
+	names := make([]string, 0, len(t.Input))
 	for _, p := range t.Input {
-		v, ok := in[p.Name]
+		names = append(names, p.Name)
+	}
+	for _, name := range sortedKeys(in) { // what an MCP server's schema doesn't have, it may still take
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		v, ok := in[name]
 		if !ok {
 			continue
 		}
 		text := fmt.Sprint(v)
+		if t.schema != nil {
+			if _, plain := v.(string); !plain {
+				v = asJSON(v)
+			}
+		}
 		switch v := v.(type) {
 		case []any:
 			lines := make([]string, len(v))
@@ -338,9 +379,20 @@ func (t Tool) shown(in map[string]any) string {
 				text = "\n" + text
 			}
 		}
-		fmt.Fprintf(&b, "%s: %s\n", p.Name, strings.ReplaceAll(text, "\n", "\n    "))
+		fmt.Fprintf(&b, "%s: %s\n", oneLine(name), strings.ReplaceAll(text, "\n", "\n    "))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+func asJSON(v any) string {
+	var b strings.Builder
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	if err := e.Encode(v); err != nil {
+		return fmt.Sprint(v)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(plaintext.Visible(s)), " ") }

@@ -30,7 +30,8 @@ import (
 const (
 	// API is what a script of today can count on. It goes up when scripts can
 	// do something new, and a script that does it says so: api = 2.
-	API = 1
+	// 2: mcp, and register in oauth { … }.
+	API = 2
 
 	indexFormat = 1
 	indexFile   = "index.json"
@@ -54,6 +55,9 @@ type Plugin struct {
 	Title string `json:"title"`
 	About string `json:"about"`
 	Files []File `json:"files"`
+	// Folder is what it's listed under, "" for none: the folder of the
+	// repository that its own is in, such as google.
+	Folder string `json:"folder,omitempty"`
 	// Connector is what one of that kind declares, in short. The script says
 	// it in full, and is what the user is shown before it's added.
 	Connector *Summary `json:"connector,omitempty"`
@@ -72,7 +76,8 @@ type File struct {
 // Summary is a connector in short.
 type Summary struct {
 	Hosts []string      `json:"hosts"`
-	Sign  string        `json:"sign_in"` // the kind
+	MCP   string        `json:"mcp,omitempty"` // it's that server, which says its tools
+	Sign  string        `json:"sign_in"`       // the kind
 	Tools []ToolSummary `json:"tools"`
 }
 
@@ -126,6 +131,9 @@ func readIndex(b []byte) (list []Plugin, broken []string, err error) {
 			broken = append(broken, is.Name+": the list doesn't say where its script is")
 		default:
 			seen[p.Name] = true
+			if !nameRE.MatchString(p.Folder) {
+				p.Folder = ""
+			}
 			p.Title, p.About = cmp.Or(oneLine(p.Title), p.Name), oneLine(p.About)
 			list = append(list, p)
 		}
@@ -133,25 +141,81 @@ func readIndex(b []byte) (list []Plugin, broken []string, err error) {
 	return list, broken, nil
 }
 
-// folder makes the index of a clone of the plugins repository: a folder for
-// each. The scripts are by their hash.
+// located is where a plugin is in a clone of the plugins repository: a folder
+// for each, itself in a folder of several or not.
+type located struct{ in, name string }
+
+func (p located) path() string { return filepath.Join(p.in, p.name) }
+
+// named says what's wrong with the folder it's in.
+func (p located) named() error {
+	if p.in != "" && !nameRE.MatchString(p.in) {
+		return fmt.Errorf("the folder %q has to be lower case letters, digits and _", p.in)
+	}
+	return nil
+}
+
+// places finds them. A folder with none in it is one that's broken.
+func places(root *os.Root) ([]located, error) {
+	dirs := func(at string) (out []string, err error) {
+		f, err := root.Open(at)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		des, err := f.ReadDir(-1)
+		for _, de := range des {
+			if de.IsDir() && !strings.HasPrefix(de.Name(), ".") {
+				out = append(out, de.Name())
+			}
+		}
+		slices.Sort(out)
+		return out, err
+	}
+	is := func(p located) bool {
+		_, err := root.Stat(filepath.Join(p.path(), p.name+".lua"))
+		return err == nil
+	}
+	top, err := dirs(".")
+	if err != nil {
+		return nil, err
+	}
+	var out []located
+	for _, name := range top {
+		if is(located{"", name}) {
+			out = append(out, located{"", name})
+			continue
+		}
+		in, _ := dirs(name)
+		if !slices.ContainsFunc(in, func(n string) bool { return is(located{name, n}) }) {
+			out = append(out, located{"", name})
+			continue
+		}
+		for _, n := range in {
+			out = append(out, located{name, n})
+		}
+	}
+	slices.SortFunc(out, func(a, b located) int { return cmp.Or(cmp.Compare(a.name, b.name), cmp.Compare(a.in, b.in)) })
+	return out, nil
+}
+
+// folder makes the index of a clone of the plugins repository. The scripts
+// are by their hash.
 func folder(dir string, parse func(string) (*Connector, error)) (list []Plugin, scripts map[string]string, broken []string, err error) {
 	root, err := os.OpenRoot(dir) // a link in it isn't followed out of it
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	defer root.Close()
-	des, err := os.ReadDir(dir)
+	all, err := places(root)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	scripts = map[string]string{}
-	for _, de := range des {
-		name := de.Name()
-		if !de.IsDir() || strings.HasPrefix(name, ".") {
-			continue
-		}
-		src, err := readScript(root, name)
+	seen := map[string]string{}
+	for _, at := range all {
+		name := at.name
+		src, err := readScript(root, at)
 		var c *Connector
 		if err == nil {
 			c, err = parse(src)
@@ -159,15 +223,22 @@ func folder(dir string, parse func(string) (*Connector, error)) (list []Plugin, 
 		if err == nil {
 			err = c.shareable(name)
 		}
+		if was, twice := seen[name]; twice && err == nil {
+			err = fmt.Errorf("it's there twice, as %s too", was)
+		}
+		if err == nil {
+			err = at.named()
+		}
 		if err != nil {
-			broken = append(broken, name+": "+err.Error())
+			broken = append(broken, filepath.ToSlash(at.path())+": "+err.Error())
 			continue
 		}
+		seen[name] = filepath.ToSlash(at.path())
 		sum := hash(src)
 		scripts[sum] = src
-		p := Plugin{Name: name, Kind: KindConnector, API: c.API, Title: c.Title, About: c.About,
+		p := Plugin{Name: name, Folder: at.in, Kind: KindConnector, API: c.API, Title: c.Title, About: c.About,
 			Files:     []File{{Path: name + ".lua", SHA256: sum, At: "files/" + sum + ".lua"}},
-			Connector: &Summary{Hosts: c.Hosts, Sign: c.Sign.Kind}}
+			Connector: &Summary{Hosts: c.Hosts, MCP: c.MCP, Sign: c.Sign.Kind}}
 		for _, t := range c.Tools {
 			p.Connector.Tools = append(p.Connector.Tools, ToolSummary{Name: t.Name, About: t.About, Write: t.Write})
 		}
@@ -190,8 +261,9 @@ func (c *Connector) shareable(name string) error {
 	return nil
 }
 
-func readScript(root *os.Root, name string) (string, error) {
-	at := filepath.Join(name, name+".lua")
+func readScript(root *os.Root, p located) (string, error) {
+	name := p.name
+	at := filepath.Join(p.path(), name+".lua")
 	if fi, err := root.Stat(at); err != nil || !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("its folder has no %s.lua", name)
 	}

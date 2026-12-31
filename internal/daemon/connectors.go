@@ -20,7 +20,9 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 			a.Installed, err = set.Installed()
 		}
 	case control.ConnectorsKey:
-		err = set.SetKey(p.ID, p.Key)
+		if err = set.SetKey(p.ID, p.Key); err == nil {
+			_ = set.Refresh(ctx, p.ID) // its Trouble says how it went
+		}
 	case control.ConnectorsSignIn:
 		a.URL, err = set.SignIn(p.ID, p.ClientID, p.ClientSecret)
 	case control.ConnectorsSignOut:
@@ -39,13 +41,25 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 		if a.Script, src, a.Replaces, err = set.ReviewPlugin(ctx, p.Name); err == nil {
 			a.Text = &connectors.Script{Source: src}
 		}
+	case control.ConnectorsServer:
+		var src string
+		if src, err = set.Server(ctx, p.URL, p.How); err == nil {
+			a.Text = &connectors.Script{Source: src}
+			a.Script, a.Replaces, err = set.Review(src)
+		}
+	case control.ConnectorsLook:
+		err = set.Refresh(ctx, p.ID)
 	case control.ConnectorsPlugins:
 		x := set.Plugins(ctx, p.Now)
 		a.Plugins = &x
 	case control.ConnectorsAdd:
-		a.Script, a.ID, err = set.Add(p.Source, p.Called)
+		if a.Script, a.ID, err = set.Add(p.Source, p.Called); err == nil {
+			set.RefreshAll(ctx, a.Script.Name)
+		}
 	case control.ConnectorsMake:
-		a.ID, err = set.Make(p.Name, p.Called)
+		if a.ID, err = set.Make(p.Name, p.Called); err == nil {
+			_ = set.Refresh(ctx, a.ID)
+		}
 	case control.ConnectorsRename:
 		err = set.Rename(p.ID, p.Called)
 	case control.ConnectorsRemove:
@@ -57,7 +71,9 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 	case control.ConnectorsText:
 		a.Text, err = set.Script(p.Name)
 	case control.ConnectorsSave:
-		a.Text, err = set.Save(p.Name, p.Source)
+		if a.Text, err = set.Save(p.Name, p.Source); err == nil {
+			set.RefreshAll(ctx, p.Name)
+		}
 	case control.ConnectorsCheck:
 		a.Script, a.Signed, a.Problem = set.Check(p.Name, p.ID, p.Source)
 	case control.ConnectorsTry:

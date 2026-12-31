@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"time"
@@ -93,6 +94,16 @@ func (c *Core) LetUse(id, agent, access string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAccess, ID: id, Agent: agent, Access: connectors.Access(access)})
 }
 
+// LetAll is LetUse of several agents.
+func (c *Core) LetAll(id string, access map[string]connectors.Access) error {
+	for _, agent := range slices.Sorted(maps.Keys(access)) {
+		if err := c.LetUse(id, agent, string(access[agent])); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Plugins are the connectors people share.
 type (
 	Plugins = connectors.Plugins
@@ -147,6 +158,24 @@ func (c *Core) ReadConnector(path string) (*ConnectorScript, error) {
 		return nil, errors.New("the daemon didn't say what's in it")
 	}
 	return &ConnectorScript{Connector: *a.Script, Source: string(b), Replaces: a.Replaces}, nil
+}
+
+// ReadServer is ReadConnector of a plugin that's written for the MCP server at
+// url. how is how the user signs in there: "key", or "" to find out.
+func (c *Core) ReadServer(url, how string) (*ConnectorScript, error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsServer, URL: url, How: how})
+	if err != nil {
+		return nil, err
+	}
+	if a.Script == nil || a.Text == nil {
+		return nil, errors.New("the daemon didn't say what's at that address")
+	}
+	return &ConnectorScript{Connector: *a.Script, Source: a.Text.Source, Replaces: a.Replaces}, nil
+}
+
+// LookAgain asks an MCP server which tools it has now.
+func (c *Core) LookAgain(id string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsLook, ID: id})
 }
 
 // AddPlugin adds one that was read, or replaces the one of its name. With a

@@ -117,6 +117,10 @@ type window struct {
 	// Space empty; enteringFullScreen that it is on its way in, when
 	// AppKit ignores toggleFullScreen: (endEnteringFullScreen).
 	hideAfterFullScreen, enteringFullScreen bool
+	// titleBarFullScreen tells that the window was in full screen, where the
+	// traffic lights hide, as it last told of its title bar
+	// (syncTitleBarFullScreen).
+	titleBarFullScreen bool
 	// onTop is what AlwaysOnTop asked for, which the window's level
 	// follows, or its parent's when higher (applyLevel). attached tells
 	// that a child window is an AppKit child window of its parent, which
@@ -1244,7 +1248,9 @@ func (w *window) setStyle(bit uint, on bool) {
 	send(w.win, "setStyleMask:", uintptr(mask))
 }
 
-func (w *window) hasStyle(bit uint) bool { return uint(send(w.win, "styleMask"))&bit != 0 }
+func (w *window) hasStyle(bit uint) bool {
+	return w.win != 0 && uint(send(w.win, "styleMask"))&bit != 0
+}
 
 func (w *window) SetResizable(v bool)   { w.setStyle(styleResizable, v) }
 func (w *window) IsResizable() bool     { return w.hasStyle(styleResizable) }
@@ -1711,9 +1717,7 @@ func (w *window) takeKeyWithoutActivating() {
 
 func (w *window) Focus() {
 	if w.host != nil {
-		// Out of the window, as while it's hidden, it can't have the
-		// keyboard: the window would take it, and drop every key (agentyard).
-		if !w.closed && send(w.web, "window") == w.win {
+		if !w.closed {
 			send(w.win, "makeFirstResponder:", uintptr(w.web))
 		}
 		return
@@ -2123,6 +2127,19 @@ func (w *window) SetAutoHideMenu(bool) {}
 func (w *window) hiddenTitleBar() bool {
 	o := w.opts
 	return !o.Frameless && (o.TitleBarStyle == "hidden" || o.TitleBarStyle == "hiddenInset")
+}
+
+// syncTitleBarFullScreen reports TitleBarChanged when the window has gone into
+// or out of full screen since the last time, so content lays out for the
+// traffic lights' room before AppKit animates it and recovers if a transition
+// fails without resizing again.
+func (w *window) syncTitleBarFullScreen() {
+	if full := w.hasStyle(styleFullScreen); full != w.titleBarFullScreen {
+		w.titleBarFullScreen = full
+		if w.hiddenTitleBar() {
+			w.h.TitleBarChanged()
+		}
+	}
 }
 
 // TitleBar returns the room the traffic lights take, from the left edge to
@@ -3072,7 +3089,7 @@ func registerWindowClasses() {
 	b := func() *Backend { return theBackend }
 	classDef("MyGoWindowDelegate", "NSObject",
 		[]string{"NSWindowDelegate", "WKNavigationDelegate", "WKUIDelegate", "WKScriptMessageHandler", "WKDownloadDelegate", "NSPopoverDelegate"},
-		append(popoverDelegateMethods(), []objc.MethodDef{
+		append(append(popoverDelegateMethods(), contextDownloadMethods()...), []objc.MethodDef{
 			// NSWindowDelegate
 			method("windowShouldClose:", func(self id, _ objc.SEL, sender id) bool {
 				if w := b().windowFor(self); w != nil {
@@ -3133,6 +3150,11 @@ func registerWindowClasses() {
 					return
 				}
 				w.layoutTrafficLights()
+				// The size changes as the window sets out into full screen
+				// or back, before AppKit takes the picture of it that it
+				// animates: the content makes room for the traffic lights,
+				// or takes it, by then, rather than once the window is there.
+				w.syncTitleBarFullScreen()
 				if z := w.IsMaximized(); z != w.maximized {
 					w.maximized = z
 					if z {
@@ -3228,6 +3250,7 @@ func registerWindowClasses() {
 				if w := b().windowFor(self); w != nil {
 					w.endEnteringFullScreen()
 					w.leftFullScreen()
+					w.syncTitleBarFullScreen()
 					w.hideLeftFullScreen()
 				}
 			}),
@@ -3244,6 +3267,7 @@ func registerWindowClasses() {
 							}
 						})
 					}
+					w.titleBarFullScreen = true
 					w.h.EnteredFullScreen()
 					if w.hiddenTitleBar() {
 						w.h.TitleBarChanged() // the traffic lights hid
@@ -3254,6 +3278,7 @@ func registerWindowClasses() {
 				if w := b().windowFor(self); w != nil {
 					w.leftFullScreen()
 					w.layoutTrafficLights()
+					w.titleBarFullScreen = false
 					w.h.LeftFullScreen()
 					if w.hiddenTitleBar() {
 						w.h.TitleBarChanged()
@@ -3263,6 +3288,7 @@ func registerWindowClasses() {
 			}),
 			method("windowDidFailToExitFullScreen:", func(self id, _ objc.SEL, win id) {
 				if w := b().windowFor(self); w != nil {
+					w.syncTitleBarFullScreen()
 					w.hideLeftFullScreen() // still in it, but hidden all the same
 				}
 			}),
@@ -3292,38 +3318,52 @@ func registerWindowClasses() {
 			// Key-value observing of the page title, its sound and
 			// capture, and the window's appearance.
 			method("observeValueForKeyPath:ofObject:change:context:", func(self id, _ objc.SEL, keyPath, object, change id, ctx uintptr) {
-				w := b().windowFor(self)
-				if w == nil {
-					return
-				}
-				// Both private keys are empty in an App Store build.
-				switch key := goString(keyPath); {
-				case key == "title":
-					w.h.TitleChanged(goString(send(w.web, "title")))
-				case key == "":
-				case key == spiIsPlayingAudio:
-					w.h.AudibleChanged(w.IsAudible())
-				case key == "cameraCaptureState":
-					w.captureChanged(platform.CaptureCamera)
-				case key == "microphoneCaptureState":
-					w.captureChanged(platform.CaptureMicrophone)
-				case key == spiDisplayCaptureState:
-					w.captureChanged(platform.CaptureDisplay)
-				case key == "effectiveAppearance":
-					// AppKit lays the title bar out again after telling us.
-					b().post(w.layoutTrafficLights)
-				default:
-					if k := keptDownloads; k != nil {
-						k.progressed(w, object)
+				key := goString(keyPath)
+				// Keep self and object alive across the async handoff so a
+				// freed delegate or download cannot have its address reused
+				// before the main thread looks it up.
+				retain(self)
+				retain(object)
+				b().runOnMain(func() {
+					defer release(object)
+					defer release(self)
+					w := b().windowFor(self)
+					if w == nil {
+						return
 					}
-				}
+					// Both private keys are empty in an App Store build.
+					switch {
+					case key == "title":
+						w.h.TitleChanged(goString(send(w.web, "title")))
+					case key == "":
+					case key == spiIsPlayingAudio:
+						w.h.AudibleChanged(w.IsAudible())
+					case key == "cameraCaptureState":
+						w.captureChanged(platform.CaptureCamera)
+					case key == "microphoneCaptureState":
+						w.captureChanged(platform.CaptureMicrophone)
+					case key == spiDisplayCaptureState:
+						w.captureChanged(platform.CaptureDisplay)
+					case key == "effectiveAppearance":
+						// AppKit lays the title bar out again after telling us.
+						b().post(w.layoutTrafficLights)
+					default:
+						if k := keptDownloads; k != nil {
+							k.progressed(w, object)
+						}
+					}
+				})
 			}),
 
 			// WKNavigationDelegate
 			method("webView:decidePolicyForNavigationAction:decisionHandler:", func(self id, _ objc.SEL, web, action id, handler uintptr) {
 				// A link with the download attribute (macOS 11.3).
 				if respondsTo(action, "shouldPerformDownload") && sendBool(action, "shouldPerformDownload") {
-					callBlock(handler, 2) // WKNavigationActionPolicyDownload
+					policy := uintptr(2) // WKNavigationActionPolicyDownload
+					if w := b().windowFor(self); w != nil && w.schemeDownload(send(action, "request")) {
+						policy = 0 // WKNavigationActionPolicyCancel
+					}
+					callBlock(handler, policy)
 					return
 				}
 				allow := true

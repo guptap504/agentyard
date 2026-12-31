@@ -42,9 +42,24 @@ object Sound {
         val b = ByteBuffer.wrap(c.samples).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val a = FloatArray(b.remaining())
         b.get(a)
-        val n = t.write(a, 0, a.size, AudioTrack.WRITE_BLOCKING)
-        if (n < 0) r.error = "audio: AudioTrack error $n"
+        writeAll(a.size) { offset, count -> t.write(a, offset, count, AudioTrack.WRITE_BLOCKING) }?.let { n ->
+            r.error = "audio: AudioTrack error $n"
+        }
         return r
+    }
+
+    /**
+     * Writes all [size] floats, retrying short writes and returning the
+     * non-positive result if AudioTrack stops accepting samples or fails.
+     */
+    internal fun writeAll(size: Int, write: (offset: Int, count: Int) -> Int): Int? {
+        var offset = 0
+        while (offset < size) {
+            val n = write(offset, size - offset)
+            if (n <= 0) return n
+            offset += n
+        }
+        return null
     }
 
     fun close() {

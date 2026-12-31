@@ -357,15 +357,19 @@ func checkForUpdates(ctx context.Context) {
   as one that crashed, puts the previous version back and opens it
   instead, so an update that cannot start is not one the user is stuck
   with. A second copy of the app opened while the first start runs does
-  not count. The version put back is offered no more, only a newer one,
-  and `RolledBack` returns it once, for the app to tell the user. That
+  not count. When the app installs an update and then a newer one before
+  it restarts, the version it ran is the one kept. The version put back is
+  offered no more, only a newer one, and `RolledBack` returns it once, for
+  the app to tell the user. That
   version is remembered in `mygo-rolled-back` in the app's user data,
-  written where `PathUserData` is as `App.Run` starts: an app that moves
-  it with `App.SetPath` does so before `Run`, or the file is not found
-  there and that version may be offered again. An app without windows,
-  as one of the menu bar's, calls `ConfirmStart` once it is up. An app whose
-  `main` does much before `App.Run` calls `Updater.JudgeStart` (agentyard)
-  first, or a version that fails before `Run` is never undone. The
+  written where `PathUserData` is when the start is judged: by default as
+  `App.Run` starts, or earlier if the app calls `Updater.JudgeStart`. An
+  app that does work that can fail before `App.Run` — such as opening a
+  database, migrating data or reading settings — calls `JudgeStart`
+  before it, after any `App.SetName` or `App.SetPath` for `PathUserData`
+  and after any command-line handling that exits without starting the
+  app; `App.Run` then does not judge the start again. An app without
+  windows, as one of the menu bar's, calls `ConfirmStart` once it is up. The
   previous version waits in `.mygo-previous` in the app's folder, or
   beside the bundle on macOS (`.My App.app.previous`) or the AppImage on
   Linux (`.my-app.AppImage.previous`); the uninstallers
@@ -498,13 +502,19 @@ Apps installed by a package manager, such as the Debian package in
 
 ## Apps installed with MyGo 0.x
 
-On Linux, apps need GTK 4.14 or later, where apps built with MyGo 0.x
+On Linux, apps need GTK 4.6 or later, where apps built with MyGo 0.x
 ran on GTK 3. An installed 0.x app installs the newest version of its
 feed without checking the system first: it checks the `signature` that
 the manifests keep for it, and it keeps no copy of itself. On a system
-without GTK 4.14, such as Ubuntu 22.04 or Debian 12, the update installs
-and the app no longer starts, until the user installs it again. macOS
-and Windows have no such limit.
+without GTK 4.6 (older than Ubuntu 22.04 or Debian 12), the update
+installs and the app no longer starts, until the user installs it again.
+macOS and Windows have no such limit. Apps that show web pages also need
+WebKitGTK 6.0 (`libwebkitgtk-6.0-4`, available on Debian 12+, Ubuntu
+24.04+, and Ubuntu 22.04 with `jammy-updates` enabled), whereas 0.x web
+apps ran on WebKitGTK 4.1. On GTK before 4.14
+MyGo degrades gracefully: GTK's default renderer stays, native UI draws
+in memory, file dialogs use `GtkFileChooserNative`, and the
+assistive-technology tree is off.
 
 If your app shipped on Linux with MyGo 0.x, publish its builds where
 0.x apps don't look, and a last 0.x release that moves to them where the
@@ -519,7 +529,8 @@ system can run them:
 2. Once the first of them is published, publish a last 0.x release on the
    old feed, whose app reads the new feed with `mygo.Updater.SetSource`
    where the system can run it: always on macOS and Windows, and on Linux
-   where `libgtk-4.so.1` is 4.14 or later. Elsewhere it stays on the old
+   where `libgtk-4.so.1` is 4.6 or later (and, for apps that show web
+   pages, where `libwebkitgtk-6.0.so.4` is installed). Elsewhere it stays on the old
    feed, where it is the latest version. Copies of older 0.x versions
    update to it first.
 
@@ -572,14 +583,14 @@ func get(ctx context.Context, url string) (io.ReadCloser, error) {
 	return resp.Body, nil
 }
 
-// hasGTK414 reports whether the system has GTK 4.14 or later, whose
-// library is named after its version: libgtk-4.so.1.1400.2 is 4.14.2.
-func hasGTK414() bool {
+// hasGTK46 reports whether the system has GTK 4.6 or later, whose
+// library is named after its version: libgtk-4.so.1.600.9 is 4.6.9.
+func hasGTK46() bool {
 	for _, pattern := range []string{"/usr/lib/*/libgtk-4.so.1.*", "/usr/lib64/libgtk-4.so.1.*", "/usr/lib/libgtk-4.so.1.*"} {
 		files, _ := filepath.Glob(pattern)
 		for _, f := range files {
 			var minor, micro int
-			if _, err := fmt.Sscanf(strings.TrimPrefix(filepath.Base(f), "libgtk-4.so.1."), "%d.%d", &minor, &micro); err == nil && minor/100 >= 14 {
+			if _, err := fmt.Sscanf(strings.TrimPrefix(filepath.Base(f), "libgtk-4.so.1."), "%d.%d", &minor, &micro); err == nil && minor/100 >= 6 {
 				return true
 			}
 		}
@@ -587,11 +598,24 @@ func hasGTK414() bool {
 	return false
 }
 
-// Before the app checks for updates:
-if runtime.GOOS != "linux" || hasGTK414() {
+// hasWebKit6 reports whether the system has WebKitGTK 6.0, which apps
+// that show web pages need beside GTK 4.6.
+func hasWebKit6() bool {
+	for _, pattern := range []string{"/usr/lib/*/libwebkitgtk-6.0.so.4*", "/usr/lib64/libwebkitgtk-6.0.so.4*", "/usr/lib/libwebkitgtk-6.0.so.4*"} {
+		if files, _ := filepath.Glob(pattern); len(files) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// Before the app checks for updates (apps that show native UI alone only
+// need hasGTK46()):
+if runtime.GOOS != "linux" || (hasGTK46() && hasWebKit6()) {
 	mygo.Updater.SetSource(newFeed{})
 }
 ```
 
 Users the last 0.x release stays with can install the new version with
-its install script once their system has GTK 4.14.
+its install script once their system has GTK 4.6 (and WebKitGTK 6.0 for
+apps that show web pages).

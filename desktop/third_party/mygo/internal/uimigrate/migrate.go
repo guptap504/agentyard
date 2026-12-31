@@ -2147,7 +2147,7 @@ func (m *migration) inHandler(n ast.Node) bool {
 
 // afterFrame are the functions of ui that run those given them as state
 // changes, which the old ui had not: what is in them was written for 1.0.
-var afterFrame = map[string]bool{"Effect": true, "Watch": true, "WatchFunc": true, "Dynamic": true, "DynamicOn": true}
+var afterFrame = map[string]bool{"Effect": true, "Watch": true, "WatchFunc": true, "Dynamic": true, "DynamicOn": true, "DynamicOnFunc": true}
 
 // takesEvent reports whether a function has a parameter that is one of
 // ui's events, as ui.KeyEvent: it runs as one comes, not every frame.

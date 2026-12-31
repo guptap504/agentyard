@@ -123,7 +123,7 @@ func mergeSpans(spans []lineSpan) []lineSpan {
 // its background, and the gutter's past the last line.
 func (ed *editor) paintBackground(p *ui.Painter, r ui.Rect) {
 	ed.followTheme(p)
-	if ed.theme.Background.A > 0 {
+	if ed.theme.Background.A > 0 && !ed.theme.Transparent {
 		p.Fill(r, ed.theme.Background, 0)
 	}
 }
@@ -136,6 +136,9 @@ func (ed *editor) followTheme(p *ui.Painter) {
 		ed.theme = ed.o.theme.resolve(t)
 		ed.view.setTheme(ed.theme)
 		ed.lookGen++
+		// The completions and the hover open take its colors as the editor
+		// is placed (syncParts).
+		ed.root.Relayout()
 	}
 	if s := p.Scale(); s != ed.view.scale && s > 0 {
 		ed.view.scale = s
@@ -263,7 +266,7 @@ func (ed *editor) paintOverlay(p *ui.Painter, r ui.Rect) {
 		p.Clip(text, 0, func() { ed.paintCarets(p, r, text) })
 	}
 	ed.paintSticky(p, r)
-	ed.paintScrollbars(p, r, &ed.frame)
+	ed.paintScrollbars(p, r)
 }
 
 // paintCarets paints the carets in view, r the editor's box.
@@ -684,6 +687,7 @@ func (ed *editor) paintLine(p *ui.Painter, r ui.Rect, f *frame, line int, g line
 		ed.paintText(p, l, row, ox, y, &f.colors, link)
 		ed.paintTokenDecorations(p, f, l, row, ox, y)
 		ed.paintWhitespace(p, f, l, row, ox, y)
+		v.paintInvisibles(p, l, row, ox, y, ed.rowX+ed.gutterW, ed.rowX+ed.r.W, ct.Warning)
 		ed.paintMarked(p, f, l, row, ox, y)
 		// Diagnostics under the text.
 		for _, d := range ed.diags {
@@ -1261,10 +1265,13 @@ func (ed *editor) paintGutterLine(p *ui.Painter, r ui.Rect, f *frame, line int, 
 				v.paintRow(p, &lineLayout{disp: s}, &row, numRight-lay.Width, ny, -1e9, 2e9, &cc, func(int, style.Color) style.Color { return col })
 			}
 		}
-		for _, m := range ed.o.gutterMarks {
-			if m.Line == line {
-				paintGutterMark(p, m, r.X+3, ny, lh, ed.lightTheme())
-			}
+		markX := r.X + ed.markLeft()
+		hinted := ed.markHintLine(line)
+		if ed.paintLineMarks(p, ed.o.gutterMarks, line, markX, ny) {
+			hinted = false
+		}
+		if hinted {
+			paintGutterMark(p, GutterMark{Line: line, Color: ed.o.markHint.Color, Icon: ed.o.markHint.Icon}, markX, ny, lh, ed.lightTheme())
 		}
 		// Change bars.
 		barX := r.X + ed.gutterW - 4 - 3
@@ -1356,11 +1363,18 @@ func (ed *editor) barsHovered() bool {
 	return false
 }
 
+// barsStay reports whether the thumbs of the scroll bars show with the
+// pointer away: when kept (KeepScrollbars), or as the desktop's settings pr
+// have it.
+func (ed *editor) barsStay(pr ui.Preferences) bool {
+	return ed.o.keepScrollbars || pr.AlwaysShowScrollbars
+}
+
 const maxScrollbarCarets = 100
 
 // paintScrollbars draws the scroll bars, the vertical one with markers
 // of the matches, diagnostics, changes and carets.
-func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
+func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect) {
 	v := &ed.view
 	ct := ed.theme
 	vertical, horizontal := ed.scrollbars()
@@ -1368,7 +1382,7 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
 	// editor, or drags a thumb, as a scroll container's do, or always
 	// when kept (KeepScrollbars), looking the same; the marks of changes,
 	// matches and diagnostics always. NoScrollbarCarets draws no carets'.
-	shown := ed.barsHovered() || ed.scrollbar.active || ed.o.keepScrollbars || p.Preferences().AlwaysShowScrollbars
+	shown := ed.barsHovered() || ed.scrollbar.active || ed.barsStay(p.Preferences())
 	if vertical {
 		width := ed.barWidth()
 		x := r.X + r.W - width
@@ -1376,22 +1390,26 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
 		// The track goes under the marks of changes, matches and
 		// diagnostics, and the thumb over them.
 		paintTrack(p, bar)
-		span := float32(ed.scrollMax()) + ed.viewH
+		span := bar.Content
 		mark := func(y float64, h float32, x0, w float32, c style.Color) {
-			yy := r.Y + float32(y/float64(span))*r.H
-			p.Fill(ui.Rect{X: x + x0, Y: yy, W: w, H: max(h/span*r.H, 2)}, c, 0)
+			yy := float32(y/float64(span)) * bar.Box.H
+			hh := min(max(h/span*bar.Box.H, 2), bar.Box.H)
+			// Keep a minimum-sized mark at either end inside the track.
+			yy = min(max(0, yy), bar.Box.H-hh)
+			left, right := max(0, x0), min(width, x0+w)
+			if right > left && hh > 0 {
+				p.Fill(ui.Rect{X: x + left, Y: bar.Box.Y + yy, W: right - left, H: hh}, c, 0)
+			}
 		}
 		h := &v.heights
-		// Changes against the base, or of the diff, on the left.
-		if d, old := ed.diffModel(); d != nil {
-			for i, hk := range d.hunks {
-				if i > 2000 {
-					break
-				}
-				from, to := hk.B0, hk.B1
-				if old {
-					from, to = hk.A0, hk.A1
-				}
+		// Changes against the base, or of the whole diff, on the left.
+		ds, isDiff := ed.o.decor.(*diffSide)
+		if isDiff {
+			ds.d.paintDiffScrollMarks(ct, func(top, bottom float64, c style.Color) {
+				mark(top, float32(bottom-top), 0, 3, c)
+			})
+		} else if gd := ed.gitDiff; gd != nil {
+			for _, hk := range gd.d.hunks[:min(len(gd.d.hunks), maxScrollMarks)] {
 				c := ct.Modified
 				switch {
 				case hk.A0 == hk.A1:
@@ -1399,16 +1417,8 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
 				case hk.B0 == hk.B1:
 					c = ct.Deleted
 				}
-				if old {
-					c = ct.Deleted
-					if hk.A0 == hk.A1 {
-						continue
-					}
-				} else if hk.B0 == hk.B1 && ed.o.decor != nil {
-					continue
-				}
-				top := h.top(from)
-				mark(top, float32(h.top(max(to, from+1))-top), 0, 3, c)
+				top := h.top(hk.B0)
+				mark(top, float32(h.top(max(hk.B1, hk.B0+1))-top), 0, 3, c)
 			}
 		}
 		// Matches in the middle.
@@ -1419,7 +1429,7 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
 					break
 				}
 				y := h.top(v.text.LineOf(m.start))
-				yy := float32(y / float64(span) * float64(r.H))
+				yy := float32(y / float64(span) * float64(bar.Box.H))
 				if yy-last < 2 {
 					continue
 				}
@@ -1427,7 +1437,19 @@ func (ed *editor) paintScrollbars(p *ui.Painter, r ui.Rect, f *frame) {
 				mark(y, v.lineHeight, 3, 4, ct.CurrentMatch)
 			}
 		}
-		// Diagnostics on the right.
+		// App marks and diagnostics on the right, with diagnostics above.
+		if isDiff && len(ds.d.ScrollMarks) != 0 {
+			ds.d.paintAppScrollMarks(func(top, bottom float64, c style.Color) {
+				mark(top, float32(bottom-top), width-3, 3, c)
+			})
+		}
+		for _, m := range ed.o.scrollMarks[:min(len(ed.o.scrollMarks), maxScrollMarks)] {
+			start, end := max(0, m.Start), min(h.n, m.End)
+			if start < end {
+				top := h.geometry(start).rows
+				mark(top, float32(h.geometry(end-1).below-top), width-3, 3, m.Color)
+			}
+		}
 		for i, d := range ed.diags {
 			if i > 2000 {
 				break

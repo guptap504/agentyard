@@ -1,6 +1,9 @@
 package ui
 
-import "github.com/egoist/mygo/style"
+import (
+	"github.com/egoist/mygo/internal/surface"
+	"github.com/egoist/mygo/style"
+)
 
 // linkStyle is the look of a Link.
 var linkStyle = &lazyStyle{make: func() style.Attr {
@@ -10,18 +13,22 @@ var linkStyle = &lazyStyle{make: func() style.Attr {
 // linkContrast is what a Link adds under HighContrast.
 var linkContrast = &lazyStyle{make: func() style.Attr { return style.Underline(true) }}
 
-// Link returns a text that opens url in the browser when clicked, or
-// activated from the keyboard (Enter or Space while it has the focus). In
-// the theme's accent, it is underlined while the pointer is on it, and
-// always where the desktop asks for more contrast (HighContrast). With
-// an empty url, it does what its OnClick says:
+// Link returns a text that opens url in the browser, or the app
+// registered for its scheme, when clicked, or activated from the
+// keyboard (Enter or Space while it has the focus). In the theme's
+// accent, it is underlined while the pointer is on it, and always where
+// the desktop asks for more contrast (HighContrast). With an empty url,
+// it does what its OnClick says:
 //
 //	ui.Link("Learn more", "https://example.com")
 //	ui.Link("Undo", "").OnClick(undo)
 //
 // A url that is a path, as "/notes/42" or "edit", goes to that page of
-// the Router showing the link. Inside a RichText, a link is one of the
-// sentence's runs, which wraps with its words:
+// the Router showing the link; outside a Router, strings without a URL
+// scheme and script schemes (such as javascript:) are not opened. When
+// url comes from untrusted content, check SafeToOpen first so only
+// http, https and mailto links open. Inside a RichText, a link is one
+// of the sentence's runs, which wraps with its words:
 //
 //	ui.RichText(func() {
 //		ui.Text("Read ")
@@ -39,7 +46,7 @@ func Link[V StringValue](label V, url string) Element {
 		e, id := c.e, el.id
 		if e.n(id).kind == kindRun {
 			// Assistive technology reads where a link of a RichText goes.
-			e.x(id).value = url
+			e.x(id).accOf().value = url
 		}
 		el.OnClick(func() {
 			// A path goes to the page of the router the link is in.
@@ -54,9 +61,9 @@ func Link[V StringValue](label V, url string) Element {
 // urlOpener is a host that opens URLs: a window's, or a Tester's.
 type urlOpener interface{ openURL(url string) }
 
-// openURL opens url in the browser.
+// openURL opens url in the browser, or the app registered for its scheme.
 func (e *engine) openURL(url string) {
-	if o, ok := e.host.(urlOpener); ok && url != "" {
+	if o, ok := e.host.(urlOpener); ok && surface.OpenableURL(url) {
 		o.openURL(url)
 	}
 }

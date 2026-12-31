@@ -86,8 +86,8 @@ func (s *sideScroll) follow(e *engine, w float32, rtl bool) {
 		}
 		s.with[k] = el
 		k++
-		if x := e.x(id); x.scrollX != shift {
-			x.scrollX = shift
+		if x := e.x(id); x.scroll.scrollX != shift {
+			x.scrollOf().scrollX = shift
 			e.mark(id, dirtyPaint|dirtyAccess)
 		}
 	}
@@ -101,42 +101,53 @@ func (s *sideScroll) follow(e *engine, w float32, rtl bool) {
 
 // revealX scrolls the rows sideways as little as shows the part of them
 // from x, w wide, in the container's box: past what stays pinned at their
-// start, unless it is what stays there.
-func (v *virtual[T, K]) revealX(x, w float32) { v.revealSide(x, w, true) }
+// start, unless it is what stays there. It returns how far the rows
+// shifted left in the container's box.
+func (v *virtual[T, K]) revealX(x, w float32) float32 { return v.revealSide(x, w, true) }
 
 // revealSide is revealX, of a part that may be pinned or not: one that
 // scrolls under the pinned part is scrolled out from under it.
-func (v *virtual[T, K]) revealSide(x, w float32, mayPin bool) {
+func (v *virtual[T, K]) revealSide(x, w float32, mayPin bool) float32 {
 	s := v.side
 	if s == nil || s.room(v.w) == 0 {
-		return
+		return 0
 	}
 	l, _, _, _ := v.e.style(v.id).edges()
+	rtl := v.e.rtlAt(v.id)
 	from, to := l, l+v.w
 	if s.pinned > 0 {
-		if v.e.rtlAt(v.id) {
+		if rtl {
 			if mayPin && x >= to-s.pinned && x+w <= to {
-				return
+				return 0
 			}
 			to -= s.pinned
 		} else {
 			if mayPin && x >= from && x+w <= from+s.pinned {
-				return
+				return 0
 			}
 			from += s.pinned
 		}
 	}
+	var dx float32
 	switch {
 	case x < from:
-		s.by(v, x-from)
+		dx = x - from
 	case x+w > to:
-		s.by(v, min(x+w-to, x-from))
+		dx = min(x+w-to, x-from)
+	default:
+		return 0
 	}
+	was := s.left(v.w, rtl)
+	if !s.by(v, dx) {
+		return 0
+	}
+	return s.left(v.w, rtl) - was
 }
 
 // sideRevealer is a virtual container whose rows may scroll sideways,
-// which revealX scrolls to show the part from x, w wide, in its box.
-type sideRevealer interface{ revealX(x, w float32) }
+// which revealX scrolls to show the part from x, w wide, in its box,
+// returning how far the rows shifted left in its box.
+type sideRevealer interface{ revealX(x, w float32) float32 }
 
 // barX returns where the view is among the rows sideways, how wide they
 // are and how wide the view, for the scroll bar; 0s when they do not

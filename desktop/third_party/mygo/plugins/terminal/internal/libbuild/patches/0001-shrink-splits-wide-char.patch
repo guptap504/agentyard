@@ -1,0 +1,61 @@
+From e6db5b633a9ae820fea1620af52dbf87cc7e430c Mon Sep 17 00:00:00 2001
+From: Fredrik Fornwall <fredrik@fornwall.net>
+Date: Thu, 1 Oct 2026 22:52:39 +0200
+Subject: [PATCH] terminal: fix crash after shrinking columns splits a wide
+ char
+
+Narrowing without reflow cleared only the cells past the new width, so a
+wide char whose spacer tail was cut kept its head in the new last column.
+Every operation pairing a head with the cell after it then reached past
+the row end: insertBlanks and eraseLine(.left) panic in Screen.clearCells,
+and rowWillBeShifted writes cells[cols].
+
+Clear the orphaned head along with the cut columns.
+
+Signed-off-by: Fredrik Fornwall <fredrik@fornwall.net>
+---
+ src/terminal/PageList.zig |  5 ++++-
+ src/terminal/Terminal.zig | 14 ++++++++++++++
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/terminal/PageList.zig b/src/terminal/PageList.zig
+index bd76f6fffb0..52e21fd9a64 100644
+--- a/src/terminal/PageList.zig
++++ b/src/terminal/PageList.zig
+@@ -2823,7 +2823,10 @@ fn resizeWithoutReflow(self: *PageList, opts: Resize) Allocator.Error!void {
+                     const rows = page.rows.ptr(page.memory);
+                     for (0..page.size.rows) |i| {
+                         const row = &rows[i];
+-                        page.clearCells(row, cols, self.cols);
++                        // If the cut splits a wide char, clear its head too.
++                        const cells = row.cells.ptr(page.memory);
++                        const start = if (cells[cols - 1].wide == .wide) cols - 1 else cols;
++                        page.clearCells(row, start, self.cols);
+                     }
+ 
+                     page.size.cols = cols;
+diff --git a/src/terminal/Terminal.zig b/src/terminal/Terminal.zig
+index 78f2b43e91a..ba63cd5e022 100644
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -15936,6 +15936,20 @@ test "Terminal: resize less cols with wide char then print" {
+     try t.print('😀'); // 0x1F600
+ }
+ 
++test "Terminal: resize less cols without reflow cutting wide char tail" {
++    const alloc = testing.allocator;
++    const io_impl = testing.io;
++    var t = try init(io_impl, alloc, .{ .cols = 3, .rows = 1 });
++    defer t.deinit(alloc);
++
++    try t.print('a');
++    try t.print('一');
++    t.modes.set(.wraparound, false);
++    try t.resize(alloc, .{ .cols = 2, .rows = 1 });
++
++    try testing.expect(t.screens.active.pages.getCell(.{ .active = .{ .x = 1 } }).?.cell.isEmpty());
++}
++
+ // https://github.com/mitchellh/ghostty/issues/723
+ // This was found via fuzzing so its highly specific.
+ test "Terminal: resize with left and right margin set" {

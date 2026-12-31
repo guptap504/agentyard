@@ -160,12 +160,32 @@ type dragger struct {
 	gen   uint32
 	from  Point
 	start float32
+	// waits says a finger pressed src, which drags once held for a long
+	// press (lift).
+	waits bool
 	// active is the drag going on.
 	active *valueDrag
 	// at is where the pointer drags it, and scrolling cancels the step
 	// of the container it scrolls near an edge (autoScroll).
 	at        Point
 	scrolling func()
+	// copied is the element whose copy the last frame painted, of
+	// generation copiedGen, which the next paints anew (beforePaint).
+	copied    nodeID
+	copiedGen uint32
+}
+
+// eachStyleID keeps the looks of drag sources and the copy in flight.
+// The source may have changed its look since the drag started.
+func (d *dragger) eachStyleID(t *styleTable) {
+	for _, s := range d.sources {
+		if s.looks {
+			t.keep(&s.look)
+		}
+	}
+	if a := d.active; a != nil && a.looks {
+		t.keep(&a.look)
+	}
 }
 
 // valueDrag is what is dragged.
@@ -248,6 +268,8 @@ func (d *dragger) source(id nodeID) *dragSource {
 
 func (d *dragger) lifts(id nodeID) bool { return d.source(id) != nil }
 
+func (d *dragger) lift() { d.waits = false }
+
 func (d *dragger) dragging() bool { return d.active != nil }
 
 // press notes the source around what the pointer pressed at p: unless an
@@ -265,6 +287,7 @@ func (d *dragger) press(p Point, button int) {
 		}
 		if s := d.source(id); s != nil {
 			d.src, d.gen, d.from, d.start = id, e.n(id).gen, p, dragStart
+			d.waits = e.byFinger && e.touch != nil
 			if s.start > 0 {
 				d.start = s.start
 			}
@@ -273,7 +296,7 @@ func (d *dragger) press(p Point, button int) {
 		if e.n(id).flags&flagTextInput != 0 {
 			return
 		}
-		if x := e.ext[id]; x != nil && x.onPointer != nil {
+		if x := e.ext[id]; x != nil && x.more.onPointer != nil || e.virtualRowPointer(id) != nil {
 			return
 		}
 	}
@@ -295,7 +318,7 @@ func (d *dragger) move(p Point) bool {
 		}
 		return true
 	}
-	if d.src == 0 {
+	if d.src == 0 || d.waits {
 		return false
 	}
 	if dx, dy := p.X-d.from.X, p.Y-d.from.Y; dx*dx+dy*dy < d.start*d.start {
@@ -564,9 +587,9 @@ func (d *dragger) escape() bool {
 
 // paint paints a copy of the element dragging its value under the
 // pointer, above the rest. The copy paints the element's nodes anew,
-// which then paint anew in the next frame too, in the theme of the Themed
-// around it, as in place, and into layers of its own: the element's
-// layers keep what the frame draws in place.
+// which then paint anew in the next frame too (beforePaint), in the theme
+// of the Themed around it, as in place, and into layers of its own: the
+// element's layers keep what the frame draws in place.
 func (d *dragger) paint(p *Painter) {
 	a := d.active
 	e := d.e
@@ -607,13 +630,24 @@ func (d *dragger) paint(p *Painter) {
 		s.dragPaint(p)
 	}
 	p.clip = savedClip
-	e.taint(a.src)
+	d.copied, d.copiedGen = a.src, a.gen
 }
 
-// taint has id and what is inside it paint anew in the next frame,
-// without asking for one, as what it painted last is not where the node
-// keeps it.
+// beforePaint has the element whose copy the last frame painted paint anew
+// in this one, as what it painted last is not where its nodes keep it. The
+// copy does not mark it as it paints: that would ask for a frame after
+// each, for as long as the drag lasts.
+func (d *dragger) beforePaint() {
+	if d.copied != 0 && d.e.alive(d.copied, d.copiedGen) {
+		d.e.taint(d.copied)
+	}
+	d.copied = 0
+}
+
+// taint marks id and what is inside it to paint anew, without asking for
+// a frame.
 func (e *engine) taint(id nodeID) {
+	e.paintDirty = paintDirtyMany
 	var walk func(nodeID)
 	walk = func(id nodeID) {
 		n := e.n(id)
@@ -714,13 +748,13 @@ func (d *dragger) scrollStep() {
 func (e *engine) edgeStep(id nodeID, dx, dy float32) bool {
 	x := e.x(id)
 	moved := false
-	if x.virt != nil {
-		fn := x.onScroll
+	if x.scroll.virt != nil {
+		fn := x.scroll.onScroll
 		e.handle(func() { moved = fn(dx, dy) })
 	} else {
-		sx, sy := x.scrollX, x.scrollY
+		sx, sy := x.scroll.scrollX, x.scroll.scrollY
 		e.scrollBy(id, dx, dy)
-		moved = x.scrollX != sx || x.scrollY != sy
+		moved = x.scroll.scrollX != sx || x.scroll.scrollY != sy
 	}
 	return moved
 }
@@ -737,15 +771,15 @@ func (e *engine) edgeScroll(at Point) (nodeID, float32, float32) {
 		n := e.n(id)
 		box, p := e.absRect(id), e.unpose(id, at)
 		var dx, dy float32
-		if x.virt != nil {
-			if x.onScroll == nil {
+		if x.scroll.virt != nil {
+			if x.scroll.onScroll == nil {
 				continue
 			}
-			off, content, view := x.virt.bar()
+			off, content, view := x.scroll.virt.bar()
 			if dy = dragScrollSpeed(p.Y-box.Y, box.H); dy < 0 && off <= 0 || dy > 0 && off+view >= content-0.5 {
 				dy = 0
 			}
-			if s, ok := x.virt.(sideBar); ok {
+			if s, ok := x.scroll.virt.(sideBar); ok {
 				if off, content, view := s.barX(); content > view {
 					if dx = dragScrollSpeed(p.X-box.X, box.W); dx < 0 && off <= 0 || dx > 0 && off+view >= content-0.5 {
 						dx = 0
@@ -754,13 +788,13 @@ func (e *engine) edgeScroll(at Point) (nodeID, float32, float32) {
 			}
 		} else {
 			sx, sy := e.style(id).scrolls()
-			if sy && x.contentH > n.h {
-				if dy = dragScrollSpeed(p.Y-box.Y, box.H); dy < 0 && x.scrollY <= 0 || dy > 0 && x.scrollY >= x.contentH-n.h {
+			if sy && x.scroll.contentH > n.h {
+				if dy = dragScrollSpeed(p.Y-box.Y, box.H); dy < 0 && x.scroll.scrollY <= 0 || dy > 0 && x.scroll.scrollY >= x.scroll.contentH-n.h {
 					dy = 0
 				}
 			}
-			if sx && x.contentW > n.w {
-				if dx = dragScrollSpeed(p.X-box.X, box.W); dx < 0 && x.scrollX <= 0 || dx > 0 && x.scrollX >= x.contentW-n.w {
+			if sx && x.scroll.contentW > n.w {
+				if dx = dragScrollSpeed(p.X-box.X, box.W); dx < 0 && x.scroll.scrollX <= 0 || dx > 0 && x.scroll.scrollX >= x.scroll.contentW-n.w {
 					dx = 0
 				}
 			}

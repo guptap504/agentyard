@@ -213,10 +213,23 @@ func (b *Buffer) MixedLineEndings() bool {
 // it breaks later end so too. It is not a step of undo, and undo and redo
 // make lines with it after it; the buffer is modified until saved.
 func (b *Buffer) SetLineEnding(ending string) {
+	defer b.tell()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	code := endCode(ending)
-	b.ends = b.ends.convert(code)
+	n := b.ends.codes.Len()
+	var changed bool
+	switch code {
+	case endCRLF:
+		changed = b.ends.crlf != n
+	case endCR:
+		changed = b.ends.cr != n
+	default:
+		changed = b.ends.crlf > 0 || b.ends.cr > 0
+	}
+	if changed {
+		b.ends = b.ends.convert(code)
+	}
 	for _, stack := range [][]transaction{b.undo, b.redo} {
 		for i := range stack {
 			for _, ends := range stack[i].ends {
@@ -225,6 +238,9 @@ func (b *Buffer) SetLineEnding(ending string) {
 				}
 			}
 		}
+	}
+	if changed {
+		b.record(nil)
 	}
 }
 

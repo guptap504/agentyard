@@ -104,8 +104,22 @@ func (s *recoveryStore) save(e recoveryEntry, write func(io.Writer) error) error
 	return s.writeIndex()
 }
 
-// remove forgets the copy of b.
+// remove forgets the copy of b unless it has undiscarded edits, serialized
+// with backup and file I/O.
 func (s *recoveryStore) remove(b *docBase) {
+	b.io.Lock()
+	defer b.io.Unlock()
+	b.mu.Lock()
+	keep := b.edited && !b.discarded
+	b.mu.Unlock()
+	if keep {
+		return
+	}
+	s.removeLocked(b)
+}
+
+// removeLocked forgets the copy of b. b.io must be held.
+func (s *recoveryStore) removeLocked(b *docBase) {
 	b.mu.Lock()
 	id := b.id
 	b.backedUp = 0
@@ -126,6 +140,7 @@ func (s *recoveryStore) remove(b *docBase) {
 func (s *recoveryStore) writeIndex() error {
 	list := make([]recoveryEntry, 0, len(s.entries))
 	for _, e := range s.entries {
+		e.Path, e.Name = nameToJSON(e.Path), nameToJSON(e.Name)
 		list = append(list, e)
 	}
 	return writeAppFile(filepath.Join(s.dir, "index.json"), func(w io.Writer) error {
@@ -209,6 +224,7 @@ func (s *recoveryStore) claim() (orphans []orphan, done func(restored map[string
 		claimed = append(claimed, c)
 		for _, e := range c.entries {
 			if e.ID != "" && !strings.ContainsAny(e.ID, `/\.`) {
+				e.Path, e.Name = nameFromJSON(e.Path), nameFromJSON(e.Name)
 				orphans = append(orphans, orphan{e, filepath.Join(dir, e.ID)})
 			}
 		}
@@ -251,7 +267,8 @@ func (b *docBase) backup() bool {
 	b.io.Lock()
 	defer b.io.Unlock()
 	b.mu.Lock()
-	if !b.edited || snap.at == b.backedUp && b.path == b.backedUpPath {
+	// Do not skip on b.closed: windowClosed sets it before keeping an edited document.
+	if !b.edited || b.discarded || snap.at == b.backedUp && b.path == b.backedUpPath {
 		b.mu.Unlock()
 		return true
 	}
@@ -265,6 +282,12 @@ func (b *docBase) backup() bool {
 		return false
 	}
 	b.mu.Lock()
+	if !b.edited || b.discarded {
+		// Reverted or discarded during save while b.backedUp may still be 0.
+		b.mu.Unlock()
+		b.kind.recovery.removeLocked(b)
+		return true
+	}
 	b.backedUp, b.backedUpPath = snap.at, e.Path
 	b.dirtySince = time.Time{}
 	if b.changes != snap.at {
@@ -277,9 +300,11 @@ func (b *docBase) backup() bool {
 // backupMoved tells the recovery copy of b, if there is one, that b's file
 // moved: restored from it, the document is the file where it is now.
 func (b *docBase) backupMoved() {
+	b.io.Lock()
 	b.mu.Lock()
 	backedUp := b.backedUp != 0
 	b.mu.Unlock()
+	b.io.Unlock()
 	if backedUp {
 		b.backup()
 	}

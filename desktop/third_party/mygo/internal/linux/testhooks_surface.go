@@ -264,10 +264,14 @@ func atspiConnect() *atspiClient {
 		mustBind(libGLib, &atspiGetI64, "g_variant_get_int64")
 		mustBind(libGIO, &atspiAddr, "g_dbus_address_get_for_bus_sync")
 		mustBind(libGIO, &atspiNewFor, "g_dbus_connection_new_for_address_sync")
-		mustBind(libGTK, &gtkAccessibleGetParent, "gtk_accessible_get_accessible_parent")
-		mustBind(libGTK, &gtkAccessibleGetFirstChild, "gtk_accessible_get_first_accessible_child")
-		mustBind(libGTK, &gtkAccessibleGetNext, "gtk_accessible_get_next_accessible_sibling")
 		mustBind(libGTK, &gtkAccessibleGetRole, "gtk_accessible_get_accessible_role")
+		// GtkAccessible's parent and child getters came in GTK 4.10.
+		if !bind(libGTK, &gtkAccessibleGetParent, "gtk_accessible_get_accessible_parent") ||
+			!bind(libGTK, &gtkAccessibleGetFirstChild, "gtk_accessible_get_first_accessible_child") ||
+			!bind(libGTK, &gtkAccessibleGetNext, "gtk_accessible_get_next_accessible_sibling") {
+			gtkAccessibleGetParent, gtkAccessibleGetFirstChild, gtkAccessibleGetNext = nil, nil, nil
+			return
+		}
 		addr := os.Getenv("AT_SPI_BUS_ADDRESS")
 		if addr == "" {
 			var gerr ptr
@@ -345,6 +349,9 @@ func atspiSurface(handle uintptr, onMain func(func())) (*atspiClient, atspiObjec
 // accessPlaces returns the places among the accessible children GTK
 // presents of the accessibles from below top down to widget.
 func accessPlaces(top, widget ptr) []int {
+	if gtkAccessibleGetParent == nil || gtkAccessibleGetFirstChild == nil || gtkAccessibleGetNext == nil {
+		return nil
+	}
 	var places []int
 	for a := widget; a != top; {
 		parent := gtkAccessibleGetParent(a)
@@ -655,21 +662,4 @@ func TestFocusStates() (focused func() []string, stop func(), ok bool) {
 		}, func() {
 			gtkAccessibleUpdatePlatformState = update
 		}, true
-}
-
-// TestInputFocus returns a function that reports whether the input context
-// of a window showing native UI was told last that it has the focus
-// (agentyard).
-func TestInputFocus(handle uintptr) func() bool {
-	s := surfaceByHandle(handle)
-	in, out, has := gtkIMContextFocusIn, gtkIMContextFocusOut, false
-	gtkIMContextFocusIn = func(im ptr) {
-		has = has || s != nil && im == s.im
-		in(im)
-	}
-	gtkIMContextFocusOut = func(im ptr) {
-		has = has && im != s.im
-		out(im)
-	}
-	return func() bool { return has }
 }

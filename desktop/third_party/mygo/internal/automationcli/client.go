@@ -101,6 +101,32 @@ type windowInfo struct {
 	Visible bool   `json:"visible"`
 }
 
+type trayInfo struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	ToolTip  string `json:"tooltip,omitempty"`
+	HasMenu  bool   `json:"hasMenu"`
+	HasClick bool   `json:"hasClick"`
+}
+
+type trayMenuItem struct {
+	ID        int            `json:"id"`
+	Type      string         `json:"type"`
+	Label     string         `json:"label,omitempty"`
+	Role      string         `json:"role,omitempty"`
+	Enabled   bool           `json:"enabled"`
+	Checked   bool           `json:"checked,omitempty"`
+	Visible   bool           `json:"visible"`
+	Separator bool           `json:"separator,omitempty"`
+	Submenu   []trayMenuItem `json:"submenu,omitempty"`
+}
+
+type trayMenuResult struct {
+	Tray  trayInfo       `json:"tray"`
+	Items []trayMenuItem `json:"items"`
+}
+
 type rect struct {
 	X      float64 `json:"x"`
 	Y      float64 `json:"y"`

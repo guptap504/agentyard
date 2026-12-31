@@ -1,6 +1,10 @@
 package terminal
 
-import "github.com/egoist/mygo/ui"
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // Selection is a snapshot of the terminal selection, not a clipboard item.
 // The zero value is no selection and no pointer gesture in progress.
@@ -98,7 +102,7 @@ func (v *view) selectionLayout() selectionGrid {
 		return selectionGrid{}
 	}
 	return selectionGrid{
-		ox: float32(v.ox) / v.scale, oy: float32(v.oy) / v.scale,
+		ox: float32(v.ox) / v.scale, oy: (float32(v.oy) + v.pullPx()) / v.scale,
 		cellW: float32(v.cellW) / v.scale, cellH: float32(v.cellH) / v.scale,
 		cols: v.cols, rows: v.rows,
 	}
@@ -120,6 +124,7 @@ func (v *view) cancelSelectionDrag() {
 		return
 	}
 	v.selecting, v.extending, v.ticking = false, false, false
+	v.tickAt = time.Time{}
 	if v.gesture != nil && v.t.term != nil {
 		v.gesture.Reset(v.t.term)
 	}

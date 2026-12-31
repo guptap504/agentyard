@@ -1029,13 +1029,32 @@ func (d *diffModel) accept(i int) {
 
 // hunksTouching returns the hunks whose new lines meet from to to.
 func (d *diffModel) hunksTouching(from, to int) []int {
-	var out []int
-	for i, h := range d.hunks {
-		if h.B0 <= to && (h.B1 > from || h.B0 == h.B1 && h.B0 >= from) {
-			out = append(out, i)
+	return d.appendHunksTouching(nil, from, to)
+}
+
+// appendHunksTouching adds the hunks met by the next ordered selection
+// span, skipping any already collected. Seek only if the next hunk ends
+// before the span; nearby hunks need no binary search.
+func (d *diffModel) appendHunksTouching(out []int, from, to int) []int {
+	start := 0
+	if n := len(out); n > 0 {
+		start = out[n-1] + 1
+	}
+	hunks := d.hunks
+	if start < len(hunks) && hunks[start].B1 <= from && hunks[start].B0 < from {
+		start++
+		if start < len(hunks) && hunks[start].B1 <= from && hunks[start].B0 < from {
+			start += sort.Search(len(hunks)-start, func(i int) bool {
+				h := hunks[start+i]
+				return h.B1 > from || h.B0 >= from
+			})
 		}
 	}
-	if k := d.pastEnd(); k >= 0 && to >= d.newText.LineCount()-1 && !slices.Contains(out, k) {
+	for i := start; i < len(hunks) && hunks[i].B0 <= to; i++ {
+		out = append(out, i)
+	}
+	// A deletion past EOF belongs to the final visible line.
+	if k := d.pastEnd(); k >= 0 && to >= d.newText.LineCount()-1 && (len(out) == 0 || out[len(out)-1] != k) {
 		out = append(out, k)
 	}
 	return out
@@ -1044,17 +1063,20 @@ func (d *diffModel) hunksTouching(from, to int) []int {
 // newLineOf returns the new line an unchanged old line is, and false for
 // a line a hunk changes.
 func (d *diffModel) newLineOf(old int) (int, bool) {
-	delta := 0
-	for _, h := range d.hunks {
-		if old < h.A0 {
-			break
-		}
-		if old < h.A1 {
-			return 0, false
-		}
-		delta = h.B1 - h.A1
+	i := d.oldHunkAfter(old)
+	if i < len(d.hunks) && d.hunks[i].A0 <= old {
+		return 0, false
 	}
-	return old + delta, true
+	if i == 0 {
+		return old, true
+	}
+	prev := d.hunks[i-1]
+	return old + prev.B1 - prev.A1, true
+}
+
+// oldHunkAfter finds the first hunk whose old range ends after line.
+func (d *diffModel) oldHunkAfter(line int) int {
+	return sort.Search(len(d.hunks), func(i int) bool { return d.hunks[i].A1 > line })
 }
 
 // oldLineOf returns the line of the old text an unchanged line of the new

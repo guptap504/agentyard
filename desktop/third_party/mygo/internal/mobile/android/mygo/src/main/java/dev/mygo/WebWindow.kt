@@ -149,6 +149,8 @@ class WebWindow(context: Context, c: CreateWindowCall) : HostWindow(context, c.i
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
         s.databaseEnabled = true
+        s.useWideViewPort = true
+        s.loadWithOverviewMode = true
         s.mediaPlaybackRequiresUserGesture = !c.autoplay
         s.setSupportMultipleWindows(true)
         s.javaScriptCanOpenWindowsAutomatically = true
@@ -220,6 +222,24 @@ class WebWindow(context: Context, c: CreateWindowCall) : HostWindow(context, c.i
             if (!f.contains('a')) js = "if(window===window.top){$js}"
             scripts.add(WebViewCompat.addDocumentStartJavaScript(web, js, setOf("*")))
         }
+    }
+
+    /** Whether the page is paused, as the surface holding it hides it. */
+    var paused = false
+        set(on) {
+            if (on == field) return
+            field = on
+            if (on) web.onPause() else web.onResume()
+        }
+
+    /**
+     * The page moved to a new Activity, where at times it would stay blank
+     * until it was touched: paused and resumed at once, it draws again.
+     */
+    fun activityChanged() {
+        if (paused) return
+        web.onPause()
+        web.onResume()
     }
 
     fun load(url: String) {
@@ -457,7 +477,15 @@ class WebWindow(context: Context, c: CreateWindowCall) : HostWindow(context, c.i
 
         fun activityResult(requestCode: Int, resultCode: Int, data: Intent?) {
             if (requestCode != CHOOSE_FILE) return
-            fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            val picked = fileChooserResult(
+                resultCode,
+                clipUris = {
+                    val clip = data?.clipData
+                    if (clip == null) emptyList() else List(clip.itemCount) { clip.getItemAt(it).uri }
+                },
+                parseResult = { WebChromeClient.FileChooserParams.parseResult(resultCode, data) },
+            )
+            fileCallback?.onReceiveValue(picked)
             fileCallback = null
         }
 
@@ -468,6 +496,24 @@ class WebWindow(context: Context, c: CreateWindowCall) : HostWindow(context, c.i
             if (results.isNotEmpty() && results.all { it == PackageManager.PERMISSION_GRANTED }) r.grant(r.resources) else r.deny()
         }
     }
+}
+
+/**
+ * Resolves the URIs picked for a web page's <input type="file">.
+ * WebChromeClient.FileChooserParams.parseResult reads only Intent.data,
+ * dropping results a picker returns in clipData (multiple files, or even a
+ * single file from pickers such as Samsung's My Files).
+ */
+internal inline fun <reified T> fileChooserResult(
+    resultCode: Int,
+    clipUris: () -> List<T?>,
+    parseResult: () -> Array<T>?,
+): Array<T>? {
+    if (resultCode == Activity.RESULT_OK) {
+        val picked = clipUris().filterNotNull()
+        if (picked.isNotEmpty()) return picked.toTypedArray()
+    }
+    return parseResult()
 }
 
 /**

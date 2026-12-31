@@ -198,12 +198,12 @@ func (ed *editor) mountBars(c *ui.Context) {
 	p := &ed.parts
 	tx := ed.texts
 	p.barPad = ui.NewSignal(ed.trackWidth() + 8)
-	p.findBox = ui.Box().Style(style.Dynamic(func() style.Attr {
+	p.findBox = ui.Box().PassThrough(true).Style(style.Dynamic(func() style.Attr {
 		return style.Of(style.Direction(style.Horizontal), style.Justify(style.End), style.Align(style.Start), style.Padding(6, p.barPad.Get(), 6, 4))
 	})).Hidden(func() bool { return !p.findOpen.Get() })
 	p.findBox.Children(func() {
 		p.findBar = ui.Box().Role(ui.RoleGroup).Label(tx.Find()).Style(style.Cursor(style.CursorDefault)).
-			OnPointer(func(ui.PointerEvent) {}).OnKey(ed.barKey)
+			OnPress(func(bool) {}).OnKey(ed.barKey)
 		p.findBar.Children(func() {
 			ui.Show(p.findOpen, func() {
 				render := ed.o.renderFindBar
@@ -214,11 +214,11 @@ func (ed *editor) mountBars(c *ui.Context) {
 			})
 		})
 	})
-	p.goBox = ui.Box().Style(style.Direction(style.Horizontal), style.Justify(style.Center), style.Align(style.Start), style.Padding(6, 8)).
+	p.goBox = ui.Box().PassThrough(true).Style(style.Direction(style.Horizontal), style.Justify(style.Center), style.Align(style.Start), style.Padding(6, 8)).
 		Hidden(func() bool { return !p.goOpen.Get() })
 	p.goBox.Children(func() {
 		p.goBar = ui.Box().Role(ui.RoleDialog).Label(tx.GoToLine()).Style(style.Cursor(style.CursorDefault)).
-			OnPointer(func(ui.PointerEvent) {}).OnKey(ed.barKey)
+			OnPress(func(bool) {}).OnKey(ed.barKey)
 		p.goBar.Children(func() {
 			ui.Show(p.goOpen, func() {
 				render := ed.o.renderGoToLine
@@ -326,9 +326,13 @@ func (ed *editor) syncParts() {
 			p.goStatus.Set(ed.texts.CurrentLine(cur.Line+1, n, cur.Col+1))
 			p.goRange.Set(ed.texts.LineRange(n))
 		}
+		// What the list and the hover were filled with took its colors from
+		// the theme: another fills them anew.
+		themed := *ed.theme != ed.partsTheme
+		ed.partsTheme = *ed.theme
 		cc := &ed.complete
 		open := cc.open() && ed.completing()
-		if open && (!p.compOpen.Peek() || cc.version != ed.partsCompVersion || cc.prefix != ed.partsCompPrefix || len(cc.filtered) != ed.partsCompN) {
+		if open && (themed || !p.compOpen.Peek() || cc.version != ed.partsCompVersion || cc.prefix != ed.partsCompPrefix || len(cc.filtered) != ed.partsCompN) {
 			ed.partsCompVersion, ed.partsCompPrefix, ed.partsCompN = cc.version, cc.prefix, len(cc.filtered)
 			p.compGen.Set(p.compGen.Peek() + 1)
 		}
@@ -336,7 +340,7 @@ func (ed *editor) syncParts() {
 		p.compOpen.Set(open)
 		h := &ed.hover
 		hopen := h.shown && (h.build != nil || h.text != "" || len(h.diags) > 0)
-		if hopen && !p.hoverOpen.Peek() {
+		if hopen && (themed || !p.hoverOpen.Peek()) {
 			p.hoverGen.Set(p.hoverGen.Peek() + 1)
 		}
 		p.hoverOpen.Set(hopen)
@@ -783,7 +787,12 @@ func (m *CompletionMenu) Items() []Completion {
 	cc := &m.ed.complete
 	out := make([]Completion, len(cc.filtered))
 	for i, idx := range cc.filtered {
-		out[i] = cc.items[idx]
+		it := cc.items[idx]
+		if it.Range != nil {
+			r := *it.Range
+			it.Range = &r
+		}
+		out[i] = it
 	}
 	return out
 }
@@ -822,7 +831,8 @@ func (m *CompletionMenu) Close() {
 }
 
 // Font is the editor's font, LineHeight the height of its lines, and
-// Theme its colors, to show code as the editor does.
+// Theme its colors, to show code as the editor does: the list is built
+// anew as the theme changes.
 func (m *CompletionMenu) Font() Font          { return m.ed.view.font }
 func (m *CompletionMenu) LineHeight() float32 { return m.ed.view.lineHeight }
 func (m *CompletionMenu) Theme() *Theme       { return m.ed.theme }
@@ -930,7 +940,8 @@ func (h *HoverCard) Content() {
 // Range is the text hovered, from start to end.
 func (h *HoverCard) Range() (start, end int) { return h.ed.hover.start, h.ed.hover.end }
 
-// Font is the editor's font, and Theme its colors.
+// Font is the editor's font, and Theme its colors: the hover is built
+// anew as the theme changes.
 func (h *HoverCard) Font() Font    { return h.ed.view.font }
 func (h *HoverCard) Theme() *Theme { return h.ed.theme }
 

@@ -20,9 +20,16 @@ var (
 		return style.Of(style.Overflow(style.Scroll), style.Padding(8), style.Gap(8))
 	}}
 	gridCellStyle = &lazyStyle{make: func() style.Attr {
-		return style.Of(style.Grow(1), style.Width(0), themedRadius(6), style.Padding(6), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
+		return style.Of(themedRadius(6), style.Padding(6), style.Align(style.Center), style.Justify(style.Center), style.Overflow(style.Clip))
 	}}
 )
+
+// gridRowStyle sizes a GridView row as cols equal column tracks and one
+// row track, so cells in full and partially filled rows share the same
+// border-box width regardless of their padding or borders.
+func gridRowStyle(cols int) style.Attr {
+	return style.Of(style.Columns(style.Repeat(cols, style.Fr(1))), style.Rows(style.Tracks(style.Fr(1))), style.Align(style.Stretch))
+}
 
 // GridElement is a GridView.
 type GridElement[T any, K comparable] struct {
@@ -35,9 +42,11 @@ type GridElement[T any, K comparable] struct {
 	activate func(T)
 	focus    *Signal[bool]
 	// cols is how many items a row takes, minW and cellH the size of the
-	// cells, and gen the generation of the items.
+	// cells, gap the room between a row's, and gen the generation of the
+	// items and of the gap.
 	cols        int
 	minW, cellH float32
+	gap         float32
 	gen         uint32
 	// reorder moves items dragged (Reorder); held is a press on an item
 	// chosen among several, which chooses it alone as it is released;
@@ -80,8 +89,9 @@ func (r *gridCellRow[T]) index() int {
 // view: as many columns as fit cells at least 120 DIPs wide (CellSize),
 // which share the width left, in rows made only as they show, so grids of
 // millions of items are as fast as small ones. cell makes the content of
-// an item's cell; the grid's Gap spaces them. With Select a click or the
-// arrow keys, in both directions, choose an item, with SelectMany several.
+// an item's cell; the grid's Gap spaces them, or its GapX and GapY. With
+// Select a click or the arrow keys, in both directions, choose an item,
+// with SelectMany several.
 //
 //	ui.GridView(app.photos, func(p Photo) int { return p.ID }, func(p Photo, r ui.ListRow) {
 //		ui.Text(p.Name)
@@ -98,11 +108,20 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 	v.role = 0
 	v.same = func(a, b gridChunk) bool { return a == b }
 	v.at = func(i int) gridChunk { return gridChunk{i * g.cols, g.cols, g.gen} }
-	v.rowStyle = e.styles.styleID(style.Direction(style.Horizontal), style.Align(style.Stretch))
+	v.rowStyle = e.styles.styleID(gridRowStyle(g.cols))
 	t := &e.styles
 	v.chosen = chosenStyles{t.styleID(gridCellStyle.get()), t.styleID(gridCellStyle.get(), chosenDim.get()), t.styleID(gridCellStyle.get(), chosenFocus.get())}
-	v.sized = func(w float32) {
-		gap := e.style(el.id).Gap
+	v.columns = func(w, gap float32) {
+		if w == v.w && gap == g.gap {
+			return
+		}
+		if gap != g.gap {
+			// The rows in view are made again, the room between their
+			// cells their own.
+			g.gap = gap
+			g.gen++
+			v.count(g.rows())
+		}
 		cols := max(1, int(math.Floor(float64((w+gap)/(g.minW+gap)))))
 		if cols == g.cols {
 			return
@@ -110,18 +129,15 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 		// The rows in view keep their first items.
 		first := v.anchor * g.cols
 		g.cols = cols
+		v.rowStyle = e.styles.styleID(gridRowStyle(cols))
 		v.count(g.rows())
 		v.anchor, v.off, v.keyed = first/cols, 0, false
 	}
 	v.mount = func(r *vrow[gridChunk, int]) {
-		st := t.styleID(style.Direction(style.Horizontal), style.Align(style.Stretch), style.Gap(e.style(el.id).Gap))
-		e.n(r.node).base = st
-		e.setStyle(r.node, st)
-		for j := r.item.start; j < r.item.start+r.item.cols; j++ {
-			if j >= len(g.items) {
-				Box().Style(style.Grow(1), style.Width(0))
-				continue
-			}
+		// Over the row's style as an app's is: the gap follows the theme's
+		// Spacing as the grid's does, not once more in the row.
+		Element{c: c, id: r.node, gen: e.n(r.node).gen}.Style(style.Gap(g.gap))
+		for j := r.item.start; j < min(r.item.start+r.item.cols, len(g.items)); j++ {
 			g.placeCell(c, r.node, j, same, cell)
 		}
 	}
@@ -169,7 +185,7 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 		g.focus.Set(on)
 	})
 	el.OnKey(func(k KeyEvent) bool {
-		if e.focused != el.id && e.editor() != nil {
+		if e.focused != el.id && e.editor() != nil || e.clicksInside(el.id, k) {
 			return false
 		}
 		return g.ch.keyDown(k) || v.pageKeys(k)
@@ -183,7 +199,7 @@ func GridView[T any, K comparable, V ListValue[T]](items V, key func(T) K, cell 
 		g.items = list
 		g.gen++
 		v.setItems(g.rows())
-		e.x(el.id).setSize = len(list)
+		e.x(el.id).accOf().setSize = len(list)
 	})
 	return g
 }
@@ -248,7 +264,7 @@ func (g *GridElement[T, K]) placeCell(c *Context, row nodeID, j int, same func(a
 			cr.owner.Run(func() { g.mountCell(c, cr, cell) })
 			ok = true
 		}()
-		e.x(cr.node).owner = cr.owner
+		e.x(cr.node).moreOf().owner = cr.owner
 		e.setNodeKey(cr.node, k)
 		cr.placed = g.gen
 		g.cells[k] = cr
@@ -269,7 +285,8 @@ func (g *GridElement[T, K]) placeCell(c *Context, row nodeID, j int, same func(a
 		}
 	}
 	x := e.x(cr.node)
-	x.posInSet, x.setSize = j+1, len(g.items)
+	ac := x.accOf()
+	ac.posInSet, ac.setSize = j+1, len(g.items)
 	if g.label != nil {
 		x.label = g.label(item)
 	}
@@ -286,7 +303,8 @@ func (g *GridElement[T, K]) mountCell(c *Context, cr *gridCellRow[T], cell func(
 	cr.node, cr.gen = id, e.n(id).gen
 	e.n(id).grp |= groupBoundary
 	x := e.x(id)
-	x.posInSet, x.setSize = cr.i+1, len(g.items)
+	ac := x.accOf()
+	ac.posInSet, ac.setSize = cr.i+1, len(g.items)
 	if g.label != nil {
 		x.label = g.label(item)
 	}
@@ -350,7 +368,7 @@ func (g *GridElement[T, K]) mountCell(c *Context, cr *gridCellRow[T], cell func(
 			return nil
 		})
 	}
-	e.x(id).menuPress = func(nodeID) {
+	e.x(id).moreOf().menuPress = func(nodeID) {
 		if i, ok := g.current(cr.i, k); ok {
 			g.ch.menuPress(i)
 		} else {

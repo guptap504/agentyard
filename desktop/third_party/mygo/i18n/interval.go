@@ -196,21 +196,32 @@ func (f *DateFormatter) FormatRange(start, end time.Time) string {
 
 // fallbackFormat writes a range in the fallback pattern: a date and the
 // range of times when they are on the same day, else the two times,
-// written with full.
+// written with full, or one when both write the same text.
 func (r *rangeFormat) fallbackFormat(full *DateFormatter, start, end time.Time, sameDay bool) string {
 	if sameDay && r.date != nil && r.time != nil {
+		t, same := r.fallbackRange(r.time, start, end)
+		if same {
+			return full.Format(start)
+		}
 		var date strings.Builder
 		r.date.write(&date, start)
-		return simpleFormat(r.dateTime, r.fallbackRange(r.time, start, end), date.String())
+		return simpleFormat(r.dateTime, t, date.String())
 	}
-	return r.fallbackRange(full, start, end)
+	s, same := r.fallbackRange(full, start, end)
+	if same {
+		return full.Format(start)
+	}
+	return s
 }
 
-func (r *rangeFormat) fallbackRange(f *DateFormatter, start, end time.Time) string {
+func (r *rangeFormat) fallbackRange(f *DateFormatter, start, end time.Time) (string, bool) {
 	var a, b strings.Builder
 	f.write(&a, start)
 	f.write(&b, end)
-	return simpleFormat(r.fallback, a.String(), b.String())
+	if s := a.String(); s == b.String() {
+		return s, true
+	}
+	return simpleFormat(r.fallback, a.String(), b.String()), false
 }
 
 // simpleFormat puts its arguments for {0} and {1} in a pattern of ICU's

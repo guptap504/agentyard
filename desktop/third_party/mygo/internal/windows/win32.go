@@ -123,6 +123,7 @@ var (
 	procSetForegroundWindow           = user32.NewProc("SetForegroundWindow")
 	procAllowSetForegroundWindow      = user32.NewProc("AllowSetForegroundWindow")
 	procGetForegroundWindow           = user32.NewProc("GetForegroundWindow")
+	procGetGUIThreadInfo              = user32.NewProc("GetGUIThreadInfo")
 	procNotifyWinEvent                = user32.NewProc("NotifyWinEvent")
 	procSetFocus                      = user32.NewProc("SetFocus")
 	procGetFocus                      = user32.NewProc("GetFocus")
@@ -265,6 +266,7 @@ const (
 	wmQuit              = 0x0012
 	wmEraseBkgnd        = 0x0014
 	wmEndSession        = 0x0016
+	endSessionCloseApp  = 0x00000001 // ENDSESSION_CLOSEAPP in WM_ENDSESSION's lParam
 	wmShowWindow        = 0x0018
 	wmSettingChange     = 0x001A
 	wmGetMinMaxInfo     = 0x0024
@@ -485,6 +487,12 @@ const (
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
+
+type guiThreadInfo struct {
+	Size, Flags                                        uint32
+	Active, Focus, Capture, MenuOwner, MoveSize, Caret uintptr
+	CaretRect                                          rect
+}
 
 type point struct{ X, Y int32 }
 

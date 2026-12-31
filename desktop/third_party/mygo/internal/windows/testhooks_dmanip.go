@@ -12,7 +12,7 @@ func TestDirectManipulation(hwnd uintptr) (events int, idle, ok bool) {
 		return 0, false, false
 	}
 	d := w.surface.dm
-	return d.sent, d.stop == nil, true
+	return d.sent, !d.ticking, true
 }
 
 // TestDirectManipulationAnimate has the DirectManipulation viewport of a

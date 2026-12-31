@@ -57,6 +57,12 @@ const (
 	codeUnknownMethod = "unknown_method"
 	// codeNoWindow: no window has the ID, or the app has none.
 	codeNoWindow = "no_window"
+	// codeNoTray: no active tray matches the request.
+	codeNoTray = "no_tray"
+	// codeNoTrayMenu: the selected tray has no menu.
+	codeNoTrayMenu = "no_tray_menu"
+	// codeNoTrayItem: no menu item matches the path.
+	codeNoTrayItem = "no_tray_item"
 	// codeNoElement: no element of the window's last frame has the ID or
 	// the key.
 	codeNoElement = "no_element"
@@ -79,6 +85,9 @@ func errorf(code, format string, args ...any) *Error {
 type driver interface {
 	instance() automationdiscovery.Identity
 	windows() ([]windowInfo, error)
+	traysList() ([]trayInfo, error)
+	trayMenu(trayParams) (trayMenuResult, error)
+	trayInvoke(trayParams) error
 	tree(window int) (int, *platform.AccessTree, map[uint64]any, error)
 	act(window int, ev platform.SurfaceEvent, key []byte) error
 	input(window int, evs []platform.SurfaceEvent) error
@@ -167,6 +176,27 @@ func call(d driver, req request) (any, error) {
 			return nil, err
 		}
 		return windowsResult{Windows: ws}, nil
+	case "trays":
+		if err := params(req, &struct{}{}); err != nil {
+			return nil, err
+		}
+		trays, err := d.traysList()
+		if err != nil {
+			return nil, err
+		}
+		return traysResult{Trays: trays}, nil
+	case "trayMenu", "tray-menu":
+		var p trayParams
+		if err := params(req, &p); err != nil {
+			return nil, err
+		}
+		return d.trayMenu(p)
+	case "tray", "trayInvoke", "tray-invoke":
+		var p trayParams
+		if err := params(req, &p); err != nil {
+			return nil, err
+		}
+		return done{}, d.trayInvoke(p)
 	case "tree":
 		var p windowParams
 		if err := params(req, &p); err != nil {
@@ -256,6 +286,119 @@ func params(req request, p any) error {
 
 type windowParams struct {
 	Window int `json:"window"`
+}
+
+type trayParams struct {
+	Tray    json.RawMessage `json:"tray"`
+	Index   *int            `json:"index"`
+	ID      string          `json:"id"`
+	Title   string          `json:"title"`
+	ToolTip string          `json:"tooltip"`
+	Path    []string        `json:"path"`
+	Action  string          `json:"action"`
+}
+
+type traySelectorKind uint8
+
+const (
+	traySelectorNone traySelectorKind = iota
+	traySelectorIndex
+	traySelectorID
+	traySelectorTitle
+	traySelectorToolTip
+	traySelectorValue
+	traySelectorInvalid
+)
+
+type traySelector struct {
+	kind  traySelectorKind
+	index int
+	value string
+}
+
+func (p trayParams) traySelector() traySelector {
+	if p.Index != nil {
+		return traySelector{kind: traySelectorIndex, index: *p.Index}
+	}
+	if p.ID != "" {
+		return traySelector{kind: traySelectorID, value: p.ID}
+	}
+	if p.Title != "" {
+		return traySelector{kind: traySelectorTitle, value: p.Title}
+	}
+	if p.ToolTip != "" {
+		return traySelector{kind: traySelectorToolTip, value: p.ToolTip}
+	}
+	if raw := bytes.TrimSpace(p.Tray); len(raw) != 0 && !bytes.Equal(raw, []byte("null")) {
+		if n, err := strconv.Atoi(string(raw)); err == nil {
+			return traySelector{kind: traySelectorIndex, index: n}
+		}
+		if s, err := strconv.Unquote(string(raw)); err == nil {
+			if s == "" {
+				return traySelector{kind: traySelectorInvalid}
+			}
+			return traySelector{kind: traySelectorValue, value: s}
+		}
+		return traySelector{kind: traySelectorInvalid}
+	}
+	return traySelector{kind: traySelectorNone}
+}
+
+type trayInfo struct {
+	Index    int    `json:"index"`
+	ID       string `json:"id,omitempty"`
+	Title    string `json:"title,omitempty"`
+	ToolTip  string `json:"tooltip,omitempty"`
+	HasMenu  bool   `json:"hasMenu"`
+	HasClick bool   `json:"hasClick"`
+}
+
+type traysResult struct {
+	Trays []trayInfo `json:"trays"`
+}
+
+type trayMenuResult struct {
+	Tray  trayInfo       `json:"tray"`
+	Items []trayMenuItem `json:"items"`
+}
+
+type trayMenuItem struct {
+	ID        int            `json:"id"`
+	Type      string         `json:"type"`
+	Label     string         `json:"label,omitempty"`
+	Role      string         `json:"role,omitempty"`
+	Enabled   bool           `json:"enabled"`
+	Checked   bool           `json:"checked,omitempty"`
+	Visible   bool           `json:"visible"`
+	Separator bool           `json:"separator,omitempty"`
+	Submenu   []trayMenuItem `json:"submenu,omitempty"`
+}
+
+func trayMenuItems(items []*platform.MenuItem) []trayMenuItem {
+	out := make([]trayMenuItem, 0, len(items))
+	for _, item := range items {
+		x := trayMenuItem{
+			ID: item.ID, Label: item.Label, Role: item.Role, Enabled: item.Enabled,
+			Checked: item.Checked, Visible: item.Visible, Separator: item.Type == platform.MenuItemSeparator,
+		}
+		switch item.Type {
+		case platform.MenuItemSeparator:
+			x.Type = "separator"
+		case platform.MenuItemSubmenu:
+			x.Type = "submenu"
+		case platform.MenuItemCheckbox:
+			x.Type = "checkbox"
+		case platform.MenuItemRadio:
+			x.Type = "radio"
+		default:
+			x.Type = "normal"
+		}
+		if item.Submenu != nil {
+			x.Submenu = trayMenuItems(item.Submenu.Items)
+		}
+		out = append(out, x)
+	}
+	return out
 }
 
 type actParams struct {

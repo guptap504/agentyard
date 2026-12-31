@@ -26,6 +26,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,7 +201,11 @@ func Clear() {
 	shared.clear()
 }
 
-// SetClient sets what downloads pictures, as one that signs requests in.
+// SetClient sets what downloads pictures, as one that signs requests in or
+// reaches a local or private server. Pass nil to restore the default client,
+// which allows only http and https URLs on public addresses (refusing
+// loopback, private, link-local, multicast, unspecified, and CGNAT addresses,
+// as well as https-to-http redirects) and honors the system's proxy settings.
 func SetClient(c *http.Client) {
 	shared.mu.Lock()
 	defer shared.mu.Unlock()
@@ -620,8 +625,23 @@ type fetched struct {
 // fetch returns the picture's bytes, from disk while they're fresh, asking the
 // server whether they changed once they aren't. A phone offline shows what it
 // has, however old.
-func (m *cache) fetch(url string) (fetched, error) {
-	body, metaPath := m.paths(url)
+func (m *cache) fetch(rawURL string) (fetched, error) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fetched{}, err
+	}
+	m.mu.Lock()
+	client := m.client
+	m.mu.Unlock()
+	if client == nil {
+		if err := validateURL(u); err != nil {
+			return fetched{}, err
+		}
+		client = defaultClient()
+	} else if s := strings.ToLower(u.Scheme); s != "http" && s != "https" {
+		return fetched{}, fmt.Errorf("netimage: unsupported URL scheme %q", u.Scheme)
+	}
+	body, metaPath := m.paths(rawURL)
 	var meta metadata
 	var cached []byte
 	if body != "" {
@@ -636,15 +656,9 @@ func (m *cache) fetch(url string) (fetched, error) {
 		}
 	}
 	stale := fetched{data: cached, fromDisk: true}
-	m.mu.Lock()
-	client := m.client
-	m.mu.Unlock()
-	if client == nil {
-		client = http.DefaultClient
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", rawURL, nil)
 	if err != nil {
 		return fetched{}, err
 	}
@@ -682,11 +696,11 @@ func (m *cache) fetch(url string) (fetched, error) {
 		if cached != nil && res.StatusCode >= 500 {
 			return stale, nil
 		}
-		return fetched{}, fmt.Errorf("netimage: %s: %s", url, res.Status)
+		return fetched{}, fmt.Errorf("netimage: %s: %s", rawURL, res.Status)
 	}
 	data, err := io.ReadAll(io.LimitReader(res.Body, maxBytes+1))
 	if err == nil && len(data) > maxBytes {
-		err = fmt.Errorf("netimage: %s is larger than %d bytes", url, maxBytes)
+		err = fmt.Errorf("netimage: %s is larger than %d bytes", rawURL, maxBytes)
 	}
 	if err != nil {
 		if cached != nil {

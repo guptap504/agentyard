@@ -49,8 +49,6 @@ type DraggedData struct {
 	At      Point
 }
 
-func (h *testHost) takeKeyboard() bool { return false }
-
 func (h *testHost) webViewOf(v NativeWebView) platform.WebView { return v.SurfaceWebView(nil) }
 
 func (h *testHost) embedView(view uintptr, gone func()) platform.WebView {

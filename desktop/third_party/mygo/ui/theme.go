@@ -9,7 +9,8 @@ import (
 
 // Theme holds the colors and metrics of a window. Styles name its colors
 // through style.Palette, so that they follow the theme the window shows;
-// Resolve gives a color as the theme shows it.
+// Resolve gives a color as the theme shows it. Components can associate
+// their own values with derived themes using NewThemeKey.
 type Theme struct {
 	Dark bool
 	// DisableAutoDimming keeps disabled elements at their opacity, which
@@ -75,6 +76,14 @@ type Theme struct {
 	// Text and Background.
 	Inverse     style.Color
 	InverseText style.Color
+	// MenuHighlight fills the item highlighted in the menus drawn in the
+	// window, their submenus and the options of selects and comboboxes,
+	// and MenuHighlightText is text on it. Left zero, they are Accent and
+	// AccentText, as the system's menus highlight in its accent; a theme
+	// whose menus highlight as its rows hover sets them, as SurfaceHover
+	// and Text.
+	MenuHighlight     style.Color
+	MenuHighlightText style.Color
 	// Radius rounds the corners of the built-in controls in the theme: 6
 	// in LightTheme and DarkTheme, which their corners are made for, so
 	// that those rounder or squarer than a button's (a menu's 8, a
@@ -104,6 +113,10 @@ type Theme struct {
 
 	// followed is what WithPreferences changed, nil where it has not.
 	followed *followedTheme
+
+	// extensions is shared by derived themes. Only ThemeKey.With
+	// changes it, by copying, so Theme remains comparable.
+	extensions *themeExtensions
 }
 
 // followedTheme is a theme before and after following the desktop's
@@ -165,6 +178,16 @@ func (t *Theme) token(i int) style.Color {
 			return t.Resolve(t.InverseText)
 		}
 		return t.Resolve(t.Background)
+	case 21:
+		if t.MenuHighlight.IsSet() {
+			return t.MenuHighlight
+		}
+		return t.Accent
+	case 22:
+		if t.MenuHighlightText.IsSet() {
+			return t.MenuHighlightText
+		}
+		return t.AccentText
 	}
 	return style.Color{}
 }
@@ -262,7 +285,11 @@ func (t *Theme) Rem(n float32) float32 {
 // themes take the desktop's: AccentHover, AccentPressed, Selection and
 // Focus are shades of a for the theme's appearance, lighter in the dark,
 // and AccentText is white, or near black on an accent as light as
-// yellow. An unset a keeps the theme's accent.
+// yellow. InactiveAccent stays as the theme had it (neutral gray on
+// LightTheme and DarkTheme, as AppKit fades any accent in an inactive
+// window; clear InactiveAccent to the zero color to keep the accent in
+// every window), except when it matched the previous Accent, in which
+// case it follows a. An unset a keeps the theme's accent.
 //
 //	c.SetTheme(ui.DarkTheme().WithAccent(c.Preferences().Accent))
 func (t *Theme) WithAccent(a style.Color) *Theme {
@@ -273,11 +300,29 @@ func (t *Theme) WithAccent(a style.Color) *Theme {
 	return &u
 }
 
+// colorLuma returns the perceived brightness of c, 0 to 255.
+func colorLuma(c style.Color) int {
+	return (299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000
+}
+
+// accentText returns text that stands out on a: white, or near black on
+// an accent as light as yellow.
+func accentText(a style.Color) style.Color {
+	if colorLuma(a) > 165 {
+		return style.RGB(24, 24, 27)
+	}
+	return style.RGB(255, 255, 255)
+}
+
 // setAccent sets the accent a and its shades.
 func (t *Theme) setAccent(a style.Color) {
 	a.A = 255
 	black, white := style.RGB(0, 0, 0), style.RGB(255, 255, 255)
+	keepInactive := t.InactiveAccent.IsSet() && t.InactiveAccent == t.Accent
 	t.Accent = a
+	if keepInactive {
+		t.InactiveAccent = a
+	}
 	if t.Dark {
 		t.AccentHover, t.AccentPressed = a.Mix(white, 0.2), a.Mix(black, 0.15)
 		t.Selection, t.Focus = a.Alpha(0.4), a.Mix(white, 0.2).Alpha(0.6)
@@ -287,10 +332,7 @@ func (t *Theme) setAccent(a style.Color) {
 	}
 	// Text on the accent is near black where white would not stand out,
 	// as on yellow.
-	t.AccentText = white
-	if l := (299*int(a.R) + 587*int(a.G) + 114*int(a.B)) / 1000; l > 165 {
-		t.AccentText = style.RGB(24, 24, 27)
-	}
+	t.AccentText = accentText(a)
 }
 
 // WithPreferences returns a copy of the theme following the desktop's
@@ -325,6 +367,7 @@ func (t *Theme) unfollow(f *followedTheme) {
 	back(&t.AccentHover, f.from.AccentHover, f.to.AccentHover)
 	back(&t.AccentPressed, f.from.AccentPressed, f.to.AccentPressed)
 	back(&t.AccentText, f.from.AccentText, f.to.AccentText)
+	back(&t.InactiveAccent, f.from.InactiveAccent, f.to.InactiveAccent)
 	back(&t.Selection, f.from.Selection, f.to.Selection)
 	back(&t.Focus, f.from.Focus, f.to.Focus)
 	back(&t.Border, f.from.Border, f.to.Border)

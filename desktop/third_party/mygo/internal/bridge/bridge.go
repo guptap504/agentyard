@@ -21,6 +21,8 @@ type Config struct {
 	Version  string `json:"version"`
 	// Secret prefixes every message the bridge posts.
 	Secret string `json:"secret"`
+	// RuntimeName is the public property on window, by default "mygo".
+	RuntimeName string `json:"runtimeName,omitempty"`
 	// Locale is the language the app shows, e.g. "zh-Hans", and Dir the
 	// direction it is written in, "ltr" or "rtl", which pages read as
 	// mygo.locale and mygo.dir from document start.
@@ -33,6 +35,10 @@ type Config struct {
 	// web view's handler of MyGo's schemes, instead of to the script
 	// message handler.
 	IPC *IPC `json:"ipc,omitempty"`
+	// Endpoint, as "/__mygo/", is where the app serves a browser tab of
+	// `mygo dev`, which talks to Go over HTTP rather than through a web
+	// view: it posts its messages to post, hears Go's at events.
+	Endpoint string `json:"endpoint,omitempty"`
 }
 
 // IPC is where the bridge posts its messages with fetch: to Path on the
@@ -52,6 +58,16 @@ func Script(cfg Config) string {
 	b, _ := json.Marshal(cfg)
 	return "(function(__MYGO_CONFIG__){\n" + source + "})(" + string(b) + ");"
 }
+
+// browserSource lends the bridge of a browser tab of `mygo dev` the
+// transport of browsers, which only the builds of mygo dev link.
+//
+//go:embed browser.js
+var browserSource string
+
+// BrowserScript returns the script a browser tab of `mygo dev` runs
+// before the bridge, whose Config names the tab's Endpoint.
+func BrowserScript() string { return browserSource }
 
 // consoleSource is the script of the pages whose console Go listens to,
 // which only apps that call Page.OnConsoleMessage link.

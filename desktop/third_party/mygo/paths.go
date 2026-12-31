@@ -146,16 +146,19 @@ func resourcesDir(exe, wd string) string {
 	return dir
 }
 
-// goBuildTemp reports whether dir, an executable's, is where go run and go
-// test build: $WORK/b001/exe and $WORK/b001, where $WORK is a temporary
-// go-build directory.
+// goBuildTemp reports whether go run or go test runs the executable in dir.
 func goBuildTemp(dir string) bool {
+	// A fresh build runs under a temporary go-build directory.
 	for d, i := dir, 0; i < 3; d, i = filepath.Dir(d), i+1 {
 		if strings.HasPrefix(filepath.Base(d), "go-build") {
 			return true
 		}
 	}
-	return false
+	// On a cache hit go run uses $GOCACHE/ab/ab…-d, where ab is the
+	// first byte of the output ID. A custom GOCACHE can have any name.
+	id, ok := strings.CutSuffix(filepath.Base(dir), "-d")
+	return ok && len(id) == 64 && filepath.Base(filepath.Dir(dir)) == id[:2] &&
+		strings.TrimLeft(id, "0123456789abcdef") == ""
 }
 
 // userDir resolves the user's standard folders, honoring the XDG user dirs

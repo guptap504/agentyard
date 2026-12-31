@@ -70,6 +70,9 @@ type StringRule struct {
 	// Escape is the ASCII character that starts escape sequences, as '\\';
 	// 0 for raw strings.
 	Escape byte
+	// DoubleClose treats Close written twice in a row as literal text,
+	// as "" in C# verbatim strings.
+	DoubleClose bool
 	// Multiline strings go on past the end of a line.
 	Multiline bool
 	// InterpolationOpen and InterpolationClose enclose code inside the
@@ -138,7 +141,7 @@ func NewLexer(r LexerRules) (Tokenizer, error) {
 			kind = TokenString
 		}
 		lx.strings = append(lx.strings, lexString{
-			open: s.Open, close: s.Close, prefix: s.Prefix, escape: s.Escape, multiline: s.Multiline,
+			open: s.Open, close: s.Close, prefix: s.Prefix, escape: s.Escape, doubleClose: s.DoubleClose, multiline: s.Multiline,
 			interpOpen: s.InterpolationOpen, interpClose: s.InterpolationClose, dollar: s.Variables, kind: kind,
 		})
 	}

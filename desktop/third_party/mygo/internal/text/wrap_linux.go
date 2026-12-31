@@ -431,6 +431,7 @@ func (e *pangoEngine) endFrame() {
 func (e *pangoEngine) releaseShaping() {
 	clear(e.wholes)
 	e.resetLayout()
+	e.dropGlyphScratch()
 	e.utf8Buf = nil
 	e.idxBuf = nil
 }

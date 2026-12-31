@@ -62,17 +62,24 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 		checkAnimation(*o.Animation) // panics now for invalid options
 	}
 	e := el.c.e
+	layoutID := id
+	if e.n(id).kind == kindRun && e.inline != nil {
+		layoutID = e.paraOf(e.n(id).parent)
+		if layoutID == 0 {
+			return
+		}
+	}
 	if e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) == 0 && len(e.tightDirty) == 0 {
-		e.realizeAncestors(id)
+		e.realizeAncestors(layoutID)
 	}
 	// In a flush, the effects still to run, as a Show above the element
 	// that the same write grows, have not changed the tree yet.
-	if e.n(id).dirty&dirtyLayout != 0 || e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) != 0 || len(e.tightDirty) > 0 || reactive.Flushing() {
+	if e.n(layoutID).dirty&dirtyLayout != 0 || e.n(e.root).dirty&(dirtyLayout|dirtyLayout<<16) != 0 || len(e.tightDirty) > 0 || reactive.Flushing() {
 		// Where it goes is not known yet: once the frame laid it out.
 		e.beforeLayout = append(e.beforeLayout, func() {
 			if el.node() != 0 {
-				e.realizeAncestors(id)
-				if e.n(id).dirty&dirtyLayout == 0 {
+				e.realizeAncestors(layoutID)
+				if e.n(layoutID).dirty&dirtyLayout == 0 {
 					el.ScrollIntoView(o)
 				}
 			}
@@ -94,33 +101,36 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 			// A list or a grid of rows it makes: it scrolls by its rows,
 			// lined up and gliding as o says, and the containers around
 			// it show it.
-			box := e.absRect(p)
-			if s, ok := x.virt.(sideRevealer); ok {
-				s.revealX(r.X-box.X, r.W)
+			box, k := e.shownScroll(p)
+			if s, ok := x.scroll.virt.(sideRevealer); ok {
+				r.X -= s.revealX((r.X-box.X)/k, r.W/k) * k
 			}
-			if dy := intoView(r.Y, r.H, box.Y, box.H, o.Align); dy != 0 {
+			if dy := intoView(r.Y, r.H, box.Y, box.H, o.Align) / k; dy != 0 {
 				off, total, view := v.bar()
 				ty := min(max(float32(off)+dy, 0), max(float32(total-view), 0))
 				e.scrollTo(p, 0, ty, a)
-				r.Y -= ty - float32(off)
+				r.Y -= (ty - float32(off)) * k
 			}
 			if o.NearestContainer {
 				return
 			}
 			continue
 		}
-		if x.contentH == 0 && x.contentW == 0 {
+		if x.scroll.contentH == 0 && x.scroll.contentW == 0 {
 			continue
 		}
-		if x.virt != nil {
-			box := e.absRect(p)
-			x.virt.reveal(r.Y-box.Y, r.H)
-			if s, ok := x.virt.(sideRevealer); ok {
-				s.revealX(r.X-box.X, r.W)
+		if x.scroll.virt != nil {
+			box, k := e.shownScroll(p)
+			r.Y -= x.scroll.virt.reveal((r.Y-box.Y)/k, r.H/k) * k
+			if s, ok := x.scroll.virt.(sideRevealer); ok {
+				r.X -= s.revealX((r.X-box.X)/k, r.W/k) * k
 			}
-			return
+			if o.NearestContainer {
+				return
+			}
+			continue
 		}
-		box := e.absRect(p)
+		box, k := e.shownScroll(p)
 		ax := o.Align
 		if e.rtlAt(p) {
 			// Sideways, the start is at the right.
@@ -131,23 +141,23 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 				ax = style.Start
 			}
 		}
-		dx, dy := intoView(r.X, r.W, box.X, box.W, ax), intoView(r.Y, r.H, box.Y, box.H, o.Align)
-		snaps := e.snap != nil && x.snap != nil
+		dx, dy := intoView(r.X, r.W, box.X, box.W, ax)/k, intoView(r.Y, r.H, box.Y, box.H, o.Align)/k
+		snaps := e.snap != nil && x.scroll.snap != nil
 		if dx == 0 && dy == 0 && !snaps {
 			if o.NearestContainer {
 				return
 			}
 			continue
 		}
-		tx := min(max(x.scrollX+dx, 0), max(x.contentW-e.n(p).w, 0))
-		ty := min(max(x.scrollY+dy, 0), max(x.contentH-e.n(p).h, 0))
+		tx := min(max(x.scroll.scrollX+dx, 0), max(x.scroll.contentW-e.n(p).w, 0))
+		ty := min(max(x.scroll.scrollY+dy, 0), max(x.scroll.contentH-e.n(p).h, 0))
 		if snaps {
 			// A container that snaps lines up the place of what comes
 			// into view.
-			ox, oy := x.scrollX, x.scrollY
+			ox, oy := x.scroll.scrollX, x.scroll.scrollY
 			if sx, sy, ok := e.snap.reveal(p, id, tx, ty, a); ok {
-				r.X -= sx - ox
-				r.Y -= sy - oy
+				r.X -= (sx - ox) * k
+				r.Y -= (sy - oy) * k
 				if o.NearestContainer {
 					return
 				}
@@ -160,10 +170,10 @@ func (el Element) ScrollIntoView(o ScrollIntoViewOptions) {
 				continue
 			}
 		}
-		dx, dy = tx-x.scrollX, ty-x.scrollY
+		dx, dy = tx-x.scroll.scrollX, ty-x.scroll.scrollY
 		e.scrollTo(p, tx, ty, a)
-		r.X -= dx
-		r.Y -= dy
+		r.X -= dx * k
+		r.Y -= dy * k
 		if o.NearestContainer {
 			return
 		}
@@ -188,6 +198,23 @@ func intoView(r, n, at, size float32, a style.Alignment) float32 {
 		return min(r+n-at-size, r-at)
 	}
 	return 0
+}
+
+// shownScroll returns the box scroll container p shows in, in window
+// DIPs, and how much larger its poses show what it scrolls by: a dialog
+// sliding or growing in moves what it scrolls along with it. What goes on
+// under the top or bottom inset, as under a bar or the keyboard, is out
+// of view there, and not in the box.
+func (e *engine) shownScroll(p nodeID) (Rect, float32) {
+	box, k := e.shownBox(p), float32(1)
+	if lay := e.absRect(p); lay.H > 0 && box.H > 0 {
+		k = box.H / lay.H
+	}
+	if x := e.ext[p]; x != nil {
+		box.Y += x.scroll.underTop * k
+		box.H = max(box.H-(x.scroll.under+x.scroll.underTop)*k, 0)
+	}
+	return box, k
 }
 
 // shownBox returns the box id shows in, in window DIPs: where the layout
@@ -249,7 +276,7 @@ func (e *engine) scrollTo(id nodeID, x, y float32, a []Animation) {
 // pass, measured on the way, would take up the step short of y.
 func (e *engine) scrollToAt(id nodeID, x, y float32, a []Animation) {
 	xe := e.x(id)
-	if j, ok := xe.virt.(interface{ jumpTo(y float64) }); ok && virtualList(xe) != nil && (len(a) == 0 || e.reduceMotion || e.instant) {
+	if j, ok := xe.scroll.virt.(interface{ jumpTo(y float64) }); ok && virtualList(xe) != nil && (len(a) == 0 || e.reduceMotion || e.instant) {
 		e.stopWheel(id)
 		e.stopScroll(id)
 		j.jumpTo(float64(y))
@@ -262,13 +289,13 @@ func (e *engine) scrollToAt(id nodeID, x, y float32, a []Animation) {
 // rows scroll by its wheel rather than by the node's offset: nil for
 // other containers, a Placer's included.
 func virtualList(xe *nodeExt) virtualLayout {
-	if xe.virt == nil || xe.onScroll == nil {
+	if xe.scroll.virt == nil || xe.scroll.onScroll == nil {
 		return nil
 	}
-	if _, ok := xe.virt.(*placer); ok {
+	if _, ok := xe.scroll.virt.(*placer); ok {
 		return nil
 	}
-	return xe.virt
+	return xe.scroll.virt
 }
 
 // scrollOffset returns how far xe scrolls its content: a virtual list's
@@ -278,10 +305,15 @@ func (e *engine) scrollOffset(xe *nodeExt) (x, y float32) {
 		return o.ownScroll()
 	}
 	if v := virtualList(xe); v != nil {
+		if g, ok := v.(interface{ glideOffset() (float64, bool) }); ok {
+			if off, active := g.glideOffset(); active {
+				return 0, float32(off)
+			}
+		}
 		off, _, _ := v.bar()
 		return 0, float32(off)
 	}
-	return xe.scrollX, xe.scrollY
+	return xe.scroll.scrollX, xe.scroll.scrollY
 }
 
 // ownScroller is a widget that scrolls what it shows itself, as a text
@@ -300,7 +332,7 @@ func (e *engine) scrollStep(id nodeID, xe *nodeExt, dx, dy float32) {
 		return
 	}
 	if virtualList(xe) != nil {
-		if g, ok := xe.virt.(interface{ scrollFor(dy float32) }); ok && dy != 0 {
+		if g, ok := xe.scroll.virt.(interface{ scrollFor(dy float32) }); ok && dy != 0 {
 			g.scrollFor(dy)
 		}
 		return
@@ -323,7 +355,7 @@ func (e *engine) stopScroll(id nodeID) {
 	if e.n(id).flags&flagMoving == 0 {
 		return
 	}
-	if m := e.ext[id].motion; m != nil {
+	if m := e.ext[id].more.motion; m != nil {
 		m.tracks[propScroll] = nil
 	}
 }
@@ -343,8 +375,8 @@ func (el Element) FollowEnd() Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		x := e.x(id)
-		if !x.followEnd {
-			x.followEnd, x.endY = true, 0
+		if !x.scroll.followEnd {
+			x.scrollOf().followEnd, x.scrollOf().endY = true, 0
 			e.mark(id, dirtyLayout|dirtyPaint)
 		}
 	}

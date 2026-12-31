@@ -80,6 +80,9 @@ type repaintTimer struct {
 
 // Now returns the time of the frame being painted.
 func (p *Painter) Now() time.Time {
+	if !p.now.IsZero() {
+		return p.now
+	}
 	if p.e.now.IsZero() {
 		return p.e.clock()
 	}

@@ -59,8 +59,6 @@ func portalSignal(conn, sender, path, iface, signal, params, data ptr) {
 		clearPortalSettingsCache()
 		if childString(params, 2) != "" { // new owner; don't start a portal that just exited
 			portalAppearanceChanged()
-		} else {
-			theBackend.portalGone()
 		}
 	case "SettingChanged":
 		clearPortalSettingsCache()

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ebitengine/purego/objc"
 
+	"github.com/egoist/mygo/internal/bridge"
 	"github.com/egoist/mygo/internal/platform"
 )
 
@@ -82,13 +83,26 @@ func readRequest(task id) (*platform.SchemeRequest, int) {
 		for _, k := range arrayItems(send(fields, "allKeys")) {
 			header.Add(goString(k), goString(send(fields, "objectForKey:", uintptr(k))))
 		}
+		// The bridge's messages don't count (BridgeFetch): they are no
+		// uploads, and a page never learns that one was refused. The
+		// core counts what else is posted to their path.
+		deferLimit := webKitConvertsWithJSC() && req.Method == "POST" && goString(send(send(r, "URL"), "path")) == bridge.IPCPath
 		if data := send(r, "HTTPBody"); data != 0 {
-			status = req.BodyReservation.Reserve(int64(sendInt(data, "length")))
+			if deferLimit {
+				req.BodyUncounted = true
+			} else {
+				status = req.BodyReservation.Reserve(int64(sendInt(data, "length")))
+			}
 			if status == 0 {
 				req.Body = platform.BytesBody(goBytes(data))
 			}
 		} else if stream := send(r, "HTTPBodyStream"); stream != 0 {
-			req.Body, status = readStream(stream, &req.BodyReservation)
+			if deferLimit {
+				req.BodyUncounted = true
+				req.Body, status = readStream(stream, nil)
+			} else {
+				req.Body, status = readStream(stream, &req.BodyReservation)
+			}
 		}
 	})
 	return req, status
@@ -111,6 +125,18 @@ func (st *schemeTask) release() {
 	st.done = true
 	delete(schemeTasks, st.task)
 	release(st.task)
+}
+
+// schemeDownload downloads what request asks for when the app itself serves
+// it, and reports whether it does: WebKit cannot download what a scheme
+// handler serves, and says nothing, so the core serves it into the file.
+func (w *window) schemeDownload(request id) bool {
+	url := send(request, "URL")
+	if send(send(w.web, "configuration"), "urlSchemeHandlerForURLScheme:", uintptr(send(url, "scheme"))) == 0 {
+		return false
+	}
+	w.h.SchemeDownload(goString(send(url, "absoluteString")))
+	return true
 }
 
 // schemeDispositions records the Content-Disposition of the latest custom

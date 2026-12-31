@@ -1,18 +1,14 @@
 # automation
 
 Drive a running [MyGo](https://github.com/egoist/mygo) app from another
-process, as end-to-end test runners and agents do: list its windows, read
+process, as end-to-end test runners and agents do: list its windows and trays, read
 the elements of their native UI with the app's keys, act on them, send
-pointer, wheel, key and text input, choose menu items, evaluate scripts in
+pointer, wheel, key and text input, choose application and tray menu items, evaluate scripts in
 pages, capture windows, and wait for them to settle. One protocol on
 macOS, Linux and Windows: newline-delimited JSON over a Unix domain
 socket that only the user can open.
 
 ```go
-//go:build e2e
-
-package main
-
 import _ "github.com/egoist/mygo/plugins/automation"
 ```
 

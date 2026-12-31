@@ -19,6 +19,7 @@ type inspFind struct {
 	query   *Signal[string]
 	current *Signal[int]
 	count   *Signal[int]
+	bar     *FindBarElement
 	matches []nodeID
 }
 
@@ -27,7 +28,8 @@ type inspFind struct {
 // open or closed in the tree.
 func (in *inspector) findBar() {
 	f := &in.find
-	FindBar(f.open, f.query, f.count.Get, f.current)
+	f.bar = FindBar(f.open, f.query, f.count.Get, f.current)
+	OnCleanup(func() { f.bar = nil })
 	Watch(f.query.Get, func(string, string) {
 		f.matches = in.findMatches(f.query.Peek())
 		f.count.Set(len(f.matches))

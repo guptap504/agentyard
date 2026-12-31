@@ -6,6 +6,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/cases"
 )
 
 // InlineKind is what an inline is.
@@ -182,9 +184,11 @@ type inlineParser struct {
 	scannedBackticks bool
 	html             htmlMemo
 	noMath           int // no closing $$ after this offset
-	// noDollar, noParen and noBracket are the offsets after which no $,
-	// \) or \] closes math, so that openers repeated stay linear.
-	noDollar, noParen, noBracket int
+	// noParen and noBracket are the offsets after which no \) or \]
+	// closes math, so that repeated openers stay linear.
+	noParen, noBracket int
+	// noHealDollar is a $ that needs a real closer, as the second in $HOME/$USER.
+	noHealDollar int
 	// openMath is where $$ opens math that nothing closes, or -1, and hide
 	// a bracket healing leaves out, as the text of a link being written;
 	// openDollar is where a single $ opens math (ExtDollarMath) that
@@ -241,8 +245,8 @@ func (ip *inlineParser) run(s string) {
 	ip.last, ip.lastB, ip.linked = -1, -1, 0
 	ip.scannedBackticks = false
 	ip.html.reset()
-	ip.noMath = -1
-	ip.noDollar, ip.noParen, ip.noBracket, ip.openMath, ip.openDollar = -1, -1, -1, -1, -1
+	ip.noMath, ip.noParen, ip.noBracket = -1, -1, -1
+	ip.openMath, ip.openDollar, ip.noHealDollar = -1, -1, -1
 	ip.leftover = ip.leftover[:0]
 	for ip.pos < len(s) {
 		ip.parseInline()
@@ -620,27 +624,13 @@ func (ip *inlineParser) parseDollar() bool {
 	if ip.ext&ExtDollarMath == 0 {
 		return false
 	}
-	// A dollar followed by a space is money, not math.
-	if start+1 >= len(s) || s[start+1] == ' ' || s[start+1] == '\t' || s[start+1] == '\n' {
+	if start+1 >= len(s) || isSpaceOrTab(s[start+1]) || s[start+1] == '\n' {
 		return false
 	}
-	if ip.noDollar >= 0 && start >= ip.noDollar {
-		return false
-	}
-	// A dollar followed by a digit opens math ($1+z$, $4$) as in Pandoc,
-	// but it is money ($5 and $10, $5-$10, $5 and $x$) unless the next
-	// dollar closes it: one that can't ends the span here, and later
-	// dollars of the line still open math. Unclosed, it heals as text.
-	digit := isASCIIDigit(s[start+1])
-	j := start + 1
-	stopped := false
-	defer func() {
-		ip.d.steps += j - start
-		if ip.pos == start && !stopped {
-			ip.noDollar = start
-		}
-	}()
-	for ; j < len(s); j++ {
+	// Only the next unescaped $ can close the span. Scanning past it
+	// would take a later formula's closer in $HOME/$USER and $x$.
+	for j := start + 1; j < len(s); j++ {
+		ip.d.steps++
 		switch s[j] {
 		case '\\':
 			j++
@@ -649,12 +639,22 @@ func (ip *inlineParser) parseDollar() bool {
 				return false
 			}
 		case '$':
-			if s[j-1] == ' ' || s[j-1] == '\t' || s[j-1] == '\n' || j+1 < len(s) && isASCIIDigit(s[j+1]) {
-				if digit {
-					stopped = true
+			if isSpaceOrTab(s[j-1]) || s[j-1] == '\n' {
+				return false
+			}
+			if j+1 < len(s) {
+				// Reject closers starting an ASCII number or identifier
+				// ($5-$10, $HOME/$USER, $HOME/$_dir), while allowing
+				// closing emphasis delimiters like _$x$_ and __$x$__.
+				k := j + 1
+				for k < len(s) && s[k] == '_' {
+					k++
+				}
+				ip.d.steps += k - (j + 1)
+				if k < len(s) && isASCIIAlnum(s[k]) {
+					ip.noHealDollar = j
 					return false
 				}
-				continue
 			}
 			n := ip.newNode(Math, s[start+1:j], start, j+1)
 			ip.appendChild(0, n)
@@ -662,7 +662,8 @@ func (ip *inlineParser) parseDollar() bool {
 			return true
 		}
 	}
-	if ip.openDollar < 0 && !digit {
+	// Unclosed amounts like $5 stay text while streaming.
+	if start != ip.noHealDollar && !isASCIIDigit(s[start+1]) {
 		ip.openDollar = start
 	}
 	return false
@@ -1294,12 +1295,7 @@ func normalizeLabel(s string) string {
 		}
 		b.WriteByte(c)
 	}
-	s = b.String()
-	s = strings.ToLower(s)
-	if strings.Contains(s, "ß") {
-		s = strings.ReplaceAll(s, "ß", "ss")
-	}
-	return strings.ToUpper(s)
+	return cases.Fold().String(b.String())
 }
 
 // parseReference reads a link reference definition at the start of s,

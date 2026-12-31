@@ -15,15 +15,17 @@
 package markdown
 
 import (
+	"context"
 	"hash/maphash"
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
+	"unsafe"
 
 	"github.com/egoist/mygo/internal/l10n"
+	sa "github.com/egoist/mygo/internal/styleattr"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -101,9 +103,10 @@ type Options struct {
 	// one: a chat links `src/app.go:12` to the file it names.
 	CodeLink func(code string) (dest string, ok bool)
 	// Anchor, when set, is the anchor the view scrolls to, with or
-	// without its "#": the heading of that slug, as Slug makes it, or the
-	// block AnchorBlock finds, brought to the top of the scroll
-	// containers around the view, as a browser does. The view follows it, scrolling to it as
+	// without its "#": the block AnchorBlock finds, the heading of that
+	// slug, as Slug makes it, or an HTML anchor (<a id="…"> or
+	// <a name="…">), brought to the top of the scroll containers around
+	// the view, as a browser does. The view follows it, scrolling to it as
 	// the document first shows it, as another document replaces it, and
 	// as Anchor's value changes: a docs reader opens guide.md#install at
 	// its heading. ViewElement.ScrollToAnchor scrolls to one at any time.
@@ -116,16 +119,20 @@ type Options struct {
 	// without it. A row or a cell of a table scrolls the table into view.
 	// The document is the view's: read it, never change it.
 	AnchorBlock func(d *parser.Document, name string) int
-	// LoadImage loads the image at url, on a goroutine of its own, for the
-	// views to show; until it has, they show its description. Without
-	// it, images show as their descriptions. FileImages loads files.
-	LoadImage func(url string) (ui.ImageSource, error)
+	// LoadImage loads the image at url for the views to show; until it has,
+	// they show its description. At most a few loads run at once, and ctx
+	// is canceled when no view still waits for url or SetImage replaces it.
+	// Loaded images are kept in a bounded cache; ClearImages empties it.
+	// Without LoadImage, images show as their descriptions. FileImages
+	// loads files.
+	LoadImage func(ctx context.Context, url string) (ui.ImageSource, error)
 
 	// CodeBlock, when set, makes code blocks in place of DefaultCodeBlock,
 	// which it can call to wrap it; Code makes the code blocks of the
 	// languages it lists, as "mermaid", in place of either. They run once,
-	// as the block shows: read the block's Code and Open in bindings to
-	// follow it as it is written.
+	// as the block shows: read the block's Code and Open in bindings, or
+	// in a ui.Dynamic, to follow it as it is written. Read in the hook
+	// itself they never change, which development builds report.
 	CodeBlock func(b *CodeBlockView)
 	Code      map[string]func(b *CodeBlockView)
 	// WrapCode wraps the lines of code blocks rather than scrolling them
@@ -143,9 +150,11 @@ type Options struct {
 	// token of a paragraph streaming in: keep what it makes.
 	InlineMath func(tex string, size float32) (InlineObject, bool)
 	// HTML, when set, makes HTML blocks from their HTML, which show as
-	// their HTML without it, and again as it changes; within text, the
-	// tags of formatting (<b>, <i>, <code>, <br>, <mark>, <sub>, …)
-	// apply, and other tags show as text.
+	// their HTML without it (except empty HTML anchor blocks such as
+	// <a id="…"></a>, which stay hidden), and again as it changes; within
+	// text, formatting tags (<b>, <i>, <code>, <br>, <mark>, <sub>, …),
+	// <img>, <picture>/<source>, and HTML anchors (<a id="…">,
+	// <a name="…">) apply, and other tags show as text.
 	HTML func(html string)
 	// Block, when set, is asked first for each block, given the view's
 	// document and the block's index, and makes the block in its place
@@ -171,7 +180,7 @@ type Options struct {
 	// CopyData, and as Markdown with CopyMarkdown.
 	ShareSelection bool
 
-	images sync.Map // url → *imageEntry
+	images imageCache
 }
 
 // InlineObject is math within text, as Options.InlineMath makes it, or a
@@ -208,10 +217,11 @@ type ViewElement struct {
 func (v *ViewElement) Revealed() ui.Reader[bool] { return v.revealed }
 
 // ScrollToAnchor scrolls the scroll containers around the view to bring
-// to their top the heading of the slug name, with or without its "#", or to the block
-// Options.AnchorBlock finds for it, and reports whether the document has
-// one. A heading still to come, as of a document streaming in, is
-// scrolled to as it shows.
+// to their top the block Options.AnchorBlock finds for name, the heading
+// of the slug name, or an HTML anchor (<a id="…"> or <a name="…">), with
+// or without its "#", and reports whether the document has one. A target
+// still to come, as of a document streaming in, is scrolled to as it
+// shows.
 func (v *ViewElement) ScrollToAnchor(name string) bool {
 	return v.st.scrollToAnchor(name)
 }
@@ -284,6 +294,8 @@ type viewState struct {
 	doc *parser.Document
 	ext parser.Extensions
 	th  Theme
+	// worn is what th took of the theme the view shows in (wear).
+	worn worn
 	// gen counts the documents the view showed: their blocks' rows are
 	// not another's.
 	gen    int
@@ -291,6 +303,13 @@ type viewState struct {
 	sb     spanBuilder
 	fade   func(src int) float32
 	notes  map[string]int
+	// noteReturn is the footnote row showing a return link, nil when none.
+	// returnFrom remembers the specific reference that opened it, and
+	// focusBack names a footnote whose return link should take focus and
+	// scroll into view as it mounts.
+	noteReturn *ui.Signal[*blockRow]
+	returnFrom footnoteOrigin
+	focusBack  *blockRow
 	// root holds the rows of the document's blocks, and notes those of
 	// its footnotes.
 	root, footnotes *blockRow
@@ -303,6 +322,9 @@ type viewState struct {
 	stopTick func()
 	// pass counts the syncs, which mark the rows they keep.
 	pass int
+	// imgLeases tracks active image leases held by this view so unmount and
+	// document replacement detach queued loads before canceling in-flight ones.
+	imgLeases map[*imageLease]struct{}
 	// tableAppend is true only while syncing a single appended suffix.
 	tableAppend bool
 	// Bytes before tableStable are fully opaque in both passes.
@@ -350,6 +372,13 @@ type nestedView struct {
 	row *blockRow
 }
 
+// footnoteOrigin remembers the particular reference that opened a footnote.
+type footnoteOrigin struct {
+	block    *blockRow
+	row      *pieceRow
+	refStart int
+}
+
 // building is the view whose blocks are being made, for the views within
 // it that share its selection to note themselves in it. Elements are made
 // on the main thread alone, as ui's contexts are.
@@ -370,9 +399,10 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 		o = &defaultOptions
 	}
 	st := &viewState{c: c, o: o, revealed: ui.NewSignal(false), tick: ui.NewSignal(0).OwnedWrite()}
-	// The theme as the view is made: its colors are the palette's, which
-	// follow the window's theme.
-	st.th = resolve(o.Theme, DefaultTheme(ui.Untrack(c.Theme)))
+	// Its colors are the palette's, which follow the window's theme; its
+	// font and sizes are the theme's as the view is made, until wear.
+	t := ui.Untrack(c.Theme)
+	st.th, st.worn = resolve(o.Theme, DefaultTheme(t)), wornOf(t)
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
@@ -383,8 +413,10 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 	kidsSignal(st.root)
 	kidsSignal(st.footnotes)
 	th := &st.th
-	sv := style.Of(style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text), style.Font(th.Font))
-	root := ui.Column().BaseStyle(sv)
+	look := func() style.Attr {
+		return style.Of(style.FontSize(th.FontSize), style.LineHeight(th.LineHeight), style.TextColor(th.Text), style.Font(th.Font))
+	}
+	root := ui.Column().BaseStyle(look())
 	ui.OnCleanup(func() {
 		if st.ticking {
 			st.stopTick()
@@ -433,10 +465,20 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 	root.Children(func() {
 		st.blocks(c, st.root)
 		ui.Show(func() bool { return len(st.footnotes.kids.Get()) > 0 }, func() {
-			ui.Column().Style(style.Padding(th.em(1.2), 0, 0, 0)).Children(func() {
+			ui.Column().Style(style.Dynamic(func() style.Attr {
+				st.tick.Get() // as wear changes the size
+				return style.Padding(th.em(1.2), 0, 0, 0)
+			})).Children(func() {
 				ui.Box().Style(style.Height(1), style.Background(th.Rule))
 			})
 			ui.For(st.footnotes.kids, rowKey, func(r *blockRow) { st.footnote(c, r) })
+		})
+		// Makes nothing: in a Dynamic, Context.Theme is that of the Themed
+		// around the view as the window's changes too.
+		ui.Dynamic(func() {
+			if st.wear(c.Theme()) {
+				root.BaseStyle(look())
+			}
 		})
 	})
 	st.followResolvers()
@@ -452,7 +494,41 @@ func build(c *ui.Context, src func() string, streaming func() bool, o *Options) 
 			}
 		})
 	}
+	if o.LoadImage != nil {
+		// Owned after root's blocks so Owner.Dispose (last-first) detaches
+		// queued images in one batch before canceling in-flight loads.
+		alive := ui.NewSignal(true)
+		ui.Watch(alive.Get, func(_, _ bool) {
+			ui.OnCleanup(st.leaveAllImages)
+		})
+	}
 	return &ViewElement{Element: root, revealed: st.revealed, st: st}
+}
+
+// worn is what DefaultTheme takes of a window's theme: its colors are the
+// palette's, which follow the theme by themselves.
+type worn struct {
+	font         string
+	size, radius float32
+}
+
+func wornOf(t *ui.Theme) worn { return worn{t.Font, t.FontSize, t.Radius} }
+
+// wear takes the font, the text size and the radius of t, the theme the
+// view shows in, where Options.Theme sets none, and reports whether that
+// changed the view's: its blocks are then made anew, at their new sizes.
+func (st *viewState) wear(t *ui.Theme) bool {
+	if w := wornOf(t); w != st.worn {
+		st.worn = w
+		th := resolve(st.o.Theme, DefaultTheme(t))
+		if th.Font != st.th.Font || th.FontSize != st.th.FontSize || th.CodeBlockRadius != st.th.CodeBlockRadius {
+			st.th = th
+			st.gen++
+			st.tick.Update(func(n int) int { return n + 1 })
+			return true
+		}
+	}
+	return false
 }
 
 var defaultOptions Options
@@ -517,6 +593,7 @@ func (st *viewState) update(text string, streaming bool) {
 	if st.syncHeadings != nil && (!extended || shown != len(old) || wasStreaming != st.doc.Streaming()) {
 		st.syncHeadings()
 	}
+	st.syncNoteReturn(!extended, !extended || shown != len(old) || wasStreaming != st.doc.Streaming())
 	if st.synced != nil {
 		st.synced.Set(st.pass)
 	}
@@ -604,13 +681,15 @@ type blockRow struct {
 	// A list's markers' width.
 	width *ui.Signal[float32]
 	// The text of HTML and math blocks.
-	text *ui.Signal[string]
-	code *codeState
-	tab  *tableState
-	imgs *ui.Signal[[]imageRef]
+	text      *ui.Signal[string]
+	code      *codeState
+	tab       *tableState
+	imgs      *ui.Signal[[]imageRef]
+	imgLeases []*imageLease
 	// el is the element showing the block, once made, which anchors
-	// scroll to.
-	el ui.Element
+	// scroll to; backEl is a footnote's return link while shown.
+	el     ui.Element
+	backEl ui.Element
 	// ver changes as the block does, for Options.Block to be asked
 	// again, and seen is what the block was as ver last changed.
 	ver  *ui.Signal[int]
@@ -720,7 +799,10 @@ func (st *viewState) shows(j int) bool {
 	case b.Kind == parser.Frontmatter:
 		// Shown only by EnableFrontmatter's block, or Block.
 		return st.o.frontmatter != nil || st.o.Block != nil
-	case b.Kind == parser.Paragraph && st.doc.LineCount(j) == 0:
+	case b.Kind == parser.Paragraph && (st.doc.LineCount(j) == 0 ||
+		strings.IndexByte(st.doc.Source()[b.Start:b.End], '<') >= 0 && isEmptyHTMLAnchorPara(st.doc.Inlines(j))):
+		return false
+	case b.Kind == parser.HTMLBlock && st.o.HTML == nil && isEmptyHTMLAnchorBlock(st.doc.Lines(j)):
 		return false
 	}
 	return true
@@ -818,10 +900,17 @@ func (k *kidList) add(row *blockRow) {
 
 // setKids makes kids r's rows, letting go of those it no longer has.
 func (st *viewState) setKids(r *blockRow, kids *kidList) {
+	var removed []*blockRow
 	for k, row := range r.kidMap {
 		if row.pass != st.pass {
 			delete(r.kidMap, k)
+			if len(st.imgLeases) > 0 {
+				removed = append(removed, row)
+			}
 		}
+	}
+	if len(removed) > 0 {
+		st.releaseRowImages(removed)
 	}
 	publishKids(r, kids)
 }
@@ -952,6 +1041,11 @@ type pieceRow struct {
 	// (link.tip) but in a fixed row.
 	link paraLink
 	tip  *ui.Signal[string]
+	// at and tail are where the piece starts in its paragraph's runes,
+	// from the start and from the end, to match links across edits.
+	at, tail int
+	// block is the block row the piece is in.
+	block *blockRow
 	// obj is the object, sz its width, height and depth, which size
 	// follows but in a fixed row, and el the element drawing it.
 	obj  mathObject
@@ -989,21 +1083,19 @@ func kindOf(p *para, pc piece) uint8 {
 
 // syncPieces makes the rows of the pieces of r's paragraph follow them:
 // those that stay their kind take what changed, so that a paragraph
-// streaming in sets the words of its last piece alone. A settled view's
-// rows are fixed, without signals, and made anew as they change.
+// streaming in sets the words of its last piece alone, and links keep
+// their rows as pieces around them change. A settled view's rows are
+// fixed, without signals, and made anew as they change.
 func (st *viewState) syncPieces(r *blockRow) {
 	p := &r.para
 	var cur []*pieceRow
 	if r.pieces != nil {
 		cur = r.pieces.Peek()
 	}
-	keeps := func(k int, pc piece, from int) bool {
-		return k < len(cur) && cur[k].kind == kindOf(p, pc) && (!cur[k].fixed || cur[k].shows(p, pc, from))
-	}
 	same := len(cur) == len(p.pieces)
 	from := 0
 	for k, pc := range p.pieces {
-		if !same || !keeps(k, pc, from) {
+		if !same || !canReusePiece(cur[k], p, pc, from) {
 			same = false
 			break
 		}
@@ -1013,19 +1105,19 @@ func (st *viewState) syncPieces(r *blockRow) {
 	if !same {
 		fixed := st.settled()
 		rows = make([]*pieceRow, len(p.pieces))
-		from = 0
-		for k, pc := range p.pieces {
-			if keeps(k, pc, from) {
-				rows[k] = cur[k]
-			} else {
+		if len(cur) == 0 {
+			for k, pc := range p.pieces {
 				rows[k] = newPieceRow(kindOf(p, pc), fixed)
 			}
-			from = pc.end
+		} else {
+			matchPieces(rows, cur, p, fixed)
 		}
 	}
 	from = 0
 	for k, pc := range p.pieces {
 		row := rows[k]
+		row.block = r
+		row.at, row.tail = piecePos(p, from)
 		if pc.link != 0 {
 			row.link = p.links[pc.link-1]
 			if row.tip != nil {
@@ -1052,6 +1144,140 @@ func (st *viewState) syncPieces(r *blockRow) {
 		r.pieces = ui.NewSignalFunc(rows, slices.Equal)
 	} else if !same {
 		r.pieces.Set(rows)
+	}
+}
+
+// matchPieces fills rows from cur where existing pieces can be reused,
+// matching link pieces by kind, target, text and position before plain
+// pieces so a focused link keeps its row as pieces around it change.
+func matchPieces(rows, cur []*pieceRow, p *para, fixed bool) {
+	var usedBuf [16]bool
+	used := usedBuf[:0]
+	if len(cur) <= len(usedBuf) {
+		used = usedBuf[:len(cur)]
+	} else {
+		used = make([]bool, len(cur))
+	}
+	type pieceSpan struct{ from, at, tail int }
+	var spanBuf [16]pieceSpan
+	spans := spanBuf[:0]
+	if len(p.pieces) <= len(spanBuf) {
+		spans = spanBuf[:len(p.pieces)]
+	} else {
+		spans = make([]pieceSpan, len(p.pieces))
+	}
+	hasNewLinks := false
+	from := 0
+	for k, pc := range p.pieces {
+		at, tail := piecePos(p, from)
+		spans[k] = pieceSpan{from, at, tail}
+		if pc.link != 0 {
+			hasNewLinks = true
+		}
+		from = pc.end
+	}
+	hasOldLinks := false
+	if hasNewLinks {
+		for _, old := range cur {
+			if old.kind&pieceLink != 0 {
+				hasOldLinks = true
+				break
+			}
+		}
+	}
+	if hasNewLinks && hasOldLinks {
+		// Match links in order of strength: same content at the same
+		// start offset, then same end offset, then anywhere in order,
+		// and finally same target with changed content (non-fixed).
+		for pass := range 4 {
+			for k, pc := range p.pieces {
+				if pc.link == 0 || rows[k] != nil {
+					continue
+				}
+				sp := spans[k]
+				for i, old := range cur {
+					if used[i] || !canReusePiece(old, p, pc, sp.from) {
+						continue
+					}
+					if pass < 3 && !samePieceContent(old, p, pc, sp.from) {
+						continue
+					}
+					if pass == 0 && old.at != sp.at {
+						continue
+					}
+					if pass == 1 && old.tail != sp.tail {
+						continue
+					}
+					rows[k] = old
+					used[i] = true
+					break
+				}
+			}
+		}
+	}
+	for k, pc := range p.pieces {
+		if rows[k] != nil {
+			continue
+		}
+		if pc.link == 0 && k < len(cur) && !used[k] && canReusePiece(cur[k], p, pc, spans[k].from) {
+			rows[k] = cur[k]
+			used[k] = true
+			continue
+		}
+		rows[k] = newPieceRow(kindOf(p, pc), fixed)
+	}
+}
+
+func piecePos(p *para, from int) (at, tail int) {
+	if from < len(p.marks) {
+		at = p.marks[from].rune
+	} else {
+		at = p.runes
+	}
+	return at, p.runes - at
+}
+
+func canReusePiece(row *pieceRow, p *para, pc piece, from int) bool {
+	if row.kind != kindOf(p, pc) {
+		return false
+	}
+	if pc.link != 0 && !sameLinkTarget(row.link, p.links[pc.link-1]) {
+		return false
+	}
+	return !row.fixed || row.shows(p, pc, from)
+}
+
+func sameLinkTarget(a, b paraLink) bool {
+	return a.dest == b.dest && a.note == b.note
+}
+
+func samePieceContent(row *pieceRow, p *para, pc piece, from int) bool {
+	if pc.obj != 0 {
+		return true
+	}
+	return sameSpansText(row.cur, p.spans[from:pc.end])
+}
+
+func sameSpansText(a, b []ui.Span) bool {
+	i, ai, j, bj := 0, 0, 0, 0
+	for {
+		for i < len(a) && ai == len(a[i].Text) {
+			i++
+			ai = 0
+		}
+		for j < len(b) && bj == len(b[j].Text) {
+			j++
+			bj = 0
+		}
+		if i == len(a) || j == len(b) {
+			return i == len(a) && j == len(b)
+		}
+		n := min(len(a[i].Text)-ai, len(b[j].Text)-bj)
+		if a[i].Text[ai:ai+n] != b[j].Text[bj:bj+n] {
+			return false
+		}
+		ai += n
+		bj += n
 	}
 }
 
@@ -1086,23 +1312,132 @@ func newPieceRow(kind uint8, fixed bool) *pieceRow {
 
 // sameSpan reports whether two spans look alike.
 func sameSpan(a, b ui.Span) bool {
-	return a.Text == b.Text && a.Style == b.Style && a.Box == b.Box &&
+	return a.Text == b.Text && sameAttr(a.Style, b.Style) && a.Box == b.Box &&
 		a.ObjectWidth == b.ObjectWidth && a.ObjectHeight == b.ObjectHeight && a.ObjectDescent == b.ObjectDescent
 }
 
-// scrollToNote scrolls to the footnote of label.
-func (st *viewState) scrollToNote(label string) {
-	if i, ok := st.doc.Footnote(label); ok {
-		st.scrollToBlock(i)
+// sameAttr reports whether two constant span style attributes match,
+// comparing style.Of bundles by their constituent attributes rather than
+// bundle pointer identity.
+func sameAttr(a, b style.Attr) bool {
+	if a == b {
+		return true
+	}
+	oa, ob := sa.OpOf(&a), sa.OpOf(&b)
+	if oa != ob || oa == nil {
+		return false
+	}
+	if oa.Kind == sa.KindBundle {
+		_, _, pa := sa.Words(a)
+		_, _, pb := sa.Words(b)
+		ba, bb := (*sa.Bundle)(pa), (*sa.Bundle)(pb)
+		return len(ba.Parts) == 0 && len(bb.Parts) == 0 && slices.EqualFunc(ba.Consts, bb.Consts, sameAttr)
+	}
+	if oa.Kind == sa.KindPlain && oa.Unit == sa.UFont {
+		la, _, pa := sa.Words(a)
+		lb, _, pb := sa.Words(b)
+		return la == lb && unsafe.String((*byte)(pa), int(la)) == unsafe.String((*byte)(pb), int(lb))
+	}
+	return false
+}
+
+// openNote opens the footnote that reference row points to, revealing
+// its return link and focusing it.
+func (st *viewState) openNote(ref *pieceRow) {
+	i, ok := st.doc.Footnote(ref.link.note)
+	if !ok {
+		return
+	}
+	fn := st.rowOfBlock(st.footnotes, i)
+	if fn == nil {
+		return
+	}
+	st.returnFrom = footnoteOrigin{block: ref.block, row: ref, refStart: ref.link.refStart}
+	if st.noteReturn.Peek() == fn && fn.backEl.Valid() {
+		fn.backEl.Focus(ui.FocusOptions{PreventScroll: true})
+		fn.backEl.ScrollIntoView(ui.ScrollIntoViewOptions{})
+		return
+	}
+	st.focusBack = fn
+	st.noteReturn.Set(fn)
+}
+
+// returnToRef closes the footnote's return link, scrolls back to the
+// reference that opened it, and restores keyboard focus to that reference.
+func (st *viewState) returnToRef() {
+	origin := st.returnFrom
+	st.returnFrom = footnoteOrigin{}
+	st.focusBack = nil
+	var el ui.Element
+	if origin.row != nil && origin.row.el.Valid() {
+		el = origin.row.el
+	} else if origin.block != nil && origin.block.pass == st.pass && origin.block.pieces != nil {
+		for _, p := range origin.block.pieces.Peek() {
+			if p.link.note != "" && p.link.refStart == origin.refStart && p.el.Valid() {
+				el = p.el
+				break
+			}
+		}
+	}
+	if el.Valid() {
+		el.Focus(ui.FocusOptions{PreventScroll: true})
+		el.ScrollIntoView(ui.ScrollIntoViewOptions{})
+	}
+	if st.noteReturn != nil {
+		st.noteReturn.Set(nil)
 	}
 }
 
+// clearNoteReturn drops the open footnote return link.
+func (st *viewState) clearNoteReturn() {
+	st.returnFrom = footnoteOrigin{}
+	st.focusBack = nil
+	if st.noteReturn != nil {
+		st.noteReturn.Set(nil)
+	}
+}
+
+// syncNoteReturn keeps the open footnote return link across incremental
+// updates while its reference and definition survive, and clears it on a
+// replacement document or when either disappears.
+func (st *viewState) syncNoteReturn(docChanged, parsed bool) {
+	if st.noteReturn == nil || st.noteReturn.Peek() == nil {
+		return
+	}
+	if docChanged || st.noteReturn.Peek().pass != st.pass {
+		st.clearNoteReturn()
+		return
+	}
+	if !parsed {
+		return
+	}
+	b := st.returnFrom.block
+	if b == nil || b.pass != st.pass || b.i >= st.doc.Len() {
+		st.clearNoteReturn()
+		return
+	}
+	for _, in := range st.doc.Inlines(b.i) {
+		if in.Kind == parser.FootnoteRef && in.Start == st.returnFrom.refStart {
+			if note, ok := st.doc.Footnote(in.Text); ok {
+				if fn := st.rowOfBlock(st.footnotes, note); fn != nil {
+					st.noteReturn.Set(fn)
+					return
+				}
+			}
+			break
+		}
+	}
+	st.clearNoteReturn()
+}
+
 // follow handles footnotes directly and gives OnLink first choice on
-// all other links.
-func (st *viewState) follow(l *paraLink) {
+// all other links: a footnote reference opens its footnote, with a link
+// back to the reference.
+func (st *viewState) follow(row *pieceRow) {
+	l := &row.link
 	switch dest := l.dest; {
 	case l.note != "":
-		st.scrollToNote(l.note)
+		st.openNote(row)
 	case st.o.OnLink != nil && st.o.OnLink(dest):
 		return
 	case strings.HasPrefix(dest, "#"):
@@ -1332,16 +1667,31 @@ func (st *viewState) content(c *ui.Context, r *blockRow) {
 	}
 }
 
+func pieceRowKey(r *pieceRow) *pieceRow { return r }
+
+// plainPiece returns the single plain-text piece of pieces, or nil when
+// the paragraph has links, inline objects, or multiple pieces: plain
+// paragraphs avoid a For's map and per-row group while paragraphs with
+// links keep each piece's element across edits.
+func plainPiece(pieces []*pieceRow) *pieceRow {
+	if len(pieces) == 1 && pieces[0].kind == 0 {
+		return pieces[0]
+	}
+	return nil
+}
+
 // text makes the text of a paragraph, a heading or a cell, in style s:
-// a RichText of its pieces, words from data, links and objects. Their
-// elements are made anew only as pieces come or go: as a paragraph
-// streams in, its last piece's words change alone.
+// a RichText of its pieces, words from data, links and objects. Each
+// piece row keeps its own element while it stays in the paragraph, so a
+// focused link keeps the keyboard as pieces around it change.
 func (st *viewState) text(r *blockRow, s style.Attr) ui.Element {
 	el := ui.RichText(func() {
-		ui.Dynamic(func() {
-			for _, row := range r.pieces.Get() {
-				st.piece(row)
+		ui.DynamicOn(func() *pieceRow { return plainPiece(r.pieces.Get()) }, func(plain *pieceRow) {
+			if plain != nil {
+				st.piece(plain)
+				return
 			}
+			ui.For(r.pieces, pieceRowKey, st.piece)
 		})
 	}).Style(s)
 	st.note(el, r, nil, -1)
@@ -1359,6 +1709,7 @@ func (st *viewState) piece(row *pieceRow) {
 		} else {
 			el = ui.Spans(row.spans)
 		}
+		row.el = el
 		if row.kind&pieceLink != 0 {
 			if st.th.LinkUnderline {
 				el.Style(style.Underline(true))
@@ -1405,7 +1756,7 @@ func (st *viewState) piece(row *pieceRow) {
 // linkOf makes el, words or an object, a link that row says: what a
 // click on it does, its tooltip, and its context menu.
 func (st *viewState) linkOf(el ui.Element, row *pieceRow) {
-	el.OnClick(func() { st.follow(&row.link) })
+	el.OnClick(func() { st.follow(row) })
 	if pv := st.o.Preview; pv != nil {
 		// A tip it leaves empty is the theme's, of its title or address.
 		fill := func(tip ui.Element) {
@@ -1450,7 +1801,8 @@ func (st *viewState) alert(c *ui.Context, r *blockRow) {
 				if icon := alertIcon(a); icon != nil {
 					ui.Icon(icon)
 				}
-				ui.Text(a.String()).Style(style.FontWeight(th.StrongWeight))
+				// Copied, it is the quote's marker, > [!TIP].
+				st.note(ui.Text(a.String()).Style(style.FontWeight(th.StrongWeight)), r, nil, -1)
 			})
 			st.blocks(c, r)
 		})
@@ -1699,6 +2051,9 @@ func (st *viewState) syncFootnotes() {
 		if first, _ := d.Footnote(b.Label()); first != i {
 			continue
 		}
+		if st.noteReturn == nil {
+			st.noteReturn = ui.NewSignal[*blockRow](nil)
+		}
 		row := st.rowOf(r, i)
 		if row.number == nil {
 			row.number = ui.NewSignal(0)
@@ -1710,11 +2065,32 @@ func (st *viewState) syncFootnotes() {
 	st.setKids(r, &rows)
 }
 
-// footnote makes a footnote: its number, then its blocks.
+// footnote makes a footnote: its number (and return link when opened
+// from a reference), then its blocks.
 func (st *viewState) footnote(c *ui.Context, r *blockRow) {
 	th := &st.th
 	r.el = ui.Row().Style(style.Align(style.Start), style.Padding(th.em(0.25), 0, 0, 0)).Children(func() {
-		ui.Textf("%d.", r.number).Style(style.TextColor(th.Muted), style.FontSize(th.em(0.875)), style.Width(th.em(1.6)), style.NoShrink(true)).Unselectable()
+		ui.Column().Style(style.Width(th.em(1.6)), style.NoShrink(true)).Unselectable().Children(func() {
+			ui.Textf("%d.", r.number).Style(style.TextColor(th.Muted), style.FontSize(th.em(0.875)))
+			ui.Show(func() bool { return st.noteReturn != nil && st.noteReturn.Get() == r }, func() {
+				label := l10n.In(c.Locale()).FootnoteBack()
+				link := ui.Link("↩", "").Label(label).Tooltip(label).
+					Style(style.TextColor(th.Link), style.FontSize(th.em(0.875))).
+					Unselectable().
+					OnClick(func() { st.returnToRef() })
+				r.backEl = link
+				ui.OnCleanup(func() {
+					if r.backEl == link {
+						r.backEl = ui.Element{}
+					}
+				})
+				if st.focusBack == r {
+					st.focusBack = nil
+					link.Focus(ui.FocusOptions{PreventScroll: true})
+					link.ScrollIntoView(ui.ScrollIntoViewOptions{})
+				}
+			})
+		})
 		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.TextColor(th.Muted), style.FontSize(th.em(0.875))).Children(func() {
 			st.blocks(c, r)
 		})
@@ -1737,19 +2113,32 @@ func (st *viewState) scrollToAnchor(name string) bool {
 }
 
 // anchorNamed returns the block to scroll to for the anchor name: the one
-// Options.AnchorBlock finds, else the heading of that anchor, or -1.
+// Options.AnchorBlock finds, else the heading of that anchor, else an HTML
+// anchor (<a id="…"> or <a name="…">), or -1.
 func (st *viewState) anchorNamed(name string) int {
 	d := st.doc
 	if find := st.o.AnchorBlock; find != nil {
 		if i := find(d, name); i > 0 && i < d.Len() {
-			// A table shows its rows and cells itself.
-			for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
-				i = d.Block(i).Parent
-			}
-			return i
+			return st.anchorBlockTarget(i)
 		}
 	}
-	return st.headingNamed(name)
+	if i := st.headingNamed(name); i >= 0 {
+		return i
+	}
+	if i := st.htmlAnchorNamed(name); i > 0 && i < d.Len() {
+		return st.anchorBlockTarget(i)
+	}
+	return -1
+}
+
+// anchorBlockTarget normalizes a block index for scrolling: a table shows
+// its rows and cells itself.
+func (st *viewState) anchorBlockTarget(i int) int {
+	d := st.doc
+	for k := d.Block(i).Kind; k == parser.TableRow || k == parser.TableCell; k = d.Block(i).Kind {
+		i = d.Block(i).Parent
+	}
+	return i
 }
 
 // scrollToBlock scrolls the containers around the view to show block i:

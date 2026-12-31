@@ -317,6 +317,7 @@ func (w *window) hideFlyout() {
 	w.b.flyouts = slices.DeleteFunc(w.b.flyouts, func(x *window) bool { return x == w })
 	if !w.popover {
 		gtkWidgetSetVisible(w.win, false)
+		w.clearInitialMinimize()
 		return
 	}
 	w.hidingUs = true

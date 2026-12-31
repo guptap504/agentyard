@@ -634,7 +634,8 @@ func (v *view) wrapLineNow(i int, scratch *wrapScratch) {
 	}
 	hasInlays := len(v.inlays) > 0 && len(v.inlaysIn(start, start+len(text))) > 0
 	hasRepls := len(v.repls) > 0 && len(v.replsIn(start, start+len(text))) > 0
-	if !hasStyledTok && !hasInlays && !hasRepls {
+	hasBoxes := v.invisibles && boxesIn(text, start == 0, false)
+	if !hasStyledTok && !hasInlays && !hasRepls && !hasBoxes {
 		disp := text
 		if strings.IndexByte(text, '\t') >= 0 {
 			scratch.tabBuf = expandTabsInto(scratch.tabBuf[:0], text, v.tabSize)

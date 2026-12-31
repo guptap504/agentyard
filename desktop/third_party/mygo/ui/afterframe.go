@@ -1,20 +1,10 @@
 package ui
 
-import (
-	"slices"
-
-	"github.com/egoist/mygo/internal/reactive"
-)
+import "slices"
 
 // frameHooks are the window's AfterFrame functions, in the order they
 // were made.
-type frameHooks struct{ fns []*frameHook }
-
-// frameHook is an AfterFrame function (agentyard).
-type frameHook struct {
-	fn func()
-	strikes
-}
+type frameHooks struct{ fns []*func() }
 
 // AfterFrame runs fn after each frame the window lays out and presents,
 // for as long as the component, branch or row calling it lasts: for what
@@ -47,24 +37,20 @@ func AfterFrame(fn func()) {
 		// Once a window, however many hooks come and go.
 		e.afterFrame(h.run)
 	}
-	hook := &frameHook{fn, strikes{owner: reactive.CurrentOwner()}}
+	hook := &fn
 	h.fns = append(h.fns, hook)
-	OnCleanup(func() { h.drop(hook) })
-}
-
-func (h *frameHooks) drop(hook *frameHook) {
-	if i := slices.Index(h.fns, hook); i >= 0 {
-		// A new slice: run may be going through the old one.
-		h.fns = slices.Concat(h.fns[:i], h.fns[i+1:])
-	}
+	OnCleanup(func() {
+		if i := slices.Index(h.fns, hook); i >= 0 {
+			// A new slice: run may be going through the old one.
+			h.fns = slices.Concat(h.fns[:i], h.fns[i+1:])
+		}
+	})
 }
 
 // run runs the functions, in the batch of what the frame showed
 // (afterPresent). One made by another runs from the next frame.
 func (h *frameHooks) run() {
 	for _, fn := range h.fns {
-		if !fn.run(fn.fn) {
-			h.drop(fn)
-		}
+		(*fn)()
 	}
 }

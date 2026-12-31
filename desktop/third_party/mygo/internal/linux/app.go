@@ -88,6 +88,9 @@ type Backend struct {
 	// onKWin reports KWin under Wayland, which activates a layer surface
 	// that takes the keyboard on demand as it maps (layerMode).
 	onKWin bool
+	// layerMoving is the layer surface currently being moved or resized by
+	// the pointer, receiving zwp_relative_pointer_v1 deltas (layer.go).
+	layerMoving *window
 
 	// What the launcher entry shows (Window.SetProgressBar, badges).
 	launcher struct {
@@ -136,16 +139,23 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 		_ = os.Setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 	}
 	chooseRenderer()
-	// The program is its executable, by whichever name started it, as a
-	// link in /usr/bin of another name (linux.command): GTK names the class
-	// of the windows and the app id after the program, which the desktop
-	// entry names too (StartupWMClass), and WebKitGTK the directories of
-	// the pages' data. An app that named the program itself before Run
-	// (g_set_prgname), as one does to give its windows the reverse-DNS ID
-	// of its desktop entry, keeps its name: GLib leaves the name unset until
-	// gtk_init_check sets it, so a name here is the app's own.
-	if exe, err := os.Executable(); err == nil && gGetPrgname() == 0 {
-		gSetPrgname(cs(filepath.Base(exe)))
+	// The program is its slug, else its executable, by whichever name
+	// started it, as a link in /usr/bin of another name (linux.command): GTK
+	// names the class of the windows and the app id after the program, which
+	// the desktop entry names too (StartupWMClass), and WebKitGTK the
+	// directories of the pages' data. The CLI names the executable after the
+	// slug, but the one that runs may be another: a package's wrapper renames
+	// it, as Nix's to .my-app-wrapped, or runs the dynamic loader with it.
+	// An app that named the program itself before Run (g_set_prgname), as
+	// one does to give its windows the reverse-DNS ID of its desktop entry,
+	// keeps its name: GLib leaves the name unset until gtk_init_check sets
+	// it, so a name here is the app's own.
+	if gGetPrgname() == 0 {
+		if opts.Slug != "" {
+			gSetPrgname(cs(opts.Slug))
+		} else if exe, err := os.Executable(); err == nil {
+			gSetPrgname(cs(filepath.Base(exe)))
+		}
 	}
 	if !gtkInitCheck() {
 		return errors.New("mygo: cannot open display (is DISPLAY or WAYLAND_DISPLAY set?)")
@@ -161,6 +171,9 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 	// the portal during gtk_init_check, so skip the synchronous D-Bus round-trip
 	// when GTK already knows the scheme (or is already dark).
 	settings := gtkSettingsGetDefault()
+	if b.onX11 {
+		normalizeX11DPI(settings)
+	}
 	if scheme := interfaceColorScheme(settings); scheme != colorSchemeDark && !(b.onWayland && scheme != 0) {
 		followSystemScheme(settings)
 	}
@@ -206,60 +219,14 @@ func (b *Backend) Quit() {
 }
 
 // modal is a dialog the app waits on (runModal), which Quit dismisses.
-type modal struct {
-	dismiss func()
-	parent  ptr  // the window it is over, whose end dismisses it too, or 0
-	files   bool // a file dialog, which the desktop portal may show
-}
-
-// dismissOver dismisses what the app waits on over the window win, about to
-// be destroyed: GTK's file dialogs crash when they are after.
-func (b *Backend) dismissOver(win ptr) {
-	for _, m := range b.modals {
-		if m.parent == win && win != 0 {
-			m.dismiss()
-		}
-	}
-}
-
-// portalGone dismisses the file dialogs the desktop portal shows, as it
-// left the bus: they get no answer any more, and GTK would hold the
-// windows' input for one until the app ends (agentyard).
-func (b *Backend) portalGone() {
-	for _, m := range b.modals {
-		if m.files && !ownChooserShown() {
-			m.dismiss()
-		}
-	}
-}
-
-// ownChooserShown reports whether a file dialog shows in this process, as
-// GTK's does where it asks no portal, or whether that can't be told.
-func ownChooserShown() bool {
-	if gtkFileChooserDialogGetType == nil {
-		return true
-	}
-	items, release := listModel(gtkWindowGetToplevels())
-	defer release()
-	for _, w := range items {
-		if gTypeCheckInstanceIsA(w, gtkFileChooserDialogGetType()) && gtkWidgetGetVisible(w) {
-			return true
-		}
-	}
-	return false
-}
+type modal struct{ dismiss func() }
 
 // runModal runs the main loop until done reports that a dialog was
 // answered: GTK 4's dialogs answer asynchronously, and the platform's
 // dialogs return their answer. Quit calls dismiss, which must answer the
 // dialog.
 func (b *Backend) runModal(done func() bool, dismiss func()) {
-	b.runModalFor(modal{dismiss: dismiss}, done)
-}
-
-// runModalFor is runModal for m.
-func (b *Backend) runModalFor(m modal, done func() bool) {
-	b.modals = append(b.modals, m)
+	b.modals = append(b.modals, modal{dismiss})
 	defer func() { b.modals = b.modals[:len(b.modals)-1] }()
 	for !done() {
 		gMainContextIteration(0, true)
@@ -347,7 +314,11 @@ func (a appController) Activate() {
 
 func (a appController) Hide() {
 	for _, w := range a.b.windows {
+		if w.closed {
+			continue
+		}
 		gtkWidgetSetVisible(w.win, false)
+		w.clearInitialMinimize()
 	}
 }
 
@@ -356,6 +327,7 @@ func (a appController) Unhide() {
 		if w.closed || w.popover {
 			continue // a flyout shows by showFlyout, where it is placed
 		}
+		w.clearInitialMinimize()
 		gtkWidgetSetVisible(w.win, true)
 	}
 }
@@ -415,7 +387,7 @@ func (a appController) SetDockIcon(png []byte) error {
 
 func (a appController) ShowAboutPanel(o platform.AboutPanelOptions) {
 	d := gtkAboutDialogNew()
-	gtkAboutDialogSetProgramName(d, cs(o.ApplicationName))
+	gtkAboutDialogSetProgramName(d, textCS(o.ApplicationName))
 	version := o.ApplicationVersion
 	if o.Version != "" {
 		version += " (" + o.Version + ")"

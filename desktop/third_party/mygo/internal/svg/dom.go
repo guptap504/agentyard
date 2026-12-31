@@ -65,7 +65,10 @@ func (e *elem) setAttr(name, value string, keepExisting bool) {
 	e.attrs = append(e.attrs, attr{name, value})
 }
 
-type decl struct{ name, value string }
+type decl struct {
+	name, value string
+	important   bool
+}
 
 // parseXML parses the document's elements.
 func parseXML(data []byte) (*elem, error) {

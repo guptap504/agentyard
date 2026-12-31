@@ -22,6 +22,7 @@ const surfaceClass = "MyGoSurface"
 var (
 	imm32 = systemDLL("imm32.dll")
 
+	procGetCapture            = user32.NewProc("GetCapture")
 	procSetCapture            = user32.NewProc("SetCapture")
 	procSetCursor             = user32.NewProc("SetCursor")
 	procBeginPaint            = user32.NewProc("BeginPaint")
@@ -29,11 +30,16 @@ var (
 	procRedrawWindow          = user32.NewProc("RedrawWindow")
 	procSystemParametersInfoW = user32.NewProc("SystemParametersInfoW")
 	procGetDoubleClickTime    = user32.NewProc("GetDoubleClickTime")
+	procGetKeyboardLayout     = user32.NewProc("GetKeyboardLayout")
+	procGetKeyboardState      = user32.NewProc("GetKeyboardState")
+	procSetKeyboardState      = user32.NewProc("SetKeyboardState")
 	procGetMessageTime        = user32.NewProc("GetMessageTime")
 	procGetSystemMetrics      = user32.NewProc("GetSystemMetrics")
 	procSetDIBitsToDevice     = gdi32.NewProc("SetDIBitsToDevice")
 	procImmGetContext         = imm32.NewProc("ImmGetContext")
 	procImmReleaseContext     = imm32.NewProc("ImmReleaseContext")
+	procImmGetOpenStatus      = imm32.NewProc("ImmGetOpenStatus")
+	procImmIsIME              = imm32.NewProc("ImmIsIME")
 	procImmGetConversion      = imm32.NewProc("ImmGetConversionStatus")
 	procImmSetConversion      = imm32.NewProc("ImmSetConversionStatus")
 	procSetInputScope         = systemDLL("msctf.dll").NewProc("SetInputScope")
@@ -42,6 +48,8 @@ var (
 	procImmSetCandidateWindow = imm32.NewProc("ImmSetCandidateWindow")
 	procImmAssociateContextEx = imm32.NewProc("ImmAssociateContextEx")
 	procImmNotifyIME          = imm32.NewProc("ImmNotifyIME")
+	procImmProcessKey         = imm32.NewProc("ImmProcessKey")
+	procImmTranslateMessage   = imm32.NewProc("ImmTranslateMessage")
 	surfaceClassRegistered    bool
 	surfaceCursors            = map[platform.Cursor]uintptr{}
 	surfaceWheelLines         = 0
@@ -56,7 +64,6 @@ const (
 	wmKeyDown            = 0x0100
 	wmKeyUp              = 0x0101
 	wmChar               = 0x0102
-	wmDeadChar           = 0x0103
 	wmSysKeyDown         = 0x0104
 	wmSysKeyUp           = 0x0105
 	wmSysChar            = 0x0106
@@ -95,9 +102,13 @@ const (
 	imeCModeFullShape    = 0x0008
 	imnCloseCandidate    = 0x0004
 	imnOpenCandidate     = 0x0005
+	imnSetOpenStatus     = 0x0008
 	niCompositionStr     = 0x0015
 	cpsComplete          = 0x0001
 	cpsCancel            = 0x0004
+	iphkProcessByIME     = 0x0002
+	imeInvalidHotkey     = 0xFFFFFFFF
+	tfProfileTypeInputProcessor = 1
 	rdwInvalidate        = 0x0001
 	rdwUpdateNow         = 0x0100
 	spiGetWheelScrollLns = 0x0068
@@ -163,6 +174,24 @@ type surface struct {
 	imeConversion uint32
 	imeASCII      bool
 
+	// pendingIME buffers typing keystrokes that arrived right after
+	// SetTextInput associated the IMM context while an active TSF IME (such
+	// as WeType) had not yet opened the context asynchronously (#4954).
+	pendingIME []pendingIMEKey
+	// imeDropLP is the lParam of a WM_KEYDOWN that was replayed to the IME
+	// after TranslateMessage had already queued its WM_CHAR; matching WM_CHAR
+	// messages are suppressed even if a synthetic VK_PROCESSKEY WM_KEYDOWN
+	// intervenes before the posted WM_CHAR is dequeued (#4954).
+	imeDropLP uintptr
+	// imeProcessingLP holds the lParam of a WM_KEYDOWN while ImmProcessKey,
+	// ImmTranslateMessage, or imeOpening is on the stack (any of which can
+	// pump messages on the STA thread). Matching WM_CHAR messages dispatched
+	// re-entrantly are held here until we know whether the IME claimed or
+	// deferred the key (#4954).
+	imeProcessingLP      uintptr
+	imeProcessingChars   string
+	imeProcessingGotChar bool
+
 	// touch follows the fingers on the surface (fingerMessage).
 	touch touchTracker
 	// canceledUp tells that the system took the press of the pen or the
@@ -175,6 +204,10 @@ type surface struct {
 
 	// capture gives the content every key pressed first (CaptureKeys).
 	capture bool
+	// captured is the key that went down last while capture was on, until
+	// it goes up: a shortcut recorder stops capturing at the press it
+	// records, whose repeats and release are not the window's either.
+	captured uintptr
 	// keyTaken tells that the content took the key down, whose
 	// WM_SYSCHAR then opens no menu.
 	keyTaken bool
@@ -196,9 +229,10 @@ type surface struct {
 	dropTarget uintptr // IDropTarget
 	// dm takes a precision touchpad's scrolling (dmanip.go); nil where
 	// DirectManipulation is missing.
-	dm         *dmViewport
-	access     *uiaTree
-	dragSource *oleDragSource
+	dm                 *dmViewport
+	access             *uiaTree
+	accessFocusPending bool
+	dragSource         *oleDragSource
 
 	// comp shows the frames drawn in memory in a window without a
 	// redirection bitmap, where GDI cannot (compositor.go); nil while none
@@ -241,11 +275,16 @@ type surface struct {
 	// (webview_embed.go): placed are where the content shows them, and
 	// stacked those shown, in the order of their visuals. webHover is the
 	// web view under the pointer, and webCapture the one a press went to,
-	// which gets the mouse until the buttons are let go.
+	// which gets the mouse until the buttons are let go. webDPI, webW and
+	// webH are the client area the web views' visuals were placed at, whose
+	// change a resizing stretches them by.
 	layer                *webLayer
 	placed               []platform.WebViewPlacement
 	stacked              []*window
 	webHover, webCapture *window
+	webDPI               int
+	webW, webH           int32
+	webStretched         bool
 }
 
 func registerSurfaceClass() {
@@ -359,6 +398,10 @@ const (
 	timerUncloak = 3  // the surface's timer that shows a window still cloaked
 	// timerIMEASCII starts a focused ASCII field in alphanumeric mode.
 	timerIMEASCII    = 6
+	// timerIMEOpen bounds how long a first keystroke waits for an IME to
+	// finish opening asynchronously after ImmAssociateContextEx (#4954).
+	timerIMEOpen     = 8
+	imeOpenWait      = 80 // milliseconds
 	userTimerMinimum = 10 // USER_TIMER_MINIMUM, in milliseconds
 
 	isDefault               = 0  // IS_DEFAULT
@@ -805,19 +848,56 @@ func setDIBitsToDevice(dc uintptr, pix unsafe.Pointer, stride, width, height int
 
 // CaptureKeys gives the content every key pressed first: the shortcuts of
 // the menus run for none, and DefWindowProc gets no system key (Alt
-// opening the menu bar, F10, Alt+Space, Alt+F4).
+// opening the menu bar, F10, Alt+Space, Alt+F4), nor the rest of the key
+// that turns capturing off.
 func (s *surface) CaptureKeys(on bool) { s.capture = on }
 
 func (s *surface) SetCursor(c platform.Cursor) {
 	s.cursor = c
+	if s.ownsCursor() {
+		procSetCursor.Call(cursorHandle(c))
+	}
+}
+
+// ownsCursor reports whether the surface currently controls the OS cursor, so
+// SetCursor may apply the new cursor immediately without overwriting one owned
+// by a native move loop (StartDrag), OLE drag (DoDragDrop), another capturing
+// window, or an overlapping window.
+func (s *surface) ownsCursor() bool {
+	if s.hwnd == 0 || s.dragSource != nil || s.w != nil && s.w.dragging {
+		return false
+	}
+	if cap, _, _ := procGetCapture.Call(); cap != 0 {
+		return cap == s.hwnd
+	}
 	var pt point
-	procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+	if ok, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt))); ok == 0 {
+		return false
+	}
+	under, _, _ := procWindowFromPoint.Call(uintptr(uint32(pt.X)) | uintptr(uint32(pt.Y))<<32)
 	procScreenToClient.Call(s.hwnd, uintptr(unsafe.Pointer(&pt)))
 	var r rect
 	procGetClientRect.Call(s.hwnd, uintptr(unsafe.Pointer(&r)))
-	if pt.X >= r.Left && pt.Y >= r.Top && pt.X < r.Right && pt.Y < r.Bottom {
-		procSetCursor.Call(cursorHandle(c))
+	return s.canApplyCursor(0, under, pt, r)
+}
+
+// canApplyCursor reports whether the surface may write the OS cursor given the
+// thread's capture window, the window under the pointer, the pointer in client
+// coordinates, and the surface's client rectangle.
+func (s *surface) canApplyCursor(capture, under uintptr, pt point, client rect) bool {
+	if s.hwnd == 0 || s.dragSource != nil || s.w != nil && s.w.dragging {
+		return false
 	}
+	if capture != 0 {
+		return capture == s.hwnd
+	}
+	if under == 0 {
+		return false
+	}
+	if under != s.hwnd && (s.w == nil || s.w.caption == nil || under != s.w.caption.snap) {
+		return false
+	}
+	return pt.X >= client.Left && pt.Y >= client.Top && pt.X < client.Right && pt.Y < client.Bottom
 }
 
 func cursorHandle(c platform.Cursor) uintptr {
@@ -866,6 +946,10 @@ func imeEnabled(t platform.TextInputState) bool {
 func (s *surface) SetTextInput(t platform.TextInputState) {
 	active, caret := imeEnabled(t), t.Caret
 	changedClient := s.input.Client != t.Client
+	ascii := active && t.Traits.Keyboard.ASCII()
+	if len(s.pendingIME) > 0 && (!active || changedClient || ascii) {
+		s.flushPendingIME(s.hwnd)
+	}
 	if s.input.Active && changedClient {
 		s.clientComposition.Reset()
 		if himc, _, _ := procImmGetContext.Call(s.hwnd); himc != 0 {
@@ -875,7 +959,6 @@ func (s *surface) SetTextInput(t platform.TextInputState) {
 		s.reconvert = nil
 	}
 	s.input = t
-	ascii := active && t.Traits.Keyboard.ASCII()
 	if !ascii {
 		s.setIMEASCII(false) // restore before disassociating the context
 	}
@@ -1095,6 +1178,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			}
 			return 0, true
 		}
+		if wp == timerIMEOpen {
+			s.flushPendingIME(hwnd)
+			return 0, true
+		}
 		if wp == timerUncloak {
 			procKillTimer.Call(hwnd, timerUncloak)
 			s.uncloak()
@@ -1107,6 +1194,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 					v.createWebView()
 				}
 			}
+			return 0, true
+		}
+		if wp == timerDManip {
+			s.dm.updateNow() // no KillTimer: it runs until the gesture ends
 			return 0, true
 		}
 	}
@@ -1142,19 +1233,44 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmEraseBkgnd:
 		return 1, true
 	case wmSize:
+		nw, nh := int32(loword(lp)), int32(hiword(lp))
 		if s.layer != nil {
-			// The web views keep their place in DIPs, in other pixels after
-			// a change of DPI.
-			for _, v := range s.w.webViews {
-				v.placeEmbedded()
+			// The window's frame stretches over its client area as it
+			// resizes, and the hole in it with that: the web views'
+			// visuals take the stretch until the frame of the new size
+			// places them, from the area that frame's placement laid out
+			// at (#2870). After a change of DPI, they keep their place in
+			// DIPs, in other pixels.
+			if sx, sy, ok := webStretch(s.dpi(), s.webDPI, s.webW, s.webH, nw, nh); ok && stretchWebViews != nil {
+				for _, v := range s.w.webViews {
+					stretchWebViews(v, sx, sy)
+				}
+				s.webStretched = true
+			} else if nw > 0 && nh > 0 {
+				for _, v := range s.w.webViews {
+					v.placeEmbedded()
+				}
+				s.webDPI, s.webW, s.webH = s.dpi(), nw, nh
+				s.webStretched = false
 			}
 			s.layer.commit()
 		}
-		s.dm.resize(int32(loword(lp)), int32(hiword(lp)))
+		s.dm.resize(nw, nh)
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceResize})
 		// Draw at once, so the content follows the window while it is
 		// resized.
 		s.drawNow()
+		// If the frame at the new size kept every web view at the same
+		// placement, PlaceWebViews did not run: undo the temporary stretch
+		// so fixed-size or unmoved views are not left scaled or displaced.
+		if s.layer != nil && s.webStretched && nw > 0 && nh > 0 {
+			for _, v := range s.w.webViews {
+				v.placeEmbedded()
+			}
+			s.webDPI, s.webW, s.webH = s.dpi(), nw, nh
+			s.webStretched = false
+			s.layer.commit()
+		}
 		return 0, true
 	case wmPointerHitTest:
 		s.dm.hitTest(wp)
@@ -1212,6 +1328,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		s.send(platform.SurfaceEvent{Kind: platform.PointerLeave})
 		return 0, true
 	case wmLButtonDown, wmLButtonDblClk, wmRButtonDown, wmRButtonDblClk, wmMButtonDown, wmMButtonDblClk:
+		s.flushPendingIME(hwnd)
 		button := 0
 		switch m {
 		case wmRButtonDown, wmRButtonDblClk:
@@ -1328,6 +1445,7 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return dlgcWantAllKeys | dlgcWantChars, true
 	case wmSetFocus:
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceFocus})
+		s.focusAccess()
 		// A field that took the focus before the window had the keyboard
 		// switches now: the content need not tell it again.
 		if s.ime && s.input.Traits.Keyboard.ASCII() && !s.imeASCII {
@@ -1335,21 +1453,43 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		return 0, true
 	case wmKillFocus:
+		s.flushPendingIME(hwnd)
+		s.imeDropLP = 0
+		s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = 0, "", false
 		s.setIMEASCII(false)
 		s.send(platform.SurfaceEvent{Kind: platform.SurfaceBlur})
 		return 0, true
 	case wmKeyDown, wmSysKeyDown:
+		if wp != vkProcessKey && !modifierKey(wp) {
+			s.imeDropLP = 0
+		}
+		modifiers := mods()
+		flushedOpen := false
+		if len(s.pendingIME) > 0 && !modifierKey(wp) {
+			deferrable := m == wmKeyDown && modifiers&(platform.ModCtrl|platform.ModAlt|platform.ModSuper) == 0 && imeDeferKey(wp)
+			if !deferrable || imeIsOpen(hwnd) {
+				flushedOpen = deferrable
+				s.flushPendingIME(hwnd)
+			}
+		}
 		s.clientComposition.Reset()
 		s.keyTaken, s.menuRan, s.acted = false, false, false
-		modifiers := mods()
+		if lp&(1<<30) == 0 {
+			s.captured = 0
+		}
+		if s.capture {
+			s.captured = wp
+		}
+		captured := s.captured == wp
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
 		}
 		// The shortcuts of the app's own items run before the content,
 		// unless it records the keys pressed (CaptureKeys).
-		if !s.capture && s.menuShortcut(wp, false) {
+		if !captured && s.menuShortcut(wp, false) {
 			return 0, true
 		}
+		wasIME := s.ime
 		rawTaken := false
 		k, physical, ok := keyAndPosition(wp, lp, false, modifiers)
 		if ok {
@@ -1358,15 +1498,61 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			rawTaken = s.rawKey(platform.RawKeyPressed, wp, lp, physical, modifiers)
 			s.keyTaken = rawTaken
 		}
-		if !s.keyTaken && !s.capture && s.menuShortcut(wp, true) {
+		if !s.keyTaken && !captured && !s.capture && s.menuShortcut(wp, true) {
 			return 0, true
+		}
+		// A key handler that moved focus into a text input and left the key
+		// unhandled associated the IMM context after GetMessageW and
+		// TranslateMessage already ran for this WM_KEYDOWN. Feed the key to
+		// the newly associated context so an active IME composes from the
+		// first character instead of letting the queued WM_CHAR through as
+		// raw text (#4954). If an active TSF IME is still opening its context
+		// asynchronously, buffer the key briefly until IMN_SETOPENSTATUS.
+		canFeedIME := m == wmKeyDown && s.ime && !s.acted && !rawTaken && !s.menuRan && !captured && !s.capture &&
+			!s.w.closed && !s.input.Traits.Keyboard.ASCII() && modifiers&(platform.ModCtrl|platform.ModAlt|platform.ModSuper) == 0 &&
+			wp != vkProcessKey && wp != vkPacket && !modifierKey(wp)
+		if canFeedIME && (!wasIME || flushedOpen) {
+			prevLP, prevChars, prevGot := s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar
+			s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = lp, "", false
+			claimed := imeProcessKey(hwnd, m, wp, lp)
+			deferred := false
+			if !claimed && imeDeferKey(wp) && imeOpening(hwnd) {
+				if imeIsOpen(hwnd) {
+					claimed = imeProcessKey(hwnd, m, wp, lp)
+				} else {
+					s.deferIMEKey(hwnd, m, wp, lp)
+					if s.imeProcessingGotChar {
+						last := &s.pendingIME[len(s.pendingIME)-1]
+						last.chars += s.imeProcessingChars
+						last.gotChar = true
+					}
+					deferred = true
+				}
+			}
+			reChars, reGot := s.imeProcessingChars, s.imeProcessingGotChar
+			s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = prevLP, prevChars, prevGot
+			if claimed {
+				s.acted = true
+				s.imeDropLP = lp
+				s.high = 0
+			} else if !deferred && reGot && reChars != "" {
+				s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: reChars})
+			}
+		} else if len(s.pendingIME) > 0 && !modifierKey(wp) {
+			if canFeedIME && imeDeferKey(wp) {
+				s.deferIMEKey(hwnd, m, wp, lp)
+			} else {
+				s.flushPendingIME(hwnd)
+			}
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
 		// the content took it as a key of its own, or records the keys.
-		// F10 on its own the content took opens no menu, which would eat
-		// the next key (agentyard).
-		return 0, m == wmKeyDown || rawTaken || s.capture || s.keyTaken && wp == 0x79 /* VK_F10 */ && modifiers&platform.ModAlt == 0
+		return 0, m == wmKeyDown || rawTaken || captured || s.capture
 	case wmKeyUp, wmSysKeyUp:
+		captured := s.captured == wp
+		if captured {
+			s.captured = 0
+		}
 		modifiers := mods()
 		if modifierKey(wp) {
 			s.send(platform.SurfaceEvent{Kind: platform.ModifiersChanged, Mods: modifiers})
@@ -1385,12 +1571,12 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		// Alt let go of alone opens the menu bar, unless the content
 		// records the keys.
-		return 0, m == wmKeyUp || rawTaken || s.capture
+		return 0, m == wmKeyUp || rawTaken || captured || s.capture
 	case wmSysChar:
 		if s.menuRan {
 			return 0, true
 		}
-		if s.keyTaken || s.capture {
+		if s.keyTaken || s.capture || s.captured != 0 {
 			// The content took Alt and the key, as a terminal does, or
 			// records the keys.
 			return 0, true
@@ -1401,12 +1587,8 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			procSendMessageW.Call(s.w.hwnd, wmSysCommand, scKeyMenu, wp)
 			return 0, true
 		}
-	case wmDeadChar:
-		// The key composes with the next one: it is no key of its own
-		// (agentyard).
-		s.send(platform.SurfaceEvent{Kind: platform.TextComposition, DeadKey: true})
 	case wmChar:
-		if s.menuRan || s.acted {
+		if s.menuRan || s.acted || (s.imeDropLP != 0 && lp == s.imeDropLP) {
 			return 0, true
 		}
 		c := uint16(wp)
@@ -1417,12 +1599,12 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		case utf16.IsSurrogate(rune(c)):
 			r := utf16.DecodeRune(rune(s.high), rune(c))
 			s.high = 0
-			s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: string(r)})
+			s.deliverChar(string(r), lp)
 			return 0, true
 		case c < 0x20 || c == 0x7F:
 			return 0, true // control characters come as keys
 		}
-		s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: string(rune(c))})
+		s.deliverChar(string(rune(c)), lp)
 		return 0, true
 	case wmImeSetContext:
 		r, _, _ := procDefWindowProcW.Call(hwnd, uintptr(m), wp, lp&^iscShowUICompWindow)
@@ -1481,6 +1663,15 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			}
 		case imnCloseCandidate:
 			s.candidates &^= uint32(lp)
+		case imnSetOpenStatus:
+			if len(s.pendingIME) > 0 && imeIsOpen(hwnd) {
+				var r uintptr
+				if s.hwnd != 0 {
+					r, _, _ = procDefWindowProcW.Call(hwnd, uintptr(m), wp, lp)
+				}
+				s.flushPendingIME(hwnd)
+				return r, true
+			}
 		}
 		// DefWindowProc still opens and closes the candidate windows.
 	case wmImeRequest:
@@ -1488,6 +1679,14 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 	case wmGetObject:
 		return s.getObject(wp, lp)
 	case wmDestroy:
+		if len(s.pendingIME) > 0 {
+			if s.hwnd != 0 {
+				procKillTimer.Call(s.hwnd, timerIMEOpen)
+			}
+			s.pendingIME = nil
+		}
+		s.imeDropLP = 0
+		s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = 0, "", false
 		s.setIMEASCII(false)
 		s.CancelDataDrag()
 		s.destroyAccess()
@@ -1500,6 +1699,225 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		return 0, true
 	}
 	return 0, false
+}
+
+type pendingIMEKey struct {
+	m           uint32
+	wp, lp      uintptr
+	keyState    [256]byte
+	hasKeyState bool
+	chars       string
+	gotChar     bool
+}
+
+type tfInputProcessorProfile struct {
+	ProfileType   uint32
+	LangID        uint16
+	_             uint16
+	CLSID         GUID
+	Profile       GUID
+	CatID         GUID
+	HKLSubstitute uintptr
+	Caps          uint32
+	_             uint32
+	HKL           uintptr
+	Flags         uint32
+	_             uint32
+}
+
+var (
+	clsidTFInputProcessorProfiles  = GUID{0x33c53a50, 0xf456, 0x4884, [8]byte{0xb0, 0x49, 0x85, 0xfd, 0x64, 0x3e, 0xcf, 0xed}}
+	iidITfInputProcessorProfileMgr = GUID{0x71c6e74c, 0x0f28, 0x11d8, [8]byte{0xa8, 0x2a, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}}
+	guidTFCatTipKeyboard           = GUID{0x34745c63, 0xb2f0, 0x4784, [8]byte{0x8b, 0x67, 0x5e, 0x12, 0xc8, 0x70, 0x1a, 0x31}}
+)
+
+// imeDeferKey reports whether virtual key wp is a character-producing key that
+// an IME may compose once its input context finishes opening asynchronously.
+func imeDeferKey(wp uintptr) bool {
+	return wp >= '0' && wp <= '9' ||
+		wp >= 'A' && wp <= 'Z' ||
+		wp >= 0x60 && wp <= 0x6F ||
+		wp >= 0xBA && wp <= 0xDF ||
+		wp == 0xE2
+}
+
+func (s *surface) deferIMEKey(hwnd uintptr, m uint32, wp, lp uintptr) {
+	first := len(s.pendingIME) == 0
+	state, hasState := imeCaptureKeyState(s.hwnd)
+	s.pendingIME = append(s.pendingIME, pendingIMEKey{
+		m: m, wp: wp, lp: lp, keyState: state, hasKeyState: hasState,
+	})
+	if first && s.hwnd != 0 {
+		procSetTimer.Call(s.hwnd, timerIMEOpen, imeOpenWait, 0)
+	}
+}
+
+func (s *surface) deliverChar(text string, lp uintptr) {
+	if s.imeProcessingLP != 0 && lp == s.imeProcessingLP {
+		s.imeProcessingChars += text
+		s.imeProcessingGotChar = true
+		return
+	}
+	if n := len(s.pendingIME); n > 0 {
+		for i := n - 1; i >= 0; i-- {
+			if s.pendingIME[i].lp == lp {
+				s.pendingIME[i].chars += text
+				s.pendingIME[i].gotChar = true
+				return
+			}
+		}
+		s.pendingIME[n-1].chars += text
+		s.pendingIME[n-1].gotChar = true
+		return
+	}
+	s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: text})
+}
+
+func (s *surface) flushPendingIME(hwnd uintptr) {
+	if len(s.pendingIME) == 0 {
+		return
+	}
+	if s.hwnd != 0 {
+		procKillTimer.Call(s.hwnd, timerIMEOpen)
+	}
+	pending := s.pendingIME
+	s.pendingIME = nil
+	if s.w.closed {
+		return
+	}
+	for i, k := range pending {
+		if s.ime && !s.input.Traits.Keyboard.ASCII() {
+			prevLP, prevChars, prevGot := s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar
+			s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = k.lp, "", false
+			claimed := imeProcessKeyWithState(hwnd, k.m, k.wp, k.lp, k.keyState, k.hasKeyState)
+			reChars, reGot := s.imeProcessingChars, s.imeProcessingGotChar
+			s.imeProcessingLP, s.imeProcessingChars, s.imeProcessingGotChar = prevLP, prevChars, prevGot
+			if reGot {
+				k.chars += reChars
+				k.gotChar = true
+			}
+			if claimed {
+				if i == len(pending)-1 {
+					// IMN_SETOPENSTATUS is a sent message and can preempt the
+					// posted WM_CHAR that TranslateMessage queued for this
+					// WM_KEYDOWN; suppress that WM_CHAR so it does not leak as
+					// literal ASCII alongside the IME composition (#4954).
+					s.imeDropLP = k.lp
+					if !k.gotChar {
+						s.acted = true
+						s.high = 0
+					}
+				}
+				continue
+			}
+		}
+		if k.chars != "" {
+			s.send(platform.SurfaceEvent{Kind: platform.TextInput, Text: k.chars})
+		}
+	}
+}
+
+func imeCaptureKeyState(hwnd uintptr) (state [256]byte, ok bool) {
+	if hwnd == 0 || !has(procGetKeyboardState) {
+		return state, false
+	}
+	r, _, _ := procGetKeyboardState.Call(uintptr(unsafe.Pointer(&state[0])))
+	return state, r != 0
+}
+
+func imeProcessKeyWithState(hwnd uintptr, m uint32, wp, lp uintptr, saved [256]byte, hasSaved bool) bool {
+	if hasSaved && has(procGetKeyboardState) && has(procSetKeyboardState) {
+		var cur [256]byte
+		if ok, _, _ := procGetKeyboardState.Call(uintptr(unsafe.Pointer(&cur[0]))); ok != 0 {
+			procSetKeyboardState.Call(uintptr(unsafe.Pointer(&saved[0])))
+			defer procSetKeyboardState.Call(uintptr(unsafe.Pointer(&cur[0])))
+		}
+	}
+	return imeProcessKey(hwnd, m, wp, lp)
+}
+
+// imeIsOpen reports whether hwnd's associated IMM context is open. Tests
+// replace it.
+var imeIsOpen = func(hwnd uintptr) bool {
+	if hwnd == 0 || !has(procImmGetOpenStatus) {
+		return false
+	}
+	himc, _, _ := procImmGetContext.Call(hwnd)
+	if himc == 0 {
+		return false
+	}
+	open, _, _ := procImmGetOpenStatus.Call(himc)
+	procImmReleaseContext.Call(hwnd, himc)
+	return open != 0
+}
+
+// imeOpening reports whether hwnd has a closed IMM context while an IME (a TSF
+// text input processor or legacy IMM32 IME) is active on this thread, meaning
+// the IME may open the newly associated context asynchronously via
+// IMN_SETOPENSTATUS (#4954). Tests replace it.
+var imeOpening = func(hwnd uintptr) bool {
+	if hwnd == 0 || !has(procImmGetOpenStatus) {
+		return false
+	}
+	himc, _, _ := procImmGetContext.Call(hwnd)
+	if himc == 0 {
+		return false
+	}
+	open, _, _ := procImmGetOpenStatus.Call(himc)
+	procImmReleaseContext.Call(hwnd, himc)
+	if open != 0 {
+		return false
+	}
+	return imeActiveProcessor()
+}
+
+// imeActiveProcessor reports whether the thread's active keyboard input profile
+// is an IME (a TSF text input processor or legacy IMM32 IME) rather than a
+// plain keyboard layout. Under CUAS, ImmIsIME returns true even for plain
+// layouts such as en-US, so query TSF's active profile first.
+func imeActiveProcessor() bool {
+	var mgr uintptr
+	hr, _, _ := procCoCreateInstance.Call(
+		uintptr(unsafe.Pointer(&clsidTFInputProcessorProfiles)),
+		0,
+		1, // CLSCTX_INPROC_SERVER
+		uintptr(unsafe.Pointer(&iidITfInputProcessorProfileMgr)),
+		uintptr(unsafe.Pointer(&mgr)),
+	)
+	if !failed(hr) && mgr != 0 {
+		defer release(mgr)
+		var prof tfInputProcessorProfile
+		// ITfInputProcessorProfileMgr::GetActiveProfile is vtable index 10.
+		if !failed(comCall(mgr, 10, uintptr(unsafe.Pointer(&guidTFCatTipKeyboard)), uintptr(unsafe.Pointer(&prof)))) {
+			if prof.ProfileType == tfProfileTypeInputProcessor {
+				return true
+			}
+			return uint32(prof.HKL)&0xF0000000 == 0xE0000000
+		}
+	}
+	if has(procImmIsIME) {
+		hkl, _, _ := procGetKeyboardLayout.Call(0)
+		r, _, _ := procImmIsIME.Call(hkl)
+		return r != 0
+	}
+	return false
+}
+
+// imeProcessKey hands a WM_KEYDOWN that just enabled the window's input
+// context to the active input method, as GetMessageW and TranslateMessage
+// would have had the context already been associated, and reports whether
+// the input method took the key. Tests replace it.
+var imeProcessKey = func(hwnd uintptr, m uint32, wp, lp uintptr) bool {
+	if hwnd == 0 || !has(procImmProcessKey) || !has(procImmTranslateMessage) {
+		return false
+	}
+	hkl, _, _ := procGetKeyboardLayout.Call(0)
+	flags, _, _ := procImmProcessKey.Call(hwnd, hkl, wp, lp, imeInvalidHotkey)
+	if flags&iphkProcessByIME == 0 {
+		return false
+	}
+	procImmTranslateMessage.Call(hwnd, uintptr(m), vkProcessKey, lp)
+	return true
 }
 
 // imeString reads a composition string of an input context.
@@ -1669,7 +2087,7 @@ func (s *surface) menuShortcut(vk uintptr, roles bool) bool {
 		return false
 	}
 	e := w.b.menus.entries[cmd]
-	if e == nil || (e.role != "") != roles {
+	if e == nil || e.disabled || (e.role != "") != roles {
 		return false
 	}
 	if roles {

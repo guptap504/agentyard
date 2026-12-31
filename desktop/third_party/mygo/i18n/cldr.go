@@ -267,16 +267,8 @@ func makeKey(locale string) *localeKey {
 	// none and that differs from its language's: zh-TW is zh-Hant-TW,
 	// whose data is zh-Hant's, not zh's.
 	candidates := []string{tag}
-	if s, conf := t.Script(); conf != language.Exact && conf != language.No {
-		if ls, _ := language.Make(k.lang).Script(); ls != s {
-			if r, rc := t.Region(); rc == language.Exact {
-				if c, err := language.Compose(base, s, r); err == nil {
-					candidates = []string{c.String(), tag}
-				}
-			} else if c, err := language.Compose(base, s); err == nil {
-				candidates = []string{c.String(), tag}
-			}
-		}
+	if s := withScript(t); s != "" {
+		candidates = []string{s, tag}
 	}
 	k.data = -1
 	loadTables()
@@ -296,6 +288,29 @@ func makeKey(locale string) *localeKey {
 		k.lang = "en"
 	}
 	return k
+}
+
+// withScript returns t with the script it is likely written in, where it
+// names none and that differs from its language's: "zh-Hant-TW" for zh-TW,
+// "sr-Latn-ME" for sr-ME. It returns "" for others.
+func withScript(t language.Tag) string {
+	s, conf := t.Script()
+	if conf == language.Exact || conf == language.No {
+		return ""
+	}
+	base, _ := t.Base()
+	if ls, _ := language.Make(base.String()).Script(); ls == s {
+		return ""
+	}
+	parts := []any{base, s}
+	if r, conf := t.Region(); conf == language.Exact {
+		parts = append(parts, r)
+	}
+	c, err := language.Compose(parts...)
+	if err != nil {
+		return ""
+	}
+	return c.String()
 }
 
 // readUnicodeExtension reads the keys of a Unicode extension MyGo

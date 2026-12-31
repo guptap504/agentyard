@@ -28,11 +28,7 @@ func (f measureFunc) measureContent(maxW, maxH float32) (float32, float32) { ret
 // changes. An element measured so has no other widget.
 func (el Element) Measure(fn func(maxW, maxH float32) (w, h float32)) Element {
 	if id := el.node(); id != 0 {
-		el.c.e.x(id).widget = measureFunc(func(maxW, maxH float32) (w, h float32) { // (agentyard)
-			e := el.c.e
-			e.runs(id, func() { w, h = fn(maxW, maxH) })
-			return w, h
-		})
+		el.c.e.x(id).widget = measureFunc(fn)
 		el.c.e.mark(id, dirtyLayout|dirtyPaint)
 	}
 	return el
@@ -49,7 +45,7 @@ func (el Element) Relayout() {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		if x := e.ext[id]; x != nil {
-			if p, ok := x.virt.(placesAlone); ok && p.placesAlone() {
+			if p, ok := x.scroll.virt.(placesAlone); ok && p.placesAlone() {
 				e.mark(id, dirtyWindow|dirtyPaint|dirtyAccess)
 				return
 			}
@@ -178,11 +174,11 @@ func (e *engine) readFocus(id nodeID) {
 		return
 	}
 	x := e.x(id)
-	if x.focus == nil {
-		x.focus = reactive.NewSignal(0).OwnedWrite()
+	if x.more.focus == nil {
+		x.moreOf().focus = reactive.NewSignal(0).OwnedWrite()
 		e.wakeFocus = e.wakeFocusReaders
 	}
-	x.focus.Get()
+	x.more.focus.Get()
 }
 
 // wakeFocusReaders wakes what read the focus of old and id, between
@@ -191,8 +187,8 @@ func (e *engine) readFocus(id nodeID) {
 // the engine's wakeFocus once something read the focus.
 func (e *engine) wakeFocusReaders(old, id nodeID) {
 	wake := func(f nodeID) {
-		if x := e.ext[f]; x != nil && x.focus != nil {
-			x.focus.Notify()
+		if x := e.ext[f]; x != nil && x.more.focus != nil {
+			x.more.focus.Notify()
 		}
 	}
 	if old == id {
@@ -408,7 +404,10 @@ func (c Clipboard) SetData(data transfer.Data) {
 	}
 }
 
-// OpenURL opens url in the system's browser.
+// OpenURL opens url in the system's browser, or the app registered for
+// its scheme. Strings without a URL scheme and script schemes (such as
+// javascript:) are ignored. For URLs from untrusted content, check
+// SafeToOpen first so only http, https and mailto URLs open.
 func (c *Context) OpenURL(url string) { c.e.openURL(url) }
 
 // TextColored paints a text laid out with ShapeText at (x, y), each glyph
@@ -486,16 +485,18 @@ const (
 // move: DX and DY.
 func (ev ScrollEvent) Distance() (dx, dy float32) { return ev.DX, ev.DY }
 
-// OnScroll runs fn as the wheel or a touchpad scrolls over the element or
-// what is inside it, before the scroll containers around it: fn reports
-// whether it took the scroll, which otherwise goes on to them. For a
-// widget that scrolls what it draws itself, as a terminal its scrollback.
+// OnScroll runs fn as the wheel, a touchpad or a finger scrolls over the
+// element or what is inside it, before the scroll containers around it:
+// fn reports whether it took the scroll, which otherwise goes on to them.
+// For a widget that scrolls what it draws itself, as a terminal its
+// scrollback.
 func (el Element) OnScroll(fn func(ScrollEvent) bool) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		x := e.x(id)
-		x.appScroll = true
-		x.onScroll = func(dx, dy float32) bool {
+		x.scrollOf().appScroll = true
+		e.hitDirty = true
+		x.scrollOf().onScroll = func(dx, dy float32) bool {
 			ev := e.wheel
 			r := e.absRect(id)
 			ev.X -= r.X
@@ -610,8 +611,8 @@ func (el Element) OnMenuPress(fn func(at Point)) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		x := e.x(id)
-		prev := x.menuPress
-		x.menuPress = func(target nodeID) {
+		prev := x.more.menuPress
+		x.moreOf().menuPress = func(target nodeID) {
 			if prev != nil {
 				prev(target)
 			}

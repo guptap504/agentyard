@@ -24,7 +24,7 @@ var typedMethods = map[string]map[string]bool{
 	"Handle":           set("Split", "SplitPercent", "SplitVertical", "SplitVerticalPercent"),
 	"InputMethod":      set("Autocomplete", "Combobox", "SearchField", "TextArea", "TextAreaBase", "TextAreaBuffer", "TextAreaBufferBase", "TextInput", "TextInputBase", "TextInputBuffer", "TextInputBufferBase"),
 	"Keyboard":         set("Autocomplete", "Combobox", "SearchField", "TextArea", "TextAreaBase", "TextAreaBuffer", "TextAreaBufferBase", "TextInput", "TextInputBase", "TextInputBuffer", "TextInputBufferBase"),
-	"Label":            set("MultiSelect", "ShortcutRecorder", "TokenField"),
+	"Label":            set("MultiSelect", "ShortcutRecorder", "Split", "SplitPercent", "SplitVertical", "SplitVerticalPercent", "TokenField"),
 	"Length":           set("OneTimeCodeInput"),
 	"Limits":           set("Split", "SplitPercent", "SplitVertical", "SplitVerticalPercent"),
 	"LimitsFunc":       set("Split", "SplitPercent", "SplitVertical", "SplitVerticalPercent"),
@@ -65,9 +65,9 @@ var typedOverElement = set(
 // partsMethods are the methods of the parts of 1.0's bases (TabsParts, MenuParts…).
 var partsMethods = set(
 	"ActionButton", "CheckItem", "Close", "CloseButton", "Dismiss", "Empty", "Filter",
-	"Filtering", "Group", "Highlighted", "Inline", "Item", "OnClose", "Open", "Panel",
-	"Popup", "RadioItem", "Reorder", "Segment", "Separator", "SetOpen", "Submenu", "Suggest",
-	"Tab",
+	"Filtering", "Group", "Highlighted", "Inline", "Item", "Items", "OnClose", "Open",
+	"Panel", "Popup", "RadioItem", "Reorder", "Segment", "Separator", "SetOpen", "Submenu",
+	"Suggest", "Tab",
 )
 
 // partsFuncs are the functions of ui returning the parts of a base, with

@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"cmp"
 	"image"
 	"slices"
 
@@ -25,7 +24,6 @@ type shownImage struct {
 	x, y, w, h int
 	z          int32
 	layer      int
-	id, pid    uint32
 }
 
 // cachedImage is an image's bitmap, as of its generation.
@@ -38,36 +36,12 @@ type cachedImage struct {
 // readImages reads the placements that show, the virtual ones that
 // placeholder cells may show, and the bitmaps of their images, which it
 // keeps while placements show them; t.mu is held.
-func (v *view) readImages(term *vt.Terminal, rs *vt.RenderState) {
-	v.newBitmap = false
+func (v *view) readImages(term *vt.Terminal) {
 	v.images = v.images[:0]
 	clear(v.virtual)
 	for _, c := range v.bitmaps {
 		c.seen = false
 	}
-	add := func(pl vt.Placement) {
-		if !pl.Visible || pl.Width <= 0 || pl.Height <= 0 || pl.SrcW <= 0 || pl.SrcH <= 0 {
-			return
-		}
-		bmp := v.bitmap(term, pl.ImageID)
-		if bmp == nil {
-			return
-		}
-		v.images = append(v.images, shownImage{
-			bmp: bmp,
-			src: ui.Rect{X: float32(pl.SrcX), Y: float32(pl.SrcY), W: float32(pl.SrcW), H: float32(pl.SrcH)},
-			x:   pl.Col*v.cellW + pl.XOffset, y: pl.Row*v.cellH + pl.YOffset, w: pl.Width, h: pl.Height,
-			z: pl.Z, layer: layerOf(pl.Z), id: pl.ImageID, pid: pl.ID,
-		})
-	}
-	// The render state places those relative to placeholder cells, which
-	// the placements themselves don't tell.
-	type key struct{ id, pid uint32 }
-	placed := map[key]bool{}
-	rs.RelativePlacements(func(pl vt.Placement) {
-		placed[key{pl.ImageID, pl.ID}] = true
-		add(pl)
-	})
 	term.Placements(func(pl vt.Placement) {
 		if pl.Virtual {
 			bmp := v.bitmap(term, pl.ImageID)
@@ -84,19 +58,28 @@ func (v *view) readImages(term *vt.Terminal, rs *vt.RenderState) {
 			})
 			return
 		}
-		if pl.ID == 0 || !placed[key{pl.ImageID, pl.ID}] {
-			add(pl)
+		// While pulled down, the row above the viewport shows too.
+		shown := pl.Visible || v.pull > 0 && pl.Row+pl.Rows == 0
+		if !shown || pl.Width <= 0 || pl.Height <= 0 || pl.SrcW <= 0 || pl.SrcH <= 0 {
+			return
 		}
+		bmp := v.bitmap(term, pl.ImageID)
+		if bmp == nil {
+			return
+		}
+		v.images = append(v.images, shownImage{
+			bmp: bmp,
+			src: ui.Rect{X: float32(pl.SrcX), Y: float32(pl.SrcY), W: float32(pl.SrcW), H: float32(pl.SrcH)},
+			x:   pl.Col*v.cellW + pl.XOffset, y: pl.Row*v.cellH + pl.YOffset, w: pl.Width, h: pl.Height,
+			z: pl.Z, layer: layerOf(pl.Z),
+		})
 	})
 	for id, c := range v.bitmaps {
 		if !c.seen {
 			delete(v.bitmaps, id)
 		}
 	}
-	slices.SortStableFunc(v.images, func(a, b shownImage) int {
-		// The same z: the lower image id is below (the protocol).
-		return cmp.Or(cmp.Compare(a.z, b.z), cmp.Compare(a.id, b.id), cmp.Compare(a.pid, b.pid))
-	})
+	slices.SortStableFunc(v.images, func(a, b shownImage) int { return int(a.z) - int(b.z) })
 }
 
 // bitmap returns the bitmap of an image, made again when its pixels
@@ -119,7 +102,6 @@ func (v *view) bitmap(term *vt.Terminal, id uint32) *ui.Bitmap {
 			c = &cachedImage{}
 			v.bitmaps[id] = c
 		}
-		v.newBitmap = true
 		c.gen, c.bmp = gen, ui.NewBitmap(decoded(img))
 	}
 	c.seen = true
@@ -137,11 +119,12 @@ func layerOf(z int32) int {
 	return aboveText
 }
 
-// drawImages draws the images of a layer in row y of the grid, whose
-// band of the view is band.
-func (v *view) drawImages(p *ui.Painter, layer int, ox, oy float32, y int, band ui.Rect) {
+// drawImages draws the images of a layer in row y of the grid, line,
+// whose band of the view is band.
+func (v *view) drawImages(p *ui.Painter, layer int, ox, oy float32, y int, line *rowCache, band ui.Rect) {
 	s := v.scale
-	grid := ui.Rect{X: ox, Y: oy, W: float32(v.cols*v.cellW) / s, H: float32(v.rows*v.cellH) / s}.Intersect(band)
+	above := float32(v.cellH) / s // aboveRow
+	grid := ui.Rect{X: ox, Y: oy - above, W: float32(v.cols*v.cellW) / s, H: float32(v.rows*v.cellH)/s + above}.Intersect(band)
 	if grid.Empty() {
 		return
 	}
@@ -155,7 +138,7 @@ func (v *view) drawImages(p *ui.Painter, layer int, ox, oy float32, y int, band 
 		}
 		p.Clip(grid, 0, func() { p.ImageRegion(im.bmp, im.src, dst) })
 	}
-	v.drawHolders(p, layer, ox, oy, y, grid)
+	v.drawHolders(p, layer, ox, oy, y, line, grid)
 }
 
 // decoded returns an image's pixels as an image.

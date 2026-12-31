@@ -93,9 +93,14 @@ func parseBlocks(lines []string, depth int) []Block {
 			i++
 		case isFence(trimmed):
 			flush()
-			fence := trimmed[:3]
+			mark := trimmed[0]
+			width := run(trimmed, mark)
 			var code []string
-			for i++; i < len(lines) && !strings.HasPrefix(strings.TrimSpace(lines[i]), fence); i++ {
+			for i++; i < len(lines); i++ {
+				t := strings.TrimSpace(lines[i])
+				if n := run(t, mark); n >= width && n == len(t) {
+					break
+				}
 				code = append(code, lines[i])
 			}
 			i++
@@ -103,7 +108,11 @@ func parseBlocks(lines []string, depth int) []Block {
 		case heading(trimmed) > 0:
 			flush()
 			n := heading(trimmed)
-			text := strings.TrimRight(strings.TrimSpace(trimmed[n:]), "#")
+			text := strings.TrimSpace(trimmed[n:])
+			// Closing #s follow a space: "About C#" keeps its own.
+			if open := strings.TrimRight(text, "#"); open == "" || strings.HasSuffix(open, " ") || strings.HasSuffix(open, "\t") {
+				text = open
+			}
 			blocks = append(blocks, Block{Kind: Heading, Level: n, Inlines: parseInline(strings.TrimSpace(text), 0)})
 			i++
 		case isRule(trimmed):

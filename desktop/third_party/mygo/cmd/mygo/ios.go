@@ -107,7 +107,7 @@ func (t *iosToolchain) buildApp(ctx context.Context, c, dc *Config, tk *task, op
 		return "", err
 	}
 	lib := filepath.Join(work, "libapp.a")
-	ldflags := "-s -w" + packageFlags(dc)
+	ldflags := "-s -w" + packageFlags(dc, "ios")
 	if !opts.debug {
 		ldflags += " -X github.com/egoist/mygo.production=1"
 	}
@@ -389,7 +389,7 @@ func (t *iosToolchain) infoPlist(c *Config, exe string) (map[string]any, error) 
 // when the app defines the MIME type and imported otherwise.
 func iosDocumentTypes(c *Config, systemType func(ext string) string) (docs, exported, imported []any) {
 	for _, fa := range c.FileAssociations {
-		if len(fa.Ext) == 0 {
+		if len(fa.Ext) == 0 || !fa.appliesTo("ios") {
 			continue
 		}
 		role := fa.Role

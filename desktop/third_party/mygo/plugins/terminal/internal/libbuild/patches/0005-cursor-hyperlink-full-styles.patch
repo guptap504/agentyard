@@ -1,0 +1,99 @@
+Subject: [PATCH] keep the cursor's hyperlink when its style moves the page
+
+cursorChangePin releases the cursor's hyperlink from the old page, migrates
+the style, then adds the hyperlink to the new page. When the styles of the
+new page are full, the style migration replaces the page or splits it, which
+migrates the hyperlink as well. It was then migrated twice, through a null
+pointer. When the split moved the cursor, ID 0 was released too.
+
+The ID is zero from the release until the hyperlink is on a page again, so
+check that. Reported as https://github.com/ghostty-org/ghostty/issues/15726.
+---
+diff --git a/src/terminal/Screen.zig b/src/terminal/Screen.zig
+index 218c34fa0..097f79684 100644
+--- a/src/terminal/Screen.zig
++++ b/src/terminal/Screen.zig
+@@ -1572,7 +1572,9 @@ inline fn cursorChangePin(self: *Screen, new: Pin) void {
+     }
+ 
+     // If we have a hyperlink then we need to release it from the old page.
+-    if (self.cursor.hyperlink != null) {
++    // The ID is zero when we're called again by the style migration below,
++    // which can split the page: the outer call has released it already.
++    if (self.cursor.hyperlink_id != 0) {
+         const old_page: *Page = self.cursor.page_pin.node.page();
+         old_page.hyperlink_set.release(old_page.memory, self.cursor.hyperlink_id);
+         // Zero the ID, it is invalid now and style changes below may
+@@ -1598,6 +1600,10 @@ inline fn cursorChangePin(self: *Screen, new: Pin) void {
+         };
+     }
+ 
++    // We zeroed the hyperlink ID above, so if it is set again then the style
++    // migration replaced or split the page and moved the hyperlink with it.
++    if (self.cursor.hyperlink_id != 0) return;
++
+     // On the new page, we need to migrate our hyperlink
+     if (self.cursor.hyperlink) |link| {
+         // startHyperlink will try to free old hyperlinks, so set this
+@@ -5037,6 +5043,61 @@ test "Screen: cursorAbsolute to page with insufficient capacity" {
+     new_page.assertIntegrity();
+ }
+ 
++test "Screen: cursor hyperlink survives moving to a page with full styles" {
++    const testing = std.testing;
++    const alloc = testing.allocator;
++
++    // The page is replaced by a larger one while its style capacity can still
++    // grow, and split once it can't.
++    for ([_]bool{ false, true }) |at_max_capacity| {
++        var s = try init(testing.io, alloc, .{ .cols = 10, .rows = 4, .max_scrollback_bytes = 1 });
++        defer s.deinit();
++
++        // Move down until the cursor is on a second page, with rows of the
++        // first page still in the active area above it.
++        const first = s.cursor.page_pin.node;
++        while (s.cursor.page_pin.node == first) try s.cursorDownOrScroll();
++        const second = s.cursor.page_pin.node;
++        var full = s.pages.pin(.{ .active = .{} }).?.node;
++        try testing.expect(full != second);
++
++        if (at_max_capacity) {
++            while (s.increaseCapacity(full, .styles)) |node| {
++                full = node;
++            } else |err| try testing.expectEqual(error.OutOfSpace, err);
++        }
++
++        // Use up the styles of the page above.
++        {
++            const page = full.page();
++            page.pauseIntegrityChecks(true);
++            defer page.pauseIntegrityChecks(false);
++            var rgb: u24 = 0;
++            while (true) : (rgb += 1) _ = page.styles.add(page.memory, .{
++                .fg_color = .{ .rgb = @bitCast(rgb) },
++            }) catch break;
++        }
++
++        try s.setAttribute(.italic);
++        try s.startHyperlink("https://example.com/full", "id");
++
++        // There and back, so that the link is also released where it was put.
++        s.cursorAbsolute(0, 0);
++        try testing.expect(s.cursor.page_pin.node != second);
++        try testing.expect(s.cursor.style.flags.italic);
++        for (0..2) |_| {
++            const page = s.cursor.page_pin.node.page();
++            try testing.expectEqualStrings("https://example.com/full", s.cursor.hyperlink.?.uri);
++            try testing.expectEqualStrings("id", s.cursor.hyperlink.?.id.explicit);
++            try testing.expectEqual(1, page.hyperlink_set.refCount(page.memory, s.cursor.hyperlink_id));
++            s.cursorAbsolute(0, 3);
++        }
++
++        s.endHyperlink();
++        try testing.expect(s.cursor.hyperlink == null);
++    }
++}
++
+ test "Screen: scrolling" {
+     const testing = std.testing;
+     const alloc = testing.allocator;

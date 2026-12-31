@@ -35,6 +35,14 @@ type window struct {
 	pending      []pendingCall
 	webViewErr   error
 	webViewFails int // creations that failed
+	// gone tells that the webview's browser process ended (browserExited)
+	// once, committed that the webview has shown a page, which lastURL is
+	// the address of. load is the app's last navigation, whose page is
+	// awaited until it comes, and reloading tells that the next one
+	// started is a reload.
+	gone, committed, awaited, reloading bool
+	lastURL                             string
+	load                                func()
 	// creating is true from the time WebView2 was asked for the controller
 	// until it answered.
 	creating bool
@@ -149,7 +157,18 @@ type window struct {
 	corners   uintptr
 	// effect fades the page itself, where the placement says it does not
 	// show whole, which the clip visual's sub-tree is composed by.
-	effect         uintptr
+	effect uintptr
+	// backVis covers the element with the web view's background color
+	// (webBG, from under WebView2's visuals in webVis) while they have not
+	// grown to a size put_Bounds was given, which they do a composition of
+	// their own later: a 2x2 swap chain backSC of that color, stretched
+	// over the element, on the shared device backDev, cut to the corners
+	// by backCorners as corners cuts webVis (#2870).
+	backVis        uintptr
+	backSC         uintptr
+	backDev        *composition
+	webBG, backBG  uint32
+	backCorners    uintptr
 	shown, focused bool
 	hidden         bool
 	// pageShown is what the window last told WebView2 of its page
@@ -188,12 +207,14 @@ type window struct {
 	// the keyboard is in the menu bar.
 	autoHideMenu, revealed bool
 	inMenu                 bool    // in a menu loop, of the bar or a popup
+	menuDirty              bool    // UpdateMenuItem deferred a menu bar rebuild while inMenu
 	menusHaveKeyboard      bool    // a menu loop keeps the keyboard from the page (takeKeyboardForMenus, or a page that came during it)
 	menuKey                menuKey // the letter that opened popupMenuBar
 
 	programmatic bool
 	loading      bool
 	zoom         float64
+	memoryTarget platform.MemoryTarget
 	userZoom     float64   // on ARM64, the controller's zoom, which the user's Ctrl+wheel sets, under the CSS one (abi_arm64.go); 0 for 1
 	muted        bool      // SetAudioMuted, which setUp applies to a web view made later
 	mutePut      time.Time // when the IsMuted put in flight was made, zero for none
@@ -203,7 +224,8 @@ type window struct {
 	calls        map[int]func(string, error)
 	nextCall     int
 
-	active bool
+	active   bool
+	dragging bool // StartDrag is running Windows's modal move loop (WM_NCLBUTTONDOWN HTCAPTION)
 	// atePageUp is the mouse button release of an activation press
 	// WM_MOUSEACTIVATE ate on a WebView2 page window, held until the
 	// release arrives so it does not land in the page as an orphan mouseup.
@@ -1022,6 +1044,10 @@ func (w *window) message(m uint32, wp, lp uintptr) (uintptr, bool) {
 	case wmExitMenuLoop:
 		w.inMenu = false
 		w.giveKeyboardBack()
+		if w.menuDirty && !w.closed {
+			w.menuDirty = false
+			w.installMenu(w.menu)
+		}
 	case wmMenuChar:
 		if r, ok := w.menuChar(wp, lp); ok {
 			return r, true
@@ -1318,13 +1344,7 @@ func (w *window) cleanup() {
 		w.caption.forget()
 	}
 	w.forgetEdges()
-	if w.controller != 0 {
-		comCall(w.controller, ctlClose)
-		release(w.settings)
-		release(w.webview)
-		release(w.controller)
-		w.controller, w.webview, w.settings = 0, 0, 0
-	}
+	w.releaseWebView()
 	w.b.menus.drop(w.owner)
 	// Windows destroys the menu bar on the window, not one hidden off it.
 	if w.hmenu != 0 && !w.menuShown() {
@@ -1477,6 +1497,9 @@ func (w *window) SetResizable(v bool) {
 		bits |= wsMaximizeBox
 	}
 	w.setStyle(bits, v)
+	if v {
+		w.newEdges()
+	}
 	w.fitStyle()
 	if w.captionless() && w.shadow && w.opts.Flyout == nil {
 		// Without borders, the window needs its frame extended for its
@@ -1813,6 +1836,11 @@ func (w *window) SetBackgroundColor(c platform.Color) {
 			procDeleteObject.Call(w.bgBrush)
 		}
 		w.bgBrush, _, _ = procCreateSolidBrush.Call(uintptr(c.R) | uintptr(c.G)<<8 | uintptr(c.B)<<16)
+	} else {
+		w.webBG = w.webViewBackgroundColor()
+		if refreshBackingFn != nil {
+			refreshBackingFn(w)
+		}
 	}
 	w.withWebView(w.applyWebViewBackground)
 	if w.hwnd != 0 {
@@ -1826,23 +1854,13 @@ func (w *window) SetBackgroundColor(c platform.Color) {
 // A transparent page shows the window's background color behind it, which
 // GDI paints; in a window without a redirection bitmap, the webview does.
 func (w *window) applyWebViewBackground() {
+	w.webBG = w.webViewBackgroundColor()
 	ctl2 := queryInterface(w.controller, &iidICoreWebView2Controller2)
 	if ctl2 == 0 {
 		return
 	}
 	defer release(ctl2)
-	var c uint32 = 0xFFFFFFFF // opaque white: A, R, G, B bytes
-	switch {
-	case w.vibrancy != "":
-		c = 0
-	case w.opts.Transparent && (w.bg == nil || !w.noRedirect):
-		c = 0
-	case w.bg != nil && w.bg.A == 0:
-		c = 0
-	case w.bg != nil:
-		c = 0xFF | uint32(w.bg.R)<<8 | uint32(w.bg.G)<<16 | uint32(w.bg.B)<<24
-	}
-	comCall(ctl2, ctl2PutDefaultBackgroundColor, uintptr(c))
+	comCall(ctl2, ctl2PutDefaultBackgroundColor, uintptr(w.webBG))
 }
 
 func (w *window) SetOpacity(v float64) {
@@ -2068,6 +2086,8 @@ func (w *window) SetAutoHideMenu(v bool) {
 }
 
 func (w *window) StartDrag() {
+	w.dragging = true
+	defer func() { w.dragging = false }()
 	procReleaseCapture.Call()
 	procSendMessageW.Call(w.hwnd, wmNCLButtonDown, htCaption, 0)
 }

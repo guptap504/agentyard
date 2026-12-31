@@ -70,8 +70,8 @@ func SafeToOpen(url string) bool {
 			return false
 		}
 	}
-	scheme, _, ok := strings.Cut(url, ":")
-	if !ok {
+	scheme, rest, ok := strings.Cut(url, ":")
+	if !ok || strings.TrimSpace(rest) == "" {
 		return false
 	}
 	switch strings.ToLower(scheme) {

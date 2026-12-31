@@ -28,6 +28,9 @@ func (ed *editor) applyEnds(edits []Edit, ends func(lineEnds) []string, kind edi
 	if b == nil || ed.o.readOnly || len(edits) == 0 {
 		return false
 	}
+	if kind != editCompose && ed.markedActive {
+		ed.UnmarkText()
+	}
 	before := slices.Clone(ed.sels)
 	b.mu.Lock()
 	if b.version != ed.view.version {
@@ -63,6 +66,13 @@ func (ed *editor) applyEnds(edits []Edit, ends func(lineEnds) []string, kind edi
 		if sels == nil {
 			return false
 		}
+		if kind == editCompose {
+			ed.sels = mergeSels(sels)
+			ed.reveal = max(ed.reveal, revealFit)
+			ed.keepScrollX = false
+			ed.blinkAgain = true
+			return true
+		}
 		ed.setSels(mergeSels(sels), revealFit)
 		return true
 	}
@@ -74,6 +84,20 @@ func (ed *editor) applyEnds(edits []Edit, ends func(lineEnds) []string, kind edi
 	var sels []sel
 	if after != nil {
 		sels = after(move)
+	}
+	if cc := &ed.complete; kind == editDeleting && cc.open() {
+		// Check the deletion before sync moves the start of the prefix.
+		for _, c := range changes {
+			if c.oldStart >= cc.caret || c.oldEnd < cc.caret {
+				continue
+			}
+			if c.oldStart < cc.at || c.oldStart == cc.at && !cc.emptyOK {
+				cc.close()
+			} else {
+				cc.filter(ed.slice(cc.at, c.oldStart))
+			}
+			break
+		}
 	}
 	ed.sync()
 	if sels != nil {
@@ -120,14 +144,21 @@ func followSels(b *Buffer, sels []sel, made uint64, madeText rope.Text, to uint6
 // replaceEach replaces each selection with the text of fn and puts the
 // caret after it, or selects it.
 func (ed *editor) replaceEach(kind editKind, selectInserted bool, fn func(i int, s sel) string) bool {
-	edits := make([]Edit, len(ed.sels))
-	texts := make([]string, len(ed.sels))
-	for i, s := range ed.sels {
+	return ed.replaceSels(ed.sels, kind, selectInserted, fn)
+}
+
+// replaceSels replaces each selection in sels with the text of fn and
+// puts the caret after it, or selects it, without changing ed.sels
+// before apply.
+func (ed *editor) replaceSels(sels []sel, kind editKind, selectInserted bool, fn func(i int, s sel) string) bool {
+	edits := make([]Edit, len(sels))
+	texts := make([]string, len(sels))
+	for i, s := range sels {
 		// As the buffer takes it, for the caret to go after what went in.
 		texts[i] = lf(fn(i, s))
 		edits[i] = Edit{Start: s.start(), End: s.end(), Text: texts[i]}
 	}
-	sels := slices.Clone(ed.sels)
+	sels = slices.Clone(sels)
 	return ed.apply(edits, kind, func(move func(int, bias) int) []sel {
 		delta := 0
 		for i := range sels {
@@ -258,11 +289,16 @@ func (ed *editor) autoPair(t string) bool {
 	}
 	if allOver {
 		sels := slices.Clone(ed.sels)
+		stepped := make(map[int]bool, len(sels))
 		for i := range sels {
+			stepped[sels[i].head] = true
 			sels[i].collapse(sels[i].head + len(t))
 		}
-		ed.autoclosed = slices.DeleteFunc(ed.autoclosed, func(a autoclose) bool { return a.close == t && closers[a.at] })
+		ed.autoclosed = slices.DeleteFunc(ed.autoclosed, func(a autoclose) bool { return a.close == t && stepped[a.at] })
 		ed.sels = sels
+		if b := ed.buf(); b != nil {
+			b.setSelectionsAfter(ed, slices.Clone(ed.sels))
+		}
 		ed.reveal = max(ed.reveal, revealFit)
 		ed.keepScrollX = false
 		return true
@@ -300,6 +336,12 @@ func (ed *editor) autoPair(t string) bool {
 			return sels
 		})
 	}
+	// Markdown fenced code block auto-pairing & consecutive backtick handling.
+	if t == "`" && isMarkdownAutoPairLang(l) {
+		if handled, paired := ed.autoPairMarkdownBacktick(pair); handled {
+			return paired
+		}
+	}
 	// Close it, where what follows allows: the end of the line,
 	// whitespace or a closing bracket, and not inside a string or a
 	// comment for quotes.
@@ -328,6 +370,9 @@ func (ed *editor) autoPair(t string) bool {
 		s := &ed.sels[i]
 		s.collapse(s.head - len(pair.Close))
 		ed.autoclosed = append(ed.autoclosed, autoclose{sel: s.id, at: s.head, close: pair.Close})
+	}
+	if b := ed.buf(); b != nil {
+		b.setSelectionsAfter(ed, slices.Clone(ed.sels))
 	}
 	ed.afterTyping(t)
 	return true
@@ -362,6 +407,31 @@ func (ed *editor) tokenAt(off int) TokenKind {
 	return kindAt(l.toks, max(off-l.start-1, 0))
 }
 
+// commentSpanStart returns the start byte offset of the contiguous
+// TokenComment run in toks holding byte i, or ok=false if byte i is not
+// a comment.
+func commentSpanStart(toks []Token, i int) (int, bool) {
+	from := 0
+	for k, t := range toks {
+		if i < t.End {
+			if t.Kind != TokenComment {
+				return 0, false
+			}
+			start := from
+			for j := k - 1; j >= 0 && toks[j].Kind == TokenComment; j-- {
+				if j == 0 {
+					start = 0
+				} else {
+					start = toks[j-1].End
+				}
+			}
+			return start, true
+		}
+		from = t.End
+	}
+	return 0, false
+}
+
 // inLineComment reports whether off is inside a line comment, rather than
 // a block comment or a string that happens to hold the line comment's
 // marker, and where in its line the comment's marker is.
@@ -375,29 +445,57 @@ func (ed *editor) inLineComment(off int) (int, bool) {
 	line := v.text.LineOf(off)
 	start := v.text.LineStart(line)
 	text := v.text.Line(line)
-	if kindAt(v.lineTokens(line, text), max(off-start-1, 0)) != TokenComment {
+	col := max(0, min(off-start, len(text)))
+	if col == 0 {
 		return 0, false
 	}
-	before := text[:max(0, min(off-start, len(text)))]
-	marker := strings.LastIndex(before, l.LineComment)
-	if marker < 0 || l.BlockComment[0] != "" && strings.HasPrefix(text[marker:], l.BlockComment[0]) {
+	spanStart, ok := commentSpanStart(v.lineTokens(line, text), col-1)
+	if !ok {
 		return 0, false
 	}
-	// The prefix before a real line comment ends in code. Tokenizing it
-	// from the state the line starts in tells a marker inside a multiline
-	// string or block comment from one that starts a line comment.
-	var state uint64
-	if h, ok := v.hl.(*tokenHighlighter); ok {
-		state, _ = h.stateOf(line)
+	before := text[:col]
+	if h, ok := v.hl.(*tokenHighlighter); ok && h.t != nil {
+		// The prefix before a real line comment ends in code. Tokenizing it
+		// with the highlighter's own tokenizer from the state the line starts
+		// in tells a marker inside a multiline string or block comment from
+		// one that starts a line comment, even when l.Tokenizer is a
+		// HighlighterFunc returning NewTokenHighlighter.
+		state, _ := h.stateOf(line)
+		for at := spanStart; at <= len(before)-len(l.LineComment); {
+			rel := strings.Index(before[at:], l.LineComment)
+			if rel < 0 {
+				return 0, false
+			}
+			marker := at + rel
+			at = marker + 1
+			if l.BlockComment[0] != "" && strings.HasPrefix(text[marker:], l.BlockComment[0]) {
+				continue
+			}
+			var end uint64
+			v.tokScratch, end = h.t.Tokenize(text[:marker], state, v.tokScratch[:0])
+			if end == 0 {
+				return marker, true
+			}
+		}
+		return 0, false
 	}
-	var end uint64
-	v.tokScratch, end = l.Tokenizer.Tokenize(text[:marker], state, v.tokScratch[:0])
-	return marker, end == 0
+	// Custom highlighters don't expose a line tokenizer or state, so check
+	// whether the comment span itself begins with the line comment marker.
+	if spanStart+len(l.LineComment) > col {
+		return 0, false
+	}
+	if !strings.HasPrefix(text[spanStart:], l.LineComment) {
+		return 0, false
+	}
+	if l.BlockComment[0] != "" && strings.HasPrefix(text[spanStart:], l.BlockComment[0]) {
+		return 0, false
+	}
+	return spanStart, true
 }
 
 // afterTyping asks for completions as a word is typed.
 func (ed *editor) afterTyping(t string) {
-	if ed.o.onCompletion == nil {
+	if ed.o.onCompletion == nil && !ed.complete.shown {
 		return
 	}
 	r, _ := utf8.DecodeRuneInString(t)
@@ -446,6 +544,9 @@ func (ed *editor) undo(redo bool) bool {
 	b.mu.Unlock()
 	if !ok {
 		return false
+	}
+	if ed.markedActive {
+		ed.UnmarkText()
 	}
 	ed.sync()
 	if sels != nil {
@@ -597,6 +698,7 @@ func (ed *editor) backspace() bool {
 	r := &ed.view.text
 	tab := ed.tabSize()
 	var edits []Edit
+	var fenceUpdates []fenceBackspace
 	for _, s := range ed.sels {
 		if !s.empty() {
 			edits = append(edits, Edit{Start: s.start(), End: s.end()})
@@ -623,16 +725,33 @@ func (ed *editor) backspace() bool {
 		// goes together, as Zed's.
 		if l := ed.language(); l != nil && ed.o.autoClose && head == s.head {
 			prev := r.Slice(start, head)
+			matched := false
 			for _, p := range l.AutoClose {
 				if p.Open == prev && r.Slice(head, head+len(p.Close)) == p.Close && ed.autoclosedAt(head, p.Close) {
 					end = head + len(p.Close)
+					matched = true
 					break
+				}
+			}
+			if !matched && prev == "`" && isMarkdownAutoPairLang(l) {
+				if closeStr, n, ok := ed.markdownAutoFenceAt(head); ok {
+					if n == 3 {
+						end = head + len(closeStr)
+						fenceUpdates = append(fenceUpdates, fenceBackspace{selID: s.id, oldClose: closeStr})
+					} else {
+						edits = append(edits, Edit{Start: head + len(closeStr) - 1, End: head + len(closeStr)})
+						fenceUpdates = append(fenceUpdates, fenceBackspace{selID: s.id, oldClose: closeStr, newClose: closeStr[:len(closeStr)-1]})
+					}
 				}
 			}
 		}
 		edits = append(edits, Edit{Start: start, End: end})
 	}
-	return ed.apply(ed.mergeDeletes(edits), editDeleting, nil)
+	ok := ed.apply(ed.mergeDeletes(edits), editDeleting, nil)
+	if ok && len(fenceUpdates) > 0 {
+		ed.updateAutoclosedMarkdownFences(fenceUpdates)
+	}
+	return ok
 }
 
 // newline breaks the line at each caret, indenting the new line as the
@@ -656,11 +775,24 @@ func (ed *editor) newline() bool {
 		// "if x { // a|b", keeps its rest commented at the indent the code
 		// goes on at; at the line's end, Return stays a plain newline.
 		l := ed.language()
-		lineComment := l != nil && l.LineComment != "" && strings.HasPrefix(strings.TrimLeft(before, " \t"), l.LineComment)
 		hasFollowingText := strings.TrimSpace(after) != ""
-		trailing, marker := false, 0
-		if !lineComment && hasFollowingText {
-			marker, trailing = ed.inLineComment(s.start())
+		lineComment, trailing, marker := false, false, 0
+		if l != nil && l.LineComment != "" {
+			trimmed := strings.TrimLeft(before, " \t")
+			atLineStart := strings.HasPrefix(trimmed, l.LineComment) &&
+				(l.BlockComment[0] == "" || !strings.HasPrefix(trimmed, l.BlockComment[0]))
+			if l.Tokenizer == nil {
+				lineComment = atLineStart
+			} else if atLineStart || hasFollowingText {
+				if m, ok := ed.inLineComment(s.start()); ok {
+					marker = m
+					if atLineStart && marker == len(before)-len(trimmed) {
+						lineComment = true
+					} else if hasFollowingText {
+						trailing = true
+					}
+				}
+			}
 		}
 		next := indent
 		var levels int
@@ -706,7 +838,7 @@ func (ed *editor) newline() bool {
 		edits = append(edits, Edit{Start: start, End: s.end(), Text: texts[i]})
 	}
 	sels := slices.Clone(ed.sels)
-	return ed.apply(edits, editOther, func(move func(int, bias) int) []sel {
+	ok := ed.apply(edits, editOther, func(move func(int, bias) int) []sel {
 		delta := 0
 		for i := range sels {
 			e := edits[i]
@@ -716,6 +848,10 @@ func (ed *editor) newline() bool {
 		}
 		return sels
 	})
+	if ok {
+		ed.dropAutoclosedMarkdownFences()
+	}
+	return ok
 }
 
 // indentAfter returns how many levels more than its line a line Return

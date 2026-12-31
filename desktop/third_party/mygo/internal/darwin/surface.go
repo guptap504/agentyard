@@ -136,7 +136,8 @@ type surface struct {
 	w        *window
 	view     id
 	tracking id
-	link     id // CADisplayLink (macOS 14), nil before
+	link     id             // CADisplayLink (macOS 14), nil before
+	bgLink   *bgDisplayLink // non-nil when link runs on bgLinks' background RunLoop
 	// The display link runs while frames follow each other (linkRunning),
 	// and due is whether its next tick draws one. Without a display link,
 	// a timer paces frames at the display's rate: timing is true while
@@ -164,6 +165,13 @@ type surface struct {
 	inside    bool
 	swipe     swipeTrack
 	gesture   scrollGesture
+	// inFullScreen tells that the last frame drew in full screen.
+	inFullScreen bool
+	// fullScreenFrame is set while frameNow draws a window's first frame
+	// on its way into or out of full screen, so Occluded does not hold the
+	// frame AppKit snapshots for the transition animation while
+	// occlusionState still reports the window out of sight.
+	fullScreenFrame bool
 	// capture gives the content every key pressed first (CaptureKeys).
 	capture bool
 	// secondaryClick is set while the primary button is down for a secondary
@@ -310,14 +318,108 @@ func (s *surface) CaptureKeys(on bool) {
 // newLink makes the surface's display link, paused, at the rate the
 // content asked for (SetFrameRate).
 func (s *surface) newLink() {
-	s.link = retain(send(s.view, "displayLinkWithTarget:selector:", uintptr(s.view), uintptr(sel("mygoTick:"))))
-	send(s.link, "setPaused:", 1)
-	send(s.link, "addToRunLoop:forMode:", uintptr(send(class("NSRunLoop"), "mainRunLoop")), kCFRunLoopCommonModes)
+	if screen := s.secondaryHighRefreshScreen(); screen != 0 {
+		bgLinks.start()
+		target := alloc("MyGoBgLinkTarget")
+		if link := retain(send(screen, "displayLinkWithTarget:selector:", uintptr(target), uintptr(sel("mygoBgTick:")))); link != 0 {
+			send(link, "setPaused:", 1)
+			bl := &bgDisplayLink{
+				s:      s,
+				link:   link,
+				target: target,
+				post:   s.w.b.post,
+			}
+			bl.deliverFn = bl.deliver
+			bgLinks.mu.Lock()
+			bgLinks.byTarget[target] = bl
+			bgLinks.mu.Unlock()
+			bgLinks.do(func() {
+				if !bl.dead {
+					send(bl.link, "addToRunLoop:forMode:", uintptr(bgLinks.nsRL), kCFRunLoopCommonModes)
+				}
+			})
+			s.link = link
+			s.bgLink = bl
+		} else {
+			release(target)
+		}
+	}
+	if s.link == 0 {
+		s.link = retain(send(s.view, "displayLinkWithTarget:selector:", uintptr(s.view), uintptr(sel("mygoTick:"))))
+		send(s.link, "setPaused:", 1)
+		send(s.link, "addToRunLoop:forMode:", uintptr(send(class("NSRunLoop"), "mainRunLoop")), kCFRunLoopCommonModes)
+	}
 	s.linkRunning = false
 	s.links++
 	if s.fps > 0 {
 		s.SetFrameRate(s.fps)
 	}
+}
+
+// releaseLink invalidates and releases the surface's current display link.
+func (s *surface) releaseLink() {
+	if s.bgLink != nil {
+		bl := s.bgLink
+		s.bgLink = nil
+		s.link = 0
+		s.linkRunning = false
+		bgLinks.do(bl.invalidate)
+		return
+	}
+	if s.link != 0 {
+		send(s.link, "invalidate")
+		release(s.link)
+		s.link = 0
+		s.linkRunning = false
+	}
+}
+
+// setLinkPaused pauses or unpauses the surface's current display link.
+func (s *surface) setLinkPaused(paused bool) {
+	if s.bgLink != nil {
+		bl := s.bgLink
+		if bl.link == 0 {
+			return
+		}
+		p := boolArg(paused)
+		bgLinks.do(func() {
+			if !bl.dead {
+				send(bl.link, "setPaused:", p)
+			}
+		})
+		return
+	}
+	if s.link != 0 {
+		send(s.link, "setPaused:", boolArg(paused))
+	}
+}
+
+// tick handles a display link tick on the main thread.
+func (s *surface) tick() {
+	if !s.due && !s.deferred {
+		// No frame was asked for since the last refresh, nor
+		// does the content wait to draw the last one.
+		s.linkRunning = false
+		s.setLinkPaused(true)
+		return
+	}
+	s.due = false
+	if s.view != 0 && sendBool(send(s.view, "layer"), "needsDisplay") {
+		// AppKit displays the view in this pass, as after a
+		// resize (the view's needsDisplay tells nothing): the
+		// frame shows with the window's changes then.
+		return
+	}
+	if s.view != 0 && s.presentsWithTransaction() {
+		// The last frame, as a resize's, keeps its drawable
+		// until the transaction commits, which this thread
+		// does once it is done here: a frame waiting for a
+		// drawable now could wait until nextDrawable gives up,
+		// a second later. A tick comes right behind such a
+		// frame most often on displays of high refresh rates.
+		flushTransaction()
+	}
+	s.frameNow(true)
 }
 
 // relink makes the surface's display link anew, as the window shows
@@ -335,8 +437,7 @@ func (s *surface) relink() {
 		return
 	}
 	running := s.linkRunning
-	send(s.link, "invalidate")
-	release(s.link)
+	s.releaseLink()
 	withPool(s.newLink)
 	if running {
 		s.RequestFrame()
@@ -346,11 +447,7 @@ func (s *surface) relink() {
 func (s *surface) destroy() {
 	s.setASCIIInput(false)
 	s.CancelDataDrag()
-	if s.link != 0 {
-		send(s.link, "invalidate")
-		release(s.link)
-		s.link = 0
-	}
+	s.releaseLink()
 	s.destroyAccess()
 	for _, v := range s.glass {
 		send(v, "removeFromSuperview")
@@ -523,7 +620,7 @@ func (s *surface) RequestFrame() {
 			// than pausing after each, which costs a call to the window
 			// server.
 			s.due, s.linkRunning = true, true
-			send(s.link, "setPaused:", 0)
+			s.setLinkPaused(false)
 		}
 		return
 	}
@@ -627,6 +724,15 @@ func (s *surface) SetFrameRate(fps float64) {
 		f := float32(fps)
 		r = caFrameRateRange{Minimum: f, Maximum: f, Preferred: f}
 	}
+	if s.bgLink != nil {
+		bl := s.bgLink
+		bgLinks.do(func() {
+			if !bl.dead {
+				msgSetRateRange(bl.link, sel("setPreferredFrameRateRange:"), r)
+			}
+		})
+		return
+	}
 	msgSetRateRange(s.link, sel("setPreferredFrameRateRange:"), r)
 }
 
@@ -652,10 +758,21 @@ func (s *surface) FrameNow() {
 func (s *surface) frameNow(paced bool) {
 	s.resized = false
 	s.framePass = caPass
+	fullScreen := s.w.hasStyle(styleFullScreen)
+	if fullScreen != s.inFullScreen {
+		s.inFullScreen = fullScreen
+		prev := s.fullScreenFrame
+		s.fullScreenFrame = true
+		defer func() { s.fullScreenFrame = prev }()
+	}
 	armPass()
 	s.lastFrame = time.Now()
 	s.deferred = s.send(platform.SurfaceEvent{Kind: platform.SurfaceFrame, Paced: paced}) && paced
 }
+
+// flushTransaction commits Core Animation's transaction now, rather than at
+// the end of the run loop's pass; tests replace it.
+var flushTransaction = func() { send(class("CATransaction"), "flush") }
 
 // presentsWithTransaction reports whether the GPU renderer's CAMetalLayer
 // presents with Core Animation's transaction (internal/gpu/metal), as it
@@ -684,10 +801,19 @@ func (s *surface) metalLayer() id {
 func (s *surface) Occluded() bool { return !s.visible() }
 
 // visible reports whether some of the window shows on screen: none since
-// Hide ordered it out (orderedOut), before AppKit tells so.
+// Hide ordered it out (orderedOut), before AppKit tells so. While
+// frameNow draws a window's first frame into or out of full screen
+// (fullScreenFrame), AppKit is taking the picture it animates even if
+// occlusionState still reports the window out of sight.
 func (s *surface) visible() bool {
+	if s.w.orderedOut {
+		return false
+	}
+	if s.fullScreenFrame {
+		return true
+	}
 	const occlusionStateVisible = 1 << 1
-	return !s.w.orderedOut && sendInt(s.w.win, "occlusionState")&occlusionStateVisible != 0
+	return sendInt(s.w.win, "occlusionState")&occlusionStateVisible != 0
 }
 
 // refresh returns the time between two refreshes of the window's display.
@@ -1059,13 +1185,13 @@ func swipeBack(deltaX float64) (back, ok bool) {
 
 func (s *surface) mouse(kind platform.SurfaceEventKind, ev id, button int) {
 	x, y := s.location(ev)
-	pointer, pressure := mouseDevice(ev)
+	pointer, pressure, pressureKnown := mouseDevice(ev)
 	var tiltX, tiltY, twist int
 	if pointer == platform.PointerPen && int16(sendInt(ev, "subtype")) == 1 {
 		tiltX, tiltY, twist = tabletAngles(ev)
 	}
 	s.send(platform.SurfaceEvent{Kind: kind, X: x, Y: y, Button: button, Clicks: sendInt(ev, "clickCount"), Mods: eventMods(ev),
-		Pointer: pointer, Pressure: pressure, Time: msgFloat(ev, sel("timestamp")) * 1000, TiltX: tiltX, TiltY: tiltY, Twist: twist})
+		Pointer: pointer, Pressure: pressure, PressureKnown: pressureKnown, Time: msgFloat(ev, sel("timestamp")) * 1000, TiltX: tiltX, TiltY: tiltY, Twist: twist})
 }
 
 // tabletAngles returns the pen's angles of an event with a tablet's
@@ -1098,17 +1224,17 @@ func normalizeTwist(degrees float64) int {
 // A mouse's pressure, 1 while a button is down, and a Force Touch
 // trackpad's, are left out: the content gives
 // devices without pressure Pointer Events' 0.5.
-func mouseDevice(ev id) (platform.PointerKind, float64) {
+func mouseDevice(ev id) (platform.PointerKind, float64, bool) {
 	switch int16(sendInt(ev, "subtype")) {
 	case 1: // NSEventSubtypeTabletPoint
-		return platform.PointerPen, float64(msgFloat32(ev, sel("pressure")))
+		return platform.PointerPen, float64(msgFloat32(ev, sel("pressure"))), true
 	case 2: // NSEventSubtypeTabletProximity
-		return platform.PointerPen, 0
+		return platform.PointerPen, 0, false
 	}
 	// NSEventSubtypeTouch also marks indirect trackpad mouse events. They
 	// must retain mouse semantics: touch input waits for a long press and
 	// turns ordinary dragging into scrolling instead of text selection.
-	return platform.PointerMouse, 0
+	return platform.PointerMouse, 0, false
 }
 
 // tabletPoint sends a tablet's pen pressing harder or softer between its
@@ -1121,7 +1247,7 @@ func (s *surface) tabletPoint(ev id) {
 	pressure := float64(msgFloat32(ev, sel("pressure")))
 	tiltX, tiltY, twist := tabletAngles(ev)
 	s.send(platform.SurfaceEvent{Kind: platform.PointerMove, X: local.X, Y: local.Y, Mods: eventMods(ev), Pointer: platform.PointerPen,
-		Pressure: pressure, Time: msgFloat(ev, sel("timestamp")) * 1000, TiltX: tiltX, TiltY: tiltY, Twist: twist})
+		Pressure: pressure, PressureKnown: true, Time: msgFloat(ev, sel("timestamp")) * 1000, TiltX: tiltX, TiltY: tiltY, Twist: twist})
 }
 
 // macKeys maps virtual key codes that do not type a character.
@@ -1488,13 +1614,23 @@ func registerSurfaceClass() {
 			// that changed the layer, as the first after an idle while.
 			// Drawn from the display link's tick, it shows.
 			//
+			// The first frame of a window on its way into full screen or out
+			// of it draws at once, unless one drew in this pass: AppKit takes
+			// the picture of the window it animates right after it resized
+			// it, before the next refresh. The last frame, that of the size
+			// before, is presented with the transaction when it was the first
+			// of that size and the content did not change since: the picture
+			// showed it, stretched to the new size, and the content jumped to
+			// its own as the animation ended.
+			//
 			// A frame for a new size after one presented at once, as
 			// those of the display link's ticks are, draws at once, or the
 			// layer would stretch the last one meanwhile. A window in a
 			// live resize, as zooming animates it, displays the view for
 			// each of its sizes within one pass of the run loop,
 			// committing each: those frames draw at once too.
-			if send(self, "inLiveResize") == 0 && (s.resized && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
+			onTheWay := s.inFullScreen != s.w.hasStyle(styleFullScreen) && s.framePass != caPass
+			if send(self, "inLiveResize") == 0 && (s.resized && !onTheWay && s.presentsWithTransaction() || !s.resized && s.framePass == caPass) {
 				s.lastFrame = time.Now()
 				s.RequestFrame()
 				return
@@ -1503,23 +1639,11 @@ func registerSurfaceClass() {
 		}),
 		method("mygoTick:", func(self id, _ objc.SEL, link id) {
 			s := b().surfaceOf(self)
-			if s == nil || !s.due && !s.deferred {
-				// No frame was asked for since the last refresh, nor
-				// does the content wait to draw the last one.
+			if s == nil || s.link != link {
 				send(link, "setPaused:", 1)
-				if s != nil {
-					s.linkRunning = false
-				}
 				return
 			}
-			s.due = false
-			if sendBool(send(self, "layer"), "needsDisplay") {
-				// AppKit displays the view in this pass, as after a
-				// resize (the view's needsDisplay tells nothing): the
-				// frame shows with the window's changes then.
-				return
-			}
-			s.frameNow(true)
+			s.tick()
 		}),
 		method("mygoTimer:", func(self id, _ objc.SEL, timer id) {
 			// A closed window's view lives until its timer fires.
@@ -1630,59 +1754,8 @@ func registerSurfaceClass() {
 			if s == nil {
 				return
 			}
-			mods := eventMods(ev)
-			text := s.input.Active && mods&(platform.ModSuper|platform.ModCtrl) == 0
-			ime := text && !s.input.NoInputMethod
-			// A key typed while the input method composes is the input
-			// method's, as Enter choosing a candidate or Escape giving the
-			// composition up, as GTK's and IMM32's filtering keeps them on
-			// Linux and Windows, unless the input method passes it on
-			// (doCommandBySelector:). So is Backspace while an input
-			// method is on: the Korean one composes without marked text,
-			// replacing the syllable before the caret, and takes a jamo
-			// back with Backspace the same way (한 → 하).
-			handled := false
-			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: mods, Repeat: sendBool(ev, "isARepeat"), Handled: &handled}
-			withheld := ime && (s.hasMarkedText() || key.Key == platform.KeyBackspace)
-			if !withheld {
-				s.send(key)
-			}
-			// A key a handler acted on, as an editor's shortcut, types
-			// nothing as well, as AppKit's views leave interpretKeyEvents:
-			// the keys they handle: else Option+Shift+F both runs its
-			// shortcut and types Ï. A text input keeping a key to type it
-			// takes it too, but its text comes from the input method.
-			if handled {
-				return
-			}
-			// Input methods see the key while a text input has the focus;
-			// they answer with insertText: or setMarkedText:.
-			// A held key's repeats type it again where there is no text
-			// for press and hold's accents to replace, as a terminal's
-			// input, which takes text itself (no Client): the accents
-			// menu, holding the repeats back, would type nothing there.
-			if ime && s.input.Client == nil && sendBool(ev, "isARepeat") && !withheld {
-				if t := typedChars(stringOf(send(ev, "characters"))); t != "" {
-					s.insertText(t, nsRange{Location: nsNotFound})
-				}
-			} else if ime {
-				s.keyDown = true
-				if withheld {
-					s.withheld = &key
-				}
-				interpretKeys(self, ev)
-				s.keyDown, s.withheld = false, nil
-				if s.refused {
-					s.refused = false
-					s.discardComposition()
-				}
-			} else if text {
-				// Input methods off: the key types the characters of the
-				// layout, as winit's keys do without them.
-				if t := typedChars(stringOf(send(ev, "characters"))); t != "" {
-					s.insertText(t, nsRange{Location: nsNotFound})
-				}
-			}
+			key := platform.SurfaceEvent{Kind: platform.KeyPressed, Key: eventKey(ev), PhysicalKey: physicalKey(ev), Code: eventKeyCode(ev), Mods: eventMods(ev), Repeat: sendBool(ev, "isARepeat")}
+			s.handleKeyDown(self, ev, key, func() string { return stringOf(send(ev, "characters")) })
 		}),
 		method("keyUp:", func(self id, _ objc.SEL, ev id) {
 			if s := b().surfaceOf(self); s != nil {
@@ -1817,6 +1890,71 @@ func registerSurfaceClass() {
 			s.send(key)
 		}),
 	}...))
+}
+
+// handleKeyDown processes a keyDown: event for the surface view, routing the
+// key to the content and then to the input method (or raw typing) when a text
+// input is active and the key was not consumed.
+func (s *surface) handleKeyDown(self, ev id, key platform.SurfaceEvent, chars func() string) {
+	mods := key.Mods
+	text := s.input.Active && mods&(platform.ModSuper|platform.ModCtrl) == 0
+	ime := text && !s.input.NoInputMethod
+	// A key typed while the input method composes is the input
+	// method's, as Enter choosing a candidate or Escape giving the
+	// composition up, as GTK's and IMM32's filtering keeps them on
+	// Linux and Windows, unless the input method passes it on
+	// (doCommandBySelector:). So is Backspace while an input
+	// method is on: the Korean one composes without marked text,
+	// replacing the syllable before the caret, and takes a jamo
+	// back with Backspace the same way (한 → 하).
+	handled := false
+	key.Handled = &handled
+	withheld := ime && (s.hasMarkedText() || key.Key == platform.KeyBackspace)
+	if !withheld {
+		s.send(key)
+	}
+	// A key a handler acted on, as an editor's shortcut, types
+	// nothing as well, as AppKit's views leave interpretKeyEvents:
+	// the keys they handle: else Option+Shift+F both runs its
+	// shortcut and types Ï. A text input keeping a key to type it
+	// takes it too, but its text comes from the input method.
+	if handled || s.w.closed {
+		return
+	}
+	// A key handler may have moved focus into or out of a text input:
+	// re-read the input state so the first character typed into a newly
+	// focused field reaches the input method (or raw typing), and a field
+	// that just lost focus does not receive it (#4954).
+	text = s.input.Active && mods&(platform.ModSuper|platform.ModCtrl) == 0
+	ime = text && !s.input.NoInputMethod
+	// Input methods see the key while a text input has the focus;
+	// they answer with insertText: or setMarkedText:.
+	// A held key's repeats type it again where there is no text
+	// for press and hold's accents to replace, as a terminal's
+	// input, which takes text itself (no Client): the accents
+	// menu, holding the repeats back, would type nothing there.
+	if ime && s.input.Client == nil && key.Repeat && !withheld {
+		if t := typedChars(chars()); t != "" {
+			s.insertText(t, nsRange{Location: nsNotFound})
+		}
+	} else if ime {
+		s.keyDown = true
+		if withheld {
+			s.withheld = &key
+		}
+		interpretKeys(self, ev)
+		s.keyDown, s.withheld = false, nil
+		if s.refused {
+			s.refused = false
+			s.discardComposition()
+		}
+	} else if text {
+		// Input methods off: the key types the characters of the
+		// layout, as winit's keys do without them.
+		if t := typedChars(chars()); t != "" {
+			s.insertText(t, nsRange{Location: nsNotFound})
+		}
+	}
 }
 
 // dragPoint returns where a drag is, in the view's coordinates.

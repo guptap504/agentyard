@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/gridlayout"
@@ -204,8 +205,8 @@ type inspector struct {
 }
 
 // attachInspector gives a window whose developer tools are on its
-// inspector, and reports signals read outside bindings and written in
-// owned scopes.
+// inspector, and reports signals read outside bindings, written in owned
+// scopes and used off the main thread.
 func attachInspector(h *windowHost) {
 	if !h.conn.DevTools {
 		return
@@ -226,6 +227,11 @@ func attachInspector(h *windowHost) {
 	}
 	if reactive.DisposedDepended == nil {
 		reactive.DisposedDepended = inspectDisposedDepended
+	}
+	if reactive.UsedOffMain == nil && runtime.GOOS != "js" {
+		// Not in browsers, whose one thread runs a goroutine only while
+		// the main one waits, never in the middle of the graph's work.
+		reactive.UsedOffMain = inspectOffMain
 	}
 	if reportStatic == nil {
 		reportStatic = inspectStatic
@@ -1101,6 +1107,57 @@ func inspectOwnedWrite() {
 	u.seen[at]++
 }
 
+// inspOffMain are the places that used signals on goroutines of their own,
+// once windows showed: each once, in order. Those goroutines add to it.
+var inspOffMain struct {
+	sync.Mutex
+	seen  map[inspOffMainUse]bool
+	order []inspOffMainUse
+}
+
+type inspOffMainUse struct {
+	at    string
+	write bool
+}
+
+func (u inspOffMainUse) String() string {
+	if u.write {
+		return "A signal is written on a goroutine at " + u.at + ": signals belong to the main thread, and the app may panic later, anywhere in MyGo."
+	}
+	return "A signal is read on a goroutine at " + u.at + ": signals belong to the main thread, and the app may panic later, anywhere in MyGo."
+}
+
+// inspectOffMain reports whether a signal is used on another goroutine
+// than the main one, and notes, and logs once, where.
+func inspectOffMain(write bool) bool {
+	h := windowsMain.Load()
+	if h == nil || h.isMain() {
+		return false
+	}
+	at := untrackedAt()
+	if at == "" {
+		return true
+	}
+	x := inspOffMainUse{at, write}
+	u := &inspOffMain
+	u.Lock()
+	defer u.Unlock()
+	if u.seen[x] {
+		return true
+	}
+	if u.seen == nil {
+		u.seen = map[inspOffMainUse]bool{}
+	}
+	u.seen[x] = true
+	u.order = append(u.order, x)
+	if write {
+		log.Printf("mygo: %s writes a signal on a goroutine: signals belong to the main thread, and the app may panic later, anywhere in MyGo (write it in Context.Post, or in Window.Update outside a view)", at)
+	} else {
+		log.Printf("mygo: %s reads a signal on a goroutine: signals belong to the main thread, and the app may panic later, anywhere in MyGo (read it before the goroutine starts, or in Context.Post)", at)
+	}
+	return true
+}
+
 // inspStatic are the places that made a Watch or Effect reading no
 // signal, in windows: each once, in order.
 var inspStatic struct {
@@ -1184,6 +1241,11 @@ func (in *inspector) listIssues() []string {
 			out = append(out, s)
 		}
 	}
+	inspOffMain.Lock()
+	for _, u := range inspOffMain.order {
+		out = append(out, u.String())
+	}
+	inspOffMain.Unlock()
 	for _, at := range inspStatic.order {
 		if s := "A Watch or Effect made at " + at + " read no signal in its first run: it depends on nothing, so it never runs again."; !slices.Contains(out, s) {
 			out = append(out, s)

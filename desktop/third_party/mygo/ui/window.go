@@ -121,6 +121,14 @@ var newGPU = newGPURenderer
 // thread, after GTK's own, and the device off it (#2965).
 var prepareGPU func(s platform.Surface, ready func()) bool
 
+// dropPreparedGPU, where the platform has prepareGPU, gives back the
+// device it made that no renderer took: a window that drew in memory
+// while one was made, and none came since, holds it alive otherwise, and
+// with it what the driver keeps. A renderer made after it draws on a
+// device made again, off the main thread (prepareGPU). Windows and Linux
+// set it.
+var dropPreparedGPU func()
+
 // AttachContent connects the content to a window; package mygo calls it.
 func (v *Content) AttachContent(conn *surface.Conn) {
 	surface.Current = currentConn
@@ -131,11 +139,15 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	h.e = e
 	conn.Event = h.event
 	conn.ThemeChanged = func() {
-		e.guard(func() { // (agentyard)
-			h.uiFont()
-			h.preferences()
-			e.systemTheme()
-		})
+		h.uiFont()
+		// The text system is every window's: the first told of a new font
+		// changes it, and all lay out their text anew.
+		if gen := e.text.Generation(); gen != h.textGen {
+			h.textGen = gen
+			e.shapeAnew()
+		}
+		h.preferences()
+		e.systemTheme()
 	}
 	conn.Changed = func() {
 		h.direction()
@@ -143,16 +155,16 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	}
 	conn.Handle = e.handle
 	conn.LocaleChanged = func() {
-		e.guard(func() { e.setLanguage(h.locale()) }) // (agentyard)
+		e.setLanguage(h.locale())
 		if fn := e.localeChanged; fn != nil {
 			e.handle(fn)
 		}
 		if fn := e.regionChanged; fn != nil {
-			e.guard(fn) // (agentyard)
+			fn()
 		}
 		h.direction()
 	}
-	conn.ActiveChanged = func() { e.guard(h.activeChanged) } // (agentyard)
+	conn.ActiveChanged = h.activeChanged
 	conn.Capture = h.capture
 	conn.Detach = h.detach
 	if enableAccessibility != nil {
@@ -167,7 +179,9 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	h.preferences()
 	h.activeChanged()
 	e.text.SetLanguage(h.locale())
+	h.textGen = e.text.Generation()
 	h.direction()
+	h.watchFonts()
 	go text.Shared().Preload()
 	if h.preparesGPU() {
 		prepareGPU(conn.Surface, nil)
@@ -175,6 +189,11 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	e.systemTheme()
 	h.size()
 	h.automate()
+	// Before the inspector, which reports signals used off the main thread
+	// from then on: a Recorder's frame may be under way elsewhere.
+	if conn.PostMain != nil && conn.IsMainThread != nil && windowsMain.Load() == nil {
+		useMain(&graphHost{post: conn.PostMain, isMain: conn.IsMainThread})
+	}
 	if inspectorBuilt && inspectorAttach != nil {
 		inspectorAttach(h)
 	}
@@ -182,9 +201,6 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 	// the window's first event comes, as its first frame does, or on the
 	// main loop's next turn, whichever is first.
 	h.view = v.view
-	if conn.PostMain != nil && conn.IsMainThread != nil && windowsMain.Load() == nil {
-		useMain(&graphHost{post: conn.PostMain, isMain: conn.IsMainThread})
-	}
 	if conn.Post != nil {
 		conn.Post(h.mount)
 	}
@@ -194,7 +210,8 @@ func (v *Content) AttachContent(conn *surface.Conn) {
 // systemTheme follows the system's appearance, unless the app set a theme:
 // the default themes, as the desktop's preferences have them
 // (WithPreferences), or the app's (SetThemes). A window asks the system;
-// elsewhere, as in a Tester, what SetDark recorded of it.
+// elsewhere, as in a Tester, it is what SetDark recorded, or the current
+// theme's while nothing was recorded.
 func (e *engine) systemTheme() {
 	if e.themeSet {
 		return
@@ -203,9 +220,11 @@ func (e *engine) systemTheme() {
 		e.applySystemTheme(h.conn.IsDark())
 		return
 	}
+	dark := e.theme.Dark
 	if e.systemDarkSet {
-		e.applySystemTheme(e.systemDark)
+		dark = e.systemDark
 	}
+	e.applySystemTheme(dark)
 }
 
 // applySystemTheme sets the theme the desktop's dark preference dark
@@ -279,6 +298,9 @@ func currentConn() *surface.Conn {
 type windowHost struct {
 	conn *surface.Conn
 	e    *engine
+	// textGen is the text system's generation as the window last looked
+	// for a change of the interface font.
+	textGen uint64
 	// clock is a test's time, time.Now when nil.
 	clock func() time.Time
 	gpu   gpuRenderer
@@ -305,6 +327,11 @@ type windowHost struct {
 	backoff              time.Duration
 	soft                 raster.Renderer
 	last                 *scene.Scene
+	// hidden tracks SurfaceHidden/SurfaceShown even before the first frame
+	// (when occluded() is still false); hiddenRelease stops the timer that
+	// lets go of the GPU renderer once the window stays hidden long enough.
+	hidden        bool
+	hiddenRelease func()
 	// framing tells that the surface asked for the frame being drawn;
 	// unshown that a frame was built outside one (a capture,
 	// plugins/automation's Settle), which the next shows; deferred that
@@ -350,6 +377,21 @@ type windowHost struct {
 	idleTimer   *time.Timer
 	idleAt      time.Time
 	idleArmed   bool
+	// Activity watermarks so styles, shaped text and shared glyph atlases
+	// can rest once they go quiet even while small repaints keep
+	// presenting frames.
+	treeGen         uint64
+	treeAt          time.Time
+	treeRest        bool
+	stylesRest      bool
+	styleSweeps     uint64
+	styleGrown      int
+	styleGrownAt    time.Time
+	layoutsMade     uint64
+	shapeAt         time.Time
+	shapingRest     bool
+	atlasRetry      bool
+	atlasRetryFrame uint64
 }
 
 // frameIdle is how long after the last frame the host frees the frame
@@ -357,6 +399,18 @@ type windowHost struct {
 // frames took (TrimIdle), and the surface gives back what its frames took
 // (platform.IdleSurface). The next frame draws whole.
 const frameIdle = 2 * time.Second
+
+// hiddenIdle is how long after nothing of the window shows that it lets go
+// of its GPU renderer, its swap chain and what its frames took: with the
+// last of them goes the device the renderers share, which the driver keeps
+// tens of megabytes of memory for as long as it lives (#4132). A window
+// staying in the system tray, hidden or minimized rather than closed, asks
+// for none of that. What changed while it was hidden draws as it shows
+// again, on the renderer its next frame makes, drawn in memory meanwhile
+// where that is slow to make (waitGPU), as the first frame of a window
+// shown before the GPU's device is made draws (#2695): what the window
+// shows does not change.
+const hiddenIdle = 30 * time.Second
 
 // idleTrimmer is a GPU renderer that gives back what its frames took, its
 // textures and buffers, once the window is idle (Direct3D 11's): Metal's
@@ -368,7 +422,7 @@ func (h *windowHost) armIdle(d time.Duration) {
 	if h.conn.Post == nil {
 		return
 	}
-	at := time.Now().Add(d)
+	at := h.now().Add(d)
 	if h.idleArmed && !h.idleAt.After(at) {
 		return
 	}
@@ -389,34 +443,151 @@ func (h *windowHost) armIdle(d time.Duration) {
 // once the window is idle.
 func (h *windowHost) tidyLater() { h.armIdle(frameIdle) }
 
+// noteActivity records when the window's tree, style table or text
+// shaping last changed, so idle can rest them once they go quiet even
+// while small repaints keep presenting frames.
+func (h *windowHost) noteActivity(now time.Time) {
+	e := h.e
+	if e.treeGen != h.treeGen {
+		h.treeGen = e.treeGen
+		h.treeAt = now
+		h.treeRest = true
+		h.stylesRest = true
+		h.atlasRetry = false
+	}
+	if e.styles.sweeps != h.styleSweeps {
+		h.styleSweeps = e.styles.sweeps
+		if e.styles.compactable() {
+			h.stylesRest = true
+		}
+	}
+	if e.styles.grown != h.styleGrown {
+		h.styleGrown = e.styles.grown
+		h.styleGrownAt = now
+	}
+	if e.text != nil {
+		if m := e.text.LayoutsMade(); m != h.layoutsMade {
+			h.layoutsMade = m
+			h.shapeAt = now
+			h.shapingRest = true
+		}
+	}
+}
+
+// stylesRested records that restStyles ran at now.
+func (h *windowHost) stylesRested(now time.Time) {
+	h.stylesRest = false
+	h.styleSweeps = h.e.styles.sweeps
+	h.styleGrown = h.e.styles.grown
+	h.styleGrownAt = now
+}
+
+// textRested records that ReleaseShaping and TrimAtlases ran at now; if an
+// atlas stayed oversized because recent frames' glyphs have not yet aged
+// out, it schedules one retry once KeptGlyphFrames have elapsed.
+func (h *windowHost) textRested(now time.Time) {
+	t := h.e.text
+	h.shapingRest = false
+	h.layoutsMade = t.LayoutsMade()
+	h.shapeAt = now
+	if t.AtlasOversized() {
+		h.atlasRetry = true
+		h.atlasRetryFrame = t.Frames() + text.KeptGlyphFrames
+	} else {
+		h.atlasRetry = false
+	}
+}
+
+// sharedTextInFrame reports whether any window sharing h's text system is
+// currently mid-frame (possible through a nested event loop): glyphs must
+// not move while a frame still uses their coordinates.
+func (h *windowHost) sharedTextInFrame() bool {
+	if h.e.text == nil {
+		return false
+	}
+	for _, c := range current {
+		if c.e != nil && c.e.inFrame && c.e.text == h.e.text {
+			return true
+		}
+	}
+	return false
+}
+
+// restActive rests the parts that do not need a quiet window (styles,
+// shaped text and oversized shared glyph atlases) once their own activity
+// has been quiet for frameIdle, while frames keep presenting. Frame
+// buffers (soft, GPU TrimIdle, IdleSurface) wait for a quiet window.
+func (h *windowHost) restActive(now time.Time) {
+	e := h.e
+	treeQuiet := !h.treeAt.IsZero() && now.Sub(h.treeAt) >= frameIdle
+	if len(e.retired) == 0 && (h.stylesRest && treeQuiet || e.styles.grown > 0 && !h.styleGrownAt.IsZero() && now.Sub(h.styleGrownAt) >= frameIdle) {
+		if e.restStyles() {
+			h.stylesRested(now)
+		}
+	}
+	if e.text == nil || h.sharedTextInFrame() {
+		return
+	}
+	shapingQuiet := h.shapingRest && !h.shapeAt.IsZero() && now.Sub(h.shapeAt) >= frameIdle
+	if shapingQuiet || h.treeRest && treeQuiet {
+		e.text.ReleaseShaping()
+		h.shapingRest = false
+		h.layoutsMade = e.text.LayoutsMade()
+		h.shapeAt = now
+	}
+	if h.treeRest && treeQuiet || shapingQuiet {
+		if treeQuiet {
+			h.treeRest = false
+		}
+		e.text.TrimAtlases()
+		if e.text.AtlasOversized() {
+			h.atlasRetry = true
+			h.atlasRetryFrame = e.text.Frames() + text.KeptGlyphFrames
+		} else {
+			h.atlasRetry = false
+		}
+	} else if h.atlasRetry && e.text.Frames() >= h.atlasRetryFrame {
+		h.atlasRetry = false
+		e.text.TrimAtlases()
+	}
+}
+
 // idle runs on the main thread after frames stop: it frees the frame drawn
 // in memory, what text shaped lately keeps and what the GPU renderer's
 // frames took, and has the surface give back memory, once the window is idle for
-// frameIdle. A frame since rearms it.
+// frameIdle. A frame since rearms it, still resting styles, shaped text and
+// oversized glyph atlases once they have been quiet for frameIdle.
 func (h *windowHost) idle() {
 	h.idleArmed = false
 	if h.detached {
 		return
 	}
-	if since := time.Since(h.lastPresent); since < frameIdle {
-		h.armIdle(frameIdle - since)
-		return
-	}
-	// A nested event loop can run idle during another window's frame.
-	// Don't move glyphs while that frame still uses their coordinates.
-	for _, c := range current {
-		if c.e != nil && c.e.inFrame && c.e.text == h.e.text {
-			h.armIdle(frameIdle)
+	now := h.now()
+	h.noteActivity(now)
+	if !h.lastPresent.IsZero() {
+		if since := now.Sub(h.lastPresent); since < frameIdle {
+			h.restActive(now)
+			h.armIdle(frameIdle - since)
 			return
 		}
 	}
+	// A nested event loop can run idle during another window's frame.
+	// Don't move glyphs while that frame still uses their coordinates.
+	if h.sharedTextInFrame() {
+		h.armIdle(frameIdle)
+		return
+	}
 	h.e.tidy()
-	h.e.restStyles()
+	if h.e.restStyles() {
+		h.stylesRested(now)
+	}
 	h.soft.Release()
 	if h.e.text != nil {
 		h.e.text.ReleaseShaping()
 		h.e.text.TrimAtlases()
+		h.textRested(now)
 	}
+	h.treeRest = false
 	if r, ok := h.gpu.(idleTrimmer); ok {
 		r.TrimIdle()
 	}
@@ -619,6 +790,12 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 		}
 		h.requestFrame()
 		return false
+	case platform.SurfaceFocus, platform.SurfaceBlur:
+		// Showing a window can fire focus or blur synchronously before
+		// the first frame. Focus changes only update activity and input
+		// state, so handle them directly without forcing eager layout
+		// and paint.
+		return e.event(ev)
 	case platform.SurfaceHidden, platform.SurfaceShown:
 		if ev.Kind == platform.SurfaceHidden {
 			// Input that came before, as the click or key that hid the
@@ -632,11 +809,19 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 			// What was removed while it showed, which no frame freed
 			// yet, is freed once idle.
 			h.e.askTidy()
+			// The GPU renderer goes once the window stays hidden long
+			// enough (hiddenIdle).
+			h.hidden = true
+			h.armHiddenRelease()
 		}
-		if ev.Kind == platform.SurfaceShown && h.held && !h.occluded() {
-			// What changed out of sight draws now.
-			h.held = false
-			h.requestFrame()
+		if ev.Kind == platform.SurfaceShown {
+			h.hidden = false
+			h.cancelHiddenRelease()
+			if h.held && !h.occluded() {
+				// What changed out of sight draws now.
+				h.held = false
+				h.requestFrame()
+			}
 		}
 	case platform.SurfaceResize:
 		if r, ok := h.gpu.(invalidator); ok {
@@ -692,8 +877,7 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 		e.frame(time.Now())
 	}
 	switch ev.Kind {
-	case platform.SurfaceHidden, platform.SurfaceShown, platform.SurfaceFocus, platform.SurfaceBlur,
-		platform.SurfaceCommandEnabled:
+	case platform.SurfaceHidden, platform.SurfaceShown, platform.SurfaceCommandEnabled:
 	default:
 		// Input, and assistive technology turning on, which reads what
 		// the window shows now: the frame after it draws, out of sight
@@ -704,11 +888,7 @@ func (h *windowHost) event(ev platform.SurfaceEvent) bool {
 			h.requestFrame()
 		}
 	}
-	took := false
-	if !e.guard(func() { took = e.event(ev) }) { // (agentyard)
-		// What it was in the middle of ends with it: a press, a drag.
-		e.guard(func() { e.handle(e.endPress) })
-	}
+	took := e.event(ev)
 	return took
 }
 
@@ -763,7 +943,9 @@ func (h *windowHost) present(s *scene.Scene) {
 		return
 	}
 	h.unshown = false
-	h.lastPresent = time.Now()
+	now := h.now()
+	h.lastPresent = now
+	h.noteActivity(now)
 	h.armIdle(frameIdle)
 	due := !h.retryAt.IsZero() && !time.Now().Before(h.retryAt)
 	switch {
@@ -863,13 +1045,83 @@ func (h *windowHost) waitGPU() bool {
 }
 
 // gpuReady draws the window again once what its GPU renderer needs is
-// made.
+// made, or gives back the prepared device if the window already closed or
+// released its GPU while hidden.
 func (h *windowHost) gpuReady() {
 	h.gpuWaiting = false
 	if h.detached {
+		h.dropPreparedDevice()
+		return
+	}
+	if h.hidden && h.hiddenRelease == nil && h.gpu == nil {
+		h.gpuAsked, h.unshown, h.held = false, true, true
+		h.dropPreparedDevice()
 		return
 	}
 	h.e.markAll(dirtyPaint)
+}
+
+// armHiddenRelease schedules the GPU renderer's release once the window
+// stays hidden long enough (hiddenIdle), on platforms with a releasable
+// shared GPU device (dropPreparedGPU != nil): macOS Metal trims drawables
+// in place to preserve Dock/Mission Control thumbnails (#2040), and WebGL
+// keeps its canvas context.
+func (h *windowHost) armHiddenRelease() {
+	if dropPreparedGPU == nil || h.hiddenRelease != nil || h.conn.Post == nil {
+		return
+	}
+	h.hiddenRelease = h.after(hiddenIdle, h.releaseHiddenGPU)
+}
+
+// cancelHiddenRelease stops the scheduled release of the GPU renderer
+// (armHiddenRelease), as the window shows again before it is due.
+func (h *windowHost) cancelHiddenRelease() {
+	if h.hiddenRelease != nil {
+		h.hiddenRelease()
+		h.hiddenRelease = nil
+	}
+}
+
+// releaseHiddenGPU lets go of the GPU renderer of a window hidden for
+// long enough (hiddenIdle): its swap chain and what its frames took,
+// with which, on Windows, goes the device the renderers share and the
+// driver keeps tens of megabytes for (#4132). The frame that shows the
+// window again makes another renderer, drawn in memory meanwhile where
+// what it needs is slow to make (waitGPU), as the first frame of a window
+// shown before the GPU's device is made draws (#2695).
+func (h *windowHost) releaseHiddenGPU() {
+	h.cancelHiddenRelease()
+	if h.detached || !h.hidden {
+		return
+	}
+	// The next frame asks for the device off the main thread again, as
+	// the window's first frame did.
+	h.gpuWaiting, h.gpuAsked = false, false
+	h.gpuTried, h.retryAt = false, time.Time{}
+	if h.gpu != nil {
+		h.drawsNow()
+		h.gpu.Release()
+		h.gpu = nil
+	}
+	// Ensure SurfaceShown requests a frame to recreate the GPU renderer
+	// and re-present the scene whole.
+	h.unshown, h.held = true, true
+	h.dropPreparedDevice()
+}
+
+// dropPreparedDevice gives back the prepared GPU device when no open
+// window is visible, holds a live renderer, or is still within its
+// hidden grace period.
+func (h *windowHost) dropPreparedDevice() {
+	if dropPreparedGPU == nil {
+		return
+	}
+	for o := range openHosts {
+		if (!o.hidden && !o.occluded()) || o.hiddenRelease != nil || o.gpu != nil {
+			return
+		}
+	}
+	dropPreparedGPU()
 }
 
 // wideRenderer is a GPU renderer that can draw the colors of scenes
@@ -957,7 +1209,7 @@ func (h *windowHost) retryLater() {
 // GPU, a renderer drawing in software in its place tries for the GPU
 // again from time to time.
 func (h *windowHost) makeGPU() {
-	retry := h.gpuTried
+	retry := h.gpuTried || h.onGPU
 	h.gpuTried, h.retryAt = true, time.Time{}
 	n := h.conn.Surface.Native()
 	if os.Getenv("MYGO_GPU") == "0" || n == (platform.SurfaceNative{}) {
@@ -998,6 +1250,9 @@ func (h *windowHost) makeGPU() {
 	h.tellOccluded()
 	if p, ok := r.(interface{ SetPost(func(func())) }); ok && h.conn.Post != nil {
 		p.SetPost(h.conn.Post)
+	}
+	if h.hidden {
+		h.armHiddenRelease()
 	}
 }
 
@@ -1077,7 +1332,10 @@ func (h *windowHost) capture() (int, int, []byte) {
 // detach lets go of everything once the window closed.
 func (h *windowHost) detach() {
 	h.detached = true
-	defer windowClosed(h)
+	defer func() {
+		windowClosed(h)
+		h.dropPreparedDevice()
+	}()
 	h.e.close()
 	for t := range h.timers {
 		t.rt.Stop()
@@ -1088,6 +1346,7 @@ func (h *windowHost) detach() {
 		h.idleTimer.Stop()
 		h.idleTimer = nil
 	}
+	h.hiddenRelease = nil
 	h.soft.Release()
 	if h.gpu != nil {
 		h.gpu.Release()
@@ -1145,11 +1404,13 @@ func (e *engine) close() {
 	// engine itself (#3374): the style table of a window open long grows
 	// to megabytes.
 	e.nodes, e.texts, e.tcache, e.ext, e.inks = nil, nil, nil, nil, nil
-	e.keys, e.clips, e.free, e.retired = nil, nil, nil, nil
+	e.keys, e.clips, e.free, e.retired, e.freeExt, e.dirSigs = nil, nil, nil, nil, nil, nil
+	e.forScratch = forScratch{}
 	e.pictures, e.picturesBy = nil, nil
 	e.styles = styleTable{}
 	e.painter = Painter{}
 	e.cur, e.prev = &scene.Scene{}, &scene.Scene{}
+	reactive.Trim()
 }
 
 // framePath tells how the window drew its last frame, for

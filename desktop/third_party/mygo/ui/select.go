@@ -85,7 +85,9 @@ func selectNamed(selected *Signal[string], options func() []string, name func(st
 	Effect(func() {
 		v := shown(selected.Get())
 		if e.n(id).flags&flagRemoved == 0 {
-			e.x(id).value = v
+			if x := e.x(id); v != "" || x.acc != &emptyAcc {
+				x.accOf().value = v
+			}
 			e.mark(id, dirtyAccess)
 		}
 	})
@@ -98,9 +100,8 @@ func selectNamed(selected *Signal[string], options func() []string, name func(st
 		dropArrow(c)
 	})
 	sel.Popup(func(panel Element) {
-		panel.baseStyle(menuStyle(), style.MinWidth(e.n(id).w))
-		for _, o := range options() {
-			item := sel.Item(o)
+		opts := options()
+		fill := func(o string, item Element) {
 			if name == nil {
 				item.Label(o)
 			} else {
@@ -119,6 +120,18 @@ func selectNamed(selected *Signal[string], options func() []string, name func(st
 					Text(func() string { return name(o) })
 				}
 			})
+		}
+		if len(opts) > virtualOptionThreshold {
+			panel.baseStyle(menuPanelStyle(), style.MinWidth(e.n(id).w))
+			list := sel.Items(opts, fill)
+			if name != nil {
+				list.ItemLabel(name)
+			}
+			return
+		}
+		panel.baseStyle(menuStyle(), style.MinWidth(e.n(id).w))
+		for _, o := range opts {
+			fill(o, sel.Item(o))
 		}
 	})
 	return el
@@ -167,7 +180,7 @@ func MultiSelect[V ListValue[string]](selected *Signal[[]string], options V) *Mu
 	id := el.id
 	// The placeholder is the select's own, set as it is made.
 	m := &MultiSelectElement{Element: el, placeholder: NewSignal("").OwnedWrite()}
-	e.x(id).setPlaceholder = m.placeholder.Set
+	e.x(id).accOf().setPlaceholder = m.placeholder.Set
 	shown := func() string {
 		if v := selected.Get(); len(v) > 0 {
 			return strings.Join(v, l10n.In(c.Locale()).ListSeparator())
@@ -177,7 +190,9 @@ func MultiSelect[V ListValue[string]](selected *Signal[[]string], options V) *Mu
 	Effect(func() {
 		v := shown()
 		if e.n(id).flags&flagRemoved == 0 {
-			e.x(id).value = v
+			if x := e.x(id); v != "" || x.acc != &emptyAcc {
+				x.accOf().value = v
+			}
 			e.mark(id, dirtyAccess)
 		}
 	})
@@ -191,9 +206,9 @@ func MultiSelect[V ListValue[string]](selected *Signal[[]string], options V) *Mu
 		dropArrow(c)
 	})
 	sel.Popup(func(panel Element) {
-		panel.baseStyle(menuStyle(), style.MinWidth(e.n(id).w))
-		for _, o := range readList[string](options) {
-			sel.Item(o).Label(o).baseStyle(optionStyle()).Children(func() {
+		opts := readList[string](options)
+		fill := func(o string, item Element) {
+			item.Label(o).baseStyle(optionStyle()).Children(func() {
 				Text(func() string {
 					if slices.Contains(selected.Get(), o) {
 						return "✓"
@@ -202,6 +217,15 @@ func MultiSelect[V ListValue[string]](selected *Signal[[]string], options V) *Mu
 				}).Style(style.Width(12), style.NoShrink(true))
 				Text(o)
 			})
+		}
+		if len(opts) > virtualOptionThreshold {
+			panel.baseStyle(menuPanelStyle(), style.MinWidth(e.n(id).w))
+			sel.Items(opts, fill)
+			return
+		}
+		panel.baseStyle(menuStyle(), style.MinWidth(e.n(id).w))
+		for _, o := range opts {
+			fill(o, sel.Item(o))
 		}
 	})
 	return m

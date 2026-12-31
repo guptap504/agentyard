@@ -1,6 +1,7 @@
 package text
 
 import (
+	"cmp"
 	"image"
 	"math"
 	"slices"
@@ -124,6 +125,16 @@ type atlasEntry struct {
 	used uint64 // the last frame that drew it
 }
 
+func (s *System) newEntry(g GlyphImage) *atlasEntry {
+	if len(s.entrySlab) == 0 {
+		s.entrySlab = make([]atlasEntry, 64)
+	}
+	e := &s.entrySlab[0]
+	s.entrySlab = s.entrySlab[1:]
+	*e = atlasEntry{g, s.frame}
+	return e
+}
+
 // BeginFrame starts painting a frame: the masks drawn for the previous
 // frame alone are forgotten.
 func (s *System) BeginFrame() {
@@ -132,6 +143,7 @@ func (s *System) BeginFrame() {
 	s.clearRetryGlyphs()
 	s.MaskAtlas.ResetTransient()
 	clear(s.transient)
+	s.transientSizes = s.transientSizes[:0]
 	s.forgetLeftOut()
 	s.rooms = 0
 }
@@ -141,6 +153,9 @@ func (s *System) BeginFrame() {
 func (s *System) forgetLeftOut() {
 	s.full, s.want = [2]bool{}, [2]int{}
 	s.wantSize = [2]image.Point{}
+	s.wantLasting[0] = s.wantLasting[0][:0]
+	s.wantLasting[1] = s.wantLasting[1][:0]
+	s.wantTransient = s.wantTransient[:0]
 	s.glyphsOut = false
 	clear(s.outGlyphs)
 	clear(s.outRuns)
@@ -197,15 +212,32 @@ func (s *System) MakeRoom() {
 const (
 	keptGlyphFrames = 360
 	keptAtlasBytes  = 4 << 20
+	// KeptGlyphFrames is keptGlyphFrames for callers that schedule a retry
+	// once old frames' glyphs have aged out of an oversized atlas.
+	KeptGlyphFrames = keptGlyphFrames
 )
 
 func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 	a := s.MaskAtlas
+	i := 0
 	if color {
 		a = s.ColorAtlas
-	} else {
+		i = 1
+	}
+	wantLasting := s.wantLasting[i]
+	var wantTransient []image.Point
+	if !color {
 		for _, g := range s.transient {
 			want += (int(g.W) + 1) * (int(g.H) + 1)
+		}
+		if len(s.transientSizes) == 0 {
+			wantTransient = s.wantTransient
+		} else if len(s.wantTransient) == 0 {
+			wantTransient = s.transientSizes
+		} else {
+			wantTransient = make([]image.Point, 0, len(s.transientSizes)+len(s.wantTransient))
+			wantTransient = append(wantTransient, s.transientSizes...)
+			wantTransient = append(wantTransient, s.wantTransient...)
 		}
 	}
 	// Keep recent glyphs for text scrolled back to or a page shown again,
@@ -213,30 +245,83 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 	since := s.frame - min(s.frame, keptGlyphFrames)
 	keep, area := s.keptEntries(color, since, s.frame)
 	need := want + area
-	if need*2 > max(keptAtlasBytes/a.BPP, a.W*a.H) {
-		since = s.frame
-		current := keep[:0]
-		for _, e := range keep {
-			if e.used == s.frame {
-				current = append(current, e)
-			} else {
-				need -= (int(e.W) + 1) * (int(e.H) + 1)
-			}
+	hasRecent := false
+	for _, e := range keep {
+		if e.used < s.frame {
+			hasRecent = true
+			break
 		}
-		keep = current
 	}
-	// Shelves waste room: keep the atlas at most half full.
+	keptSizes := entrySizes(keep)
+	if hasRecent {
+		budgetArea := max(keptAtlasBytes/a.BPP, a.W*a.H)
+		budgetW, budgetH := a.W, a.H
+		for budgetW*budgetH < budgetArea && (budgetW < scene.MaxAtlasSize || budgetH < scene.MaxAtlasSize) {
+			budgetW, budgetH = min(budgetW*2, scene.MaxAtlasSize), min(budgetH*2, scene.MaxAtlasSize)
+		}
+		if need*2 > budgetArea || !scene.CanPack(budgetW, budgetH, keptSizes, wantLasting, wantTransient) {
+			since = s.frame
+			current := keep[:0]
+			for _, e := range keep {
+				if e.used == s.frame {
+					current = append(current, e)
+				} else {
+					need -= (int(e.W) + 1) * (int(e.H) + 1)
+				}
+			}
+			keep = current
+			keptSizes = entrySizes(keep)
+		}
+	}
+	// Shelves waste room: keep the atlas at most half full, and grow until
+	// a trial pack of the kept and left-out rectangles actually fits.
+	w, h := a.W, a.H
 	if grow {
-		a.Grow()
+		w, h = min(w*2, scene.MaxAtlasSize), min(h*2, scene.MaxAtlasSize)
 	}
-	for (need*2 > a.W*a.H || size.X > a.W || size.Y > a.H) && a.Grow() {
+	for (w < scene.MaxAtlasSize || h < scene.MaxAtlasSize) &&
+		(need*2 > w*h || size.X > w || size.Y > h || !scene.CanPack(w, h, keptSizes, wantLasting, wantTransient)) {
+		w, h = min(w*2, scene.MaxAtlasSize), min(h*2, scene.MaxAtlasSize)
 	}
-	if !repack(a, keep, a.W, a.H) {
-		a.Reset()
+	if !repack(a, keep, w, h) {
+		a.ResetTo(w, h)
 		s.evictBefore(color, s.frame+1, s.frame+1) // the reset kept nothing
 		return
 	}
 	s.evictBefore(color, since, s.frame)
+}
+
+func entrySizes(keep []*atlasEntry) []image.Point {
+	if len(keep) == 0 {
+		return nil
+	}
+	order := make([]int, len(keep))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(i, j int) int {
+		return cmp.Or(cmp.Compare(keep[j].H, keep[i].H), cmp.Compare(keep[j].W, keep[i].W))
+	})
+	sizes := make([]image.Point, len(keep))
+	for i, k := range order {
+		sizes[i] = image.Pt(int(keep[k].W), int(keep[k].H))
+	}
+	return sizes
+}
+
+// Frames returns how many frames EndFrame has ended.
+func (s *System) Frames() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.frame
+}
+
+// AtlasOversized reports whether either shared glyph atlas is larger than
+// the budget TrimAtlases shrinks toward.
+func (s *System) AtlasOversized() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.MaskAtlas.Pix) > keptAtlasBytes || len(s.ColorAtlas.Pix) > keptAtlasBytes
 }
 
 // TrimAtlases gives back unused room between frames when a window goes
@@ -326,6 +411,7 @@ func (s *System) evictBefore(color bool, since, last uint64) {
 	}
 	if !color {
 		clear(s.transient)
+		s.transientSizes = s.transientSizes[:0]
 		for k, e := range s.masks {
 			if e.used < last {
 				delete(s.masks, k)
@@ -410,8 +496,8 @@ func (s *System) glyphMiss(fe *glyphFastEntry, key glyphKey, scale float32, q, n
 		default:
 			g = s.rasterize(key, scale, float32(q)/float32(n), hint)
 		}
-		e = &atlasEntry{g, s.frame}
 		if s.failed == failed { // not left out of a full atlas
+			e = s.newEntry(g)
 			s.glyphs[key] = e
 		} else {
 			if s.outGlyphs == nil {
@@ -739,6 +825,10 @@ func (s *System) alloc(color bool, w, h int) (int, int, bool) {
 }
 
 func (s *System) leftOut(color bool, w, h int) {
+	s.recordLeftOut(color, false, w, h)
+}
+
+func (s *System) recordLeftOut(color, transient bool, w, h int) {
 	i := 0
 	if color {
 		i = 1
@@ -747,6 +837,11 @@ func (s *System) leftOut(color bool, w, h int) {
 	s.want[i] += (w + 1) * (h + 1)
 	s.wantSize[i].X = max(s.wantSize[i].X, w+1)
 	s.wantSize[i].Y = max(s.wantSize[i].Y, h+1)
+	if transient && !color {
+		s.wantTransient = append(s.wantTransient, image.Pt(w, h))
+	} else {
+		s.wantLasting[i] = append(s.wantLasting[i], image.Pt(w, h))
+	}
 	s.failed++
 }
 
@@ -822,7 +917,7 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 		if !ask {
 			return GlyphImage{}
 		}
-		s.leftOut(false, w, h)
+		s.recordLeftOut(false, !lasting, w, h)
 		if s.outMasks == nil {
 			s.outMasks = map[uint64]struct{}{}
 		}
@@ -833,9 +928,10 @@ func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) 
 	g := GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(w), H: uint16(h)}
 	if lasting {
 		delete(s.recent, key)
-		s.masks[key] = &atlasEntry{g, s.frame}
+		s.masks[key] = s.newEntry(g)
 	} else {
 		s.transient[key] = g
+		s.transientSizes = append(s.transientSizes, image.Pt(w, h))
 		s.recent[key] = seenAt
 		s.transientUses.Add(1)
 	}

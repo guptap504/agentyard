@@ -134,7 +134,7 @@ func (f *formatter) argument(b *strings.Builder, n *node, pound *pluralValue) {
 		// An exact case matches the number itself, a keyword the number
 		// less the offset.
 		var chosen *msgCase
-		if exact, err := parseOperands(num.decimal); err == nil && !strings.HasPrefix(num.decimal, "-") {
+		if exact, err := parseOperands(num.decimal); err == nil && (!strings.HasPrefix(num.decimal, "-") || exact.I == 0 && exact.T == 0) {
 			for i := range n.cases {
 				c := &n.cases[i]
 				if strings.HasPrefix(c.key, "=") && c.exact.I == exact.I && c.exact.T == exact.T && c.exact.W == exact.W {
@@ -361,7 +361,17 @@ func formatNumber(locale string, n number, style string) string {
 		_, frac, _ := strings.Cut(n.decimal, ".")
 		o.MinFractionDigits, o.MaxFractionDigits = min(len(frac), 100), min(len(frac), 100)
 	}
-	return NewNumberFormatter(locale, o).formatDecimal(n.decimal)
+	nf := NewNumberFormatter(locale, o)
+	if fraction && o.MinFractionDigits == 0 && nf.min > 0 {
+		// NewNumberFormatter cannot tell an explicit MinFractionDigits of 0
+		// (as in .# or .##) from an omitted one, so initCurrency fills in
+		// the currency's fraction digits. Copy the cached formatter so the
+		// shared entry stays untouched.
+		f := *nf
+		f.min = 0
+		return f.formatDecimal(n.decimal)
+	}
+	return nf.formatDecimal(n.decimal)
 }
 
 // timeFormat formats the dates and times of messages: formatDate, once

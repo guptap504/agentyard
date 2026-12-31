@@ -198,14 +198,7 @@ func (c *Context) pushLayer(l *layer, fn func(root Element)) {
 	e.wake()
 	l.owner = reactive.NewRoot()
 	root := Element{c: c, id: l.root, gen: e.n(l.root).gen}
-	made := false
-	defer func() {
-		if !made { // fn panicked: no one would close it (agentyard)
-			e.popLayer(l)
-		}
-	}()
 	l.owner.Run(func() { c.in(l.root, 0, func() { fn(root) }) })
-	made = true
 	if l.panel == 0 && l.flags&layerFill == 0 {
 		l.panel = l.root
 	}
@@ -257,10 +250,19 @@ func (e *engine) popLayer(l *layer) {
 		// Its elements go to their Exit in a layer of their own, in its
 		// place, which takes no input; l can open again meanwhile.
 		// It keeps the side it was on, which its pose grows from, and
-		// the theme it showed in.
+		// the theme, the direction and the language it showed in.
 		if e.themed {
 			if t := e.scopedTheme(root); t != nil {
-				e.x(root).theme = t
+				e.x(root).moreOf().theme = t
+			}
+		}
+		if by := e.directedBy(root); by != 0 && by != root {
+			e.x(root).dir = e.ext[by].dir
+			e.dirs++
+		}
+		if e.langs && e.x(root).acc.lang == "" {
+			if lang := e.openerLang(root); lang != "" {
+				e.x(root).accOf().lang = lang
 			}
 		}
 		if !l.open && i >= 0 {
@@ -379,7 +381,7 @@ func (e *engine) layersDirty() bool {
 		return true
 	}
 	for _, l := range e.layers {
-		if !l.waits && !l.rests() && e.n(l.root).dirty&workBits != 0 {
+		if !l.waits && e.n(l.root).dirty&workBits != 0 {
 			return true
 		}
 	}
@@ -426,7 +428,7 @@ func (e *engine) layoutLayer(l *layer) {
 	var x, y float32
 	// Right to left, a layer below or above what opens it starts at its
 	// right, as a context menu opens to the left of the pointer.
-	rtl := e.rtlAt(l.anchor)
+	rtl := e.rtlAt(e.openedFrom(l.root))
 	along := func(start, size, length, room float32, mirror bool) float32 {
 		var v float32
 		align := l.place.Align
@@ -466,11 +468,6 @@ func (e *engine) layoutLayer(l *layer) {
 		y = a.Y + a.H + gap
 		if side == SideTop {
 			y = a.Y - gap - h
-		}
-		if l.anchor != 0 {
-			// Its anchor may have been scrolled past the window's edge.
-			h = min(h, max(e.height-2*margin, 0))
-			y = max(min(y, e.height-margin-h), margin)
 		}
 		x = along(a.X, a.W, w, e.layerWidth(l), rtl)
 		if l.anchor == 0 && a.W == 0 {
@@ -563,7 +560,15 @@ func (e *engine) anchorRect(l *layer) (Rect, bool) {
 			l.gone = true
 			if l.dismiss != nil {
 				dismiss := l.dismiss
-				e.host.post(func() { e.handle(dismiss) })
+				e.host.post(func() {
+					if l.open && !l.gone {
+						// It closed meanwhile and opened again, by another
+						// anchor, as the tip of the row a list scrolled
+						// under the pointer.
+						return
+					}
+					e.handle(dismiss)
+				})
 			}
 		}
 	}
@@ -651,8 +656,8 @@ func (e *engine) hitLayers(p Point) (nodeID, bool) {
 }
 
 // deepHit returns the innermost node at p, whatever it takes, layers
-// first: what the wheel scrolls, and what a right-click opens the context
-// menu of.
+// first: what a right-click opens the context menu of, and what a press
+// lands on.
 func (e *engine) deepHit(p Point) nodeID {
 	for i := len(e.layers) - 1; i >= 0; i-- {
 		l := e.layers[i]
@@ -668,6 +673,27 @@ func (e *engine) deepHit(p Point) nodeID {
 		}
 	}
 	return e.hitAny(e.root, p, 0, 0, false)
+}
+
+// scrollHit returns the innermost node at p that handles the wheel or
+// lies inside a scroll container, layers first: a plain decoration in a
+// non-modal overlay or over a scroll container lets scrolling through,
+// while a modal layer or an anchored panel keeps it from reaching what
+// is behind.
+func (e *engine) scrollHit(p Point) nodeID {
+	for i := len(e.layers) - 1; i >= 0; i-- {
+		l := e.layers[i]
+		if l.flags&layerNoInput != 0 {
+			continue
+		}
+		if h := e.hitWalk(l.root, p, 0, 0, hitScrollNeed); h != 0 {
+			return h
+		}
+		if l.flags&layerModal != 0 || e.inPanel(l, p) {
+			return 0
+		}
+	}
+	return e.hitWalk(e.root, p, 0, 0, hitScrollNeed)
 }
 
 // pressHit returns the innermost node a press at p goes to, whatever it
@@ -727,7 +753,7 @@ func (e *engine) needsLayout() bool {
 		return true
 	}
 	for _, l := range e.layers {
-		if l.open && l.root != 0 && !l.rests() && layoutDirty(e.n(l.root)) {
+		if l.open && l.root != 0 && layoutDirty(e.n(l.root)) {
 			return true
 		}
 	}
@@ -758,13 +784,21 @@ func (e *engine) escapeLayer() bool {
 // the paragraph's links), and those of the other layers above after them
 // all.
 func (e *engine) focusOrder() []nodeID {
-	var order []nodeID
-	from, start := e.root, 0
+	order, _, _, _ := e.focusOrderSpan(0)
+	return order
+}
+
+// focusOrderSpan returns the nodes the Tab key goes through, in order
+// (as focusOrder), and when skip != 0 excludes skip itself and returns
+// the [start, end) range of order occupied by skip's descendants and
+// whether skip was visited in the active focus scope.
+func (e *engine) focusOrderSpan(skip nodeID) (order []nodeID, start, end int, found bool) {
+	from, layerStart := e.root, 0
 	if m := e.topModal(); m >= 0 {
-		from, start = e.layers[m].root, m+1
+		from, layerStart = e.layers[m].root, m+1
 	}
 	var anchored map[nodeID][]nodeID
-	for _, l := range e.layers[start:] {
+	for _, l := range e.layers[layerStart:] {
 		if l.anchor != 0 && l.flags&(layerNoInput|layerNoTab) == 0 {
 			if anchored == nil {
 				anchored = map[nodeID][]nodeID{}
@@ -789,23 +823,56 @@ func (e *engine) focusOrder() []nodeID {
 		if e.style(id).Invisible {
 			return
 		}
-		if n.flags&(flagFocusable|flagTextInput) != 0 && e.shown(id) && (id == e.focused || e.skipTab == nil || !e.skipTab(id)) {
+		if skip != 0 && id == skip {
+			start, found = len(order), true
+		}
+		if id != skip && n.flags&(flagFocusable|flagTextInput) != 0 && e.shown(id) && (id == e.focused || e.skipTab == nil || !e.skipTab(id)) {
 			order = append(order, id)
 		}
-		for c := n.first; c != 0; c = e.n(c).next {
-			walk(c)
-		}
+		e.eachChildInOrder(id, walk)
 		for _, r := range anchored[id] {
 			walk(r)
 		}
+		if skip != 0 && id == skip {
+			end = len(order)
+		}
 	}
 	walk(from)
-	for _, l := range e.layers[start:] {
+	for _, l := range e.layers[layerStart:] {
 		if l.anchor == 0 && l.flags&(layerNoInput|layerNoTab) == 0 {
 			walk(l.root)
 		}
 	}
-	return order
+	return order, start, end, found
+}
+
+// pinnedHeader is a list whose header pinned at the top is linked after
+// its rows, to paint over them (virtual.tabPinned).
+type pinnedHeader interface{ tabPinned() (pinned, next nodeID) }
+
+// eachChildInOrder calls fn with the children of id in the order Tab and
+// focus groups go through them: tree order, but a list's pinned header
+// comes where it stands among its rows.
+func (e *engine) eachChildInOrder(id nodeID, fn func(nodeID)) {
+	var pinned, next nodeID
+	if x := e.ext[id]; x != nil {
+		if p, ok := x.scroll.virt.(pinnedHeader); ok {
+			pinned, next = p.tabPinned()
+		}
+	}
+	walked := pinned == 0
+	for c := e.n(id).first; c != 0; c = e.n(c).next {
+		if c == next && !walked {
+			fn(pinned)
+			walked = true
+		}
+		if c != pinned {
+			fn(c)
+		} else if !walked {
+			fn(c)
+			walked = true
+		}
+	}
 }
 
 // shortcutHeld reports whether a window shortcut must wait because its

@@ -122,7 +122,7 @@ func (tb *TableElement[T, K]) CellSelect(cells *Signal[ColumnRange]) *TableEleme
 	}
 	// The keys edit the EditableText of the cursor's cell.
 	l.pickEditor = tb.cellEditor
-	keys := e.x(l.id).onKey
+	keys := e.x(l.id).more.onKey
 	l.OnKey(func(k KeyEvent) bool { return tb.cellKeys(k, keys) })
 	// The Cursor names a column shown that is not a RowHeader column, and
 	// the Anchor too.
@@ -167,15 +167,15 @@ func (tb *TableElement[T, K]) cellRow(r *vrow[T, K], s *tableStrip) {
 	// A right-click on a cell out of the block chooses it, alone, for the
 	// menu to act on it; on one in the block, it keeps the block.
 	x := e.x(r.node)
-	press := x.onPointer
+	press := x.more.onPointer
 	x.fingerPans = false
-	x.onPointer = func(ev PointerEvent) {
+	x.moreOf().onPointer = func(ev PointerEvent) {
 		if press != nil {
 			press(ev)
 		}
 		tb.cellPointer(r, ev)
 	}
-	x.menuPress = func(nodeID) {
+	x.moreOf().menuPress = func(nodeID) {
 		// The rows may have changed since this one was placed: it is its
 		// item's, wherever it went, and opens no menu where it went away.
 		i, ok := l.v.current(r)
@@ -261,7 +261,9 @@ func (tb *TableElement[T, K]) styleCell(s *tableStrip, j int) {
 	if c := tb.look.CellText; c.IsSet() {
 		fg = c
 	}
-	look := e.n(id).base
+	// Over the column's style, not the base, which holds the last look.
+	cell := t.rowCellStyle(j)
+	look := e.styles.styleID(cell[:]...)
 	var border style.Color
 	switch {
 	case on:
@@ -280,13 +282,13 @@ func (tb *TableElement[T, K]) styleCell(s *tableStrip, j int) {
 			border = style.Palette.Accent
 		}
 	}
-	e.setStyle(id, look)
+	e.setBase(id, look)
 	if s.look.border[j] != border {
 		s.look.border[j] = border
 		e.mark(id, dirtyPaint)
 	}
-	if x := e.x(id); x.draw == nil {
-		x.draw = func(p *Painter, r Rect) {
+	if x := e.x(id); x.more.draw == nil {
+		x.moreOf().draw = func(p *Painter, r Rect) {
 			if c := s.look.border[j]; c.IsSet() {
 				p.Border(r, c, 1, 0)
 			}
@@ -340,8 +342,15 @@ func (tb *TableElement[T, K]) inBlockOf(c ColumnRange, j int) bool {
 	return k >= lo && k <= hi
 }
 
-// inBlock reports whether column j is one of the block chosen now.
-func (tb *TableElement[T, K]) inBlock(j int) bool { return tb.inBlockOf(tb.cells.Peek(), j) }
+// inBlock reports whether column j is one of the block chosen now, as a
+// RowHeader column is of whole rows.
+func (tb *TableElement[T, K]) inBlock(j int) bool {
+	c := tb.cells.Peek()
+	if tb.t.cols[j].RowHeader {
+		return c.All
+	}
+	return tb.inBlockOf(c, j)
+}
 
 // colIndex returns the column whose ID is id, or -1.
 func (tb *TableElement[T, K]) colIndex(id string) int {
@@ -427,21 +436,13 @@ func (tb *TableElement[T, K]) holdCell(rowChosen bool, p Point) bool {
 		return false
 	}
 	j := tb.columnAt(p)
-	if j < 0 {
-		return false
-	}
-	c := tb.cells.Peek()
-	inCell := c.All
-	if !tb.t.cols[j].RowHeader {
-		inCell = tb.inBlockOf(c, j)
-	}
-	if !inCell {
+	if j < 0 || !tb.inBlock(j) {
 		return false
 	}
 	if tb.Rows.ch.set.PeekLen() > 1 {
 		return true
 	}
-	lo, hi := tb.block(c)
+	lo, hi := tb.block(tb.cells.Peek())
 	order := tb.t.order()
 	cols := 0
 	for k := max(lo, 0); k <= hi && k < len(order); k++ {

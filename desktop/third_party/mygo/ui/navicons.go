@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"slices"
-
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
 )
@@ -98,32 +96,6 @@ func (e *engine) along(id nodeID, dir navShape) navShape {
 // whether it is expanded, the page it is the current one of.
 type accessDescriber interface{ describe(n *platform.AccessNode) }
 
-// tabOrder returns the elements Tab goes through, in tree order, and
-// where those inside id start and end among them.
-func (e *engine) tabOrder(id nodeID) (order []nodeID, start, end int) {
-	var walk func(nodeID)
-	walk = func(n nodeID) {
-		nd := e.n(n)
-		if nd.flags&flagHidden != 0 || len(e.inertRoots) > 0 && slices.Contains(e.inertRoots, n) {
-			return
-		}
-		if n == id {
-			start = len(order)
-		}
-		if n != id && nd.flags&(flagFocusable|flagTextInput) != 0 && nd.flags&flagDisabled == 0 && (e.skipTab == nil || !e.skipTab(n)) {
-			order = append(order, n)
-		}
-		for c := nd.first; c != 0; c = e.n(c).next {
-			walk(c)
-		}
-		if n == id {
-			end = len(order)
-		}
-	}
-	walk(e.root)
-	return order, start, end
-}
-
 // skipsTab reports whether Tab passes over id: a member of a group that
 // is one stop of Tab (nodeExt.rove) other than the one Tab stops at.
 func (e *engine) skipsTab(id nodeID) bool {
@@ -154,8 +126,8 @@ func (e *engine) skipsTab(id nodeID) bool {
 func (e *engine) tabStop(g nodeID) nodeID {
 	members := e.roving(g)
 	x := e.ext[g]
-	stop := x.stop
-	if x.rove == roveChosen {
+	stop := x.more.stop
+	if x.more.rove == roveChosen {
 		stop = 0
 		for _, m := range members {
 			if r, ok := e.ext[m].widget.(radioOn); ok && r.on.Peek() {
@@ -176,11 +148,15 @@ func (e *engine) tabStop(g nodeID) nodeID {
 }
 
 // roving returns the members of the group id that take the focus: the
-// elements inside it that do, but those disabled or hidden.
+// elements inside it that do, but those disabled or hidden, and in a
+// radio group, the radio buttons alone: the arrows click the one they
+// move to, which a button beside a choice must not be.
 func (e *engine) roving(id nodeID) []nodeID {
+	x := e.ext[id]
+	radios := x != nil && x.more.rove == roveChosen
 	var items []nodeID
 	e.eachShown(id, func(n nodeID) {
-		if f := e.n(n).flags; n != id && f&(flagFocusable|flagTextInput) != 0 && f&flagDisabled == 0 {
+		if f := e.n(n).flags; n != id && f&(flagFocusable|flagTextInput) != 0 && f&flagDisabled == 0 && (!radios || e.isRadio(n)) {
 			items = append(items, n)
 		}
 	})
@@ -190,7 +166,10 @@ func (e *engine) roving(id nodeID) []nodeID {
 // focusPast moves the focus from inside id to the element Tab reaches
 // after id, or before it going back: a group that is one stop of Tab.
 func (e *engine) focusPast(id nodeID, back bool) {
-	order, start, end := e.tabOrder(id)
+	order, start, end, ok := e.focusOrderSpan(id)
+	if !ok {
+		return
+	}
 	n := len(order) - (end - start)
 	if n <= 0 {
 		return
@@ -200,8 +179,7 @@ func (e *engine) focusPast(id nodeID, back bool) {
 		to = start - 1
 	}
 	to = (to + len(order)) % len(order)
-	e.setFocus(order[to], true)
-	e.reveal(order[to])
+	e.focusTab(order[to], back)
 }
 
 // eachShown calls fn with id and the elements inside it, in tree order,
@@ -212,9 +190,7 @@ func (e *engine) eachShown(id nodeID, fn func(nodeID)) {
 		return
 	}
 	fn(id)
-	for c := n.first; c != 0; c = e.n(c).next {
-		e.eachShown(c, fn)
-	}
+	e.eachChildInOrder(id, func(c nodeID) { e.eachShown(c, fn) })
 }
 
 // eachIn calls fn with id and the elements inside it, in tree order,

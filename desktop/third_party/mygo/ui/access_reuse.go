@@ -151,7 +151,7 @@ func (e *engine) checkAccessTree(t *platform.AccessTree) {
 	whole := new(platform.AccessTree)
 	e.accessTreeIn(whole, false)
 	if t.Focus == whole.Focus && t.Selected == whole.Selected && slices.Equal(t.Announcements, whole.Announcements) &&
-		slices.Equal(t.Alerts, whole.Alerts) && len(t.Nodes) == len(whole.Nodes) &&
+		slices.Equal(t.Alerts, whole.Alerts) && slices.Equal(t.HitOrder, whole.HitOrder) && len(t.Nodes) == len(whole.Nodes) &&
 		slices.EqualFunc(t.Nodes, whole.Nodes, func(a, b platform.AccessNode) bool { return sameAccessNode(&a, &b) }) {
 		return
 	}

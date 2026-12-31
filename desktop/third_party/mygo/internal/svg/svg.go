@@ -126,11 +126,12 @@ func ParseBasic(data []byte) (*Doc, error) {
 		}
 		for _, a := range e.attrs {
 			if properties[a.name] {
-				e.props = append(e.props, decl{a.name, strings.TrimSpace(a.value)})
+				e.props = append(e.props, decl{name: a.name, value: strings.TrimSpace(a.value)})
 			}
 		}
 		if s, ok := e.lookupAttr("style"); ok {
 			e.props = append(e.props, parseDecls(s, rep)...)
+			orderImportant(e.props)
 		}
 	})
 	d := newCompiler(root, rep, nil).doc()

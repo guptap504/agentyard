@@ -44,7 +44,7 @@ func bundlePath() (string, error) {
 	return path, nil
 }
 
-func (a appController) SetOpenAtLogin(open bool, appID, name, arg string) error {
+func (a appController) SetOpenAtLogin(open bool, appID, _, name, arg string) error {
 	var err error
 	withPool(func() {
 		var app string
@@ -75,7 +75,7 @@ func (a appController) SetOpenAtLogin(open bool, appID, name, arg string) error 
 	return err
 }
 
-func (a appController) OpenAtLogin(appID, name, arg string) bool {
+func (a appController) OpenAtLogin(appID, _, name, arg string) bool {
 	ok := false
 	withPool(func() {
 		if _, err := bundlePath(); err != nil {

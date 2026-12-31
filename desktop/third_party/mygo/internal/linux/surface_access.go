@@ -623,6 +623,8 @@ type accessNode struct {
 	parent   *accessNode
 	children []*accessNode
 	next     *accessNode // the sibling after it, nil for the last
+	fresh    bool
+	moved    bool
 	n        platform.AccessNode
 	attrs    []accessAttr // as GTK last got them
 	// text is the text GtkAccessibleText reads: the value of a text field,
@@ -636,7 +638,14 @@ type accessNode struct {
 // implementSurfaceAccess makes MyGoWidget's first accessible child the
 // first element of the surface's content: loadSurface calls it as it
 // registers the type, before its class exists.
+//
+// GtkAccessibleInterface's get_first_accessible_child came in GTK 4.10:
+// before, the interface structure is shorter, and writing past it would
+// corrupt memory.
 func implementSurfaceAccess(t ptr) {
+	if gtkMinor < 10 {
+		return
+	}
 	mustBind(libGObject, &gTypeAddInterfaceStatic, "g_type_add_interface_static")
 	mustBind(libGTK, &gtkAccessibleGetType, "gtk_accessible_get_type")
 	cbSurfaceAccessInit = purego.NewCallback(func(iface, data ptr) {
@@ -703,7 +712,12 @@ func (s *surface) accessFirst() *accessNode {
 }
 
 // loadAccess binds what the elements need and registers their types.
+// GtkAccessibleText came in GTK 4.14, and the elements need it: before,
+// access stays off (accessReady false) and no types are registered.
 func loadAccess() {
+	if gtkMinor < 14 {
+		return
+	}
 	t, o, g := libGTK, libGObject, libGLib
 	ok := true
 	for _, b := range []struct {
@@ -821,39 +835,37 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 	// role or parent changed is made anew.
 	old := t.nodes
 	list := make([]*accessNode, len(tree.Nodes))
-	fresh := make([]bool, len(tree.Nodes))
-	kept := make(map[*accessNode]bool, len(tree.Nodes))
+	kept := make(map[*accessNode]int, len(tree.Nodes))
+	costs := make([]siblingCost, len(tree.Nodes)+1)
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
+		cost := &costs[n.Parent+1]
+		cost.size++
 		an := old[n.ID]
 		var parent *accessNode
 		if n.Parent >= 0 {
 			parent = list[n.Parent]
 		}
-		if an == nil || kept[an] || an.kind != kindOf(n) || an.role != gtkRole(n) || an.parent != parent ||
-			parent != nil && fresh[n.Parent] {
-			an, fresh[i] = nil, true
+		if an == nil || kept[an] != 0 || an.kind != kindOf(n) || an.role != gtkRole(n) || an.parent != parent ||
+			parent != nil && parent.fresh {
+			an = &accessNode{parent: parent, fresh: true}
+			cost.steps += int64(cost.retained + 1)
 		} else {
-			kept[an] = true
+			cost.retained++
+			kept[an] = i + 1
+			an.fresh = false
 		}
 		list[i] = an
-		if an == nil {
-			list[i] = &accessNode{parent: parent} // its element is made below
+	}
+	for i := len(tree.Nodes) - 1; i >= 0; i-- {
+		if !list[i].fresh {
+			costs[tree.Nodes[i].Parent+1].keptSubtree += 1 + costs[i+1].keptSubtree
 		}
 	}
+
 	// What leaves the tree: assistive technology hears of the elements at
 	// the top of what goes, while the parents still list them.
-	var gone []*accessNode
-	for _, an := range old {
-		if !kept[an] {
-			gone = append(gone, an)
-		}
-	}
-	for _, an := range gone {
-		if an.parent == nil || kept[an.parent] {
-			an.setHidden(true)
-		}
-	}
+	t.top = t.hideGone(t.top, kept, costs, 0, false)
 
 	// The new tree.
 	t.nodes = make(map[uint64]*accessNode, len(tree.Nodes))
@@ -864,7 +876,7 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 	for i := range tree.Nodes {
 		n := &tree.Nodes[i]
 		an := list[i]
-		if fresh[i] {
+		if an.fresh {
 			t.newNode(an, n)
 		}
 		if an.parent != nil {
@@ -874,25 +886,7 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 		}
 		t.nodes[n.ID] = an
 	}
-	freshIDs := map[uint64]bool{}
-	for i, an := range list {
-		if fresh[i] {
-			freshIDs[tree.Nodes[i].ID] = true
-		}
-		an.next = nil
-	}
-	link := func(siblings []*accessNode) {
-		for i, an := range siblings[:max(0, len(siblings)-1)] {
-			an.next = siblings[i+1]
-		}
-	}
-	link(t.top)
-	for _, an := range list {
-		link(an.children)
-	}
 
-	// Elements kept: what changed, and their next siblings. GTK tells
-	// assistive technology of what changed in elements it has.
 	for i, an := range list {
 		n := &tree.Nodes[i]
 		var parent *platform.AccessNode
@@ -900,16 +894,16 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 			parent = &tree.Nodes[n.Parent]
 		}
 		attrs := accessAttrs(n, parent)
-		set, reset := diffAttrs(an.attrs, attrs, func(id uint64) bool { return freshIDs[id] })
+		set, reset := diffAttrs(an.attrs, attrs, func(id uint64) bool {
+			target := t.nodes[id]
+			return target != nil && target.fresh
+		})
 		an.send(set, reset)
 		an.attrs = attrs
 		prev := an.n
 		an.n = *n
-		if !fresh[i] {
+		if !an.fresh {
 			an.textChanged(prev)
-			// Not gtk_accessible_update_next_accessible_sibling, which drops
-			// a reference of the parent it does not hold (GTK 4.10 to 4.24).
-			gtkAccessibleSetParent(an.obj, an.parentObj(), an.nextObj())
 			if gtkAccessibleUpdatePlatformState != nil {
 				if prev.States&platform.AccessFocusable != n.States&platform.AccessFocusable {
 					gtkAccessibleUpdatePlatformState(an.obj, platformFocusable)
@@ -922,25 +916,23 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 			an.text = an.textOf()
 		}
 	}
-	// Elements made anew, linked parents first, which realizes their
-	// contexts: those at the top of what comes are hidden while linked,
-	// which tells assistive technology they came as they show.
-	for i, an := range list {
-		if !fresh[i] {
-			continue
+	relink(t.top)
+	for _, an := range list {
+		relink(an.children)
+	}
+	for _, an := range list {
+		if !an.fresh && !an.moved {
+			// Not gtk_accessible_update_next_accessible_sibling, which drops
+			// a reference of the parent it does not hold (GTK 4.10 to 4.24).
+			gtkAccessibleSetParent(an.obj, an.parentObj(), an.nextObj())
 		}
-		top := an.parent == nil || !fresh[tree.Nodes[i].Parent]
-		if top {
-			an.setHidden(true)
-		}
-		gtkAccessibleSetParent(an.obj, an.parentObj(), an.nextObj())
-		if top {
-			an.setHidden(false)
-		}
+		an.moved = false
 	}
 	t.graft(list)
-	for _, an := range gone {
-		an.release()
+	for _, an := range old {
+		if kept[an] == 0 {
+			an.release()
+		}
 	}
 
 	// The focus, as the elements' focused state: the element of focus
@@ -961,10 +953,132 @@ func (t *accessTree) update(tree *platform.AccessTree) {
 	}
 	// Announcements are read after what is read; alerts interrupt it.
 	for _, text := range tree.Announcements {
-		gtkAccessibleAnnounce(t.s.area, cs(text), announceMedium)
+		gtkAccessibleAnnounce(t.s.area, textCS(text), announceMedium)
 	}
 	for _, text := range tree.Alerts {
-		gtkAccessibleAnnounce(t.s.area, cs(text), announceHigh)
+		gtkAccessibleAnnounce(t.s.area, textCS(text), announceHigh)
+	}
+}
+
+type siblingCost struct {
+	size, retained, keptSubtree int
+	steps                       int64
+}
+
+func (t *accessTree) hideGone(sib []*accessNode, kept map[*accessNode]int, costs []siblingCost, parent int, reorder bool) []*accessNode {
+	if len(sib) == 0 {
+		return sib
+	}
+	cost := costs[parent]
+	if !reorder {
+		last, retained := 0, 0
+		for _, an := range sib {
+			if pos := kept[an]; pos != 0 {
+				if pos < last {
+					reorder = true
+					break
+				}
+				last = pos
+				retained++
+			} else {
+				cost.steps += int64(retained + 1)
+			}
+		}
+		if !reorder {
+			changed := int64(len(sib) + cost.size - 2*retained)
+			reorder = cost.steps > 16*changed+32*int64(cost.keptSubtree)
+		}
+	}
+	stay := sib[:0]
+	var prev *accessNode
+	for _, an := range sib {
+		if pos := kept[an]; pos != 0 {
+			an.children = t.hideGone(an.children, kept, costs, pos, reorder)
+			an.moved = reorder
+		}
+		if kept[an] != 0 && !reorder {
+			if prev != nil {
+				prev.next = an
+			}
+			prev = an
+			stay = append(stay, an)
+		} else {
+			an.setHidden(true)
+			if prev != nil {
+				prev.next = an.next
+			} else {
+				sib[0] = an.next
+			}
+			an.next = nil
+		}
+	}
+	return stay
+}
+
+func relink(sib []*accessNode) {
+	if len(sib) == 0 {
+		return
+	}
+	first := sib[0]
+	var firstKept, prevKept *accessNode
+	for _, an := range sib {
+		if !an.fresh && !an.moved {
+			if prevKept == nil {
+				firstKept = an
+			} else {
+				prevKept.next = an
+			}
+			prevKept = an
+		}
+	}
+	if prevKept != nil {
+		prevKept.next = nil
+		sib[0] = firstKept
+	}
+	elem := func(i int) *accessNode {
+		if i == 0 {
+			return first
+		}
+		return sib[i]
+	}
+	head := (*accessNode)(nil)
+	for i := len(sib) - 1; i >= 0; {
+		an := elem(i)
+		if !an.fresh && !an.moved {
+			an.next, head = head, an
+			i--
+			continue
+		}
+		start := i
+		for start > 0 && (elem(start-1).fresh || elem(start-1).moved) {
+			start--
+		}
+		var leftKept *accessNode
+		if start > 0 {
+			leftKept = elem(start - 1)
+		}
+		for j := i; j >= start; j-- {
+			an := elem(j)
+			an.next, head = head, an
+			if leftKept != nil {
+				leftKept.next = an
+			} else {
+				sib[0] = an
+			}
+			an.come()
+		}
+		i = start - 1
+	}
+}
+
+func (an *accessNode) come() {
+	top := an.parent == nil || !an.parent.fresh
+	if top && !an.moved {
+		an.setHidden(true)
+	}
+	gtkAccessibleSetParent(an.obj, an.parentObj(), an.nextObj())
+	if top {
+		an.setHidden(false)
 	}
 }
 
@@ -994,7 +1108,7 @@ func (an *accessNode) send(set []accessAttr, reset []uint16) {
 			case gTypeDouble:
 				v.data[0] = math.Float64bits(a.v.f)
 			case gTypeString:
-				str := gStrdup(cs(a.v.s))
+				str := gStrdup(textCS(a.v.s))
 				strs = append(strs, str)
 				v.data[0] = uint64(str)
 			case gTypePointer:

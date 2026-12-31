@@ -59,6 +59,14 @@ system's prompt. The app declares each one it asks for, in its Info.plist
 on iOS and among `android.permissions` on Android, without which
 `Request` returns `ErrUsageDescription`.
 
+On Android 12 and later, `Bluetooth` checks and asks for whichever of
+`BLUETOOTH_CONNECT`, `BLUETOOTH_SCAN` and `BLUETOOTH_ADVERTISE` the app
+declares among `android.permissions` (requiring `BLUETOOTH_CONNECT` when
+none are declared). On Android 11 and earlier, apps that scan for
+devices (declaring `BLUETOOTH_SCAN` or `BLUETOOTH_ADMIN`) also need
+`ACCESS_FINE_LOCATION` (`ACCESS_COARSE_LOCATION` also suffices on
+Android 8–9), while connect-only apps need no runtime permission.
+
 On Android `FullDiskAccess` is All files access, which lets the app read
 and write any file of the shared storage by its path, such as
 `os.ReadFile("/sdcard/Download/notes.txt")`. From Android 11 it is a

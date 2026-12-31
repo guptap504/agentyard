@@ -77,7 +77,7 @@ func rpmSuffix(goarch string) string {
 
 // rpmDepends returns the RPM requirements of the app: GTK and WebKitGTK by
 // their shared library SONAMEs, which carry the "()(64bit)" marker on 64-bit
-// architectures, GTK's at version 4.14 or later (rpmGTK), followed by l.Depends.RPM as written, or when
+// architectures, GTK's at version 4.6 or later (rpmGTK), followed by l.Depends.RPM as written, or when
 // l.Depends.legacy is true (linux.depends is a list of Debian packages), the
 // entries of debDepends mapped through rpmPackages along with the Debian
 // packages that have none rpmPackages knows.

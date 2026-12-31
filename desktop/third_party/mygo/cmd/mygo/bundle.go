@@ -22,8 +22,8 @@ import (
 // which is moved into it, with the icon icns (or nil), the asset catalog car
 // (or nil) and the resources res, and returns the bundle path.
 func writeBundle(c *Config, dir, bin string, icns []byte, car *assetCatalog, res []resource) (string, error) {
-	name := c.programName("darwin")
-	app := filepath.Join(dir, c.executableName()+".app")
+	name := c.executableName()
+	app := filepath.Join(dir, name+".app")
 	if err := os.RemoveAll(app); err != nil {
 		return "", err
 	}
@@ -283,6 +283,9 @@ func infoPlist(c *Config, executable, icon, iconName string) []byte {
 	}
 	var docs []any
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("darwin") {
+			continue
+		}
 		role := fa.Role
 		if role == "" {
 			role = "Editor"

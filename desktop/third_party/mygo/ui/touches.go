@@ -48,8 +48,8 @@ const (
 // gestures of its own, as a whiteboard turning the page as four fingers
 // swipe. The innermost element hearing fingers under one that lands hears
 // it until it lifts. The pointer's events that the system makes of the
-// fingers (taps, scrolls) come as well. Windows, Linux and browsers tell
-// of fingers; macOS has no touchscreen.
+// fingers (taps, scrolls) come as well. Windows, Linux, browsers, iOS and
+// Android tell of fingers; macOS has no touchscreen.
 func (el Element) OnTouch(fn func(Touch)) Element {
 	id := el.node()
 	if id == 0 {
@@ -156,8 +156,8 @@ func (t *touches) event(ev platform.SurfaceEvent) bool {
 		cw = float32(math.Hypot(float64(across.X-at.X), float64(across.Y-at.Y)))
 		ch = float32(math.Hypot(float64(down.X-at.X), float64(down.Y-at.Y)))
 	}
-	pressure := float32(ev.Pressure)
-	if pressure == 0 && phase < TouchEnded {
+	pressure := float32(min(max(ev.Pressure, 0), 1))
+	if pressure == 0 && !ev.PressureKnown && phase < TouchEnded {
 		pressure = 0.5
 	}
 	touch := Touch{ID: ev.ID, X: at.X - r.X, Y: at.Y - r.Y, StartX: start.X - r.X, StartY: start.Y - r.Y,

@@ -78,11 +78,20 @@ class MyGoActivity : ComponentActivity() {
     private fun openIntent(intent: Intent?, openURL: Boolean) {
         intent ?: return
         PluginHost.onIntent?.invoke(intent)
-        // A notification tapped: once, as the Activity is made again with
-        // the same Intent after Android ends the process.
-        intent.getStringExtra("mygo.notification")?.let {
+        // A notification tapped, or its foreground action: once, as the
+        // Activity is made again with the same Intent after Android ends
+        // the process. Android leaves a notification whose action was
+        // tapped: it goes, as on other systems.
+        intent.getStringExtra("mygo.notification")?.let { id ->
+            val action = intent.getStringExtra("mygo.notification.action")
             intent.removeExtra("mygo.notification")
-            Go.send(Event.notificationClicked(it))
+            intent.removeExtra("mygo.notification.action")
+            if (action != null) {
+                HostImpl.cancelNotification(this, id)
+                Go.send(Event.notificationAction(0, id, action))
+            } else {
+                Go.send(Event.notificationClicked(id))
+            }
         }
         if (openURL) HostImpl.openIntent(intent)
     }

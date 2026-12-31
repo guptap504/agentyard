@@ -46,7 +46,7 @@ func installPS1(c *Config) string {
 	data := map[string]string{
 		"Title":      title,
 		"Name":       c.windowsName(),
-		"Exe":        c.programName("windows") + ".exe",
+		"Exe":        c.executableName() + ".exe",
 		"Folder":     c.installDirName(),
 		"Setup":      installerPrefix(c),
 		"Identifier": c.Identifier,
@@ -188,16 +188,6 @@ function Get-AppProcess([string]$folder) {
 	} | ForEach-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }
 }
 
-# Wait-Exit waits up to the seconds for the processes to exit.
-function Wait-Exit($processes, [int]$seconds) {
-	$deadline = (Get-Date).AddSeconds($seconds)
-	foreach ($p in $processes) {
-		$left = [int]($deadline - (Get-Date)).TotalMilliseconds
-		if ($left -lt 0) { $left = 0 }
-		try { [void]$p.WaitForExit($left) } catch {}
-	}
-}
-
 function Install-App {
 	try {
 		[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -256,25 +246,12 @@ function Install-App {
 		$location = (Get-ItemProperty -Path $uninstallKey -ErrorAction SilentlyContinue).InstallLocation
 		if ($location) { $folder = $location.TrimEnd('\') }
 
-		# Quit the app: ask its windows to close and, after 10 s, stop the
-		# processes still running from its folder, as an app in the tray
-		# keeps running without windows.
-		$running = @(Get-AppProcess $folder)
-		if ($running.Count -gt 0) {
-			Write-Host "Quitting $appName"
-			foreach ($p in $running) { try { [void]$p.CloseMainWindow() } catch {} }
-			Wait-Exit $running 10
-			$running = @(Get-AppProcess $folder)
-			if ($running.Count -gt 0) {
-				$running | Stop-Process -Force -ErrorAction SilentlyContinue
-				Wait-Exit $running 10
-				if (@(Get-AppProcess $folder).Count -gt 0) { throw "$appName is still running: quit it and run this again" }
-			}
-		}
-
 		Write-Host "Installing $appName in $folder"
-		# /D, last, takes the rest of the command line, unquoted.
+		$running = @(Get-AppProcess $folder)
+		# The installer quits the app. /D, last, takes the rest of the
+		# command line, unquoted.
 		$process = Start-Process -FilePath $setup -ArgumentList "/S /D=$folder" -Wait -PassThru
+		if (@($running | Where-Object { -not $_.HasExited }).Count -gt 0) { throw "$appName is still running: quit it and run this again" }
 		if ($process.ExitCode -ne 0) { throw "the installer of $appName failed with exit code $($process.ExitCode)" }
 		$exe = Join-Path $folder $exeName
 		if (-not (Test-Path -LiteralPath $exe)) { throw "the installer did not install $exe" }

@@ -32,10 +32,10 @@ type runExt struct {
 }
 
 func (x *nodeExt) runOf() *runExt {
-	if x.run == nil {
-		x.run = &runExt{}
+	if x.more.run == nil {
+		x.moreOf().run = &runExt{}
 	}
-	return x.run
+	return x.more.run
 }
 
 // paraOf returns the RichText that elements made into p go in, through
@@ -47,7 +47,7 @@ func (e *engine) paraOf(p nodeID) nodeID {
 		case kindGroup:
 			continue
 		case kindRun:
-			if x := e.ext[p]; x != nil && x.run != nil && x.run.nest {
+			if x := e.ext[p]; x != nil && x.more.run != nil && x.more.run.nest {
 				continue
 			}
 		case kindText:
@@ -104,7 +104,7 @@ func (tn *textNode) compose() {
 				}
 			case n.kind == kindRun:
 				x := e.ext[c]
-				if x != nil && x.run != nil && x.run.off {
+				if x != nil && x.more.run != nil && x.more.run.off {
 					continue
 				}
 				st := *t.get(n.style)
@@ -113,12 +113,12 @@ func (tn *textNode) compose() {
 					t.merge(&m, &st)
 					st = m
 				}
-				if x != nil && x.run != nil && x.run.nest {
+				if x != nil && x.more.run != nil && x.more.run.nest {
 					walk(c, &st)
 					continue
 				}
-				if x != nil && x.run != nil && x.run.spans {
-					for _, sp := range x.run.list {
+				if x != nil && x.more.run != nil && x.more.run.spans {
+					for _, sp := range x.more.run.list {
 						look := st
 						t.decodeConst(&look, sp.Style)
 						spans, runs, looks = append(spans, sp), append(runs, c), append(looks, look)
@@ -130,9 +130,9 @@ func (tn *textNode) compose() {
 					at += runeCount(s)
 				}
 				if x != nil {
-					tips = tips || x.desc != "" || n.flags&flagTip != 0
-					menus = menus || x.run != nil && x.run.menu != nil
-					blurs = blurs || x.fx != nil // a layer, of its Blur
+					tips = tips || x.acc.desc != "" || n.flags&flagTip != 0
+					menus = menus || x.more.run != nil && x.more.run.menu != nil
+					blurs = blurs || x.more.fx != nil // a layer, of its Blur
 				}
 			default:
 				// An element in the lines: one object.
@@ -144,20 +144,23 @@ func (tn *textNode) compose() {
 	}
 	walk(tn.id, nil)
 	id := tn.id
-	if x := e.ext[id]; x != nil && x.content != nil {
+	if x := e.ext[id]; x != nil && x.more.content != nil {
 		// A content transition from what it shows (ContentTransition).
 		var b strings.Builder
 		for _, sp := range spans {
 			b.WriteString(sp.Text)
 		}
 		if str := b.String(); str != e.texts[id] {
-			x.content.changeText(e, id, str)
+			x.more.content.changeText(e, id, str)
 		}
 	}
 	tn.apply(spans, runs, looks)
 	tn.blurs = blurs
 	if tips {
 		tn.tips = true
+		if e.n(id).flags&flagHovers == 0 {
+			e.hitDirty = true
+		}
 		e.n(id).flags |= flagTip | flagHovers
 	}
 	if menus && !tn.menus {
@@ -181,8 +184,8 @@ func runeCount(s string) int {
 func (tn *textNode) takeMenus() {
 	e, id := tn.e, tn.id
 	x := e.x(id)
-	own := x.onMenu
-	x.onMenu = func(p Point, keys bool) {
+	own := x.more.onMenu
+	x.moreOf().onMenu = func(p Point, keys bool) {
 		k := -1
 		switch {
 		case keys && e.focused == id:
@@ -192,7 +195,7 @@ func (tn *textNode) takeMenus() {
 			k = tn.linkAt(q.X-r.X, q.Y-r.Y)
 		}
 		if k >= 0 && k < len(tn.runs) && tn.runs[k] != 0 {
-			if rx := e.ext[tn.runs[k]]; rx != nil && rx.run != nil && rx.run.menu != nil && rx.run.menu(p, keys) {
+			if rx := e.ext[tn.runs[k]]; rx != nil && rx.more.run != nil && rx.more.run.menu != nil && rx.more.run.menu(p, keys) {
 				return
 			}
 		}
@@ -205,8 +208,8 @@ func (tn *textNode) takeMenus() {
 			if e.n(at).flags&flagDisabled != 0 {
 				return
 			}
-			if ax := e.ext[at]; ax != nil && ax.onMenu != nil {
-				ax.onMenu(p, keys)
+			if ax := e.ext[at]; ax != nil && ax.more.onMenu != nil {
+				ax.more.onMenu(p, keys)
 				return
 			}
 		}
@@ -241,6 +244,54 @@ func (ic inlineCode) runRect(id nodeID) Rect {
 	return linkBox(lay, box, l, top, start, end, false)
 }
 
+func (ic inlineCode) focusRun(id nodeID, options []FocusOptions) {
+	e := ic.e
+	p := e.paraOf(e.n(id).parent)
+	if p == 0 || !e.runShown(id) || e.disabledIn(id, 0) || !e.shown(p) || e.inert(p) {
+		return
+	}
+	if e.heldIn(p) {
+		e.focusAfter = &heldFocus{Element{c: e.ctx, id: id, gen: e.n(id).gen}, e.n(id).gen, options}
+		return
+	}
+	tn := e.textNode(p)
+	if tn.stale {
+		tn.compose()
+	}
+	k := -1
+	for i, r := range tn.runs {
+		if r == id && tn.isLink(i) {
+			k = i
+			break
+		}
+	}
+	if k < 0 {
+		return
+	}
+	moved := e.focused != p || tn.fl != k
+	e.setFocus(p, e.focusVisible || len(options) > 0 && options[0].FocusVisible)
+	if e.focused != p {
+		return
+	}
+	tn.focusLink(k)
+	if moved && e.pressed == 0 && (len(options) == 0 || !options[0].PreventScroll) {
+		e.revealFocus = true
+		e.wake()
+	}
+}
+
+func (ic inlineCode) focusedRun(p nodeID) nodeID {
+	x := ic.e.ext[p]
+	if x == nil {
+		return 0
+	}
+	tn, ok := x.widget.(*textNode)
+	if !ok || !tn.links || tn.fl < 0 || tn.fl >= len(tn.runs) {
+		return 0
+	}
+	return tn.runs[tn.fl]
+}
+
 // runShown reports whether id is a run of a RichText that shows: in its
 // paragraph's words, not hidden by the app.
 func (e *engine) runShown(id nodeID) bool {
@@ -249,5 +300,5 @@ func (e *engine) runShown(id nodeID) bool {
 		return false
 	}
 	x := e.ext[id]
-	return x == nil || x.run == nil || !x.run.off
+	return x == nil || x.more.run == nil || !x.more.run.off
 }

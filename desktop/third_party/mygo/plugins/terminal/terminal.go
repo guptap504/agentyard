@@ -21,9 +21,8 @@
 //
 // libghostty-vt is a native library loaded at run time, with no cgo: `mygo
 // build` and `mygo dev` put the build this package binds into the app, and
-// programs run without them, as with `go run` and `go test`, find it in the
-// user's cache, where agentyard's desktop/term/natives puts it. See
-// LibraryPath.
+// programs run without them, as with `go run` and `go test`, download it
+// once into the user's cache. See LibraryPath.
 package terminal
 
 import (
@@ -40,7 +39,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/plugins/terminal/internal/pty"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/transfer"
@@ -220,14 +218,6 @@ type Options struct {
 	// gray on a light theme, darkens or lightens as little as reaches it,
 	// keeping its hue. SetMinimumContrast changes it.
 	MinimumContrast float32
-	// NoReplies keeps the terminal from answering programs' queries (the
-	// device's attributes, the cursor's place, modes, colors, sizes, the
-	// clipboard, images) and from telling them of a new size or color
-	// scheme, for a Conn whose other end is a terminal that answers them
-	// itself, as a multiplexer's: a second answer would reach the program
-	// as typed. Keys, the mouse, focus and pastes go on as ever, the read
-	// of a paste offered to the program included (mode 5522). (agentyard)
-	NoReplies bool
 	// ImageLimit is the most bytes the images programs show take (the
 	// Kitty graphics protocol), as Ghostty's image-storage-limit: 320 MB
 	// when zero; a negative limit refuses images, for programs to show
@@ -266,7 +256,9 @@ type Options struct {
 	OnProgramStatus func(statuses []ProgramStatus)
 	// OnResize reports changes to the columns or rows returned by Size.
 	// It runs synchronously on the main thread for a view, or in the
-	// caller of Resize or ResizePixels, with the terminal unlocked.
+	// caller of Resize or ResizePixels, with the terminal unlocked. With
+	// ShellIntegration, a delayed Resize or ResizePixels reports from a
+	// goroutine of its own.
 	// Calls may nest or run concurrently and arrive out of order.
 	// The arguments give the size at the change. Size may already
 	// differ. Close does not wait for calls from earlier changes.
@@ -355,8 +347,16 @@ type Options struct {
 	// release. Unlike a shortcut of an element around the view, which runs
 	// with the next frame, it keeps its place among the keys typed after
 	// it, as does what it sends with Send. A key that only types text may
-	// come as its text alone, as on Linux, which OnKey does not see.
+	// come as its text alone, as on Linux, which OnKey does not see; OnText
+	// sees that text instead.
 	OnKey func(mods ui.Modifiers, key ui.Key) bool
+	// OnText sees text that arrives without a key press first (an input
+	// method's commit, or a key that only types text on Linux) before the
+	// terminal sends it to the program, on the main thread, and reports
+	// whether it took the text; text taken is not sent, and its key's
+	// release is not sent either. It is not asked for text whose key OnKey
+	// saw. Unlike OnPaste, it does not see pastes.
+	OnText func(text string) bool
 	// OnScroll sees the wheel scroll the view by whole rows, negative up
 	// (a mouse wheel's notch is three, or on Windows as many as its "lines
 	// to scroll" setting asks), before the terminal scrolls its
@@ -616,7 +616,7 @@ type Terminal struct {
 	painterGen int
 
 	// mu guards the emulator, which the reader changes and frames read.
-	mu      caught.Mutex // (agentyard)
+	mu      sync.Mutex
 	term    *vt.Terminal
 	size    gridSize
 	asked   gridSize // what the view last asked Conn for, with ResizeByConn
@@ -644,7 +644,7 @@ type Terminal struct {
 	// that a PrependHistory found the scrollback at its limit, which stops
 	// OnNearTop.
 	prep        *prepending
-	pmu         caught.Mutex // (agentyard)
+	pmu         sync.Mutex
 	rebuilt     bool
 	historyFull bool
 	// mirrors are the terminal's Mirrors, each of which passes on what
@@ -661,8 +661,6 @@ type Terminal struct {
 	// the main thread writes hold t.mu too (view.finishRead).
 	offer    *pasteOffer
 	replying bool
-	// offering tells that WritePTY gets a paste's offer (NoReplies).
-	offering bool
 	// binds are the keys bound to actions; fontSize is the size zooms
 	// set, 0 for the font's.
 	binds    []Keybind
@@ -673,6 +671,10 @@ type Terminal struct {
 	proc   *pty.PTY
 	launch *pty.Options
 	timer  *time.Timer // starts the program when no view does
+	// left is when the program's terminal last had the sizes it had of
+	// late, and back brings one of them back (see restSize).
+	left map[[2]int]time.Time
+	back *time.Timer
 	// fg is the process group last seen in the foreground of proc's
 	// terminal (see resetLeftModes).
 	fg int
@@ -681,25 +683,26 @@ type Terminal struct {
 	srcErr  error
 	// connMu guards the size and the theme Conn is told, from a goroutine
 	// at a time, and those it was told.
-	connMu               caught.Mutex // (agentyard)
+	connMu               sync.Mutex
 	connSize, connSent   gridSize
 	connTheme, themeSent *Theme
 	connBusy             bool
 
 	// rmu guards what frames draw from: the render state, which a
 	// program's synchronized update (mode 2026) holds.
-	rmu       caught.Mutex // (agentyard)
+	rmu       sync.Mutex
 	rs        *vt.RenderState
 	rsStale   bool // rs needs a full copy (mu and rmu; see shareDirty)
 	held      bool
 	heldSince time.Time
 
 	draw     atomic.Pointer[func()] // asks for a frame of the view
-	resting  atomic.Bool            // Rest (agentyard)
-	menuLink string                 // MenuLink (agentyard)
 	done     chan struct{}
 	doneOnce sync.Once
 	code     atomic.Int64
+
+	// compression is set while a previously shown terminal has no view.
+	compression *compression
 
 	// find is the search, while one goes (Search).
 	find search
@@ -803,8 +806,7 @@ func New(opts Options) (*Terminal, error) {
 	t.mu.Lock()
 	t.timer = time.AfterFunc(500*time.Millisecond, func() {
 		t.mu.Lock()
-		o := t.launch
-		t.launch = nil
+		o := t.claimLaunch()
 		t.mu.Unlock()
 		t.start(o)
 	})
@@ -831,7 +833,7 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 	q := func() bool { return quiet != nil && quiet.on }
 	term, err := vt.NewTerminal(cols, rows, vt.Effects{
 		WritePTY: func(p []byte) {
-			if q() || t.opts.NoReplies && !t.replying && !t.offering {
+			if q() {
 				return
 			}
 			if !t.replying {
@@ -895,12 +897,6 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 	if err != nil {
 		return nil, err
 	}
-	t.configure(term)
-	return term, nil
-}
-
-// configure sets the options of an emulator.
-func (t *Terminal) configure(term *vt.Terminal) {
 	opts := &t.opts
 	term.SetTerminfoName("xterm-256color")
 	switch {
@@ -908,8 +904,6 @@ func (t *Terminal) configure(term *vt.Terminal) {
 		term.SetImageLimit(320 << 20)
 	case opts.ImageLimit > 0:
 		term.SetImageLimit(uint64(opts.ImageLimit))
-	default:
-		term.SetImageLimit(0)
 	}
 	// Grapheme clusters take the cells of their width, as in Ghostty:
 	// emoji with modifiers and joined emoji take two.
@@ -923,83 +917,55 @@ func (t *Terminal) configure(term *vt.Terminal) {
 		term.SetScrollback(10 << 20)
 	}
 	term.SetDefaultCursor(vtCursor(opts.Cursor), !opts.NoBlink)
-	if runtime.GOOS == "windows" && !opts.ResizeByConn {
+	if runtime.GOOS == "windows" {
 		// ConPTY keeps a screen of its own, which a resize pulling rows
 		// back from the scrollback would disagree with.
 		term.SetResizePullBack(false)
 	}
-}
-
-// EncodeSnapshot returns the terminal as a Ghostty snapshot, which Restore
-// takes: a server's, or a test's (agentyard).
-func (t *Terminal) EncodeSnapshot() ([]byte, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil {
-		return nil, errors.New("terminal: closed")
-	}
-	return t.term.EncodeSnapshot()
-}
-
-// Restore makes the screen, the scrollback, the images and the modes those
-// of a Ghostty snapshot, as Rex's stream begins with; what Conn sends after
-// goes on from there. The grid takes the terminal's size. On an error the
-// terminal is as it was. Not to be mixed with PrependHistory (agentyard).
-func (t *Terminal) Restore(snapshot []byte) error {
-	title, err := t.restore(snapshot)
-	if err == nil && t.opts.OnTitle != nil {
-		t.opts.OnTitle(title)
-	}
-	return err
-}
-
-func (t *Terminal) restore(snapshot []byte) (title string, err error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil {
-		return "", errors.New("terminal: closed")
-	}
-	term, err := t.newVT(t.size.cols, t.size.rows, nil)
-	if err != nil {
-		return "", err
-	}
-	if err := term.Restore(snapshot); err != nil {
-		term.Free()
-		return "", err
-	}
-	t.configure(term)
-	if t.curTheme != nil {
-		t.curTheme.apply(term)
-	}
-	term.Resize(t.size.cols, t.size.rows, t.size.cellW, t.size.cellH)
-	t.swap(term)
-	t.renderHold(term.Mode(vt.ModeSyncOutput))
-	t.redraw()
-	return term.Title(), nil
+	return term, nil
 }
 
 // run reads the output and writes the input of the program, or Conn.
 func (t *Terminal) run() {
 	go t.read()
-	go func() {
-		if caught.Do(func() { t.in.run(t.src) }) != nil {
-			t.closeSrc() // (agentyard) no key would arrive: the reader ends it
-		}
-	}()
+	go t.in.run(t.src)
 }
 
-// start starts the program of launch, which the caller took, in a
-// pseudo-terminal of the screen's size.
+// startPTY is a seam for tests.
+var startPTY = pty.Start
+
+// claimLaunch takes t.launch with t.mu held and records the starting program
+// in ending before t.mu is released, so Close and WaitClosed cannot miss it.
+func (t *Terminal) claimLaunch() *pty.Options {
+	o := t.launch
+	if o == nil {
+		return nil
+	}
+	t.launch = nil
+	endingAdd()
+	return o
+}
+
+// start starts the program of launch, which the caller took with claimLaunch,
+// in a pseudo-terminal of the screen's size.
 func (t *Terminal) start(o *pty.Options) {
 	if o == nil {
 		return
 	}
 	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		t.code.Store(-1)
+		t.finish()
+		endingDone()
+		return
+	}
 	s := t.size
 	t.mu.Unlock()
 	o.Cols, o.Rows, o.Width, o.Height = s.cols, s.rows, s.cols*s.cellW, s.rows*s.cellH
-	proc, err := pty.Start(*o)
+	proc, err := startPTY(*o)
 	if err != nil {
+		endingDone()
 		t.write([]byte("\x1b[31m" + err.Error() + "\x1b[0m"))
 		t.code.Store(-1)
 		t.finish()
@@ -1008,7 +974,14 @@ func (t *Terminal) start(o *pty.Options) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
+		// Closing the console waits for its output to be read on Windows
+		// before 11 24H2, and no reader of ours runs yet.
+		go io.Copy(io.Discard, proc)
 		proc.Close()
+		go func() {
+			defer endingDone()
+			killLater(proc)
+		}()
 		t.finish()
 		return
 	}
@@ -1018,6 +991,7 @@ func (t *Terminal) start(o *pty.Options) {
 		proc.Resize(t.size.cols, t.size.rows, t.size.cols*t.size.cellW, t.size.rows*t.size.cellH)
 	}
 	t.mu.Unlock()
+	endingDone()
 	go func() {
 		code, _ := proc.Wait()
 		t.code.Store(int64(code))
@@ -1091,15 +1065,13 @@ func (t *Terminal) read() {
 	for {
 		n, err := t.src.Read(buf)
 		if n > 0 {
-			if caught.Do(func() { t.write(buf[:n]) }) != nil {
-				break // (agentyard) the screen isn't the program's any more: as if it had hung up
-			}
+			t.write(buf[:n])
 		}
 		if err != nil {
 			break
 		}
 	}
-	caught.Do(t.ended) // (agentyard)
+	t.ended()
 }
 
 // write processes output, then runs the callbacks of what it did.
@@ -1322,6 +1294,18 @@ func (t *Terminal) SetFont(f Font) {
 	t.redraw()
 }
 
+// SetKeybinds changes the keys bound to actions, as Options.Keybinds,
+// keeping Options.NoDefaultKeybinds; keys the overrides do not name keep
+// their defaults, and ActionNone unbinds a key. The context menu's
+// shortcuts read the new bindings from the next build.
+func (t *Terminal) SetKeybinds(keybinds []Keybind) {
+	keybinds = append([]Keybind(nil), keybinds...)
+	t.mu.Lock()
+	t.opts.Keybinds = keybinds
+	t.binds = keybindsOf(t.opts.NoDefaultKeybinds, keybinds)
+	t.mu.Unlock()
+}
+
 // font returns the font, at the size zooms set; t.mu is held.
 func (t *Terminal) font() Font {
 	f := t.opts.Font
@@ -1353,50 +1337,6 @@ func (t *Terminal) SetCopyOnSelect(c CopyOnSelect) {
 	t.mu.Lock()
 	t.opts.CopyOnSelect = c
 	t.mu.Unlock()
-}
-
-// KittyKeyboardFlags returns the flags of the Kitty keyboard protocol the
-// program turned on, 0 for none: an app that sends a key itself (OnKey)
-// leaves it to the terminal then (agentyard).
-func (t *Terminal) KittyKeyboardFlags() int {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil {
-		return 0
-	}
-	return t.term.KittyKeyboardFlags()
-}
-
-// Hold keeps the view at what it shows now, or lets it go on, as a
-// program's synchronized update does (mode 2026), which has the last word:
-// for a resize whose program draws its screen again a moment later. The
-// view goes on by itself after a second (agentyard).
-func (t *Terminal) Hold(on bool) {
-	t.mu.Lock()
-	if t.term != nil && !t.term.Mode(vt.ModeSyncOutput) {
-		t.renderHold(on)
-	}
-	t.mu.Unlock()
-	t.redraw()
-}
-
-// SetNoClipboardWrite changes whether programs may write to the clipboard,
-// as Options.NoClipboardWrite: an app turns it on for a terminal off
-// screen, whose copies would come once it shows (agentyard).
-func (t *Terminal) SetNoClipboardWrite(on bool) {
-	t.mu.Lock()
-	t.opts.NoClipboardWrite = on
-	t.mu.Unlock()
-}
-
-// Rest has the terminal's view leave the screen unread while the app hides
-// it (Element.Hidden), as each read costs the main thread as much as one
-// that shows; the view catches up when it's over. The terminal goes on
-// taking its program's output (agentyard).
-func (t *Terminal) Rest(on bool) {
-	if t.resting.Swap(on) && !on {
-		t.redraw()
-	}
 }
 
 // SetRightClick changes what a secondary click does, as Options.RightClick.
@@ -1451,7 +1391,7 @@ func (t *Terminal) UseTheme(theme *Theme) {
 // colors went from light to dark or back, from old to theme, as Ghostty
 // does; t.mu is held.
 func (t *Terminal) schemeChanged(old, theme *Theme) {
-	if t.opts.NoReplies || old == nil || old == theme || old.dark() == theme.dark() || !t.term.Mode(vt.ModeColorScheme) {
+	if old == nil || old == theme || old.dark() == theme.dark() || !t.term.Mode(vt.ModeColorScheme) {
 		return
 	}
 	n := 2
@@ -1484,6 +1424,7 @@ func (t *Terminal) Text() string {
 	if t.term == nil {
 		return ""
 	}
+	defer t.afterScrollbackRead()
 	return t.term.Text()
 }
 
@@ -1513,7 +1454,7 @@ func (t *Terminal) ResizePixels(cols, rows, cellWidth, cellHeight int) {
 		cellWidth, cellHeight = t.size.cellW, t.size.cellH
 	}
 	s := gridSize{max(cols, 1), max(rows, 1), cellWidth, cellHeight}
-	onResize := t.resize(s)
+	onResize := t.resize(s, false)
 	t.mu.Unlock()
 	if onResize != nil {
 		onResize(s.cols, s.rows)
@@ -1521,16 +1462,17 @@ func (t *Terminal) ResizePixels(cols, rows, cellWidth, cellHeight int) {
 }
 
 // Snapshot returns what the terminal shows as escape sequences: its
-// scrollback and screen with their styles, the cursor and the modes
-// programs set. Fed to a new terminal of the same size, it shows the same,
-// as a terminal attaching again to a session a server keeps.
+// scrollback and screen with their styles, links and soft wraps, the
+// cursor and the modes programs set. Fed to a new terminal of the same
+// size, it shows the same, as a terminal attaching again to a session a
+// server keeps.
 func (t *Terminal) Snapshot() []byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.term == nil {
 		return nil
 	}
-	return t.term.VT()
+	return t.snapshot()
 }
 
 // Send sends data to the program as if typed.
@@ -1540,6 +1482,14 @@ func (t *Terminal) Send(data []byte) {
 	}
 }
 
+// SyncInput waits until input already sent or typed before the call has
+// been written to the program (or Conn), in order. It lets an app place
+// something after typed input without racing the input queue, as a tmux
+// client key that must follow the bytes typed before it.
+func (t *Terminal) SyncInput() {
+	t.in.sync(t.done)
+}
+
 // Feed shows data as if the program wrote it: text and escape sequences.
 func (t *Terminal) Feed(data []byte) { t.write(data) }
 
@@ -1547,6 +1497,8 @@ func (t *Terminal) Feed(data []byte) { t.write(data) }
 // which moves to the top, as ActionClearScreen does and Kitty's
 // clear_terminal to_cursor: the prompt the shell shows stays, and the
 // shell, which moves its cursor from where it is, goes on drawing there. A
+// line that soft-wrapped stays whole, but where ConPTY's console clears all
+// but the cursor's row of it, which the shell then draws anew or not. A
 // full-screen program's screen, which this would break, is left alone, as
 // in Ghostty; it reports whether it cleared. A server calls it for a
 // window that shows its terminal (Options.OnClear).
@@ -1559,15 +1511,30 @@ func (t *Terminal) ClearScreen() bool {
 	t.clearSelectionLocked()
 	t.term.ScrollToBottom()
 	x, y := t.term.Cursor()
-	seq := "\x1b[3J"
-	if y > 0 {
-		// Delete the rows above the cursor's from the top, then put the
-		// cursor back on its line, now the first.
-		seq += "\x1b[H\x1b[" + strconv.Itoa(y) + "M\x1b[1;" + strconv.Itoa(x+1) + "H"
+	// The first row of the cursor's line, which may have soft-wrapped.
+	first := y
+	for first > 0 {
+		if _, wraps := t.term.Row(first - 1); !wraps {
+			break
+		}
+		first--
+	}
+	unfinished := t.term.Unfinished()
+	// CAN aborts any unfinished sequence without dispatching a partial OSC
+	// (title, notification, clipboard write) when \x1b[3J begins.
+	seq := "\x18\x1b[3J"
+	if first > 0 {
+		// Delete the rows above the line from the top.
+		seq += "\x1b[H\x1b[" + strconv.Itoa(first) + "M"
+	}
+	if first > 0 || len(unfinished) > 0 {
+		// Put the cursor back on its line, now at the top. A character cut
+		// off by this, which shows as U+FFFD, is overwritten by the whole.
+		seq += "\x1b[" + strconv.Itoa(y-first+1) + ";" + strconv.Itoa(x+1) + "H"
 	}
 	// Under the lock, so that no output comes between the cursor read and
-	// the rows deleted.
-	t.vtWrite([]byte(seq))
+	// the rows deleted. Output cut off in a sequence goes on after it.
+	t.vtWrite(append([]byte(seq), unfinished...))
 	proc := t.proc
 	t.mu.Unlock()
 	if proc != nil {
@@ -1584,7 +1551,9 @@ func (t *Terminal) ClearScrollback() { t.write([]byte("\x1b[3J")) }
 
 // Close closes the terminal: the program is hung up (SIGHUP), or Conn
 // closed, and the terminal frees its memory. A view of it then shows
-// nothing.
+// nothing. What goes on in the terminal all the same is killed after a
+// moment, but for what was taken off it: jobs that a shell disowned, those
+// started with nohup, and programs with a session of their own.
 func (t *Terminal) Close() error {
 	t.mu.Lock()
 	if t.closed {
@@ -1592,13 +1561,20 @@ func (t *Terminal) Close() error {
 		return nil
 	}
 	t.closed = true
-	t.resting.Store(false) // the view lets go of what it keeps (agentyard)
+	t.stopCompression()
 	t.offer = nil
 	t.clipReads = nil
 	src, proc, waiting := t.src, t.proc, t.launch != nil
 	t.launch = nil
 	if t.timer != nil {
 		t.timer.Stop()
+	}
+	if t.back != nil {
+		t.back.Stop()
+		t.back = nil
+	}
+	if proc != nil {
+		endingAdd()
 	}
 	t.mu.Unlock()
 	var err error
@@ -1611,13 +1587,9 @@ func (t *Terminal) Close() error {
 		t.finish()
 	}
 	if proc != nil {
-		// A program that ignores the hangup is killed after a moment.
 		go func() {
-			select {
-			case <-proc.Exited():
-			case <-time.After(2 * time.Second):
-				proc.Kill()
-			}
+			defer endingDone()
+			killLater(proc)
 		}()
 	}
 	t.in.close()
@@ -1634,6 +1606,73 @@ func (t *Terminal) Close() error {
 	t.mu.Unlock()
 	t.redraw()
 	return err
+}
+
+// killLater kills a program that was hung up and goes on after a moment: one
+// that ignores the hangup, or a shell on Windows that was only just starting.
+func killLater(proc *pty.PTY) {
+	ended := proc.Ended()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		proc.Kill()
+		select {
+		case <-ended:
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// ending counts the programs being started or, after a Close, ended.
+var ending struct {
+	sync.Mutex
+	count int
+	none  chan struct{} // closed when count returns to 0
+}
+
+func endingAdd() {
+	ending.Lock()
+	defer ending.Unlock()
+	if ending.count == 0 {
+		ending.none = make(chan struct{})
+	}
+	ending.count++
+}
+
+func endingDone() {
+	ending.Lock()
+	defer ending.Unlock()
+	if ending.count--; ending.count == 0 {
+		close(ending.none)
+	}
+}
+
+// WaitClosed waits until the programs of the terminals closed so far have
+// ended, for timeout at most, and reports whether they have. Close does not
+// wait for them, and ends by force, two seconds later, one that goes on
+// without its terminal: an app that quits right after closing a terminal
+// calls this first, or it may leave the program behind.
+func WaitClosed(timeout time.Duration) bool {
+	ending.Lock()
+	count, none := ending.count, ending.none
+	ending.Unlock()
+	if count == 0 {
+		return true
+	}
+	if timeout <= 0 {
+		select {
+		case <-none:
+			return true
+		default:
+			return false
+		}
+	}
+	select {
+	case <-none:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
 }
 
 // closeSrc closes the program's pseudo-terminal, or Conn, once.
@@ -1717,16 +1756,19 @@ func (t *Terminal) tellConn(c any) {
 
 // resize sets the size of the screen with t.mu held and returns the
 // callback to run after unlocking if the columns or rows changed.
-func (t *Terminal) resize(s gridSize) func(int, int) {
+func (t *Terminal) resize(s gridSize, byView bool) func(int, int) {
 	if t.term == nil {
 		return nil
 	}
-	if o := t.launch; o != nil {
-		t.launch = nil
+	if o := t.claimLaunch(); o != nil {
 		t.timer.Stop()
 		defer func() { go t.start(o) }() // at this size
 	}
-	if s == t.size {
+	if t.back != nil {
+		t.back.Stop()
+		t.back = nil
+	}
+	if s == t.size || t.restSize(s, byView) {
 		return nil
 	}
 	// zsh redraws its prompt on SIGWINCH. Clear it at the old width first:
@@ -1758,12 +1800,63 @@ func (t *Terminal) resize(s gridSize) func(int, int) {
 	return nil
 }
 
+// sizeRest is how long a size stays before one the program had just before
+// it may come back.
+const sizeRest = 100 * time.Millisecond
+
+// restSize reports whether s has to wait, and then sets it a moment later;
+// t.mu is held. A resize clears zsh's prompt, for zsh to draw it anew on
+// SIGWINCH, which it does not when it finds the size it knows: a size that
+// comes right back waits for zsh to see the other. For a view, the timer
+// wakes a frame instead of resizing itself so OnResize stays on the main
+// thread.
+func (t *Terminal) restSize(s gridSize, byView bool) bool {
+	if _, local := t.src.(*pty.PTY); !local || !t.opts.ShellIntegration || s.cols == t.size.cols && s.rows == t.size.rows {
+		return false
+	}
+	now := time.Now()
+	for size, left := range t.left {
+		if now.Sub(left) >= sizeRest {
+			delete(t.left, size)
+		}
+	}
+	if left, ok := t.left[[2]int{s.cols, s.rows}]; ok && t.prompt.atPrompt && !t.term.AltScreen() {
+		var back *time.Timer
+		back = time.AfterFunc(sizeRest-now.Sub(left), func() {
+			t.mu.Lock()
+			if t.back != back {
+				t.mu.Unlock()
+				return
+			}
+			if byView {
+				t.back = nil
+				t.mu.Unlock()
+				t.redraw()
+				return
+			}
+			onResize := t.resize(s, false)
+			t.mu.Unlock()
+			t.redraw()
+			if onResize != nil {
+				onResize(s.cols, s.rows)
+			}
+		})
+		t.back = back
+		return true
+	}
+	if t.left == nil {
+		t.left = map[[2]int]time.Time{}
+	}
+	t.left[[2]int{t.size.cols, t.size.rows}] = now
+	return false
+}
+
 // viewResize gives the screen the size the view fits, s, or with
 // Options.ResizeByConn asks Conn for it, the screen keeping its size and
 // taking the cells' new metrics only; t.mu is held.
 func (t *Terminal) viewResize(s gridSize) func(int, int) {
 	if !t.opts.ResizeByConn || !sizedConn(t.src) {
-		return t.resize(s)
+		return t.resize(s, true)
 	}
 	if t.term == nil {
 		return nil
@@ -1878,10 +1971,11 @@ func unhex(c byte) (byte, bool) {
 // goroutine of its own: a program that does not read its input must not
 // block the reader, which answers its queries.
 type inputQueue struct {
-	mu     caught.Mutex // (agentyard)
-	cond   *sync.Cond
-	queue  []queued
-	closed bool
+	mu       sync.Mutex
+	cond     *sync.Cond
+	closedCh chan struct{}
+	queue    []queued
+	closed   bool
 }
 
 // queued is input to write, and what to run once it is written.
@@ -1893,6 +1987,9 @@ type queued struct {
 func (q *inputQueue) init() {
 	if q.cond == nil {
 		q.cond = sync.NewCond(&q.mu)
+	}
+	if q.closedCh == nil {
+		q.closedCh = make(chan struct{})
 	}
 }
 
@@ -1910,12 +2007,36 @@ func (q *inputQueue) pushDone(p []byte, done func()) {
 	q.mu.Unlock()
 }
 
+// sync waits until every item queued before it has been written, or until
+// the queue closes or stop is closed.
+func (q *inputQueue) sync(stop <-chan struct{}) {
+	done := make(chan struct{})
+	q.mu.Lock()
+	q.init()
+	if q.closed {
+		q.mu.Unlock()
+		return
+	}
+	closedCh := q.closedCh
+	q.queue = append(q.queue, queued{done: func() { close(done) }})
+	q.cond.Signal()
+	q.mu.Unlock()
+	select {
+	case <-done:
+	case <-closedCh:
+	case <-stop:
+	}
+}
+
 func (q *inputQueue) close() {
 	q.mu.Lock()
 	q.init()
-	q.closed = true
-	q.queue = nil
-	q.cond.Broadcast()
+	if !q.closed {
+		q.closed = true
+		q.queue = nil
+		close(q.closedCh)
+		q.cond.Broadcast()
+	}
 	q.mu.Unlock()
 }
 

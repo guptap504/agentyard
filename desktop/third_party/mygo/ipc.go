@@ -651,8 +651,19 @@ func (e *Event[T]) Emit(w *Window, payload T) error {
 		return nil
 	}
 	w.enqueue(msg, true)
+	if devTabs != nil {
+		// The browser tabs of `mygo dev` stand in for the window.
+		for _, t := range devTabs(w) {
+			t.enqueue(msg, true)
+		}
+	}
 	return nil
 }
+
+// devTabs returns the browser tabs of `mygo dev` (devbrowser.go) that
+// stand in for w, or every tab for nil. Builds that serve no tabs, every
+// build but `mygo dev`'s, leave it nil.
+var devTabs func(w *Window) []*Window
 
 // EmitPage sends the event to a page: of a window, or of a web view
 // (WebView.Page).
@@ -680,6 +691,11 @@ func (e *Event[T]) Broadcast(payload T) error {
 			w.enqueue(msg, true)
 		}
 	}
+	if devTabs != nil {
+		for _, t := range devTabs(nil) {
+			t.enqueue(msg, true)
+		}
+	}
 	return nil
 }
 
@@ -703,7 +719,8 @@ func encodeEvent(name string, payload any) (message, error) {
 // Those of a title bar a page draws itself are bound in every app, the
 // first time a window has a page, so an app of native UI alone never builds
 // their method table at run time; the linker keeps them all the same, as
-// pageScripts, which binds them, is reachable from NewWindow. Those that
+// pageScripts, which binds them, is reachable from NewWindow (but in
+// builds with mygo_nowebview, which leave them out: webViewBuilt). Those that
 // place the window, which reach more of Window and of the backends, are
 // bound by BindWindowControls. Each signature shares one closure (winDo,
 // winIs, winSet, winXY), which bindFuncs calls through reflect.

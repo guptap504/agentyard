@@ -41,13 +41,13 @@ func takeLoginArg(args []string) ([]string, bool) {
 // it elevated, and does not call SetOpenAtLogin.
 func (a *Application) SetOpenAtLogin(open bool) error {
 	id, name := appID(), a.Name()
-	return onMainValue(func() error { return backend().App().SetOpenAtLogin(open, id, name, loginArg) })
+	return onMainValue(func() error { return backend().App().SetOpenAtLogin(open, id, packageSlug, name, loginArg) })
 }
 
 // OpenAtLogin reports whether the app starts when the user logs in.
 func (a *Application) OpenAtLogin() bool {
 	id, name := appID(), a.Name()
-	return onMainValue(func() bool { return backend().App().OpenAtLogin(id, name, loginArg) })
+	return onMainValue(func() bool { return backend().App().OpenAtLogin(id, packageSlug, name, loginArg) })
 }
 
 // WasOpenedAtLogin reports whether the system started the app because the

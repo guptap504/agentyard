@@ -24,19 +24,14 @@ var (
 			style.Pressed(style.Background(style.Palette.SurfacePressed)),
 		)
 	}}
-	// A primary button is filled in the accent, without a border: as high
-	// as its label and its padding.
+	// A primary button is filled in the accent, its border clear rather
+	// than gone so that it keeps the same outer size as Button in active
+	// and inactive windows alike, and at any Theme.Spacing.
 	primaryStyle = &lazyStyle{make: func() style.Attr {
 		return style.Of(buttonStyle.get(),
-			style.Background(style.Palette.Accent), style.BorderWidth(0), style.TextColor(style.Palette.AccentText),
+			style.Background(style.Palette.Accent), style.BorderColor(style.Transparent), style.TextColor(style.Palette.AccentText),
 			style.Hover(style.Background(style.Palette.AccentHover)),
 			style.Pressed(style.Background(style.Palette.AccentPressed)))
-	}}
-	// In a window whose accent fades (accentFaded), a primary button is
-	// drawn as a plain one, its border inside the padding so that it is as
-	// large as in an active window and nothing around it moves.
-	primaryFadedStyle = &lazyStyle{make: func() style.Attr {
-		return style.Of(buttonStyle.get(), style.Padding(buttonPadY-1, buttonPadX-1))
 	}}
 )
 
@@ -52,7 +47,7 @@ func PrimaryButton[V StringValue](label V) Element {
 	el := button(c, label, primaryStyle.get())
 	accentFaded(c, el.id, func(off bool) {
 		if off {
-			el.baseStyle(primaryFadedStyle.get())
+			el.baseStyle(buttonStyle.get())
 		} else {
 			el.baseStyle(primaryStyle.get())
 		}
@@ -285,7 +280,7 @@ func fromEnd(e *engine, id nodeID) bool {
 // ProgressBar returns a bar showing value, from 0 to 1; a negative value
 // shows activity of unknown length, a segment sliding across, which moves
 // only while the bar shows and costs only its painting: the window paints
-// it again 30 times a second without running a binding or laying
+// it again at the display's rate without running a binding or laying
 // anything out. It fills from its start, the right right to left, or
 // from its end with Reverse in its style. It fills in its TextColor, the
 // accent's unless the app gives it one, as a quota bar in a product's own
@@ -299,9 +294,7 @@ func ProgressBar[V FloatValue](value V) Element {
 	var v float64
 	el.Draw(func(p *Painter, r Rect) {
 		if v < 0 {
-			// Not at the display's rate: one shows for as long as minutes,
-			// and a segment this slow looks as smooth (agentyard).
-			p.AnimationFrameRate(30)
+			p.AnimationFrame()
 			phase := float32(p.Now().UnixMilli()%1400) / 1400
 			w := r.W * 0.3
 			x := r.X - w + (r.W+w)*phase
@@ -329,9 +322,9 @@ func ProgressBar[V FloatValue](value V) Element {
 		}
 		v = f
 		x := e.x(id)
-		x.min, x.max, x.now = 0, 1, f
+		x.accOf().min, x.accOf().max, x.accOf().now = 0, 1, f
 		if f < 0 {
-			x.now = -1 // of unknown length
+			x.accOf().now = -1 // of unknown length
 		}
 		el.Repaint()
 		e.mark(id, dirtyAccess)

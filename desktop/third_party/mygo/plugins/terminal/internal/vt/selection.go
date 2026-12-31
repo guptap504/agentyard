@@ -101,8 +101,9 @@ func (g *Gesture) Drag(t *Terminal, ref GridRef, x, y float64, geo Geometry, rec
 	return g.apply(t, g.drag)
 }
 
-// Tick continues a drag past an edge after the viewport scrolled, with the
-// pointer at x, y pixels over column col of row row of the viewport.
+// Tick scrolls the viewport one row for a drag past an edge and extends
+// the selection, with the pointer at x, y pixels over column col of row
+// row of the viewport.
 func (g *Gesture) Tick(t *Terminal, col, row int, x, y float64, geo Geometry, rect bool) (Selection, bool) {
 	pos := surfacePosition{x, y}
 	gg := gestureGeometry{uint32(max(geo.Columns, 1)), uint32(max(geo.CellWidth, 1)), uint32(max(geo.PadLeft, 0)), uint32(max(geo.Height, 1))}

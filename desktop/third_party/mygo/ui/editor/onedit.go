@@ -12,8 +12,8 @@ type editListener struct {
 // OnEdit has fn told of each version of the text after the current one,
 // in order, as a Highlighter's Edit is: the text before and after it,
 // and the ranges it replaced. Whatever made it tells it: an editor,
-// Edit, EditJoined, Set, Reset, Undo, Redo and EditRemote. It returns a
-// function that stops it.
+// Edit, EditJoined, EditWithLineEndings, SetLineEnding, Set, Reset, Undo,
+// Redo and EditRemote. It returns a function that stops it.
 //
 // fn is told after the edit, with the buffer unlocked, one call at a
 // time. The goroutine that made the edit tells it, an editor's once the

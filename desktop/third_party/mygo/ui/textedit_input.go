@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/rope"
 	"github.com/egoist/mygo/internal/text"
+	"github.com/egoist/mygo/transfer"
 )
 
 // editKind is what an edit did, which the history joins runs of.
@@ -185,13 +186,15 @@ func (ed *textEdit) commit() {
 
 // restore makes the text and the selection those of s.
 func (ed *textEdit) restore(s textSnapshot) {
+	was := ed.text
 	if ed.buf == nil {
 		ed.setText(s.doc.String())
+		// Keep the prior text so commit sees the change and fires OnChange.
+		ed.text = was
 	} else {
 		ed.load(s.doc)
 	}
 	ed.doc = s.doc
-	ed.commit()
 	n := ed.n()
 	ed.caret, ed.anchor = min(s.caret, n), min(s.anchor, n)
 	if v := s.vis; v != nil && ed.caret == v.caret && ed.anchor == v.anchor {
@@ -201,6 +204,7 @@ func (ed *textEdit) restore(s textSnapshot) {
 		ed.vis.root = ed.doc.Root()
 	}
 	ed.goal = false
+	ed.commit()
 	ed.changed()
 }
 
@@ -282,6 +286,7 @@ func (ed *textEdit) compose(s string, caret int, replace bool, from, to int) {
 }
 
 func (ed *textEdit) blur() {
+	ed.stopDrag()
 	// What is composed stays, committed in the composition's step of the
 	// history, as the system's text fields keep it: the value has it
 	// before the element's OnFocus(false), and a button's OnClick that
@@ -396,6 +401,11 @@ func typesText(k KeyEvent) bool {
 // key handles a key pressed while the input has the focus: OnTextKey's
 // function sees it first.
 func (ed *textEdit) key(k KeyEvent) bool {
+	if ed.e.focused != ed.id {
+		// The key of an element inside the input that has the focus, as an
+		// app's own clear button: not one for the text.
+		return false
+	}
 	if ed.keys != nil && ed.keys(k) {
 		return true
 	}
@@ -689,11 +699,16 @@ func (ed *textEdit) Command(name string, run bool) bool {
 		if !editable || cb == nil {
 			return false
 		}
+		if !run {
+			// Without reading it: a phone asks the user about a read, or
+			// tells them.
+			return ed.onPaste != nil || slices.Contains(Clipboard{cb}.Formats(), transfer.Text)
+		}
 		s := cb.ReadText()
 		if s == "" && ed.onPaste == nil {
 			return false
 		}
-		if run && (ed.onPaste == nil || !ed.onPaste(s)) && s != "" {
+		if (ed.onPaste == nil || !ed.onPaste(s)) && s != "" {
 			ed.setComposing("")
 			// Over the selection as it is now: OnPaste may have moved it.
 			ed.editSelection(ed.clean(s), editOther)
@@ -769,6 +784,10 @@ func (ed *textEdit) vertical(key Key) int {
 // pointer places the caret, and selects, as the pointer presses and drags
 // on the input: a double press selects words, a triple press paragraphs.
 func (ed *textEdit) pointer(ev PointerEvent) {
+	if ev.Kind == PointerCancel || ev.Kind == PointerRelease && ev.Button == 0 {
+		ed.stopDrag()
+		return
+	}
 	if ev.Kind != PointerPress && ev.Kind != PointerMove || ev.Button != 0 {
 		return
 	}
@@ -786,6 +805,7 @@ func (ed *textEdit) pointer(ev PointerEvent) {
 	ed.goal = false
 	ed.vis = visualSel{}
 	if ev.Kind == PointerPress {
+		ed.stopDrag()
 		ed.unit = max(1, min(ev.Clicks, 3))
 		if ev.Mods&Shift != 0 && ed.unit == 1 {
 			ed.caret = i
@@ -798,12 +818,14 @@ func (ed *textEdit) pointer(ev PointerEvent) {
 		return
 	}
 	a, b := ed.unitAt(i, ed.unit)
+	na, nc := ed.from, max(b, ed.to)
 	if a < ed.from {
-		ed.anchor, ed.caret = ed.to, a
-	} else {
-		ed.anchor, ed.caret = ed.from, max(b, ed.to)
+		na, nc = ed.to, a
 	}
-	ed.moved()
+	if na != ed.anchor || nc != ed.caret {
+		ed.anchor, ed.caret = na, nc
+		ed.moved()
+	}
 	// Past an edge, the text scrolls along, frame after frame.
 	ed.dragAt = Point{ev.X, ev.Y}
 	ed.dragStep()

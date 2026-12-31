@@ -144,13 +144,7 @@ func (r *Renderer) dmabufTexture(img *scene.Image, s *scene.Surface) uintptr {
 	}
 	if v == nil {
 		var err error
-		if s.Format == scene.SurfaceBGRA { // (agentyard)
-			v = &videoImport{key: key}
-			v.luma, err = r.importPlane(b.Planes[0], b.Modifier, formatB8G8R8A8Unorm, key.w, key.h)
-		} else {
-			v, err = r.importVideo(b, key)
-		}
-		if err != nil {
+		if v, err = r.importVideo(b, key); err != nil {
 			return 0
 		}
 		if r.videos == nil {
@@ -167,9 +161,7 @@ func (r *Renderer) dmabufTexture(img *scene.Image, s *scene.Surface) uintptr {
 		}
 		r.waitForWrites(b)
 		r.acquireForeign(v.luma)
-		if v.chroma != nil {
-			r.acquireForeign(v.chroma)
-		}
+		r.acquireForeign(v.chroma)
 	}
 	return v.luma.view
 }
@@ -177,7 +169,7 @@ func (r *Renderer) dmabufTexture(img *scene.Image, s *scene.Surface) uintptr {
 // dmabufChroma returns the view of the chroma of a frame of video in
 // DMA-BUFs, after dmabufTexture returned that of its luma, or 0.
 func (r *Renderer) dmabufChroma(b *scene.DMABUF) uintptr {
-	if v := r.videos[b.ID]; v != nil && v.chroma != nil && v.frame == r.frame {
+	if v := r.videos[b.ID]; v != nil && v.frame == r.frame {
 		return v.chroma.view
 	}
 	return 0
@@ -303,7 +295,7 @@ func (r *Renderer) waitForWrites(b *scene.DMABUF) {
 		return
 	}
 	for i, p := range b.Planes {
-		if i > 0 && (p.FD == b.Planes[0].FD || p.Stride == 0) { // (agentyard): BGRA has one
+		if i > 0 && p.FD == b.Planes[0].FD {
 			continue
 		}
 		a := dmaBufSyncFile{flags: dmaBufSyncRead, fd: -1}

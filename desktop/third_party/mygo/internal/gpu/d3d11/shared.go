@@ -121,6 +121,7 @@ func acquireDevice() (*sharedDevice, error) {
 var prepared struct {
 	sync.Mutex
 	busy  bool
+	drop  bool
 	ready []func()
 	held  *sharedDevice
 	// done is closed once the device made while busy is (or failed to
@@ -148,6 +149,7 @@ func Prepare(ready func()) bool {
 	}
 	prepared.Lock()
 	defer prepared.Unlock()
+	prepared.drop = false
 	if prepared.held != nil {
 		return true
 	}
@@ -179,10 +181,17 @@ func prepareDevice() {
 		devices.Unlock()
 	}
 	prepared.Lock()
-	prepared.held = d
+	drop := prepared.drop
+	prepared.drop = false
+	if !drop {
+		prepared.held = d
+	}
 	ready, done := prepared.ready, prepared.done
 	prepared.ready, prepared.busy, prepared.done = nil, false, nil
 	prepared.Unlock()
+	if drop && d != nil {
+		releaseDevice(d)
+	}
 	close(done)
 	for _, f := range ready {
 		f()
@@ -220,6 +229,28 @@ func takePrepared() *sharedDevice {
 	d := prepared.held
 	prepared.held = nil
 	return d
+}
+
+// DropPrepared releases the device Prepare made that no renderer took, and
+// would keep for one for as long as the process runs: every window
+// rendererless and hidden, as an app staying in the system tray keeps
+// them, asks for none (#4132). It is called on the main thread, as the
+// renderers are; a renderer made after it takes a device made again, as
+// Prepare would have one, and the device it would have drawn on went with
+// the last renderer of it.
+func DropPrepared() {
+	prepared.Lock()
+	if prepared.busy {
+		prepared.drop = true
+		prepared.Unlock()
+		return
+	}
+	d := prepared.held
+	prepared.held = nil
+	prepared.Unlock()
+	if d != nil {
+		releaseDevice(d)
+	}
 }
 
 func newWindowDevice(lease *device.Lease, err error) (*sharedDevice, error) {
@@ -436,6 +467,9 @@ func (d *sharedDevice) free() {
 func (r *Renderer) useDevice(d *sharedDevice) {
 	r.dev = d
 	r.device, r.ctx, r.ctx1, r.factory, r.warp = d.device, d.ctx, d.ctx1, d.factory, d.warp
+	if partialDisabled() {
+		r.ctx1 = 0
+	}
 	r.maxTexture = 8192
 	if r.device != 0 && uint32(call(r.device, devGetFeatureLevel)) >= 0xb000 { // 11_0
 		r.maxTexture = 16384

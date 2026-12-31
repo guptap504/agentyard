@@ -57,6 +57,7 @@ func loadRecentLocked() error {
 	if err == nil {
 		// A damaged list starts over: what it held was recent documents.
 		_ = json.Unmarshal(data, &recentDocs.paths)
+		recentDocs.paths = eachName(recentDocs.paths, nameFromJSON)
 	}
 	return nil
 }
@@ -149,7 +150,7 @@ func saveRecentLocked() error {
 	if err != nil {
 		return err
 	}
-	paths := recentDocs.paths
+	paths := eachName(recentDocs.paths, nameToJSON)
 	return writeAppFile(f, func(w io.Writer) error { return json.MarshalWrite(w, paths) })
 }
 
@@ -160,7 +161,7 @@ func saveRecentLocked() error {
 func openRecentDocument(path string) {
 	_, open := linkedDocuments()
 	if open == nil {
-		fire1(&App.onOpenFile, path)
+		deliverOpenFiles([]string{path})
 		return
 	}
 	go open(path)

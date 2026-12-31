@@ -23,6 +23,9 @@ func (s *surface) EmbedView(view uintptr) (platform.WebView, error) {
 	}
 	v := &window{b: s.w.b, h: s.w.h, opts: &platform.WindowOptions{}, host: s.w, zoom: 1, foreign: true, content: view}
 	addRef(view)
+	// Only apps with views under a surface link the stretch of a resizing
+	// window over them, as NewWebView does its backing.
+	stretchWebViews = (*window).stretchEmbedded
 	v.clipVis, v.webVis = s.layer.visual(), s.layer.visual()
 	comCall(v.clipVis, dcompVisualAddVisual, v.webVis, 1, 0)
 	if hr := comCall(v.webVis, dcompVisualSetContent, view); failed(hr) {

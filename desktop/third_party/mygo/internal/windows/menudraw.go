@@ -65,6 +65,7 @@ var (
 const (
 	menuItemHeight      = 32
 	menuSeparatorHeight = 9
+	menuMinWidth        = 96 // WinUI's FlyoutThemeMinWidth, so menus of short labels aren't narrow strips
 	menuInset           = 4  // the highlight from the menu's sides
 	menuItemMargin      = 2  // the highlight from the item's top and bottom
 	menuEdge            = 2  // the menu's padding above its first item and below its last
@@ -576,7 +577,7 @@ func (b *Backend) measureItem(hwnd uintptr, l *menuLook, mis *measureItemStruct)
 	// shown at the DPI by, as they drew (learnMenuExtra), and for all they
 	// need before one showed: the first menu is wider than it needs, none
 	// narrower.
-	w := b.itemWidth(l, dpi)
+	w := max(b.itemWidth(l, dpi), toPx(menuMinWidth, dpi))
 	if extra, ok := b.menuExtra[dpi]; ok {
 		w = max(w-extra, 0)
 	}
@@ -779,8 +780,8 @@ type itemFill struct {
 // WinUI's Acrylic tint over the material. What draw draws goes over the
 // veil's own color instead, opaque, so that ClearType blends its strokes
 // with the background the shell's menus draw theirs over, and covers the
-// material as they do: the pixels that drawing leaves no alpha to, which
-// are the ones GDI and the icons paint, take the item's.
+// material as they do. Compare colors against the undrawn card because
+// GDI can leave the alpha byte untouched when it draws text.
 func paintItem(dc uintptr, r rect, f itemFill, plate *rect, radius float64, draw func(img *bitmap, r rect)) {
 	w, h := r.Right-r.Left, r.Bottom-r.Top
 	if w <= 0 || h <= 0 {
@@ -833,23 +834,25 @@ func paintItem(dc uintptr, r rect, f itemFill, plate *rect, radius float64, draw
 	if white == nil {
 		return
 	}
+	defer white.free()
 	back(white, 0xFFFFFF, false)
 	procGdiFlush.Call()
 	for i, k := range black.px {
 		black.px[i] = unblend(k, white.px[i])
 	}
-	white.free()
 	card := newBitmap(dc, w, h)
 	if card == nil {
 		return
 	}
 	defer card.free()
 	back(card, f.veil.color, true)
+	// The white pass is no longer needed. Reuse it for the background.
+	copy(white.px, card.px)
 	procGdiFlush.Call()
 	draw(card, rect{0, 0, w, h})
 	procGdiFlush.Call()
 	for i, px := range card.px {
-		if px>>24 == 0 {
+		if px&0xFFFFFF != white.px[i]&0xFFFFFF {
 			black.px[i] = px | 0xFF000000
 		}
 	}

@@ -1,9 +1,11 @@
 package terminal
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/ui"
@@ -234,6 +236,41 @@ func TestPrependHistoryKeepsState(t *testing.T) {
 	}
 }
 
+// TestPrependHistoryKeepsRows: the rows the terminal has stay as they were
+// under the rows added, soft wraps, links and backgrounds included, as do
+// the cursor's shape and the mouse's format: the terminal is as one shown
+// the whole session.
+func TestPrependHistoryKeepsRows(t *testing.T) {
+	loadLib(t)
+	newTerm := func() *Terminal {
+		term, err := New(Options{Conn: newPipe()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { term.Close() })
+		term.Resize(20, 6)
+		return term
+	}
+	older := "older 1\r\nolder 2, wrapped at the edge\r\n"
+	for _, out := range []string{
+		"", "\x1b[6 q", "\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h", "\x1b]133;A\a$ \x1b]133;B\als",
+	} {
+		t.Run(fmt.Sprintf("%q", out), func(t *testing.T) {
+			whole, term := newTerm(), newTerm()
+			whole.Feed([]byte(older + sessionOutput + out))
+			term.Feed([]byte(sessionOutput + out))
+			if n, err := term.PrependHistory([]byte(older)); n != 3 || err != nil {
+				t.Errorf("added %d rows, %v; want 3", n, err)
+			}
+			sameSession(t, "with older rows", whole, term)
+			// Soft wraps join as the terminal grows.
+			whole.Resize(50, 6)
+			term.Resize(50, 6)
+			sameSession(t, "wider", whole, term)
+		})
+	}
+}
+
 // readUnlocked returns the working directory, the colors programs see and
 // the prompt marks of the screen's rows.
 func readUnlocked(term *Terminal) (string, vt.TermColors, []vt.RowPrompt) {
@@ -356,5 +393,82 @@ func TestPrependHistoryFull(t *testing.T) {
 	tt.Frame()
 	if asked != 1 {
 		t.Errorf("asked %d times after the scrollback was full, want 1", asked)
+	}
+}
+
+// TestPrependHistoryEndsSelecting: a drag ends as older rows arrive, and a
+// click before them does not count for one after. Both are kept as places
+// in the emulator that PrependHistory frees.
+func TestPrependHistoryEndsSelecting(t *testing.T) {
+	loadLib(t)
+	var told []SelectionState
+	term, err := New(Options{Conn: newPipe(), OnSelectionChange: func(s SelectionState) { told = append(told, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	for i := range 60 {
+		term.Feed([]byte("row" + itoa(100+i) + " text\r\n"))
+	}
+	tt := newTester(func() { show(term) }, 400, 200)
+	prepend := func() {
+		t.Helper()
+		if n, err := term.PrependHistory([]byte("older 1\r\nolder 2\r\n")); n != 2 || err != nil {
+			t.Fatalf("PrependHistory = %d, %v", n, err)
+		}
+	}
+	press := func(col, row int) {
+		x, y := cellCenter(term, col, row)
+		tt.Press(x-2, y)
+	}
+	move := func(col, row int) {
+		x, y := cellCenter(term, col, row)
+		tt.Move(x+2, y)
+	}
+	for _, shift := range []bool{false, true} {
+		press(0, 1)
+		move(5, 1)
+		if s := term.Selection(); !s.Selecting || !strings.HasPrefix(s.Text, "row1") {
+			t.Fatalf("dragged: %+v", s)
+		}
+		if shift {
+			x, y := cellCenter(term, 5, 1)
+			tt.Release(x+2, y)
+			x, y = cellCenter(term, 5, 2)
+			tt.HoldModifiers(ui.Shift)
+			tt.Press(x, y)
+			tt.HoldModifiers(0)
+			move(6, 2)
+			if s := term.Selection(); !s.Selecting || !strings.Contains(s.Text, "\n") {
+				t.Fatalf("extended: %+v", s)
+			}
+		}
+		prepend()
+		if s := term.Selection(); s != (Selection{}) {
+			t.Errorf("shift %v: selection once rows were added: %+v", shift, s)
+		}
+		tt.Frame()
+		if last := told[len(told)-1]; last != (SelectionState{}) {
+			t.Errorf("shift %v: OnSelectionChange was last told %+v", shift, last)
+		}
+		move(8, 3)
+		x, y := cellCenter(term, 8, 3)
+		tt.Release(x, y)
+		if s := term.Selection(); s != (Selection{}) {
+			t.Errorf("shift %v: the drag went on: %+v", shift, s)
+		}
+		tt.Advance(time.Second) // past double-click
+	}
+
+	x, y := cellCenter(term, 1, 2)
+	tt.ClickAt(x, y)
+	prepend()
+	tt.ClickAt(x, y)
+	if s := term.Selection(); s != (Selection{}) {
+		t.Errorf("a click before and one after made a double click: %+v", s)
+	}
+	tt.ClickAt(x, y)
+	if s := term.Selection(); !strings.HasPrefix(s.Text, "row1") {
+		t.Errorf("a double click after selected %+v", s)
 	}
 }

@@ -165,7 +165,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var ownWindow = 0
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        guard let scene = scene as? UIWindowScene else { return }
+        guard let scene = scene as? UIWindowScene, session.role == .windowApplication else { return }
         let own = options.userActivities.first(where: { $0.activityType == Scenes.activity })?.userInfo?["window"] as? Int
             ?? session.userInfo?["window"] as? Int
         if let id = own {
@@ -244,26 +244,38 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        guard scene.session.role == .windowApplication else { return }
         Go.send(Event.active(active: true))
+        // A keyboard left up comes back with the app before its scene is
+        // active, while it covers nothing (keyboardCover).
+        for w in Host.shared.windows.values { w.reportSize() }
         if UIApplication.shared.supportsMultipleScenes { Go.send(Event.windowFront(id: ownWindow)) }
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        let others = UIApplication.shared.connectedScenes.filter { $0 !== scene && $0.activationState == .foregroundActive }
+        guard scene.session.role == .windowApplication else { return }
+        let others = UIApplication.shared.connectedScenes.filter {
+            $0 !== scene && $0.session.role == .windowApplication && $0.activationState == .foregroundActive
+        }
         if others.isEmpty { Go.send(Event.active(active: false)) }
     }
 
     // Waits for Go: it must stop drawing before the app is in the background,
     // where iOS ends apps that use the GPU. The app is there once none of its
-    // scenes is on screen.
+    // interactive application scenes is on screen.
     func sceneDidEnterBackground(_ scene: UIScene) {
+        guard scene.session.role == .windowApplication else { return }
         let shown = UIApplication.shared.connectedScenes.contains {
-            $0 !== scene && ($0.activationState == .foregroundActive || $0.activationState == .foregroundInactive)
+            $0 !== scene && $0.session.role == .windowApplication &&
+                ($0.activationState == .foregroundActive || $0.activationState == .foregroundInactive)
         }
         if !shown { Go.ask(Event.background(background: true)) }
     }
 
-    func sceneWillEnterForeground(_ scene: UIScene) { Go.ask(Event.background(background: false)) }
+    func sceneWillEnterForeground(_ scene: UIScene) {
+        guard scene.session.role == .windowApplication else { return }
+        Go.ask(Event.background(background: false))
+    }
 }
 
 /// The view controller of the app's window, whose view holds the app's
@@ -326,6 +338,8 @@ final class RootViewController: UIViewController, UIScrollViewDelegate {
         nc.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         nc.addObserver(self, selector: #selector(keyboardChanged(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
         nc.addObserver(self, selector: #selector(settingsChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(settingsChanged), name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        nc.addObserver(self, selector: #selector(settingsChanged), name: UIAccessibility.darkerSystemColorsStatusDidChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(settingsChanged), name: UIContentSizeCategory.didChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(localeChanged), name: NSLocale.currentLocaleDidChangeNotification, object: nil)
         nc.addObserver(self, selector: #selector(timeZoneChanged), name: .NSSystemTimeZoneDidChange, object: nil)

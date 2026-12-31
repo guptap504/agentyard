@@ -12,8 +12,8 @@ import (
 // flyouts has the keyboard (and always as mygo.Window.SetActiveAppearance
 // keeps it). It is read as a signal is, and changes as the window does.
 // The built-in widgets fade their accent to the theme's InactiveAccent in
-// a window that is not, as AppKit's turn gray; a view of its own shows
-// which window has the user's input with it:
+// a window that is not, as AppKit's turn gray, and show no focus ring; a
+// view of its own shows which window has the user's input with it:
 //
 //	active := c.WindowActive()
 //	ui.Text("●").Style(s.Dynamic(func() s.Attr {
@@ -68,8 +68,10 @@ func (e *engine) setActive(on bool) {
 	if e.lit != nil {
 		e.setTheme(e.lit)
 	}
-	if e.themed {
-		// The Themed's elements, which setTheme may not have marked.
+	if e.themed || e.focused != 0 && e.focusVisible {
+		// The Themed's elements, which setTheme may not have marked, and
+		// the focus ring, which a part of the element with the focus may
+		// paint.
 		e.markAll(dirtyPaint)
 	}
 	if a, ok := e.activeSig.(*reactive.Signal[bool]); ok {
@@ -112,12 +114,22 @@ func (e *engine) drawnScoped(t *Theme) *Theme {
 	return d
 }
 
-// dimmed returns a copy of t with its accent faded to its InactiveAccent.
+// dimmed returns a copy of t with its accent faded to its InactiveAccent,
+// or t itself when InactiveAccent is already Accent.
 func dimmed(t *Theme) *Theme {
-	d := *t
 	a := t.Resolve(t.InactiveAccent)
+	if a == t.Resolve(t.Accent) {
+		return t
+	}
+	d := *t
 	d.Accent, d.AccentHover, d.AccentPressed = a, a, a
 	d.Selection = withAlpha(a, t.Resolve(t.Selection).A)
+	// When the accent's text is on the same lightness side as the inactive
+	// fill (e.g. dark AccentText from a yellow accent on medium gray),
+	// pick text that stands out on a.
+	if txt := t.Resolve(t.AccentText); (colorLuma(a) > 165) == (colorLuma(txt) > 127) {
+		d.AccentText = accentText(a)
+	}
 	return &d
 }
 
@@ -216,7 +228,17 @@ func (h *windowHost) region() i18n.Region {
 
 // activeChanged draws the window active or not, as the system says.
 func (h *windowHost) activeChanged() {
-	h.e.setActive(h.conn.Active == nil || h.conn.Active())
+	e, on := h.e, h.conn.Active == nil || h.conn.Active()
+	if !on && !e.unfocused {
+		// It never had the keyboard, whose leaving would have told
+		// (platform.SurfaceBlur): its caret goes as it would then.
+		e.unfocused = true
+		e.updateTextInput()
+		if e.activeFn != nil {
+			e.activeFn(false)
+		}
+	}
+	e.setActive(on)
 }
 
 func (h *testHost) occluded() bool      { return h.plat.hidden }

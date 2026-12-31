@@ -47,11 +47,11 @@ func Themed[V ThemeValue](t V) Element {
 			return
 		}
 		x := e.x(id)
-		if x.theme == t {
+		if x.more.theme == t {
 			return
 		}
 		old := e.themeOf(id)
-		x.theme = t
+		x.moreOf().theme = t
 		e.themed = true
 		now := e.themeOf(id)
 		if old == now {
@@ -73,6 +73,9 @@ func Themed[V ThemeValue](t V) Element {
 		// rest of the window, whose theme is not id's (#3301).
 		e.markTree(id, bits)
 		e.themedLayers(id, func(root nodeID) { e.markTree(root, bits) })
+		if bits&dirtyLayout != 0 && e.n(id).first != 0 {
+			e.changed(e.themeSig) // what it holds and reads the theme's sizes
+		}
 	}
 	switch x := any(t).(type) {
 	case *Theme:
@@ -86,6 +89,22 @@ func Themed[V ThemeValue](t V) Element {
 	default:
 		bindAsync(x, set)
 	}
+	return el
+}
+
+// fontSize returns the FontSize of the theme el shows in, a Themed's or
+// the window's, also when a binding, memo or effect reading it runs again
+// as the theme changes, where Context.Theme is the window's.
+func (el Element) fontSize() float32 {
+	e := el.c.e
+	readChanges(&e.themeSig)
+	return e.themeOf(el.id).FontSize
+}
+
+// fontStyle sets a widget's own style (baseStyle), whose sizes look makes
+// from the FontSize of the theme el shows in, again as that changes.
+func (el Element) fontStyle(look func(size float32) style.Attr) Element {
+	reactive.Bind(el.fontSize, func(size float32) { el.baseStyle(look(size)) })
 	return el
 }
 
@@ -147,8 +166,8 @@ func (e *engine) scopedTheme(id nodeID) *Theme {
 	for range 64 { // against layers opened from one another in a cycle
 		top := id
 		for ; id != 0; id = e.n(id).parent {
-			if x := e.ext[id]; x != nil && x.theme != nil {
-				return x.theme
+			if x := e.ext[id]; x != nil && x.more.theme != nil {
+				return x.more.theme
 			}
 			top = id
 		}

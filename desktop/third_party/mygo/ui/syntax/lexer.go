@@ -147,6 +147,9 @@ type lexString struct {
 	open, close string
 	// escape starts escape sequences, 0 for raw strings.
 	escape byte
+	// doubleClose treats close written twice in a row as literal text,
+	// as "" in C# verbatim strings.
+	doubleClose bool
 	// multiline strings go on past the end of a line.
 	multiline bool
 	// interpOpen and interpClose enclose code inside the string, as ${
@@ -313,7 +316,7 @@ func (lx *lexer) inString(st *lexState, i int) int {
 	n := len(line)
 	esc := s.escape
 	closeStr := s.close
-	if esc == 0 && s.interpOpen == "" && !s.dollar && closeStr != "" {
+	if esc == 0 && !s.doubleClose && s.interpOpen == "" && !s.dollar && closeStr != "" {
 		if end := strings.Index(line[i:], closeStr); end >= 0 {
 			j := i + end + len(closeStr)
 			st.out.add(j, s.kind)
@@ -324,7 +327,7 @@ func (lx *lexer) inString(st *lexState, i int) int {
 		st.out.add(n, s.kind)
 		return n
 	}
-	if esc != 0 && len(closeStr) == 1 && s.interpOpen == "" && !s.dollar {
+	if esc != 0 && !s.doubleClose && len(closeStr) == 1 && s.interpOpen == "" && !s.dollar {
 		close0 := closeStr[0]
 		for j := i; j < n; {
 			c := line[j]
@@ -374,6 +377,10 @@ func (lx *lexer) inString(st *lexState, i int) int {
 			continue
 		}
 		if !hasClose || (c == close0 && (len(closeStr) == 1 || strings.HasPrefix(line[j:], closeStr))) {
+			if s.doubleClose && hasClose && strings.HasPrefix(line[j+len(closeStr):], closeStr) {
+				j += 2 * len(closeStr)
+				continue
+			}
 			st.out.add(j+len(closeStr), s.kind)
 			st.mode = 0
 			st.regexOK = false
@@ -593,7 +600,8 @@ func (lx *lexer) code(st *lexState, i int) int {
 		}
 		out.add(j, kind)
 		st.prevDot = false
-		st.regexOK = kind == TokenKeyword
+		// Receiver keywords end an operand or precede ., [, (; / after them divides, never starts a regexp.
+		st.regexOK = kind == TokenKeyword && key != "this" && key != "super"
 		return j
 	}
 	if lx.regexps && c == '/' && st.regexOK && i+1 < n && line[i+1] != '/' && line[i+1] != '*' {

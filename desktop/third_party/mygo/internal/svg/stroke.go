@@ -238,7 +238,8 @@ func dash(in *polys, dashes []float64, offset float64, out *polys, limit int) {
 		// Every subpath starts the pattern anew, offset into it: in dash
 		// or gap k, with left of it to go.
 		k, o := 0, offset
-		for o > dashes[k] {
+		// An offset at a dash's end starts in what follows, not with a dot.
+		for o > 0 && o >= dashes[k] {
 			o -= dashes[k]
 			k = (k + 1) % len(dashes)
 		}

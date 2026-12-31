@@ -98,6 +98,13 @@ type DiffState struct {
 	// bars stay with the pointer away, or are taken away with their room.
 	KeepScrollbars bool
 	NoScrollbars   bool
+	// NoInvisibleCharacters is that of State, for both sides.
+	NoInvisibleCharacters bool
+	// ScrollMarks adds app marks, such as review comments, to the
+	// shared vertical scroll bar. Both sides use the diff's row
+	// positions, including collapsed context and unified deletions. The
+	// first 2,000 marks draw in order beneath the thumb.
+	ScrollMarks []DiffScrollMark
 	// Font, LineHeight, TabSize and Theme are those of State.
 	Font       Font
 	LineHeight float32
@@ -126,11 +133,18 @@ type DiffState struct {
 	// Flagged marks lines of the sides in the warning color, as those of a
 	// merge conflict. A unified view marks the old side's on its rows too.
 	Flagged []DiffFlag
+	// GutterMarks mark lines of the sides in their gutters, as State's
+	// GutterMarks do: a dot or an icon in its color, with its Tooltip, as
+	// of a finding of a linter or a scanner on a line. Lines are numbered
+	// as Flagged's. A unified view shows the old side's on its rows too:
+	// an unchanged line's, and a deleted line's in its block.
+	GutterMarks []DiffGutterMark
 	// LineSelection lets the numbers of lines be clicked and dragged to
 	// select lines, which OnLineSelection reports. A drag selects from the
 	// line pressed to the one under the pointer, on the side it started
 	// on, and scrolls the view while it is held above or below it;
-	// DraggingLines reports it. Clicking the number of the one line
+	// DraggingLines reports it. A finger drags the numbers too, and
+	// scrolls the view from elsewhere. Clicking the number of the one line
 	// selected clears the selection, which OnLineSelection reports with
 	// the zero DiffLineRange; SelectedLines tells it from line 0 of Old.
 	LineSelection   bool
@@ -225,6 +239,7 @@ type DiffState struct {
 	// against the other side's stale width from the previous frame.
 	placingSizes [2][2]float32
 	placingBoth  bool
+	placingDone  bool
 	// blocksV counts the blocks prepare made, and built is the geometry
 	// the separators and buttons were built for, which a frame changing
 	// it builds again (diffGeom).
@@ -246,9 +261,13 @@ type DiffState struct {
 	bars          [2]ui.Element
 	held          *ui.Signal[bool]
 	move          func(dx float32)
+	setSplitWidth func(width float32)
 	// told is the range and place of the divider assistive technology
 	// was last told (tellRange).
-	told    [3]float32
+	told [3]float32
+	// watched are the texts the viewer follows the edits of, until
+	// unwatch.
+	watched [2]*Buffer
 	unwatch func()
 	// mounts counts the viewer's mounts: a cleanup leaves the viewer to
 	// a mount made after its own.
@@ -355,6 +374,12 @@ type DiffLineAction struct {
 type DiffFlag struct {
 	Side        DiffSide
 	First, Last int
+}
+
+// DiffGutterMark is a GutterMark on a line of a side of a diff.
+type DiffGutterMark struct {
+	Side DiffSide
+	GutterMark
 }
 
 // DiffHunk is a change: the old lines OldStart to OldEnd, exclusive,
@@ -645,7 +670,8 @@ func (d *DiffState) LineTop(side DiffSide, line int) float64 {
 			}
 			return rowsTop(h, nl)
 		}
-		return d.deletedTop(line)
+		top, _ := d.deletedLineRows(line, d.shownLines(d.eds[1].view.text, false))
+		return top
 	}
 	return rowsTop(h, line)
 }
@@ -695,30 +721,32 @@ func blockTop(h *heights, line int, below bool, is func(b *block) bool) (float64
 	return 0, false
 }
 
-// deletedTop returns the top of a deleted line of the old text in a
-// unified view, in the block of the deleted lines of its change.
-func (d *DiffState) deletedTop(line int) float64 {
+// deletedLineRows returns the top and bottom of a deleted line's text
+// in the unified view's block for its change.
+func (d *DiffState) deletedLineRows(line, newLines int) (top, bottom float64) {
 	ed := &d.eds[1]
 	h := &ed.view.heights
-	n := d.shownLines(ed.view.text, false)
-	for i, hk := range d.model.hunks {
-		if line < hk.A0 || line >= hk.A1 {
-			continue
-		}
-		at, below := deletedAt(hk.B0, n)
-		// The line's top in the block by the tops prepare kept with it,
-		// which an edit since the last frame leaves as they were.
-		var blk block
-		top, ok := blockTop(h, at, below, func(b *block) bool {
-			blk = *b
-			return b.kind == blockDeleted && b.hunk == i
-		})
-		if !ok || line < blk.from || line >= blk.to {
-			return h.geometry(at).rows
-		}
-		return top + d.deletedTops[blk.hunk][line-blk.from]
+	i := d.model.oldHunkAfter(line)
+	if i >= len(d.model.hunks) || line < d.model.hunks[i].A0 {
+		return h.total(), h.total()
 	}
-	return h.total()
+	hk := d.model.hunks[i]
+	at, below := deletedAt(hk.B0, newLines)
+	// An edit since the last frame can leave the block at its former
+	// position or with a different range. Use the last layout's tops.
+	var blk block
+	top, ok := blockTop(h, at, below, func(b *block) bool {
+		blk = *b
+		return b.kind == blockDeleted && b.hunk == i
+	})
+	if !ok || line < blk.from || line >= blk.to || i >= len(d.deletedTops) || line-blk.from+1 >= len(d.deletedTops[i]) {
+		y := h.geometry(at).rows
+		return y, y
+	}
+	tops := d.deletedTops[i]
+	row := line - blk.from
+	height := float64(ed.view.lineHeight) * float64(d.oldView.heights.wraps.rows(line))
+	return top + tops[row], top + min(tops[row]+height, tops[row+1])
 }
 
 // Run runs a command in the editor of the active side (ActiveSide), as
@@ -859,13 +887,18 @@ func (d *DiffState) editable() bool { return d.Editable || d.oldEditable() }
 // sideOptions are the options of the editor of the old side, or the new.
 func (d *DiffState) sideOptions(old bool) options {
 	// Both gutters as wide, so that both sides wrap alike.
-	digits := max(3, len(strconv.Itoa(max(d.Old.LineCount(), d.New.LineCount()))))
+	maxLine := max(d.Old.LineCount(), d.New.LineCount())
+	if pt := d.partial; pt != nil && pt.old == d.Old && pt.new == d.New {
+		maxLine = max(maxLine, pt.maxLine)
+	}
+	digits := max(3, len(strconv.Itoa(maxLine)))
 	o := options{
 		readOnly: old && !d.oldEditable() || !old && !d.Editable, font: d.Font, lineHeight: d.LineHeight, tabSize: d.TabSize,
 		wrap: d.Wrap, lineNumbers: LineNumbersOn, whitespace: WhitespaceNone, autoClose: true, bracketColors: d.BracketColors,
 		theme: d.Theme, bindings: d.Bindings, multiCursorModifier: d.MultiCursorModifier, fitContent: d.FitContent, minDigits: digits,
 		scrollPastEnd:  d.ScrollPastEnd && !d.FitContent,
 		keepScrollbars: d.KeepScrollbars, hideScrollbars: d.NoScrollbars,
+		noInvisibles:  d.NoInvisibleCharacters,
 		noCaretFind:   d.NoCaretFind,
 		renderFindBar: d.RenderFindBar, renderGoToLine: d.RenderGoToLine,
 	}
@@ -877,7 +910,42 @@ func (d *DiffState) sideOptions(old bool) options {
 	if old {
 		o.diffSide = diffOldSide
 	}
+	o.gutterMarks, o.outerMarks = d.sideMarks(old)
 	return o
+}
+
+// sideMarks returns the GutterMarks the editor of the old side, or the
+// new, shows by its lines, and the rest, by the other side's, which size
+// its icon column too: a split view's gutters stay as wide, so that both
+// sides wrap alike. A unified view's new side shows the old side's marks
+// on the rows of its unchanged lines, and on its deleted lines, which
+// paintDeleted paints of the rest.
+func (d *DiffState) sideMarks(old bool) (marks, rest []GutterMark) {
+	if len(d.GutterMarks) == 0 {
+		return nil, nil
+	}
+	side := DiffNew
+	if old {
+		side = DiffOld
+	}
+	unified := !old && d.Layout == DiffUnified
+	if unified {
+		d.ensure()
+	}
+	for _, m := range d.GutterMarks {
+		gm := m.GutterMark
+		if m.Side == side {
+			marks = append(marks, gm)
+			continue
+		}
+		if n, ok := d.model.newLineOf(gm.Line); ok && unified {
+			gm.Line = n
+			marks = append(marks, gm)
+			continue
+		}
+		rest = append(rest, gm)
+	}
+	return marks, rest
 }
 
 // diffSplit is how a split view shares its width between its sides.
@@ -921,6 +989,7 @@ func (d *DiffState) fit() {
 		d.oldView.setStyle(ed.view.font, ed.o.lineHeight, max(1, ed.view.scale), ed.tabSize())
 		d.oldView.setWrapIndent(ed.view.wrapIndentMode)
 		d.oldView.setWrap(ed.view.wrap, ed.view.wrapWidth)
+		d.oldView.setInvisibles(!d.NoInvisibleCharacters)
 	}
 	d.split.gap = d.bridgeGap()
 	layout := func() {

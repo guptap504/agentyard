@@ -243,7 +243,8 @@ func (c clipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
 		return d, err
 	}
 	have, from := offered(contentFormats(gdkClipboardGetFormats(board)))
-	if len(formats) == 0 {
+	explicit := len(formats) > 0
+	if !explicit {
 		formats = have
 		if len(formats) == 0 {
 			return transfer.Data{}, nil
@@ -258,14 +259,26 @@ func (c clipboard) ReadData(formats []transfer.Format) (transfer.Data, error) {
 		if f == transfer.PNG && from[f] != string(transfer.PNG) {
 			b = c.ReadImage()
 			if b == nil {
+				if !explicit {
+					continue
+				}
 				return transfer.Data{}, errors.New("mygo: cannot convert clipboard image")
 			}
 		} else {
 			b = readClipboardSync(from[f])
 			if b == nil {
+				// X11 owners list targets they cannot serve (or GDK
+				// cannot convert); reading all skips them rather than
+				// losing the formats that do work.
+				if !explicit {
+					continue
+				}
 				return transfer.Data{}, transfer.ErrFormat
 			}
 			if len(b) > 64<<20 {
+				if !explicit {
+					continue
+				}
 				return transfer.Data{}, errors.New("mygo: oversized clipboard representation")
 			}
 		}

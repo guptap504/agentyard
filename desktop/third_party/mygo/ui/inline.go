@@ -38,6 +38,11 @@ type inliner interface {
 	// runRect returns the box of run id's words in the window, around
 	// all of its lines (richtext_compose.go).
 	runRect(id nodeID) Rect
+	// focusRun gives the keyboard focus to link run id of a RichText
+	// (richtext_compose.go).
+	focusRun(id nodeID, options []FocusOptions)
+	// focusedRun returns the focused link run inside RichText p, or 0.
+	focusedRun(p nodeID) nodeID
 	// posed reports whether a run of text id has a pose, which may show
 	// its words out of the text's box (richtext_pose.go).
 	posed(id nodeID) bool
@@ -109,10 +114,10 @@ func (ic inlineCode) fit(id nodeID, width float32) {
 		tn.stale = false
 		tn.compose()
 	}
-	st := x.inline
+	st := x.more.inline
 	if st == nil {
 		st = &inlineText{}
-		x.inline = st
+		x.moreOf().inline = st
 	}
 	src, srcSpans := e.texts[id], tn.enc
 	if !st.ok || src != st.src || srcSpans != st.srcSpans {
@@ -249,7 +254,7 @@ func (ic inlineCode) build(st *inlineText) {
 func (ic inlineCode) place(id nodeID, l, t, iw float32) {
 	e := ic.e
 	lay := e.shape(id, iw)
-	st := e.ext[id].inline
+	st := e.ext[id].more.inline
 	if st == nil || lay == nil {
 		return
 	}
@@ -268,19 +273,19 @@ func (ic inlineCode) place(id nodeID, l, t, iw float32) {
 			st.placed[i] = true
 			e.arrange(kd.id, kd.cw, kd.ch)
 			e.place(kd.id, l+g.X+kd.ml, t+g.Y-kd.asc+kd.mt)
-			ic.cut(id, kd.id, false)
+			ic.cut(kd.id, false)
 		}
 	}
 	for i, kd := range st.kids {
 		if kd.shown && !st.placed[i] {
-			ic.cut(id, kd.id, true)
+			ic.cut(kd.id, true)
 		}
 	}
 }
 
-// cut hides child c of text id as its lines cut it, or shows it again,
+// cut hides child c of a text as its lines cut it, or shows it again,
 // as a toolbar hides what does not fit (nodeExt.over).
-func (ic inlineCode) cut(id, c nodeID, on bool) {
+func (ic inlineCode) cut(c nodeID, on bool) {
 	e := ic.e
 	n := e.n(c)
 	if on == (n.flags&flagHidden != 0) {
@@ -297,7 +302,9 @@ func (ic inlineCode) cut(id, c nodeID, on bool) {
 		e.ext[c].over = false
 	}
 	e.moved++
-	e.mark(id, dirtyPaint|dirtyAccess)
+	// The child itself, as what is between it and the text (a For, a Show)
+	// keeps what it painted too.
+	e.mark(c, dirtyPaint|dirtyAccess)
 }
 
 // inlineName returns what assistive technology reads of child c.
@@ -360,11 +367,11 @@ func (e *engine) runsLabel(p nodeID, b *strings.Builder) {
 				e.runsLabel(c, b)
 			}
 		case n.kind == kindRun:
-			if x != nil && (x.accessHidden || x.run != nil && x.run.off) {
+			if x != nil && (x.accessHidden || x.more.run != nil && x.more.run.off) {
 				continue
 			}
-			if x != nil && x.run != nil && x.run.spans {
-				for _, sp := range x.run.list {
+			if x != nil && x.more.run != nil && x.more.run.spans {
+				for _, sp := range x.more.run.list {
 					b.WriteString(sp.Text)
 				}
 			} else {
@@ -386,7 +393,7 @@ func (ic inlineCode) plain(id nodeID, a, b int) string {
 func (ic inlineCode) text(id nodeID, a, b int, of func(nodeID) string) string {
 	e := ic.e
 	src := e.texts[id]
-	st := e.ext[id].inline
+	st := e.ext[id].more.inline
 	all := b < 0
 	if st == nil || !st.ok || st.src != src {
 		if all {

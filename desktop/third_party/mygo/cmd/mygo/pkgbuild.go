@@ -51,7 +51,7 @@ var archPackages = map[string]string{
 	"git":                        "git",
 }
 
-// archDepends returns the Arch Linux packages the app depends on: GTK 4.14
+// archDepends returns the Arch Linux packages the app depends on: GTK 4.6
 // or later, WebKitGTK 6.0 when it shows web pages, and l.Depends.Arch, or when l.Depends.legacy is true (linux.depends
 // is a list of Debian packages), those of debDepends mapped through
 // archPackages and the Debian packages that have none it knows.

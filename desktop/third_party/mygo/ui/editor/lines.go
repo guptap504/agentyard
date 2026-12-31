@@ -5,6 +5,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/egoist/mygo/internal/rope"
 )
 
 // lineSpanOf returns the lines a selection covers: a selection ending at
@@ -167,38 +169,37 @@ func (ed *editor) moveLines(dir int) bool {
 func (ed *editor) duplicateLines(up bool) bool {
 	r := &ed.view.text
 	spans := ed.selLines()
-	var edits []Edit
+	edits := make([]Edit, 0, len(spans))
 	for _, sp := range spans {
-		at := r.LineEnd(sp.to)
-		edits = append(edits, Edit{Start: at, End: at, Text: "\n" + r.Slice(r.LineStart(sp.from), at)})
+		from, at := r.LineStart(sp.from), r.LineEnd(sp.to)
+		copied := "\n"
+		if from < at {
+			var b strings.Builder
+			b.Grow(at - from + 1)
+			b.WriteByte('\n')
+			rope.Read(r.Root(), from, at, &b)
+			copied = b.String()
+		}
+		edits = append(edits, Edit{Start: at, End: at, Text: copied})
 	}
 	sels := slices.Clone(ed.sels)
-	return ed.apply(edits, editOther, func(move func(int, bias) int) []sel {
-		for i := range sels {
-			s := &sels[i]
-			// A selection of the lines copied goes with the copy below
-			// them, or stays above it; the others move with the text.
-			a, _ := ed.lineSpanOf(*s)
-			in := -1
-			for k, sp := range spans {
-				if a >= sp.from && a <= sp.to {
-					in = k
-				}
-			}
-			if in < 0 {
-				s.anchor, s.head = move(s.anchor, biasLeft), move(s.head, biasLeft)
-				continue
-			}
+	return ed.apply(edits, editOther, func(_ func(int, bias) int) []sel {
+		// Each ordered selection starts in one of the merged spans,
+		// at or before the insertion at its end. The buffer stores LF
+		// text, so a selection shifts by preceding copies' lengths,
+		// and its own when duplicating down.
+		i, shift := 0, 0
+		for _, e := range edits {
+			by := shift
+			shift += len(e.Text)
 			if !up {
-				sp := spans[in]
-				by := r.LineEnd(sp.to) - r.LineStart(sp.from) + 1
-				// Moved by the copies of the spans above, and its own.
-				before := move(r.LineStart(sp.from), biasLeft) - r.LineStart(sp.from)
-				s.anchor, s.head = s.anchor+before+by, s.head+before+by
-				continue
+				by = shift
 			}
-			before := move(r.LineStart(spans[in].from), biasLeft) - r.LineStart(spans[in].from)
-			s.anchor, s.head = s.anchor+before, s.head+before
+			for i < len(sels) && sels[i].start() <= e.Start {
+				sels[i].anchor += by
+				sels[i].head += by
+				i++
+			}
 		}
 		return sels
 	})
@@ -221,6 +222,7 @@ func (ed *editor) joinLines() bool {
 		if to >= r.LineCount() {
 			continue
 		}
+		prev := "" // the last line joined that is not blank
 		for line := sp.from; line < to; line++ {
 			end := r.LineEnd(line)
 			next := r.Line(line + 1)
@@ -231,9 +233,13 @@ func (ed *editor) joinLines() bool {
 				rest = strings.TrimLeft(rest[len(comment):], " \t")
 			}
 			trail := len(text) - len(cur)
-			// No space before closing brackets, nor after opening ones.
+			if cur != "" {
+				prev = cur
+			}
+			// No space after blank lines alone, before closing brackets,
+			// nor after opening ones.
 			sep := " "
-			if rest == "" || strings.HasPrefix(rest, ")") || strings.HasPrefix(rest, "]") || strings.HasSuffix(cur, "(") || strings.HasSuffix(cur, "[") {
+			if prev == "" || rest == "" || strings.HasPrefix(rest, ")") || strings.HasPrefix(rest, "]") || strings.HasSuffix(prev, "(") || strings.HasSuffix(prev, "[") {
 				sep = ""
 			}
 			edits = append(edits, Edit{Start: end - trail, End: end + 1 + len(next) - len(rest), Text: sep})
@@ -331,6 +337,9 @@ func (ed *editor) tab() bool {
 		}
 	}
 	tab := ed.tabSize()
+	if len(ed.sels) > 1 {
+		return ed.tabMany(tab)
+	}
 	return ed.replaceEach(editTyping, false, func(_ int, s sel) string {
 		if ed.hardTabs() {
 			return "\t"
@@ -340,9 +349,78 @@ func (ed *editor) tab() bool {
 	})
 }
 
+// tabMany shares each physical line's prefix across its ordered carets.
+func (ed *editor) tabMany(tab int) bool {
+	r := &ed.view.text
+	var prefix string
+	var lineStart, groupEnd, at, col int
+	var nextLine int
+	nextAt := -1
+	return ed.replaceEach(editTyping, false, func(i int, s sel) string {
+		if ed.hardTabs() {
+			return "\t"
+		}
+		if i >= groupEnd {
+			// Reuse the line lookup made for the next caret.
+			line := nextLine
+			if nextAt != i {
+				line = r.LineOf(s.head)
+			}
+			groupEnd = i + 1
+			if groupEnd < len(ed.sels) {
+				nextAt, nextLine = groupEnd, r.LineOf(ed.sels[groupEnd].head)
+			}
+			// Keep the ordinary lookup when no other caret shares this line.
+			if groupEnd == len(ed.sels) || nextLine != line {
+				col := columnOf(r.Slice(r.LineStart(line), s.head), tab)
+				return spaces(tab - col%tab)
+			}
+			a, z := r.LineRange(line)
+			for groupEnd < len(ed.sels) && ed.sels[groupEnd].head <= z {
+				groupEnd++
+			}
+			lineStart, at, col = a, 0, 0
+			prefix = r.Slice(a, ed.sels[groupEnd-1].head)
+		}
+		off := s.head - lineStart
+		// Very short prefixes are cheaper to count directly.
+		if len(prefix) <= 32 {
+			return spaces(tab - columnOf(prefix[:off], tab)%tab)
+		}
+		return spaces(tab - advanceTabColumn(prefix, off, tab, &at, &col)%tab)
+	})
+}
+
+// advanceTabColumn counts each fully decoded rune once. An offset inside
+// a rune sees only the bytes of that incomplete rune as replacement runes,
+// just as columnOf on a truncated prefix does, without committing them.
+func advanceTabColumn(s string, off, tab int, at, col *int) int {
+	end := off
+	// Only a continuation byte at off can indicate a rune cut by the
+	// caret. Leave that rune for the next caret if it decodes in full.
+	if off < len(s) && !utf8.RuneStart(s[off]) {
+		for end > *at && off-end < utf8.UTFMax && !utf8.RuneStart(s[end]) {
+			end--
+		}
+		if _, n := utf8.DecodeRuneInString(s[end:]); end+n <= off {
+			end = off
+		}
+	}
+	c := columnFrom(s[*at:end], tab, *col)
+	*at, *col = end, c
+	return c + off - end
+}
+
 // columnOf returns the column after s, tabs going to tab stops.
 func columnOf(s string, tab int) int {
-	col := 0
+	return columnFrom(s, tab, 0)
+}
+
+func columnFrom(s string, tab, col int) int {
+	// Long spans without tabs can count runes in the rope's ASCII fast path.
+	if len(s) >= 64 && strings.IndexByte(s, '\t') < 0 {
+		return col + rope.CountRunes(s)
+	}
 	for _, c := range s {
 		if c == '\t' {
 			col += tab - col%tab
@@ -467,7 +545,13 @@ func (ed *editor) manipulateLines(cmd Command) bool {
 		if len(ed.sels) != 1 || !ed.sels[0].empty() {
 			return false
 		}
-		spans = []lineSpan{{0, r.LineCount() - 1}}
+		// All but the empty line after a final newline, as with all the
+		// text selected.
+		last := r.LineCount() - 1
+		if last > 0 && r.LineStart(last) == r.Len() {
+			last--
+		}
+		spans = []lineSpan{{0, last}}
 	}
 	var edits []Edit
 	for _, sp := range spans {
@@ -537,15 +621,17 @@ func (ed *editor) convertCase(cmd Command) bool {
 			sels[i].anchor, sels[i].head = a, z
 		}
 	}
-	// Carets in one word, or in a word with a selection, convert it once.
-	ed.sels = mergeSels(sels)
-	return ed.replaceEach(editOther, true, func(_ int, s sel) string {
+	// Carets in one word, or in a word with a selection, convert it once;
+	// leave ed.sels alone until apply so read-only calls keep it and Undo
+	// restores it.
+	return ed.replaceSels(mergeSels(sels), editOther, true, func(_ int, s sel) string {
 		return convertCase(r.Slice(s.start(), s.end()), cmd)
 	})
 }
 
 // convertCase converts s: to upper or lower case, title case, or the
-// naming conventions of identifiers.
+// naming conventions of identifiers, which name each line apart, keeping
+// the line and the white space around it.
 func convertCase(s string, cmd Command) string {
 	switch cmd {
 	case Uppercase:
@@ -553,15 +639,32 @@ func convertCase(s string, cmd Command) string {
 	case Lowercase:
 		return strings.ToLower(s)
 	case TitleCase:
-		prev := ' '
+		before, prev := ' ', ' '
 		return strings.Map(func(r rune) rune {
-			defer func() { prev = r }()
-			if !isWordRune(prev) {
+			defer func() { before, prev = prev, r }()
+			// An apostrophe inside a word, as in "don't", starts no other.
+			inside := (prev == '\'' || prev == '’') && isWordRune(before)
+			if !isWordRune(prev) && !inside {
 				return unicode.ToTitle(r)
 			}
 			return unicode.ToLower(r)
 		}, s)
 	}
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		name := strings.TrimSpace(line)
+		converted := nameCase(name, cmd)
+		if converted != "" {
+			lead := len(line) - len(strings.TrimLeftFunc(line, unicode.IsSpace))
+			converted = line[:lead] + converted + line[lead+len(name):]
+		}
+		lines[i] = converted
+	}
+	return strings.Join(lines, "\n")
+}
+
+// nameCase writes s as one identifier in the naming convention of cmd.
+func nameCase(s string, cmd Command) string {
 	// Split into words at underscores, hyphens, spaces and case changes.
 	var words []string
 	var cur []rune

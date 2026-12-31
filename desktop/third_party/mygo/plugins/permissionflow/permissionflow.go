@@ -84,8 +84,14 @@ const (
 	// Info.plist, and NSRemindersFullAccessUsageDescription on macOS 14
 	// and later.
 	Reminders Permission = "reminders"
-	// Bluetooth lets the app use Bluetooth devices. macOS only. Requesting
-	// it needs NSBluetoothAlwaysUsageDescription in the Info.plist.
+	// Bluetooth lets the app use Bluetooth devices: macOS and Android.
+	// Requesting it on macOS needs NSBluetoothAlwaysUsageDescription in
+	// the Info.plist. On Android 12 and later it checks and asks for the
+	// BLUETOOTH_CONNECT, BLUETOOTH_SCAN and BLUETOOTH_ADVERTISE permissions
+	// the app declares among android.permissions (BLUETOOTH_CONNECT when
+	// none are declared). On Android 11 and earlier, apps that scan
+	// (declaring BLUETOOTH_SCAN or BLUETOOTH_ADMIN) also need
+	// ACCESS_FINE_LOCATION (or ACCESS_COARSE_LOCATION on Android 8-9).
 	Bluetooth Permission = "bluetooth"
 	// MediaAppleMusic lets the app use the user's Apple Music library.
 	// macOS only, and Check can't tell.

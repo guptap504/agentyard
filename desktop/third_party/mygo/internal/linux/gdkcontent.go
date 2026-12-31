@@ -42,10 +42,8 @@ var (
 	gSListFree                              func(list ptr)
 	gdkClipboardReadAsync                   func(cb ptr, mimes **byte, prio int32, cancellable, cb2, data ptr)
 	gdkClipboardReadFinish                  func(cb, res ptr, mime *ptr, gerr *ptr) ptr
-	gMemoryOutputStreamNewResizable         func() ptr
-	gMemoryOutputStreamStealBytes           func(s ptr) ptr
-	gOutputStreamSpliceAsync                func(out, in ptr, flags, prio int32, cancellable, cb, data ptr)
-	gOutputStreamSpliceFinish               func(out, res ptr, gerr *ptr) int64
+	gInputStreamReadBytesAsync              func(stream ptr, count uintptr, prio int32, cancellable, cb, data ptr)
+	gInputStreamReadBytesFinish             func(stream, res ptr, gerr *ptr) ptr
 
 	gdkContentProviderGetType   func() ptr
 	gObjectWeakRef              func(obj, notify, data ptr)
@@ -218,10 +216,8 @@ func loadContent() {
 		mustBind(o, &gFileGetPath, "g_file_get_path")
 		mustBind(t, &gdkClipboardReadAsync, "gdk_clipboard_read_async")
 		mustBind(t, &gdkClipboardReadFinish, "gdk_clipboard_read_finish")
-		mustBind(o, &gMemoryOutputStreamNewResizable, "g_memory_output_stream_new_resizable")
-		mustBind(o, &gMemoryOutputStreamStealBytes, "g_memory_output_stream_steal_as_bytes")
-		mustBind(o, &gOutputStreamSpliceAsync, "g_output_stream_splice_async")
-		mustBind(o, &gOutputStreamSpliceFinish, "g_output_stream_splice_finish")
+		mustBind(o, &gInputStreamReadBytesAsync, "g_input_stream_read_bytes_async")
+		mustBind(o, &gInputStreamReadBytesFinish, "g_input_stream_read_bytes_finish")
 		mustBind(o, &gCancellableNew, "g_cancellable_new")
 		mustBind(o, &gCancellableCancel, "g_cancellable_cancel")
 		mustBind(o, &gTaskNew, "g_task_new")
@@ -458,31 +454,50 @@ func fileListURIs(b []byte) []byte {
 	return []byte(strings.Join(lines, "\r\n"))
 }
 
-// readStreamAsync reads a GInputStream whole, which it closes, and calls done
-// on the main thread with its bytes, nil when it failed.
+// streamReadChunk is how much readStreamAsync asks for at once. GDK's X11
+// selection stream hangs (and warns of a GTask finalized without returning)
+// when a read asks for its whole INCR chunk or more, as GTK's own clipboard
+// reader avoids by using the smaller X11 request size.
+const streamReadChunk = 64 << 10
+
+// readStreamAsync reads a GInputStream whole and calls done on the main
+// thread with its bytes, nil when it failed.
 func readStreamAsync(stream, cancellable ptr, done func([]byte)) {
-	out := gMemoryOutputStreamNewResizable()
-	const closeBoth = 1 | 2 // G_OUTPUT_STREAM_SPLICE_CLOSE_SOURCE, _TARGET
-	id := pending.add(func(source, res ptr) {
-		defer gObjectUnref(out)
-		defer gObjectUnref(stream)
-		var gerr ptr
-		if gOutputStreamSpliceFinish(out, res, &gerr) < 0 {
-			gErrorFree(gerr)
-			done(nil)
-			return
-		}
-		b := gMemoryOutputStreamStealBytes(out)
-		defer gBytesUnref(b)
-		var n uintptr
-		p := gBytesGetData(b, &n)
-		if n == 0 {
-			done([]byte{})
-			return
-		}
-		done(append([]byte(nil), unsafe.Slice((*byte)(p), n)...))
-	})
-	gOutputStreamSpliceAsync(out, stream, closeBoth, 0, cancellable, cbAsyncReady, id)
+	loadContent()
+	var buf []byte
+	var read func()
+	read = func() {
+		id := pending.add(func(source, res ptr) {
+			var gerr ptr
+			chunk := gInputStreamReadBytesFinish(stream, res, &gerr)
+			if chunk == 0 {
+				gErrorFree(gerr)
+				gObjectUnref(stream)
+				done(nil)
+				return
+			}
+			var n uintptr
+			p := gBytesGetData(chunk, &n)
+			if n == 0 {
+				gBytesUnref(chunk)
+				gObjectUnref(stream)
+				// A clean EOF is an empty representation, not a failed
+				// read: GTK 4 closes the stream of a failed clipboard
+				// provider as a whole one, so callers tell the two apart
+				// by nil.
+				if buf == nil {
+					buf = []byte{}
+				}
+				done(buf)
+				return
+			}
+			buf = append(buf, unsafe.Slice((*byte)(p), n)...)
+			gBytesUnref(chunk)
+			read()
+		})
+		gInputStreamReadBytesAsync(stream, streamReadChunk, 0, cancellable, cbAsyncReady, id)
+	}
+	read()
 }
 
 // readDrop reads the data of a GdkDrop of a MIME type, and calls done with

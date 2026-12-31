@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -26,6 +27,7 @@ func init() {
 	}
 	a := newApp()
 	surface.Automate = a.attached
+	surface.TrayAutomate = a.trayAdded
 	mygo.App.WhenReady(func() {
 		// Listen on the next turn so the app's own WhenReady callbacks
 		// finish creating initial windows before clients can connect.
@@ -66,6 +68,28 @@ type app struct {
 	identity automationdiscovery.Identity
 	// targets are the windows of native UI, by window. Main thread only.
 	targets map[*mygo.Window]target
+	// trays are the active tray icons, in creation order. Main thread only.
+	trays []*tray
+}
+
+type tray struct {
+	automation surface.TrayAutomation
+}
+
+// trayAdded registers a tray created after the automation plugin was linked.
+// It is called on the main thread and returns the removal callback used by
+// mygo.Tray.Destroy.
+func (a *app) trayAdded(t surface.TrayAutomation) func() {
+	entry := &tray{automation: t}
+	a.trays = append(a.trays, entry)
+	return func() {
+		for i, current := range a.trays {
+			if current == entry {
+				a.trays = append(a.trays[:i], a.trays[i+1:]...)
+				return
+			}
+		}
+	}
 }
 
 // target is a window of native UI: its connection to its content, and
@@ -73,6 +97,16 @@ type app struct {
 type target struct {
 	conn    *surface.Conn
 	content surface.Automated
+}
+
+func wrapFailed(err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := errors.AsType[*Error](err); ok {
+		return err
+	}
+	return errorf(codeFailed, "%v", err)
 }
 
 // attached takes a window's content as it attaches (surface.Automate).
@@ -171,6 +205,199 @@ func (a *app) windows() ([]windowInfo, error) {
 		}
 	})
 	return out, err
+}
+
+func (a *app) traysList() ([]trayInfo, error) {
+	var out []trayInfo
+	err := a.onMain(func() {
+		for i, t := range a.trays {
+			out = append(out, trayInfoOf(i, t.automation))
+		}
+	})
+	return out, wrapFailed(err)
+}
+
+func (a *app) trayMenu(p trayParams) (trayMenuResult, error) {
+	var out trayMenuResult
+	var ferr error
+	err := a.onMain(func() {
+		t, index, findErr := a.findTray(p)
+		if findErr != nil {
+			ferr = findErr
+			return
+		}
+		out.Tray = trayInfoOf(index, t.automation)
+		var m *platform.Menu
+		if t.automation.Menu != nil {
+			m = t.automation.Menu()
+		}
+		if m == nil {
+			ferr = errorf(codeNoTrayMenu, "tray %d has no menu", index)
+			return
+		}
+		out.Items = trayMenuItems(m.Items)
+	})
+	if err != nil {
+		return out, wrapFailed(err)
+	}
+	return out, wrapFailed(ferr)
+}
+
+func (a *app) trayInvoke(p trayParams) error {
+	var ferr error
+	err := a.onMain(func() {
+		t, _, findErr := a.findTray(p)
+		if findErr != nil {
+			ferr = findErr
+			return
+		}
+		if len(p.Path) == 0 && p.Action != "menu" {
+			if p.Action != "" && p.Action != "click" && p.Action != "icon" {
+				ferr = errorf(codeInvalid, "tray action %q is not click or menu", p.Action)
+				return
+			}
+			if t.automation.Click == nil {
+				ferr = errors.New("the tray has no click handler")
+			} else {
+				ferr = t.automation.Click()
+			}
+			return
+		}
+		var m *platform.Menu
+		if t.automation.Menu != nil {
+			m = t.automation.Menu()
+		}
+		if m == nil {
+			ferr = errorf(codeNoTrayMenu, "the tray has no menu")
+			return
+		}
+		item := findTrayMenuItem(m, p.Path)
+		if item == nil {
+			ferr = errorf(codeNoTrayItem, "the tray has no menu item %q", strings.Join(p.Path, "/"))
+			return
+		}
+		if t.automation.Invoke == nil {
+			ferr = errors.New("the tray cannot invoke menu items")
+		} else {
+			ferr = t.automation.Invoke(item.ID)
+		}
+	})
+	if err != nil {
+		return wrapFailed(err)
+	}
+	return wrapFailed(ferr)
+}
+
+func (a *app) findTray(p trayParams) (*tray, int, error) {
+	if len(a.trays) == 0 {
+		return nil, 0, errorf(codeNoTray, "the app has no active trays")
+	}
+	selector := p.traySelector()
+	if selector.kind == traySelectorInvalid {
+		return nil, 0, errorf(codeInvalid, "tray must be an index or string selector")
+	}
+	if selector.kind == traySelectorNone {
+		if len(a.trays) != 1 {
+			return nil, 0, errorf(codeInvalid, "select a tray by index, id, title or tooltip")
+		}
+		return a.trays[0], 0, nil
+	}
+	matched := -1
+	for i, t := range a.trays {
+		match := false
+		switch selector.kind {
+		case traySelectorIndex:
+			match = i == selector.index
+		case traySelectorID:
+			match = t.automation.ID() == selector.value
+		case traySelectorTitle:
+			match = t.automation.Title() == selector.value
+		case traySelectorToolTip:
+			match = t.automation.ToolTip() == selector.value
+		case traySelectorValue:
+			match = t.automation.ID() == selector.value || t.automation.Title() == selector.value || t.automation.ToolTip() == selector.value
+		}
+		if match {
+			if matched >= 0 {
+				return nil, 0, errorf(codeInvalid, "the tray selector matches multiple trays; use index")
+			}
+			matched = i
+		}
+	}
+	if matched >= 0 {
+		return a.trays[matched], matched, nil
+	}
+	return nil, 0, errorf(codeNoTray, "no active tray matches the selector")
+}
+
+func trayInfoOf(index int, t surface.TrayAutomation) trayInfo {
+	var m *platform.Menu
+	if t.Menu != nil {
+		m = t.Menu()
+	}
+	hasClick := t.HasClick != nil && t.HasClick()
+	var id, title, toolTip string
+	if t.ID != nil {
+		id = t.ID()
+	}
+	if t.Title != nil {
+		title = t.Title()
+	}
+	if t.ToolTip != nil {
+		toolTip = t.ToolTip()
+	}
+	return trayInfo{Index: index, ID: id, Title: title, ToolTip: toolTip, HasMenu: m != nil, HasClick: hasClick}
+}
+
+func findTrayMenuItem(m *platform.Menu, path []string) *platform.MenuItem {
+	if m == nil || len(path) == 0 {
+		return nil
+	}
+	enabled, disabled := findTrayMenuItems(m, path)
+	if enabled != nil {
+		return enabled
+	}
+	return disabled
+}
+
+func findTrayMenuItems(m *platform.Menu, path []string) (enabled, disabled *platform.MenuItem) {
+	if m == nil || len(path) == 0 {
+		return nil, nil
+	}
+	for _, item := range m.Items {
+		if item == nil || item.Label != path[0] {
+			continue
+		}
+		if len(path) == 1 {
+			if item.Type == platform.MenuItemSeparator || item.Type == platform.MenuItemSubmenu || item.Submenu != nil {
+				continue
+			}
+			if item.Enabled {
+				return item, disabled
+			}
+			if disabled == nil {
+				disabled = item
+			}
+			continue
+		}
+		if item.Submenu == nil {
+			continue
+		}
+		childEnabled, childDisabled := findTrayMenuItems(item.Submenu, path[1:])
+		if item.Enabled {
+			if childEnabled != nil {
+				return childEnabled, disabled
+			}
+			if disabled == nil {
+				disabled = childDisabled
+			}
+		} else if childEnabled != nil || childDisabled != nil {
+			if disabled == nil {
+				disabled = item
+			}
+		}
+	}
+	return nil, disabled
 }
 
 func rectOf(r mygo.Rectangle) rect {

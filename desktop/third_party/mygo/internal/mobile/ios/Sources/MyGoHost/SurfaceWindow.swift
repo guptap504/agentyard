@@ -37,6 +37,10 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     var textContentType: UITextContentType! = nil
 
     private var elements: [AccessElement]?
+    /// The element with Go's keyboard focus, 0 for none.
+    private var accessFocus = 0
+    /// Whether VoiceOver scrolled, and the elements are yet to move.
+    private var accessScrolled = false
 
     /// What Go's renderer adds its layer to, from its thread. The view's own
     /// layer is UIKit's, which allows changes on the main thread alone.
@@ -118,13 +122,14 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     }
 
     @objc private func hovered(_ g: UIHoverGestureRecognizer) {
+        Host.shared.sawPointer()
         let p = g.location(in: self)
         let phase: String
         switch g.state {
         case .ended, .cancelled, .failed: phase = "cancel"
         default: phase = "move"
         }
-        Go.send(Event.touch(id: id, pointer: 0, phase: phase, kind: "mouse", x: Double(p.x), y: Double(p.y), pressure: 0, buttons: 0, time: CACurrentMediaTime(), tiltX: 0, tiltY: 0, twist: 0))
+        Go.send(Event.touch(id: id, pointer: 0, phase: phase, kind: "mouse", x: Double(p.x), y: Double(p.y), pressure: 0, buttons: 0, time: CACurrentMediaTime(), tiltX: 0, tiltY: 0, twist: 0, mods: mods(g.modifierFlags)))
     }
 
     private var wheelLast = CGPoint.zero
@@ -140,7 +145,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         let t = g.translation(in: self)
         let p = g.location(in: self)
         // Against the fingers, as what it moves is the view down the content.
-        Go.send(Event.scroll(id: id, x: Double(p.x), y: Double(p.y), dx: Double(wheelLast.x - t.x), dy: Double(wheelLast.y - t.y), precise: true, phase: ""))
+        Go.send(Event.scroll(id: id, x: Double(p.x), y: Double(p.y), dx: Double(wheelLast.x - t.x), dy: Double(wheelLast.y - t.y), precise: true, phase: "", mods: mods(g.modifierFlags)))
         wheelLast = t
     }
 
@@ -174,6 +179,7 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         Go.send(Event.surfaceChanged(id: id, handle: Int(bitPattern: Unmanaged.passUnretained(drawHost).toOpaque()),
                                      width: Double(bounds.width), height: Double(bounds.height),
                                      scale: Double(w.screen.scale), refresh: hz))
+        if editing && !isFirstResponder { becomeFirstResponder() }
     }
 
     override func close() {
@@ -305,7 +311,12 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     // Fingers.
 
-    private func sendOne(_ touch: UITouch, sample: UITouch, _ phase: String) {
+    /// mods is the modifier keys held, as Go's platform.Modifiers.
+    private func mods(_ f: UIKeyModifierFlags) -> Int {
+        (f.contains(.shift) ? 1 : 0) | (f.contains(.control) ? 2 : 0) | (f.contains(.alternate) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
+    }
+
+    private func sendOne(_ touch: UITouch, sample: UITouch, _ phase: String, with e: UIEvent?) {
         let key = ObjectIdentifier(touch)
         var n = fingers[key]
         if n == nil {
@@ -324,7 +335,8 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         let pressure = sample.maximumPossibleForce > 0 ? Double(sample.force / sample.maximumPossibleForce) : 0
         let angles = penAngles(sample)
         Go.send(Event.touch(id: id, pointer: n!, phase: phase, kind: kind, x: Double(p.x), y: Double(p.y),
-                            pressure: pressure, buttons: 1, time: sample.timestamp, tiltX: angles.tiltX, tiltY: angles.tiltY, twist: angles.twist))
+                            pressure: pressure, buttons: max(e?.buttonMask.rawValue ?? 0, 1), time: sample.timestamp,
+                            tiltX: angles.tiltX, tiltY: angles.tiltY, twist: angles.twist, mods: mods(e?.modifierFlags ?? [])))
         if phase == "up" || phase == "cancel" { fingers[key] = nil }
     }
 
@@ -344,9 +356,9 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         return (tiltX, tiltY, twist)
     }
 
-    private func send(_ touches: Set<UITouch>, _ phase: String) {
+    private func send(_ touches: Set<UITouch>, _ phase: String, with e: UIEvent?) {
         for t in touches {
-            sendOne(t, sample: t, phase)
+            sendOne(t, sample: t, phase, with: e)
         }
     }
 
@@ -356,24 +368,24 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         if let all = e?.allTouches {
             let live = Set(all.map { ObjectIdentifier($0) })
             for (key, n) in fingers where !live.contains(key) {
-                Go.send(Event.touch(id: id, pointer: n, phase: "cancel", kind: "touch", x: 0, y: 0, pressure: 0, buttons: 0, time: CACurrentMediaTime(), tiltX: 0, tiltY: 0, twist: 0))
+                Go.send(Event.touch(id: id, pointer: n, phase: "cancel", kind: "touch", x: 0, y: 0, pressure: 0, buttons: 0, time: CACurrentMediaTime(), tiltX: 0, tiltY: 0, twist: 0, mods: mods(e?.modifierFlags ?? [])))
                 fingers[key] = nil
             }
         }
         // A finger landing anywhere puts the edit menu away, as UIKit's text
         // views do; one on the menu reaches the menu, not this view.
         hideEditMenu()
-        send(t, "down")
+        send(t, "down", with: e)
         requestFrame()
     }
     override func touchesMoved(_ t: Set<UITouch>, with e: UIEvent?) {
         for touch in t {
             if let coalesced = e?.coalescedTouches(for: touch), coalesced.count > 1 {
                 for sample in coalesced {
-                    sendOne(touch, sample: sample, "move")
+                    sendOne(touch, sample: sample, "move", with: e)
                 }
             } else {
-                sendOne(touch, sample: touch, "move")
+                sendOne(touch, sample: touch, "move", with: e)
             }
         }
         // Arm this refresh on the main thread so CADisplayLink.tick queues
@@ -382,28 +394,34 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
         requestFrame()
     }
     override func touchesEnded(_ t: Set<UITouch>, with e: UIEvent?) {
-        send(t, "up")
+        send(t, "up", with: e)
         requestFrame()
     }
     override func touchesCancelled(_ t: Set<UITouch>, with e: UIEvent?) {
-        send(t, "cancel")
+        send(t, "cancel", with: e)
         requestFrame()
     }
 
     // A hardware keyboard's keys.
 
     private static let keyNames: [UIKeyboardHIDUsage: String] = [
-        .keyboardReturnOrEnter: "Enter", .keyboardEscape: "Escape", .keyboardDeleteOrBackspace: "Backspace",
+        .keyboardReturnOrEnter: "Enter", .keypadEnter: "Enter", .keyboardEscape: "Escape", .keyboardDeleteOrBackspace: "Backspace",
         .keyboardTab: "Tab", .keyboardSpacebar: "Space", .keyboardDeleteForward: "Delete", .keyboardHome: "Home",
         .keyboardEnd: "End", .keyboardPageUp: "PageUp", .keyboardPageDown: "PageDown", .keyboardLeftArrow: "ArrowLeft",
         .keyboardRightArrow: "ArrowRight", .keyboardUpArrow: "ArrowUp", .keyboardDownArrow: "ArrowDown",
     ]
 
-    private func keys(_ presses: Set<UIPress>, down: Bool) -> Set<UIPress> {
+    /// Set while the keys the content left go on up the responders, by way
+    /// of the window's view controller, which has seen them (ScreenController).
+    private(set) var passing = false
+
+    /// keys sends keys to the content, and returns those it left.
+    func keys(_ presses: Set<UIPress>, with e: UIPressesEvent?, down: Bool) -> Set<UIPress> {
         var rest = Set<UIPress>()
         for p in presses {
             guard let k = p.key else { rest.insert(p); continue }
-            let named = SurfaceWindow.keyNames[k.keyCode]
+            let f = k.keyCode.rawValue - UIKeyboardHIDUsage.keyboardF1.rawValue
+            let named = (0..<12).contains(f) ? "F\(f + 1)" : SurfaceWindow.keyNames[k.keyCode]
             let plain = k.modifierFlags.isDisjoint(with: [.command, .control])
             // A key typed while an input method composes is the input
             // method's, as Enter choosing a candidate or Escape giving the
@@ -417,12 +435,8 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
             // text that comes as text, and answers it handled.
             let typing = editing && plain && (named == nil || k.keyCode == .keyboardSpacebar)
             let name = named ?? k.charactersIgnoringModifiers
-            var mods = 0
-            if k.modifierFlags.contains(.shift) { mods |= 1 }
-            if k.modifierFlags.contains(.control) { mods |= 2 }
-            if k.modifierFlags.contains(.alternate) { mods |= 4 }
-            if k.modifierFlags.contains(.command) { mods |= 8 }
-            let handled = Go.answer(Event.key(id: id, down: down, key: name, text: k.characters, mods: mods, repeated: false)) {
+            // The event's: a modifier's own still has it held as it goes up.
+            let handled = Go.answer(Event.key(id: id, down: down, key: name, text: k.characters, mods: mods(e?.modifierFlags ?? k.modifierFlags), repeated: false, code: k.keyCode.rawValue)) {
                 KeyReply(&$0).handled
             } ?? false
             if typing || !handled { rest.insert(p) }
@@ -431,13 +445,19 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with e: UIPressesEvent?) {
-        let rest = keys(presses, down: true)
-        if !rest.isEmpty { super.pressesBegan(rest, with: e) }
+        let rest = keys(presses, with: e, down: true)
+        guard !rest.isEmpty else { return }
+        passing = true
+        super.pressesBegan(rest, with: e)
+        passing = false
     }
 
     override func pressesEnded(_ presses: Set<UIPress>, with e: UIPressesEvent?) {
-        let rest = keys(presses, down: false)
-        if !rest.isEmpty { super.pressesEnded(rest, with: e) }
+        let rest = keys(presses, with: e, down: false)
+        guard !rest.isEmpty else { return }
+        passing = true
+        super.pressesEnded(rest, with: e)
+        passing = false
     }
 
     // The keyboard.
@@ -713,10 +733,34 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     // VoiceOver.
 
-    func accessibilityChanged(focus: Int) {
-        elements = nil
-        let target = focus != 0 ? accessibilityElements?.first(where: { ($0 as? AccessElement)?.node == focus }) : nil
+    /// VoiceOver loses its place as its element goes, and starts over as the
+    /// layout changes: the elements stay, told anew what they say, and the
+    /// layout is said to change only as they come, go or move. It goes to
+    /// the one with the focus as the focus moves there.
+    func accessibilityChanged(_ c: AccessibilityChangedCall) {
+        let moved = c.focus != accessFocus
+        accessFocus = c.focus
+        if elements != nil || moved && c.focus != 0 { readElements() }
+        guard c.layout else { return }
+        if accessScrolled {
+            accessScrolled = false
+            UIAccessibility.post(notification: .pageScrolled, argument: nil)
+            return
+        }
+        let target = moved && c.focus != 0 ? elements?.first { $0.node == c.focus } : nil
+        // Told of a new layout as a row scrolls into view under it, VoiceOver
+        // leaves the row for the list around it: while its element stays it
+        // is told nothing, and finds what came as it goes on.
+        if target == nil, let on = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? AccessElement,
+           elements?.contains(where: { $0 === on }) == true {
+            return
+        }
         UIAccessibility.post(notification: .layoutChanged, argument: target)
+    }
+
+    private func readElements() {
+        guard let nodes = Go.answer(Event.accessibilityTree(id: id), { AccessibilityTreeReply(&$0).nodes }) else { return }
+        elements = AccessElement.decode(nodes, in: self, keeping: elements ?? [])
     }
 
     override var isAccessibilityElement: Bool {
@@ -726,12 +770,29 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     override var accessibilityElements: [Any]? {
         get {
-            if let e = elements { return e }
-            guard let nodes = Go.answer(Event.accessibilityTree(id: id), { AccessibilityTreeReply(&$0).nodes }) else { return [] }
-            elements = AccessElement.decode(nodes, in: self)
-            return elements
+            if elements == nil { readElements() }
+            return elements ?? []
         }
         set {}
+    }
+
+    // VoiceOver's explore-by-touch: UIKit's default hit test takes the first
+    // element in accessibilityElements whose frame holds the point, which is
+    // an enclosing named group, list or row rather than what is under the
+    // finger. Pick the frontmost element whose visible area holds the point so
+    // controls inside containers win, rows scrolled under a bar count only
+    // where their scroll container shows them, and controls painted over a
+    // scroll container (ZIndex, Sticky) win over the rows behind them.
+    @available(iOS 18.0, *)
+    override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
+        guard self.point(inside: point, with: event) else { return nil }
+        for h in held.reversed() where h.takes(point) {
+            if let hit = h.window.accessibilityHitTest(convert(point, to: h.window), event: event) {
+                return hit
+            }
+        }
+        if elements == nil { readElements() }
+        return AccessElement.hitTest(elements ?? [], at: point)
     }
 
     // VoiceOver's two-finger scrub goes back, as Android's back does.
@@ -741,6 +802,23 @@ final class SurfaceWindow: HostWindow, UITextInput, UIPointerInteractionDelegate
 
     func accessAction(_ node: Int, _ action: String) -> Bool {
         Go.answer(Event.accessibilityAction(id: id, node: node, action: action)) { AccessibilityActionReply(&$0).handled } ?? false
+    }
+
+    /// Scrolls what is around node by a page, for a swipe of three fingers.
+    func accessScroll(_ node: Int, _ direction: UIAccessibilityScrollDirection) -> Bool {
+        let action: String
+        switch direction {
+        // Up and down say where the page goes, left and right where the
+        // fingers do.
+        case .up: action = "scrollUp"
+        case .down: action = "scrollDown"
+        case .left: action = "scrollRight"
+        case .right: action = "scrollLeft"
+        default: return false
+        }
+        guard accessAction(node, action) else { return false }
+        accessScrolled = true
+        return true
     }
 
     // The system's edit menu: UIEditMenuInteraction asks this view, the first
@@ -841,41 +919,59 @@ final class AccessElement: UIAccessibilityElement {
     var node = 0
     var actions = 0
     var box = CGRect.zero
+    var visible = CGRect.zero
+    var order = 0
     weak var surface: SurfaceWindow?
 
     /// What makes VoiceOver say "text field", which UIKit's text fields have
     /// and names no constant for.
     private static let textEntry = UIAccessibilityTraits(rawValue: 1 << 18)
+    /// platform.ActionScrollIntoView.
+    private static let scrollIntoView = 1 << 5
 
     // platform.AccessRole and its states, as Go numbers them.
     private enum Role: Int {
         case group = 0, text, button, link, checkBox, radio, toggle, slider, progress, textField, image
-        case popUpButton = 16, menuButton = 28
+        case popUpButton = 16, menuButton = 28, comboBox = 32, disclosure = 33
         case tab = 18, toggleButton = 31, menuItem = 40, heading = 43
     }
 
-    static func decode(_ b: [UInt8], in surface: SurfaceWindow) -> [AccessElement] {
+    /// The elements Go encoded, those of old that are still there among them.
+    static func decode(_ b: [UInt8], in surface: SurfaceWindow, keeping old: [AccessElement]) -> [AccessElement] {
+        let kept = Dictionary(old.map { ($0.node, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [AccessElement] = []
         b.withUnsafeBytes { buf in
             var r = WireReader(buf)
             while r.at < buf.count {
-                let e = AccessElement(accessibilityContainer: surface)
+                let node = r.int()
+                let e = kept[node] ?? AccessElement(accessibilityContainer: surface)
                 e.surface = surface
-                e.node = r.int()
+                e.node = node
                 _ = r.int() // the parent: VoiceOver reads the elements in order
                 let role = r.int()
                 let label = r.string(), value = r.string(), hint = r.string()
                 e.box = CGRect(x: r.float(), y: r.float(), width: r.float(), height: r.float())
+                e.visible = CGRect(x: r.float(), y: r.float(), width: r.float(), height: r.float())
                 let states = r.int()
                 e.actions = r.int()
                 let level = r.int()
+                e.order = r.int()
+                _ = r.int() // posInSet
+                _ = r.int() // setSize
                 e.accessibilityLabel = label
                 e.accessibilityValue = value.isEmpty ? nil : value
                 e.accessibilityHint = hint.isEmpty ? nil : hint
                 e.accessibilityFrameInContainerSpace = e.box
                 var traits: UIAccessibilityTraits = []
                 switch Role(rawValue: role) {
-                case .button, .popUpButton, .menuButton, .toggleButton, .menuItem, .tab, .checkBox, .radio, .toggle: traits.insert(.button)
+                // What is chosen among others, and a button that stays
+                // pressed, is selected while on, as UIKit's are.
+                case .button, .popUpButton, .menuButton, .toggleButton, .disclosure, .menuItem, .tab, .radio: traits.insert(.button)
+                case .checkBox, .toggle:
+                    // As a UISwitch: VoiceOver reads the value as on or off,
+                    // and 2 as mixed, which WebKit's check boxes give.
+                    traits.insert([.button, .toggleButton])
+                    if value.isEmpty { e.accessibilityValue = states & 8 != 0 ? "2" : states & 4 != 0 ? "1" : "0" }
                 case .link: traits.insert(.link)
                 case .slider: traits.insert(.adjustable)
                 case .image: traits.insert(.image)
@@ -886,18 +982,49 @@ final class AccessElement: UIAccessibilityElement {
                 }
                 if role == Role.text.rawValue || role == Role.heading.rawValue { _ = level }
                 if states & 2 != 0 { traits.insert(.notEnabled) }
-                if states & (4 | 16) != 0 { traits.insert(.selected) }
+                if states & 16 != 0 || states & 4 != 0 && !traits.contains(.toggleButton) { traits.insert(.selected) }
+                if #available(iOS 18.0, *) {
+                    // What always opens something says so while closed too.
+                    switch Role(rawValue: role) {
+                    case _ where states & 32 != 0: e.accessibilityExpandedStatus = .expanded
+                    case .popUpButton, .menuButton, .comboBox, .disclosure: e.accessibilityExpandedStatus = .collapsed
+                    default: e.accessibilityExpandedStatus = states & (1 << 17) != 0 ? .collapsed : .unsupported
+                    }
+                }
                 e.accessibilityTraits = traits
-                // Groups without a name of their own hold others, which
-                // VoiceOver reads instead.
-                if role == Role.group.rawValue && label.isEmpty && value.isEmpty { continue }
+                // Unnamed structural containers (groups, lists, scroll views,
+                // tables, trees, menus) hold others, which VoiceOver reads
+                // instead as flat stops.
+                let isContainer = role == 0 || role == 11 || role == 12 || role == 17 || role == 21 ||
+                    role == 25 || role == 38 || role == 39 || role == 53 || role == 54
+                if isContainer && label.isEmpty && value.isEmpty && hint.isEmpty { continue }
                 out.append(e)
             }
         }
         return out
     }
 
+    /// The frontmost element whose visible area holds point, in the surface's
+    /// bounds.
+    static func hitTest(_ elements: [AccessElement], at point: CGPoint) -> AccessElement? {
+        var best: AccessElement?
+        for e in elements {
+            guard e.visible.width > 0, e.visible.height > 0, e.visible.contains(point) else { continue }
+            if best == nil || e.order >= best!.order {
+                best = e
+            }
+        }
+        return best
+    }
+
     override func accessibilityActivate() -> Bool { surface?.accessAction(node, "press") ?? false }
     override func accessibilityIncrement() { _ = surface?.accessAction(node, "increment") }
     override func accessibilityDecrement() { _ = surface?.accessAction(node, "decrement") }
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool { surface?.accessScroll(node, direction) ?? false }
+
+    /// VoiceOver goes on to elements past the edge of what scrolls, which
+    /// come into view then.
+    override func accessibilityElementDidBecomeFocused() {
+        if actions & AccessElement.scrollIntoView != 0 { _ = surface?.accessAction(node, "scrollIntoView") }
+    }
 }

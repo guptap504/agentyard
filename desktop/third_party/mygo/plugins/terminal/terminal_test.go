@@ -609,6 +609,87 @@ func TestSnapshot(t *testing.T) {
 	}
 }
 
+// sessionOutput is output of every kind a snapshot is to keep, each line
+// told apart by what it needs: soft wraps, links, rows that only show a
+// background, blank rows, a shell's prompt, a wide character that wraps.
+const sessionOutput = "wrapped at the edge of the screen, twice over\r\n" +
+	"see \x1b]8;;https://mygo.dev/a\x1b\\the docs\x1b]8;;\x1b\\ now\r\n" +
+	"\x1b[44m\x1b[K\x1b[0m\r\n" +
+	"\x1b[41mred\x1b[0m\x1b[4Cgap\r\n" +
+	"nineteen columns -> \u6f22\u5b57\r\n\r\n\r\n" +
+	"\x1b]133;A\a$ \x1b]133;B\als a long command that wraps\r\n\x1b]133;C\aout\r\n" +
+	"1\r\n2\r\n3\r\n4\r\n5\r\n" +
+	"\x1b[4;33mthe last lines, wrapped on the screen too\x1b[0m\r\n" +
+	"\x1b]8;;https://mygo.dev/b\x1b\\a link\x1b]8;;\x1b\\\r\n"
+
+// sameSession checks that got shows and sends what want does: the cells
+// of the scrollback and the screen, the soft wraps, the cursor with its
+// shape, the modes, and the mouse in the format programs asked for.
+func sameSession(t *testing.T, label string, want, got *Terminal) {
+	t.Helper()
+	(&mirrored{t: t, src: want, dst: got}).same(label)
+	if w, g := cursorShown(t, want), cursorShown(t, got); w != g {
+		t.Errorf("%s: the cursor is %+v, want %+v", label, g, w)
+	}
+	if w, g := mouseSends(t, want.term), mouseSends(t, got.term); w != g {
+		t.Errorf("%s: the mouse sends %s, want %s", label, g, w)
+	}
+}
+
+func cursorShown(t *testing.T, term *Terminal) vt.Cursor {
+	t.Helper()
+	rs, err := vt.NewRenderState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rs.Free()
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	rs.Update(term.term)
+	return rs.Cursor()
+}
+
+// A snapshot shows in another terminal cell for cell, soft wraps, links
+// and backgrounds included, with the cursor's shape, the pointer's and the
+// mouse's format as programs set them; and what the program writes next
+// lands alike.
+func TestSnapshotKeepsAll(t *testing.T) {
+	loadLib(t)
+	for _, c := range []struct{ name, out, next string }{
+		{"rows", "", "x"},
+		{"cursor's shape", "\x1b[6 q", "x"},
+		{"steady cursor", "\x1b[2 q", "x"},
+		{"pointer's shape", "\x1b]22;pointer\x1b\\", "x"},
+		{"mouse", "\x1b[?1000h\x1b[?1002h\x1b[?1015h\x1b[?1006h", "x"},
+		{"wrapping", "wrapped at the edge, going on", "and on and on and on"},
+		{"about to wrap", strings.Repeat("e", 20), "x"},
+		{"no autowrap", "\x1b[?7l", strings.Repeat("a", 25)},
+		{"insert mode", "abc\r\x1b[4h", "x"},
+		{"scrolling region", "\x1b[2;4r\x1b[4;1H", "a\r\nb\r\nc"},
+		{"in a prompt", "\x1b]133;A\a$ \x1b]133;B\al", strings.Repeat("s", 20)},
+		{"alternate screen", "\x1b[?1049h\x1b[Hfull\x1b[3;5H\x1b]8;;https://mygo.dev/c\x1b\\here\x1b]8;;\x1b\\ and on over the edge", "x"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			newTerm := func() *Terminal {
+				term, err := New(Options{Conn: newPipe()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { term.Close() })
+				term.Resize(20, 6)
+				return term
+			}
+			a, b := newTerm(), newTerm()
+			a.Feed([]byte(sessionOutput + c.out))
+			b.Feed(a.Snapshot())
+			sameSession(t, "restored", a, b)
+			a.Feed([]byte(c.next))
+			b.Feed([]byte(c.next))
+			sameSession(t, "after what came next", a, b)
+		})
+	}
+}
+
 // cellCenter returns the middle of a cell of the view, in DIPs.
 func cellCenter(term *Terminal, col, row int) (float32, float32) {
 	v := term.v
@@ -1062,6 +1143,40 @@ func TestMenus(t *testing.T) {
 	tt.RightClickAt(x, y)
 	if got := strings.Join(tt.Menu(), ","); !strings.Contains(got, "複製") || !strings.HasSuffix(got, ",-,清除") {
 		t.Errorf("context menu in Traditional Chinese = %q", got)
+	}
+}
+
+// A terminal the app gives no label is named to assistive technology in
+// the window's language, and one it labels keeps its label.
+func TestTerminalNamedInTheLanguage(t *testing.T) {
+	loadLib(t)
+	open := func() *Terminal {
+		term, err := New(Options{Conn: newPipe()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { term.Close() })
+		return term
+	}
+	plain, labeled := open(), open()
+	made := 0
+	tt := newTester(func() {
+		made++
+		View(plain).Style(style.Width(200), style.Height(100))
+		View(labeled).Label("Build log").Style(style.Width(200), style.Height(100))
+	}, 400, 300)
+	defer tt.SetLocale("")
+	for _, x := range []struct{ lang, want string }{{"en", "Terminal"}, {"zh-Hant", "終端機"}, {"en", "Terminal"}} {
+		tt.SetLocale(x.lang)
+		if _, ok := tt.Find(x.want); !ok {
+			t.Errorf("in %s: no terminal named %q", x.lang, x.want)
+		}
+		if _, ok := tt.Find("Build log"); !ok {
+			t.Errorf("in %s: the app's label is gone", x.lang)
+		}
+	}
+	if made != 1 {
+		t.Errorf("the view was made %d times, want once", made)
 	}
 }
 
@@ -1753,6 +1868,81 @@ func TestOnClear(t *testing.T) {
 	}
 	if term.ClearScreen() {
 		t.Error("ClearScreen cleared the alternate screen")
+	}
+}
+
+// TestClearScreenKeepsTheLine: a clear keeps all the rows a command wrapped
+// onto, wherever the cursor is in it, and cuts nothing off that arrives in
+// parts around it.
+func TestClearScreenKeepsTheLine(t *testing.T) {
+	loadLib(t)
+	long := "$ " + strings.Repeat("abcdefghij", 5) // three rows of 20
+	kept := []string{long[:20], long[20:40], long[40:]}
+	for _, c := range []struct {
+		name, before, after string
+		rows                []string
+		x, y                int
+	}{
+		{"at its end", "old\r\n" + long, "", kept, 12, 2},
+		{"within it", "old\r\n" + long + "\x1b[3;5H", "", kept, 4, 1},
+		{"at the top already", long, "", kept, 12, 2},
+		{"after a full row of output", strings.Repeat("o", 20) + "\r\n$ ls", "", []string{"$ ls"}, 4, 0},
+		{"from the scrollback", strings.Repeat("old\r\n", 30) + long, "", kept, 12, 2},
+		{"in a color", "old\r\n$ \x1b[3", "1mred", []string{"$ red"}, 5, 0},
+		{"in a character", "old\r\n$ \xe4\xb8", "\xadx", []string{"$ 中x"}, 5, 0},
+		{"in a character at the top", "$ \xe4\xb8", "\xadx", []string{"$ 中x"}, 5, 0},
+		{"in a title", "old\r\n$ \x1b]2;ti", "tle\x07ls", []string{"$ ls"}, 4, 0},
+		{"in a notification", "old\r\n$ \x1b]9;hel", "lo\x07ls", []string{"$ ls"}, 4, 0},
+		{"in a clipboard write", "old\r\n$ \x1b]52;c;SGVs", "bG8=\x07ls", []string{"$ ls"}, 4, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var notes []string
+			term, err := New(Options{
+				Conn:     newPipe(),
+				OnNotify: func(_, body string) { notes = append(notes, body) },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer term.Close()
+			term.Resize(20, 6)
+			term.Feed([]byte(c.before))
+			if !term.ClearScreen() {
+				t.Fatal("ClearScreen did not clear")
+			}
+			if c.name == "in a title" && term.Title() != "" {
+				t.Errorf("ClearScreen dispatched a partial title %q", term.Title())
+			}
+			term.Feed([]byte(c.after))
+			if got, want := strings.TrimSpace(term.Text()), strings.Join(c.rows, ""); strings.ReplaceAll(got, "\n", "") != want {
+				t.Errorf("the screen shows %q, want %q", got, want)
+			}
+			for i, want := range c.rows {
+				if got := strings.TrimRight(term.RowText(i), " "); got != want {
+					t.Errorf("row %d shows %q, want %q", i, got, want)
+				}
+			}
+			if x, y := term.term.Cursor(); x != c.x || y != c.y {
+				t.Errorf("the cursor is at %d,%d, want %d,%d", x, y, c.x, c.y)
+			}
+			if n := term.term.ScrollbackRows(); n != 0 {
+				t.Errorf("%d rows are left in the scrollback", n)
+			}
+			if c.name == "in a title" && term.Title() != "title" {
+				t.Errorf("the title is %q", term.Title())
+			}
+			if c.name == "in a notification" && (len(notes) != 1 || notes[0] != "hello") {
+				t.Errorf("notifications = %q, want [hello]", notes)
+			}
+			if c.name == "in a clipboard write" {
+				term.mu.Lock()
+				clips := append([]string(nil), term.clipOut...)
+				term.mu.Unlock()
+				if len(clips) != 1 || clips[0] != "Hello" {
+					t.Errorf("clipboard writes = %q, want [Hello]", clips)
+				}
+			}
+		})
 	}
 }
 
@@ -2551,6 +2741,185 @@ func TestOnKeyTakesAKey(t *testing.T) {
 	if !slices.Equal(seen, []ui.Key{ui.KeyV, ui.KeyTab, ui.KeyX, ui.KeyY}) {
 		t.Errorf("OnKey saw %v", seen)
 	}
+}
+
+// TestOnTextTakesTextWithoutAKey: Options.OnText sees text that comes
+// without a key press first, as an input method's commit or a Linux key
+// that only types text, and text it takes reaches neither the program nor
+// a release of its key.
+func TestOnTextTakesTextWithoutAKey(t *testing.T) {
+	loadLib(t)
+	conn := newPipe()
+	var seen []string
+	term, err := New(Options{Conn: conn, OnText: func(text string) bool {
+		seen = append(seen, text)
+		return text == "%" || text == "x"
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	tt := newTester(func() { show(term) }, 400, 200)
+	tt.Frame()
+	tt.Type("%")
+	tt.Type("a")
+	tt.Type("x")
+	tt.Frame()
+	if got := conn.take(term); got != "a" {
+		t.Errorf("sent %q, want only a", got)
+	}
+	if !slices.Equal(seen, []string{"%", "a", "x"}) {
+		t.Errorf("OnText saw %q", seen)
+	}
+}
+
+// TestOnTextTakesKeyRelease: when OnText takes the text of a key whose
+// release a program asked for (Kitty keyboard protocol), the release is
+// dropped too, and the next key's release still comes.
+func TestOnTextTakesKeyRelease(t *testing.T) {
+	loadLib(t)
+	conn := newPipe()
+	term, err := New(Options{Conn: conn, OnText: func(text string) bool { return text == "x" }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	tt := newTester(func() { show(term) }, 400, 200)
+	tt.Frame()
+	term.Feed([]byte("\x1b[>11u")) // Kitty keyboard protocol, with releases
+	tt.Type("x")                   // text alone, as a Linux key typing text comes
+	tt.KeyRelease(0, ui.KeyX)
+	tt.Type("y")
+	tt.KeyRelease(0, ui.KeyY)
+	tt.Frame()
+	if got, want := conn.take(term), "\x1b[121u\x1b[121;1:3u"; got != want {
+		t.Errorf("sent %q, want %q (taken key's release dropped)", got, want)
+	}
+}
+
+// TestSetKeybinds: SetKeybinds changes the bindings in place, keeping
+// the defaults and unbinding keys with ActionNone.
+func TestSetKeybinds(t *testing.T) {
+	loadLib(t)
+	conn := newPipe()
+	term, err := New(Options{Conn: conn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+
+	// The copy key and the presence of Control+C among the defaults
+	// differ by platform: Command+C on macOS, Control+Shift+C elsewhere,
+	// and Windows also binds Control+C. Test against the platform's
+	// defaults rather than assuming Linux's.
+	copyKey := Keybind{Mods: ui.Ctrl | ui.Shift, Key: ui.KeyC, Action: ActionCopy}
+	if runtime.GOOS == "darwin" {
+		copyKey.Mods = ui.Super
+	}
+	if !slices.Contains(DefaultKeybinds(), copyKey) {
+		t.Fatalf("the defaults have no %v", copyKey)
+	}
+	override := Keybind{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyF12, Action: ActionCopy, Performable: true}
+	if slices.Contains(DefaultKeybinds(), override) {
+		t.Fatalf("the override %v is a default", override)
+	}
+	term.SetKeybinds([]Keybind{
+		override,
+		{Mods: copyKey.Mods, Key: copyKey.Key, Action: ActionNone},
+	})
+	if b, ok := term.binding(override.Mods, override.Key); !ok || b.Action != ActionCopy || !b.Performable {
+		t.Errorf("override binding = %+v, %v", b, ok)
+	}
+	if _, ok := term.binding(copyKey.Mods, copyKey.Key); ok {
+		t.Errorf("%v still bound after ActionNone", copyKey)
+	}
+	kept := Keybind{Mods: ui.Shift, Key: ui.KeyPageUp, Action: ActionScrollPageUp, Performable: true}
+	if _, ok := term.binding(kept.Mods, kept.Key); !ok {
+		t.Errorf("default %v lost", kept)
+	}
+	term.SetKeybinds(nil)
+	if _, ok := term.binding(override.Mods, override.Key); ok {
+		t.Error("override still bound after reset")
+	}
+	if _, ok := term.binding(copyKey.Mods, copyKey.Key); !ok {
+		t.Errorf("default %v not restored", copyKey)
+	}
+	term.mu.Lock()
+	got := slices.Clone(term.binds)
+	term.mu.Unlock()
+	if !slices.Equal(got, DefaultKeybinds()) {
+		t.Errorf("bindings after reset = %v, want defaults %v", got, DefaultKeybinds())
+	}
+
+	// SetKeybinds keeps NoDefaultKeybinds, so a reset leaves no bindings.
+	noDefaults, err := New(Options{Conn: newPipe(), NoDefaultKeybinds: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noDefaults.Close()
+	noDefaults.SetKeybinds([]Keybind{override})
+	if _, ok := noDefaults.binding(override.Mods, override.Key); !ok {
+		t.Error("override not bound with NoDefaultKeybinds")
+	}
+	noDefaults.SetKeybinds(nil)
+	if len(noDefaults.binds) != 0 {
+		t.Errorf("NoDefaultKeybinds terminal has bindings after reset: %v", noDefaults.binds)
+	}
+}
+
+// TestSyncInput: SyncInput returns only after queued input reached Conn,
+// and does not block after a write error or Close.
+func TestSyncInput(t *testing.T) {
+	loadLib(t)
+	conn := newPipe()
+	term, err := New(Options{Conn: conn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	term.Send([]byte("abc"))
+	term.SyncInput()
+	conn.mu.Lock()
+	got := string(conn.sent)
+	conn.mu.Unlock()
+	if got != "abc" {
+		t.Fatalf("after SyncInput Conn has %q, want abc", got)
+	}
+	term.Close()
+	// SyncInput on a closed terminal returns without blocking, and pushDone
+	// does not invoke callbacks synchronously on a closed queue.
+	term.SyncInput()
+	called := false
+	term.in.pushDone(nil, func() { called = true })
+	if called {
+		t.Fatal("pushDone ran callback on closed queue")
+	}
+
+	// SyncInput unblocks if an earlier Write fails and closes the queue while
+	// Read stays open.
+	fc := &failWritePipe{pipe: newPipe(), gate: make(chan struct{})}
+	term2, err := New(Options{Conn: fc})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term2.Close()
+	term2.Send([]byte("x"))
+	done := make(chan struct{})
+	go func() {
+		term2.SyncInput()
+		close(done)
+	}()
+	close(fc.gate)
+	<-done
+}
+
+type failWritePipe struct {
+	*pipe
+	gate chan struct{}
+}
+
+func (p *failWritePipe) Write([]byte) (int, error) {
+	<-p.gate
+	return 0, os.ErrClosed
 }
 
 // TestOnScrollTakesTheWheel: Options.OnScroll sees the wheel's whole rows
@@ -4164,5 +4533,133 @@ func TestPerformableCommandC(t *testing.T) {
 	tt.Key(ui.Super, ui.KeyC)
 	if got := conn.take(term); got != "" {
 		t.Errorf("Command+C in the legacy encoding sent %q", got)
+	}
+}
+
+// TestZoomMenuCommands: the View menu's zoom, which takes Command and =, +,
+// - and 0 before the view on macOS, zooms the terminal when bound and falls
+// through otherwise.
+func TestZoomMenuCommands(t *testing.T) {
+	loadLib(t)
+	var zooms []Zoom
+	term, err := New(Options{
+		Conn:   newPipe(),
+		OnZoom: func(z Zoom) bool { zooms = append(zooms, z); return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	tt := newTester(func() { show(term) }, 400, 200)
+	tt.Frame()
+	for _, name := range []string{"zoomIn", "zoomOut", "resetZoom"} {
+		if !term.v.Command(name, false) {
+			t.Errorf("%s reported disabled", name)
+		}
+	}
+	if zooms != nil {
+		t.Errorf("probing enabled zoomed %v", zooms)
+	}
+	for _, name := range []string{"zoomIn", "zoomOut", "resetZoom"} {
+		if !tt.Command(name) {
+			t.Errorf("%s not taken", name)
+		}
+	}
+	want := []Zoom{{Steps: 1}, {Steps: -1}, {Reset: true}}
+	if !slices.Equal(zooms, want) {
+		t.Errorf("zooms = %v, want %v", zooms, want)
+	}
+
+	// Without OnZoom, the menu commands resize the terminal's font.
+	plain, err := New(Options{Conn: newPipe(), Font: Font{Size: 14}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	pt := newTester(func() { show(plain) }, 400, 200)
+	pt.Frame()
+	pt.Command("zoomIn")
+	if got := plain.v.font.size; got != 15 {
+		t.Errorf("zoomIn font size = %v, want 15", got)
+	}
+	pt.Command("zoomOut")
+	if got := plain.v.font.size; got != 14 {
+		t.Errorf("zoomOut font size = %v, want 14", got)
+	}
+	pt.Command("zoomIn")
+	pt.Command("resetZoom")
+	if got := plain.v.font.size; got != 14 {
+		t.Errorf("resetZoom font size = %v, want 14", got)
+	}
+
+	// Unbinding Cmd+= leaves Cmd+Shift+= (Cmd+Plus) and menu clicks zooming,
+	// while Cmd+= falls through.
+	zooms = nil
+	shifted, err := New(Options{
+		Conn:   newPipe(),
+		OnZoom: func(z Zoom) bool { zooms = append(zooms, z); return true },
+		Keybinds: []Keybind{
+			{Mods: ui.Cmd, Key: ui.KeyEqual, Action: ActionNone},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer shifted.Close()
+	st := newTester(func() { show(shifted) }, 400, 200)
+	st.Frame()
+	st.HoldModifiers(ui.Cmd)
+	if shifted.v.Command("zoomIn", false) || st.Command("zoomIn") {
+		t.Error("unbound Cmd+= took zoomIn")
+	}
+	st.HoldModifiers(ui.Cmd | ui.Shift)
+	if !shifted.v.Command("zoomIn", false) || !st.Command("zoomIn") {
+		t.Error("bound Cmd+Shift+= did not take zoomIn")
+	}
+	st.HoldModifiers(0)
+	if !shifted.v.Command("zoomIn", false) || !st.Command("zoomIn") {
+		t.Error("View › Zoom In click did not take zoomIn when Cmd+Shift+= is bound")
+	}
+	if !slices.Equal(zooms, []Zoom{{Steps: 1}, {Steps: 1}}) {
+		t.Errorf("shifted zooms = %v, want two +1 zooms", zooms)
+	}
+
+	// Unbound keys and non-zoom bindings are not taken, leaving them to
+	// window shortcuts.
+	zooms = nil
+	cleared := false
+	unbound, err := New(Options{
+		Conn:              newPipe(),
+		NoDefaultKeybinds: true,
+		OnZoom:            func(z Zoom) bool { zooms = append(zooms, z); return true },
+		OnClear:           func(Clear) bool { cleared = true; return true },
+		Keybinds: []Keybind{
+			{Mods: ui.Cmd, Key: ui.KeyEqual, Action: ActionClearScreen},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unbound.Close()
+	var shortcutIn int
+	ut := newTester(func() {
+		ui.Shortcut(ui.Cmd, ui.KeyEqual, func() { shortcutIn++ })
+		show(unbound)
+	}, 400, 200)
+	ut.Frame()
+	for _, name := range []string{"zoomIn", "zoomOut", "resetZoom"} {
+		if unbound.v.Command(name, false) {
+			t.Errorf("unbound %s reported enabled", name)
+		}
+	}
+	if ut.Command("zoomOut") || ut.Command("resetZoom") {
+		t.Error("unbound zoomOut/resetZoom taken")
+	}
+	tookIn := ut.Command("zoomIn")
+	if cleared || zooms != nil {
+		t.Errorf("non-zoom binding ran on zoomIn: cleared=%v zooms=%v", cleared, zooms)
+	}
+	if runtime.GOOS == "darwin" && (!tookIn || shortcutIn != 1) {
+		t.Errorf("macOS zoomIn did not fall through to window shortcut: took=%v shortcutIn=%d", tookIn, shortcutIn)
 	}
 }

@@ -3,7 +3,10 @@ package ui
 import (
 	"slices"
 	"time"
+	"unsafe"
 
+	"github.com/egoist/mygo/internal/reactive"
+	sa "github.com/egoist/mygo/internal/styleattr"
 	"github.com/egoist/mygo/internal/text"
 	"github.com/egoist/mygo/style"
 )
@@ -14,6 +17,8 @@ import (
 type tipper interface {
 	update()
 	pressed()
+	clicked()
+	menuAsked()
 	scrolled(id nodeID)
 	opened(id nodeID)
 	layerOpened(l *layer)
@@ -27,7 +32,8 @@ const tooltipDelay = 600 * time.Millisecond
 
 // Tooltip shows s by the element once the pointer has rested on it, or the
 // keyboard focus comes to it from the keyboard, and describes the element
-// to assistive technology: a string, or a function, signal or memo giving
+// to assistive technology, unless s only repeats the element's name,
+// which would be read twice: a string, or a function, signal or memo giving
 // one.
 //
 // The tip shows after the theme's TooltipDelay (0.6 seconds by default),
@@ -42,6 +48,46 @@ const tooltipDelay = 600 * time.Millisecond
 // Over elements inside one another, the innermost one's tip shows; a
 // disabled element shows its tip too, so that it can say why it is
 // disabled.
+func (t *tipState) setTip(e *engine, id nodeID, s string) {
+	if e.n(id).flags&flagRemoved != 0 {
+		return
+	}
+	if x := e.x(id); s != "" || x.acc != &emptyAcc {
+		x.accOf().desc = s
+	}
+	e.mark(id, dirtyAccess)
+	if t.shown == id && t.link < 0 {
+		t.text.Set(s)
+	}
+}
+
+type tooltipBinding struct {
+	eff   reactive.RunnerEffect
+	e     *engine
+	t     *tipState
+	src   unsafe.Pointer
+	last  string
+	id    nodeID
+	srcK  uint8
+	wrote bool
+}
+
+func bindTooltip(e *engine, t *tipState, id nodeID, srcK uint8, src unsafe.Pointer) {
+	b := &tooltipBinding{e: e, t: t, id: id, srcK: srcK, src: src}
+	reactive.InitRunnerEffect(&b.eff, b)
+}
+
+func (b *tooltipBinding) RunEffect() {
+	s := readStringSrc(b.srcK, b.src)
+	if b.wrote && s == b.last {
+		return
+	}
+	u := reactive.EnterUntrack()
+	defer reactive.ExitUntrack(u)
+	b.t.setTip(b.e, b.id, s)
+	b.last, b.wrote = s, true
+}
+
 func (el Element) Tooltip[V StringValue](v V) Element {
 	id := el.node()
 	if id == 0 {
@@ -53,17 +99,30 @@ func (el Element) Tooltip[V StringValue](v V) Element {
 		t = newTips(el.c)
 	}
 	e.n(id).flags |= flagTip | flagHovers
-	bindString(v, func(s string) {
-		if e.n(id).flags&flagRemoved != 0 {
-			return
+	e.hitDirty = true
+	if _, ok := any((*V)(nil)).(*string); ok {
+		s := *(*string)(unsafe.Pointer(&v))
+		if sayAgain != nil {
+			if say := sayAgain(s); say != nil {
+				bindTooltip(e, t, id, strSrcFunc, sa.FuncPtr(say))
+				return el
+			}
 		}
-		e.x(id).desc = s
-		e.mark(id, dirtyAccess)
-		if t.shown == id && t.link < 0 {
-			t.text.Set(s)
-		}
-	})
+		t.setTip(e, id, s)
+		return el
+	}
+	bindTooltipAny(e, t, id, v)
 	return el
+}
+
+func bindTooltipAny(e *engine, t *tipState, id nodeID, v any) {
+	if k, p, ok := stringSrc(v); ok {
+		bindTooltip(e, t, id, k, p)
+		return
+	}
+	if !bindAsync(v, func(s string) { t.setTip(e, id, s) }) {
+		t.setTip(e, id, anyString(v))
+	}
 }
 
 // TooltipTruncated shows the element's text by it, as Tooltip does, only
@@ -84,6 +143,7 @@ func (el Element) TooltipTruncated() Element {
 		newTips(el.c)
 	}
 	e.n(id).flags |= flagTip | flagHovers
+	e.hitDirty = true
 	e.x(id).tipCut = true
 	return el
 }
@@ -308,6 +368,10 @@ func newTips(c *Context) *tipState {
 	t := &tipState{e: c.e, c: c, link: -1, waitLink: -1}
 	t.l = layer{flags: layerNoInput | layerEscape, place: tipPlacement}
 	t.l.dismiss = func() {
+		if t.shown == 0 {
+			// It went already with its element, and another's may wait.
+			return
+		}
 		t.dismissed = t.shown
 		t.hide()
 	}
@@ -330,6 +394,13 @@ type tipState struct {
 	// away is the element whose tip went as the wheel scrolled it, until
 	// the pointer moves on it, or the pointer and the focus leave it.
 	away nodeID
+	// muted says no tip shows: the pointer clicked, or a right click opened
+	// a context menu, and the pointer has not moved off the spot, mutedAt,
+	// since, or since the menu closed. What the click rebuilt or opened
+	// under the pointer, or the menu took away and gave back, would
+	// otherwise show its tip as if newly hovered.
+	muted   bool
+	mutedAt Point
 	// link and waitLink are the runs of a RichText whose tips show and
 	// wait (a run's Tooltip), -1 for the element's own.
 	link, waitLink int
@@ -384,7 +455,7 @@ func (t *tipState) tipped(id nodeID, focus bool) (bool, int) {
 			return true, k
 		}
 	}
-	return x.desc != "" || x.tipCut && t.e.truncated(id), -1
+	return x.acc.desc != "" || x.tipCut && t.e.truncated(id), -1
 }
 
 func (t *tipState) update() {
@@ -402,20 +473,6 @@ func (t *tipState) update() {
 	var focus nodeID
 	if ok, k := t.tipped(e.focused, true); ok && e.focusVisible && e.n(e.focused).flags&flagDisabled == 0 {
 		focus, focusLink = e.focused, k
-	}
-	// What a dialog that opened covers has no tip, though the pointer rests
-	// there still: it would show over the dialog.
-	// (agentyard)
-	if i := e.topModal(); i >= 0 {
-		over := func(id nodeID) bool {
-			return slices.ContainsFunc(e.layers[i:], func(l *layer) bool { return e.within(id, l.root) })
-		}
-		if hover != 0 && !over(hover) {
-			hover, hoverLink = 0, -1
-		}
-		if focus != 0 && !over(focus) {
-			focus, focusLink = 0, -1
-		}
 	}
 	if hover != t.hover {
 		t.hover, t.hoverSince = hover, now
@@ -452,9 +509,13 @@ func (t *tipState) update() {
 		want, link = hover, hoverLink
 	}
 	pointer := !now0
-	// Nothing changed, unless a tip waits that is no longer wanted, as
-	// the pointer left its element before the delay was over.
-	if want == t.shown && link == t.link && t.waiting == 0 || want != 0 && want == t.waiting && link == t.waitLink {
+	if pointer && !t.inMenuLayer(want) && (t.muted || t.menuOpen()) {
+		want, link = 0, -1
+	}
+	// Nothing changed, unless a tip waits that is no longer wanted (as
+	// the pointer left its element before the delay was over) or should
+	// now show at once (as the keyboard focus came to it).
+	if want == t.shown && link == t.link && t.waiting == 0 || pointer && want != 0 && want == t.waiting && link == t.waitLink {
 		return
 	}
 	shown := t.shown
@@ -481,6 +542,38 @@ func (t *tipState) update() {
 			}
 		}
 	})
+}
+
+// pressSlop is how far the pointer moves after a click before tips show
+// again, past the tremor of a hand on the button.
+const pressSlop = 4
+
+// isMenuLayer reports whether l is a live drawn menu layer (PopoverMenu,
+// MenuButton, MenuBase, ContextMenuBase, or a submenu of one).
+func (t *tipState) isMenuLayer(l *layer) bool {
+	if l == &t.l || l.ghost || l.root == 0 {
+		return false
+	}
+	x := t.e.ext[l.root]
+	return x != nil && x.role == RoleMenu
+}
+
+// menuOpen reports whether a drawn menu shows.
+func (t *tipState) menuOpen() bool {
+	return t.e.menuOpen != nil || slices.ContainsFunc(t.e.layers, t.isMenuLayer)
+}
+
+// inMenuLayer reports whether id is inside a live drawn menu layer.
+func (t *tipState) inMenuLayer(id nodeID) bool {
+	if id == 0 {
+		return false
+	}
+	for _, l := range t.e.layers {
+		if t.isMenuLayer(l) && t.e.within(id, l.root) {
+			return true
+		}
+	}
+	return false
 }
 
 // opens reports whether a layer opened by id shows: its menu, popover
@@ -519,15 +612,41 @@ func (t *tipState) layerOpened(l *layer) {
 	}
 }
 
+// unavailable reports whether the element under the pointer is one read as
+// unavailable, which keeps its tip as it is pressed, for it says why the
+// press does nothing; one opening a menu does not.
+func (t *tipState) unavailable() bool {
+	x := t.e.ext[t.hover]
+	return x != nil && x.accessDisabled && x.role != RoleMenuButton && x.more.onMenu == nil
+}
+
 func (t *tipState) pressed() {
-	if x := t.e.ext[t.hover]; x != nil && x.accessDisabled && x.role != RoleMenuButton && x.onMenu == nil {
-		// One read as unavailable keeps its tip, which says why its press
-		// does nothing; one opening a menu does not.
+	if t.unavailable() {
 		return
 	}
 	if t.hover != 0 {
 		t.dismissed = t.hover
 	}
+	t.muted, t.mutedAt = true, t.e.pointer
+	t.hide()
+}
+
+// clicked mutes the tips as the pointer finishes a click, for what the
+// click put under it, including when the window's first tooltip was made
+// during the press or click.
+func (t *tipState) clicked() {
+	if t.unavailable() {
+		return
+	}
+	t.muted, t.mutedAt = true, t.e.pointer
+	if t.waiting != 0 && !t.inMenuLayer(t.waiting) || t.shown != 0 && t.shown != t.focus && !t.inMenuLayer(t.shown) {
+		t.hide()
+	}
+}
+
+// menuAsked mutes the tips as the pointer opens a context menu.
+func (t *tipState) menuAsked() {
+	t.muted, t.mutedAt = true, t.e.pointer
 	t.hide()
 }
 
@@ -562,7 +681,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 		}
 	}
 	if t.text == nil {
-		t.text = NewSignal("").OwnedWrite() // a view that takes the focus as it's made shows a tip (agentyard)
+		t.text = NewSignal("")
 	}
 	look := t.looks[id]
 	if tn, ok := e.ext[id].widget.(*textNode); ok && link >= 0 {
@@ -571,7 +690,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 		t.l.anchor, t.l.at = 0, box
 		t.text.Set(s)
 		look = fill
-	} else if s := e.ext[id].desc; s != "" {
+	} else if s := e.ext[id].acc.desc; s != "" {
 		t.text.Set(s)
 	} else {
 		t.text.Set(e.fullText(id))
@@ -596,7 +715,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 			style.FontSize(e.themeOf(id).FontSize-1),
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}), t.style,
 		).Role(RoleTooltip)
-		Text(t.text).Style(style.MaxLines(12)) // else a long one runs off the window (agentyard)
+		Text(t.text)
 	})
 }
 
@@ -612,6 +731,13 @@ func (t *tipState) scrolled(id nodeID) {
 		t.hide()
 	}
 	t.hidden = time.Time{}
+	if t.muted && !t.menuOpen() {
+		// What was under the pointer already stays without its tip.
+		t.muted = false
+		if t.hover != 0 {
+			t.away = t.hover
+		}
+	}
 	if waits {
 		t.hide()
 		t.update()
@@ -622,6 +748,11 @@ func (t *tipState) scrolled(id nodeID) {
 // one staying where it showed (TooltipAtPointer), and waits to show the
 // one that went as its element scrolled.
 func (t *tipState) pointerMoved() {
+	if d, p := t.mutedAt, t.e.pointer; t.muted && !t.menuOpen() &&
+		max(p.X-d.X, d.X-p.X, p.Y-d.Y, d.Y-p.Y) > pressSlop {
+		t.muted = false
+		t.update()
+	}
 	if t.away != 0 && t.away == t.hover {
 		t.away = 0
 		t.update()

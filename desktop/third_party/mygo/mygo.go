@@ -26,8 +26,8 @@
 // The frontend then calls `await Greeter.greet("Ada")`. Go reaches pages
 // with typed events declared with NewEvent.
 //
-// A window of native UI takes a view, a function of the app's state that
-// builds its interface each frame, in place of a URL, and needs no
+// A window of native UI takes a view, a function that runs once to build
+// its elements and bind them to signals, in place of a URL, and needs no
 // bindings:
 //
 //	mygo.NewWindow(mygo.WindowOptions{Title: "Counter", Content: ui.View(app.view)})
@@ -67,7 +67,7 @@ import (
 )
 
 // Version is the MyGo version.
-const Version = "1.0.0-beta.15"
+const Version = "1.0.0-beta.20"
 
 func init() {
 	// Cocoa, GTK and Win32 all require the UI to live on the thread that

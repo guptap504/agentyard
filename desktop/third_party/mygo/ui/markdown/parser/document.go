@@ -27,10 +27,11 @@ const (
 	// ExtMath is TeX between $$ and $$, \[ and \], or \( and \), in blocks
 	// of their own or within text.
 	ExtMath
-	// ExtDollarMath is TeX between single dollar signs, as $x^2$, except
-	// where the dollars read as amounts of money: not after an opening
-	// dollar followed by a space or a digit, nor before a closing one
-	// following a space or followed by a digit. It needs ExtMath.
+	// ExtDollarMath is TeX between single dollar signs, as $x^2$ or $4$.
+	// There can be no space just inside either dollar. The next unescaped
+	// dollar must close the span and cannot be followed by an ASCII letter
+	// or digit (with any leading underscores), so $5-$10, $HOME/$USER and
+	// $HOME/$_dir stay text while _$x$_ stays math. It needs ExtMath.
 	ExtDollarMath
 	// ExtAlerts are GitHub's alerts: a block quote at the top level whose
 	// first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or

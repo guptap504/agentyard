@@ -258,7 +258,7 @@ func tokenLooksOf() *tokenLooks {
 				style.Width(14), style.Height(14), style.Radius(4), style.TextColor(style.Palette.TextMuted), style.Cursor(style.CursorDefault),
 				style.Hover(style.Background(style.Palette.SurfaceHover)),
 			),
-			input: style.Of(style.Grow(1), style.MinWidth(80), style.MinHeight(20), style.Padding(1, 2), style.Overflow(style.Clip), style.Cursor(style.CursorText)),
+			input: style.Of(style.Grow(1), style.MinWidth(80), style.MinHeight(20), style.Padding(1, 2), style.Overflow(style.Clip), style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))),
 		}
 	})
 }
@@ -317,7 +317,7 @@ func TokenField[V ListValue[string]](tokens *Signal[[]string], suggestions V) *T
 	})
 	t.input = input
 	ed := input.ed
-	e.x(field.id).setPlaceholder = ed.setPlaceholder
+	e.x(field.id).accOf().setPlaceholder = ed.setPlaceholder
 	if list, ok := any(suggestions).([]string); !ok || len(list) > 0 {
 		input.Role(RoleComboBox)
 		input.AutoComplete(AutoCompleteList)
@@ -386,9 +386,6 @@ func TokenField[V ListValue[string]](tokens *Signal[[]string], suggestions V) *T
 	// the chips gives the input the focus.
 	input.OnFocus(func(in bool) {
 		e.setState(field.id, stateFocused, in)
-		if !in {
-			cb.Close()
-		}
 	})
 	field.OnClick(func() { e.setFocus(input.id, false) })
 	// The press only focuses the input, which assistive technology

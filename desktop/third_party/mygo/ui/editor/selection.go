@@ -188,17 +188,25 @@ func wordLeft(r rope.Text, off int, extra string, sub bool) int {
 		return off
 	}
 	cls := classOf(c, extra)
-	next := c
+	next, nextSize := c, size
 	off -= size
 	for off > 0 {
 		c, size = r.RuneBefore(off)
 		if classOf(c, extra) != cls || c == '\n' || apart(cls, c, next) {
 			break
 		}
-		if sub && cls == classWord && subwordBreakBack(c, next) {
-			break
+		if sub && cls == classWord {
+			if subwordBreakBack(c, next) {
+				break
+			}
+			// "HTTPServer": a capital before a capital and lower case starts a word.
+			if unicode.IsUpper(c) && unicode.IsUpper(next) {
+				if n, _ := r.RuneAt(off + nextSize); unicode.IsLower(n) {
+					break
+				}
+			}
 		}
-		next = c
+		next, nextSize = c, size
 		off -= size
 	}
 	return off

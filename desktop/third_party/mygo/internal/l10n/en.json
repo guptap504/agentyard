@@ -95,9 +95,33 @@
   "@saturation": {
     "description": "Labels the area of a color picker that sets the saturation and the brightness."
   },
+  "hue": "Hue",
+  "@hue": {
+    "description": "Labels the slider of a color picker that sets the hue."
+  },
+  "opacity": "Opacity",
+  "@opacity": {
+    "description": "Labels the slider of a color picker that sets how opaque the color is."
+  },
   "hex": "Hex",
   "@hex": {
     "description": "Labels the field of a color picker that holds the color as hexadecimal."
+  },
+  "decrease": "Decrease",
+  "@decrease": {
+    "description": "Labels the button of a number field, shown as a minus sign, that steps its value down."
+  },
+  "increase": "Increase",
+  "@increase": {
+    "description": "Labels the button of a number field, shown as a plus sign, that steps its value up."
+  },
+  "decrement": "Decrement",
+  "@decrement": {
+    "description": "Labels the down arrow of a stepper, the pair of small arrows beside a field, which steps its value down."
+  },
+  "increment": "Increment",
+  "@increment": {
+    "description": "Labels the up arrow of a stepper, the pair of small arrows beside a field, which steps its value up."
   },
   "divider": "Divider",
   "@divider": {
@@ -737,6 +761,10 @@
   "@copyAsMarkdown": {
     "description": "An item of the menu of a view of Markdown."
   },
+  "footnoteBack": "Return to footnote reference",
+  "@footnoteBack": {
+    "description": "Names the link in a Markdown footnote that returns to the place the reader followed it from."
+  },
   "image": "Image",
   "@image": {
     "description": "Names an image of Markdown without a description to assistive technology."
@@ -966,6 +994,10 @@
   "@notAFolder": {
     "description": "What the dialog that chooses a folder says on Windows, staying open, when the user chooses a place that is not a folder of a disk or a network share, as This PC."
   },
+  "terminal": "Terminal",
+  "@terminal": {
+    "description": "Names a terminal to assistive technology when the app gives it no label."
+  },
   "clearTerminal": "Clear",
   "@clearTerminal": {
     "description": "An item of a terminal's menu, which clears the lines scrolled out of view and the screen above the prompt, as Command-K does."
@@ -1042,6 +1074,24 @@
   "desktopShortcut": "Create a desktop shortcut",
   "@desktopShortcut": {
     "description": "Labels the check box on the finish page of an app's Windows installer, which puts a shortcut to the app on the desktop."
+  },
+  "installerAppRunning": "{app} is running. Close it to continue?",
+  "@installerAppRunning": {
+    "description": "Asks the user whether the Windows installer or uninstaller may close the running app before replacing or removing its files.",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
+  },
+  "installerAppStillRunning": "{app} is still running. Quit it, then try again.",
+  "@installerAppStillRunning": {
+    "description": "Shown by the Windows installer or uninstaller when the running app did not close.",
+    "placeholders": {
+      "app": {
+        "type": "String"
+      }
+    }
   },
   "selected": "selected",
   "@selected": {
@@ -1127,5 +1177,89 @@
         "type": "String"
       }
     }
+  },
+  "toggleSwitch": "toggle switch",
+  "@toggleSwitch": {
+    "description": "What screen readers on Windows read as the role of a switch, which UI Automation has no control type of its own for."
+  },
+  "menuButton": "menu button",
+  "@menuButton": {
+    "description": "What screen readers on Windows read as the role of a button that opens a menu."
+  },
+  "radioGroup": "radio group",
+  "@radioGroup": {
+    "description": "What screen readers on Windows read as the role of a group of radio buttons."
+  },
+  "dialog": "dialog",
+  "@dialog": {
+    "description": "What screen readers on Windows read as the role of a dialog."
+  },
+  "alertDialog": "alert dialog",
+  "@alertDialog": {
+    "description": "What screen readers on Windows read as the role of a dialog that interrupts with something important."
+  },
+  "popup": "popup",
+  "@popup": {
+    "description": "What screen readers on Windows read as the role of a popup over the content."
+  },
+  "heading": "heading",
+  "@heading": {
+    "description": "What screen readers on Windows read as the role of a heading."
+  },
+  "region": "region",
+  "@region": {
+    "description": "What screen readers on Windows read as the role of a region, a landmark with a name."
+  },
+  "log": "log",
+  "@log": {
+    "description": "What screen readers on Windows read as the role of a log, a live region whose new content is read as it is added."
+  },
+  "timer": "timer",
+  "@timer": {
+    "description": "What screen readers on Windows read as the role of a timer, a live region of the time passed."
+  },
+  "alert": "alert",
+  "@alert": {
+    "description": "What screen readers on Windows read as the role of an alert, a live region read at once."
+  },
+  "article": "article",
+  "@article": {
+    "description": "What screen readers on Windows read as the role of an article, a self-contained piece of content."
+  },
+  "deletion": "deletion",
+  "@deletion": {
+    "description": "What screen readers on Windows read as the role of content removed from a document."
+  },
+  "insertion": "insertion",
+  "@insertion": {
+    "description": "What screen readers on Windows read as the role of content added to a document."
+  },
+  "rowHeader": "row header",
+  "@rowHeader": {
+    "description": "What screen readers on Windows read as the role of a table's row header."
+  },
+  "tabPanel": "tab panel",
+  "@tabPanel": {
+    "description": "What screen readers on Windows read as the role of the content a tab shows."
+  },
+  "main": "main",
+  "@main": {
+    "description": "What screen readers on Windows read as the main landmark, the window's main content."
+  },
+  "banner": "banner",
+  "@banner": {
+    "description": "What screen readers on Windows read as the banner landmark, a page's header."
+  },
+  "contentInfo": "content information",
+  "@contentInfo": {
+    "description": "What screen readers on Windows read as the content information landmark, a page's footer."
+  },
+  "complementary": "complementary",
+  "@complementary": {
+    "description": "What screen readers on Windows read as the complementary landmark, an aside."
+  },
+  "searchBox": "search box",
+  "@searchBox": {
+    "description": "What screen readers on Windows read as the role of a text field for searching."
   }
 }

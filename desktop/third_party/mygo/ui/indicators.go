@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/style"
 )
@@ -109,6 +110,7 @@ func Stepper(value *Signal[float64], lo, hi, step float64) Element {
 		}
 		setByUser(e, id, value, v)
 	}
+	e.x(id).accOf().setRange = set
 	el.OnKey(func(k KeyEvent) bool {
 		if k.Mods != 0 {
 			return false
@@ -129,9 +131,11 @@ func Stepper(value *Signal[float64], lo, hi, step float64) Element {
 	})
 	el.Children(func() {
 		for _, up := range []bool{true, false} {
-			label := "Decrement"
-			if up {
-				label = "Increment"
+			label := func() string {
+				if up {
+					return l10n.In(c.Locale()).Increment()
+				}
+				return l10n.In(c.Locale()).Decrement()
 			}
 			arrow := c.add(kindBox).baseStyle(indicatorLooksOf().stepperArrow).Label(label)
 			can := func() bool {
@@ -205,7 +209,7 @@ func Stepper(value *Signal[float64], lo, hi, step float64) Element {
 	Effect(func() {
 		v := value.Get()
 		x := e.x(id)
-		x.min, x.max, x.now = lo, hi, v
+		x.accOf().min, x.accOf().max, x.accOf().now = lo, hi, v
 		e.mark(id, dirtyAccess)
 	})
 	return el
@@ -285,7 +289,7 @@ func Meter[V FloatValue](value V, lo, hi float64, levels *MeterLevels) Element {
 		}
 		v = f
 		x := e.x(id)
-		x.min, x.max, x.now = lo, hi, f
+		x.accOf().min, x.accOf().max, x.accOf().now = lo, hi, f
 		el.Repaint()
 		e.mark(id, dirtyAccess)
 	})
@@ -310,6 +314,7 @@ func Rating(value *Signal[int], max int) Element {
 		}
 		setByUser(e, id, value, min(v, max))
 	}
+	e.x(id).accOf().setRange = func(v float64) { set(int(math.Round(v))) }
 	el.OnKey(func(k KeyEvent) bool {
 		if k.Mods != 0 {
 			return false
@@ -328,10 +333,11 @@ func Rating(value *Signal[int], max int) Element {
 		}
 		return true
 	})
-	size := c.Theme().FontSize * 1.25
 	el.Children(func() {
 		for i := range max {
-			star := c.add(kindBox).baseStyle(style.Width(style.Length(size)), style.Height(style.Length(size)), style.NoShrink(true))
+			star := c.add(kindBox).fontStyle(func(size float32) style.Attr {
+				return style.Of(style.Width(size*1.25), style.Height(size*1.25), style.NoShrink(true))
+			})
 			star.OnHover(func(in bool) {
 				if in {
 					hover.Set(i)
@@ -376,7 +382,7 @@ func Rating(value *Signal[int], max int) Element {
 	Effect(func() {
 		v := value.Get()
 		x := e.x(id)
-		x.min, x.max, x.now = 0, float64(max), float64(v)
+		x.accOf().min, x.accOf().max, x.accOf().now = 0, float64(max), float64(v)
 		e.mark(id, dirtyAccess)
 	})
 	return el
@@ -388,9 +394,11 @@ func Rating(value *Signal[int], max int) Element {
 // image named name.
 func Avatar(name string, image *Bitmap) Element {
 	c := cur()
-	size := c.Theme().FontSize * 2.25
-	el := c.add(kindBox).baseStyle(style.Width(style.Length(size)), style.Height(style.Length(size)), style.Radius(size/2), style.Overflow(style.Clip),
-		style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center)).Role(RoleImage).Label(name)
+	el := c.add(kindBox).fontStyle(func(size float32) style.Attr {
+		size *= 2.25
+		return style.Of(style.Width(size), style.Height(size), style.Radius(size/2), style.Overflow(style.Clip),
+			style.NoShrink(true), style.Align(style.Center), style.Justify(style.Center))
+	}).Role(RoleImage).Label(name)
 	if image != nil {
 		el.Children(func() { Image(image).Fit(Cover).Style(style.Width(style.Fill), style.Height(style.Fill)) })
 		return el
@@ -402,7 +410,7 @@ func Avatar(name string, image *Bitmap) Element {
 	}
 	el.Style(style.Background(hslColor(float64(h%360), 0.45, 0.55)), style.TextColor(style.RGB(255, 255, 255)))
 	el.Children(func() {
-		Text(initials(name)).Style(style.FontWeight(style.Semibold), style.FontSize(size*0.4), style.NoWrap(true))
+		Text(initials(name)).Style(style.FontWeight(style.Semibold), style.FontSize(func() float32 { return el.fontSize() * 0.9 }), style.NoWrap(true))
 	})
 	return el
 }
@@ -466,12 +474,12 @@ func hslColor(h, s, l float64) style.Color {
 func Spinner() Element {
 	c := cur()
 	e := c.e
-	size := c.Theme().FontSize * 1.25
-	el := c.add(kindBox).baseStyle(style.Width(size), style.Height(size), style.NoShrink(true), style.TextColor(style.Palette.TextMuted)).
-		Role(RoleProgress)
+	el := c.add(kindBox).fontStyle(func(size float32) style.Attr {
+		return style.Of(style.Width(size*1.25), style.Height(size*1.25), style.NoShrink(true), style.TextColor(style.Palette.TextMuted))
+	}).Role(RoleProgress)
 	id := el.id
 	x := e.x(id)
-	x.min, x.max, x.now = 0, 1, -1
+	x.accOf().min, x.accOf().max, x.accOf().now = 0, 1, -1
 	// next is the frame's time the spinner waits for, zero for none.
 	var next time.Time
 	el.Draw(func(p *Painter, r Rect) {

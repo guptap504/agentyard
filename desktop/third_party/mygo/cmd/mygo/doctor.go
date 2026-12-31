@@ -125,7 +125,7 @@ func probeDoctor(emit func(doctorCheck)) {
 			return strings.TrimSpace(string(out))
 		}
 		gtk := libs(`libgtk-4\.so\.1`)
-		check("gtk", gtk != "", or(gtk, "GTK 4 not found: install libgtk-4-1 (Debian/Ubuntu) or gtk4 (Fedora, Arch Linux); MyGo needs GTK 4.14 or later"))
+		check("gtk", gtk != "", or(gtk, "GTK 4 not found: install libgtk-4-1 (Debian/Ubuntu) or gtk4 (Fedora, Arch Linux); MyGo needs GTK 4.6 or later"))
 		// Native UI draws with Vulkan where a driver has it, else on the
 		// CPU.
 		if vk := libs(`libvulkan\.so\.1`); vk != "" {

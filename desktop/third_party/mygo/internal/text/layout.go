@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
+	"hash/maphash"
 	"image"
 	"math"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/egoist/mygo/internal/scene"
+	"golang.org/x/text/unicode/bidi"
 )
 
 // Style selects the font of a text.
@@ -529,6 +531,9 @@ type lineCaret struct {
 	// up and down hold whether the line's glyph clusters never fall
 	// and never rise in visual order, for AppendSelection's seek.
 	up, down bool
+
+	// indexedStops marks ordered stop lists large enough to seek.
+	indexedStops bool
 	// flat is true when every glyph cluster on the line is non-empty,
 	// runs in one direction in contiguous rune order covering
 	// [glyphStart, glyphEnd) inside [line.Start, line.End], and
@@ -577,6 +582,10 @@ type System struct {
 	familiesGen uint64
 	// lang is the language of texts whose style names none (SetLanguage).
 	lang string
+	// fontGen is the fontConfigGen the engine's fonts were found in:
+	// Reuse reads the platform's fonts again when it changed
+	// (ResetForTest).
+	fontGen uint64
 	// apart is a System New made, which takes the app's fonts
 	// (RegisterAppFont) itself: appFonts of them so far.
 	apart    bool
@@ -621,12 +630,16 @@ type System struct {
 	// runs holds joined glyphs (GlyphRun).
 	runs  map[runKey]*atlasEntry
 	masks map[uint64]*atlasEntry
+	// entrySlab batches atlasEntry allocations so caching new glyphs
+	// allocates once per slab instead of once per glyph.
+	entrySlab []atlasEntry
 	// transient holds the masks drawn for the frame being painted alone,
 	// recent a frame each was requested in (failed requests too), and
 	// transientUses counts the times Mask returned one of them (TransientUses).
-	transient     map[uint64]GlyphImage
-	recent        map[uint64]uint64
-	transientUses atomic.Uint64
+	transient      map[uint64]GlyphImage
+	transientSizes []image.Point
+	recent         map[uint64]uint64
+	transientUses  atomic.Uint64
 	// MaskAtlas holds coverage masks, ColorAtlas color glyphs.
 	MaskAtlas, ColorAtlas *scene.Atlas
 	// full tells which atlases (mask, color) left out something the frame
@@ -636,8 +649,12 @@ type System struct {
 	want [2]int
 	// wantSize is the largest bitmap left out of each atlas, including
 	// padding: area alone does not tell whether a long, thin mask fits.
-	wantSize [2]image.Point
-	failed   int
+	// wantLasting and wantTransient record the sizes of left-out bitmaps so
+	// MakeRoom can trial-pack shelves rather than sizing by area alone.
+	wantSize      [2]image.Point
+	wantLasting   [2][]image.Point
+	wantTransient []image.Point
+	failed        int
 	// outGlyphs, outRuns and outMasks are what the atlases left out since they
 	// last could have room: a glyph a frame draws a thousand times counts
 	// once in want, which sizes the atlas, and is rasterized once.
@@ -704,14 +721,10 @@ type cached struct {
 	same       *cached
 }
 
-//go:noinline
+var layoutHashSeed = maphash.MakeSeed()
+
 func hashStr(h uint64, s string) uint64 {
-	h ^= uint64(len(s)) * 0x9e3779b97f4a7c15
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= 0x100000001b3
-	}
-	return h
+	return (h ^ maphash.String(layoutHashSeed, s)) * 0x100000001b3
 }
 
 func hashParams(p *Params) uint64 {
@@ -760,10 +773,14 @@ func (s *System) putLayout(c *cached, h uint64) {
 	s.layoutCount++
 }
 
-var shared = sync.OnceValue(newSystem)
+var (
+	sharedSystem atomic.Pointer[System]
+	sharedMu     sync.Mutex
+)
 
 func newSystem() *System {
 	s := &System{
+		fontGen:   fontConfigGen.Load(),
 		fonts:     map[Style]*Font{},
 		layouts:   map[uint64]*cached{},
 		marks:     map[markKey]float32{},
@@ -792,7 +809,19 @@ func newAtlases() (mask, color *scene.Atlas) {
 const firstAtlasSize = 256
 
 // Shared returns the process-wide text system.
-func Shared() *System { return shared() }
+func Shared() *System {
+	if s := sharedSystem.Load(); s != nil {
+		return s
+	}
+	sharedMu.Lock()
+	defer sharedMu.Unlock()
+	if s := sharedSystem.Load(); s != nil {
+		return s
+	}
+	s := newSystem()
+	sharedSystem.Store(s)
+	return s
+}
 
 // New returns a text system apart from the shared one, as a Tester's or
 // a Recorder's window uses: its shaping and its glyph atlases are its
@@ -812,22 +841,28 @@ func New() *System {
 // keeps them): what it made that depends on no window stays, so that the
 // next window need not make it again: its engine with the fonts it
 // found, the text it laid out, the widths of its ellipses. What the window
-// set goes, its language, and so do the glyph atlases: they start empty,
-// as a new System's, so that the next window fills them as it would a new
-// System's, through the same growth and room made. The window must have
-// set nothing else (SetUIFamily, SetFontRendering), as a Tester's sets
-// nothing else; the Use functions it called stay, which only let layouts
-// do what their Params ask for.
+// set goes — its language and its font rendering — and so do the glyph
+// atlases: they start empty, as a new System's, so that the next window
+// fills them as it would a new System's, through the same growth and room
+// made. The window must have set nothing else (SetUIFamily), as a
+// Tester's sets nothing else; the Use functions it called stay, which
+// only let layouts do what their Params ask for.
 func (s *System) Reuse() {
 	releaseClosedFonts()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.fontGen != fontConfigGen.Load() {
+		if fn := onFontConfigReload.Load(); fn != nil {
+			(*fn)(s)
+		}
+	}
 	if s.lang != "" {
 		s.lang = ""
 		s.gen++
 		s.clearLayouts()
 		clear(s.marks)
 	}
+	s.setFontRendering(nil)
 	// What the engine keeps of the last window's shaping (Core Text's
 	// typesetters) goes, as when windows go idle, and the layouts kept count
 	// as unused by the frames to come, as none of the next window's drew
@@ -854,9 +889,13 @@ func (s *System) forgetAtlased() {
 	s.clearFastGlyphs()
 	clear(s.runs)
 	clear(s.masks)
+	s.entrySlab = nil
 	clear(s.transient)
+	s.transientSizes = nil
 	clear(s.recent)
 	s.forgetLeftOut()
+	s.wantLasting = [2][]image.Point{}
+	s.wantTransient = nil
 	s.rooms = 0
 }
 
@@ -938,11 +977,12 @@ func (s *System) engine() engine {
 	return s.eng
 }
 
-// start makes e the system's engine. The engine of a System New made
-// closes once the System is unreachable (closer); Shared's lives as long
-// as the process.
+// start makes e the system's engine. The engine closes once the System is
+// unreachable (closer): Shared stays reachable through its package
+// variable, and a reset's old Shared closes once no window holds it.
 func (s *System) start(e engine) {
 	s.eng = e
+	s.fontGen = fontConfigGen.Load()
 	if s.closer != nil {
 		s.closer(s)
 	}
@@ -950,7 +990,7 @@ func (s *System) start(e engine) {
 		u.setUIFamily(s.uiFamily)
 	}
 	if f, ok := e.(fontRenderer); ok && s.rendering != nil {
-		f.setFontRendering(*s.rendering)
+		f.setFontRendering(s.rendering)
 	}
 	s.hearFontLoads()
 }
@@ -1039,9 +1079,10 @@ type shapingKeeper interface {
 type uiFamilySetter interface{ setUIFamily(family string) }
 
 // fontRenderer is an engine that takes the desktop's settings for
-// rasterizing text from the app (platform.FontRendering).
+// rasterizing text from the app (platform.FontRendering); nil returns to
+// the engine's default rendering (GTK 4's automatic rendering on Linux).
 type fontRenderer interface {
-	setFontRendering(r fontRendering)
+	setFontRendering(r *fontRendering)
 }
 
 // fontRendering is what SetFontRendering sets.
@@ -1061,10 +1102,19 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string, hintMetr
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := fontRendering{antialias, hinting, subpixels, hintMetrics}
-	if s.rendering != nil && *s.rendering == r {
+	s.setFontRendering(&r)
+}
+
+// setFontRendering applies r to the system and its started engine; nil
+// returns to the engine's default rendering. s.mu is held.
+func (s *System) setFontRendering(r *fontRendering) {
+	if r == nil && s.rendering == nil {
 		return
 	}
-	s.rendering = &r
+	if r != nil && s.rendering != nil && *s.rendering == *r {
+		return
+	}
+	s.rendering = r
 	// An engine started already takes them now, and forgets what it drew.
 	if f, ok := s.eng.(fontRenderer); ok {
 		f.setFontRendering(r)
@@ -1075,8 +1125,10 @@ func (s *System) SetFontRendering(antialias, hinting, subpixels string, hintMetr
 		clear(s.glyphs)
 		s.clearRetryGlyphs()
 		clear(s.places)
+		s.lastPlaceKey = placeKey{}
 		s.clearFastGlyphs()
 		clear(s.runs)
+		_, s.subpixel = s.eng.textParams()
 	}
 }
 
@@ -1496,13 +1548,23 @@ func (s *System) EndFrame() {
 	}
 }
 
-// ReleaseShaping lets go of what the engine keeps of text shaped lately, for
-// when a window goes idle: the next frames shape it again.
+// ReleaseShaping lets go of what the engine keeps of text shaped lately
+// and cached layouts not used by the most recent frames, for when a
+// window rests: visible text nodes hold their own layout pointers, and
+// anything else shapes again when needed.
 func (s *System) ReleaseShaping() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if k, ok := s.eng.(shapingKeeper); ok {
 		k.releaseShaping()
+	}
+	evicted := false
+	for s.oldest != nil && uint32(s.frame)-s.oldest.used >= liveLayoutFrames {
+		s.removeLayout(s.oldest)
+		evicted = true
+	}
+	if evicted && len(s.layouts) == 0 {
+		s.layouts = map[uint64]*cached{}
 	}
 }
 
@@ -2105,11 +2167,109 @@ func stableLines(prev *Layout, p Params, runes []rune) int {
 	return 0
 }
 
+// populateLayout lays out p into l. A font whose OpenType features
+// substitute .notdef (glyph 0) for characters it has, as the tnum of some
+// converted fonts does for digits, lays out without those features.
 func (s *System) populateLayout(l *Layout, p Params, runes []rune, glyphBuf *[]Glyph) {
 	s.made++
+	spans := DecodeSpans(p.Spans)
+	s.populateLayoutOnce(l, p, spans, runes, glyphBuf)
+	if p.Style.Features == "" && !spansHaveFeatures(spans) {
+		return
+	}
+	n := missingGlyphs(l)
+	if n == 0 {
+		return
+	}
+	plain, plainSpans, changed := dropBrokenFeatures(l, p, spans)
+	if !changed {
+		return
+	}
+	alt := Layout{Params: plain, Runes: runes}
+	s.populateLayoutOnce(&alt, plain, plainSpans, runes, nil)
+	if missingGlyphs(&alt) < n {
+		l.Lines = append(l.Lines[:0], alt.Lines...)
+		l.Width, l.Height, l.Truncated, l.faces = alt.Width, alt.Height, alt.Truncated, alt.faces
+	}
+}
+
+func spansHaveFeatures(spans []Span) bool {
+	for i := range spans {
+		if spans[i].Features != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// missingGlyphs counts the shaped glyphs of l that are .notdef (glyph 0).
+func missingGlyphs(l *Layout) int {
+	n := 0
+	for i := range l.Lines {
+		for j := range l.Lines[i].Glyphs {
+			if g := &l.Lines[i].Glyphs[j]; !g.Object && g.ID == 0 && g.Font != nil {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// dropBrokenFeatures clears the OpenType features that could have produced
+// l's .notdef glyphs: p.Style.Features and the Features of any span holding
+// a .notdef glyph (or all spans when an ellipsis mark is .notdef).
+func dropBrokenFeatures(l *Layout, p Params, spans []Span) (Params, []Span, bool) {
+	plain, plainSpans := p, spans
+	changed := false
+	clearAllSpans := func() {
+		if !spansHaveFeatures(plainSpans) {
+			return
+		}
+		if len(plainSpans) > 0 && &plainSpans[0] == &spans[0] {
+			plainSpans = slices.Clone(spans)
+		}
+		for i := range plainSpans {
+			if plainSpans[i].Features != "" {
+				plainSpans[i].Features = ""
+				changed = true
+			}
+		}
+	}
+	for i := range l.Lines {
+		for j := range l.Lines[i].Glyphs {
+			g := &l.Lines[i].Glyphs[j]
+			if g.Object || g.ID != 0 || g.Font == nil {
+				continue
+			}
+			if g.Runes == 0 || g.Cluster < 0 {
+				if plain.Style.Features != "" {
+					plain.Style.Features = ""
+					changed = true
+				}
+				clearAllSpans()
+				return plain, plainSpans, changed
+			}
+			if plain.Style.Features != "" {
+				plain.Style.Features = ""
+				changed = true
+			}
+			if len(spans) > 0 {
+				if k := spanIndex(spans, g.Cluster); k < len(spans) && plainSpans[k].Features != "" {
+					if &plainSpans[0] == &spans[0] {
+						plainSpans = slices.Clone(spans)
+					}
+					plainSpans[k].Features = ""
+					changed = true
+				}
+			}
+		}
+	}
+	return plain, plainSpans, changed
+}
+
+func (s *System) populateLayoutOnce(l *Layout, p Params, spans []Span, runes []rune, glyphBuf *[]Glyph) {
 	s.engine().resetScratch()
 	m := metricsOf(s.font(p.Style), p.Style)
-	spans := DecodeSpans(p.Spans)
 	// The layout keeps its parameters as they came; the engine shapes in
 	// the system's language where they name none.
 	if p.Style.Lang == "" {
@@ -2366,7 +2526,7 @@ func (s *System) paragraph(out []Line, p Params, spans []Span, runes []rune, sta
 			if shaped[maxLines-1].start == 0 {
 				limit -= indent
 			}
-			w, pad := linePaddedWidth(shaped[maxLines-1], text, spans, p.KeepSpaces)
+			w, pad := linePaddedWidth(shaped[maxLines-1], text, spans, rtl, p.KeepSpaces)
 			overflows = w+pad > 0 && w+pad > limit+1e-3
 		}
 		if overflows {
@@ -2816,7 +2976,7 @@ func (s *System) ellipsize(text []rune, spans []Span, start int, p Params, width
 	out := shapeCut(cut)
 	if width > 0 {
 		for {
-			w, pad := linePaddedWidth(out, text, spans, p.KeepSpaces)
+			w, pad := linePaddedWidth(out, text, spans, rtl, p.KeepSpaces)
 			if w+pad <= width+1e-3 {
 				break
 			}
@@ -2966,7 +3126,7 @@ func (s *System) ellipsizeInside(text []rune, spans []Span, start int, p Params,
 		if !ok {
 			return shapedLine{}, false
 		}
-		w, pad := linePaddedWidth(out, text, spans, p.KeepSpaces)
+		w, pad := linePaddedWidth(out, text, spans, rtl, p.KeepSpaces)
 		if w+pad <= width+1e-3 {
 			return out, true
 		}
@@ -3039,26 +3199,33 @@ func advance(l shapedLine) float32 {
 }
 
 // isRTL reports whether a paragraph is right-to-left: whether its first
-// strongly directional rune is, else neutral.
+// strongly directional rune outside directional isolates is R or AL (UAX #9
+// rules P2 and P3), else neutral. Digits and marks have no strong direction
+// of their own, in Arabic as in Latin text.
 func isRTL(para []rune, neutral bool) bool {
+	isolates := 0
 	for _, r := range para {
 		if r < 0x80 {
-			if 'A' <= r && r <= 'Z' || 'a' <= r && r <= 'z' {
+			if isolates == 0 && ('A' <= r && r <= 'Z' || 'a' <= r && r <= 'z') {
 				return false
 			}
 			continue
 		}
-		if r < 0x0590 {
-			if unicode.IsLetter(r) {
+		switch p, _ := bidi.LookupRune(r); p.Class() {
+		case bidi.LRI, bidi.RLI, bidi.FSI:
+			isolates++
+		case bidi.PDI:
+			if isolates > 0 {
+				isolates--
+			}
+		case bidi.L:
+			if isolates == 0 {
 				return false
 			}
-			continue
-		}
-		switch {
-		case unicode.In(r, unicode.Hebrew, unicode.Arabic, unicode.Syriac, unicode.Thaana, unicode.Nko, unicode.Samaritan, unicode.Mandaic, unicode.Adlam):
-			return true
-		case unicode.IsLetter(r):
-			return false
+		case bidi.R, bidi.AL:
+			if isolates == 0 {
+				return true
+			}
 		}
 	}
 	return neutral

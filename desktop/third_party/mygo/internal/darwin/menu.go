@@ -169,12 +169,19 @@ func registerMenuTarget() {
 	// whether the mouse or the keyboard moved it.
 	//
 	// It builds a tray's menu too, from the menu the app set last, as AppKit
-	// is about to show it (menuNeedsUpdate:), and frees its items once it
-	// closed (trayMenus).
+	// is about to show it (menuNeedsUpdate:), once the app was told it opens
+	// (MenuWillOpen), and frees its items once it closed (trayMenus).
 	classDef("MyGoMenuHighlight", "NSObject", nil, []objc.MethodDef{
 		method("menuNeedsUpdate:", func(self id, _ objc.SEL, menu id) {
 			if t := trayMenus[menu]; t != nil {
-				t.fillMenu()
+				// The app may make the menu again as it opens
+				// (Tray.OnMenuWillOpen), or take it away.
+				if t.h != nil {
+					t.h.MenuWillOpen()
+				}
+				if trayMenus[menu] == t {
+					t.fillMenu()
+				}
 			}
 		}),
 		method("menu:willHighlightItem:", func(self id, _ objc.SEL, menu, item id) {
@@ -1623,19 +1630,25 @@ func registerTrayTarget() {
 		// dark/light) and visible on the status item (⌘-drag removal or
 		// SetVisible).
 		method("observeValueForKeyPath:ofObject:change:context:", func(self id, _ objc.SEL, keyPath, object, change id, ctx uintptr) {
-			if t := theBackend.trays[object]; t != nil {
-				if dark := t.Dark(); dark != t.dark {
-					t.dark = dark
-					t.h.AppearanceChanged()
+			// Keep object alive across the async handoff so a destroyed tray's
+			// button or status item cannot have its address reused before lookup.
+			retain(object)
+			theBackend.runOnMain(func() {
+				defer release(object)
+				if t := theBackend.trays[object]; t != nil {
+					if dark := t.Dark(); dark != t.dark {
+						t.dark = dark
+						t.h.AppearanceChanged()
+					}
+					return
 				}
-				return
-			}
-			if t := theBackend.trayItems[object]; t != nil {
-				if visible := t.Visible(); visible != t.visible {
-					t.visible = visible
-					t.h.VisibleChanged(visible)
+				if t := theBackend.trayItems[object]; t != nil {
+					if visible := t.Visible(); visible != t.visible {
+						t.visible = visible
+						t.h.VisibleChanged(visible)
+					}
 				}
-			}
+			})
 		}),
 	})
 }

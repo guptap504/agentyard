@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
+	"image/jpeg"
 	"image/png"
+	"io"
 	"math"
 	"weak"
 
@@ -65,14 +68,22 @@ func weakOf[T any, P interface {
 // Unlike DecodeBitmap it does not keep data, so that its bitmap holds
 // only its pixels, and ReleasePixels leaves them.
 func DecodeBitmapScaled(data []byte, maxSide int) (*Bitmap, error) {
+	if pngTooShort(data) {
+		return nil, png.FormatError("not enough pixel data")
+	}
 	if s, ok := decodeBitmapScaledPNG(data, maxSide); ok {
 		return &Bitmap{img: s, w: s.W, h: s.H}, nil
 	}
-	s, err := decodeImage(data)
+	img, err := decodeRegistered(data)
 	if err != nil {
 		return nil, err
 	}
-	s = shrinkImage(s, maxSide)
+	// Shrunk before it is turned upright, and never whole in RGBA, which for
+	// a photo takes several times what its decoder made.
+	s := shrinkDecoded(img, maxSide)
+	if o := exifOrientation(data); o > 1 {
+		s = orient(s, o)
+	}
 	return &Bitmap{img: s, w: s.W, h: s.H}, nil
 }
 
@@ -100,16 +111,43 @@ func DecodeImage(data []byte) (ImageSource, error) {
 
 // shrinkImage shrinks s to no more than maxSide pixels on either side.
 func shrinkImage(s *scene.Image, maxSide int) *scene.Image {
-	if maxSide <= 0 || (s.W <= maxSide && s.H <= maxSide) {
+	w, h := shrunkSize(s.W, s.H, maxSide)
+	if w == s.W && h == s.H {
 		return s
 	}
-	w, h := maxSide, maxSide
-	if s.W > s.H {
-		h = max(s.H*maxSide/s.W, 1)
-	} else {
-		w = max(s.W*maxSide/s.H, 1)
-	}
 	return shrinkTo(s, w, h)
+}
+
+// shrunkSize is w×h shrunk to no more than maxSide on either side.
+func shrunkSize(w, h, maxSide int) (int, int) {
+	switch {
+	case maxSide <= 0 || w <= maxSide && h <= maxSide:
+		return w, h
+	case w > h:
+		return maxSide, max(h*maxSide/w, 1)
+	}
+	return max(w*maxSide/h, 1), maxSide
+}
+
+// shrinkDecoded is shrinkImage(scene.NewImage(img), maxSide), converting only
+// the rows of img that one row of the result covers at a time.
+func shrinkDecoded(img image.Image, maxSide int) *scene.Image {
+	b := img.Bounds()
+	w, h := shrunkSize(b.Dx(), b.Dy(), maxSide)
+	if w == b.Dx() && h == b.Dy() {
+		return scene.NewImage(img)
+	}
+	if _, ok := img.(*image.RGBA); ok {
+		return shrinkTo(scene.NewImage(img), w, h)
+	}
+	out := make([]byte, 4*w*h)
+	rows := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()/h+1))
+	for y := range h {
+		y0, y1 := shrinkSpan(y, h, b.Dy())
+		draw.Draw(rows, image.Rect(0, 0, b.Dx(), y1-y0), img, image.Pt(b.Min.X, b.Min.Y+y0), draw.Src)
+		shrinkRow(out[4*w*y:4*w*(y+1)], rows.Pix, b.Dx(), y1-y0)
+	}
+	return scene.NewImageRGBA(w, h, out)
 }
 
 // shrinkTo shrinks s to w×h, no larger on either side, averaging each
@@ -117,25 +155,86 @@ func shrinkImage(s *scene.Image, maxSide int) *scene.Image {
 func shrinkTo(s *scene.Image, w, h int) *scene.Image {
 	out := make([]byte, 4*w*h)
 	for y := range h {
-		y0, y1 := y*s.H/h, max((y+1)*s.H/h, y*s.H/h+1)
-		for x := range w {
-			x0, x1 := x*s.W/w, max((x+1)*s.W/w, x*s.W/w+1)
-			var sum [4]int
-			for sy := y0; sy < y1; sy++ {
-				row := s.Pix[sy*s.W*4:]
-				for sx := x0; sx < x1; sx++ {
-					for k := range 4 {
-						sum[k] += int(row[sx*4+k])
-					}
-				}
-			}
-			n := (x1 - x0) * (y1 - y0)
-			for k := range 4 {
-				out[(y*w+x)*4+k] = byte((sum[k] + n/2) / n)
-			}
-		}
+		y0, y1 := shrinkSpan(y, h, s.H)
+		shrinkRow(out[4*w*y:4*w*(y+1)], s.Pix[4*s.W*y0:], s.W, y1-y0)
 	}
 	return scene.NewImageRGBA(w, h, out)
+}
+
+// shrinkSpan is what pixel i of n covers of size pixels.
+func shrinkSpan(i, n, size int) (from, to int) {
+	from = i * size / n
+	return from, max((i+1)*size/n, from+1)
+}
+
+// shrinkRow makes out, a row of RGBA pixels, of the rows of pix it covers,
+// each width pixels long.
+func shrinkRow(out, pix []byte, width, rows int) {
+	w := len(out) / 4
+	for x := range w {
+		x0, x1 := shrinkSpan(x, w, width)
+		var sum [4]int
+		for sy := range rows {
+			row := pix[sy*width*4:]
+			for sx := x0; sx < x1; sx++ {
+				for k := range 4 {
+					sum[k] += int(row[sx*4+k])
+				}
+			}
+		}
+		n := (x1 - x0) * rows
+		for k := range 4 {
+			out[x*4+k] = byte((sum[k] + n/2) / n)
+		}
+	}
+}
+
+// maxBitmapPixels caps the decoded dimensions of DecodeBitmap and
+// DecodeBitmapScaled at 64 Mi pixels (256 MiB in RGBA), matching
+// maxStreamPNGAllocation, NewAPNGDecoder, NewGIFDecoder, and ui/netimage.
+const maxBitmapPixels = maxStreamPNGAllocation / 4
+
+// decodeRegistered decodes data in a format registered with package image, in
+// the colors it has. golang.org/x/image/webp gives the planes of a WebP with
+// losses as it keeps them, from 16 to 235 and 240, in the types of package
+// image, whose planes go from 0 to 255: its white would show gray
+// (golang/go#40173). Another decoder's RGBA is left as it is.
+func decodeRegistered(data []byte) (image.Image, error) {
+	if err := checkBitmapConfig(data); err != nil {
+		return nil, err
+	}
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	if format == "webp" {
+		switch m := img.(type) {
+		case *image.YCbCr:
+			widenPlanes(m)
+		case *image.NYCbCrA:
+			widenPlanes(&m.YCbCr)
+		}
+	}
+	return img, nil
+}
+
+// widenPlanes stretches m's planes, just decoded and nobody else's, from the
+// range of video, 16 to 235 and for the colors 240, to 0 to 255.
+func widenPlanes(m *image.YCbCr) {
+	var luma, chroma [256]byte
+	for i := range 256 {
+		luma[i] = byte(max(0, min(math.Round(float64(i-16)*255/219), 255)))
+		chroma[i] = byte(max(0, min(math.Round(128+float64(i-128)*255/224), 255)))
+	}
+	for i, v := range m.Y {
+		m.Y[i] = luma[v]
+	}
+	for i, v := range m.Cb {
+		m.Cb[i] = chroma[v]
+	}
+	for i, v := range m.Cr {
+		m.Cr[i] = chroma[v]
+	}
 }
 
 // decodeImage decodes the bytes to a premultiplied RGBA bitmap, upright
@@ -144,7 +243,7 @@ func decodeImage(data []byte) (*scene.Image, error) {
 	if pngTooShort(data) {
 		return nil, png.FormatError("not enough pixel data")
 	}
-	img, _, err := image.Decode(bytes.NewReader(data))
+	img, err := decodeRegistered(data)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +282,278 @@ func pngTooShort(data []byte) bool {
 	// once, and filter bytes besides.
 	most := (uint64(len(data))*maxDeflateRatio + 64) * 8
 	return uint64(h.w)*uint64(h.h) > most/bits
+}
+
+// checkBitmapConfig reads the image header without allocating pixel buffers
+// and refuses images over maxBitmapPixels or files too short to hold the
+// pixel data their header claims.
+func checkBitmapConfig(data []byte) error {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	if cfg.Width < 0 || cfg.Height < 0 ||
+		uint64(cfg.Width) > maxBitmapPixels || uint64(cfg.Height) > maxBitmapPixels ||
+		uint64(cfg.Width)*uint64(cfg.Height) > maxBitmapPixels {
+		return fmt.Errorf("ui: %d×%d pixels is too many", cfg.Width, cfg.Height)
+	}
+	switch format {
+	case "jpeg":
+		if jpegTooShort(data) {
+			return jpeg.FormatError("not enough pixel data")
+		}
+	case "gif":
+		if gifTooShort(data) {
+			return errors.New("gif: not enough image data")
+		}
+	case "bmp":
+		if bmpTooShort(data) {
+			return io.ErrUnexpectedEOF
+		}
+	case "webp":
+		if webpTooShort(data, cfg.Width, cfg.Height) {
+			return io.ErrUnexpectedEOF
+		}
+	}
+	return nil
+}
+
+// jpegTooShort reports whether a JPEG's first scan (baseline, extended
+// sequential, or progressive DC) needs more 8×8 blocks than all the bytes
+// after its SOS header could hold at the minimum of 1 bit per block.
+func jpegTooShort(data []byte) bool {
+	if len(data) < 2 || data[0] != 0xff || data[1] != 0xd8 {
+		return false
+	}
+	type comp struct {
+		id   byte
+		h, v int
+	}
+	var (
+		comps       [4]comp
+		nComp       int
+		w, h        int
+		maxH, maxV  int
+		sawSOF      bool
+		progressive bool
+	)
+	for i := 2; i < len(data); {
+		for i < len(data) && data[i] != 0xff {
+			i++
+		}
+		for i < len(data) && data[i] == 0xff {
+			i++
+		}
+		if i >= len(data) {
+			return false
+		}
+		marker := data[i]
+		i++
+		if marker == 0x00 || (marker >= 0xd0 && marker <= 0xd7) || marker == 0x01 {
+			continue
+		}
+		if marker == 0xd9 {
+			return false
+		}
+		if i+2 > len(data) {
+			return false
+		}
+		segLen := int(binary.BigEndian.Uint16(data[i:]))
+		if segLen < 2 || i+segLen > len(data) {
+			return false
+		}
+		seg := data[i+2 : i+segLen]
+		i += segLen
+
+		switch marker {
+		case 0xc0, 0xc1, 0xc2: // SOF0, SOF1, SOF2
+			if sawSOF || len(seg) < 6 {
+				return false
+			}
+			nComp = int(seg[5])
+			if (nComp != 1 && nComp != 3 && nComp != 4) || len(seg) != 6+3*nComp {
+				return false
+			}
+			h = int(binary.BigEndian.Uint16(seg[1:3]))
+			w = int(binary.BigEndian.Uint16(seg[3:5]))
+			if w == 0 || h == 0 {
+				return false
+			}
+			progressive = marker == 0xc2
+			maxH, maxV = 0, 0
+			for c := range nComp {
+				hv := seg[7+3*c]
+				ch, cv := int(hv>>4), int(hv&0x0f)
+				if ch < 1 || ch > 4 || cv < 1 || cv > 4 {
+					return false
+				}
+				if nComp == 1 {
+					ch, cv = 1, 1
+				}
+				comps[c] = comp{id: seg[6+3*c], h: ch, v: cv}
+				maxH, maxV = max(maxH, ch), max(maxV, cv)
+			}
+			sawSOF = true
+		case 0xda: // SOS
+			if !sawSOF || len(seg) < 4 {
+				return false
+			}
+			scanComps := int(seg[0])
+			if scanComps < 1 || scanComps > nComp || len(seg) != 4+2*scanComps {
+				return false
+			}
+			if progressive && seg[1+2*scanComps] != 0 {
+				// Progressive AC scans can skip up to 32767 blocks per EOBRUN.
+				return false
+			}
+			mxx := (w + 8*maxH - 1) / (8 * maxH)
+			myy := (h + 8*maxV - 1) / (8 * maxV)
+			var blocks uint64
+			if scanComps == 1 {
+				cs := seg[1]
+				found := false
+				for c := range nComp {
+					if comps[c].id == cs {
+						bx := min(mxx*comps[c].h, (w+7)/8)
+						by := min(myy*comps[c].v, (h+7)/8)
+						blocks = uint64(bx) * uint64(by)
+						found = true
+						break
+					}
+				}
+				if !found {
+					return false
+				}
+			} else {
+				totalHV := 0
+				for k := range scanComps {
+					cs := seg[1+2*k]
+					found := false
+					for c := range nComp {
+						if comps[c].id == cs {
+							totalHV += comps[c].h * comps[c].v
+							found = true
+							break
+						}
+					}
+					if !found {
+						return false
+					}
+				}
+				blocks = uint64(mxx) * uint64(myy) * uint64(totalHV)
+			}
+			rem := uint64(len(data) - i)
+			return blocks > 64 && (blocks-65)/8 >= rem
+		}
+	}
+	return false
+}
+
+// maxGIFLZWRatio is the most pixels per byte a 12-bit GIF LZW stream can
+// emit: at most 4096 pixels per 12-bit code (341.33 pixels/bit = 2731/byte).
+const maxGIFLZWRatio = 2736
+
+// gifTooShort reports whether a GIF's first frame claims more pixels than
+// all the bytes after its image descriptor could expand to via LZW.
+func gifTooShort(data []byte) bool {
+	if len(data) < 13 || (string(data[:6]) != "GIF87a" && string(data[:6]) != "GIF89a") {
+		return false
+	}
+	i := 13
+	if data[10]&0x80 != 0 {
+		i += 3 << (data[10]&7 + 1)
+	}
+	for i < len(data) {
+		switch data[i] {
+		case 0x21: // extension: label, then sub-blocks
+			i += 2
+			for i < len(data) {
+				n := int(data[i])
+				i++
+				if n == 0 {
+					break
+				}
+				i += n
+			}
+		case 0x2c: // image descriptor
+			if i+10 > len(data) {
+				return false
+			}
+			fw := uint64(binary.LittleEndian.Uint16(data[i+5:]))
+			fh := uint64(binary.LittleEndian.Uint16(data[i+7:]))
+			flags := data[i+9]
+			i += 10
+			if flags&0x80 != 0 {
+				i += 3 << (flags&7 + 1)
+			}
+			var rem uint64
+			if i+1 < len(data) {
+				rem = uint64(len(data) - (i + 1))
+			}
+			pixels := fw * fh
+			return pixels > 4096 && (pixels-4097)/maxGIFLZWRatio >= rem
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// bmpTooShort reports whether an uncompressed BMP's header claims more
+// pixel bytes than the file contains.
+func bmpTooShort(data []byte) bool {
+	if len(data) < 54 || data[0] != 'B' || data[1] != 'M' {
+		return false
+	}
+	offset := uint64(binary.LittleEndian.Uint32(data[10:14]))
+	infoLen := binary.LittleEndian.Uint32(data[14:18])
+	if infoLen != 40 && infoLen != 108 && infoLen != 124 {
+		return false
+	}
+	w := int64(int32(binary.LittleEndian.Uint32(data[18:22])))
+	h := int64(int32(binary.LittleEndian.Uint32(data[22:26])))
+	if h < 0 {
+		h = -h
+	}
+	if w <= 0 || h <= 0 {
+		return false
+	}
+	bpp := uint64(binary.LittleEndian.Uint16(data[28:30]))
+	compression := binary.LittleEndian.Uint32(data[30:34])
+	if bpp == 0 || (compression != 0 && compression != 3) {
+		return false
+	}
+	rowBytes := ((uint64(w)*bpp + 7) / 8 + 3) &^ 3
+	if uint64(len(data)) < offset {
+		return true
+	}
+	avail := uint64(len(data)) - offset
+	return avail/rowBytes < uint64(h)
+}
+
+// webpTooShort reports whether a WebP has an uncompressed ALPH chunk
+// whose canvas needs more alpha bytes than the file contains.
+func webpTooShort(data []byte, w, h int) bool {
+	if len(data) < 12 || string(data[:4]) != "RIFF" || string(data[8:12]) != "WEBP" {
+		return false
+	}
+	for i := 12; i+8 <= len(data); {
+		id := string(data[i : i+4])
+		n := uint64(binary.LittleEndian.Uint32(data[i+4 : i+8]))
+		start := i + 8
+		if id == "ALPH" {
+			if start >= len(data) || data[start]&0x03 != 0 {
+				return false
+			}
+			return uint64(len(data)-(start+1)) < uint64(w)*uint64(h)
+		}
+		step := n + (n & 1)
+		if step > uint64(len(data)-start) {
+			return false
+		}
+		i = start + int(step)
+	}
+	return false
 }
 
 // ReleasePixels drops the CPU pixels of a bitmap, those of its picture and

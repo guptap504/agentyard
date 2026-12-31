@@ -5,6 +5,7 @@ package windows
 import (
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -40,6 +41,7 @@ var (
 	procUiaRaiseAutomationEvent                = uiaCore.NewProc("UiaRaiseAutomationEvent")
 	procUiaRaiseAutomationPropertyChangedEvent = uiaCore.NewProc("UiaRaiseAutomationPropertyChangedEvent")
 	procUiaRaiseStructureChangedEvent          = uiaCore.NewProc("UiaRaiseStructureChangedEvent")
+	procUiaRaiseNotificationEvent              = uiaCore.NewProc("UiaRaiseNotificationEvent")
 	procUiaClientsAreListening                 = uiaCore.NewProc("UiaClientsAreListening")
 	procUiaDisconnectProvider                  = uiaCore.NewProc("UiaDisconnectProvider")
 	procSysAllocString                         = oleaut32.NewProc("SysAllocString")
@@ -160,6 +162,8 @@ const (
 	uiaLiveRegionChangedEvent           = 20024
 	uiaTextSelectionChangedEvent        = 20014
 	uiaTextChangedEvent                 = 20015
+	uiaNotificationKindOther            = 4
+	uiaNotificationProcessingAll        = 2
 
 	// announcerID identifies the live region holding announcements, and
 	// alerterID the assertive one holding alerts.
@@ -186,7 +190,7 @@ var uiaControlTypes = map[platform.AccessRole]int32{
 	platform.RoleProgress: 50012, platform.RoleTextField: 50004, platform.RoleImage: 50006, platform.RoleList: 50008,
 	platform.RoleScroll: 50033, platform.RoleDialog: 50033, platform.RolePopup: 50033, platform.RoleTooltip: 50022,
 	platform.RolePopUpButton: 50003, platform.RoleTabList: 50018, platform.RoleTab: 50019, platform.RoleSplitter: 50038,
-	platform.RoleStatus: 50017, platform.RoleTable: 50036, platform.RoleRow: 50029, platform.RoleCell: 50025,
+	platform.RoleStatus: 50017, platform.RoleTable: 50036, platform.RoleRow: 50029, platform.RoleCell: 50029,
 	platform.RoleColumnHeader: 50035, platform.RoleTree: 50023, platform.RoleTreeItem: 50024,
 	platform.RoleListItem: 50007, platform.RoleMenuButton: 50000, platform.RoleToolbar: 50021, platform.RoleRadioGroup: 50026,
 	platform.RoleToggleButton: 50000, platform.RoleComboBox: 50003, platform.RoleDisclosure: 50000,
@@ -203,8 +207,7 @@ var uiaControlTypes = map[platform.AccessRole]int32{
 }
 
 // ariaRoles are the ARIA roles of nodes whose control type does not say
-// all, as landmarks' and live regions', in AriaRole, with what
-// LocalizedControlType says of them.
+// all, as landmarks' and live regions', in AriaRole.
 var ariaRoles = map[platform.AccessRole]string{
 	platform.RoleNavigation: "navigation", platform.RoleRegion: "region", platform.RoleLog: "log",
 	platform.RoleTimer: "timer", platform.RoleAlert: "alert", platform.RoleSeparator: "separator",
@@ -215,11 +218,15 @@ var ariaRoles = map[platform.AccessRole]string{
 	platform.RoleForm: "form",
 }
 
-// landmarkNames are what landmarks without a UIA landmark type of their
-// own are called.
-var landmarkNames = map[platform.AccessRole]string{
-	platform.RoleMain: "main", platform.RoleBanner: "banner",
-	platform.RoleContentInfo: "content information", platform.RoleComplementary: "complementary",
+// englishWords are the role words (AccessTree.Words) until the content
+// gives its own, in English, the source language of MyGo's own strings.
+var englishWords = platform.AccessWords{
+	ToggleSwitch: "toggle switch", MenuButton: "menu button", RadioGroup: "radio group",
+	Dialog: "dialog", AlertDialog: "alert dialog", Popup: "popup", Heading: "heading",
+	Region: "region", Log: "log", Timer: "timer", Alert: "alert", Article: "article",
+	Deletion: "deletion", Insertion: "insertion", RowHeader: "row header", TabPanel: "tab panel",
+	SearchBox: "search box", Main: "main", Banner: "banner", ContentInfo: "content information",
+	Complementary: "complementary",
 }
 
 // variant is VARIANT, with the value of the types used here.
@@ -260,15 +267,19 @@ type uiaElement struct {
 
 // uiaTree is what UI Automation sees of a surface.
 type uiaTree struct {
-	s     *surface
-	root  *uiaElement
-	nodes map[uint64]*uiaElement
-	order []*uiaElement // in the order of the content's tree
-	focus uint64
+	s        *surface
+	root     *uiaElement
+	nodes    map[uint64]*uiaElement
+	order    []*uiaElement // in the order of the content's tree
+	hitOrder []int         // paint-order indices into order when different from tree order
+	focus    uint64
 	quiet bool // building the tree a client asked for
 	// announced is the text of the live region of announcements, and
 	// alerted that of the alerts'.
 	announced, alerted string
+	// words are the role words the content's tree came with
+	// (AccessTree.Words).
+	words *platform.AccessWords
 
 	// What update reuses from frame to frame, as the content describes
 	// every frame once a client asked: the map and the order of the last
@@ -368,8 +379,9 @@ func (e *uiaElement) supports(i int) bool {
 		}
 		return false
 	case ifaceSelection:
-		// A list, table or grid choosing its rows.
-		return (n.Role == platform.RoleList || n.Role == platform.RoleTree || n.Role.Tabular()) && n.States&platform.AccessSelectable != 0
+		// A tab list chooses its tab. Lists, trees and grids may choose rows.
+		return n.Role == platform.RoleTabList ||
+			(n.Role == platform.RoleList || n.Role == platform.RoleTree || n.Role.Tabular()) && n.States&platform.AccessSelectable != 0
 	case ifaceGrid, ifaceTable:
 		return n.Role.Tabular()
 	case ifaceGridItem, ifaceTableItem:
@@ -443,6 +455,9 @@ func (s *surface) accessRoot() *uiaElement {
 		t.quiet = true
 		s.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
 		t.quiet = false
+		if t.focus != 0 {
+			s.focusAccess()
+		}
 	}
 	return t.root
 }
@@ -470,6 +485,25 @@ func (s *surface) UpdateAccessibility(tree *platform.AccessTree) {
 	}
 }
 
+// focusAccess reports the focused element after Windows reports the surface.
+func (s *surface) focusAccess() {
+	t := s.access
+	if t == nil || s.accessFocusPending {
+		return
+	}
+	s.accessFocusPending = true
+	s.w.b.post(func() {
+		s.accessFocusPending = false
+		focus, _, _ := procGetFocus.Call()
+		if s.w.closed || s.w.destroying || s.access != t || focus != s.hwnd || !listening() {
+			return
+		}
+		if e := t.nodes[t.focus]; e != nil && !e.dead {
+			raiseUIAFocus(t, e)
+		}
+	})
+}
+
 // destroyAccess disconnects the tree when the surface's window goes.
 func (s *surface) destroyAccess() {
 	t := s.access
@@ -482,7 +516,7 @@ func (s *surface) destroyAccess() {
 		e.disconnect()
 	}
 	t.root.disconnect()
-	t.nodes, t.order = nil, nil
+	t.nodes, t.order, t.hitOrder, t.words = nil, nil, nil, nil
 	// Elements COM still holds keep the tree: let go of what update kept.
 	t.spareNodes, t.spareOrder, t.prev, t.fresh, t.withAnnouncer, t.added, t.removed = nil, nil, nil, nil, nil, nil, nil
 	t.announcerTree = platform.AccessTree{}
@@ -563,14 +597,38 @@ var listening = func() bool {
 	return r != 0
 }
 
+var raiseUIAFocus = func(t *uiaTree, e *uiaElement) {
+	procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaFocusChangedEvent)
+	// Clients that follow focus through WinEvents then ask the window for it.
+	procNotifyWinEvent.Call(eventObjectFocus, t.s.hwnd, uintptr(objidClient&0xffffffff), 0)
+}
+
+var uiaNotifications = func() bool { return has(procUiaRaiseNotificationEvent) }
+
+var raiseUIANotification = func(provider uintptr, kind, processing uintptr, display, activity uintptr) {
+	procUiaRaiseNotificationEvent.Call(provider, kind, processing, display, activity)
+}
+
+var raiseUIALiveRegion = func(e *uiaElement) {
+	procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+}
+
+func (t *uiaTree) notify(text, activity string, processing uintptr) {
+	display := t.bstr(text)
+	id := t.bstr(activity)
+	raiseUIANotification(t.root.ptr(ifaceSimple), uiaNotificationKindOther, processing, display, id)
+	procSysFreeString.Call(display)
+	procSysFreeString.Call(id)
+}
+
 func (t *uiaTree) update(tree *platform.AccessTree) {
-	// Announcements go into a polite live region at the end of the tree,
-	// whose LiveRegionChanged screen readers read, as Flutter's alerts:
-	// notification events (UiaRaiseNotificationEvent), which a provider of
-	// another process raises, reached no client in tests, unlike its other
-	// events.
-	// Alerts go into an assertive one beside it, which interrupts.
-	if len(tree.Announcements) > 0 {
+	t.words = tree.Words
+	// On Windows 10 1709 and later, announcements are UIA Notification
+	// events, whose text is the event's own. Older Windows uses a polite
+	// live region at the end of the tree. Alerts always use an assertive
+	// live region beside it, which interrupts.
+	notifications := uiaNotifications()
+	if len(tree.Announcements) > 0 && !notifications {
 		t.announced = strings.Join(tree.Announcements, " ")
 	}
 	if len(tree.Alerts) > 0 {
@@ -586,7 +644,7 @@ func (t *uiaTree) update(tree *platform.AccessTree) {
 				t.withAnnouncer = append(t.withAnnouncer, platform.AccessNode{ID: a.id, Parent: -1, Role: platform.RoleText, Label: a.text, Bounds: platform.RectF{W: 1, H: 1}})
 			}
 		}
-		t.announcerTree = platform.AccessTree{Nodes: t.withAnnouncer, Focus: tree.Focus, Announcements: tree.Announcements, Alerts: tree.Alerts}
+		t.announcerTree = platform.AccessTree{Nodes: t.withAnnouncer, HitOrder: tree.HitOrder, Focus: tree.Focus, Announcements: tree.Announcements, Alerts: tree.Alerts}
 		tree = &t.announcerTree
 	}
 	notify := !t.quiet && listening()
@@ -602,7 +660,7 @@ func (t *uiaTree) update(tree *platform.AccessTree) {
 				e.notifyChanges(prev)
 			}
 		}
-		t.told(tree, notify)
+		t.told(tree, notify, notifications)
 		return
 	}
 	n := len(tree.Nodes)
@@ -693,7 +751,7 @@ func (t *uiaTree) update(tree *platform.AccessTree) {
 	}
 	clear(old)
 	t.spareNodes = old
-	t.told(tree, notify)
+	t.told(tree, notify, notifications)
 }
 
 // sameShape reports whether tree has the elements of the last, in the
@@ -712,21 +770,27 @@ func (t *uiaTree) sameShape(tree *platform.AccessTree) bool {
 
 // told raises the events of the focus moving and of what the tree
 // announces, once the elements took its nodes.
-func (t *uiaTree) told(tree *platform.AccessTree, notify bool) {
+func (t *uiaTree) told(tree *platform.AccessTree, notify, notifications bool) {
+	if len(tree.HitOrder) > 0 {
+		t.hitOrder = append(t.hitOrder[:0], tree.HitOrder...)
+	} else {
+		t.hitOrder = nil
+	}
 	if tree.Focus != t.focus {
 		t.focus = tree.Focus
 		if e := t.nodes[t.focus]; e != nil && notify {
-			procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaFocusChangedEvent)
-			// Clients that follow the focus through WinEvents, as those of
-			// System.Windows.Automation, then ask the window for it.
-			procNotifyWinEvent.Call(eventObjectFocus, t.s.hwnd, uintptr(objidClient&0xffffffff), 0)
+			raiseUIAFocus(t, e)
 		}
 	}
-	if e := t.nodes[announcerID]; e != nil && notify && len(tree.Announcements) > 0 {
-		procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+	if notify && len(tree.Announcements) > 0 {
+		if notifications {
+			t.notify(strings.Join(tree.Announcements, " "), "mygo-announcement", uiaNotificationProcessingAll)
+		} else if e := t.nodes[announcerID]; e != nil {
+			raiseUIALiveRegion(e)
+		}
 	}
 	if e := t.nodes[alerterID]; e != nil && notify && len(tree.Alerts) > 0 {
-		procUiaRaiseAutomationEvent.Call(e.ptr(ifaceSimple), uiaLiveRegionChangedEvent)
+		raiseUIALiveRegion(e)
 	}
 	// The elements hold copies of the nodes: let go of the content's
 	// strings and of its announcements, which it reuses.
@@ -883,11 +947,27 @@ func (e *uiaElement) screenRect() uiaRect {
 }
 
 // at returns the deepest element at a point of the screen, in pixels,
-// the topmost of those that overlap.
+// the topmost of those that show there: not a row a scroll container
+// cuts there.
 func (t *uiaTree) at(x, y float64) *uiaElement {
+	var origin point
+	procClientToScreen.Call(t.s.hwnd, uintptr(unsafe.Pointer(&origin)))
+	scale := float64(t.s.dpi()) / 96
+	return t.atDIP((x-float64(origin.X))/scale, (y-float64(origin.Y))/scale)
+}
+
+// atDIP is at for a point of the surface, in DIPs.
+func (t *uiaTree) atDIP(x, y float64) *uiaElement {
+	if len(t.hitOrder) > 0 {
+		for i := len(t.hitOrder) - 1; i >= 0; i-- {
+			if idx := t.hitOrder[i]; idx >= 0 && idx < len(t.order) && t.order[idx].n.Visible.Contains(x, y) {
+				return t.order[idx]
+			}
+		}
+		return nil
+	}
 	for i := len(t.order) - 1; i >= 0; i-- {
-		r := t.order[i].screenRect()
-		if x >= r.Left && y >= r.Top && x < r.Left+r.Width && y < r.Top+r.Height {
+		if t.order[i].n.Visible.Contains(x, y) {
 			return t.order[i]
 		}
 	}
@@ -1215,7 +1295,7 @@ func initUIA() {
 		rangeOf(rangeValue),
 		cb(func(this, p uintptr) uintptr { // get_IsReadOnly
 			n := uiaOf(this).n
-			setBool(p, n.Actions&platform.ActionIncrement == 0 || n.States&platform.AccessReadOnly != 0)
+			setBool(p, !canSetValue(n))
 			return sOK
 		}),
 		rangeOf(func(n platform.AccessNode) float64 { return n.Max }),
@@ -1230,7 +1310,8 @@ func initUIA() {
 			if e == nil {
 				return hr
 			}
-			if e.n.Actions&platform.ActionSetValue == 0 {
+			// A range's text describes the number. Only RangeValue sets it.
+			if e.n.Role.Ranged() || !canSetValue(e.n) {
 				return uiaInvalidOperation
 			}
 			return e.act(platform.AccessSetValue, wstr(s))
@@ -1241,7 +1322,7 @@ func initUIA() {
 		}),
 		cb(func(this, p uintptr) uintptr { // get_IsReadOnly
 			n := uiaOf(this).n
-			setBool(p, n.Actions&platform.ActionSetValue == 0 || n.States&platform.AccessReadOnly != 0)
+			setBool(p, n.Role.Ranged() || !canSetValue(n))
 			return sOK
 		}),
 	)
@@ -1272,17 +1353,24 @@ func initUIA() {
 	)
 }
 
-// setRangeValue moves a slider toward a value, as the arrow keys do.
+func canSetValue(n platform.AccessNode) bool {
+	return n.Actions&platform.ActionSetValue != 0 && n.States&platform.AccessReadOnly == 0
+}
+
+// SetValue gives the control the requested number in one action. The
+// control snaps it to its steps as it does when dragged.
 func (e *uiaElement) setRangeValue(v float64) uintptr {
 	switch {
-	case e.n.Actions&platform.ActionIncrement == 0:
+	case e.n.States&platform.AccessDisabled != 0:
+		return uiaElementNotEnabled
+	case !canSetValue(e.n):
 		return uiaInvalidOperation
-	case v > e.n.Now:
-		return e.act(platform.AccessIncrement, "")
-	case v < e.n.Now:
-		return e.act(platform.AccessDecrement, "")
+	case math.IsNaN(v) || math.IsInf(v, 0) || v < e.n.Min || v > e.n.Max:
+		return eInvalidArg
+	case v == e.n.Now:
+		return sOK
 	}
-	return sOK
+	return e.act(platform.AccessSetValue, strconv.FormatFloat(v, 'g', -1, 64))
 }
 
 // property fills in a property of the element, leaving the ones it has
@@ -1306,39 +1394,11 @@ func (e *uiaElement) property(id int, v *variant) {
 			str(n.RoleDescription)
 			break
 		}
-		switch n.Role {
-		case platform.RoleSwitch:
-			str("toggle switch")
-		case platform.RoleMenuButton:
-			str("menu button")
-		case platform.RoleRadioGroup:
-			str("radio group")
-		case platform.RoleDialog:
-			str("dialog")
-		case platform.RoleAlertDialog:
-			str("alert dialog")
-		case platform.RolePopup:
-			str("popup")
-		case platform.RoleHeading:
-			str("heading")
-		case platform.RoleRegion, platform.RoleLog, platform.RoleTimer, platform.RoleAlert, platform.RoleArticle,
-			platform.RoleDeletion, platform.RoleInsertion:
-			str(ariaRoles[n.Role])
-		case platform.RoleRowHeader:
-			str("row header")
-		case platform.RoleTabPanel:
-			str("tab panel")
-		case platform.RoleMain, platform.RoleBanner, platform.RoleContentInfo, platform.RoleComplementary:
-			str(landmarkNames[n.Role])
-		case platform.RoleTextField:
-			if n.States&platform.AccessSearch != 0 {
-				str("search box") // as Core-AAM's searchbox
-			}
-		}
+		str(localizedControlType(e.words(), n))
 	case uiaNameProperty:
 		str(n.Label)
 	case uiaHasKeyboardFocusProperty:
-		*v = boolVariant(n.ID == e.tree.focus)
+		*v = boolVariant(n.ID == e.tree.focus && surfaceHasKeyboardFocus(e.tree.s))
 	case uiaIsFocusableProperty:
 		*v = boolVariant(n.States&platform.AccessFocusable != 0)
 	case uiaIsEnabledProperty:
@@ -1450,10 +1510,13 @@ func (e *uiaElement) property(id int, v *variant) {
 			*v = variant{VT: vtI4, Val: 80000} // UIA_CustomLandmarkTypeId
 		}
 	case uiaLocalizedLandmarkType:
+		// What the custom landmark type is called; the types Windows has
+		// of its own it names itself.
+		w := e.words()
 		if n.Role == platform.RoleRegion {
-			str("region")
-		} else if name, ok := landmarkNames[n.Role]; ok && n.Role != platform.RoleMain {
-			str(name) // what the custom landmark type is called
+			str(w.Region)
+		} else {
+			str(landmarkWord(w, n.Role))
 		}
 	case uiaAriaRoleProperty:
 		if n.Role == platform.RoleTextField && n.States&platform.AccessSearch != 0 {
@@ -1464,6 +1527,101 @@ func (e *uiaElement) property(id int, v *variant) {
 	case uiaAriaPropertiesProperty:
 		str(ariaProperties(n))
 	}
+}
+
+var surfaceHasKeyboardFocus = surfaceNativeKeyboardFocus
+
+func surfaceNativeKeyboardFocus(s *surface) bool {
+	if s == nil || s.hwnd == 0 {
+		return false
+	}
+	thread, _, _ := procGetWindowThreadProcessId.Call(s.hwnd, 0)
+	if thread == 0 {
+		return false
+	}
+	info := guiThreadInfo{Size: uint32(unsafe.Sizeof(guiThreadInfo{}))}
+	ok, _, _ := procGetGUIThreadInfo.Call(thread, uintptr(unsafe.Pointer(&info)))
+	if ok == 0 || info.Focus != s.hwnd {
+		return false
+	}
+	foreground, _, _ := procGetForegroundWindow.Call()
+	return keyboardFocusMatches(s.hwnd, info.Active, info.Focus, foreground)
+}
+
+func keyboardFocusMatches(surface, active, focus, foreground uintptr) bool {
+	return surface != 0 && focus == surface && active != 0 && active == foreground
+}
+
+// words returns the role words the content's tree came with, the English
+// ones before it gave any or without a tree.
+func (e *uiaElement) words() *platform.AccessWords {
+	if t := e.tree; t != nil && t.words != nil {
+		return t.words
+	}
+	return &englishWords
+}
+
+// localizedControlType returns what LocalizedControlType says of a node,
+// "" for the roles UI Automation's own control types say: the others, as
+// a switch, a heading or a landmark, take the words of the content's tree
+// (AccessTree.Words), which Narrator and NVDA read verbatim (#4580).
+func localizedControlType(w *platform.AccessWords, n platform.AccessNode) string {
+	if n.Role == platform.RoleTextField && n.States&platform.AccessSearch != 0 {
+		return w.SearchBox // as Core-AAM's searchbox
+	}
+	switch n.Role {
+	case platform.RoleSwitch:
+		return w.ToggleSwitch
+	case platform.RoleMenuButton:
+		return w.MenuButton
+	case platform.RoleRadioGroup:
+		return w.RadioGroup
+	case platform.RoleDialog:
+		return w.Dialog
+	case platform.RoleAlertDialog:
+		return w.AlertDialog
+	case platform.RolePopup:
+		return w.Popup
+	case platform.RoleHeading:
+		return w.Heading
+	case platform.RoleRegion:
+		return w.Region
+	case platform.RoleLog:
+		return w.Log
+	case platform.RoleTimer:
+		return w.Timer
+	case platform.RoleAlert:
+		return w.Alert
+	case platform.RoleArticle:
+		return w.Article
+	case platform.RoleDeletion:
+		return w.Deletion
+	case platform.RoleInsertion:
+		return w.Insertion
+	case platform.RoleRowHeader:
+		return w.RowHeader
+	case platform.RoleTabPanel:
+		return w.TabPanel
+	case platform.RoleMain:
+		return w.Main
+	case platform.RoleBanner, platform.RoleContentInfo, platform.RoleComplementary:
+		return landmarkWord(w, n.Role)
+	}
+	return ""
+}
+
+// landmarkWord returns what a landmark without a landmark type Windows
+// translates is called, "" for main, whose type it does.
+func landmarkWord(w *platform.AccessWords, r platform.AccessRole) string {
+	switch r {
+	case platform.RoleBanner:
+		return w.Banner
+	case platform.RoleContentInfo:
+		return w.ContentInfo
+	case platform.RoleComplementary:
+		return w.Complementary
+	}
+	return ""
 }
 
 // orientation returns the OrientationType of a node: Vertical (2) or

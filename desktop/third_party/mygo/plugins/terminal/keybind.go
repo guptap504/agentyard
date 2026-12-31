@@ -147,11 +147,17 @@ func defaultKeybinds(goos string) []Keybind {
 // keybinds returns the bindings of opts: its Keybinds over the defaults,
 // each replacing those of its key, in order, the defaults first.
 func keybinds(opts *Options) []Keybind {
+	return keybindsOf(opts.NoDefaultKeybinds, opts.Keybinds)
+}
+
+// keybindsOf merges overrides over the defaults (unless noDefault) as
+// keybinds does, for Options and SetKeybinds.
+func keybindsOf(noDefault bool, overrides []Keybind) []Keybind {
 	var b []Keybind
-	if !opts.NoDefaultKeybinds {
+	if !noDefault {
 		b = DefaultKeybinds()
 	}
-	for _, k := range opts.Keybinds {
+	for _, k := range overrides {
 		kept := b[:0]
 		for _, o := range b {
 			if o.Mods != k.Mods || o.Key != k.Key {
@@ -168,6 +174,8 @@ func keybinds(opts *Options) []Keybind {
 
 // binding returns the binding of a key.
 func (t *Terminal) binding(mods ui.Modifiers, key ui.Key) (Keybind, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	for _, b := range t.binds {
 		if b.Mods == mods && b.Key == key {
 			return b, true
@@ -180,6 +188,8 @@ func (t *Terminal) binding(mods ui.Modifiers, key ui.Key) (Keybind, bool) {
 // binding that always takes the key, as Ghostty's menus show no
 // performable one, else its first.
 func (t *Terminal) shortcut(a Action) (Keybind, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	var found Keybind
 	ok := false
 	for _, b := range t.binds {

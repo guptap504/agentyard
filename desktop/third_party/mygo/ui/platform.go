@@ -24,6 +24,9 @@ func (e *engine) on(kind platform.SurfaceEventKind, fn func(platform.SurfaceEven
 	e.events[kind] = fn
 }
 
+// beforeFrame has the engine run fn right before each frame it presents.
+func (e *engine) beforeFrame(fn func()) { e.beforePresent = append(e.beforePresent, fn) }
+
 // afterFrame has the engine run fn after each frame it presents.
 func (e *engine) afterFrame(fn func()) { e.framed = append(e.framed, fn) }
 
@@ -53,6 +56,24 @@ func (e *engine) clipOf(id nodeID) Rect {
 	return clip
 }
 
+// shownClip is clipOf as the poses of the ancestors show their boxes: what
+// cuts id's shownBox. Flying, id is only cut by the window.
+func (e *engine) shownClip(id nodeID) Rect {
+	clip := Rect{0, 0, e.width, e.height}
+	for p := id; !e.n(p).lifted; {
+		if p = e.n(p).parent; p == 0 {
+			break
+		}
+		if e.n(p).kind == kindGroup {
+			continue
+		}
+		if st := e.style(p); st.clips() {
+			clip = clip.Intersect(e.posedRect(p, st.clipTo(e.absRect(p))))
+		}
+	}
+	return clip
+}
+
 // contentBox returns id's box in the window less its border and padding.
 func (e *engine) contentBox(id nodeID) Rect {
 	r := e.absRect(id)
@@ -71,7 +92,7 @@ func (e *engine) takesPointer(id nodeID) bool {
 		return true
 	}
 	x := e.ext[id]
-	return x != nil && x.onScroll != nil
+	return x != nil && x.scroll.onScroll != nil
 }
 
 // paintsBefore reports whether a paints before b: the view before the

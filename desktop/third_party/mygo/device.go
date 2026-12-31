@@ -213,7 +213,9 @@ type BarItem struct {
 }
 
 // SetBarItems sets the buttons at the end of w's navigation bar, on phones.
-// Desktops have no such bar and ignore them.
+// Desktops have no such bar and ignore them. The buttons belong to w, so
+// when a router shows its pages in the system stack they stay across pages
+// until replaced or cleared.
 func SetBarItems(w *Window, items ...BarItem) {
 	onMain(func() {
 		d, ok := device()

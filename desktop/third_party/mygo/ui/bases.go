@@ -157,12 +157,13 @@ func SliderBase[L, H FloatValue](value *Signal[float64], lo L, hi H, options ...
 			return
 		}
 		x := e.x(id)
-		x.min, x.max, x.now = from, to, value.Peek()
+		x.accOf().min, x.accOf().max, x.accOf().now = from, to, value.Peek()
 		e.mark(id, dirtyAccess)
 	}
 	bindFloat(lo, func(v float64) { from = v; tell() })
 	bindFloat(hi, func(v float64) { to = v; tell() })
 	set := func(v float64) { setByUser(e, id, value, snap(max(from, min(v, to)), from, to, o.Step)) }
+	e.x(id).accOf().setRange = set
 	el.OnPointer(func(ev PointerEvent) {
 		if ev.Kind != PointerPress && ev.Kind != PointerMove || ev.Button != 0 {
 			// The primary button's alone, as the system's sliders.
@@ -257,7 +258,7 @@ type SliderOptions struct {
 // styles.
 func TextInputBase(value *Signal[string]) *TextInputElement {
 	c := here()
-	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText)).Role(RoleTextField)
+	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))).Role(RoleTextField)
 	ed := newTextEdit(c.e, el.id, value, nil, false)
 	editMenu(el, ed)
 	return &TextInputElement{Element: el, ed: ed}
@@ -267,7 +268,7 @@ func TextInputBase(value *Signal[string]) *TextInputElement {
 // many lines as TextArea does.
 func TextAreaBase(value *Signal[string]) *TextAreaElement {
 	c := here()
-	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText)).Role(RoleTextField)
+	el := c.add(kindBox).baseStyle(style.Cursor(style.CursorText), style.Disabled(style.Cursor(style.CursorDefault))).Role(RoleTextField)
 	ed := newTextEdit(c.e, el.id, value, nil, true)
 	editMenu(el, ed)
 	return &TextAreaElement{Element: el, ed: ed}

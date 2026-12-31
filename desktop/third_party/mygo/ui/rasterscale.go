@@ -28,6 +28,12 @@ import (
 // whole pixels at rest, and where the scale puts them while it changes;
 // they go from one to the other by settleStep a frame, the frames after
 // the scale stops asking for more until they are there (settle).
+//
+// Under a transform that only moves them, by a fraction of a pixel, as a
+// pose of whole DIPs does at a display's scale of 1.5, they lie on the
+// frame's whole pixels too once it rests, as if laid out there, rather
+// than resampled between them. While it moves they move with it, between
+// pixels, and the frame after it stops puts them on them (moveWatch).
 
 // scaleSteps is how many buckets an octave of scales has: 2^(1/8) apart,
 // about 9%, so that a glyph rasterized at its bucket shows at least 92% of
@@ -104,9 +110,51 @@ func unscaled(k float32) bool {
 }
 
 // scaleWatches are what an element keeps (nodeExt.scales) of the scales
-// its text and its layer rasterized at, once a transform scaled either.
+// its text and its layer rasterized at, once a transform scaled either, or
+// moved it by a fraction of a pixel.
 type scaleWatches struct {
 	text, layer scaleWatch
+	moves       moveWatch
+}
+
+// moveWatch holds where the transforms an element's texts were painted
+// under last put the origin, in DIPs, for each text in the order it paints
+// them: calls counts them in paint.
+type moveWatch struct {
+	paint uint64
+	calls int
+	at    [][2]float32
+	// fresh tells that the element painted before its first paint watched,
+	// under another transform or none: its texts moved in that one.
+	fresh bool
+}
+
+// rests notes at for the next text of the paint, and reports whether its
+// transform rests: it is where it was in the paint before, or the text is
+// new. painted tells that the element painted before.
+func (w *moveWatch) rests(paint uint64, at [2]float32, painted bool) bool {
+	if w.paint != paint {
+		w.fresh = w.paint == 0 && painted
+		w.paint, w.calls = paint, 0
+	}
+	i := w.calls
+	w.calls++
+	if i == len(w.at) {
+		w.at = append(w.at, at)
+		return !w.fresh
+	}
+	rests := w.at[i] == at
+	w.at[i] = at
+	return rests
+}
+
+// betweenPixels reports whether m, the painter's transform, only moves
+// what it draws, by a fraction of a pixel. One that pins what a transition
+// moves to its resting pixels (Painter.pin) does not count: it changes
+// until the transition ends, and is none then.
+func (p *Painter) betweenPixels(m scene.Affine) bool {
+	x, y, ok := m.Translation()
+	return ok && m != p.pin && x == x && y == y && (x != round(x) || y != round(y))
 }
 
 // scaleWatch tells whether the scale of what an element paints changed
@@ -154,14 +202,16 @@ func (w *scaleWatch) note(paint uint64, k float32, at [2]float32) (first bool) {
 // at once.
 func (e *engine) watches(id nodeID) *scaleWatches {
 	x := e.x(id)
-	if x.scales == nil {
-		x.scales = &scaleWatches{}
-		x.scales.text.rest, x.scales.text.calm = true, true
+	w := x.more.scales
+	if w == nil {
+		w = &scaleWatches{}
+		w.text.rest, w.text.calm = true, true
 		if e.n(id).painted {
-			x.scales.text.last, x.scales.layer.last = 1, 1
+			w.text.last, w.layer.last = 1, 1
 		}
+		x.moreOf().scales = w
 	}
-	return x.scales
+	return w
 }
 
 // rasterScale returns at how much the window's scale what id paints k
@@ -195,9 +245,10 @@ func (p *Painter) rasterScale(id nodeID, bits uint32, w *scaleWatch, k, most flo
 
 // glyphSpace is where the glyphs of a text rasterize and lie: at scale
 // pixels a DIP, q times the painter's, and then drawn q times smaller
-// under its transform; or, where that only scales by q and moves, in the
-// frame's own pixels (screen), at whole pixels as any text at rest, their
-// places moved by dx, dy pixels, drawn without a transform at all.
+// under its transform; or, where that only scales by q and moves, and
+// rests, in the frame's own pixels (screen), at whole pixels as any text
+// at rest, their places moved by dx, dy pixels, drawn without a transform
+// at all.
 type glyphSpace struct {
 	scale, q float32
 	dx, dy   float32
@@ -268,12 +319,15 @@ func (p *Painter) glyphSpaceAt(x, y, size float32) glyphSpace {
 	}
 	k := p.poseScale(m, x*p.scale, y*p.scale)
 	id := p.id
-	if unscaled(k) && (id == 0 || p.e.ext[id] == nil || p.e.ext[id].scales == nil) {
-		return gs // turned or moved, as ever: nothing to watch
+	between := p.betweenPixels(m)
+	if unscaled(k) && !between && (id == 0 || p.e.ext[id] == nil || p.e.ext[id].more.scales == nil) {
+		return gs // turned, or moved by whole pixels, as ever: nothing to watch
 	}
 	var w *scaleWatch
+	var moves *moveWatch
 	if id != 0 && !p.copying {
-		w = &p.e.watches(id).text
+		ws := p.e.watches(id)
+		w, moves = &ws.text, &ws.moves
 	}
 	most := float32(maxRasterScale)
 	if px := size * p.scale; px > 0 {
@@ -286,6 +340,12 @@ func (p *Painter) glyphSpaceAt(x, y, size float32) glyphSpace {
 	}
 	calm := true
 	if w != nil {
+		rests := moves.rests(p.e.paints, [2]float32{m.X / p.scale, m.Y / p.scale}, p.e.n(id).painted)
+		if between && (!rests || first && !exact) {
+			// On the frame's pixels once it stops.
+			p.e.mark(id, dirtyPaint)
+		}
+		between = between && rests
 		if first {
 			w.calm = w.rest && !w.unsettled
 			w.rest, w.unsettled, w.calls = exact, false, 0
@@ -297,8 +357,9 @@ func (p *Painter) glyphSpaceAt(x, y, size float32) glyphSpace {
 		}
 	}
 	aligned := m.B == 0 && m.C == 0 && !m.Perspective() && m.D != 0
-	if exact && calm && q != 1 && m.A == q && m.D == q && aligned {
-		// Only scaled by q and moved: the glyphs lie where they show.
+	if exact && calm && aligned && m.A == q && m.D == q && (q != 1 || between) {
+		// Only scaled by q and moved, or only moved, and at rest: the
+		// glyphs lie where they show.
 		gs.screen = true
 		gs.dx, gs.dy = m.X, m.Y
 	} else if aligned && (m.D != q || !calm) {
@@ -361,7 +422,8 @@ func (p *Painter) layerScale(id nodeID, box Rect, side float32) (q float32, stil
 	}
 	s := p.scale
 	k := p.poseScale(m, (box.X+box.W/2)*s, (box.Y+box.H/2)*s)
-	if unscaled(k) && (p.e.ext[id] == nil || p.e.ext[id].scales == nil) {
+	between := p.betweenPixels(m)
+	if unscaled(k) && !between && (p.e.ext[id] == nil || p.e.ext[id].more.scales == nil) {
 		return 1, false
 	}
 	var w *scaleWatch
@@ -377,13 +439,13 @@ func (p *Painter) layerScale(id nodeID, box Rect, side float32) (q float32, stil
 	at := [2]float32{m.X / s, m.Y / s}
 	first := w != nil && w.paint != p.e.paints
 	q, exact := p.rasterScale(id, dirtyRedraw, w, k, most, at)
-	if q == 1 {
+	if q == 1 && !between {
 		return 1, false
 	}
 	// Still where it was, or new: on whole pixels. Moved, it moves on
 	// between them, and the frame after it stops puts it on them.
 	still = exact && w != nil && (w.last == 0 || w.lastAt == at)
-	if exact && !still && first {
+	if (exact || between) && !still && first {
 		p.e.mark(id, dirtyRedraw)
 	}
 	return q, still
@@ -391,8 +453,8 @@ func (p *Painter) layerScale(id nodeID, box Rect, side float32) (q float32, stil
 
 // scaledLayerOp adds op, an image of a layer rendered q times the
 // painter's scale (layerScale), drawn q times smaller under the painter's
-// transform: or, still, where that only scales it by q and moves it, on
-// whole pixels.
+// transform: or, still, where that only scales it by q, which may be 1,
+// and moves it, on whole pixels.
 func (p *Painter) scaledLayerOp(op scene.Op, q float32, still bool) {
 	m := p.xf
 	near := func(a, b float32) bool { return abs32(a-b) < 1e-4*q }

@@ -40,14 +40,8 @@ type placer struct {
 	shown   Rect
 }
 
-// size is the Placer's ContentSize (agentyard).
-func (pl *placer) size() (w, h float32) {
-	pl.e.runs(pl.id, func() { w, h = pl.p.ContentSize() })
-	return w, h
-}
-
 func (pl *placer) contentSize() (float32, float32) {
-	w, h := pl.size()
+	w, h := pl.p.ContentSize()
 	pl.w, pl.h = w, h
 	return w, h
 }
@@ -72,7 +66,7 @@ func (pl *placer) layout(full bool) {
 		saved := e.windowing
 		e.windowing = pl.id
 		defer func() { e.windowing = saved }()
-		e.runs(pl.id, func() { pl.p.Place(w, h) }) // (agentyard)
+		pl.p.Place(w, h)
 	})
 	// An element as wide or as high as its content, measured since it
 	// last laid out, lays out again when placing it (or what Relayout
@@ -85,7 +79,7 @@ func (pl *placer) layout(full bool) {
 		_, wFixed := ps.Width.Resolve(inf)
 		_, hFixed := ps.Height.Resolve(inf)
 		if wide, high := n.ipass != 0 && !wFixed, n.hpass != 0 && !hFixed; wide || high {
-			if cw, ch := pl.size(); wide && cw != pl.w || high && ch != pl.h {
+			if cw, ch := pl.p.ContentSize(); wide && cw != pl.w || high && ch != pl.h {
 				saved := e.windowing
 				e.windowing = pl.id
 				e.mark(pl.id, dirtyLayout)
@@ -122,7 +116,7 @@ func (e *engine) followShown(id nodeID, v virtualLayout, stale func(shown Rect) 
 		e.placeShown = func() bool {
 			again := false
 			for id, f := range followers {
-				if e.n(id).flags&flagRemoved != 0 || e.ext[id] == nil || e.ext[id].virt != f.v {
+				if e.n(id).flags&flagRemoved != 0 || e.ext[id] == nil || e.ext[id].scroll.virt != f.v {
 					delete(followers, id)
 					continue
 				}
@@ -139,7 +133,7 @@ func (e *engine) followShown(id nodeID, v virtualLayout, stale func(shown Rect) 
 
 func (pl *placer) placesAlone() bool { return true }
 
-func (pl *placer) reveal(y, h float32)              {}
+func (pl *placer) reveal(y, h float32) float32      { return 0 }
 func (pl *placer) bar() (float64, float64, float64) { return 0, 0, 0 }
 
 // Placer has p place the element's children (see Placer).
@@ -147,7 +141,7 @@ func (el Element) Placer(p Placer) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		e.n(id).flags |= flagVirtual
-		e.x(id).virt = &placer{e: e, id: id, p: p}
+		e.x(id).scrollOf().virt = &placer{e: e, id: id, p: p}
 		e.n(id).grp |= groupManaged
 		e.mark(id, dirtyLayout|dirtyPaint)
 	}
@@ -167,7 +161,7 @@ func (el Element) Shown() Rect {
 	e := el.c.e
 	var pl *placer
 	if x := e.ext[id]; x != nil {
-		pl, _ = x.virt.(*placer)
+		pl, _ = x.scroll.virt.(*placer)
 	}
 	if pl != nil {
 		if !pl.follows {
@@ -196,7 +190,7 @@ func (x *nodeExt) virtual() virtualLayout {
 	if x == nil {
 		return nil
 	}
-	return x.virt
+	return x.scroll.virt
 }
 
 // Place puts the element at (x, y) in its parent's content box, w×h, and
@@ -255,7 +249,7 @@ func (el Element) Remove() {
 // call says what is told.
 func (el Element) access(fn func(n *platform.AccessNode)) Element {
 	if id := el.node(); id != 0 {
-		el.c.e.x(id).access = fn
+		el.c.e.x(id).accOf().access = fn
 	}
 	return el
 }

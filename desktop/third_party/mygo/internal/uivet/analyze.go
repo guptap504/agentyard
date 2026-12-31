@@ -652,6 +652,7 @@ func (a *analysis) argRole(call *ast.CallExpr, i int) result {
 var buildParams = map[string]bool{
 	"fn": true, "view": true, "then": true, "otherwise": true, "first": true, "second": true,
 	"panels": true, "row": true, "cell": true, "viewport": true, "toast": true, "fallback": true,
+	"content": true, "rows": true, "build": true,
 }
 
 // uiArgRole is the role of a function passed to a parameter of a function
@@ -662,7 +663,12 @@ func uiArgRole(fn *types.Func, param *types.Var) role {
 	if _, ok := param.Type().(*types.TypeParam); ok {
 		return roleTracked
 	}
-	if _, ok := param.Type().Underlying().(*types.Signature); !ok {
+	typ := param.Type()
+	if sig := fn.Type().(*types.Signature); sig.Variadic() && param == sig.Params().At(sig.Params().Len()-1) {
+		typ = typ.(*types.Slice).Elem() // Show's otherwise, TabPanels' panels
+	}
+	cb, ok := typ.Underlying().(*types.Signature)
+	if !ok {
 		return roleUnknown
 	}
 	switch {
@@ -688,13 +694,15 @@ func uiArgRole(fn *types.Func, param *types.Var) role {
 		return roleUnknown
 	case recv == "" && name == "Dynamic":
 		return roleDynamic
+	case recv == "" && (name == "DynamicOn" || name == "DynamicOnFunc") && param.Name() == "key":
+		return roleTracked
 	case recv == "" && name == "IsPending":
 		return roleInline // runs tracked as the code around it
 	case recv == "" && (name == "Loading" || name == "Errored"):
 		return roleBuild // fallback and content
 	case recv == "" && name == "Untrack":
 		return roleUntracked
-	case recv == "" && (name == "Spring" || name == "AnimateTo" || name == "AnimateColorTo"):
+	case recv == "" && (name == "Spring" || name == "AnimateTo" || name == "AnimateColorTo" || name == "AnimateLinear"):
 		return roleTracked
 	case name == "MaterialFunc":
 		return roleTracked
@@ -716,11 +724,28 @@ func uiArgRole(fn *types.Func, param *types.Var) role {
 	case name == "Content" && recv == "MenuItem", name == "Measure", name == "AccessText", name == "AccessChildren",
 		name == "Do" || name == "Frame" || name == "FindBar":
 		return roleUnknown
+	case recv != "" && fn.Pkg().Path() != uiPath:
+		// A method of a document or a buffer (richtext's Edit and Format,
+		// the editor's Transact) runs fn at once, as a shader's Fill does.
+		if param.Name() == "fn" {
+			return roleInline
+		}
+		return roleUnknown
 	}
-	if sig := param.Type().Underlying().(*types.Signature); sig.Results().Len() == 0 && buildParams[param.Name()] {
+	if cb.Results().Len() == 0 && buildParams[param.Name()] && !takesMenu(cb) {
 		return roleBuild
 	}
 	return roleUnknown
+}
+
+// takesMenu reports whether a function is given a menu to fill, which it
+// does each time the menu opens.
+func takesMenu(sig *types.Signature) bool {
+	if sig.Params().Len() == 0 {
+		return false
+	}
+	p, ok := sig.Params().At(0).Type().(*types.Pointer)
+	return ok && isUINamed(p) && types.Unalias(p.Elem()).(*types.Named).Obj().Name() == "Menu"
 }
 
 // makesElements reports whether a declared function makes elements: calls
@@ -793,12 +818,14 @@ func (a *analysis) ownView(lit *ast.FuncLit) bool {
 	return false
 }
 
-// makers are the functions of package ui that make elements without
-// returning one.
+// makers are the functions of package ui and its subpackages that make
+// elements without returning one.
 var makers = map[string]bool{
-	"Show": true, "For": true, "Dynamic": true, "Shortcut": true, "Overlay": true, "Dialog": true,
-	"DialogBase": true, "Popover": true, "PopoverBase": true, "AttachTo": true, "TooltipBase": true,
-	"ToastViewportBase": true, "FindBar": true, "Errored": true, "Loading": true, "AlertDialog": true,
+	"Show": true, "For": true, "ForStore": true, "Dynamic": true, "DynamicOn": true, "DynamicOnFunc": true,
+	"Shortcut": true, "Overlay": true, "Dialog": true, "DialogBase": true, "DialogFor": true, "Popover": true,
+	"PopoverBase": true, "PreviewCard": true, "PreviewCardBase": true, "AttachTo": true, "TooltipBase": true,
+	"ToastViewport": true, "ToastViewportBase": true, "FindBar": true, "Errored": true, "Loading": true,
+	"AlertDialog": true, "Drawer": true, "Sheet": true,
 }
 
 // isConstructor reports whether fn makes elements into the current
@@ -812,7 +839,7 @@ func (a *analysis) isConstructor(fn *types.Func) bool {
 	if recv != "" {
 		return (recv == "Router" || recv == "Route") && fn.Name() == "View"
 	}
-	if fn.Pkg().Path() == uiPath && makers[fn.Name()] {
+	if makers[fn.Name()] {
 		return true
 	}
 	sig := fn.Type().(*types.Signature)
@@ -839,8 +866,8 @@ func elementType(t types.Type) bool {
 }
 
 // reactiveMethod classifies a method of a signal, a memo, a reader, a
-// selector or a set (and of the ui types made of them) as a read or a
-// write.
+// store, a selector or a set (and of the ui types made of them) as a read
+// or a write.
 func reactiveMethod(fn *types.Func) (read, write bool) {
 	tn := recvNamed(fn)
 	if tn == nil || tn.Pkg() == nil {
@@ -852,6 +879,8 @@ func reactiveMethod(fn *types.Func) (read, write bool) {
 		switch tn.Name() {
 		case "Signal", "Memo", "Reader":
 			return name == "Get" || name == "Any", name == "Set" || name == "Update" || name == "Notify"
+		case "Store":
+			return name == "Get", name == "Set" || name == "Update"
 		case "Selector":
 			return name == "Is", false
 		case "Set":
@@ -869,7 +898,7 @@ func reactiveMethod(fn *types.Func) (read, write bool) {
 				return true, false
 			}
 		case "Async":
-			return name == "Get" || name == "Any", false
+			return name == "Get" || name == "Any" || name == "Err", false
 		case "Router":
 			return name == "CanGoBack" || name == "CanGoForward" || name == "Path" || name == "Location" || name == "Query" || name == "Title", false
 		}
@@ -966,6 +995,8 @@ func (a *analysis) checkCall(call *ast.CallExpr) {
 				a.report(call.Pos(), "%s reads a signal in a view's body, which runs once: it is read once and never followed; give the property the signal or a function (or use Show, For, Dynamic or Effect), or read it once on purpose with Peek", a.src(call))
 			case roleDraw:
 				a.report(call.Pos(), "%s reads a signal in a Draw function, which does not follow it: read it with Peek and repaint with Element.Repaint from an Effect that reads it", a.src(call))
+			case roleGoroutine:
+				a.report(call.Pos(), "%s reads a signal in a goroutine: signals belong to the main thread, and a read there breaks what follows them; read it before the goroutine starts, or in c.Post", a.src(call))
 			}
 		}
 		if write {
@@ -999,8 +1030,14 @@ func (a *analysis) checkCall(call *ast.CallExpr) {
 	}
 	if fn.Pkg() != nil && fn.Pkg().Path() == "fmt" && fmtReads[fn.Name()] {
 		for _, arg := range call.Args {
-			if reactiveValue(a.info.TypeOf(arg)) && a.context(call, true) == roleBuild {
+			if !reactiveValue(a.info.TypeOf(arg)) {
+				continue
+			}
+			switch a.context(call, true) {
+			case roleBuild:
 				a.report(arg.Pos(), "fmt.%s formats signal %s in a view's body, which runs once: it is read once and never followed; use ui.Textf or a function giving the text", fn.Name(), a.src(arg))
+			case roleGoroutine:
+				a.report(arg.Pos(), "fmt.%s formats signal %s in a goroutine, which reads it there: signals belong to the main thread; read it before the goroutine starts, or in c.Post", fn.Name(), a.src(arg))
 			}
 		}
 		return

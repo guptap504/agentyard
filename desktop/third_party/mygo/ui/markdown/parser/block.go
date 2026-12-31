@@ -1903,13 +1903,15 @@ func (p *blockParser) addTextToContainer(container int) {
 	case cb.Kind == MathBlock && int(cb.parse.startLine) == p.lineNum:
 		// Its opening line, which mathStart took.
 	case cb.Kind == MathBlock && !cb.parse.mathDone:
-		rest := p.ln[p.offset:]
+		off := p.offset
+		rest := p.ln[off:]
 		if cl := cb.parse.mathClose(); true {
 			if j := strings.LastIndex(rest, cl); j >= 0 && strings.Trim(rest[j+len(cl):], " \t") == "" {
 				if strings.Trim(rest[:j], " \t") != "" {
 					p.addLine(container)
 					cb = &d.blocks[container]
-					d.segs[cb.segB-1].end = int32(p.lineStart + p.offset + j)
+					// addLine advances p.offset past a partly consumed tab.
+					d.segs[cb.segB-1].end = int32(p.lineStart + off + j)
 				}
 				cb.parse.mathDone = true
 				cb.End = p.lineStart + len(p.ln)

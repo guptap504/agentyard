@@ -519,6 +519,21 @@ func TestMirrorRandom(t *testing.T) {
 	}
 }
 
+// A row that ends with the styled spacer of a wide character that wrapped
+// keeps its rows apart once another row takes the place of the one the
+// character went on to: its text is not drawn a column early, on that row.
+func TestMirrorSpacer(t *testing.T) {
+	loadLib(t)
+	x := newMirrored(t, 10, 4, Options{})
+	x.src.Feed([]byte("\x1b[4munderline\u6f22\x1b[0m\r\nnext\x1b[2;1H\x1b[M"))
+	f, _ := x.m.Frame()
+	x.dst.Feed(f)
+	want, _, _ := viewportText(x.src)
+	if got, _, _ := viewportText(x.dst); got != want {
+		t.Errorf("mirrored\n%s\nwant\n%s", got, want)
+	}
+}
+
 // The other terminal's rows are marked as the source's are as a shell's
 // prompt (OSC 133), for Alt+click to move the shell's cursor there too:
 // the prompt's first row, the rows its input wraps onto or that a prompt
@@ -706,6 +721,11 @@ func TestHistory(t *testing.T) {
 // that edit from the view, or show it before a synchronized update ends.
 func TestHistoryKeepsPendingOutput(t *testing.T) {
 	loadLib(t)
+	t.Run("History", func(t *testing.T) { testKeepsPendingOutput(t, (*Terminal).History) })
+	t.Run("Snapshot", func(t *testing.T) { testKeepsPendingOutput(t, (*Terminal).Snapshot) })
+}
+
+func testKeepsPendingOutput(t *testing.T, export func(*Terminal) []byte) {
 	for _, held := range []bool{false, true} {
 		term, err := New(Options{Conn: newPipe(), NoBlink: true})
 		if err != nil {
@@ -721,8 +741,8 @@ func TestHistoryKeepsPendingOutput(t *testing.T) {
 			term.Feed([]byte("\x1b[?2026h"))
 		}
 		term.Feed([]byte("\rnew"))
-		if h := term.History(); !bytes.Contains(h, []byte("new")) {
-			t.Fatalf("history missed the edit: %q", h)
+		if out := export(term); !bytes.Contains(out, []byte("new")) {
+			t.Fatalf("the export missed the edit: %q", out)
 		}
 		if held {
 			tt.Frame()
@@ -733,7 +753,7 @@ func TestHistoryKeepsPendingOutput(t *testing.T) {
 		}
 		tt.Frame()
 		if bytes.Equal(tt.Image().Pix, before.Pix) {
-			t.Errorf("the view missed the edit after History (held %v)", held)
+			t.Errorf("the view missed the edit after the export (held %v)", held)
 		}
 	}
 }
@@ -1023,34 +1043,38 @@ func TestMirrorMouseOrder(t *testing.T) {
 		src.Feed([]byte(modes))
 		f, _ := m.Frame()
 		dst.Feed(f)
-		sends := func(term *vt.Terminal) string {
-			var out []string
-			for _, ev := range []struct {
-				pressed bool
-				action  vt.MouseAction
-				button  int
-				x       float32
-			}{
-				{false, vt.MouseMotion, vt.ButtonNone, 5},
-				{false, vt.MousePress, vt.ButtonLeft, 1505},
-				{true, vt.MouseMotion, vt.ButtonLeft, 15},
-				{false, vt.MouseRelease, vt.ButtonLeft, 25},
-			} {
-				e, err := vt.NewMouseEncoder()
-				if err != nil {
-					t.Fatal(err)
-				}
-				e.Sync(term, 3000, 100, 10, 10, 0, 0, ev.pressed)
-				out = append(out, string(e.Encode(ev.action, ev.button, 0, ev.x, 5)))
-				e.Free()
-			}
-			return fmt.Sprintf("%q", out)
-		}
-		if got, want := sends(dst.term), sends(src.term); got != want {
+		if got, want := mouseSends(t, dst.term), mouseSends(t, src.term); got != want {
 			t.Errorf("%q: the other terminal sends %s, want %s", modes, got, want)
 		}
 		m.Close()
 		src.Close()
 		dst.Close()
 	}
+}
+
+// mouseSends returns what a terminal sends of a move, a press far to the
+// right, a drag and a release.
+func mouseSends(t *testing.T, term *vt.Terminal) string {
+	t.Helper()
+	var out []string
+	for _, ev := range []struct {
+		pressed bool
+		action  vt.MouseAction
+		button  int
+		x       float32
+	}{
+		{false, vt.MouseMotion, vt.ButtonNone, 5},
+		{false, vt.MousePress, vt.ButtonLeft, 1505},
+		{true, vt.MouseMotion, vt.ButtonLeft, 15},
+		{false, vt.MouseRelease, vt.ButtonLeft, 25},
+	} {
+		e, err := vt.NewMouseEncoder()
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Sync(term, 3000, 100, 10, 10, 0, 0, ev.pressed)
+		out = append(out, string(e.Encode(ev.action, ev.button, 0, ev.x, 5)))
+		e.Free()
+	}
+	return fmt.Sprintf("%q", out)
 }

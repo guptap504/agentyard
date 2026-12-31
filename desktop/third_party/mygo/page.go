@@ -404,11 +404,16 @@ func nrgba(c platform.Color) color.NRGBA { return color.NRGBA{R: c.R, G: c.G, B:
 
 // PageOptions configure the web page of a window.
 type PageOptions struct {
+	// RuntimeName is the property of window that holds the MyGo runtime.
+	// For example, "desktop" makes it available as window.desktop and leaves
+	// window.mygo to the page. An empty or unavailable name uses "mygo".
+	// The name does not affect which pages may call Go (TrustedOrigins).
+	RuntimeName string
 	// PreloadScript is JavaScript injected into every page before the
-	// page's own scripts, after window.mygo is available.
+	// page's own scripts, after the runtime is available.
 	PreloadScript string
 	// PreloadAllFrames runs PreloadScript in the page's iframes too, of
-	// every origin, as they start; window.mygo isn't there. A browser
+	// every origin, as they start; the runtime isn't there. A browser
 	// sees with it what a player embedded from another site loads.
 	PreloadAllFrames bool
 	// TrustedOrigins lists extra origins, such as "https://example.com",

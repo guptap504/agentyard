@@ -60,11 +60,16 @@ type dragDataObject struct {
 	clipboard bool
 	concealed bool
 	onRelease func()
+	// Promised files set fileData, which renders the contents format. A
+	// nil medium only asks whether it could, for QueryGetData.
+	contents formatEtc
+	fileData func(formatEtc, *stgMedium) uintptr
 }
 type oleDragSource struct {
 	vtbl     *[5]uintptr
 	refs     int32
 	canceled bool
+	dropped  bool // QueryContinueDrag accepted the button release
 	escaped  bool // Escape or CancelDataDrag ended the drag
 }
 type formatEnum struct {
@@ -108,6 +113,9 @@ func initDataSource() {
 			d := dragObjects[this]
 			f := *(*formatEtc)(native(format))
 			*(*stgMedium)(native(medium)) = stgMedium{}
+			if d.fileData != nil && f.Format == d.contents.Format {
+				return d.fileData(f, (*stgMedium)(native(medium)))
+			}
 			if f.Format == cfBitmap && d.providers[cfBitmap] != nil {
 				return d.renderBitmap(f, (*stgMedium)(native(medium)))
 			}
@@ -134,32 +142,34 @@ func initDataSource() {
 				d.err = err
 				return eFail
 			}
-			if f.Tymed&tymedStream != 0 {
-				stream := memStream(b)
-				if stream == 0 {
+			if f.Tymed&tymedHGlobal != 0 {
+				h := dataGlobal(b)
+				if h == 0 {
 					return eFail
 				}
-				// IDataObject::GetData transfers bytes from zero through the
-				// stream's current position. OLE uses that position as the
-				// length when rendering a stream onto the Win32 clipboard.
-				if failed(comCall(stream, 5, 0, 2, 0)) { // IStream::Seek(0, STREAM_SEEK_END)
-					release(stream)
-					return eFail
-				}
-				*(*stgMedium)(native(medium)) = stgMedium{Tymed: tymedStream, Handle: stream}
+				*(*stgMedium)(native(medium)) = stgMedium{Tymed: tymedHGlobal, Handle: h}
 				return sOK
 			}
-			h := dataGlobal(b)
-			if h == 0 {
+			stream := memStream(b)
+			if stream == 0 {
 				return eFail
 			}
-			*(*stgMedium)(native(medium)) = stgMedium{Tymed: tymedHGlobal, Handle: h}
+			// IDataObject::GetData transfers bytes from zero through the
+			// stream's current position.
+			if failed(comCall(stream, 5, 0, 2, 0)) { // IStream::Seek(0, STREAM_SEEK_END)
+				release(stream)
+				return eFail
+			}
+			*(*stgMedium)(native(medium)) = stgMedium{Tymed: tymedStream, Handle: stream}
 			return sOK
 		}),
 		notImpl,
 		syscall.NewCallback(func(this, format uintptr) uintptr {
 			d := dragObjects[this]
 			f := *(*formatEtc)(native(format))
+			if d.fileData != nil && f.Format == d.contents.Format {
+				return d.fileData(f, nil)
+			}
 			if f.Format == cfBitmap && d.providers[cfBitmap] != nil {
 				if bitmapFormat(f) {
 					return sOK
@@ -203,15 +213,22 @@ func initDataSource() {
 			if direction != 1 {
 				return eNotImpl
 			}
+			d := dragObjects[this]
 			var formats []formatEtc
-			for _, f := range dragObjects[this].formats {
+			for _, f := range d.formats {
 				format := nativeFormat(f)
-				if provider := dragObjects[this].providers[f]; provider != nil && f == cfBitmap {
+				if provider := d.providers[f]; provider != nil && f == cfBitmap {
 					format.Tymed = tymedGDI
-				} else if provider != nil {
+				} else if provider != nil && !d.clipboard {
+					// Clipboard formats advertise HGLOBAL alone so OLE records
+					// memory handles (not streams) in Ole Private Data and apps
+					// like WPS Writer paste CF_HTML and text cleanly.
 					format.Tymed |= tymedStream
 				}
 				formats = append(formats, format)
+			}
+			if d.fileData != nil {
+				formats = append(formats, d.contents)
 			}
 			*(*uintptr)(native(out)) = newFormatEnum(formats, 0)
 			return sOK
@@ -236,6 +253,7 @@ func initDataSource() {
 				return dragDropCancel
 			}
 			if keys&1 == 0 {
+				dragSources[this].dropped = true
 				return dragDropDrop
 			}
 			return sOK
@@ -449,12 +467,14 @@ func setTransferProviders(d *dragDataObject, data transfer.Data, session string)
 func (s *surface) SetDropFormats([]transfer.Format) {} // OLE enumerates the offered IDataObject.
 func (s *surface) StartDataDrag(r platform.DragRequest) {
 	dropOnce.Do(initDropTarget)
-	data := newDragData(r)
-	source := &oleDragSource{vtbl: &dragSourceVtbl, refs: 1}
+	s.runDataDrag(r, newDragData(r), &oleDragSource{})
+}
+
+func (s *surface) runDataDrag(r platform.DragRequest, data uintptr, source *oleDragSource) {
+	source.vtbl, source.refs = &dragSourceVtbl, 1
 	p := uintptr(unsafe.Pointer(source))
 	dragSources[p] = source
 	s.dragSource = source
-	defer func() { s.dragSource = nil; release(p); release(data) }()
 	if len(r.Preview) > 0 {
 		s.dragImage(r, data)
 	}
@@ -465,6 +485,7 @@ func (s *surface) StartDataDrag(r platform.DragRequest) {
 	end := screen{}.CursorPoint()
 	result := transfer.Result{Operation: transfer.Operation(effect) & (transfer.Copy | transfer.Move), Point: image.Point{X: end.X, Y: end.Y}}
 	if hr != dragDropDrop {
+		source.dropped = false
 		result.Operation = transfer.None
 		result.Canceled = hr == dragDropCancel || hr == sOK
 		result.Escaped = result.Canceled && source.escaped
@@ -475,6 +496,12 @@ func (s *surface) StartDataDrag(r platform.DragRequest) {
 	if err := dragObjects[data].err; err != nil {
 		result.Operation, result.Canceled, result.Escaped, result.Err = transfer.None, false, false, err
 	}
+	// Done can start another drag in a nested event loop.
+	if s.dragSource == source {
+		s.dragSource = nil
+	}
+	release(p)
+	release(data)
 	r.Done(result)
 }
 func (s *surface) CancelDataDrag() {

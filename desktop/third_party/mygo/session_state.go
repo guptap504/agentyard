@@ -50,6 +50,9 @@ func (p *Page) SessionState() ([]byte, error) {
 // loadPage loads the first page of a new window or web view: the one of
 // its options' session state, else url. Main thread only.
 func (w *Window) loadPage(state []byte, url string) error {
+	if w.native == nil {
+		return errDestroyed
+	}
 	if state != nil {
 		goos, u, native, ok := decodeSessionState(state)
 		if ok && goos == runtime.GOOS && len(native) > 0 && w.native.RestoreSessionState(native) {

@@ -22,21 +22,31 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
         // Over the window the user is in, which an iPad may have several of.
         let active = UIApplication.shared.connectedScenes.lazy
             .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }
+            .first { $0.session.role == .windowApplication && $0.activationState == .foregroundActive }
         var vc: UIViewController = active?.keyWindow?.rootViewController ?? root
         while let p = vc.presentedViewController { vc = p }
         return vc
     }
 
-    /// Presents over what shows, once what shows stops going away: UIKit only
-    /// logs a presentation it refuses, whose answer would never come.
-    func present(_ vc: UIViewController, tries: Int = 20, then done: (() -> Void)? = nil) {
+    /// Whether a presentation is on its way. A picker drawn by another process
+    /// is nobody's presentedViewController until that process is ready, which
+    /// may take seconds.
+    private(set) var presenting = false
+
+    /// Presents over what shows, once what shows stops coming or going (ten
+    /// seconds at most): UIKit only logs a presentation it refuses, whose
+    /// answer would never come.
+    func present(_ vc: UIViewController, tries: Int = 200, then done: (() -> Void)? = nil) {
         let top = presenter
-        if (top.isBeingDismissed || top.isBeingPresented) && tries > 0 {
+        if (presenting || top.isBeingDismissed || top.isBeingPresented) && tries > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.present(vc, tries: tries - 1, then: done) }
             return
         }
-        top.present(vc, animated: true, completion: done)
+        presenting = top.viewIfLoaded?.window != nil // or UIKit refuses it
+        top.present(vc, animated: true) {
+            self.presenting = false
+            done?()
+        }
     }
 
     func timeZone() -> TimeZoneReply {
@@ -83,7 +93,20 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
         r.reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
         r.increaseContrast = UIAccessibility.isDarkerSystemColorsEnabled
         r.textScale = Double(UIFontMetrics.default.scaledValue(for: 17) / 17)
+        r.touchscreen = true
+        r.mouse = pointerSeen
         return r
+    }
+
+    /// Whether a mouse, a trackpad or a pen hovered over native UI since the
+    /// app started. UIKit does not say whether one is connected, and
+    /// GameController, which knows of mice, would load in every app.
+    private var pointerSeen = false
+
+    func sawPointer() {
+        if pointerSeen { return }
+        pointerSeen = true
+        Go.send(Event.themeChanged())
     }
 
     func setAppearance(_ c: SetAppearanceCall) {
@@ -296,7 +319,10 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
     }
 
     func openFiles(_ c: OpenFilesCall) {
-        var types: [UTType] = c.extensions.compactMap { UTType(filenameExtension: $0) }
+        // UTType knows no wildcards.
+        let kinds: [String: UTType] = ["image/*": .image, "audio/*": .audio, "video/*": .movie, "text/*": .text, "font/*": .font]
+        var types = c.extensions.compactMap { UTType(filenameExtension: $0) }
+        types += c.mimeTypes.compactMap { kinds[$0] ?? UTType(mimeType: $0) }
         if c.directories { types = [.folder] } else if types.isEmpty { types = [.item] }
         let p = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: !c.directories)
         p.allowsMultipleSelection = c.multiple
@@ -332,6 +358,13 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
             r.text = pb.string ?? ""
             r.ok = true
         }
+        return r
+    }
+
+    func clipboardHolds() -> ClipboardHoldsReply {
+        var r = ClipboardHoldsReply()
+        r.text = UIPasteboard.general.hasStrings
+        r.image = UIPasteboard.general.hasImages
         return r
     }
 
@@ -484,10 +517,92 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
                 }
             }
             let id = c.notificationID.isEmpty ? UUID().uuidString : c.notificationID
-            center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
-                Go.send(Event.notifyDone(req: c.req, error: error?.localizedDescription ?? ""))
+            self.withCategory(of: c) { category in
+                if let category { content.categoryIdentifier = category }
+                center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+                    Go.send(Event.notifyDone(req: c.req, error: error?.localizedDescription ?? ""))
+                }
             }
         }
+    }
+
+    // A notification's actions are the actions of its category, which the
+    // app registers with the notification center before it adds the
+    // notification. MyGo makes a category of each set of actions, named
+    // for a hash of them as on macOS, and registers it the first time a
+    // notification of the run has the set. setNotificationCategories
+    // replaces all of the app's categories, so it is given those
+    // registered before, by MyGo, by an earlier run or by a plugin,
+    // together with MyGo's.
+
+    /// MyGo's categories of the run, by identifier; categoryQueue's alone,
+    /// which is suspended while it registers them.
+    private var categories: [String: UNNotificationCategory] = [:]
+    private let categoryQueue = DispatchQueue(label: "dev.mygo.notification-categories")
+
+    /// Calls then with the identifier of the category of c's actions once
+    /// it is registered, nil without actions, on a queue of its own.
+    private func withCategory(of c: NotifyCall, then: @escaping (String?) -> Void) {
+        if c.actionIDs.isEmpty {
+            then(nil)
+            return
+        }
+        let ident = Host.categoryIdentifier(c)
+        categoryQueue.async {
+            if self.categories[ident] != nil {
+                then(ident)
+                return
+            }
+            let actions = c.actionIDs.indices.map { i in
+                UNNotificationAction(identifier: c.actionIDs[i], title: i < c.actionTitles.count ? c.actionTitles[i] : c.actionIDs[i],
+                                     options: Host.actionOptions(c, i))
+            }
+            self.categories[ident] = UNNotificationCategory(identifier: ident, actions: actions, intentIdentifiers: [], options: [])
+            let ours = Array(self.categories.values)
+            // Nothing else runs on the queue until the center has them:
+            // asking for the categories after setting them waits for
+            // that, as a notification added before would show without
+            // its buttons.
+            self.categoryQueue.suspend()
+            let center = UNUserNotificationCenter.current()
+            center.getNotificationCategories { have in
+                var set = have.filter { c in !ours.contains { $0.identifier == c.identifier } }
+                set.formUnion(ours)
+                center.setNotificationCategories(set)
+                center.getNotificationCategories { _ in
+                    self.categoryQueue.resume()
+                    then(ident)
+                }
+            }
+        }
+    }
+
+    /// The UNNotificationActionOptions of c's action i.
+    private static func actionOptions(_ c: NotifyCall, _ i: Int) -> UNNotificationActionOptions {
+        var opts: UNNotificationActionOptions = []
+        if i < c.actionForeground.count, c.actionForeground[i] { opts.insert(.foreground) }
+        if i < c.actionDestructive.count, c.actionDestructive[i] { opts.insert(.destructive) }
+        return opts
+    }
+
+    /// The identifier of the category of c's actions, macOS's for the same
+    /// set (internal/darwin's categoryIdentifier): a 64-bit FNV-1a hash of
+    /// each action's ID, title and options, in base 36.
+    private static func categoryIdentifier(_ c: NotifyCall) -> String {
+        var h: UInt64 = 0xcbf2_9ce4_8422_2325
+        func add<S: Sequence>(_ bytes: S) where S.Element == UInt8 {
+            for b in bytes {
+                h ^= UInt64(b)
+                h = h &* 0x0000_0100_0000_01b3
+            }
+        }
+        for i in c.actionIDs.indices {
+            add(c.actionIDs[i].utf8)
+            add([0])
+            add((i < c.actionTitles.count ? c.actionTitles[i] : c.actionIDs[i]).utf8)
+            add([0, UInt8(truncatingIfNeeded: actionOptions(c, i).rawValue)])
+        }
+        return "mygo.actions." + String(h, radix: 36)
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification,
@@ -521,14 +636,46 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish(true) }
     }
 
+    /// Completion handlers of didReceiveNotificationResponse waiting for Go's
+    /// NotificationAction listeners to run (main thread only).
+    private var nextActionReq = 1
+    private var actionDone: [Int: () -> Void] = [:]
+
+    func notificationActionDone(_ c: NotificationActionDoneCall) {
+        actionDone.removeValue(forKey: c.req)?()
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         let n = response.notification
         if n.request.trigger is UNPushNotificationTrigger {
             PluginHost.applicationEvent(.pushOpened(n.request.content.userInfo))
         }
-        Go.send(Event.notificationClicked(notificationID: n.request.identifier))
-        done()
+        let id = n.request.identifier
+        switch response.actionIdentifier {
+        case UNNotificationDefaultActionIdentifier:
+            Go.send(Event.notificationClicked(notificationID: id))
+            done()
+        case UNNotificationDismissActionIdentifier:
+            done()
+        default:
+            // One of the notification's actions. The system removes the
+            // notification as a rule; make sure. Hold done until Go's
+            // listeners ran (and any Power.KeepRunning call reached the UI
+            // thread ahead of NotificationActionDone), so iOS does not
+            // suspend a background-launched app before they run.
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+            let deliver = {
+                let req = self.nextActionReq
+                self.nextActionReq += 1
+                self.actionDone[req] = done
+                Go.send(Event.notificationAction(req: req, notificationID: id, action: response.actionIdentifier))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 25) {
+                    self.actionDone.removeValue(forKey: req)?()
+                }
+            }
+            if Thread.isMainThread { deliver() } else { DispatchQueue.main.async(execute: deliver) }
+        }
     }
 
     func removeNotification(_ c: RemoveNotificationCall) {
@@ -716,21 +863,7 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
     }
 
     func setBarItems(_ c: SetBarItemsCall) {
-        guard let w = windows[c.id] else { return }
-        var items: [UIBarButtonItem] = []
-        for (i, title) in c.titles.enumerated() {
-            let id = c.id
-            let action = UIAction(title: title) { _ in Go.send(Event.barItemClicked(id: id, index: i)) }
-            var image = c.symbols[i].isEmpty ? nil : UIImage(systemName: c.symbols[i])
-            if image == nil, let d = Data(base64Encoded: c.icons[i]), !d.isEmpty {
-                image = UIImage(data: d, scale: 3)?.withRenderingMode(.alwaysTemplate)
-            }
-            let item = UIBarButtonItem(primaryAction: action)
-            item.image = image
-            item.accessibilityLabel = title
-            items.append(item)
-        }
-        Navigation.shared.controller(w).navigationItem.rightBarButtonItems = items.reversed()
+        if let w = windows[c.id] { Navigation.shared.setBarItems(w, c) }
     }
 
     func pluginCall(_ c: PluginCallCall) { PluginHost.call(c) }
@@ -782,8 +915,15 @@ final class Host: NSObject, HostCalls, UNUserNotificationCenterDelegate, UIDocum
     func setFrameRate(_ c: SetFrameRateCall) { surface(c.id)?.setFrameRate(c.fps) }
     func setTextInput(_ c: SetTextInputCall) { surface(c.id)?.setTextInput(c) }
     func setCursor(_ c: SetCursorCall) { surface(c.id)?.setCursor(c.cursor) }
-    func accessibilityChanged(_ c: AccessibilityChangedCall) { surface(c.id)?.accessibilityChanged(focus: c.focus) }
-    func announce(_ c: AnnounceCall) { UIAccessibility.post(notification: .announcement, argument: c.text) }
+    func accessibilityChanged(_ c: AccessibilityChangedCall) { surface(c.id)?.accessibilityChanged(c) }
+    func announce(_ c: AnnounceCall) {
+        // VoiceOver reads one of a low priority after what it is reading,
+        // and one of a high priority at once, which nothing after it cuts
+        // short. One of neither cuts short what it is reading.
+        let priority: UIAccessibilityPriority = c.interrupt ? .high : .low
+        UIAccessibility.post(notification: .announcement,
+                             argument: NSAttributedString(string: c.text, attributes: [.accessibilitySpeechAnnouncementPriority: priority]))
+    }
     func showMenu(_ c: ShowMenuCall) { surface(c.id)?.showMenu(c) }
     func hideMenu(_ c: HideMenuCall) { surface(c.id)?.hideMenu() }
     // iOS's back is the swipe from the edge the content handles itself.

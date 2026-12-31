@@ -169,14 +169,6 @@ type ViewSurface interface {
 	EmbedView(view uintptr) (WebView, error)
 }
 
-// KeyboardSurface is a Surface that takes the keyboard back from a web view
-// under it (agentyard), as the content moves the focus out of the page.
-type KeyboardSurface interface {
-	// TakeKeyboard gives the surface the keyboard if a web view under it
-	// has it, and reports whether one had.
-	TakeKeyboard() bool
-}
-
 // GlassSurface is a Surface that draws the system's glass under its
 // content, as macOS 26's NSGlassEffectView does, where the content leaves a
 // hole.
@@ -734,9 +726,9 @@ const (
 	// from the TouchDown to the TouchUp or TouchCancel; it may be used
 	// again after. They come besides the pointer events a backend makes of
 	// the fingers (taps, scrolls, pinches), which they leave as they are:
-	// the content tracks them only for elements that ask (ui.Element.Touches).
-	// Windows (WM_POINTER), Linux (GDK's touch sequences) and browsers
-	// (Pointer Events of pointerType touch) send them; macOS has no
+	// the content tracks them only for elements that ask (ui.Element.OnTouch).
+	// Windows (WM_POINTER), Linux (GDK's touch sequences), browsers (Pointer
+	// Events of pointerType touch), iOS and Android send them; macOS has no
 	// touchscreen, and a trackpad's fingers are not points on the screen.
 	TouchDown
 	TouchMove
@@ -757,11 +749,6 @@ const (
 	// than an enclosing native sheet: WindowHandler.SurfaceEvent reports
 	// it, and changes nothing.
 	SurfaceScrollsAt
-	// KeyComes and KeyGoes report a key, by Key, PhysicalKey, Code, Mods
-	// and Repeat, before the input method sees it, which may keep it from
-	// the content (Linux). (agentyard)
-	KeyComes
-	KeyGoes
 )
 
 // EditCommands are the menu roles of edit commands, which native UI takes as
@@ -799,8 +786,11 @@ type SurfaceEvent struct {
 	// Pointer Events' pointerType, and Pressure how hard a pen or a finger
 	// presses, from 0 to 1, where the device tells: 0 where it does not,
 	// as a mouse, which the content takes for Pointer Events' default.
-	Pointer  PointerKind
-	Pressure float64
+	// PressureKnown reports that Pressure is a real reading, including 0,
+	// so an in-contact zero is preserved instead of becoming 0.5.
+	Pointer       PointerKind
+	Pressure      float64
+	PressureKnown bool
 	// Time is the pointer sample's timestamp in milliseconds of the
 	// platform's monotonic clock, including fractional milliseconds,
 	// or 0 where unavailable. It is not a wall-clock timestamp.
@@ -834,9 +824,6 @@ type SurfaceEvent struct {
 	Handled *bool
 	Text    string
 	Caret   int
-	// DeadKey marks a TextComposition of no text that tells of a dead key
-	// (Windows): a terminal's, which sends no key for it (agentyard).
-	DeadKey bool
 	// Replace makes TextInput replace, and TextComposition compose over,
 	// the runes From to To of the last TextInputState.Text, instead of the
 	// selection.
@@ -1066,6 +1053,44 @@ var scancodeKeys = map[uint16]Key{
 // (the X keycode less 8) or Windows's XT set 1 code without the extended
 // flag.
 func KeyForScancode(code uint16) Key { return scancodeKeys[code] }
+
+// KeyForCode returns the key at code's position on an ANSI US keyboard,
+// whatever the layout types, as KeyForScancode does.
+func KeyForCode(code KeyCode) Key {
+	switch {
+	case code >= CodeKeyA && code <= CodeKeyZ:
+		return KeyA + Key(code-CodeKeyA)
+	case code >= CodeDigit1 && code <= CodeDigit9:
+		return Key1 + Key(code-CodeDigit1)
+	}
+	switch code {
+	case CodeDigit0:
+		return Key0
+	case CodeMinus:
+		return KeyMinus
+	case CodeEqual:
+		return KeyEqual
+	case CodeBracketLeft:
+		return KeyBracketLeft
+	case CodeBracketRight:
+		return KeyBracketRight
+	case CodeBackslash:
+		return KeyBackslash
+	case CodeSemicolon:
+		return KeySemicolon
+	case CodeQuote:
+		return KeyQuote
+	case CodeBackquote:
+		return KeyBackquote
+	case CodeComma:
+		return KeyComma
+	case CodePeriod:
+		return KeyPeriod
+	case CodeSlash:
+		return KeySlash
+	}
+	return KeyUnknown
+}
 
 // KeyByPosition reports whether a key press whose layout key is key may
 // stand for its physical key: only when the layout types no US key, and a

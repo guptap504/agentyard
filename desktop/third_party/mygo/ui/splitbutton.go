@@ -25,12 +25,12 @@ type SplitButtonParts struct {
 
 // splitLooks are the looks of split buttons, under the app's: the
 // group's, the segments', the line's between them and the arrow's ink,
-// plain and primary; faded, a primary one's segments in a window whose
-// accent fades (accentFaded), their border inside their padding, as
-// PrimaryButton's.
+// plain and primary. Primary segments take the group's 1 DIP outer border
+// into their outer padding so a primary split button matches SplitButton
+// and Button in active and inactive windows alike.
 type splitLooks struct {
 	group, primary, segment, primarySegment, line, primaryLine style.Attr
-	arrow, ink, primaryInk, fadedButton, fadedArrow            style.Attr
+	arrow, primaryArrow, ink, primaryInk                       style.Attr
 }
 
 var splitLooksMade *splitLooks
@@ -54,15 +54,15 @@ func splitLooksOf() *splitLooks {
 				style.Background(style.Palette.Accent), style.BorderWidth(0), style.TextColor(style.Palette.AccentText)),
 			segment: segment,
 			primarySegment: style.Of(segment,
+				style.PaddingY(buttonPadY+1), style.PaddingStart(buttonPadX+1), style.PaddingEnd(buttonPadX),
 				style.Hover(style.Background(style.Palette.AccentHover)),
 				style.Pressed(style.Background(style.Palette.AccentPressed))),
-			line:        style.Of(style.Width(1), style.NoShrink(true), style.Background(style.Palette.Border)),
-			primaryLine: style.Of(style.Width(1), style.NoShrink(true), style.Background(style.Palette.AccentText.Alpha(0.35))),
-			arrow:       style.Padding(6, 8),
-			ink:         style.TextColor(style.Palette.TextMuted),
-			primaryInk:  style.TextColor(style.Palette.AccentText),
-			fadedButton: style.Of(style.PaddingY(5), style.PaddingStart(13), style.PaddingEnd(14)),
-			fadedArrow:  style.Of(style.PaddingY(5), style.PaddingStart(8), style.PaddingEnd(7)),
+			line:         style.Of(style.Width(1), style.NoShrink(true), style.Background(style.Palette.Border)),
+			primaryLine:  style.Of(style.Width(1), style.NoShrink(true), style.Background(style.Palette.AccentText.Alpha(0.35))),
+			arrow:        style.Padding(buttonPadY, 8),
+			primaryArrow: style.Of(style.PaddingY(buttonPadY+1), style.PaddingStart(8), style.PaddingEnd(9)),
+			ink:          style.TextColor(style.Palette.TextMuted),
+			primaryInk:   style.TextColor(style.Palette.AccentText),
 		}
 	})
 }
@@ -111,9 +111,9 @@ func PrimarySplitButton(label string) SplitButtonParts {
 func splitButton(c *Context, label string, primary bool) SplitButtonParts {
 	e := c.e
 	l := splitLooksOf()
-	group, segment, line := l.group, l.segment, l.line
+	group, segment, line, arrowStyle := l.group, l.segment, l.line, l.arrow
 	if primary {
-		group, segment, line = l.primary, l.primarySegment, l.primaryLine
+		group, segment, line, arrowStyle = l.primary, l.primarySegment, l.primaryLine, l.primaryArrow
 	}
 	ink := l.ink
 	if primary {
@@ -133,7 +133,7 @@ func splitButton(c *Context, label string, primary bool) SplitButtonParts {
 		p.Button = c.add(kindBox).baseStyle(segment, lead).Focusable().Role(RoleButton).Label(label)
 		p.Button.Children(func() { Text(label) })
 		mid = c.add(kindBox).baseStyle(line)
-		p.Arrow = c.add(kindBox).baseStyle(segment, l.arrow, trail).Focusable().Role(RoleButton).
+		p.Arrow = c.add(kindBox).baseStyle(segment, arrowStyle, trail).Focusable().Role(RoleButton).
 			Label(l10n.MoreOptions)
 		p.Arrow.Children(func() { icon = splitArrow(c).baseStyle(splitArrowStyle.get(), ink) })
 	})
@@ -143,16 +143,16 @@ func splitButton(c *Context, label string, primary bool) SplitButtonParts {
 		accentFaded(c, id, func(off bool) {
 			if off {
 				g.baseStyle(l.group)
-				p.Button.baseStyle(l.segment, fadedLead, l.fadedButton)
+				p.Button.baseStyle(l.segment, fadedLead)
 				mid.baseStyle(l.line)
-				p.Arrow.baseStyle(l.segment, fadedTrail, l.fadedArrow)
+				p.Arrow.baseStyle(l.segment, l.arrow, fadedTrail)
 				icon.baseStyle(splitArrowStyle.get(), l.ink)
 				return
 			}
 			g.baseStyle(group)
 			p.Button.baseStyle(segment, lead)
 			mid.baseStyle(line)
-			p.Arrow.baseStyle(segment, l.arrow, trail)
+			p.Arrow.baseStyle(segment, arrowStyle, trail)
 			icon.baseStyle(splitArrowStyle.get(), ink)
 		})
 	}
@@ -163,8 +163,8 @@ func splitButton(c *Context, label string, primary bool) SplitButtonParts {
 		if k.Key != KeyDown || k.Mods != Alt {
 			return false
 		}
-		if x := e.ext[arrow]; x != nil && x.onKey != nil && e.n(arrow).flags&(flagDisabled|flagRemoved) == 0 {
-			return x.onKey(KeyEvent{Key: KeyDown})
+		if x := e.ext[arrow]; x != nil && x.more.onKey != nil && e.n(arrow).flags&(flagDisabled|flagRemoved) == 0 {
+			return x.more.onKey(KeyEvent{Key: KeyDown})
 		}
 		return false
 	})

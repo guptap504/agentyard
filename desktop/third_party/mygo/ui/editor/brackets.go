@@ -219,7 +219,7 @@ func (v *view) lineTokens(i int, s string) []Token {
 	// The default highlighter's lines starting in code without the
 	// characters starting strings and comments are all code.
 	if th, ok := v.hl.(*tokenHighlighter); ok {
-		if state, _ := th.stateOf(i); state == 0 && !strings.ContainsAny(s, "\"'`/#*-<%;") {
+		if state, _ := th.stateOf(i); state == 0 && !strings.ContainsAny(s, "\"'`/#*-<%;[\\") {
 			return nil
 		}
 	}

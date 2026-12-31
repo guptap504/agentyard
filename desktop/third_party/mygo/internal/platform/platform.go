@@ -246,6 +246,9 @@ type ExitBackend interface {
 // AppOptions configures Backend.Init.
 type AppOptions struct {
 	Name string
+	// Slug names the app's files, among them its desktop entry, "" for an
+	// app the CLI did not build. Only meaningful on Linux.
+	Slug string
 	// ActivationPolicy is "regular" (default), "accessory" or "prohibited".
 	// Only meaningful on macOS.
 	ActivationPolicy string
@@ -298,6 +301,10 @@ type AppHandler interface {
 	// for apps has for one, as it writes them, "" when it bound none.
 	HotkeyBound(id int, keys string)
 	NotificationClicked(id string)
+	// NotificationAction reports the user's tap of an action of the
+	// notification with id; the notification is gone, removed by the
+	// system or by the backend.
+	NotificationAction(id, action string)
 	// MediaCommand reports a media key or a remote command for what
 	// NowPlaying shows; position is where MediaSeek asks to go.
 	MediaCommand(cmd MediaCommand, position time.Duration)
@@ -386,9 +393,10 @@ type AppController interface {
 	IsURLSchemeRegistered(scheme, id, name string) bool
 	// SetOpenAtLogin makes the app start at login, passing arg where the
 	// start command takes arguments; OpenedAtLogin reports whether the
-	// system started it so without one (macOS login items).
-	SetOpenAtLogin(open bool, id, name, arg string) error
-	OpenAtLogin(id, name, arg string) bool
+	// system started it so without one (macOS login items). slug is the
+	// Linux desktop entry name linked into packaged builds ("" elsewhere).
+	SetOpenAtLogin(open bool, id, slug, name, arg string) error
+	OpenAtLogin(id, slug, name, arg string) bool
 	OpenedAtLogin() bool
 	// Package describes the application bundle the process runs from; ok
 	// is false for a plain executable (e.g. `go run`). Safe to call from
@@ -1135,6 +1143,8 @@ type WindowHandler interface {
 	// PermissionRequested asks whether the page at origin may use kinds:
 	// "camera", "microphone", "geolocation" or "notifications".
 	PermissionRequested(kinds []string, origin string) bool
+	// Trusts reports whether the page at origin is the app's own.
+	Trusts(origin string) bool
 	// AuthRequested answers an HTTP authentication challenge of the page,
 	// or of what it loads.
 	AuthRequested(req AuthRequest) AuthResponse
@@ -1212,7 +1222,12 @@ type NewWindowRequest struct {
 // SchemeRequest is a request for a custom protocol.
 type SchemeRequest struct {
 	BodyReservation SchemeBodyReservation
-	RejectStatus    int // Nonzero when the native request body could not be accepted.
+	// BodyUncounted is set when a backend left a BytesBody uncounted against
+	// SchemeBodyLimits (darwin for POSTs to the bridge's IPC path while
+	// BridgeFetch is active), so the core counts it if it is not a bridge
+	// message.
+	BodyUncounted bool
+	RejectStatus  int // Nonzero when the native request body could not be accepted.
 	// Context is cancelled when the webview no longer needs the response.
 	Context context.Context
 	Method  string
@@ -1257,6 +1272,22 @@ func (r *SchemeRequest) BodyBytes() ([]byte, bool) {
 		return nil, false
 	}
 	return bb.b, true
+}
+
+// CountBody counts a body held in memory against the limits on request
+// bodies if the backend left it uncounted (BodyUncounted), as darwin does
+// for POSTs to the bridge's path while BridgeFetch is active, and returns
+// the status to refuse it with, or 0.
+func (r *SchemeRequest) CountBody() int {
+	if !r.BodyUncounted {
+		return 0
+	}
+	r.BodyUncounted = false
+	b, ok := r.BodyBytes()
+	if !ok || r.BodyReservation.size != 0 {
+		return 0
+	}
+	return r.BodyReservation.Reserve(int64(len(b)))
 }
 
 func (*bytesBody) Close() error { return nil }
@@ -1324,6 +1355,9 @@ const (
 // native item was built from.
 type MenuItem struct {
 	ID             int
+	// Key is the application's MenuItem.ID when set, used to match items
+	// across menu updates without replacing the native items.
+	Key            string
 	Type           MenuItemType
 	Label          string
 	Subtitle       string
@@ -1779,6 +1813,8 @@ type Secrets interface {
 type TrayHandler interface {
 	Clicked()
 	RightClicked()
+	// MenuWillOpen is called just before the tray's menu is shown.
+	MenuWillOpen()
 	// AppearanceChanged tells that the bar the icon shows on turned dark
 	// or light.
 	AppearanceChanged()
@@ -1852,6 +1888,17 @@ type Notification struct {
 	// it gives one.
 	Image  []byte
 	Sender *NotificationSender
+	// Actions are the notification's buttons, at most 3, each with an ID
+	// and Title of its own (the core checks them).
+	Actions []NotificationAction
+}
+
+// NotificationAction is a button on a notification
+// (mygo.NotificationAction).
+type NotificationAction struct {
+	ID, Title   string
+	Foreground  bool
+	Destructive bool
 }
 
 // NotificationLevel is how much a notification interrupts the user, in

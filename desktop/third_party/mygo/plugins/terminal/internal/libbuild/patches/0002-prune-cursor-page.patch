@@ -1,0 +1,203 @@
+From 65ff54c67df3d55e3ebf4dd31c7afa93c4cfb922 Mon Sep 17 00:00:00 2001
+From: Mitchell Hashimoto <m@mitchellh.com>
+Date: Tue, 13 Oct 2026 13:11:24 -0700
+Subject: [PATCH] terminal: fix use-after-free when scrollback prunes the
+ cursor page
+
+On a one row screen, a line feed at the bottom could free the page the
+cursor was on while the cursor still pointed into it. `PageList.grow`
+enforces the scrollback line limit right after adding the new row, and
+with only one row the old cursor row is already history at that point,
+so its page can be pruned before `cursorDownScroll` moves the cursor.
+The tracked cursor pin moved to the new page, but `cursorDownScroll`
+then took its same-page fast path and marked the cached `page_row`
+dirty, writing into freed memory. The cursor style and hyperlink IDs
+also still referred to the pruned page.
+
+Terminal output alone can trigger this when a scrollback line limit is
+set. For example, reflowing a long hyperlinked line wider can produce a
+page that holds more rows than the limit allows, and filling it with
+line feeds frees it.
+
+Debug builds segfault in `cursorMarkDirty` and release builds write to
+freed memory.
+
+Even without the crash, the next print would use style and hyperlink IDs
+that don't exist on the new page. Larger screens aren't affected because
+the old cursor row is still in the active area after growing, and pruning
+stops at the page containing the active top. Ghostty itself would need
+`scrollback-limit-lines` set and a surface that is one row tall.
+
+Fix this by rebuilding the cursor state on the new page when its page is
+pruned, without touching the old page. `Screen.increaseCapacity` already
+does this when it replaces the cursor page, so its logic moves into a
+shared `cursorPageReplaced` helper. This also clears the garbage flag
+that pruning sets on the cursor pin, since the pin now points exactly
+where the cursor belongs.
+
+Found by a reporter fuzzing libghostty-vt.
+---
+ src/terminal/Screen.zig   | 52 ++++++++++++++++++++++++++++++---------
+ src/terminal/Terminal.zig | 43 ++++++++++++++++++++++++++++++++
+ 2 files changed, 84 insertions(+), 11 deletions(-)
+
+diff --git a/src/terminal/Screen.zig b/src/terminal/Screen.zig
+index 1364a4ee0ff..820455e642d 100644
+--- a/src/terminal/Screen.zig
++++ b/src/terminal/Screen.zig
+@@ -659,7 +659,23 @@ pub fn increaseCapacity(
+     // capacity below it will be short the ref count on our
+     // current style and hyperlink, so we need to init those.
+     const new_node = try self.pages.increaseCapacity(node, adjustment);
+-    const new_page: *Page = new_node.page();
++    assert(self.cursor.page_pin.node == new_node);
++    self.cursorPageReplaced();
++
++    return new_node;
++}
++
++/// Rebuild the cursor state that lives in page memory after the page the
++/// cursor was on has been destroyed and PageList moved the tracked cursor
++/// pin onto another page. This happens when increaseCapacity replaces the
++/// cursor page or when scrollback pruning removes it.
++///
++/// The cursor style and hyperlink IDs, as well as the cached row and cell
++/// pointers, all refer to the destroyed page, so this never touches it.
++/// The style and hyperlink are added to the page the pin now points to and
++/// then the cursor is reloaded.
++fn cursorPageReplaced(self: *Screen) void {
++    const new_page: *Page = self.cursor.page_pin.node.page();
+ 
+     // Re-add the style, if the page somehow doesn't have enough
+     // memory to add it, we emit a warning and gracefully degrade
+@@ -671,7 +687,7 @@ pub fn increaseCapacity(
+         ) catch |err| id: {
+             // TODO: Should we increase the capacity further in this case?
+             log.warn(
+-                "(Screen.increaseCapacity) Failed to add cursor style back to page, err={}",
++                "(Screen.cursorPageReplaced) Failed to add cursor style back to page, err={}",
+                 .{err},
+             );
+ 
+@@ -693,7 +709,7 @@ pub fn increaseCapacity(
+         self.startHyperlinkOnce(link.*) catch |err| {
+             // TODO: Should we increase the capacity further in this case?
+             log.warn(
+-                "(Screen.increaseCapacity) Failed to add cursor hyperlink back to page, err={}",
++                "(Screen.cursorPageReplaced) Failed to add cursor hyperlink back to page, err={}",
+                 .{err},
+             );
+         };
+@@ -706,8 +722,6 @@ pub fn increaseCapacity(
+     // Reload the cursor information because the pin changed.
+     // So our page row/cell and so on are all off.
+     self.cursorReload();
+-
+-    return new_node;
+ }
+ 
+ /// Clone the cells in columns [x_start, x_end) of a source row into
+@@ -1002,19 +1016,30 @@ pub fn cursorDownScroll(self: *Screen) !void {
+         // allocate, prune scrollback, whatever.
+         _ = try self.pages.grow();
+ 
++        // If our pin page changed, then grow() pruned the page our cursor
++        // was on. This can only happen with a single row active area. With
++        // more rows, the old cursor row is still in the active area after
++        // growing and pruning stops at the page containing the active top.
++        //
++        // The pruned page took the cursor's cached row and cell pointers
++        // and its style and hyperlink references with it, so none of those
++        // may be used until they're rebuilt on the new page.
++        const pruned = old_pin.node != self.cursor.page_pin.node;
++
+         const new_pin = new_pin: {
+             // Calculate this before cursorChangePin because that function may
+             // adjust the underlying page and invalidate references to its pin.
+ 
+-            // If our pin page change it means that the page that the pin
+-            // was on was pruned. In this case, grow() moves the pin to
+-            // the top-left of the new page. This effectively moves it by
+-            // one already, we just need to fix up the x value.
+-            const page_pin = if (old_pin.node == self.cursor.page_pin.node)
++            // If our page was pruned, grow() moved the pin to the top-left
++            // of the new page. This effectively moves it by one already, we
++            // just need to fix up the x value. Pruning also marks the pin as
++            // garbage, but it now points exactly where the cursor belongs.
++            const page_pin = if (!pruned)
+                 self.cursor.page_pin.down(1).?
+             else reuse: {
+                 var pin = self.cursor.page_pin.*;
+                 pin.x = self.cursor.x;
++                pin.garbage = false;
+                 break :reuse pin;
+             };
+ 
+@@ -1032,7 +1057,12 @@ pub fn cursorDownScroll(self: *Screen) !void {
+             break :new_pin page_pin;
+         };
+ 
+-        if (self.cursor.page_pin.node == new_pin.node) {
++        if (pruned) {
++            // The old page no longer exists, so we can't go through
++            // cursorChangePin (which releases references from it).
++            self.cursor.page_pin.* = new_pin;
++            self.cursorPageReplaced();
++        } else if (self.cursor.page_pin.node == new_pin.node) {
+             // Scrolling normally stays within one page. Resolve the page once
+             // while refreshing the cursor pointers. The cursor already holds
+             // live row and cell pointers into this mapping, and grow does not
+diff --git a/src/terminal/Terminal.zig b/src/terminal/Terminal.zig
+index d56252f72d4..2667c51b314 100644
+--- a/src/terminal/Terminal.zig
++++ b/src/terminal/Terminal.zig
+@@ -4347,6 +4347,49 @@ test "Terminal setScrollbackMaxLines" {
+     );
+ }
+ 
++test "Terminal: linefeed on single row screen prunes cursor page" {
++    // With a single row, growing moves the cursor row out of the active
++    // area, so the scrollback line limit can prune the cursor's page
++    // before the cursor moves to the new row. The cursor must not keep
++    // using anything from the pruned page.
++    const alloc = testing.allocator;
++    var t = try init(testing.io, alloc, .{ .cols = 3, .rows = 1 });
++    defer t.deinit(alloc);
++    t.setScrollbackMaxLines(0);
++
++    // Reflowing wrapped hyperlinked text wider produces a page with more
++    // rows than the line limit allows in scrollback, so the whole page is
++    // pruned once it's full and scrolls into history.
++    const s = t.screens.active;
++    try t.setAttribute(.{ .bold = {} });
++    try s.startHyperlink("http://example.com", null);
++    for (0..103) |_| try t.print('a');
++    try t.resize(alloc, .{ .cols = 80, .rows = 1 });
++
++    const node = s.cursor.page_pin.node;
++    try testing.expect(node == s.pages.pages.first.?);
++    try testing.expect(node.capacity().rows > s.pages.limits.max(.lines));
++
++    // Fill the page and then scroll one more row so it's pruned.
++    const x = s.cursor.x;
++    const scrolls = node.capacity().rows - node.rows() + 1;
++    for (0..scrolls) |_| try t.linefeed();
++    try testing.expectEqual(@as(usize, 1), s.pages.total_rows);
++    try testing.expectEqual(x, s.cursor.x);
++    try testing.expect(!s.cursor.page_pin.garbage);
++
++    // The cursor style and hyperlink must be usable on the new page.
++    try t.print('b');
++    const list_cell = s.pages.getCell(.{ .active = .{ .x = x } }).?;
++    const page: *Page = list_cell.node.page();
++    const cell = list_cell.cell;
++    try testing.expectEqual(@as(u21, 'b'), cell.content.codepoint.data);
++    try testing.expect(page.styles.get(page.memory, cell.style_id).flags.bold);
++    try testing.expect(cell.hyperlink);
++    const link = page.hyperlink_set.get(page.memory, page.lookupHyperlink(cell).?);
++    try testing.expectEqualStrings("http://example.com", link.uri.slice(page.memory));
++}
++
+ test "Terminal setScrollback only affects primary screen" {
+     var t = try init(testing.io, testing.allocator, .{
+         .cols = 80,

@@ -391,6 +391,42 @@ func TestSurfacePixel(hwnd uintptr, x, y float64) (r, g, b uint8, ok bool) {
 	return uint8(px), uint8(px >> 8), uint8(px >> 16), true
 }
 
+// TestScreenSampler reads the screen over a window showing native UI from
+// the thread it is used on, without the window's main thread: what the
+// display composes between its frames must be sampled without waiting for
+// them, which changes what composes. Make it on the main thread; Read
+// takes (x, y) in DIPs and returns the color as GetPixel does, 0x00BBGGRR.
+type TestScreenSampler struct {
+	hwnd  uintptr
+	scale float64
+}
+
+// TestNewScreenSampler makes the sampler of a window showing native UI,
+// or nil without one.
+func TestNewScreenSampler(hwnd uintptr) *TestScreenSampler {
+	s := surfaceByHandle(hwnd)
+	if s == nil {
+		return nil
+	}
+	return &TestScreenSampler{hwnd: s.hwnd, scale: float64(s.dpi()) / 96}
+}
+
+// Read returns the color the screen shows at (x, y), in DIPs.
+func (t *TestScreenSampler) Read(x, y float64) (uint32, bool) {
+	pt := point{int32(math.Round(x * t.scale)), int32(math.Round(y * t.scale))}
+	procClientToScreen.Call(t.hwnd, uintptr(unsafe.Pointer(&pt)))
+	screen, _, _ := procGetDC.Call(0)
+	if screen == 0 {
+		return 0, false
+	}
+	defer procReleaseDC.Call(0, screen)
+	px, _, _ := procGetPixel.Call(screen, uintptr(pt.X), uintptr(pt.Y))
+	if px == 0xFFFFFFFF { // CLR_INVALID
+		return 0, false
+	}
+	return uint32(px), true
+}
+
 // TestWindowPixelsUnderSurface reads the window's own pixels (its
 // redirection bitmap) across its client area, under the surface showing
 // native UI too, which DWM shows where the surface shrinks before the

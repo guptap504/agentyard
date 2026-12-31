@@ -130,8 +130,11 @@ The terminal does what terminal apps do:
   program reads is what the clipboard held then, not when it asked.
 - **Scrolling**: the wheel and the touchpad scroll the scrollback, as do
   Shift+Page Up and Shift+Page Down. Full-screen programs get the wheel as
-  arrow keys, or as mouse reports when they take the mouse. Typing scrolls
-  back to the bottom.
+  arrow keys, or as mouse reports when they take the mouse. On a
+  touchscreen a finger going up or down scrolls as a touchpad, one
+  going across selects, and one held still chooses a word, or keeps the
+  selection it is held on, with the system's menu to copy it. Typing
+  scrolls back to the bottom.
 - **Zooming**: the wheel with Control held (Command on macOS), and
   Control (Command) with =, - and 0 make the text larger, smaller, and its
   size again, a DIP a step, as in Ghostty; `OnZoom` takes zooms instead.
@@ -196,7 +199,10 @@ term, err := terminal.New(terminal.Options{
   animated cursor that glides from cell to cell, leaves a trail or glows
   does ([Painting the cursor](#painting-the-cursor)).
 - `Scrollback` is about how many bytes of output to keep above the
-  screen: 10 MB by default, none when negative.
+  screen: 10 MB by default, none when negative. When a view goes away
+  (as on switching tabs), the terminal can compress idle scrollback to
+  save memory. The limit stays the same and reading the rows restores
+  them automatically.
 - `ScrollMultiplier` scales scrolling, as Ghostty's
   `mouse-scroll-multiplier`: `Discrete` is the rows a notch of a mouse
   wheel scrolls (3 by default; on Windows it scales the "lines to scroll"
@@ -352,7 +358,8 @@ term, err := terminal.New(terminal.Options{
   are silent. With `ResizeByConn` the view's request is silent too, until
   the app applies a new size with `Resize` or `ResizePixels`.
   The callback runs synchronously on the main thread for a view or in
-  the caller of either method. Keep it brief. It can call the terminal's
+  the caller of either method (with `ShellIntegration`, a delayed `Resize`
+  or `ResizePixels` reports from a goroutine of its own). Keep it brief. It can call the terminal's
   methods, including `Close`. Calls can nest, overlap or arrive out of
   order, so `Size()` may already differ from the arguments. `Close` does
   not wait for callbacks from earlier changes.
@@ -533,9 +540,10 @@ on to the program, as if unbound: Control+C interrupts when nothing is
 selected. A performable copy also lets go of the selection, so that the
 key's next press interrupts. `ActionClearScreen` clears the scrollback and
 the screen above the cursor's line, which moves to the top with the
-shell's prompt, as Kitty's `clear_terminal to_cursor`, and the context
-menu's Clear does it too; `Terminal.ClearScreen` does the same from code,
-and `Terminal.ClearScrollback` clears the scrollback alone.
+shell's prompt, all the rows it soft-wrapped onto, as Kitty's
+`clear_terminal to_cursor`, and the context menu's Clear does it too;
+`Terminal.ClearScreen` does the same from code, and
+`Terminal.ClearScrollback` clears the scrollback alone.
 `ActionIgnore` takes the key and does nothing.
 
 A key goes first to `OnKey`, then to the keybinds, then to the program;
@@ -702,10 +710,13 @@ The terminal's methods are safe from any goroutine:
   changes `CursorPainter`, nil giving the cursor back to the view.
 - `Resize` sets the size of a terminal no view shows, and `Snapshot`
   returns what a terminal shows as escape sequences: its scrollback and
-  screen with their styles, the cursor and the modes programs set. Fed to
-  a new terminal of the same size, it shows the same, as when a server
-  keeps a session's screen for the windows that attach to it.
+  screen with their styles, links and soft wraps, the cursor and the modes
+  programs set. Fed to a new terminal of the same size, it shows the same,
+  as when a server keeps a session's screen for the windows that attach to
+  it.
 - `Close` hangs up the program, which gets SIGHUP, and frees the terminal.
+  `WaitClosed(timeout)` waits until the programs of closed terminals have
+  ended (up to `timeout`), for an app quitting right after `Close`.
 
 ## Selection overlays
 
@@ -915,10 +926,10 @@ apps it builds, among their resources, as
 signs it with the app, and a universal app gets both architectures in one
 file.
 
-A program not built by the CLI, as under `go run` and `go test`, finds the
-library in the user's cache (`<cache>/mygo/natives/`), where the CLI and
-agentyard's `desktop/term/natives` put it. A library with another SHA-256
-is refused, and programs never download one (agentyard's patch). `terminal.LibraryPath` returns the library a program
+A program not built by the CLI, as under `go run` and `go test`, downloads
+the library once into the user's cache (`<cache>/mygo/natives/`), where
+the CLI keeps those it downloads, and checks its SHA-256. Packaged apps
+never download it. `terminal.LibraryPath` returns the library a program
 loads, and `$MYGO_GHOSTTY_VT` names another library.
 
 <!-- repository-only:start -->

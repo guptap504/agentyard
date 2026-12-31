@@ -75,7 +75,8 @@ terminal to a remote stream (such as SSH or a remote PTY). `mygo build` and
 `Frameworks/libghostty-vt.framework/` on iOS.
 
 `go generate` here builds libghostty-vt for every platform with Zig, from
-the commit of Ghostty in `internal/libbuild`, into `build/`, and writes
+the commit of Ghostty in `internal/libbuild` with the crash fixes in its
+`patches/` applied, into `build/`, and writes
 `mygo-plugin.json`, which names the files and their SHA-256 for the CLI and
 this package: publish them as the assets of the release that file points
 at. It writes `ghostty_themes.go` too, the themes that Ghostty ships, which

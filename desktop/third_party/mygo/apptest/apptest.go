@@ -388,6 +388,9 @@ func Notifications() []mygo.NotificationOptions {
 		if s := n.Sender; s != nil {
 			o.Sender = &mygo.NotificationSender{ID: s.ID, Name: s.Name, Avatar: slices.Clone(s.Avatar)}
 		}
+		for _, a := range n.Actions {
+			o.Actions = append(o.Actions, mygo.NotificationAction(a))
+		}
 		out = append(out, o)
 	}
 	return out
@@ -401,6 +404,18 @@ func Notifications() []mygo.NotificationOptions {
 func ClickNotification(id string) {
 	b := backend()
 	onMain(func() { b.ClickNotification(id) })
+}
+
+// ClickNotificationAction taps the action (mygo.NotificationAction.ID) of
+// the notification with id, as the user does in the system's
+// notifications, and returns once the app's listeners ran: the
+// notification's OnAction and App.OnNotificationAction. The notification
+// is gone then, as on the platforms, and Notifications no longer lists
+// it. An id the app did not show in this run is one an earlier run
+// showed, which only App.OnNotificationAction receives.
+func ClickNotificationAction(id, action string) {
+	b := backend()
+	onMain(func() { b.ClickNotificationAction(id, action) })
 }
 
 // FailNotifications makes the notifications the app shows from now on

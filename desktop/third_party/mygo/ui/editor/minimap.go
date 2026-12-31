@@ -45,6 +45,7 @@ type minimapRow struct {
 	line, wrap int
 	runs       []minimapRun
 	theme      *Theme
+	tab        int
 	lit        bool
 }
 
@@ -142,6 +143,7 @@ func (m *minimap) Place(w, h float32) {
 	text := minimapText{m: m, highlighter: ed.view.followHighlighter(), line: -1}
 	litFirst, litLast := minimapBand(ed, m.first, rows)
 	inner := max(0, w-2*minimapPadX)
+	tab := ed.tabSize()
 	for i, r := range m.rows {
 		// The middle of the editor's row the minimap's stands for.
 		y := (float64(m.first+i) + 0.5) * lh
@@ -160,8 +162,8 @@ func (m *minimap) Place(w, h float32) {
 		}
 		lit := i >= litFirst && i <= litLast
 		r.line, r.wrap = line, wrap
-		if r.lit != lit || r.theme != ed.theme || !slices.Equal(r.runs, runs) {
-			r.lit, r.theme, r.runs = lit, ed.theme, runs
+		if r.lit != lit || r.theme != ed.theme || r.tab != tab || !slices.Equal(r.runs, runs) {
+			r.lit, r.theme, r.tab, r.runs = lit, ed.theme, tab, runs
 			r.el.Repaint()
 		}
 		r.el.Place(minimapPadX, float32(minimapPadY+i*minimapRowStep), inner, minimapRowStep)
@@ -266,7 +268,7 @@ func (m *minimap) paintRow(p *ui.Painter, rect ui.Rect, r *minimapRow) {
 	face := text.Style{Family: "monospace", Size: 2}
 	x := rect.X
 	// A tab is its columns of spaces, not the text system's tab stop.
-	tab := strings.Repeat(" ", m.st.ed.tabSize())
+	tab := strings.Repeat(" ", r.tab)
 	p.Clip(rect, 0, func() {
 		for _, run := range r.runs {
 			if x >= rect.X+rect.W {

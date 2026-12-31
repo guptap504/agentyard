@@ -190,7 +190,7 @@ func installerScript(c *Config, out, exe, files, icon, signing string) (string, 
 	if err != nil {
 		return "", err
 	}
-	languages, err := nsisLanguageMacros(langs)
+	languages, err := nsisLanguageMacros(c.windowsName(), langs)
 	if err != nil {
 		return "", err
 	}
@@ -222,10 +222,12 @@ BrandingText " "
 ` + pages + `!insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 ` + languages + include + `
-` + nsisOwnFolder(c, uninstallKey) + nsisCloseApp(c) + `
+` + nsisOwnFolder(c, uninstallKey) + nsisCloseApp() + `
 Section
   Call OwnFolder
-` + nsisClose("", include != "") + `  SetOutPath "$INSTDIR"
+  Push "$INSTDIR"
+  Call CloseApp
+  SetOutPath "$INSTDIR"
 ` + files + `  WriteUninstaller "$INSTDIR\Uninstall.exe"
 ` + nsisRenamedShortcuts(c) + `  CreateShortCut "$SMPROGRAMS\` + shortcut + `" "$INSTDIR\` + nsisEscape(exe) + `"
 ` + nsisUninstallEntry(c, uninstallKey, exe) + register + install + notify + `SectionEnd
@@ -258,7 +260,9 @@ Function un.DeleteShortcut
 FunctionEnd
 
 Section "Uninstall"
-` + nsisClose("un.", include != "") + `` + uninstallBefore + `  Push "$SMPROGRAMS\` + shortcut + `"
+  Push "$INSTDIR"
+  Call un.CloseApp
+` + uninstallBefore + `  Push "$SMPROGRAMS\` + shortcut + `"
   Call un.DeleteShortcut
   Push "$DESKTOP\` + shortcut + `"
   Call un.DeleteShortcut
@@ -268,29 +272,6 @@ Section "Uninstall"
   RMDir /r "$INSTDIR"
 SectionEnd
 `, nil
-}
-
-// nsisClose returns the commands that quit the app before its files change,
-// CloseApp with prefix, or (agentyard) the customCloseApp and
-// customUnCloseApp macros of windows.installerInclude in its place: an app
-// whose folder has programs that must go on, or be stopped in order, knows
-// how to close itself.
-func nsisClose(prefix string, hooks bool) string {
-	call := `  Push "$INSTDIR"
-  Call ` + prefix + `CloseApp
-`
-	if !hooks {
-		return call
-	}
-	macro := "customCloseApp"
-	if prefix != "" {
-		macro = "customUnCloseApp"
-	}
-	return `  !ifmacrodef ` + macro + `
-    !insertmacro ` + macro + `
-  !else
-  ` + strings.ReplaceAll(call, "\n  C", "\n    C") + `  !endif
-`
 }
 
 // nsisHooks returns the commands that let windows.installerInclude, a
@@ -446,13 +427,13 @@ func nsisUninstallEntry(c *Config, uninstallKey, exe string) string {
 }
 
 // closeAppPS1 is the PowerShell that quits the processes of the app,
-// those whose executables are in the folder $env:MYGO_APP_DIR: it asks
-// their windows to close and, after 10 s, stops those still running, as an
-// app in the tray or menu bar keeps running without windows. With
-// $env:MYGO_APP_CHECK=1, it only tells whether any runs: exit code 2 when
-// one does. Exit code 1 is for processes that did not stop. It finds the
-// processes with CIM, which sees the paths of 64-bit processes from a
-// 32-bit PowerShell too.
+// those whose executables are in the folder $env:MYGO_APP_DIR, once
+// CloseApp has asked MyGo apps to quit: it asks their windows to close,
+// for other programs in the folder, and, after 10 s, stops those still
+// running. With $env:MYGO_APP_CHECK=1, it only tells whether any runs:
+// exit code 2 when one does. Exit code 1 is for processes that did not
+// stop. It finds the processes with CIM, which sees the paths of 64-bit
+// processes from a 32-bit PowerShell too.
 const closeAppPS1 = `$ErrorActionPreference = 'SilentlyContinue'
 $dir = $env:MYGO_APP_DIR.TrimEnd('\') + '\'
 # Not the installer, which starts this.
@@ -487,11 +468,16 @@ exit 0
 
 // nsisCloseApp returns the installer and uninstaller functions CloseApp,
 // which quit the app running from the folder on the stack before its
-// files are replaced or deleted (closeAppPS1). A silent install or
-// uninstall (/S), as an update runs, quits it without asking; the others
-// ask first and stop when the user cancels. Windows without PowerShell go
-// on as before.
-func nsisCloseApp(c *Config) string {
+// files are replaced or deleted. They send its hidden application window
+// what Restart Manager does when an installer closes an app, so that it
+// runs its quit listeners, also in the tray without windows, and wait for
+// it to exit (closeAppPS1). A silent install or uninstall (/S), as an
+// update runs, quits it without asking; the others ask first and quit
+// cleanly with exit code 1 when the user cancels. Windows without
+// PowerShell go on as before. An app running as administrator can't be
+// quit from here, and closeAppPS1 doesn't see it: the functions stop with
+// exit code 2 before anything changes, telling the user to quit it.
+func nsisCloseApp() string {
 	// NSIS strings hold 1024 characters, too few for the script on the
 	// command line: the installer writes it to a file, line by line, which
 	// PowerShell reads, named by the environment, as quotes would not do
@@ -503,15 +489,66 @@ func nsisCloseApp(c *Config) string {
 		}
 	}
 	command := `'"$1" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([IO.File]::ReadAllText($$env:MYGO_APP_SCRIPT)))"'`
-	running := nsisString(c.windowsName() + " is running. Close it to continue?")
-	stuck := nsisString(c.windowsName() + " is still running. Quit it, then try again.")
 	var out strings.Builder
 	for _, prefix := range []string{"", "un."} {
-		out.WriteString(`; Quits the app running from the folder on the stack.
+		out.WriteString(`; Sends WM_ENDSESSION to the MyGo apps running from the folder $0, with
+; the number on the stack: 1 quits them, and 0, of a session that goes on,
+; does nothing. Pushes 1 when Windows refuses to send it to one of them,
+; as to an app running as administrator, and otherwise 0.
+Function ` + prefix + `EndAppSession
+  Exch $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $8
+  StrCpy $8 0
+  StrLen $7 "$0\"
+  FindWindow $3 "MyGoApp"
+  nextApp:
+  StrCmp $3 0 sent
+  StrCpy $2 $3
+  ; Before the app quits: nothing follows a window that is gone.
+  FindWindow $3 "MyGoApp" "" 0 $2
+  System::Call 'user32::GetWindowThreadProcessId(p r2, *i .r4) i .r5'
+  System::Call 'kernel32::OpenProcess(i 0x1000, i 0, i r4) p .r4' ; PROCESS_QUERY_LIMITED_INFORMATION
+  StrCmp $4 0 nextApp
+  System::Call 'kernel32::QueryFullProcessImageNameW(p r4, i 0, w .r6, *i ${NSIS_MAX_STRLEN})'
+  System::Call 'kernel32::CloseHandle(p r4)'
+  StrCpy $6 $6 $7
+  StrCmp $6 "$0\" 0 nextApp
+  System::Call 'user32::SendNotifyMessageW(p r2, i 0x16, p r1, p r1) i .r4 ?e' ; WM_ENDSESSION, ENDSESSION_CLOSEAPP
+  Pop $6
+  StrCmp $4 0 0 +3
+  StrCmp $6 5 0 +2 ; ERROR_ACCESS_DENIED
+  StrCpy $8 1
+  StrCmp $1 0 nextApp
+  ; Apps of MyGo before 1.0.0-beta.18 close their windows then, but run on.
+  System::Call 'user32::PostThreadMessageW(i r5, i 0x12, p 0, p 0)' ; WM_QUIT
+  Goto nextApp
+  sent:
+  StrCpy $1 $8
+  Pop $8
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Exch $1
+FunctionEnd
+
+; Quits the app running from the folder on the stack.
 Function ` + prefix + `CloseApp
   Exch $0
   Push $1
   Push $2
+  Push 0
+  Call ` + prefix + `EndAppSession
+  Pop $2
+  StrCmp $2 1 stillRunning
   ; The PowerShell of the system's own architecture, not the 32-bit one
   ; that a 32-bit installer would otherwise start.
   StrCpy $1 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
@@ -529,13 +566,24 @@ Function ` + prefix + `CloseApp
   Pop $2
   System::Call 'Kernel32::SetEnvironmentVariable(t "MYGO_APP_CHECK", t "")'
   StrCmp $2 "2" 0 done
-  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION ` + running + ` IDOK close
-  Abort
+  MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "$(MYGO_APP_RUNNING)" IDOK close
+  Pop $2
+  Pop $1
+  Pop $0
+  SetErrorLevel 1
+  Quit
   close:
+  Push 1
+  Call ` + prefix + `EndAppSession
+  Pop $2
   nsExec::Exec ` + command + `
   Pop $2
   StrCmp $2 "1" 0 done
-  MessageBox MB_OK|MB_ICONSTOP ` + stuck + ` /SD IDOK
+  stillRunning:
+  MessageBox MB_OK|MB_ICONSTOP "$(MYGO_APP_STILL_RUNNING)" /SD IDOK
+  Pop $2
+  Pop $1
+  Pop $0
   SetErrorLevel 2
   Quit
   done:
@@ -606,6 +654,9 @@ func nsisAssociations(c *Config, exe string) (register, unregister, notify strin
 		return -1
 	}, c.Identifier)
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("windows") {
+			continue
+		}
 		for _, ext := range fa.Ext {
 			progID := prefix + "." + strings.ToLower(ext)
 			class := `Software\Classes\` + progID

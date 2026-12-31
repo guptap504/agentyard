@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/internal/i18nlink"
+
+	"golang.org/x/text/language"
 )
 
 // A Catalog holds the messages of an app, or of a library, in the
@@ -438,9 +440,18 @@ func (c *Catalog) candidates(locale string, sources []lookupSource, version uint
 	}
 	tag := stripExtensions(Normalize(locale))
 	if tag != "" && !IsPseudo(tag) {
-		add(chain(tag))
+		// The parents of zh-TW are those of zh-Hant-TW: zh, whose texts
+		// are in another script, comes after a match.
+		script := withScript(language.Make(tag))
+		if script != "" {
+			add([]string{tag})
+			add(chain(script))
+		} else {
+			add(chain(tag))
+		}
 		// The language each catalog has that suits locale best, as
-		// zh-Hant for zh-TW, whose chain (zh-TW, zh) has none of it.
+		// zh-HK for zh-TW, whose chain (zh-Hant-TW, zh-Hant) has none
+		// of it.
 		for _, s := range sources {
 			langs := s.catalog.langs()
 			if slices.Contains(langs, tag) {
@@ -449,6 +460,9 @@ func (c *Catalog) candidates(locale string, sources []lookupSource, version uint
 			if m := Match([]string{tag}, langs); m != "" {
 				add(chain(m))
 			}
+		}
+		if script != "" {
+			add(chain(tag))
 		}
 	}
 	// The source language of the app, then the library's.

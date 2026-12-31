@@ -2,8 +2,6 @@ package mygo
 
 import (
 	"sync"
-
-	"github.com/egoist/mygo/internal/caught"
 )
 
 // Preventable is embedded in events whose default action listeners can
@@ -38,14 +36,11 @@ type CloseEvent struct {
 type QuitEvent struct {
 	Preventable
 	// SessionEnding is true when the OS ends the session (logout, restart,
-	// shutdown) on Windows and macOS: the quit cannot be canceled, and the
-	// process may end once the quit listeners return, so they must do
-	// their work synchronously (see Application.OnBeforeQuit).
+	// shutdown) on Windows and macOS, or an installer closes the app on
+	// Windows: the quit cannot be canceled, and the process may end once
+	// the quit listeners return, so they must do their work synchronously
+	// (see Application.OnBeforeQuit).
 	SessionEnding bool
-	// Relaunching is true when Application.Relaunch quits the app
-	// (agentyard): one who cancels it to ask first then relaunches, not
-	// only quits.
-	Relaunching bool
 }
 
 // NavigateEvent is passed to Page.OnWillNavigate listeners. Preventing it
@@ -152,13 +147,13 @@ func (l *listeners[F]) clear() {
 // fire calls listeners of an event without arguments.
 func fire(l *listeners[func()]) {
 	for _, fn := range l.snapshot() {
-		caught.Do(fn) // (agentyard)
+		fn()
 	}
 }
 
 // fire1 calls listeners of an event with one argument.
 func fire1[A any](l *listeners[func(A)], a A) {
 	for _, fn := range l.snapshot() {
-		caught.Do(func() { fn(a) }) // (agentyard)
+		fn(a)
 	}
 }

@@ -443,9 +443,8 @@ func (cssLexer) Tokenize(line string, state uint64, tokens []Token) ([]Token, ui
 // cssSelectorAhead reports whether what follows a colon is a selector
 // going on to a block, as a:hover {, rather than a value.
 func cssSelectorAhead(s string) bool {
-	brace := strings.IndexByte(s, '{')
-	semi := strings.IndexByte(s, ';')
-	return brace >= 0 && (semi < 0 || brace < semi)
+	i := strings.IndexAny(s, "{;}")
+	return i >= 0 && s[i] == '{'
 }
 
 // markupLexer lexes HTML and XML: tags, attributes, comments, entities,

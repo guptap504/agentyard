@@ -10,8 +10,68 @@ import (
 	"github.com/egoist/mygo/style"
 )
 
-// stepStyle is the look of the buttons stepping a number.
-var stepStyle = &lazyStyle{make: func() style.Attr { return style.Padding(4, 8) }}
+// numberInputStyle and stepStyle are the looks of a number input's text
+// field and stepping buttons, under the app's.
+var (
+	numberInputStyle = &lazyStyle{make: func() style.Attr {
+		return style.Of(inputStyle.get(), style.Width(80), style.MinWidth(0), style.MinHeight(0))
+	}}
+	stepStyle = &lazyStyle{make: func() style.Attr {
+		return style.Of(buttonStyle.get(), style.Padding(4, 8))
+	}}
+)
+
+// NumberInputElement is a NumberInput or a DecimalInput: the row holding
+// its text input and step buttons, which Style lays out and Disabled
+// disables, with methods to reach its parts.
+type NumberInputElement struct {
+	Element
+	input    *TextInputElement
+	decrease Element
+	increase Element
+}
+
+// Input returns the text input inside the control, to style it, focus
+// it, or configure its editing options.
+func (n *NumberInputElement) Input() *TextInputElement { return n.input }
+
+// Decrease returns the button stepping the value down, to style it or
+// set its label.
+func (n *NumberInputElement) Decrease() Element { return n.decrease }
+
+// Increase returns the button stepping the value up, to style it or set
+// its label.
+func (n *NumberInputElement) Increase() Element { return n.increase }
+
+// Focus gives the text input the keyboard focus, as Element.Focus does.
+func (n *NumberInputElement) Focus(options ...FocusOptions) { n.input.Focus(options...) }
+
+// AutoFocus gives the text input the keyboard focus as the frame that
+// first shows it lays out, as Element.AutoFocus does.
+func (n *NumberInputElement) AutoFocus(options ...FocusOptions) *NumberInputElement {
+	n.input.AutoFocus(options...)
+	return n
+}
+
+// Style sets the row's style, as Element.Style does.
+func (n *NumberInputElement) Style(attrs ...style.Attr) *NumberInputElement {
+	n.Element.Style(attrs...)
+	return n
+}
+
+// Label names the control for assistive technology, as Element.Label
+// does.
+func (n *NumberInputElement) Label[V StringValue](v V) *NumberInputElement {
+	n.Element.Label(v)
+	return n
+}
+
+// Disabled turns the control off while v is true, as Element.Disabled
+// does.
+func (n *NumberInputElement) Disabled[V BoolValue](v V) *NumberInputElement {
+	n.Element.Disabled(v)
+	return n
+}
 
 // NumberInputOptions are how a NumberInput holds a number.
 type NumberInputOptions struct {
@@ -33,7 +93,7 @@ type NumberInputOptions struct {
 // and step.
 //
 //	ui.NumberInput(copies, 1, 99, 1)
-func NumberInput(value *Signal[float64], lo, hi, step float64, options ...NumberInputOptions) Element {
+func NumberInput(value *Signal[float64], lo, hi, step float64, options ...NumberInputOptions) *NumberInputElement {
 	c := cur()
 	var o NumberInputOptions
 	if len(options) > 0 {
@@ -70,10 +130,12 @@ func NumberInput(value *Signal[float64], lo, hi, step float64, options ...Number
 		}
 		return true
 	})
+	el := &NumberInputElement{Element: row}
 	row.Children(func() {
 		in := TextInput(text)
 		// Assistive technology learns the step Up and Down move it by.
-		in.Style(style.Width(80), style.MinWidth(0), style.MinHeight(0)).Step(step)
+		in.baseStyle(numberInputStyle.get()).Step(step)
+		el.input = in
 		// Named by the row's Label.
 		r := c.e.relOf(in.id)
 		r.label, r.labelOwn = row, true
@@ -96,19 +158,19 @@ func NumberInput(value *Signal[float64], lo, hi, step float64, options ...Number
 		})
 		Watch(value.Get, func(v, _ float64) {
 			x := e.x(id)
-			x.min, x.max, x.now = lo, hi, v
+			x.accOf().min, x.accOf().max, x.accOf().now = lo, hi, v
 			e.mark(id, dirtyAccess)
 			if v != shown {
 				shown = v
 				text.Set(format(v))
 			}
 		})
-		Button("−").Label("Decrease").Style(stepStyle.get()).
+		el.decrease = Button("−").Label(func() string { return l10n.In(c.Locale()).Decrease() }).baseStyle(stepStyle.get()).
 			Disabled(func() bool { return value.Get() <= bottom }).OnClick(func() { stepBy(-step) })
-		Button("+").Label("Increase").Style(stepStyle.get()).
+		el.increase = Button("+").Label(func() string { return l10n.In(c.Locale()).Increase() }).baseStyle(stepStyle.get()).
 			Disabled(func() bool { return value.Get() >= top }).OnClick(func() { stepBy(step) })
 	})
-	return row
+	return el
 }
 
 // numberFit is how a NumberInput, and a Scrub of its value, hold a
@@ -153,11 +215,11 @@ func newNumberFit(lo, hi, step float64) numberFit {
 // format writes v as the input shows it: to the step's decimals, or with
 // keep, in full and with at least the step's decimals.
 func (f numberFit) format(v float64) string {
-	if !f.keep || math.IsNaN(v) || math.IsInf(v, 0) {
-		return strconv.FormatFloat(v, 'f', f.decimals, 64)
-	}
 	if v == 0 {
 		v = 0
+	}
+	if !f.keep || math.IsNaN(v) || math.IsInf(v, 0) {
+		return strconv.FormatFloat(v, 'f', f.decimals, 64)
 	}
 	s := strconv.FormatFloat(v, 'f', -1, 64)
 	if i := strings.IndexByte(s, '.'); i < 0 {
@@ -175,16 +237,17 @@ func (f numberFit) format(v float64) string {
 func (f numberFit) fit(v float64) float64 {
 	if f.keep {
 		v = math.Max(f.lo, math.Min(f.hi, v))
-		if v == 0 {
-			v = 0
+	} else {
+		v = math.Round(math.Max(f.lo, math.Min(f.hi, v))*f.p) / f.p
+		if v > f.hi {
+			v = f.top
+		} else if v < f.lo {
+			v = f.bottom
 		}
-		return v
 	}
-	v = math.Round(math.Max(f.lo, math.Min(f.hi, v))*f.p) / f.p
-	if v > f.hi {
-		v = f.top
-	} else if v < f.lo {
-		v = f.bottom
+	if v == 0 {
+		// A number just below zero rounds or clamps to -0, which shows as "-0".
+		v = 0
 	}
 	return v
 }
@@ -220,7 +283,7 @@ func (f numberFit) step(v, delta float64) float64 {
 // decimals.
 //
 //	ui.DecimalInput(amount, "0", "", "0.01")
-func DecimalInput(value *Signal[string], lo, hi, step string) Element {
+func DecimalInput(value *Signal[string], lo, hi, step string) *NumberInputElement {
 	c := cur()
 	d := newDecimalLimits(lo, hi, step)
 	// display returns a value as the input shows it: in full, or as it is
@@ -278,9 +341,11 @@ func DecimalInput(value *Signal[string], lo, hi, step string) Element {
 		}
 		return true
 	})
+	el := &NumberInputElement{Element: row}
 	row.Children(func() {
 		in := TextInput(text)
-		in.Style(style.Width(80), style.MinWidth(0), style.MinHeight(0)).Step(decimalFloat(d.unit, d.scale))
+		in.baseStyle(numberInputStyle.get()).Step(decimalFloat(d.unit, d.scale))
+		el.input = in
 		// What is wrong marks the input invalid, which shows its border
 		// in the Danger color, and says why: assistive technology reads
 		// it, and a Field shows it below the input.
@@ -329,9 +394,9 @@ func DecimalInput(value *Signal[string], lo, hi, step string) Element {
 		})
 		Watch(value.Get, func(s, _ string) {
 			x := e.x(id)
-			x.min, x.max = d.minF, d.maxF
+			x.accOf().min, x.accOf().max = d.minF, d.maxF
 			if v, f := parseDecimal(s, d.scale); f == decimalFine {
-				x.now = decimalFloat(v, d.scale)
+				x.accOf().now = decimalFloat(v, d.scale)
 			}
 			e.mark(id, dirtyAccess)
 			if s != shown {
@@ -339,12 +404,12 @@ func DecimalInput(value *Signal[string], lo, hi, step string) Element {
 				text.Set(display(s))
 			}
 		})
-		Button("−").Label("Decrease").Style(stepStyle.get()).
+		el.decrease = Button("−").Label(func() string { return l10n.In(c.Locale()).Decrease() }).baseStyle(stepStyle.get()).
 			Disabled(func() bool { return at(-1) }).OnClick(func() { stepBy(-1) })
-		Button("+").Label("Increase").Style(stepStyle.get()).
+		el.increase = Button("+").Label(func() string { return l10n.In(c.Locale()).Increase() }).baseStyle(stepStyle.get()).
 			Disabled(func() bool { return at(1) }).OnClick(func() { stepBy(1) })
 	})
-	return row
+	return el
 }
 
 // decimalLimits are a DecimalInput's bounds and step: min and max, nil

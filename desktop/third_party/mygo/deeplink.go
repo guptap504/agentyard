@@ -20,6 +20,7 @@ var (
 	packageName       string
 	packageVersion    string
 	packageIdentifier string
+	packageSlug       string // Linux alone, whose desktop entry it names
 	packageURLSchemes string // comma separated
 	// packageFileExtensions are those of the file associations.
 	packageFileExtensions string // comma separated, lower case
@@ -157,14 +158,12 @@ func fileArgs(args []string, wd string) []string {
 }
 
 // deliverArgs passes the URLs among args to OnOpenURL and the files to
-// OnOpenFile.
+// OnOpenFiles and OnOpenFile.
 func deliverArgs(args []string, wd string) {
 	for _, u := range urlArgs(args) {
 		fire1(&App.onOpenURL, u)
 	}
-	for _, f := range fileArgs(args, wd) {
-		fire1(&App.onOpenFile, f)
-	}
+	deliverOpenFiles(fileArgs(args, wd))
 }
 
 // RegisterURLScheme makes the app the handler of the URLs of scheme for the

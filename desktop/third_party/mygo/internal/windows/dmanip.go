@@ -5,9 +5,7 @@ package windows
 import (
 	"math"
 	"sync"
-	"sync/atomic"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -52,6 +50,10 @@ const (
 	wmPointerHitTest = 0x0250
 	// ptTouchpad is PT_TOUCHPAD.
 	ptTouchpad = 5
+	// timerDManip is the surface's timer that updates the viewport while a
+	// gesture runs: 7, an ID no other timer of the backend takes (1-6,
+	// 0x5058).
+	timerDManip = 7
 
 	// IDirectManipulationManager's methods.
 	dmManagerActivate         = 3
@@ -212,10 +214,11 @@ type dmViewport struct {
 	// the viewport runs, by the fingers or by inertia: the viewport is
 	// updated at the display's refreshes meanwhile (tick).
 	interacting, moving bool
+	// ticking tells that the viewport's timer (timerDManip) is armed on
+	// the surface's window.
+	ticking bool
 	// sent counts the scroll and zoom events sent, for tests.
-	sent    int
-	stop    chan struct{}
-	pending atomic.Bool
+	sent int
 }
 
 func initDM() {
@@ -466,47 +469,28 @@ func (d *dmViewport) contentUpdated(content uintptr) {
 	}
 }
 
-// tick updates the viewport at the display's refreshes while a contact is
-// on the touchpad or the content moves, as Chromium does at its
-// compositor's frames.
+// tick drives viewport updates via WM_TIMER on the main thread while a
+// gesture or inertia runs, avoiding Go timer stalls after Modern Standby (#4386).
+// Uses userTimerMinimum (10ms) so Windows' 15.6ms clock ticks every frame
+// instead of rounding 16-17ms up to 31ms (~32Hz), matching inputRegionPoll.
 func (d *dmViewport) tick() {
 	on := (d.interacting || d.moving) && d.update != 0
-	if on == (d.stop != nil) {
+	if on == d.ticking {
 		return
 	}
+	d.ticking = on
 	if !on {
-		close(d.stop)
-		d.stop = nil
+		procKillTimer.Call(d.s.hwnd, timerDManip)
 		return
 	}
-	stop := make(chan struct{})
-	d.stop = stop
-	period := time.Second / 60
-	if hz := d.s.RefreshRate(); hz >= 30 && hz <= 500 {
-		period = time.Duration(float64(time.Second) / hz)
-	}
-	b := d.s.w.b
-	go func() {
-		t := time.NewTicker(period)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-				if d.pending.CompareAndSwap(false, true) {
-					b.post(d.updateNow)
-				}
-			}
-		}
-	}()
+	procSetTimer.Call(d.s.hwnd, timerDManip, userTimerMinimum, 0)
 }
 
 // updateNow moves the viewport's content to where the fingers and its
 // inertia have it now, which calls back contentUpdated.
 func (d *dmViewport) updateNow() {
-	d.pending.Store(false)
-	if d.stop != nil && d.update != 0 {
-		comCall(d.update, dmUpdate, 0)
+	if d == nil || d.update == 0 {
+		return
 	}
+	comCall(d.update, dmUpdate, 0)
 }

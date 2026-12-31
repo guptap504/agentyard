@@ -19,7 +19,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/surface"
 )
@@ -399,6 +398,10 @@ type Window struct {
 	host     *Window
 	webView  *WebView
 	webViews []*Window
+	// focusShown gives the keyboard to the web view of the window that was
+	// focused before it showed, if it shows now. WebView.Focus sets it, so
+	// that apps without web views don't link it. Main thread only.
+	focusShown func()
 	// pg is the window's page, which Page returns unless the window shows
 	// native UI.
 	pg *Page
@@ -421,6 +424,8 @@ type Window struct {
 	// Only the bridge knows it, so messages posted from elsewhere (an
 	// iframe of another origin) are ignored.
 	secret string
+	// runtimeName is kept for later builds of the page's scripts.
+	runtimeName string
 	// preload is PageOptions.PreloadScript, which the scripts of the pages
 	// loaded later keep (pageScripts), in their iframes too with
 	// preloadAllFrames.
@@ -511,6 +516,10 @@ type Window struct {
 	// after creating a window or during a navigation are not lost.
 	held     []message
 	domReady bool
+	// pageSink, set for the browser tab of `mygo dev` a Window stands for
+	// (devbrowser.go), takes the scripts of messages for the page, which a
+	// web view would run.
+	pageSink func(js string)
 
 	onClose            listeners[func(*CloseEvent)]
 	onClosed           listeners[func()]
@@ -899,6 +908,7 @@ func (w *Window) platformOptions(o *WindowOptions) *platform.WindowOptions {
 			p.X, p.Y = overFlyout(o.Parent.native.Bounds(), platform.Size{Width: p.Width, Height: p.Height})
 		}
 	}
+	w.runtimeName = po.RuntimeName
 	w.preload, w.preloadAllFrames = po.PreloadScript, po.PreloadAllFrames
 	if w.fit != nil {
 		w.fit.zoom = p.Zoom
@@ -1113,6 +1123,7 @@ func (w *Window) show() {
 	}
 	w.native.Show()
 	w.shown = true
+	w.awaitFocus()
 	if !visible {
 		fire(&w.onShow)
 	}
@@ -1148,6 +1159,10 @@ func (w *Window) showInactive() {
 // until one of its windows takes the focus, as the user clicks it, or the
 // app becomes the active one. Main thread only.
 var backgroundShow = devBackground
+
+// focusWait is how long a window shown to take the keyboard may wait for it
+// before it is drawn as one without it (Window.awaitFocus). A var for tests.
+var focusWait = time.Second
 
 // fitShow sizes a hidden flyout of native UI that takes its content's
 // size to that content before it shows (fitContent.show). Main thread
@@ -1434,19 +1449,29 @@ func (w *Window) SetResizable(v bool) { w.do(func(n platform.Window) { n.SetResi
 // IsResizable reports whether the user can resize the window.
 func (w *Window) IsResizable() bool { return get(w, platform.Window.IsResizable) }
 
-// SetMovable sets whether the user can move the window.
+// SetMovable sets whether the user can move the window. On Linux it
+// controls drag regions (DragWindow, --app-region: drag) and the X11
+// _MOTIF_WM_HINTS move hint; window managers and Wayland compositors may
+// still let the user move a window themselves.
 func (w *Window) SetMovable(v bool) { w.do(func(n platform.Window) { n.SetMovable(v) }) }
 
 // IsMovable reports whether the user can move the window.
 func (w *Window) IsMovable() bool { return get(w, platform.Window.IsMovable) }
 
-// SetMinimizable sets whether the window can be minimized.
+// SetMinimizable sets whether the window can be minimized. On Linux it
+// controls the minimize button of a hidden title bar and the X11
+// _MOTIF_WM_HINTS minimize hint; window managers and Wayland compositors
+// may ignore the hint.
 func (w *Window) SetMinimizable(v bool) { w.do(func(n platform.Window) { n.SetMinimizable(v) }) }
 
 // IsMinimizable reports whether the window can be minimized.
 func (w *Window) IsMinimizable() bool { return get(w, platform.Window.IsMinimizable) }
 
-// SetMaximizable sets whether the window can be maximized.
+// SetMaximizable sets whether the window can be maximized. On Linux it
+// controls title-bar double-clicks, the maximize button of a hidden title
+// bar, and the X11 _MOTIF_WM_HINTS maximize hint; window managers and
+// Wayland compositors may ignore the hint, and a non-resizable window is
+// never maximizable.
 func (w *Window) SetMaximizable(v bool) { w.do(func(n platform.Window) { n.SetMaximizable(v) }) }
 
 // IsMaximizable reports whether the window can be maximized.
@@ -1642,6 +1667,9 @@ type ProgressBar struct {
 // that set it last wins.
 func (w *Window) SetProgressBar(p ProgressBar) {
 	state, value := p.State, min(max(p.Value, 0), 1)
+	if math.IsNaN(value) {
+		value = 0 // done / total of a total not known yet, 0; AppKit traps on it
+	}
 	if state == ProgressNone && p.Value > 0 {
 		state = ProgressNormal
 	}
@@ -2322,7 +2350,7 @@ func (w *Window) flush() {
 	w.outbox = nil
 	w.flushing = false
 	w.outMu.Unlock()
-	if w.native == nil || len(msgs) == 0 {
+	if (w.native == nil && w.pageSink == nil) || len(msgs) == 0 {
 		return
 	}
 	size := 64
@@ -2342,7 +2370,22 @@ func (w *Window) flush() {
 	}
 	js = append(js, "])"...)
 	// js is not used again, so the script can share its memory.
-	w.native.Eval(unsafe.String(unsafe.SliceData(js), len(js)))
+	script := unsafe.String(unsafe.SliceData(js), len(js))
+	if w.native == nil {
+		w.pageSink(script)
+		return
+	}
+	w.native.Eval(script)
+}
+
+// releaseHeld records that the page's DOM is ready: the events held for
+// it go with the next flush.
+func (w *Window) releaseHeld() {
+	w.outMu.Lock()
+	w.domReady = true
+	w.outbox = append(w.outbox, w.held...)
+	w.held = nil
+	w.outMu.Unlock()
 }
 
 // OnClose is called when the window is about to close. Call
@@ -2447,7 +2490,10 @@ func (p *Page) OnDidFailLoad(fn func(err *LoadError)) (off func()) {
 }
 
 // OnRenderProcessGone is called when the web content process crashed or
-// was killed. Call Reload to recover.
+// was killed. Call Reload to recover. On Windows, the reason
+// "browser-exited" is the end of WebView2's browser process, which the
+// app's pages share: each of them reports it, and Reload or LoadURL gives
+// the page a new web view, without its back and forward history.
 func (p *Page) OnRenderProcessGone(fn func(reason string)) (off func()) {
 	return p.w.onRenderGone.add(fn, false)
 }
@@ -2560,7 +2606,7 @@ func (h *windowHandler) MenuItemClicked(id int) {
 func (h *windowHandler) ThumbButtonClicked(id int) {
 	if h.w.native != nil && id >= 0 && id < len(h.w.thumbBar) {
 		if b := &h.w.thumbBar[id]; b.Click != nil {
-			caught.Do(func() { b.Click(b, h.w) }) // (agentyard)
+			b.Click(b, h.w)
 		}
 	}
 }

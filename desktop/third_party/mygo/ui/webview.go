@@ -129,14 +129,6 @@ type webHost interface {
 	embedView(h uintptr, gone func()) platform.WebView
 	// placeWebViews shows the web views where the last frame shows them.
 	placeWebViews(list []platform.WebViewPlacement)
-	// takeKeyboard gives the content the keyboard if a web view of the
-	// window has it, and reports whether one had (agentyard).
-	takeKeyboard() bool
-}
-
-func (h *windowHost) takeKeyboard() bool {
-	s, ok := h.conn.Surface.(platform.KeyboardSurface)
-	return ok && s.TakeKeyboard()
 }
 
 func (h *windowHost) webViewOf(v NativeWebView) platform.WebView { return v.SurfaceWebView(h.conn) }
@@ -170,9 +162,6 @@ type webViews struct {
 	// placed is what the window was last told.
 	placed []platform.WebViewPlacement
 	shown  []*webElem
-	// paged is set while a page that has the keyboard moves the focus to
-	// its element (focusMoved, agentyard).
-	paged bool
 }
 
 // webElem is an element showing a web view.
@@ -188,9 +177,6 @@ type webElem struct {
 	// faded says an element around it, or it, faded out whole in the
 	// frame that painted it last, which painted no hole.
 	faded bool
-	// wants is set from the focus coming to it until its page has the
-	// keyboard, which waits for the page to be on screen (give, agentyard).
-	wants bool
 }
 
 // fader hears of an element faded out whole, which paints nothing of
@@ -222,62 +208,12 @@ func (e *engine) webs() *webViews {
 	}
 	w := &webViews{e: e, dirty: true}
 	e.web = w
+	e.beforeFrame(w.placeGrowing)
 	e.afterFrame(w.place)
 	e.on(platform.WebViewPress, w.press)
 	e.on(platform.WebViewKey, w.key)
 	e.on(platform.WebViewTabOut, w.tabOut)
-	e.focusMoved = append(e.focusMoved, w.focusMoved)
 	return w
-}
-
-// focusMoved has the keyboard follow the focus (agentyard): a page that has
-// it lets go when something else takes the focus, as a dialog over it does,
-// and a page gets it when the focus comes to its element, for the first time
-// or back. Without this the page went on taking the keys, Escape too. A page
-// that took it by a press or a key has it already (paged). It's posted: the
-// platform's own focus events come at once, and the engine is in the middle
-// of moving it.
-func (w *webViews) focusMoved(_, id nodeID) {
-	e := w.e
-	for _, we := range w.elems {
-		we.wants = we.id == id && !w.paged
-	}
-	if id == 0 || w.paged {
-		return
-	}
-	e.host.post(func() {
-		h, ok := e.host.(webHost)
-		if !ok || e.closed || e.focused != id {
-			return
-		}
-		if x := e.ext[id]; x != nil {
-			if we, ok := x.widget.(*webElem); ok {
-				w.give(we)
-				return
-			}
-		}
-		h.takeKeyboard()
-	})
-}
-
-// give gives we's page the keyboard it wants, if the page is on screen:
-// place does as it comes there. A view out of the window can't have it, and
-// on macOS asking for it left the keyboard with nothing at all (agentyard).
-func (w *webViews) give(we *webElem) {
-	if !we.wants || !slices.Contains(w.shown, we) {
-		return
-	}
-	if n := w.native(we); n != nil {
-		we.wants = false
-		n.Focus()
-	}
-}
-
-// pageFocus moves the focus to the element of a page that has the keyboard.
-func (w *webViews) pageFocus(id nodeID) {
-	w.paged = true
-	w.e.setFocus(id, false)
-	w.paged = false
 }
 
 // show makes the element id show v.
@@ -292,15 +228,14 @@ func (w *webViews) show(id nodeID, v NativeWebView) {
 	x := e.x(id)
 	x.widget = we
 	x.role = platform.RoleGroup
-	x.draw = func(p *Painter, r Rect) { w.hole(p, we, r) }
-	x.onTabIn = func(back bool) {
+	x.moreOf().draw = func(p *Painter, r Rect) { w.hole(p, we, r) }
+	x.moreOf().onTabIn = func(back bool) {
 		if n := w.native(we); n != nil {
-			we.wants = false // it has it, at its first element or its last
 			n.TabInto(back)
 		}
 	}
-	x.accessIn = func(t *platform.AccessTree, parent int) { w.access(we, t, parent) }
-	x.gone = func() {
+	x.accOf().accessIn = func(t *platform.AccessTree, parent int) { w.access(we, t, parent) }
+	x.moreOf().gone = func() {
 		w.elems = slices.DeleteFunc(w.elems, func(o *webElem) bool { return o == we })
 		w.dirty = true
 		e.wake()
@@ -349,7 +284,7 @@ func (w *webViews) hole(p *Painter, we *webElem, r Rect) {
 	// At the painter's opacity, which add gives it.
 	p.add(scene.Op{Kind: scene.OpHole, Rect: p.snap(b), Radii: e.holeRadii(we.id, r, p.scale), Continuous: continuousCorners})
 	// Nothing over the page is opaque (Painter.covered).
-	p.holes = append(p.holes, holeRect(p.s.Ops[len(p.s.Ops)-1], p.scale))
+	p.addHole(p.s.Ops[len(p.s.Ops)-1])
 	we.faded = false
 	if p.copying {
 		// A copy, as the one a drag paints under the pointer, tells
@@ -403,10 +338,17 @@ func (e *engine) holeRadii(id nodeID, r Rect, scale float32) [4]float32 {
 	return radii
 }
 
+// placeGrowing places web views before the frame presents when every
+// already-placed view stays covered by its new clip and at least one grows,
+// so the underlying visuals expand before the frame opens a larger hole (#2870).
+func (w *webViews) placeGrowing() { w.placePhase(true) }
+
 // place tells the window where the frame shows its web views, in the
 // order they paint, unless it is where the last frame showed them. Only
 // frames that moved boxes make the placements again.
-func (w *webViews) place() {
+func (w *webViews) place() { w.placePhase(false) }
+
+func (w *webViews) placePhase(growingOnly bool) {
 	e := w.e
 	if len(w.views) > 0 {
 		w.views = slices.DeleteFunc(w.views, func(p *platformView) bool { return p.gone })
@@ -431,9 +373,9 @@ func (w *webViews) place() {
 			return
 		}
 	}
-	w.dirty, w.moved = false, e.moved
 	h, ok := e.host.(webHost)
 	if !ok {
+		w.dirty, w.moved = false, e.moved
 		return
 	}
 	elems := slices.Clone(w.elems)
@@ -448,6 +390,7 @@ func (w *webViews) place() {
 	})
 	var list []platform.WebViewPlacement
 	var shown []*webElem
+	var sizes [][2]int32
 	contentChanged := false
 	for _, we := range elems {
 		if !e.alive(we.id, we.gen) || !e.shown(we.id) || !e.n(we.id).painted && !we.faded {
@@ -458,9 +401,10 @@ func (w *webViews) place() {
 		if n == nil {
 			continue
 		}
+		cw, ch := we.contentW, we.contentH
 		if cs, ok := n.(platform.ContentSizeWebView); ok {
-			if cw, ch := cs.ContentSize(); cw != we.contentW || ch != we.contentH {
-				we.contentW, we.contentH = cw, ch
+			if nw, nh := cs.ContentSize(); nw != cw || nh != ch {
+				cw, ch = nw, nh
 				contentChanged = true
 			}
 		}
@@ -497,23 +441,53 @@ func (w *webViews) place() {
 		p.Covers = covers
 		list = append(list, p)
 		shown = append(shown, we)
-	}
-	w.shown = shown
-	for _, we := range shown {
-		if we.wants { // the keyboard, now that it's on screen (agentyard)
-			e.host.post(func() {
-				if !e.closed && e.focused == we.id {
-					w.give(we)
-				}
-			})
-		}
+		sizes = append(sizes, [2]int32{cw, ch})
 	}
 	e.windowWebViews(list)
 	if !contentChanged && slices.EqualFunc(list, w.placed, samePlacement) {
+		w.dirty, w.moved = false, e.moved
+		w.shown = shown
 		return
 	}
+	if growingOnly && !placementsGrow(w.placed, list) {
+		if contentChanged {
+			w.dirty = true
+		}
+		return
+	}
+	for i, we := range shown {
+		we.contentW, we.contentH = sizes[i][0], sizes[i][1]
+	}
+	w.dirty, w.moved = false, e.moved
+	w.shown = shown
 	w.placed = list
 	h.placeWebViews(list)
+}
+
+func placementsGrow(old, next []platform.WebViewPlacement) bool {
+	if len(old) == 0 || len(next) < len(old) {
+		return false
+	}
+	expanded := len(next) > len(old)
+	for _, o := range old {
+		idx := slices.IndexFunc(next, func(n platform.WebViewPlacement) bool { return n.WebView == o.WebView })
+		if idx < 0 {
+			return false
+		}
+		n := next[idx]
+		if n.Opacity < o.Opacity || !rectFCovers(n.Clip, o.Clip) {
+			return false
+		}
+		if !rectFCovers(o.Clip, n.Clip) {
+			expanded = true
+		}
+	}
+	return expanded
+}
+
+func rectFCovers(outer, inner platform.RectF) bool {
+	return outer.X <= inner.X && outer.Y <= inner.Y &&
+		outer.X+outer.W >= inner.X+inner.W && outer.Y+outer.H >= inner.Y+inner.H
 }
 
 // samePlacement reports whether a and b place a web view alike.
@@ -591,7 +565,7 @@ func (w *webViews) press(ev platform.SurfaceEvent) bool {
 	for id := e.hit(p); id != 0; id = e.n(id).parent {
 		if x := e.ext[id]; x != nil {
 			if _, ok := x.widget.(*webElem); ok {
-				w.pageFocus(id)
+				e.setFocus(id, false)
 				return false
 			}
 		}
@@ -612,7 +586,7 @@ func (w *webViews) key(ev platform.SurfaceEvent) bool {
 		return false // no element shows it now
 	}
 	e := w.e
-	w.pageFocus(we.id)
+	e.setFocus(we.id, false)
 	return e.key(KeyEvent{Key: Key(ev.Key), Code: KeyCode(ev.Code), Mods: Modifiers(ev.Mods), Repeat: ev.Repeat})
 }
 
@@ -624,7 +598,7 @@ func (w *webViews) tabOut(ev platform.SurfaceEvent) bool {
 		return false
 	}
 	e := w.e
-	w.pageFocus(we.id)
+	e.setFocus(we.id, false)
 	e.moveFocus(ev.Mods&platform.ModShift != 0)
 	return false
 }

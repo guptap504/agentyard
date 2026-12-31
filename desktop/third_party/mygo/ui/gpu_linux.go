@@ -12,7 +12,6 @@ import (
 // Making the device takes tens of milliseconds, which the first frame
 // of a window then does not wait out.
 func init() {
-	bufferLayouts = vulkan.BufferLayouts // (agentyard)
 	prepareGPU = func(s platform.Surface, ready func()) bool {
 		var p platform.DMABUFPresenter
 		if s != nil {
@@ -20,6 +19,7 @@ func init() {
 		}
 		return vulkan.Prepare(p, ready)
 	}
+	dropPreparedGPU = vulkan.DropKept
 }
 
 // newGPURenderer returns a Vulkan renderer for a surface showing frames

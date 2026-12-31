@@ -37,10 +37,6 @@ type Config struct {
 	// letters, digits and hyphens (default: the name as slugify makes it,
 	// as my-app of "My App" and yun-yin-le of "云音乐").
 	Slug string `json:"slug"`
-	// Executable (agentyard) names the app's program on every platform,
-	// without .exe, in place of the name or the slug: for an app that ships a
-	// command of its own name beside it.
-	Executable string `json:"executable"`
 	// Identifier is the reverse-DNS bundle identifier.
 	Identifier string `json:"identifier"`
 	Version    string `json:"version"`
@@ -179,6 +175,17 @@ type FileAssociation struct {
 	MimeType string `json:"mimeType"`
 	// Role is "Editor" (default) or "Viewer" (macOS and iOS).
 	Role string `json:"role"`
+	// Platforms limits the association to these build platforms (default all):
+	// "darwin", "windows", "linux", "ios" or "android".
+	Platforms []string `json:"platforms,omitempty"`
+}
+
+var fileAssociationPlatforms = []string{"darwin", "windows", "linux", "ios", "android"}
+
+// appliesTo reports whether the association belongs to platform. An empty
+// platform means that the caller is asking for all associations.
+func (f FileAssociation) appliesTo(platform string) bool {
+	return len(f.Platforms) == 0 || platform == "" || slices.Contains(f.Platforms, platform)
 }
 
 // mimeType returns the MIME type of an association, and whether the app
@@ -606,6 +613,19 @@ func (c *Config) validate() error {
 		if fa.Role != "" && fa.Role != "Editor" && fa.Role != "Viewer" {
 			return fmt.Errorf("fileAssociations[%d].role is Editor or Viewer", i)
 		}
+		seenPlatforms := map[string]bool{}
+		for j, platform := range fa.Platforms {
+			if platform == "" {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] is empty, want one of %s", i, j, strings.Join(fileAssociationPlatforms, ", "))
+			}
+			if !slices.Contains(fileAssociationPlatforms, platform) {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] %q is unknown, want one of %s", i, j, platform, strings.Join(fileAssociationPlatforms, ", "))
+			}
+			if seenPlatforms[platform] {
+				return fmt.Errorf("fileAssociations[%d].platforms[%d] repeats %q", i, j, platform)
+			}
+			seenPlatforms[platform] = true
+		}
 	}
 	if icon := c.Windows.Icon; icon != "" && !strings.EqualFold(filepath.Ext(icon), ".ico") {
 		return fmt.Errorf("windows.icon %s must be an .ico file", icon)
@@ -720,12 +740,6 @@ func (c *Config) validate() error {
 		if filepath.IsAbs(c.I18n.Dir) || filepath.Clean(c.I18n.Dir) == "." || strings.HasPrefix(filepath.Clean(c.I18n.Dir), "..") {
 			return fmt.Errorf("i18n.dir %q is not a directory of the project: the catalogs are a Go package of their own, as locales", c.I18n.Dir)
 		}
-	}
-	if c.Executable != "" && (strings.HasPrefix(c.Executable, ".") || checkFolderName(c.Executable) != nil) {
-		return fmt.Errorf("executable: %q is not the name of a program", c.Executable)
-	}
-	if c.Executable != "" && c.Executable != c.slug() && (c.Linux.builds("deb") || c.Linux.builds("rpm") || c.Linux.builds("pkgbuild")) {
-		return errors.New("executable: the packages of linux.formats run a program named as the slug; keep appimage alone, or leave executable out")
 	}
 	if err := c.validateMobile(); err != nil {
 		return err
@@ -1034,19 +1048,6 @@ func (c *Config) executableName() string {
 		return name
 	}
 	return "app"
-}
-
-// programName is the name of the app's program (agentyard), without .exe:
-// Executable, else what goos names it after, the slug on Linux and the name
-// elsewhere.
-func (c *Config) programName(goos string) string {
-	switch {
-	case c.Executable != "":
-		return c.Executable
-	case goos == "linux":
-		return c.slug()
-	}
-	return c.executableName()
 }
 
 // windowsName returns the name Windows shows the app by: windows.displayName,

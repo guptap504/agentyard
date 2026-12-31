@@ -151,6 +151,9 @@ type motionEngine interface {
 	// matrix is matrixOf for id, which has a motion state: moved by its
 	// Draggable and its Position track, scaled by its Size track.
 	matrix(e *engine, id nodeID, r Rect) (scene.Affine, bool)
+	// restsAt reports whether p is over id where its style poses it now
+	// that it is not pressed, while a pose transition still moves it.
+	restsAt(e *engine, id nodeID, p Point) bool
 }
 
 // motionCode is the motionEngine.
@@ -174,6 +177,10 @@ func (motionCode) placed(e *engine, l *layer)  { e.flipEnter(l) }
 
 func (motionCode) matrix(e *engine, id nodeID, r Rect) (scene.Affine, bool) {
 	return e.movingMatrix(id, r)
+}
+
+func (motionCode) restsAt(e *engine, id nodeID, p Point) bool {
+	return e.restsAtMoving(id, p)
 }
 
 func (motionCode) fadeWith(s *cstyle) (style.Attr, bool) {
@@ -325,7 +332,7 @@ func (e *engine) paintStyle(id nodeID) *cstyle {
 		return e.look
 	}
 	if n := e.n(id); n.flags&flagMoving != 0 || n.live {
-		return &e.ext[id].motion.style
+		return &e.ext[id].more.motion.style
 	}
 	return e.style(id)
 }
@@ -335,7 +342,7 @@ func (e *engine) paintStyle(id nodeID) *cstyle {
 // where a Draggable or a Position track has it and a Size track scales it.
 func (e *engine) matrixOf(id nodeID, r Rect) (scene.Affine, bool) {
 	if e.motion != nil && e.n(id).flags&(flagPosed|flagMoving) != 0 {
-		if x := e.ext[id]; x != nil && x.motion != nil {
+		if x := e.ext[id]; x != nil && x.more.motion != nil {
 			return e.motion.matrix(e, id, r)
 		}
 	}
@@ -348,12 +355,16 @@ func (e *engine) matrixOf(id nodeID, r Rect) (scene.Affine, bool) {
 
 // movingMatrix is matrixOf for id, which has a motion state.
 func (e *engine) movingMatrix(id nodeID, r Rect) (scene.Affine, bool) {
+	return e.movingMatrixWith(id, r, e.paintStyle(id))
+}
+
+// movingMatrixWith is movingMatrix using st as id's style.
+func (e *engine) movingMatrixWith(id nodeID, r Rect, st *cstyle) (scene.Affine, bool) {
 	n := e.n(id)
-	m := e.ext[id].motion
+	m := e.ext[id].more.motion
 	if ms, _ := m.match.(*matchState); ms != nil && ms.lead != nil && n.flags&flagMoving != 0 && e.alive(ms.leadRef.id, ms.leadRef.gen) {
 		return e.followMatrix(id, ms, r)
 	}
-	st := e.paintStyle(id)
 	var dx, dy float32
 	var scaled bool
 	if n.flags&flagPosed != 0 && m.drag != nil {
@@ -385,6 +396,43 @@ func (e *engine) movingMatrix(id nodeID, r Rect) (scene.Affine, bool) {
 		}
 	}
 	return a, ok
+}
+
+// restsAtMoving reports whether p is over id where its style poses it now
+// that it is not pressed, keeping its LivePose, Draggable and position/size
+// motion while a pose transition still shows it as its press left it.
+func (e *engine) restsAtMoving(id nodeID, p Point) bool {
+	x := e.ext[id]
+	if x == nil || x.more.motion == nil {
+		return false
+	}
+	m := x.more.motion
+	if m.tracks[propPose] == nil && m.tracks[propTransforms] == nil {
+		return false
+	}
+	if !e.n(id).lifted {
+		var ok bool
+		if p, ok = e.unposed(e.n(id).parent, p); !ok {
+			return false
+		}
+	}
+	st := e.style(id)
+	var rested cstyle
+	if m.live != nil && m.live.posed {
+		rested = *st
+		rested.Pose = overPose(st.Pose, m.live.pose)
+		sa.Mark(rested.p(), sa.UPoseX)
+		st = &rested
+	}
+	r := e.absRect(id)
+	if mat, posed := e.movingMatrixWith(id, r, st); posed {
+		inv, ok := mat.Inverse()
+		if !ok {
+			return false
+		}
+		p.X, p.Y = inv.Point(p.X, p.Y)
+	}
+	return r.Contains(p)
 }
 
 // poseOf returns the pose of st, of id whose box in the window is r,
@@ -637,10 +685,10 @@ func (m *motionState) show(st *cstyle) {
 // motionOf returns the motion of id, made on first use.
 func (e *engine) motionOf(id nodeID) *motionState {
 	x := e.x(id)
-	if x.motion == nil {
-		x.motion = &motionState{}
+	if x.more.motion == nil {
+		x.moreOf().motion = &motionState{}
 	}
-	return x.motion
+	return x.more.motion
 }
 
 // transition animates the properties of id whose values its style's
@@ -681,7 +729,7 @@ func (e *engine) transition(id nodeID, a, b *cstyle) {
 		return
 	}
 	if moving {
-		if m := e.ext[id].motion; m.held {
+		if m := e.ext[id].more.motion; m.held {
 			m.show(b)
 			return
 		}
@@ -708,7 +756,7 @@ func (e *engine) animateWith(id nodeID, a, b *cstyle, tr *Transition, anim Anima
 	props := tr.props()
 	var m *motionState
 	if x := e.ext[id]; x != nil {
-		m = x.motion
+		m = x.more.motion
 	}
 	var fbuf, tbuf [maxChannels]float64
 	started := false
@@ -954,7 +1002,7 @@ func (e *engine) startMoving(id nodeID, m *motionState) {
 // moves, goes on.
 func (e *engine) stopMotion(id nodeID) {
 	n := e.n(id)
-	m := e.ext[id].motion
+	m := e.ext[id].more.motion
 	size := m.tracks[propSize] != nil || m.tracks[propCollapse] != nil
 	content, drag, scroll := m.tracks[propContent], m.tracks[propDrag], m.tracks[propScroll]
 	m.tracks = [propCount]*track{}
@@ -991,6 +1039,9 @@ func (e *engine) relayout(id nodeID) {
 	for p := n.parent; p != 0; p = e.n(p).parent {
 		pn := e.n(p)
 		pn.dirty |= dirtyLayout << 16
+		if pn.dirtyKid == dirtyKidSome {
+			e.dropDirtyKids(p)
+		}
 		pn.dirtyKid = dirtyKidMany
 		pn.ipass, pn.hpass, pn.hConst = 0, 0, false
 		if e.altHeight != nil {
@@ -1026,7 +1077,7 @@ func (e *engine) tick(now time.Time) {
 		if n.gen != r.gen || n.flags&(flagRemoved|flagMoving) != flagMoving {
 			continue
 		}
-		m := e.ext[r.id].motion
+		m := e.ext[r.id].more.motion
 		size := false
 		rest := true
 		glide := m.drag != nil && m.drag.moved != nil && m.tracks[propDrag] != nil
@@ -1109,7 +1160,7 @@ func (e *engine) tick(now time.Time) {
 			rest = false
 		}
 		if m.tracks[propContent] == nil {
-			if cm := e.ext[r.id].content; cm != nil {
+			if cm := e.ext[r.id].more.content; cm != nil {
 				cm.rest()
 			}
 		}
@@ -1142,7 +1193,7 @@ func (e *engine) tick(now time.Time) {
 	if len(done) > 0 {
 		// Those held for the nodes that just left come in as they go.
 		for _, r := range e.moving {
-			if m := e.ext[r.id].motion; m.held && e.n(r.id).gen == r.gen && !e.siblingsLeave(r.id) {
+			if m := e.ext[r.id].more.motion; m.held && e.n(r.id).gen == r.gen && !e.siblingsLeave(r.id) {
 				e.comeIn(r.id, m)
 				shows = true
 			}
@@ -1182,7 +1233,7 @@ func (e *engine) enters(id nodeID) bool {
 	if e.n(p).flags&flagVirtual != 0 {
 		// A row of a virtual list: of an item that came, not scrolled
 		// into view.
-		v, ok := e.ext[p].virt.(interface{ rowsEnter() bool })
+		v, ok := e.ext[p].scroll.virt.(interface{ rowsEnter() bool })
 		return ok && v.rowsEnter()
 	}
 	if e.n(p).laid {
@@ -1191,7 +1242,7 @@ func (e *engine) enters(id nodeID) bool {
 	if l := e.n(p).parent; l != 0 && e.n(l).flags&flagVirtual != 0 && e.n(l).laid {
 		// A row of a list that was there, made as its items changed: its
 		// row is scaffolding, not interface, made with it.
-		v, ok := e.ext[l].virt.(interface{ rowsEnter() bool })
+		v, ok := e.ext[l].scroll.virt.(interface{ rowsEnter() bool })
 		return ok && v.rowsEnter()
 	}
 	if e.n(p).parent == 0 {
@@ -1244,8 +1295,8 @@ func (e *engine) leave(id nodeID) bool {
 
 func (e *engine) noteOwnerExiting(id nodeID) {
 	if reactive.DisposedDepended != nil || reactive.DisposedRead != nil {
-		if x := e.ext[id]; x != nil && x.owner != nil {
-			reactive.SetOwnerExiting(x.owner, true)
+		if x := e.ext[id]; x != nil && x.more.owner != nil {
+			reactive.SetOwnerExiting(x.more.owner, true)
 		}
 	}
 }
@@ -1283,7 +1334,7 @@ func (e *engine) wouldExit(id nodeID) bool {
 		return false
 	}
 	x := e.ext[id]
-	return x == nil || x.motion == nil || !x.motion.held
+	return x == nil || x.more.motion == nil || !x.more.motion.held
 }
 
 // comeIn brings id, held while its siblings left, in from its Enter.
@@ -1306,7 +1357,7 @@ type heldFocus struct {
 // unseen while its siblings leave (AfterExits).
 func (e *engine) heldIn(id nodeID) bool {
 	for ; id != 0; id = e.n(id).parent {
-		if x := e.ext[id]; x != nil && x.motion != nil && x.motion.held {
+		if x := e.ext[id]; x != nil && x.more.motion != nil && x.more.motion.held {
 			return true
 		}
 	}
@@ -1340,16 +1391,16 @@ func (e *engine) startExit(id nodeID) bool {
 		tr.Animation.Duration < 0 || tr.ExitDuration < 0 {
 		return false
 	}
-	if x := e.ext[id]; x != nil && x.motion != nil && x.motion.held {
+	if x := e.ext[id]; x != nil && x.more.motion != nil && x.more.motion.held {
 		// Gone before it showed: nothing to see go.
 		return false
 	}
 	exit := *st.Exit
 	if p := e.flowParent(id); p != 0 {
-		if x := e.ext[p]; x != nil && x.childExit != nil {
+		if x := e.ext[p]; x != nil && x.more.childExit != nil {
 			// Where its parent sends the children leaving now, if
 			// anywhere: an empty style leaves them to their own.
-			if to := x.childExit(); to.set != ([sa.MaskWords]uint64{}) {
+			if to := x.more.childExit(); to.set != ([sa.MaskWords]uint64{}) {
 				exit = to
 			}
 		}
@@ -1370,6 +1421,7 @@ func (e *engine) startExit(id nodeID) bool {
 	n = e.n(id)
 	if n.flags&flagMoving == 0 {
 		n.flags &^= flagExiting
+		e.hitDirty = true
 		return false
 	}
 	e.gone(id)
@@ -1405,7 +1457,7 @@ func (e *engine) flipEnter(l *layer) {
 	id := l.root
 	tr := transitionOf(e.style(id))
 	x := e.ext[id]
-	if tr == nil || !tr.Flip || e.n(id).flags&flagEntering == 0 || x == nil || x.motion == nil {
+	if tr == nil || !tr.Flip || e.n(id).flags&flagEntering == 0 || x == nil || x.more.motion == nil {
 		return
 	}
 	// Laid out more than once in its first frame: only what changed.
@@ -1415,7 +1467,7 @@ func (e *engine) flipEnter(l *layer) {
 		return
 	}
 	l.mirrored[0], l.mirrored[1] = l.mirrored[0] != across, l.mirrored[1] != down
-	m := x.motion
+	m := x.more.motion
 	if m.held {
 		// It comes in later, from the other side of where it rests.
 		rest, f := e.style(id).Pose, &m.from.Pose
@@ -1534,6 +1586,7 @@ func (e *engine) revive(id nodeID) {
 		return
 	}
 	n.flags &^= flagExiting
+	e.hitDirty = true
 	for c := n.first; c != 0; c = e.n(c).next {
 		e.revive(c)
 	}
@@ -1555,6 +1608,7 @@ func (e *engine) revive(id nodeID) {
 
 // gone moves the focus, the press and the hover out of id, which leaves.
 func (e *engine) gone(id nodeID) {
+	e.hitDirty = true
 	if e.focused != 0 && e.within(e.focused, id) {
 		e.setFocus(0, false)
 	}
@@ -1743,7 +1797,7 @@ func (e *engine) glide(id nodeID, dx, dy float32) {
 		return
 	}
 	for p := e.n(id).parent; p != 0; p = e.n(p).parent {
-		if x := e.ext[p]; x != nil && x.motion != nil && (x.motion.tracks[propSize] != nil && e.n(p).flags&flagMoving != 0 || x.motion.sizedAt.Equal(e.now)) {
+		if x := e.ext[p]; x != nil && x.more.motion != nil && (x.more.motion.tracks[propSize] != nil && e.n(p).flags&flagMoving != 0 || x.more.motion.sizedAt.Equal(e.now)) {
 			// What an ancestor resizing on its way moves goes with it,
 			// as in each of its sizes: its own place is where that
 			// takes it.
@@ -1760,12 +1814,12 @@ func (e *engine) slide(id nodeID, dx, dy float32, a Animation) {
 		return
 	}
 	var t *track
-	if x := e.ext[id]; x != nil && x.motion != nil {
-		t = x.motion.tracks[propPosition]
+	if x := e.ext[id]; x != nil && x.more.motion != nil {
+		t = x.more.motion.tracks[propPosition]
 	}
 	if e.reduceMotion || e.instant {
 		if t != nil {
-			e.ext[id].motion.tracks[propPosition] = nil
+			e.ext[id].more.motion.tracks[propPosition] = nil
 		}
 		return
 	}
@@ -1809,7 +1863,7 @@ func (e *engine) carryFlights(id nodeID, dx, dy float32) {
 		if ms == nil || ms.start || ms.done || r.id == id || !e.within(r.id, id) {
 			continue
 		}
-		m := e.ext[r.id].motion
+		m := e.ext[r.id].more.motion
 		pos := m.tracks[propPosition]
 		tr := transitionOf(e.style(r.id))
 		if pos == nil || tr == nil {
@@ -1835,8 +1889,8 @@ func (e *engine) sized(id nodeID, w, h float32) (float32, float32) {
 	st := e.style(id)
 	var m *motionState
 	var t *track
-	if x := e.ext[id]; x != nil && x.motion != nil {
-		m = x.motion
+	if x := e.ext[id]; x != nil && x.more.motion != nil {
+		m = x.more.motion
 		t = m.tracks[propSize]
 	}
 	tr := transitionOf(st)
@@ -1934,9 +1988,10 @@ func (e *engine) unposeAt(id nodeID, r Rect, p Point) (Point, bool) {
 // disablesAnimations: for a change that should not show as motion, as
 // restoring a window's state or jumping to a search result. Call it
 // before making the change. What moves already goes to its new target at
-// once too. A theme changed since the last frame takes its colors at
-// once, its cross-fades ending: call it in a watch of Theme for the
-// window to take the system's new appearance in one frame.
+// once too, but a sequence or loop that repeats for ever, having no
+// target, plays on. A theme changed since the last frame takes its
+// colors at once, its cross-fades ending: call it in a watch of Theme
+// for the window to take the system's new appearance in one frame.
 func (c *Context) DisableAnimations() {
 	e := c.e
 	e.instant = true
@@ -1972,7 +2027,7 @@ func (el Element) ChildExit(attrs ...style.Attr) Element {
 	}
 	list := slices.Clone(attrs)
 	t := &el.c.e.styles
-	el.c.e.x(id).childExit = func() cstyle {
+	el.c.e.x(id).moreOf().childExit = func() cstyle {
 		return Untrack(func() cstyle {
 			var m cstyle
 			for i := range list {

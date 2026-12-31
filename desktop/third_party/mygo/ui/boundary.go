@@ -84,6 +84,7 @@ func (e *engine) setHidden(id nodeID, on bool) {
 		n.flags &^= flagHidden
 	}
 	e.moved++
+	e.hitDirty = true
 	e.mark(n.parent, dirtyLayout|dirtyPaint|dirtyAccess)
 	e.mark(id, dirtyLayout|dirtyPaint)
 	e.syncLayers()
@@ -105,7 +106,7 @@ func (e *engine) syncLayers() {
 	// Layers opened from inside layers: until nothing changes.
 	for range len(e.layers) {
 		changed := false
-		for _, l := range slices.Clone(e.layers) { // one closes others that go by the focus (agentyard)
+		for _, l := range e.layers {
 			if l.open && !l.ghost && e.muteLayer(l, e.hiddenFrom(l)) {
 				changed = true
 			}
@@ -114,7 +115,7 @@ func (e *engine) syncLayers() {
 			break
 		}
 	}
-	for _, l := range slices.Clone(e.layers) {
+	for _, l := range e.layers {
 		if l.modal != 0 && l.open && !l.ghost && !l.muted {
 			e.syncModal(l)
 		}
@@ -200,6 +201,7 @@ func (e *engine) muteLayer(l *layer, on bool) bool {
 	}
 	e.mark(l.root, dirtyLayout|dirtyPaint|dirtyAccess)
 	e.restack = true
+	e.hitDirty = true
 	e.wake()
 	return true
 }
@@ -238,9 +240,7 @@ type failure struct {
 // code at times the app does not choose. It does not take panics of
 // event handlers (OnClick, OnKey…), of Draw and Measure functions, or of
 // what Context.After and Context.Post run, which the app calls when it
-// chose to and can recover itself: such a panic goes on. (agentyard: with
-// OnPanic, the app hears of those, and an Errored takes the ones of Draw
-// and Measure functions.)
+// chose to and can recover itself: such a panic goes on.
 func Errored(fallback func(err error, reset func()), content func()) {
 	c := here()
 	e := c.e
@@ -339,7 +339,6 @@ func Errored(fallback func(err error, reset func()), content func()) {
 		mount()
 	}
 	mount()
-	e.bound(cg, b) // (agentyard)
 	// A reset kept past the boundary does nothing once it went.
 	reactive.OnCleanup(func() { gone = true })
 	// Outside the boundary, as the fallback is: its failures go to the

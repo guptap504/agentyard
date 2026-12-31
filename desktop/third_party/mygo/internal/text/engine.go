@@ -183,7 +183,8 @@ type Font struct {
 
 	native uintptr // the engine's font
 	// data is what an engine keeps of the font in Go, which lives as long
-	// as the Font: the canvas engine's CSS font and its glyphs' texts.
+	// as the Font: the canvas engine's CSS font and its glyphs' texts,
+	// DirectWrite's whole-pixels-per-em flag and cell glyph shifts.
 	data any
 	// shaded fonts' glyphs differ by the shade of the text; thin ones are
 	// too thin for antialiasing (GlyphImage.Thin). The engine draws the
@@ -191,8 +192,6 @@ type Font struct {
 	// their glyphs in color (emoji), for the engines that ask (Core Text
 	// and DirectWrite).
 	shaded, thin, thickens, color bool
-	// DirectWrite reads the integer ppem flag on first use in scaled text.
-	integerPPEM, checkedPPEM bool
 	// The tops of the font's underline and strikethrough, in DIPs above
 	// the baseline, and their thickness, for engines that decorate with
 	// them (DirectWrite and Pango).

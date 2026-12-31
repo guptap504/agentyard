@@ -41,6 +41,7 @@ rounds:
 		root := e.n(e.root)
 		switch {
 		case layoutDirty(root):
+			e.retract()
 			w, h := e.width, e.height
 			if inspectorBuilt {
 				// Beside the inspector's panel, or above it.
@@ -75,9 +76,6 @@ rounds:
 		if l.ghost || !l.open {
 			continue
 		}
-		if l.rests() {
-			continue // hidden with what broke, maybe by its layout (agentyard)
-		}
 		var saved Stats
 		if inspectorBuilt {
 			saved = e.stats
@@ -109,9 +107,9 @@ func (e *engine) window(id nodeID) {
 	n := e.n(id)
 	if n.dirty&dirtyWindow != 0 {
 		n.dirty &^= dirtyWindow
-		if x := e.ext[id]; x != nil && x.virt != nil && n.laid {
-			e.runs(id, func() { x.virt.layout(false) }) // (agentyard)
-			if r, ok := x.virt.(rowsOwner); ok && r.empty() != r.laidEmpty() {
+		if x := e.ext[id]; x != nil && x.scroll.virt != nil && n.laid {
+			x.scroll.virt.layout(false)
+			if r, ok := x.scroll.virt.(rowsOwner); ok && r.empty() != r.laidEmpty() {
 				// Its other children show, or hide, as it empties or
 				// fills (arrangeListExtras).
 				e.mark(id, dirtyLayout)
@@ -156,6 +154,9 @@ func (e *engine) flowFrom(c, p nodeID, commit bool) nodeID {
 			c = e.after(c, p)
 		case n.kind == kindGroup:
 			if commit {
+				if n.dirtyKid == dirtyKidSome {
+					e.dropDirtyKids(c)
+				}
 				n.dirty &^= dirtyLayout | dirtyLayout<<16
 				n.dirtyKid = 0
 			}
@@ -335,6 +336,8 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 		if e.tryArrangeSingleDirty(id, w, h) {
 			return
 		}
+		// Measuring for it may have made rows, and moved the nodes.
+		n = &e.nodes[id]
 	}
 	resized := n.w != w || n.h != h
 	n.w, n.h, n.laid, n.deferred = w, h, true, false
@@ -349,6 +352,9 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 			e.repose(id)
 		}
 		n = &e.nodes[id]
+	}
+	if n.dirtyKid == dirtyKidSome {
+		e.dropDirtyKids(id)
 	}
 	n.dirty &^= dirtyLayout | dirtyLayout<<16
 	n.dirtyKid = 0
@@ -382,6 +388,9 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 			}
 		}
 	} else {
+		if x := e.ext[id]; x != nil && (x.scroll.scrollsX || x.scroll.scrollsY) {
+			e.unscroll(id, x)
+		}
 		if c := n.first; e.nodes[c].next == 0 && e.nodes[c].kind == kindText && e.tryArrangeSingleText(id, w, h) {
 			e.noteOverflow(id)
 			return
@@ -392,10 +401,10 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 	e.arranging = id
 	if n.flags&flagVirtual != 0 {
 		n.dirty &^= dirtyWindow
-		v := e.ext[id].virt
+		v := e.ext[id].scroll.virt
 		prevWI, prevHI := e.layWIndep, e.layHIndep
 		e.layWIndep, e.layHIndep = false, false
-		e.runs(id, func() { v.layout(true) }) // (agentyard)
+		v.layout(true)
 		if r, ok := v.(rowsOwner); ok {
 			e.arrangeListExtras(id, w, h, r)
 		}
@@ -429,7 +438,12 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 			}
 		} else if m.flags&lmRow != 0 {
 			if iw < inf && ih < inf {
-				_, _, ov, ok = e.fastRow(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
+				if justify == 0 || justify == style.Start {
+					_, _, ov, ok = e.fastSimpleRow(id, m, align, iw, ih, l, t, w, h)
+				}
+				if !ok {
+					_, _, ov, ok = e.fastRow(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
+				}
 			}
 		} else if iw < inf && ih < inf {
 			_, _, ov, ok = e.fastCol(id, m, align, justify, iw, ih, l, t, w, h, oofStart)
@@ -472,8 +486,8 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 			vc = e.layClip.Intersect(vc)
 		}
 		if x != nil {
-			vc.X += x.scrollX
-			vc.Y += x.scrollY
+			vc.X += x.scroll.scrollX
+			vc.Y += x.scroll.scrollY
 		}
 		e.layClip, e.layClipped = vc, true
 	} else if m.flags&lmClips != 0 && e.layClipped {
@@ -545,22 +559,23 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 		e.oofBuf = e.oofBuf[:oofStart]
 	}
 	if sx || sy {
-		x := e.x(id)
-		was := x.contentW
-		x.contentW, x.contentH = extentW+l+r, extentH+t+b
+		sc := e.x(id).scrollOf()
+		sc.scrollsX, sc.scrollsY = sx, sy
+		sc.contentW, sc.contentH = extentW+l+r, extentH+t+b
 		switch {
 		case rtl && sx:
 			// Right to left, scrolling sideways starts at the right, and
-			// keeps the right where it is as what it holds grows.
-			x.contentW = max(x.contentW, span+l+r)
-			if was == 0 || !x.scrollRTL {
-				x.scrollX = x.contentW - w
+			// keeps as far from there as what it holds grows or it narrows.
+			sc.contentW = max(sc.contentW, span+l+r)
+			end := max(sc.contentW-w, 0)
+			if sc.scrollRTL {
+				sc.scrollX += end - sc.endX
 			} else {
-				x.scrollX += x.contentW - was
+				sc.scrollX = end
 			}
-			x.scrollRTL = true
-		case x.scrollRTL:
-			x.scrollX, x.scrollRTL = 0, false
+			sc.scrollRTL, sc.endX = true, end
+		case sc.scrollRTL:
+			sc.scrollX, sc.scrollRTL = 0, false
 		}
 		e.clampScroll(id)
 	}
@@ -828,10 +843,10 @@ func (s *cstyle) relative(rtl bool, iw, ih float32) (dx, dy float32) {
 // parent's flow: Absolute, or attached.
 func (s *cstyle) outOfFlow() bool { return s.Position == style.Absolute || s.Attach != 0 }
 
-// relaid marks id, a row whose children measuring it laid out at sizes
-// other than those it gives them, to lay out again, and the nodes around
-// it up to the one arranging them, or the virtual container placing them,
-// which arranges them after measuring them: the row, though its size
+// relaid marks id, a row or a grid whose children measuring it laid out at
+// sizes other than those it gives them, to lay out again, and the nodes
+// around it up to the one arranging them, or the virtual container placing
+// them, which arranges them after measuring them: it, though its size
 // stays, gives its children theirs back. The nodes around the one
 // arranging, laid out already, are left alone.
 func (e *engine) relaid(id nodeID) {
@@ -843,6 +858,9 @@ func (e *engine) relaid(id nodeID) {
 			break
 		}
 		if pn.kind != kindGroup {
+			if pn.dirtyKid == dirtyKidSome {
+				e.dropDirtyKids(p)
+			}
 			pn.dirty |= dirtyLayout << 16
 			pn.dirtyKid = dirtyKidMany
 		}
@@ -855,8 +873,8 @@ func (e *engine) relaid(id nodeID) {
 // the first aligned by its baseline), which a child without one takes
 // from its bottom; false for an element with none of those.
 func (e *engine) baselineOf(id nodeID) (float32, bool) {
-	if x := e.ext[id]; x != nil && x.hasBaseline {
-		return x.ownBaseline, true
+	if x := e.ext[id]; x != nil && x.more.hasBaseline {
+		return x.more.ownBaseline, true
 	}
 	n := e.n(id)
 	s := e.style(id)
@@ -925,13 +943,7 @@ func (e *engine) sizing(c nodeID, cs *cstyle, row bool) (float32, bool) {
 	if e.n(c).flags&flagMoving == 0 || cs.growIn(row) != 0 {
 		return 0, false
 	}
-	if e.resized || e.reduceMotion || e.instant || e.n(c).flags&flagExiting != 0 {
-		// sized ends the transition there, at the size it goes to: placed
-		// by the size on the way, what is beside it would stay there.
-		// (agentyard)
-		return 0, false
-	}
-	m := e.ext[c].motion
+	m := e.ext[c].more.motion
 	if m.tracks[propSize] == nil || m.match != nil {
 		return 0, false
 	}
@@ -948,7 +960,7 @@ func (e *engine) sizing(c nodeID, cs *cstyle, row bool) (float32, bool) {
 // that c takes, from 0 to 1, as it collapses (s.Collapse).
 func (e *engine) collapsed(c nodeID) float32 {
 	if e.n(c).flags&flagMoving != 0 {
-		return e.ext[c].motion.collapse
+		return e.ext[c].more.motion.collapse
 	}
 	if e.style(c).Collapse {
 		return 0
@@ -963,7 +975,7 @@ func (e *engine) collapseBox(id nodeID, row bool, main float32) {
 	if n.flags&flagMoving == 0 {
 		return
 	}
-	m := e.ext[id].motion
+	m := e.ext[id].more.motion
 	m.cw, m.ch = n.w, main
 	if row {
 		m.cw, m.ch = main, n.h
@@ -981,7 +993,7 @@ func (e *engine) visiblePart(id nodeID, box Rect) (Rect, bool) {
 		return Rect{box.X, box.Y, 0, 0}, true
 	}
 	if e.n(id).flags&flagMoving != 0 {
-		m := e.ext[id].motion
+		m := e.ext[id].more.motion
 		if m.collapse >= 1 {
 			return box, false
 		}
@@ -1037,26 +1049,53 @@ func (e *engine) placeSlow(id nodeID, x, y float32) {
 	}
 }
 
+// unscroll puts what id holds back at its start along the axes it scrolled
+// as last laid out and does not anymore, as nothing could scroll it back.
+func (e *engine) unscroll(id nodeID, x *nodeExt) {
+	sc := x.scroll
+	if sc == &emptyScroll {
+		return
+	}
+	f := e.meta(id).flags
+	sx, sy := f&lmScrollX != 0, f&lmScrollY != 0
+	at := Point{sc.scrollX, sc.scrollY}
+	if !sx && (sc.scrollsX || !sy) {
+		sc.scrollX = 0
+	}
+	if !sy && (sc.scrollsY || !sx) {
+		sc.scrollY = 0
+	}
+	if at != (Point{sc.scrollX, sc.scrollY}) {
+		e.moved++
+		e.mark(id, dirtyPaint)
+	}
+	sc.scrollsX, sc.scrollsY = sx, sy
+	if !sx && !sy {
+		sc.contentW, sc.contentH, sc.scrollRTL = 0, 0, false
+	}
+}
+
 // clampScroll keeps the scroll offset of id within its content.
 func (e *engine) clampScroll(id nodeID) {
 	x := e.ext[id]
-	if x == nil {
+	if x == nil || x.scroll == &emptyScroll {
 		return
 	}
+	sc := x.scroll
 	n := e.n(id)
-	sx := max(min(x.scrollX, x.contentW-n.w), 0)
-	sy := max(min(x.scrollY, x.contentH-n.h), 0)
-	if x.followEnd {
+	sx := max(min(sc.scrollX, sc.contentW-n.w), 0)
+	sy := max(min(sc.scrollY, sc.contentH-n.h), 0)
+	if sc.followEnd {
 		// It showed its end as last laid out: it shows it still, in this
 		// frame, however much what it holds grew or it shrank.
-		end := max(x.contentH-n.h, 0)
-		if x.scrollY >= x.endY-0.5 {
+		end := max(sc.contentH-n.h, 0)
+		if sc.scrollY >= sc.endY-0.5 {
 			sy = end
 		}
-		x.endY = end
+		sc.endY = end
 	}
-	if sx != x.scrollX || sy != x.scrollY {
-		x.scrollX, x.scrollY = sx, sy
+	if sx != sc.scrollX || sy != sc.scrollY {
+		sc.scrollX, sc.scrollY = sx, sy
 		e.moved++
 		// What it holds paints anew where it moved to (Painter.node sees
 		// that they moved): nothing inside it needs marking.

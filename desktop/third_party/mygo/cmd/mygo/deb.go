@@ -127,17 +127,17 @@ func (d *linuxDepends) UnmarshalJSON(b []byte) error {
 // WebKitGTK.
 func (l *Linux) webView() bool { return l.WebView == nil || *l.WebView }
 
-// GTK 4.14 is the earliest GTK MyGo runs on (internal/linux): its package
+// GTK 4.6 is the earliest GTK MyGo runs on (internal/linux): its package
 // as each packaging names it, with that version. Arch Linux's gtk4 has an
 // epoch, and an RPM depends on Fedora's gtk4 or openSUSE's libgtk-4-1, as
 // a rich dependency, beside the library's SONAME, which has no version.
 const (
-	debGTK  = "libgtk-4-1 (>= 4.14)"
-	archGTK = "gtk4>=1:4.14"
-	rpmGTK  = "(gtk4 >= 4.14 or libgtk-4-1 >= 4.14)"
+	debGTK  = "libgtk-4-1 (>= 4.6)"
+	archGTK = "gtk4>=1:4.6"
+	rpmGTK  = "(gtk4 >= 4.6 or libgtk-4-1 >= 4.6)"
 )
 
-// debDepends returns the Debian packages the app depends on: GTK 4.14 or
+// debDepends returns the Debian packages the app depends on: GTK 4.6 or
 // later, WebKitGTK 6.0 when it shows web pages, and linux.depends.
 func (l *Linux) debDepends() []string {
 	depends := []string{debGTK}
@@ -159,13 +159,19 @@ var commandRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 var debArch = map[string]string{"amd64": "amd64", "arm64": "arm64", "386": "i386", "arm": "armhf", "loong64": "loong64", "riscv64": "riscv64"}
 
 // debVersion turns a semantic version into a Debian one: a pre-release
-// sorts before its release with "~".
+// sorts before its release with "~", and build metadata follows with "+",
+// which sorts the version after the one without it, as a rebuild. Dashes,
+// which would start a Debian revision, become periods.
 func debVersion(v string) string {
-	v = strings.TrimPrefix(v, "v")
-	if i := strings.IndexByte(v, '-'); i >= 0 {
-		v = v[:i] + "~" + strings.ReplaceAll(v[i+1:], "-", ".")
+	v, build, _ := strings.Cut(strings.TrimPrefix(v, "v"), "+")
+	v, pre, _ := strings.Cut(v, "-")
+	if pre != "" {
+		v += "~" + pre
 	}
-	return strings.ReplaceAll(v, "+", "~")
+	if build != "" {
+		v += "+" + build
+	}
+	return strings.ReplaceAll(v, "-", ".")
 }
 
 // writeDeb packages the Linux app in stage, the executable name and the
@@ -360,6 +366,9 @@ func linuxIcons(c *Config) ([]linuxIcon, error) {
 func mimePackage(c *Config) string {
 	var b strings.Builder
 	for _, fa := range c.FileAssociations {
+		if !fa.appliesTo("linux") {
+			continue
+		}
 		t, defined := c.mimeType(fa)
 		if !defined {
 			continue

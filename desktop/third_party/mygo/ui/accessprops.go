@@ -125,10 +125,11 @@ func (el Element) AccessDisabled[V BoolValue](v V) Element {
 	return el
 }
 
-// Lang sets the language of the texts of the element and of those inside
-// it, as a BCP 47 tag, as HTML's lang attribute does: the system's text
-// stack draws the glyphs of that language, as the Han characters Chinese
-// and Japanese draw apart, and falls back to its fonts. Text is in the
+// Lang sets the language of the texts of the element, of those inside it
+// and of the popovers, menus, tooltips and dialogs opened from there, as
+// a BCP 47 tag, as HTML's lang attribute does: the system's text stack
+// draws the glyphs of that language, as the Han characters Chinese and
+// Japanese draw apart, and falls back to its fonts. Text is in the
 // language the app shows (mygo.App.Locale) unless told otherwise: a
 // Japanese quote in a Chinese app,
 //
@@ -141,15 +142,34 @@ func (el Element) Lang[V StringValue](v V) Element {
 	if id := el.node(); id != 0 {
 		e := el.c.e
 		bindString(v, func(tag string) {
-			if el.node() == 0 || e.x(id).lang == tag {
+			if el.node() == 0 || e.x(id).acc.lang == tag {
 				return
 			}
-			e.x(id).lang = tag
+			e.x(id).accOf().lang = tag
+			e.langs = true
 			e.bumpTextStyle()
 			e.markTree(id, dirtyText|dirtyLayout|dirtyPaint)
+			e.themedLayers(id, func(root nodeID) { e.markTree(root, dirtyText|dirtyLayout|dirtyPaint) })
 		})
 	}
 	return el
+}
+
+// openerLang returns the language around the element that opened the
+// layer id is in, directly or through the layers it was opened from, ""
+// for none.
+func (e *engine) openerLang(id nodeID) string {
+	for range 64 { // against layers opened from one another in a cycle
+		if id = e.openedFrom(e.topOf(id)); id == 0 {
+			break
+		}
+		for p := id; p != 0; p = e.n(p).parent {
+			if x := e.ext[p]; x != nil && x.acc.lang != "" {
+				return x.acc.lang
+			}
+		}
+	}
+	return ""
 }
 
 // Controls tells assistive technology that the element controls the
@@ -160,10 +180,10 @@ func (el Element) Lang[V StringValue](v V) Element {
 func (el Element) Controls(target Element) Element {
 	if id := el.node(); id != 0 && target.node() != 0 {
 		x := el.c.e.x(id)
-		if slices.Contains(x.controls, target) {
+		if slices.Contains(x.acc.controls, target) {
 			return el
 		}
-		x.controls = append(x.controls, target)
+		x.accOf().controls = append(x.acc.controls, target)
 		el.c.e.mark(id, dirtyAccess)
 	}
 	return el

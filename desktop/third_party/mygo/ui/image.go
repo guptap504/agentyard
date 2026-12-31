@@ -69,7 +69,8 @@ func NewBitmap(img image.Image) *Bitmap {
 }
 
 // DecodeBitmap decodes a PNG, JPEG or GIF image (its first frame). A JPEG
-// photo shows upright, as its camera's EXIF orientation says. The bitmap
+// photo shows upright, as its camera's EXIF orientation says. A picture of
+// more than 64 Mi pixels (a 256 MiB RGBA bitmap) is an error. The bitmap
 // keeps data, without a copy, to decode it again after ReleasePixels.
 func DecodeBitmap(data []byte) (*Bitmap, error) {
 	s, err := decodeImage(data)
@@ -722,7 +723,7 @@ func (p *Painter) Image(src ImageSource, box Rect, fit Fit) {
 		if d := p.snap(dst); d.W > 0 && d.H > 0 {
 			// Far smaller than its pixels, a level of it, as smooth; any
 			// smaller than its pixels, smooth, not pixelated.
-			shrink := min(iw/d.W, ih/d.H)
+			shrink := p.shrink(iw, ih, dst)
 			if shrink > 1 {
 				pixelated = false
 			}
@@ -753,6 +754,13 @@ func (p *Painter) Image(src ImageSource, box Rect, fit Fit) {
 	}
 }
 
+// shrink returns how many times smaller than its w×h pixels a picture shows
+// at dst: by dst's size alone, whose snapped one is a pixel more or less as
+// it moves, without what float32's rounding leaves 4 times short of 4.
+func (p *Painter) shrink(w, h float32, dst Rect) float32 {
+	return round(min(w/(dst.W*p.scale), h/(dst.H*p.scale))*1024) / 1024
+}
+
 // image paints img, iw×ih in its pixels, at dst, clipped to box.
 func (p *Painter) image(img *scene.Image, box, dst Rect, iw, ih float32, pixelated bool) {
 	d := p.snap(dst)
@@ -765,7 +773,7 @@ func (p *Painter) image(img *scene.Image, box, dst Rect, iw, ih float32, pixelat
 	}
 	sx, sy := iw/d.W, ih/d.H
 	src := scene.Rect{X: (shown.X - d.X) * sx, Y: (shown.Y - d.Y) * sy, W: shown.W * sx, H: shown.H * sy}
-	op := scene.Op{Kind: scene.OpImage, Rect: shown, Image: img, Src: src, Pixelated: pixelated, Grayscale: p.imageGray}
+	op := scene.Op{Kind: scene.OpImage, Rect: shown, ImageIdx: p.s.AddImage(img), Src: src, Pixelated: pixelated, Grayscale: p.imageGray}
 	if p.imageRadii != [4]float32{} {
 		op.Radii, op.Continuous = p.pixelRadii(p.imageRadii), continuousCorners
 	}
@@ -922,7 +930,7 @@ func (p *Painter) ImageRegion(b *Bitmap, src, dst Rect, opts ...ImageOptions) {
 	// Far smaller than its pixels, a level of the bitmap, as smooth.
 	img, pixelated := b.img, b.pixelated
 	sr := scene.Rect{X: src.X, Y: src.Y, W: src.W, H: src.H}
-	if shrink := min(src.W/d.W, src.H/d.H); shrink > 1 {
+	if shrink := p.shrink(src.W, src.H, dst); shrink > 1 {
 		pixelated = false
 		if shrink >= 2 {
 			img = b.smaller(shrink)
@@ -944,7 +952,7 @@ func (p *Painter) ImageRegion(b *Bitmap, src, dst Rect, opts ...ImageOptions) {
 			tint = sceneColor(p.e.theme.Resolve(o.Tint))
 		}
 	}
-	p.add(scene.Op{Kind: scene.OpImage, Rect: d, Image: img, Src: sr, Color: tint, Pixelated: pixelated})
+	p.add(scene.Op{Kind: scene.OpImage, Rect: d, ImageIdx: p.s.AddImage(img), Src: sr, Color: tint, Pixelated: pixelated})
 }
 
 // outOfView reports whether d, in device pixels before the painter's

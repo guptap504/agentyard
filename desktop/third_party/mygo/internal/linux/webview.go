@@ -111,9 +111,14 @@ func (s *surface) NewWebView(o *platform.WindowOptions, h platform.WindowHandler
 }
 
 // makeLayers puts the surface's widget over a GtkFixed holding the web
-// views, in an overlay where its offload was.
+// views, in an overlay where its offload was, or where the widget itself
+// was before GTK 4.14.
 func (s *surface) makeLayers() {
-	parent := gtkWidgetGetParent(s.offload)
+	old := s.offload
+	if old == 0 {
+		old = s.area
+	}
+	parent := gtkWidgetGetParent(old)
 	focused := gtkWidgetHasFocus(s.area)
 	s.layers = gtkOverlayNew()
 	gtkWidgetSetVexpand(s.layers, true)
@@ -125,17 +130,19 @@ func (s *surface) makeLayers() {
 	gtkOverlayAddOverlay(s.layers, s.web)
 	gtkOverlaySetClipOverlay(s.layers, s.web, true)
 	gObjectRef(s.area)
-	gtkGraphicsOffloadSetChild(s.offload, 0)
-	gtkOverlayAddOverlay(s.layers, s.area)
-	gObjectUnref(s.area)
+	if s.offload != 0 {
+		gtkGraphicsOffloadSetChild(s.offload, 0)
+	}
 	switch {
 	case parent == 0:
 	case parent == s.w.box:
-		gtkBoxInsertChildAfter(parent, s.layers, s.offload)
-		gtkBoxRemove(parent, s.offload)
+		gtkBoxInsertChildAfter(parent, s.layers, old)
+		gtkBoxRemove(parent, old)
 	default: // the overlay of a hidden title bar's controls
 		gtkOverlaySetChild(parent, s.layers)
 	}
+	gtkOverlayAddOverlay(s.layers, s.area)
+	gObjectUnref(s.area)
 	s.offload = 0
 	if s.cursor != platform.CursorDefault {
 		s.SetCursor(s.cursor) // on the overlay
@@ -182,15 +189,17 @@ func (s *surface) placeWebViews() {
 		f := p.Frame
 		x, y := math.Round(f.X), math.Round(f.Y)
 		width, height := int32(math.Round(f.X+f.W)-x), int32(math.Round(f.Y+f.H)-y)
+		// Show the clip before sizing it: GTK drops gtk_widget_queue_resize
+		// on a hidden widget, leaving its previous cached size request.
+		if !gtkWidgetGetVisible(v.clip) {
+			gtkWidgetSetVisible(v.clip, true)
+		}
 		gtkFixedMove(s.web, v.clip, x, y)
 		gtkWidgetSetSizeRequest(v.clip, width, height)
 		// The placement's opacity fades the page itself, over what is
 		// behind the window too, as a flyout over a parent left live.
 		gtkWidgetSetOpacity(v.clip, p.Opacity)
 		v.present(p, width)
-		if !gtkWidgetGetVisible(v.clip) {
-			gtkWidgetSetVisible(v.clip, true)
-		}
 		shown = append(shown, v)
 	}
 	// The views in the content's paint order: GTK draws the fixed's
@@ -328,15 +337,6 @@ func (w *window) focusedWebView() *window {
 	return nil
 }
 
-// TakeKeyboard implements platform.KeyboardSurface (agentyard).
-func (s *surface) TakeKeyboard() bool {
-	if s.w.closed || s.w.focusedWebView() == nil {
-		return false
-	}
-	gtkWidgetGrabFocus(s.area)
-	return true
-}
-
 // TabInto gives the web view the keyboard. The Tab that moved it there
 // goes to the page next, as WebKit sends on the keys a page leaves
 // (gdk_display_put_event): the page, which let go of the element it had,
@@ -349,11 +349,16 @@ func (w *window) TabInto(back bool) {
 	w.Eval("document.activeElement && document.activeElement.blur()")
 	gtkWidgetGrabFocus(w.web)
 	if ev := s.pressing; ev != 0 {
-		switch gdkKeyEventGetKeyval(ev) {
-		case 0xff09, 0xfe20, 0xff89: // GDK_KEY_Tab, ISO_Left_Tab, KP_Tab
+		if isTabKeyval(gdkKeyEventGetKeyval(ev)) {
 			gdkDisplayPutEvent(gtkWidgetGetDisplay(w.web), ev)
 		}
 	}
+}
+
+// isTabKeyval reports whether keyval is Tab, Shift+Tab (ISO_Left_Tab) or
+// keypad Tab.
+func isTabKeyval(keyval uint32) bool {
+	return keyval == 0xff09 || keyval == 0xfe20 || keyval == 0xff89
 }
 
 // tabOut gives the content the keyboard back as Tab leaves the page of the
@@ -362,6 +367,19 @@ func (w *window) tabOut(back bool) {
 	s := w.host.surface
 	if s == nil || w.host.closed {
 		return
+	}
+	if w.hasLastTab {
+		// GTK before 4.14 (with WebKitGTK 2.50) delivers the unhandled Tab
+		// press that left the page again to the newly focused surface:
+		// swallow that exact duplicate press until the next idle.
+		s.swallowTab = swallowedTab{
+			active:  true,
+			time:    w.lastTabTime,
+			keycode: w.lastTabKeycode,
+			back:    back,
+		}
+		w.hasLastTab = false
+		gIdleAddFull(200, cbClearSwallowTab, ptr(s.w.id), 0) // G_PRIORITY_DEFAULT_IDLE
 	}
 	gtkWidgetGrabFocus(s.area)
 	ev := platform.SurfaceEvent{Kind: platform.WebViewTabOut, Key: platform.KeyTab, WebView: w}

@@ -135,12 +135,26 @@ func (v *WebView) Page() *Page { return v.w.pg }
 // Window returns the window the web view is in.
 func (v *WebView) Window() *Window { return v.w.host }
 
-// Focus gives the web view the keyboard, once it shows.
+// Focus gives the web view the keyboard, once it shows: one the window's
+// view does not show yet takes it as it does, unless another web view of
+// the window was focused since.
 func (v *WebView) Focus() {
 	onMain(func() {
-		if n, ok := v.w.native.(*webViewNative); ok {
-			n.web.Focus()
+		n, ok := v.w.native.(*webViewNative)
+		if !ok {
+			return
 		}
+		if !n.shown {
+			// Out of the window, where the platform gives it no keyboard.
+			v.w.host.focusShown = func() {
+				if n.shown {
+					v.Focus()
+				}
+			}
+			return
+		}
+		v.w.host.focusShown = nil
+		n.web.Focus()
 	})
 }
 
@@ -208,6 +222,13 @@ func (w *Window) placeWebViews(views []platform.WebViewPlacement) {
 	windows.Unlock()
 	if w.conn != nil {
 		w.conn.Surface.PlaceWebViews(views)
+	}
+	if w.focusShown != nil {
+		postMain(func() { // once the frame placing it is done
+			if f := w.focusShown; f != nil {
+				f()
+			}
+		})
 	}
 }
 

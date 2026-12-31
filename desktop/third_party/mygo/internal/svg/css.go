@@ -117,11 +117,11 @@ func cascade(root *elem, sh *sheet, dark bool, rep *report) {
 		// Attributes, the marker shorthand before the properties it sets.
 		decls = decls[:0]
 		if v, ok := e.lookupAttr("marker"); ok {
-			decls = append(decls, decl{"marker", strings.TrimSpace(v)})
+			decls = append(decls, decl{name: "marker", value: strings.TrimSpace(v)})
 		}
 		for _, a := range e.attrs {
 			if properties[a.name] && a.name != "marker" {
-				decls = append(decls, decl{a.name, strings.TrimSpace(a.value)})
+				decls = append(decls, decl{name: a.name, value: strings.TrimSpace(a.value)})
 			} else if unsupportedProps[a.name] {
 				reportProp(a.name, a.value, rep)
 			}
@@ -162,9 +162,11 @@ func cascade(root *elem, sh *sheet, dark bool, rep *report) {
 		if s, ok := e.lookupAttr("style"); ok {
 			decls = append(decls, parseDecls(s, rep)...)
 		}
+		orderImportant(decls)
 		e.vars = customProps(e.vars, decls)
 		if kfDecls := finalKeyframeDecls(decls, e.vars, kfByName, rep); len(kfDecls) > 0 {
 			decls = append(decls, kfDecls...)
+			orderImportant(decls)
 			e.vars = customProps(e.vars, decls)
 		}
 		for i, d := range decls {
@@ -640,11 +642,13 @@ func parseDecls(s string, rep *report) []decl {
 		}
 		name = strings.TrimSpace(name)
 		value = strings.TrimSpace(value)
+		important := false
 		if i := indexImportant(value); i >= 0 {
 			value = strings.TrimSpace(value[:i])
+			important = true
 		}
 		if strings.HasPrefix(name, "--") {
-			out = append(out, decl{name, value})
+			out = append(out, decl{name: name, value: value, important: important})
 			continue
 		}
 		name = strings.ToLower(name)
@@ -653,7 +657,7 @@ func parseDecls(s string, rep *report) []decl {
 		}
 		switch {
 		case (properties[name] || isAnimationProp(name)) && value != "":
-			out = append(out, decl{name, value})
+			out = append(out, decl{name: name, value: value, important: important})
 		case unsupportedProps[name]:
 			reportProp(name, value, rep)
 		}
@@ -661,17 +665,43 @@ func parseDecls(s string, rep *report) []decl {
 	return out
 }
 
+// orderImportant moves !important declarations after normal ones,
+// preserving their relative order.
+func orderImportant(decls []decl) {
+	if !slices.ContainsFunc(decls, func(d decl) bool { return d.important }) {
+		return
+	}
+	slices.SortStableFunc(decls, func(a, b decl) int {
+		switch {
+		case a.important == b.important:
+			return 0
+		case a.important:
+			return 1
+		default:
+			return -1
+		}
+	})
+}
+
 // indexImportant returns the byte offset of ASCII case-insensitive "!important"
-// in s without altering UTF-8 byte offsets.
+// (with optional ASCII whitespace between '!' and "important") in s without
+// altering UTF-8 byte offsets.
 func indexImportant(s string) int {
-	const target = "!important"
-	for i := 0; i+len(target) <= len(s); i++ {
+	const target = "important"
+	for i := range len(s) {
 		if s[i] != '!' {
 			continue
 		}
+		k := i + 1
+		for k < len(s) && (s[k] == ' ' || s[k] == '\t' || s[k] == '\n' || s[k] == '\r' || s[k] == '\f') {
+			k++
+		}
+		if k+len(target) > len(s) {
+			continue
+		}
 		match := true
-		for j := 1; j < len(target); j++ {
-			c := s[i+j]
+		for j := range len(target) {
+			c := s[k+j]
 			if c >= 'A' && c <= 'Z' {
 				c += 'a' - 'A'
 			}
@@ -680,7 +710,7 @@ func indexImportant(s string) int {
 				break
 			}
 		}
-		if match {
+		if match && (k+len(target) == len(s) || !isNameChar(s[k+len(target)])) {
 			return i
 		}
 	}
@@ -778,7 +808,10 @@ func (sh *sheet) parseKeyframes(name, s string, media uint8, rep *report) {
 			}
 		}
 		if isFrom || isTo {
-			decls := parseDecls(stripComments(body), rep)
+			// Per CSS Animations 1 §3, !important declarations in @keyframes are ignored.
+			decls := slices.DeleteFunc(parseDecls(stripComments(body), rep), func(d decl) bool {
+				return d.important
+			})
 			if isFrom {
 				kf.from = append(kf.from, decls...)
 			}

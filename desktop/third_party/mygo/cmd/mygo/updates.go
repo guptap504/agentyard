@@ -387,9 +387,9 @@ func writeArchive(c *Config, stage, target string, entries []string, appImage st
 func archiveExecutables(c *Config, target string, entries []string) []string {
 	switch {
 	case strings.HasPrefix(target, "linux-"):
-		return []string{c.programName("linux")}
+		return []string{c.slug()}
 	case strings.HasPrefix(target, "darwin-") && len(entries) > 0 && strings.HasSuffix(entries[0], ".app"):
-		return []string{entries[0] + "/Contents/MacOS/" + c.programName("darwin")}
+		return []string{filepath.ToSlash(bundleExecutable(entries[0]))}
 	default:
 		return nil
 	}
@@ -541,11 +541,12 @@ func writeDeltas(c *Config, key *signingKeys, stage, target string, entries []st
 	var executables []string
 	switch {
 	case strings.HasPrefix(target, "linux-"):
-		executables = []string{c.programName("linux")}
+		executables = []string{c.slug()}
 	case strings.HasPrefix(target, "darwin-"):
 		newDir, newEntries = filepath.Join(stage, entries[0]), nil
 		if strings.HasSuffix(entries[0], ".app") {
-			executables = []string{"Contents/MacOS/" + c.programName("darwin")}
+			name := strings.TrimSuffix(filepath.Base(entries[0]), ".app")
+			executables = []string{"Contents/MacOS/" + name}
 		}
 	}
 

@@ -111,7 +111,7 @@ type bufferedSchemeBody struct {
 func (b bufferedSchemeBody) Len() int { return b.length }
 
 func (r *SchemeBodyReservation) Read(read func([]byte) (int, bool, error)) (io.ReadCloser, int) {
-	if limitsActive.Load() {
+	if r != nil && limitsActive.Load() {
 		return readBodyHook(r, read)
 	}
 	var out []byte

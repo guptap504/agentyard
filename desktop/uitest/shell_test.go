@@ -688,7 +688,7 @@ func TestSettingsNoLid(t *testing.T) {
 	r.Sys.NoLid = true
 	r.Core.SetKeepAwake(core.AwakeAlways)
 	r.Press(keys.Settings)
-	r.Has("closing the lid can still put the computer to sleep")
+	r.Has("The screen stays on too", "Closing the lid can still put the computer to sleep")
 	r.Hasnt("Also with the lid closed")
 }
 

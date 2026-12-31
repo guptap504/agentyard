@@ -8,8 +8,10 @@
 package registry
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -201,7 +203,7 @@ func (Offline) Live(context.Context) (map[string]Live, error) { return map[strin
 // agents first, then by address (§8.1), so the order is stable.
 func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 	cards := make([]Card, 0, len(specs))
-	for _, s := range specs {
+	for _, s := range WithSubs(specs, live) {
 		c := Card{
 			Address:          s.Address(),
 			Parent:           parentOf(s),
@@ -235,9 +237,41 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 		if li != lj {
 			return li
 		}
-		return cards[i].Address < cards[j].Address
+		// A subagent comes right after its agent.
+		return cmp.Or(cmp.Compare(config.MainOf(cards[i].Address), config.MainOf(cards[j].Address)), cmp.Compare(cards[i].Address, cards[j].Address)*subsLast(cards[i], cards[j])) < 0
 	})
 	return append(cards, workerCards(specs, live)...)
+}
+
+// subsLast is -1 where the order of two addresses of one agent would have its
+// subagent first (web/review@orb, web@orb), else 1.
+func subsLast(a, b Card) int {
+	if (a.Parent == "") != (b.Parent == "") && (a.Parent == "") != (a.Address < b.Address) {
+		return -1
+	}
+	return 1
+}
+
+// WithSubs are specs with the subagents that other machines told of, in live:
+// they're in the mesh.yaml there, not in this one.
+func WithSubs(specs []*spec.Spec, live map[string]Live) []*spec.Spec {
+	have := map[string]*spec.Spec{}
+	for _, s := range specs {
+		have[s.Address()] = s
+	}
+	out := slices.Clone(specs)
+	for _, addr := range slices.Sorted(maps.Keys(live)) {
+		a, err := config.ParseAddress(addr)
+		if err != nil || a.Host == "" || a.Sub == "" || have[addr] != nil {
+			continue
+		}
+		main := have[a.Main().String()]
+		if main == nil {
+			continue
+		}
+		out = append(out, main.Told(a.Sub))
+	}
+	return out
 }
 
 // parentOf is a subagent's main agent ("" for any other).

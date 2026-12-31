@@ -363,6 +363,16 @@ func hostTools(b *uiBackend) []hostTool {
 				}
 				return "added " + addr + ": it starts with its first task, or agentyard_start", err
 			}),
+		def(wire.MethodAddSubagent, "Add a subagent",
+			wire.AddSubagentAbout+"agentyard_get_settings and _set_settings change it, and agentyard_remove_agent removes it.",
+			obj(withArg(wire.AddSubagentArgs(), "agent", argStr("The agent it's a subagent of.")), "agent", "name", "description"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
+				var p wire.AddSubagentParams
+				if err := json.Unmarshal(args, &p); err != nil {
+					return nil, err
+				}
+				addr, err := admin.AddSubagent(ctx, p)
+				return "added " + addr + ": it starts with its first message", err
+			}),
 		def(wire.MethodRemoveAgent, "Remove an agent",
 			"Take an agent out of agentyard, a project's, a scratch one or an orchestrator: it stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
 				"so adding it again carries on; purge deletes them too, and can't be undone. Its folder is never touched.",
@@ -474,4 +484,9 @@ func waitTask(ctx context.Context, b *uiBackend, task wire.Task, wait int) (wire
 
 func taskOpen(status string) bool {
 	return status != wire.TaskCompleted && status != wire.TaskCanceled && status != wire.TaskFailed
+}
+
+func withArg(args map[string]any, name string, arg any) map[string]any {
+	args[name] = arg
+	return args
 }

@@ -155,10 +155,9 @@ func (b *Broker) remoteSubs() (out []*spec.Spec) {
 			if !ok {
 				continue
 			}
-			x, c := *s, cards[name]
-			x.Sub, x.Main, x.Subs = sub, s, nil
+			x, c := s.Told(sub), cards[name]
 			x.Harness, x.Model, x.Description = c.Harness, c.Model, c.Description
-			out = append(out, &x)
+			out = append(out, x)
 		}
 	}
 	return out

@@ -35,12 +35,20 @@ const (
 	manageSettings     = "settings"      // agentParams → ui.Settings
 	manageSaveSettings = "save_settings" // saveParams → {}
 	manageOwnLogin     = "own_login"     // ownLoginParams → {}
+	manageSubagent     = "subagent"      // agentParams → config.SubagentFields
+	manageSaveSubagent = "save_subagent" // saveSubParams → {}
 	manageAllow        = "allow_links"   // allowParams → {}
 )
 
 type saveParams struct {
 	Agent    string      `json:"agent"`
 	Settings ui.Settings `json:"settings"`
+}
+
+type saveSubParams struct {
+	Agent    string                `json:"agent"` // web/review
+	Subagent config.SubagentFields `json:"subagent"`
+	New      bool                  `json:"new,omitempty"`
 }
 
 // ownLoginParams has Agent sign in to Harness itself, for it alone.
@@ -159,7 +167,7 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		m.plans[p.Token] = pa
 		m.mu.Unlock()
 		return nameResult{Name: pa.plan.Name}, nil
-	case manageRemove, managePurge, manageRemoval, manageSettings:
+	case manageRemove, managePurge, manageRemoval, manageSettings, manageSubagent:
 		var p agentParams
 		if err := json.Unmarshal(params, &p); err != nil {
 			return nil, err
@@ -170,6 +178,8 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 		switch method {
 		case manageSettings:
 			return m.b.Settings(p.Agent)
+		case manageSubagent:
+			return m.b.Subagent(p.Agent)
 		case manageRemoval:
 			return m.b.Removal(ctx, p.Agent)
 		}
@@ -183,6 +193,15 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return struct{}{}, m.b.SaveSettings(p.Agent, p.Settings)
+	case manageSaveSubagent:
+		var p saveSubParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		if err := m.ownAgent(p.Agent); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.b.SaveSubagent(p.Agent, p.Subagent, p.New)
 	case manageOwnLogin:
 		var p ownLoginParams
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -245,7 +264,7 @@ func (m *manager) ownAgent(agent string) error {
 	if err != nil {
 		return err
 	}
-	if mesh.Project(agent) == nil {
+	if mesh.Project(config.MainOf(agent)) == nil {
 		return fmt.Errorf("%s isn't a project of %s", agent, mesh.SelfName())
 	}
 	return nil
@@ -331,6 +350,9 @@ func (b *uiBackend) remoteEntry(agent string) (host, name string, ok bool) {
 	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
 	if err != nil {
 		return "", "", false
+	}
+	if a, err := config.ParseAddress(agent); err == nil && a.Sub != "" {
+		return a.Host, a.There(), a.Host != "" && m.ProjectAt(a.Main()) != nil
 	}
 	if p, _ := m.FindProject(agent); p != nil && p.Host != "" {
 		return p.Host, p.Name, true

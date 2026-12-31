@@ -13,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
+	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -31,6 +32,8 @@ type Admin interface {
 	// AddAgent adds a project, a scratch agent or an orchestrator, and
 	// returns its address.
 	AddAgent(ctx context.Context, p wire.AddAgentParams) (string, error)
+	// AddSubagent adds one to an agent, and returns its address.
+	AddSubagent(ctx context.Context, p wire.AddSubagentParams) (string, error)
 	RemoveAgent(ctx context.Context, agent string, purge bool) error
 	// Terminals are those agent has open, which its removal closes.
 	Terminals(ctx context.Context, agent string) (wire.Terminals, error)
@@ -253,6 +256,49 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			}
 		}
 		return b.adminDone(caller, "add_agent", or(addr, or(p.Name, p.Path)), p.Reason, did, err, held)
+
+	case wire.MethodAddSubagent:
+		var p wire.AddSubagentParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		p.Agent = or(p.Agent, caller)
+		if config.SubOf(p.Agent) != "" {
+			return nil, toolErr("a subagent has none of its own: ask %s for another", config.MainOf(p.Agent))
+		}
+		if err := b.mayManage(caller, p.Agent); err != nil {
+			return nil, err
+		}
+		if err := config.NewName(p.Name); err != nil {
+			return nil, toolErr("%v", err)
+		}
+		if strings.TrimSpace(p.Description) == "" {
+			return nil, toolErr("say what it's for (description): that's how agents know what to send it")
+		}
+		if p.Harness != "" {
+			if _, ok := hn.Get(p.Harness); !ok {
+				return nil, toolErr("no coding agent %q: they are %s", p.Harness, strings.Join(hn.Names(), ", "))
+			}
+		}
+		addr := config.SubAddress(p.Agent, p.Name)
+		if slices.Contains(b.peersNow(p.Agent), addr) {
+			return nil, toolErr("there's a %s already: message it, or choose another name", addr)
+		}
+		what := "add subagent " + addr
+		if p.Harness != "" {
+			what += " (" + strings.TrimSpace(p.Harness+" "+p.Model) + ")"
+		} else if p.Model != "" {
+			what += " (" + p.Model + ")"
+		}
+		what += ", for: " + strings.TrimSuffix(oneLine(p.Description, 200), ".") + "; it works in " + p.Agent + "'s folder and sandbox, with the same access"
+		if t := strings.TrimSpace(p.Instructions); t != "" {
+			what += ". Its instructions: " + oneLine(t, 400)
+		}
+		if r, err := ask(what, "one more agent, which uses your login", p.Reason); r != nil || err != nil {
+			return r, err
+		}
+		addr, err := b.cfg.Admin.AddSubagent(ctx, p)
+		return b.adminDone(caller, "add_subagent", or(addr, p.Name), p.Reason, "added subagent "+addr+": it starts with its first message (a2a_send_task, peer "+addr+")", err, held)
 
 	case wire.MethodMachine:
 		var p wire.MachineParams
@@ -604,6 +650,9 @@ func tabErr(err error) error {
 func (b *Broker) notSelf(caller, target, verb string) error {
 	if target == caller {
 		return toolErr("you can't %s yourself: only the user can", verb)
+	}
+	if config.MainOf(target) == config.MainOf(caller) {
+		return toolErr("you can't %s %s: only the user can", verb, target)
 	}
 	return nil
 }

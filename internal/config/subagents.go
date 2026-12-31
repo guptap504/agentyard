@@ -95,6 +95,16 @@ func (a Address) Main() Address { a.Sub = ""; return a }
 // There is the address as the agent's own machine has it: without the host.
 func (a Address) There() string { a.Host = ""; return a.String() }
 
+// SubAddress is the address of agent's subagent called name.
+func SubAddress(agent, name string) string {
+	a, err := ParseAddress(agent)
+	if err != nil {
+		return agent + "/" + name
+	}
+	a.Sub = name
+	return a.String()
+}
+
 // MainOf is the address of the agent addr is part of: a subagent's main
 // agent, or addr.
 func MainOf(addr string) string {
@@ -161,8 +171,12 @@ type SubagentUpdate struct {
 
 // SubagentFields are a subagent's settings as its entry has them.
 type SubagentFields struct {
-	Name                                               string
-	Harness, Model, Description, Instructions, Session string
+	Name         string `json:"name"`
+	Harness      string `json:"harness"`
+	Model        string `json:"model"`
+	Description  string `json:"description"`
+	Instructions string `json:"instructions"`
+	Session      string `json:"session"` // "": its main agent's
 }
 
 // Fields are what its entry sets.

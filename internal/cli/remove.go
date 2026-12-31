@@ -45,6 +45,30 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 	if err != nil {
 		return err
 	}
+	if a, err := config.ParseAddress(name); err == nil && a.Sub != "" {
+		if *here {
+			return usagef("--here is for a project on another machine, and %s is a subagent", name)
+		}
+		if err := m.CheckAgent(name); err != nil {
+			// Removed before, without --purge.
+			if dir := (&spec.Spec{Name: a.Name, Sub: a.Sub}).StateDir(env.dir()); *purge && a.Host == "" && isDir(dir) {
+				if err := wipeState(dir); err != nil {
+					return err
+				}
+				fmt.Fprintf(env.Stdout, "%s: deleted what was left of it\n", name)
+				return nil
+			}
+			return err
+		}
+		if a.Host != "" {
+			if err := newUIBackend(env).Remove(ctx, name, *purge); err != nil {
+				return err
+			}
+			fmt.Fprintf(env.Stdout, "removed %s on %s\n", a.There(), a.Host)
+			return nil
+		}
+		return env.removeAgent(ctx, name, *purge)
+	}
 	// name@host is that machine's; a bare name this machine's, or the one
 	// other machine's that has it. Two that it could be: said, not guessed.
 	p, err := m.FindProject(name)
@@ -113,6 +137,9 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 	if err != nil {
 		return err
 	}
+	if config.SubOf(name) != "" {
+		return env.removeSubagent(ctx, m, name, purge)
+	}
 	hash, folderless := "", m.WithoutFolder(name) != nil
 	if folderless || m.Project(name) != nil {
 		if s, err := spec.Resolve(m, name); err == nil {
@@ -152,6 +179,54 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 	return err
 }
 
+// removeSubagent takes one of this machine's subagents out of its agent: it's
+// stopped, and the others and their sandbox stay as they are. With purge its
+// conversation and logins go too.
+func (env Env) removeSubagent(ctx context.Context, m *config.Mesh, name string, purge bool) error {
+	s, err := spec.Resolve(m, name)
+	if err != nil {
+		return err
+	}
+	stop := func() error {
+		src, err := env.Dial(ctx, env.dir())
+		if errors.Is(err, registry.ErrNoDaemon) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		live, err := src.Live(ctx)
+		if err != nil {
+			return err
+		}
+		lc, can := src.(lifecycler)
+		if l, ok := live[name]; !ok || !can || l.State == state.Stopped {
+			return nil
+		}
+		return lc.Stop(ctx, name)
+	}
+	if err := stop(); err != nil {
+		return err
+	}
+	if err := config.RemoveSubagent(config.MeshFile(env.dir()), env.UserHome, name); err != nil {
+		return err
+	}
+	_ = stop() // a message may have started it since
+	fmt.Fprintf(env.Stdout, "removed %s\n", name)
+	dir := s.StateDir(env.dir())
+	if !purge {
+		if isDir(dir) {
+			fmt.Fprintf(env.Stdout, "left behind: its conversation and settings (%s); add it again to go on, or delete them with agentyard remove %s --purge\n", config.AbbrevPath(dir, env.UserHome), name)
+		}
+		return nil
+	}
+	env.awaitStopped(ctx, name)
+	if err := wipeState(dir); err != nil {
+		return fmt.Errorf("%s is removed, but its conversation isn't deleted: %w", name, err)
+	}
+	fmt.Fprintf(env.Stdout, "deleted its conversation and what else agentyard kept of it\n")
+	return nil
+}
+
 // localSpecs are this machine's agents' specs, as far as they resolve.
 func localSpecs(m *config.Mesh) []*spec.Spec {
 	var names, out = []string{}, []*spec.Spec{}
@@ -166,7 +241,7 @@ func localSpecs(m *config.Mesh) []*spec.Spec {
 	slices.Sort(names)
 	for _, n := range names {
 		if s, err := spec.Resolve(m, n); err == nil {
-			out = append(out, s)
+			out = append(append(out, s), s.Subs...)
 		}
 	}
 	return out

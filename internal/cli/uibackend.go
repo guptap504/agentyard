@@ -158,7 +158,9 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	bySpec := map[string]*spec.Spec{}
 	for _, sp := range specs {
 		s.Warnings = append(s.Warnings, sp.Warnings...)
-		s.Peers[sp.Address()] = sp.Peers
+		if sp.Sub == "" { // links are between whole agents
+			s.Peers[sp.Address()] = slices.DeleteFunc(slices.Clone(sp.Peers), func(p string) bool { return config.SubOf(p) != "" })
+		}
 		bySpec[sp.Address()] = sp
 	}
 	b.mu.Lock()
@@ -204,6 +206,9 @@ func (b *uiBackend) Snapshot(ctx context.Context) ui.Snapshot {
 	s.Live = live
 	s.Cards = registry.Build(specs, live, env.UserHome)
 	b.mu.Lock()
+	for _, sp := range registry.WithSubs(specs, live) {
+		b.specs[sp.Address()] = sp
+	}
 	b.daemonRex, b.elsewhere = "", nil
 	if s.Daemon != nil {
 		b.daemonRex = s.Daemon.Rex
@@ -740,6 +745,43 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 	return s, nil
 }
 
+// Subagent is what the entry of the subagent agent (web/review) sets.
+func (b *uiBackend) Subagent(agent string) (config.SubagentFields, error) {
+	var f config.SubagentFields
+	if host, name, ok := b.remoteEntry(agent); ok {
+		err := b.manage(context.Background(), host, manageSubagent, agentParams{Agent: name}, &f)
+		return f, err
+	}
+	m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+	if err != nil {
+		return f, err
+	}
+	a, err := config.ParseAddress(agent)
+	if err != nil {
+		return f, err
+	}
+	c := m.Subagent(a)
+	if c == nil {
+		return f, m.NoAgent(agent)
+	}
+	return c.Fields(), nil
+}
+
+// SaveSubagent writes the subagent agent's settings, "" for its main agent's;
+// add makes a new one.
+func (b *uiBackend) SaveSubagent(agent string, f config.SubagentFields, add bool) error {
+	if host, name, ok := b.remoteEntry(agent); ok {
+		err := b.manage(context.Background(), host, manageSaveSubagent, saveSubParams{Agent: name, Subagent: f, New: add}, nil)
+		if err != nil && strings.Contains(err.Error(), "unknown request") {
+			return fmt.Errorf("%s's agentyard is too old for subagents: update it in Machines", host)
+		}
+		return err
+	}
+	return config.SetSubagent(b.meshFile(), b.env.UserHome, agent, config.SubagentUpdate{
+		Harness: &f.Harness, Model: &f.Model, Description: &f.Description, Instructions: &f.Instructions, Session: &f.Session, New: add,
+	})
+}
+
 // keyHere turns an agent's API key that its machine has from this one into
 // where it's kept here.
 func (b *uiBackend) keyHere(s *ui.Settings, host, name string) {
@@ -1071,6 +1113,17 @@ func (b *uiBackend) Removal(ctx context.Context, agent string) (ui.Removal, erro
 		return r, err
 	}
 	var r ui.Removal
+	if config.SubOf(agent) != "" { // the tabs are its main agent's, and so is the sandbox
+		m, err := config.LoadMesh(b.meshFile(), b.env.UserHome)
+		if err != nil {
+			return r, err
+		}
+		s, err := spec.Resolve(m, agent)
+		if err == nil && isDir(s.StateDir(b.env.dir())) {
+			r.Purge = &ui.Purge{State: true}
+		}
+		return r, err
+	}
 	src, err := b.env.Dial(ctx, b.env.dir())
 	if err == nil {
 		r.Terminals, _, err = terminals(ctx, src, agent, false)
@@ -1098,6 +1151,9 @@ func (b *uiBackend) Remove(ctx context.Context, agent string, purge bool) error 
 	}
 	if err := b.manage(ctx, host, method, agentParams{Agent: name}, nil); err != nil {
 		return fmt.Errorf("removing %s on %s: %w", name, host, err)
+	}
+	if config.SubOf(name) != "" {
+		return nil // it's in the mesh.yaml there alone
 	}
 	_, err := config.RemoveProject(b.meshFile(), b.env.UserHome, config.Address{Name: name, Host: host}.String())
 	return err

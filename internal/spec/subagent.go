@@ -34,6 +34,7 @@ func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
 	x.Windows, x.Ports = []config.Window{}, []config.Port{} // the main agent's to open
 	x.Coordinates = nil
 	x.Held, x.Hold = nil, nil // the main agent's start says
+	x.Lifecycle = "on-demand"
 	own := func(key string, o config.Opt[string], to *string) {
 		if o.Set {
 			*to, x.Sources[key] = o.V, FromMesh
@@ -60,6 +61,15 @@ func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
 		x.IdleTimeout = Duration(SubIdle)
 	}
 	x.Peers = orEmpty(m.PeersOf(x.Address()))
+	return &x
+}
+
+// Told is the spec of another machine's agent s's subagent name, whose own
+// settings are in the mesh.yaml there.
+func (s *Spec) Told(name string) *Spec {
+	x := *s
+	x.Main, x.Sub, x.Subs = s, name, nil
+	x.Harness, x.Model, x.Description, x.Warnings = "", "", "", nil
 	return &x
 }
 

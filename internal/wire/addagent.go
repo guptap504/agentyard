@@ -129,6 +129,17 @@ func AddAgentArgs() map[string]any {
 	}
 }
 
+// AddSubagentArgs are agentyard_add_subagent's arguments, less whose it is.
+func AddSubagentArgs() map[string]any {
+	return map[string]any{
+		"name":         strArg("Its name, short and in lower case: review."),
+		"description":  strArg("What it's for, in a sentence: agents read it to know what to send it."),
+		"harness":      strArg("The coding agent it runs: " + strings.Join(harness.Names(), ", ") + ". Default: its agent's."),
+		"model":        strArg("Its model, as that coding agent calls it. Default: its agent's, or another coding agent's own."),
+		"instructions": strArg("What it's told at the start of each session, beside the project's own instructions."),
+	}
+}
+
 // MachineParams is agentyard_machine.
 type MachineParams struct {
 	Host   string `json:"host,omitempty"`

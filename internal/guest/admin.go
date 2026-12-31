@@ -102,6 +102,7 @@ func adminTools() []toolDef {
 				"coordinate": boolean("Make it one of yours, to manage (default true; not for an orchestrator)."),
 				"reason":     str(reasonDesc),
 			}), "reason"), false, false),
+		addSubagent(def, "", "yours (default), or one of your projects'."),
 		def(wire.MethodRemoveAgent, "Remove an agent",
 			"Take an agent out of agentyard, a project's, a scratch one or an orchestrator: it stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
 				"carries on; purge deletes them too, and waits for the user's approval. Its folder is never touched.",
@@ -145,8 +146,12 @@ func adminTools() []toolDef {
 }
 
 // selfTools are every agent's agentyard_* tools, for its own agent.
-func selfTools() []toolDef {
+func selfTools(sub bool) []toolDef {
 	def := adminDef()
+	var own []toolDef
+	if !sub {
+		own = append(own, addSubagent(def, "Yours works beside you: ", ""))
+	}
 	reason := obj(map[string]any{"reason": str(reasonDesc)}, "reason")
 	return append([]toolDef{
 		def(wire.MethodRestart, "Restart yourself",
@@ -159,7 +164,18 @@ func selfTools() []toolDef {
 			"Stop your own agent: your harness, and your sandbox if you have one, a few seconds after this returns. Reply to your task first: the "+
 				"task you're on goes back to its sender. A new task, or the user, starts you again.",
 			reason, false, true),
-	}, tabTools(def, "")...)
+	}, append(own, tabTools(def, "")...)...)
+}
+
+// addSubagent is agentyard_add_subagent; agentDesc is as for tabTools.
+func addSubagent(def func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef, whose, agentDesc string) toolDef {
+	args := with(wire.AddSubagentArgs(), map[string]any{"reason": str(reasonDesc)})
+	if agentDesc != "" {
+		args["agent"] = str("Whose subagent: " + agentDesc)
+	}
+	return def(wire.MethodAddSubagent, "Add a subagent",
+		wire.AddSubagentAbout+whose+"for a job that comes back, or that's worth its own memory (reviews, tests, docs), not for a single question. It waits for the user's approval; use the ones there are first.",
+		obj(args, "name", "description", "reason"), false, false)
 }
 
 // tabTools are agentyard_read_tab, _open_tab and _close_tab. agentDesc is

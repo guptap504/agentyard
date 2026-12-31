@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/versions"
@@ -78,6 +80,11 @@ func (o orchAdmin) AddAgent(ctx context.Context, p wire.AddAgentParams) (string,
 	return addr, nil
 }
 
+func (o orchAdmin) AddSubagent(ctx context.Context, p wire.AddSubagentParams) (string, error) {
+	addr := config.SubAddress(p.Agent, p.Name)
+	return addr, o.b.SaveSubagent(addr, config.SubagentFields{Harness: p.Harness, Model: p.Model, Description: p.Description, Instructions: p.Instructions}, true)
+}
+
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
@@ -89,7 +96,7 @@ func (o orchAdmin) RemoveAgent(ctx context.Context, agent string, purge bool) er
 		if err != nil {
 			return err
 		}
-		if m.Project(agent) == nil && m.WithoutFolder(agent) == nil {
+		if a, err := config.ParseAddress(agent); err == nil && m.Subagent(a) == nil && m.Project(agent) == nil && m.WithoutFolder(agent) == nil {
 			return fmt.Errorf("only this machine's own agents can be purged from here: %s isn't one", agent)
 		}
 	}
@@ -145,6 +152,17 @@ func (o orchAdmin) settingNames(writable bool) []string {
 }
 
 func (o orchAdmin) Settings(ctx context.Context, agent string) (json.RawMessage, error) {
+	if config.SubOf(agent) != "" {
+		f, err := o.b.Subagent(agent)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]any{}
+		_ = json.Unmarshal(mustJSON(f), &out)
+		out["read_only"] = []string{"name"}
+		out["note"] = "The rest is as its main agent, " + config.MainOf(agent) + ", has it."
+		return json.Marshal(out)
+	}
 	s, err := o.b.Settings(agent)
 	if err != nil {
 		return nil, err
@@ -173,6 +191,21 @@ func (o orchAdmin) Settings(ctx context.Context, agent string) (json.RawMessage,
 }
 
 func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[string]json.RawMessage) error {
+	if config.SubOf(agent) != "" {
+		f, err := o.b.Subagent(agent)
+		if err != nil {
+			return err
+		}
+		if _, ok := changes["name"]; ok {
+			return errors.New("a subagent's name stays: add another, and remove this one")
+		}
+		d := json.NewDecoder(bytes.NewReader(mustJSON(changes)))
+		d.DisallowUnknownFields()
+		if err := d.Decode(&f); err != nil {
+			return fmt.Errorf("a subagent has description, harness, model, instructions and session, all texts; the rest is as %s has it (%v)", config.MainOf(agent), err)
+		}
+		return o.b.SaveSubagent(agent, f, false)
+	}
 	s, err := o.b.Settings(agent)
 	if err != nil {
 		return err

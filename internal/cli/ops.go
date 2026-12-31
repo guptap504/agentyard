@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"runtime"
 	"slices"
@@ -473,12 +474,16 @@ func runReset(ctx context.Context, args []string, env Env) error {
 	if !*yes {
 		return usagef("reset wipes %s (logins, conversation history, harness memory): add --yes", dir)
 	}
-	st, err := env.liveState(ctx, s.Address())
-	if err != nil {
-		return err
-	}
-	if st != "" && st != state.Stopped {
-		return fmt.Errorf("%s is %s: agentyard stop %s first", s.Address(), st, s.Address())
+	// Its subagents' states are in its own.
+	all := append([]*spec.Spec{s}, s.Subs...)
+	var st state.State
+	for _, x := range all {
+		if st, err = env.liveState(ctx, x.Address()); err != nil {
+			return err
+		}
+		if st != "" && st != state.Stopped {
+			return fmt.Errorf("%s is %s: agentyard stop %s first", x.Address(), st, s.Address())
+		}
 	}
 	if st == "" { // no daemon: ask smolvm
 		if m, err := smolvm.New(env.dir()).Machine(ctx, s.VMName()); err == nil && m.Running {
@@ -487,8 +492,12 @@ func runReset(ctx context.Context, args []string, env Env) error {
 	}
 	if st != "" { // a daemon runs: it drops the agent's tasks first
 		if src, err := env.Dial(ctx, env.dir()); err == nil {
-			if rs, ok := src.(resetter); ok {
-				res, err := rs.Reset(ctx, s.Address())
+			rs, ok := src.(resetter)
+			for _, x := range all {
+				if !ok {
+					break
+				}
+				res, err := rs.Reset(ctx, x.Address())
 				if err != nil && !strings.Contains(err.Error(), "unknown method") { // an older daemon: wipe as before
 					return err
 				}
@@ -497,17 +506,34 @@ func runReset(ctx context.Context, args []string, env Env) error {
 					ids  []string
 				}{{"failed back to their senders", res.Failed}, {"cancelled", res.Cancelled}, {"held replies dropped", res.Dropped}} {
 					if len(l.ids) > 0 {
-						fmt.Fprintf(env.Stdout, "%s: %s: %s\n", s.Address(), l.what, strings.Join(l.ids, ", "))
+						fmt.Fprintf(env.Stdout, "%s: %s: %s\n", x.Address(), l.what, strings.Join(l.ids, ", "))
 					}
 				}
 			}
 		}
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := wipeState(dir); err != nil {
 		return err
 	}
 	fmt.Fprintf(env.Stdout, "%s: wiped %s\n", s.Address(), dir)
 	return nil
+}
+
+// wipeState deletes an agent's state dir. A subagent's is in its main agent's,
+// which their sandbox writes: no link in there leads out of it.
+func wipeState(dir string) error {
+	root, rel := spec.StateRoot(dir)
+	if rel == "." {
+		return os.RemoveAll(dir)
+	}
+	r, err := os.OpenRoot(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	defer r.Close()
+	return r.RemoveAll(rel)
 }
 
 // gvisorCLI is the gVisor driver for commands that run without the

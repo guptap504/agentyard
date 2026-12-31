@@ -556,3 +556,69 @@ func TestSubagentsOfAnotherMachine(t *testing.T) {
 		t.Errorf("shared with devbox: %v", names)
 	}
 }
+
+// A main agent asks the user for a subagent, and manages those it has; none of
+// them is more than its main agent, and none widens itself or another.
+func TestSubagentsAndTheTools(t *testing.T) {
+	f := &fakeAdmin{}
+	mesh := subMesh + "orchestrator:\n  lead: { coordinates: [backend], subagents: { notes: { description: Keeps notes. } } }\n"
+	h := newHarness(t, withAdmin(f), withMesh(mesh))
+	h.up("backend")
+	h.up("backend/review")
+	ask := map[string]any{"name": "docs", "description": "Writes the docs.", "model": "haiku", "reason": "they lag behind"}
+	res := h.mustCall("backend", wire.MethodAddSubagent, ask)
+	id, _ := res["task_id"].(string)
+	td, err := h.b.TaskDetail(id)
+	if err != nil || res["status"] != wire.TaskAwaitingApproval || !strings.Contains(td.Message, "add subagent backend/docs (haiku), for: Writes the docs; it works in backend's folder and sandbox, with the same access") {
+		t.Fatalf("%v: %q %v", res, td.Message, err)
+	}
+	if c := f.calls(); len(c) != 0 {
+		t.Fatalf("made without the user: %v", c)
+	}
+	if err := h.b.Approve(id); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return slices.Contains(f.calls(), "subagent backend docs ") })
+
+	add := func(k, v string) map[string]any {
+		m := map[string]any{"name": "docs", "description": "Writes the docs.", "reason": "r"}
+		m[k] = v
+		return m
+	}
+	for _, c := range []struct {
+		who, method string
+		args        map[string]any
+		want        string
+	}{
+		{"backend/review", wire.MethodAddSubagent, add("model", ""), "you can't"},
+		{"backend/review", wire.MethodAddSubagent, add("agent", "backend"), "only yourself"},
+		{"backend/review", wire.MethodAddAgent, map[string]any{"path": "/x"}, "only for orchestrators"},
+		{"backend", wire.MethodAddSubagent, add("agent", "frontend"), "only yourself"},
+		{"backend", wire.MethodAddSubagent, add("name", "../up"), "name"},
+		{"backend", wire.MethodAddSubagent, add("name", "review"), "already"},
+		{"backend", wire.MethodAddSubagent, add("description", " "), "what it's for"},
+		{"backend", wire.MethodAddSubagent, add("harness", "nope"), "no coding agent"},
+		{"backend/review", wire.MethodStop, map[string]any{"agent": "backend", "reason": "r"}, "only yourself"},
+		{"backend/review", wire.MethodRestart, map[string]any{"agent": "backend/tests", "reason": "r"}, "only yourself"},
+		{"lead/notes", wire.MethodStatus, nil, "only for orchestrators"},
+		{"lead/notes", wire.MethodStop, map[string]any{"agent": "backend", "reason": "r"}, "only yourself"},
+		{"lead", wire.MethodSetSettings, map[string]any{"agent": "lead/notes", "settings": map[string]any{"model": "x"}, "reason": "r"}, "only the user"},
+		{"lead", wire.MethodRemoveAgent, map[string]any{"agent": "lead/notes", "reason": "r"}, "only the user"},
+	} {
+		if _, err := h.call(c.who, c.method, c.args); err == nil || !strings.Contains(err.Error(), c.want) && c.want != "you can't" {
+			t.Errorf("%s %s %v: %v, want %q", c.who, c.method, c.args, err, c.want)
+		}
+	}
+	// Its own it stops; the orchestrator, those of its projects.
+	h.mustCall("backend", wire.MethodStop, map[string]any{"agent": "backend/review", "reason": "done"})
+	h.mustCall("lead", wire.MethodStart, map[string]any{"agent": "backend/tests", "reason": "go"})
+	h.mustCall("lead", wire.MethodSetSettings, map[string]any{"agent": "backend/tests", "settings": map[string]any{"model": "x"}, "reason": "r"})
+	if r := h.mustCall("lead", wire.MethodSetSettings, map[string]any{"agent": "backend/tests", "settings": map[string]any{"harness": "codex"}, "reason": "r"}); r["status"] != wire.TaskAwaitingApproval {
+		t.Errorf("another coding agent without the user: %v", r)
+	}
+	for _, want := range []string{"stop backend/review", "start backend/tests", "set backend/tests 1"} {
+		if !slices.Contains(f.calls(), want) {
+			t.Errorf("no %q in %v", want, f.calls())
+		}
+	}
+}

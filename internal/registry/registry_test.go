@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/guptap504/agentyard/internal/testkit"
+	"slices"
 	"strings"
 	"testing"
 
@@ -113,5 +114,25 @@ func TestVisible(t *testing.T) {
 	}
 	if l, err := (Offline{}).Live(context.Background()); err != nil || len(l) != 0 {
 		t.Error("Offline")
+	}
+}
+
+// A subagent is listed right under its agent, whatever the names around it.
+func TestSubagentsUnderTheirAgent(t *testing.T) {
+	var ss []*spec.Spec
+	for _, n := range []string{"web2", "web", "web-a"} {
+		s := &spec.Spec{Name: n, Kind: spec.KindProject}
+		ss = append(ss, s, s.Told("review"), s.Told("api"))
+		r := &spec.Spec{Name: n, Host: "orb", Kind: spec.KindProject}
+		ss = append(ss, r.Told("review"), r)
+	}
+	var got []string
+	for _, c := range Build(ss, nil, "/home/me") {
+		got = append(got, c.Address)
+	}
+	want := []string{"web", "web/api", "web/review", "web-a", "web-a/api", "web-a/review", "web2", "web2/api", "web2/review",
+		"web-a@orb", "web-a/review@orb", "web2@orb", "web2/review@orb", "web@orb", "web/review@orb"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }

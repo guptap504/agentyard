@@ -46,6 +46,9 @@ func (f *fakeAdmin) Restart(_ context.Context, a string) error { return f.log("r
 func (f *fakeAdmin) AddAgent(_ context.Context, p wire.AddAgentParams) (string, error) {
 	return or(p.Name, "docs"), f.log("add %s %s", p.Kind, or(p.Path, strings.Join(p.Coordinates, ",")))
 }
+func (f *fakeAdmin) AddSubagent(_ context.Context, p wire.AddSubagentParams) (string, error) {
+	return p.Agent + "/" + p.Name, f.log("subagent %s %s %s", p.Agent, p.Name, p.Harness)
+}
 func (f *fakeAdmin) Inspect(_ context.Context, a string) (any, error) {
 	return map[string]any{"state": "idle"}, f.log("inspect %s", a)
 }

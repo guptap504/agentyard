@@ -363,6 +363,13 @@ func SetEntryLists(path, home, name string, e Entry, init, egress bool) error {
 // CheckAgent returns nil if s names an agent in the mesh (written with the
 // right host), else an error that lists the agents there are.
 func (m *Mesh) CheckAgent(s string) error {
+	if a, err := ParseAddress(s); err == nil && a.Sub != "" {
+		// Another machine's subagents are in its mesh.yaml, not in this one.
+		if m.Subagent(a) == nil && (a.Host == "" || m.ProjectAt(a.Main()) == nil) {
+			return m.NoAgent(s)
+		}
+		return nil
+	}
 	if _, err := m.lookupAddress(s); err != nil {
 		if strings.HasPrefix(err.Error(), "unknown agent") {
 			return m.NoAgent(s)

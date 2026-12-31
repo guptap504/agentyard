@@ -124,7 +124,7 @@ func TestMCPListTools(t *testing.T) {
 	// The a2a tools, the agentyard_* ones every agent has for itself, and
 	// its canvas's, its results' and its browser's.
 	want := []string{wire.MethodCancelTask, wire.MethodCheckInbox, wire.MethodGetTask, wire.MethodListPeers, wire.MethodReply, wire.MethodSendTask,
-		wire.MethodCloseTab, wire.MethodOpenTab, wire.MethodReadTab, wire.MethodRestart, wire.MethodStop,
+		wire.MethodAddSubagent, wire.MethodCloseTab, wire.MethodOpenTab, wire.MethodReadTab, wire.MethodRestart, wire.MethodStop,
 		wire.MethodBrowserAct, wire.MethodBrowserOpen, wire.MethodBrowserRead, wire.MethodBrowserRun,
 		wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodConnectorList, wire.MethodConnectorUse, wire.ToolPluginCheck, wire.ToolPluginTry, wire.MethodResultList, wire.MethodResultPublish}
 	slices.Sort(names)
@@ -421,12 +421,22 @@ func TestTabToolsAgentArg(t *testing.T) {
 		if f, a := has(adminTools(), n); !f || !a {
 			t.Errorf("orchestrator %s: listed %v, agent arg %v", n, f, a)
 		}
-		if f, a := has(selfTools(), n); !f || a {
+		if f, a := has(selfTools(false), n); !f || a {
 			t.Errorf("self %s: listed %v, agent arg %v", n, f, a)
 		}
 	}
+	// A subagent has none of its own.
+	if f, a := has(selfTools(false), wire.MethodAddSubagent); !f || a {
+		t.Errorf("self add_subagent: listed %v, agent arg %v", f, a)
+	}
+	if f, a := has(adminTools(), wire.MethodAddSubagent); !f || !a {
+		t.Errorf("orchestrator add_subagent: listed %v, agent arg %v", f, a)
+	}
+	if f, _ := has(selfTools(true), wire.MethodAddSubagent); f {
+		t.Error("a subagent is offered subagents")
+	}
 	for _, n := range []string{wire.MethodRestart, wire.MethodStop} {
-		if _, a := has(selfTools(), n); a {
+		if _, a := has(selfTools(false), n); a {
 			t.Errorf("self %s takes an agent", n)
 		}
 	}

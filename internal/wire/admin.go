@@ -14,6 +14,8 @@ const (
 	MethodRestart     = "agentyard_restart"
 	MethodAddAgent    = "agentyard_add_agent"
 	MethodRemoveAgent = "agentyard_remove_agent"
+	// MethodAddSubagent asks the user for one of the caller's own.
+	MethodAddSubagent = "agentyard_add_subagent"
 	MethodGetSettings = "agentyard_get_settings"
 	MethodSetSettings = "agentyard_set_settings"
 	MethodLink        = "agentyard_link"
@@ -38,13 +40,13 @@ const (
 
 // AdminMethods are the agentyard_* tools, in the order they're listed.
 var AdminMethods = []string{
-	MethodStatus, MethodInspect, MethodTasks, MethodActivity, MethodStart, MethodStop, MethodRestart, MethodAddAgent, MethodRemoveAgent,
+	MethodStatus, MethodInspect, MethodTasks, MethodActivity, MethodStart, MethodStop, MethodRestart, MethodAddAgent, MethodAddSubagent, MethodRemoveAgent,
 	MethodGetSettings, MethodSetSettings, MethodLink, MethodUnlink, MethodPause, MethodResume,
 	MethodMachine, MethodSetVersion, MethodReadTab, MethodOpenTab, MethodCloseTab,
 }
 
 // SelfMethods are the agentyard_* tools every agent gets, for itself.
-var SelfMethods = []string{MethodStop, MethodRestart, MethodReadTab, MethodOpenTab, MethodCloseTab}
+var SelfMethods = []string{MethodStop, MethodRestart, MethodAddSubagent, MethodReadTab, MethodOpenTab, MethodCloseTab}
 
 // AgentParams names an agent, with why (agentyard_start, _stop, _restart,
 // _get_settings).
@@ -52,6 +54,22 @@ type AgentParams struct {
 	Agent  string `json:"agent"`
 	Reason string `json:"reason,omitempty"`
 }
+
+// AddSubagentParams is agentyard_add_subagent: one more agent in Agent's
+// folder and sandbox (default: the caller), with a conversation of its own.
+type AddSubagentParams struct {
+	Agent        string `json:"agent,omitempty"`
+	Name         string `json:"name"`
+	Description  string `json:"description"`
+	Harness      string `json:"harness,omitempty"`
+	Model        string `json:"model,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// AddSubagentAbout is what agentyard_add_subagent's description starts with.
+const AddSubagentAbout = "Add a subagent: one more agent that works in the same folder and sandbox, with the same access, and has a name, a purpose and a conversation of its own that it keeps from one message to the next. " +
+	"It may run another coding agent or model. It's messaged by its address, the agent's name, a slash and its own (web/review), and starts with its first message. "
 
 // RemoveAgentParams is agentyard_remove_agent. Purge also deletes its
 // VM, logins and history, and waits for the user's approval.

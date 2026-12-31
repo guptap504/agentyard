@@ -68,6 +68,7 @@ func TestReconnectKeepsEverything(t *testing.T) {
 			f.program("and more")
 			f.setRefuse(nil)
 			r.live()
+			r.wait("its text, a moment after", func() bool { return strings.Contains(r.Text(), "prompt> and more") })
 			after := r.image()
 			if !strings.Contains(r.Text(), "line 0\n") || !strings.Contains(r.Text(), "prompt> and more") {
 				t.Errorf("text %q", r.Text())

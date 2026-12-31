@@ -91,7 +91,7 @@ If a new version of a script changes its hosts or how it signs in, the user sign
 
 Input is checked before `run`: what's required is there, each value has its type, and nothing else is in it.
 
-`access` matters. An agent that may only read can't use a tool that writes, and a tool that says it reads can only GET. With **Read, and ask me to change**, the user sees the tool's name, `about` and all its input, and says yes or no: write `about` so that it's enough to decide by.
+`access` matters. An agent that may only read can't use a tool that writes, and a tool that says it reads can only GET. With **Read, and ask me to change**, the user sees the tool's name, `about` and all its input, and says yes or no: write `about` so that it's enough to decide by. A tool that changes something by its id should take its name too, and check it: nobody can tell from an id what they're saying yes to.
 
 ## What a script can call
 

@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/mail"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +19,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const secretKey = "k-0123456789abcdef"
@@ -365,6 +368,7 @@ func TestGmail(t *testing.T) {
 	var draft struct {
 		Message struct{ Raw, ThreadID string }
 	}
+	var sent struct{ Raw, ThreadID string }
 	at := service(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -403,6 +407,9 @@ func TestGmail(t *testing.T) {
 		case p == "/messages/m1":
 			fmt.Fprintf(w, `{"id":"m1","payload":{"mimeType":"multipart/mixed","headers":[{"name":"Subject","value":"Lunch"}],"parts":[{"mimeType":"multipart/alternative","parts":[{"mimeType":"text/html","body":{"data":%q}}]},{"mimeType":"application/pdf","filename":"menu.pdf","body":{"size":12}}]}}`,
 				b64("<style>x{}</style><p>Noon?</p><p>Tom &amp; Ann</p>"))
+		case p == "/messages/send" && r.Method == http.MethodPost:
+			_ = json.NewDecoder(r.Body).Decode(&sent)
+			fmt.Fprint(w, `{"id":"s1"}`)
 		case p == "/drafts" && r.Method == http.MethodPost:
 			_ = json.NewDecoder(r.Body).Decode(&draft)
 			fmt.Fprint(w, `{"id":"d1"}`)
@@ -511,6 +518,29 @@ func TestGmail(t *testing.T) {
 	}
 	if b, err := base64.StdEncoding.DecodeString(strings.ReplaceAll(body, "\r\n", "")); err != nil || string(b) != "Yes, at noon. ✓\nT." {
 		t.Errorf("its text: %q, %v", b, err)
+	}
+
+	// Sending, with a subject that takes several pieces.
+	subject := strings.Repeat("Grüße 🎉 an alle, ", 6)
+	in2, _ := json.Marshal(map[string]any{"to": []string{"zoe@example.com"}, "bcc": []string{"b@example.com"}, "subject": subject, "text": strings.Repeat("Long. ", 40)})
+	if got, err := use(s, "gmail", "send", string(in2)); err != nil || got != `{"sent":"s1"}` {
+		t.Errorf("send: %s, %v", got, err)
+	}
+	raw, _ = base64.RawURLEncoding.DecodeString(sent.Raw)
+	m, err := mail.ReadMessage(strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if is, err := new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject")); err != nil || is != subject || m.Header.Get("Bcc") != "b@example.com" || sent.ThreadID != "" {
+		t.Errorf("what was sent: %q, %+v, %v", is, m.Header, err)
+	}
+	for l := range strings.SplitSeq(string(raw), "\r\n") {
+		if len(l) > 78 || !utf8.ValidString(l) {
+			t.Errorf("a line of %d: %q", len(l), l)
+		}
+	}
+	if _, err := use(s, "gmail", "send", `{"to":[],"text":"x"}`); err == nil || !strings.Contains(err.Error(), "nobody") {
+		t.Errorf("to nobody: %v", err)
 	}
 
 	// The service takes the sign-in back.

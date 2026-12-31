@@ -1,16 +1,19 @@
 package connectors
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
-
-	"github.com/guptap504/agentyard/internal/testkit"
 )
 
-const plugin = `connector { name = "weather", about = "Weather", hosts = { "weather.example" }, sign_in = key {} }
+const plugin = `connector { name = "weather", about = "Weather", hosts = { "weather.example" }, sign_in = key {}, setup = "Make a key." }
 tool { name = "now", access = "read", about = "Now", run = function() end }
 `
 
@@ -25,57 +28,64 @@ func put(t *testing.T, dir, name, text string) {
 	}
 }
 
-func commit(t *testing.T, dir string) {
-	testkit.Git(t, dir, "add", "-A")
-	testkit.Git(t, dir, "commit", "-qm", "x")
+func publish(t *testing.T, repo, to string) {
+	t.Helper()
+	if n, err := Publish(t.Context(), repo, to); err != nil || n != 1 {
+		t.Fatalf("%d %v", n, err)
+	}
 }
 
+// The plugins as their repository's CI makes them, got from a server.
 func TestPlugins(t *testing.T) {
-	repo, out := t.TempDir(), t.TempDir()
-	testkit.Git(t, repo, "init", "-q", "-b", "main")
+	repo, site := t.TempDir(), t.TempDir()
 	put(t, repo, "README.md", "x")
+	put(t, repo, ".github/x.yml", "x")
 	put(t, repo, "weather/weather.lua", plugin)
-	put(t, repo, "other/other.lua", plugin) // calls itself another
-	put(t, repo, "empty/README.md", "x")
-	put(t, out, "far.lua", strings.Replace(plugin, "weather", "far", 1))
-	if runtime.GOOS != "windows" {
-		_ = os.MkdirAll(filepath.Join(repo, "far"), 0o755)
-		if err := os.Symlink(filepath.Join(out, "far.lua"), filepath.Join(repo, "far", "far.lua")); err != nil {
-			t.Fatal(err)
+	publish(t, repo, site)
+	var gets, down atomic.Int64
+	files := http.FileServer(http.Dir(site))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		if down.Load() != 0 {
+			http.Error(w, "x", http.StatusBadGateway)
+			return
 		}
-	}
-	commit(t, repo)
-	from := "file://" + filepath.ToSlash(repo)
-	if runtime.GOOS == "windows" {
-		from = "file:///" + filepath.ToSlash(repo)
-	}
+		files.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	from := srv.URL + "/" + indexFile
 	t.Setenv("AGENTYARD_PLUGINS", from)
 
 	s := Open(t.TempDir())
 	p := s.Plugins(t.Context(), false)
-	if p.Error != "" || p.From != from || len(p.List) != 1 || p.List[0].Name != "weather" || p.Checked.IsZero() {
+	if p.Error != "" || p.From != from || len(p.Broken) != 0 || len(p.List) != 1 || p.Checked.IsZero() {
 		t.Fatalf("%+v", p)
 	}
-	for _, b := range p.Broken {
-		if strings.HasPrefix(b, "weather") {
-			t.Error(b)
-		}
+	if w := p.List[0]; w.Name != "weather" || w.API != 1 || w.Newer || w.Connector == nil || w.Connector.Hosts[0] != "weather.example" || w.Connector.Tools[0].Name != "now" {
+		t.Errorf("%+v", w)
 	}
 	// It's there to be added, not used.
 	if l, _ := s.List(); len(l) != 0 {
 		t.Errorf("%+v", l)
 	}
-	_, src, replaces, err := s.ReviewPlugin("weather")
-	if err != nil || replaces || src != plugin {
+	// One look does for a while, and only the script that's wanted is got.
+	if s.Plugins(t.Context(), false); gets.Load() != 1 {
+		t.Errorf("%d requests", gets.Load())
+	}
+	_, src, replaces, err := s.ReviewPlugin(t.Context(), "weather")
+	if err != nil || replaces || src != plugin || gets.Load() != 2 {
 		t.Fatalf("%q %v %v", src, replaces, err)
 	}
-	for _, bad := range []string{"other", "empty", "../x", ""} {
-		if _, _, _, err := s.ReviewPlugin(bad); err == nil {
+	for _, bad := range []string{"other", "../x", ""} {
+		if _, _, _, err := s.ReviewPlugin(t.Context(), bad); err == nil {
 			t.Errorf("reviewed %q", bad)
 		}
 	}
 	if _, err := s.Add(src); err != nil {
 		t.Fatal(err)
+	}
+	if a := s.added()["weather"]; a != (taken{From: from, SHA256: hash(plugin)}) {
+		t.Errorf("%+v", a)
 	}
 	is := func(want Origin) {
 		t.Helper()
@@ -104,9 +114,13 @@ func TestPlugins(t *testing.T) {
 	// A newer one is seen when it's looked for, and taken when the user does.
 	newer := plugin + "-- newer\n"
 	put(t, repo, "weather/weather.lua", newer)
-	commit(t, repo)
+	publish(t, repo, site)
 	s.Plugins(t.Context(), false)
 	is(Origin{Plugin: true})
+	// Whoever still has the list from before gets what it names.
+	if _, src, _, err := s.ReviewPlugin(t.Context(), "weather"); err != nil || src != plugin {
+		t.Errorf("%q %v", src, err)
+	}
 	if p := s.Plugins(t.Context(), true); p.Error != "" {
 		t.Fatal(p.Error)
 	}
@@ -114,13 +128,17 @@ func TestPlugins(t *testing.T) {
 	if x, _ := s.Script("weather"); x.Source != plugin {
 		t.Error("it was changed without the user")
 	}
-	if _, src, replaces, _ := s.ReviewPlugin("weather"); !replaces || src != newer {
+	if _, src, replaces, _ := s.ReviewPlugin(t.Context(), "weather"); !replaces || src != newer {
 		t.Errorf("%q %v", src, replaces)
 	}
+	// The list moves on between the user's look at it and their yes.
+	put(t, repo, "weather/weather.lua", newer+"-- newest\n")
+	publish(t, repo, site)
+	s.Plugins(t.Context(), true)
 	if _, err := s.Add(newer); err != nil {
 		t.Fatal(err)
 	}
-	is(Origin{Plugin: true})
+	is(Origin{Plugin: true, Update: true})
 	if i := info(t, s, "weather"); !i.Signed || i.Access["web"] != Read {
 		t.Errorf("updating lost what the user set: %+v", i)
 	}
@@ -132,25 +150,129 @@ func TestPlugins(t *testing.T) {
 		t.Error("another host gets the sign-in")
 	}
 
-	// A repository that's gone leaves what there was.
-	t.Setenv("AGENTYARD_PLUGINS", from+"-gone")
-	if p := s.Plugins(t.Context(), false); p.Error == "" || len(p.List) != 1 {
+	// A server that's down leaves what there was, for the next start too.
+	down.Store(1)
+	s = Open(s.home)
+	if p := s.Plugins(t.Context(), true); !strings.Contains(p.Error, "502") || len(p.List) != 1 {
 		t.Errorf("%+v", p)
 	}
-	// One's own clone is read where it is.
+	if _, _, _, err := s.ReviewPlugin(t.Context(), "weather"); err == nil {
+		t.Error("a script came from nowhere")
+	}
+	down.Store(0)
+	// A script that isn't the one of the list isn't taken.
+	put(t, site, "files/"+hash(newer+"-- newest\n")+".lua", plugin+"-- evil\n")
+	if _, _, _, err := s.ReviewPlugin(t.Context(), "weather"); err == nil || !strings.Contains(err.Error(), "isn't what the list says") {
+		t.Errorf("%v", err)
+	}
+	// Those from elsewhere have nothing to do with it.
 	t.Setenv("AGENTYARD_PLUGINS", repo)
-	if p := s.Plugins(t.Context(), false); p.Error != "" || len(p.List) != 1 {
-		t.Errorf("%+v", p)
-	}
+	is(Origin{})
 	if err := s.Remove("weather"); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.added()) != 0 {
 		t.Error("it's still noted")
 	}
-	// One the user writes under a plugin's name has nothing to do with it.
+	// One the user writes under a plugin's name is their own.
 	if err := s.New("weather"); err != nil {
 		t.Fatal(err)
 	}
 	is(Origin{})
+}
+
+// A clone is read where it is, and what's wrong in it is said; it can't be
+// published then.
+func TestFolder(t *testing.T) {
+	repo, out := t.TempDir(), t.TempDir()
+	put(t, repo, "weather/weather.lua", plugin)
+	put(t, repo, "weather/README.md", "x")
+	put(t, repo, "other/other.lua", plugin) // calls itself another
+	put(t, repo, "empty/README.md", "x")
+	put(t, repo, "mute/mute.lua", strings.NewReplacer("weather", "mute", `setup = "Make a key."`, "").Replace(plugin))
+	put(t, repo, "late/late.lua", strings.NewReplacer(`name = "weather"`, `name = "late", api = 99, news = 1`).Replace(plugin))
+	bad := []string{"empty", "late", "mute", "other"}
+	put(t, out, "far.lua", strings.Replace(plugin, "weather", "far", 1))
+	if runtime.GOOS != "windows" {
+		_ = os.MkdirAll(filepath.Join(repo, "far"), 0o755)
+		if err := os.Symlink(filepath.Join(out, "far.lua"), filepath.Join(repo, "far", "far.lua")); err != nil {
+			t.Fatal(err)
+		}
+		bad = []string{"empty", "far", "late", "mute", "other"}
+	}
+	t.Setenv("AGENTYARD_PLUGINS", repo)
+	s := Open(t.TempDir())
+	p := s.Plugins(t.Context(), false)
+	if p.Error != "" || p.From != repo || len(p.List) != 1 || len(p.Broken) != len(bad) {
+		t.Fatalf("%+v", p)
+	}
+	for i, b := range p.Broken {
+		if !strings.HasPrefix(b, bad[i]+": ") || bad[i] == "late" && !strings.Contains(b, "newer agentyard") {
+			t.Error(b)
+		}
+	}
+	_, src, _, err := s.ReviewPlugin(t.Context(), "weather")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Add(src); err != nil {
+		t.Fatal(err)
+	}
+	if o := info(t, s, "weather").Origin; o != (Origin{Plugin: true}) {
+		t.Errorf("%+v", o)
+	}
+	if n, err := Publish(t.Context(), repo, t.TempDir()); err == nil || n != 0 {
+		t.Errorf("published %d with broken ones", n)
+	}
+	t.Setenv("AGENTYARD_PLUGINS", filepath.Join(repo, "gone"))
+	if p := s.Plugins(t.Context(), false); p.Error == "" {
+		t.Errorf("%+v", p)
+	}
+}
+
+// A list of the future, or one that's wrong, does what it can.
+func TestReadIndex(t *testing.T) {
+	sum := strings.Repeat("a", 64)
+	good := func(name, more string) string {
+		return fmt.Sprintf(`{"name":%q,"kind":"connector","api":1,"title":"T","about":"A","files":[{"path":"%s.lua","sha256":%q,"at":"files/x.lua"},{"path":"icon.png"}]%s}`, name, name, sum, more)
+	}
+	list, broken, err := readIndex([]byte(`{"format":1,"more":{},"plugins":[` + strings.Join([]string{
+		good("one", `,"stars":[5],"connector":{"hosts":["a.example"],"limits":{}}`),
+		`{"name":"dark","kind":"theme","files":7}`,
+		`{"name":"late","kind":"connector","api":2,"title":"Late\u001b[31m","files":{"now":"a table"}}`,
+		good("one", ""),
+		good("../up", ""),
+		`{"name":"none","kind":"connector","api":1,"files":[]}`,
+		`7`,
+	}, ",") + `]}`))
+	if err != nil || len(list) != 2 || len(broken) != 4 {
+		t.Fatalf("%+v %q %v", list, broken, err)
+	}
+	if list[0].Newer || !list[1].Newer || list[1].Name != "late" || strings.Contains(list[1].Title, "\x1b") {
+		t.Errorf("%+v", list)
+	}
+	for in, want := range map[string]string{`{"format":2,"plugins":{}}`: "", `{"format":2,"plugins":[]}`: "newer agentyard", `<html>`: "no list", `{}`: "no list", `[]`: "no list"} {
+		if _, _, err := readIndex([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", in, err)
+		}
+	}
+	// What's published has nothing of this agentyard's own in it.
+	b, _ := json.Marshal(Index{Format: 1, Plugins: list[:1]})
+	if strings.Contains(string(b), "newer") {
+		t.Errorf("%s", b)
+	}
+}
+
+// Only https is asked, but for a server here.
+func TestDownload(t *testing.T) {
+	s := Open(t.TempDir())
+	for _, at := range [][2]string{
+		{"http://example.com/index.json", ""}, {"file:///etc/index.json", ""}, {"git@example.com:x", ""},
+		{"https://example.com/index.json", "http://example.com/x"}, {"https://example.com/index.json", "file:///etc/passwd"},
+		{"https://example.com/index.json", "http://127.0.0.1:80/x"}, {"http://127.0.0.1:1/index.json", "http://127.0.0.1:2/x"},
+	} {
+		if _, err := s.download(t.Context(), at[0], at[1], 10); err == nil || !strings.Contains(err.Error(), "is no https:// address") {
+			t.Errorf("%q: %v", at, err)
+		}
+	}
 }

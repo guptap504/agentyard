@@ -307,15 +307,15 @@ func TestSetKeeps(t *testing.T) {
 
 // ---- the plugins that sign in, against services of the test
 
-// shared is a set with one of the plugins repository. Its scripts aren't
-// here: AGENTYARD_PLUGINS is the folder of a clone, as in that one's CI.
+// shared is a set with one of the shared plugins. Their scripts aren't here:
+// AGENTYARD_PLUGINS is the folder of a clone, as in that repository's CI.
 func shared(t *testing.T, name string) *Set {
 	t.Helper()
-	if dir, clone := Open(t.TempDir()).pluginsDir(); clone {
-		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone of " + dir)
+	if _, local := pluginsFrom(); !local {
+		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone")
 	}
 	s := Open(t.TempDir())
-	_, src, _, err := s.ReviewPlugin(name)
+	_, src, _, err := s.ReviewPlugin(t.Context(), name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,31 +323,6 @@ func shared(t *testing.T, name string) *Set {
 		t.Fatal(err)
 	}
 	return s
-}
-
-// Every plugin of the repository can be added, and says how it's set up.
-func TestShared(t *testing.T) {
-	dir, clone := Open(t.TempDir()).pluginsDir()
-	if clone {
-		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone")
-	}
-	p := Open(t.TempDir()).Plugins(t.Context(), true)
-	if p.Error != "" || len(p.Broken) > 0 || len(p.List) == 0 {
-		t.Fatalf("%s: %s %q", dir, p.Error, p.Broken)
-	}
-	has := map[string]bool{}
-	for _, c := range p.List {
-		has[c.Name] = true
-		if c.About == "" || c.Setup == "" && c.Sign.Kind != SignNone {
-			t.Errorf("%s has no about, or no setup", c.Name)
-		}
-	}
-	des, _ := os.ReadDir(dir)
-	for _, de := range des {
-		if n := de.Name(); de.IsDir() && n[0] != '.' && !has[n] {
-			t.Errorf("the folder %s has no %s.lua", n, n)
-		}
-	}
 }
 
 type tripper func(*http.Request) (*http.Response, error)

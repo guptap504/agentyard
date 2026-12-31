@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -298,11 +299,26 @@ func (x *run) connector(args []rt.Value) ([]rt.Value, error) {
 	if x.declared != nil {
 		return nil, errors.New("a script declares one connector")
 	}
-	t, err := fields("connector", args, "name", "title", "about", "hosts", "sign_in", "setup")
+	// Before what this one doesn't know is an error.
+	need := 1
+	if len(args) > 0 {
+		if v, err := toGo(args[0]); err == nil {
+			if m, ok := v.(map[string]any); ok && m["api"] != nil {
+				n, err := strconv.Atoi(str(m["api"]))
+				if err != nil || n < 1 {
+					return nil, errors.New("api is a number, such as 1")
+				}
+				if need = n; n > API {
+					return nil, errNewer
+				}
+			}
+		}
+	}
+	t, err := fields("connector", args, "api", "name", "title", "about", "hosts", "sign_in", "setup")
 	if err != nil {
 		return nil, err
 	}
-	c := &Connector{Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
+	c := &Connector{API: need, Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
 	for i := range c.Hosts {
 		c.Hosts[i] = strings.ToLower(c.Hosts[i])
 	}

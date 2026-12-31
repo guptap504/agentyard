@@ -79,6 +79,7 @@ type Mesh struct {
 	ConnectorTexts map[string]string
 	Plugins        map[string]string
 	PluginsError   string
+	PluginsNewer   map[string]bool // those that need a newer agentyard
 	Tried          *connectors.Tried
 	ResultFiles    map[string][]byte // by "id/version/file"
 	NoResults      map[string]string // why a machine's can't be read
@@ -830,7 +831,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 				a.Plugins.Broken = append(a.Plugins.Broken, name+": "+err.Error())
 				continue
 			}
-			a.Plugins.List = append(a.Plugins.List, *c)
+			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name]})
 		}
 		return a, nil
 	case control.ConnectorsReview:

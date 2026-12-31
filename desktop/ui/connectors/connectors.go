@@ -248,11 +248,11 @@ func (v *view) look(name string) {
 	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin(name); return err }, func() { v.adding.Set(x) })
 }
 
-// shared is what's in the plugins repository and not here.
+// shared is the plugins that aren't here.
 func (v *view) shared() {
-	left := func() []lua.Connector {
+	left := func() []core.Plugin {
 		have, all := v.all.Value.Get(), v.plugins.Value.Get().List
-		return slices.DeleteFunc(slices.Clone(all), func(p lua.Connector) bool {
+		return slices.DeleteFunc(slices.Clone(all), func(p core.Plugin) bool {
 			return slices.ContainsFunc(have, func(x core.Connector) bool { return x.Name == p.Name })
 		})
 	}
@@ -284,15 +284,19 @@ func (v *view) shared() {
 			switch {
 			case has[0]:
 				ui.Column().Style(kit.Wide, bordered).Children(func() {
-					ui.For(left, func(x lua.Connector) string {
+					ui.For(left, func(x core.Plugin) string {
 						b, _ := json.Marshal(x)
 						return string(b)
-					}, func(x lua.Connector) {
+					}, func(x core.Plugin) {
 						ui.Row().Style(kit.Row, kit.Wide, s.Gap(12), s.Padding(14, 12, 14, 16)).Children(func() {
 							ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
 								ui.Text(kit.Visible(x.Title)).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.One)
 								ui.Text(kit.Visible(x.About)).Style(kit.Small)
 							})
+							if x.Newer {
+								ui.Text("Needs a newer agentyard").Style(kit.Small)
+								return
+							}
 							kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { v.look(x.Name) }).Label("Add " + x.Title).Disabled(v.add.Busy)
 						})
 					})

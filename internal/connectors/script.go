@@ -31,6 +31,7 @@ import (
 
 // Connector is what a script declares.
 type Connector struct {
+	API   int      `json:"api"` // what it needs of agentyard: see API
 	Name  string   `json:"name"`
 	Title string   `json:"title"`
 	About string   `json:"about,omitempty"`

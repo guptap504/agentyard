@@ -68,6 +68,7 @@ It comes first, once.
 | `hosts` | Every host it calls: `"api.example.com"`, or `"*.example.com"` for all under that. No request goes anywhere else. They're https; `"localhost:8080"` and `"127.0.0.1:8080"` may be http. |
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
+| `api` | What it needs of agentyard. All that's on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
 
 | Sign-in | |
 |---|---|

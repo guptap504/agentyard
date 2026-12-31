@@ -84,7 +84,10 @@ func (c *Core) LetUse(name, agent, access string) error {
 }
 
 // Plugins are the connectors people share.
-type Plugins = connectors.Plugins
+type (
+	Plugins = connectors.Plugins
+	Plugin  = connectors.Plugin
+)
 
 // Plugins lists them. now looks for newer ones even if that was just done.
 func (c *Core) Plugins(now bool) (Plugins, error) {

@@ -66,7 +66,7 @@ func (s *Set) Script(name string) (*Script, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Script{Source: src, Path: s.file(name), Origin: s.origin(name, src, s.added())}, nil
+	return &Script{Source: src, Path: s.file(name), Origin: s.origins()(name, src)}, nil
 }
 
 // Save writes a connector's text, which agents have from then on. A text with

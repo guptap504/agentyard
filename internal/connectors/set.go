@@ -35,14 +35,15 @@ type Set struct {
 
 	renew    sync.Mutex // held while a sign-in is renewed, before mu
 	mu       sync.Mutex
-	fetching sync.Mutex // held while the plugins are got
+	fetching sync.Mutex // held while the list of plugins is got
 	signing  map[string]*signing
 	parsed   map[string]*Connector // by the hash of the source
+	offered  map[string]string     // the hash of each plugin the user was shown, by name
 }
 
 // Open is the set of an agentyard home.
 func Open(home string) *Set {
-	return &Set{home: home, client: &http.Client{}, signing: map[string]*signing{}, parsed: map[string]*Connector{}}
+	return &Set{home: home, client: &http.Client{}, signing: map[string]*signing{}, parsed: map[string]*Connector{}, offered: map[string]string{}}
 }
 
 // Info is a connector as the user sees it.
@@ -126,11 +127,11 @@ func (s *Set) List() ([]Info, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, added := []Info{}, s.added()
+	out, origin := []Info{}, s.origins()
 	for _, name := range s.names() {
 		i := Info{Access: all[name]}
 		if src, err := s.source(name); err == nil {
-			i.Origin = s.origin(name, src, added)
+			i.Origin = origin(name, src)
 		}
 		c, err := s.get(name)
 		if err != nil {
@@ -165,8 +166,8 @@ func (s *Set) Review(source string) (c *Connector, replaces bool, err error) {
 	return c, s.exists(c.Name), nil
 }
 
-// Add adds one, or replaces the one of its name. One of the plugins
-// repository is known by its text.
+// Add adds one, or replaces the one of its name. A
+// plugin is known by its text.
 func (s *Set) Add(source string) (*Connector, error) {
 	c, _, err := s.Review(source)
 	if err != nil {
@@ -175,11 +176,7 @@ func (s *Set) Add(source string) (*Connector, error) {
 	if err := s.write(c.Name, source); err != nil {
 		return nil, err
 	}
-	sum := ""
-	if src, ok := s.plugin(c.Name); ok && src == source {
-		sum = hash(source)
-	}
-	return c, s.note(c.Name, sum)
+	return c, s.noteAdded(c.Name, source)
 }
 
 // Remove removes one, its sign-in and who had it.
@@ -196,7 +193,7 @@ func (s *Set) Remove(name string) error {
 	if err := os.Remove(s.file(name)); err != nil {
 		return err
 	}
-	return s.note(name, "")
+	return s.note(name, taken{})
 }
 
 // ---- who may use them

@@ -34,7 +34,7 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 			break
 		}
 		var src string
-		if a.Script, src, a.Replaces, err = set.ReviewPlugin(p.Name); err == nil {
+		if a.Script, src, a.Replaces, err = set.ReviewPlugin(ctx, p.Name); err == nil {
 			a.Text = &connectors.Script{Source: src}
 		}
 	case control.ConnectorsPlugins:

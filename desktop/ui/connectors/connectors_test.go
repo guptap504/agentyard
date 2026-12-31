@@ -315,11 +315,15 @@ func TestPlugins(t *testing.T) {
 	r.Until("it's taken", func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Update GitHub"); return !ok })
 
 	r.Daemon.Update(func(m *coretest.Mesh) {
-		m.Connectors, m.PluginsError = nil, "the plugins repository didn't answer in time"
+		m.Connectors, m.PluginsError = nil, "the list of plugins couldn't be got: example.com didn't answer in time"
+		m.PluginsNewer = map[string]bool{"tracker": true}
 	})
 	click(r, "Look for new ones")
 	r.Until("none", func() bool { return r.HasText("You have none yet. Add a plugin below, or write one.") })
-	r.Has("the plugins repository didn't answer in time", "Issues in the team's tracker")
+	r.Has("the list of plugins couldn't be got: example.com didn't answer in time", "Issues in the team's tracker", "Needs a newer agentyard")
+	if _, ok := r.AccessByRole(ui.RoleButton, "Add Issue tracker"); ok {
+		t.Error("one that needs a newer agentyard can be added")
+	}
 	r.Shots("connectors-none")
 }
 

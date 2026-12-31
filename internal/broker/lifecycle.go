@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -21,16 +22,29 @@ const stoppedByUser = "stopped by user"
 // Stop stops an agent explicitly (agentyard stop): its open tasks fail back
 // to their senders as "stopped by user", its agent block is closed and its
 // VM stopped, and a Rex session that this leaves with no windows is
-// destroyed. Nothing restarts it except Up, Restart or a new task.
+// destroyed. Nothing restarts it except Up, Restart or a new task. Its
+// subagents are stopped with it; stopping one of those stops only that one.
 func (b *Broker) Stop(addr string) error {
 	b.mu.Lock()
 	a := b.agents[addr]
 	worker := a != nil && a.worker != nil
+	var subs []*agent
+	if a != nil && config.SubOf(addr) == "" {
+		for _, o := range b.crew(a) {
+			if !b.stoppedNow(o, b.clk.Now()) || o.relaunch || len(o.queue) > 0 {
+				subs = append(subs, o)
+			}
+		}
+	}
 	b.mu.Unlock()
 	if worker {
 		return b.Discard(addr) // stopping a worker discards it
 	}
-	return b.stopAs(addr, "user")
+	var errs []error
+	for _, o := range subs {
+		errs = append(errs, b.stopAs(o.addr, "user"))
+	}
+	return errors.Join(append(errs, b.stopAs(addr, "user"))...)
 }
 
 func (b *Broker) stopAs(addr, how string) error { return b.stopIf(addr, how, nil) }
@@ -130,10 +144,21 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 		removed = b.dropEmptySession(addr, session, &errs, &parts)
 	}
 	ran, err := false, error(nil)
-	if !host { // an unisolated agent has no VM to stop
+	with := "" // who else runs in its sandbox, which stays up for them
+	if a != nil {
+		if release, lerr := b.lockBoxToStop(a); lerr != nil {
+			return lerr
+		} else if release != nil {
+			defer release()
+		}
+		b.mu.Lock()
+		with = addrs(b.crewUp(a))
+		b.mu.Unlock()
+	}
+	if !host && with == "" { // an unisolated agent has no VM to stop
 		ran, err = b.stopVM(a.spec, vm)
 	}
-	if a != nil {
+	if a != nil && with == "" {
 		if was, lerr := b.stopLeft(a, a.spec); lerr != nil {
 			errs = append(errs, lerr)
 			parts = append(parts, "couldn't stop the sandbox it ran in: "+lerr.Error())
@@ -143,6 +168,8 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 	}
 	switch {
 	case host:
+	case with != "":
+		parts = append(parts, "its sandbox "+vm+" keeps running for "+with)
 	case err != nil:
 		errs = append(errs, err)
 		parts = append(parts, "couldn't stop its VM "+vm+": "+err.Error())
@@ -308,6 +335,19 @@ func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
 		b.mu.Unlock()
 		return fmt.Errorf("%s is restarting already", addr)
 	}
+	if config.SubOf(addr) != "" && !a.restartVM && len(b.crewUp(a)) > 0 {
+		b.mu.Unlock()
+		if keep, why := b.keepVM(a, vmName(a.spec), false); !keep {
+			if err := b.sharedBox(a, why); err != nil {
+				return fmt.Errorf("%s wasn't restarted, and is as it was: %w", addr, err)
+			}
+		}
+		b.mu.Lock()
+		if a.spawning || a.removed || ok != nil && !ok(a) {
+			b.mu.Unlock()
+			return nil // something else came first
+		}
+	}
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)
 	b.startedBy(a)
@@ -334,11 +374,21 @@ func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
 		errs = append(errs, rex.CloseBlock(b.ctx, blk.SessionID, blk.ID))
 	}
 	if !keep {
-		if _, err := b.stopVM(a.spec, vm); err != nil {
+		again := b.endCrew(a)
+		if release, err := b.lockBoxToStop(a); err != nil {
 			errs = append(errs, err)
+		} else {
+			if _, err := b.stopVM(a.spec, vm); err != nil {
+				errs = append(errs, err)
+			}
+			release()
 		}
+		defer again()
 	}
 	b.mu.Lock()
+	for _, o := range b.retryCrew(a) {
+		defer b.kick(o)
+	}
 	if err := errors.Join(errs...); err != nil {
 		b.audit(audit.Entry{Kind: "vm_stop_failed", Agent: addr, Detail: map[string]any{"vm": vm, "error": err.Error()}})
 		rep.Info(progress.StepStop, "stopping didn't go cleanly ("+err.Error()+"); starting it anyway", nil)

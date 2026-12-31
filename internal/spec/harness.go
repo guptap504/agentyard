@@ -100,7 +100,7 @@ func unopenedProxy(iso string) string {
 func (s *Spec) harnessInput(env Env, iso, sandbox string) harness.Input {
 	in := harness.Input{
 		Name: s.Name, Address: s.Address(), Home: env.Dir,
-		StateDir: s.StateDir(env.Dir), GuestState: "/state",
+		StateDir: s.StateDir(env.Dir), GuestState: s.guestState(),
 		Workdir: s.Workdir(), Project: s.Path, UserHome: env.UserHome,
 		Isolation: iso, Sandbox: sandbox, OS: hostOS,
 		Version: s.Toolchain.HarnessVersion, Model: s.Model,
@@ -283,7 +283,7 @@ func (s *Spec) runsLayer(env Env, tools []toollayer.Layer) (*RenderedFile, error
 	}
 	name := a.Info().Binary
 	return &RenderedFile{
-		Path: filepath.Join(s.StateDir(env.Dir), "bin", name), Purpose: "runs " + tools[0].Title,
+		Path: filepath.Join(s.SandboxState(env.Dir), "bin", name), Purpose: "runs " + tools[0].Title,
 		Content: "#!/bin/sh\nexec " + tools[0].Guest() + "/" + tools[0].Bin[0] + "/" + name + " \"$@\"\n",
 	}, nil
 }

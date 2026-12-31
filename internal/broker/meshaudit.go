@@ -39,7 +39,7 @@ func (b *Broker) auditMeshChange(old, m *config.Mesh) {
 		was, now := old.PeersOf(a), m.PeersOf(a)
 		isNew := !slices.Contains(before, a) // its "added" note says it all
 		for _, p := range now {
-			if !slices.Contains(was, p) {
+			if config.SubOf(p) == "" && !slices.Contains(was, p) { // a subagent's own note says it's there
 				b.audit(audit.Entry{Kind: "peer_added", Agent: a, Detail: map[string]any{"peer": p}})
 				if !isNew {
 					b.note(a, progress.OpState, progress.StepState, "may now send tasks to "+p, map[string]any{"change": "peer_added", "peer": p})

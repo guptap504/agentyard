@@ -174,6 +174,9 @@ type Card struct {
 	Trace            *Trace     `json:"trace,omitempty"`
 	UpdatedAt        *time.Time `json:"updated_at,omitempty"`
 	Peers            *CardPeers `json:"peers,omitempty"` // nil from an older agentyard
+	// Subs are its subagents' cards (Name: "web/review"), in here so that an
+	// older agentyard doesn't take them for agents of their own.
+	Subs []Card `json:"subs,omitempty"`
 }
 
 // CardPeers is whom an agent may exchange tasks with, by its own host's

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/driver"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/swapproxy"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -116,7 +117,7 @@ func (h Harness) Render(ctx context.Context, s *spec.Spec, p *spec.Plan, _ bool)
 		h.LoginUsed(s.LoginName())
 	}
 	// The state dir is the agent's to write too: never follow a link it left.
-	root, err := os.OpenRoot(filepath.Dir(p.Container.EnvFile))
+	root, err := render.OpenState(filepath.Dir(p.Container.EnvFile))
 	if err != nil {
 		return err
 	}

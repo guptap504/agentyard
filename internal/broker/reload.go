@@ -251,6 +251,20 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		}
 		return hs, err
 	}
+	// add takes an agent and its subagents, whose specs are part of its own.
+	add := func(addr string, s *spec.Spec, err error) {
+		all = append(all, resolved{addr, s, err})
+		if config.HostOf(addr) != "" {
+			return
+		}
+		for _, c := range m.SubagentsOf(addr) {
+			x := resolved{addr: addr + "/" + c.Name, err: err}
+			if s != nil {
+				x.s = s.Subagent(c.Name)
+			}
+			all = append(all, x)
+		}
+	}
 	for _, p := range m.Projects {
 		s, err := spec.ResolveAnyway(m, p.Address().String())
 		if err == nil && s.RepoErr != "" {
@@ -258,11 +272,11 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		} else {
 			s, err = hold(p.Address().String(), s, err)
 		}
-		all = append(all, resolved{p.Address().String(), s, err})
+		add(p.Address().String(), s, err)
 	}
 	for _, o := range m.Folderless {
 		s, err := spec.Resolve(m, o.Name)
-		all = append(all, resolved{o.Name, s, err})
+		add(o.Name, s, err)
 	}
 	prints := map[string]wanted{}
 	for _, r := range all {
@@ -283,7 +297,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		seen[r.addr] = true
 		a := b.agents[r.addr]
 		if r.err != nil {
-			if b.specErrs[r.addr] != r.err.Error() { // say it once
+			if b.specErrs[r.addr] != r.err.Error() && config.SubOf(r.addr) == "" { // say it once
 				ch.Errors = append(ch.Errors, r.addr+": "+r.err.Error())
 			}
 			b.specErrs[r.addr] = r.err.Error()

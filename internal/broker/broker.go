@@ -246,7 +246,9 @@ type Broker struct {
 	subs       map[int]func(string, registry.Live)
 	nSub       int
 	closed     bool
-	matching   bool // Start is matching agents to their windows: a record written now would lack its own
+	boxes      map[string]chan struct{} // the lock of each sandbox (lockBox), by its main agent
+	unmatched  map[string]agentRecord   // what Start has still to match
+	matching   bool                     // Start is matching agents to their windows: a record written now would lack its own
 	stopRex    func()
 	instance   string            // of cfg.Rex, as last seen
 	notice     string            // a mesh-wide notice badge (SetNotice)
@@ -403,7 +405,19 @@ func (b *Broker) Start() error {
 		}
 		a.spec = hs
 		a.setWant(hs, b.wantOf(hs))
+		for _, o := range b.crew(a) { // its subagents run on the same
+			if x := hs.Subagent(config.SubOf(o.addr)); x != nil && !o.removed {
+				for i, s := range b.specs {
+					if s == o.spec {
+						b.specs[i] = x
+					}
+				}
+				o.spec = x
+				o.setWant(x, b.wantOf(x))
+			}
+		}
 	}
+	b.unmatched = maps.Clone(recs)
 	b.mu.Unlock()
 	for _, a := range agents {
 		if a.removed { // not there yet as the others' sockets were opened

@@ -73,7 +73,8 @@ type tabsSnap struct {
 	rex                 driver.Rex
 	sid, own, server    string
 	kinds, opened, cmds map[string]string
-	host, inVM          bool // unisolated; its session is on its VM's own Rex server
+	subs                map[string]bool // its subagents' blocks
+	host, inVM          bool            // unisolated; its session is on its VM's own Rex server
 	read                map[string]tabRead
 	changes             map[string]int
 }
@@ -94,10 +95,14 @@ const tabReadFor = time.Minute
 // snapLocked takes it; ok is false if the agent has no session to read.
 // Callers hold mu.
 func (b *Broker) snapLocked(a *agent) (tabsSnap, bool) {
-	if b.closed || a.removed || a.block.ID == "" || a.restoring > 0 {
+	if b.closed || a.removed || a.block.ID == "" || a.restoring > 0 || config.SubOf(a.addr) != "" { // a subagent's only tab is its own
 		return tabsSnap{}, false
 	}
-	return tabsSnap{rex: b.rexOf(a), sid: a.block.SessionID, own: a.block.ID, server: b.serverOfLocked(a),
+	subs := map[string]bool{} // its subagents' own tabs, which come with them
+	for _, o := range b.crew(a) {
+		subs[o.block.ID], subs[o.deadLaunch.ID] = true, true
+	}
+	return tabsSnap{subs: subs, rex: b.rexOf(a), sid: a.block.SessionID, own: a.block.ID, server: b.serverOfLocked(a),
 		kinds: clonedMap(a.tabs), opened: clonedMap(a.opened), cmds: clonedMap(a.tabCmd), host: b.unisolated(a.spec), inVM: a.spec != nil && a.spec.RexInVM(),
 		read: a.tabRead, changes: maps.Clone(a.tabChanges)}, true
 }
@@ -216,7 +221,7 @@ func (b *Broker) readTabs(sn tabsSnap) (*savedTabs, map[string]tabRead) {
 			out.Tabs = append(out.Tabs, t)
 			continue
 		}
-		if len(w.Blocks) == 0 {
+		if len(w.Blocks) == 0 || slices.ContainsFunc(w.Blocks, func(blk string) bool { return sn.subs[blk] }) {
 			continue
 		}
 		blk := w.Blocks[0]

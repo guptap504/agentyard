@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -146,6 +147,9 @@ type Plan struct {
 	// Warnings are the harness's about this start: what to do before it
 	// fails for want of it (`agentyard spec`, the app's agent settings).
 	Warnings []string `json:"warnings,omitempty"`
+
+	vars   []string     // the sandbox's own variables, as K=V
+	others []Credential // what a VM is made with for the agent's subagents
 }
 
 // Cmd is one command line. Dir, if set, is its working directory.
@@ -381,8 +385,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if !s.Local() {
 		return nil, fmt.Errorf("%w: %s's daemon on %s plans its spawn", ErrRemote, s.Name, s.Host)
 	}
-	a, err := s.Adapter()
-	if err != nil {
+	if _, err := s.Adapter(); err != nil {
 		return nil, err
 	}
 	switch iso, err := s.IsolationOn(env); {
@@ -390,6 +393,20 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		return nil, err
 	case iso == IsolationNone:
 		return PlanHost(s, env)
+	case s.Sub != "":
+		return planSub(s, env, iso)
+	default:
+		return planSandbox(s, env, iso)
+	}
+}
+
+// planSandbox is PlanSpawn for an agent in a sandbox.
+func planSandbox(s *Spec, env Env, iso string) (*Plan, error) {
+	a, err := s.Adapter()
+	if err != nil {
+		return nil, err
+	}
+	switch {
 	case iso == IsolationContainer:
 		return PlanContainer(s, env)
 	case iso == IsolationGVisor:
@@ -458,7 +475,6 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	if p.Runs, err = s.runsLayer(env, tools); err != nil {
 		return nil, err
 	}
-	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, buildMemory(s), tools)
 
 	// 2. The harness's config (§6 credentials: reuse the host login
 	// unless mesh.yaml names a key).
@@ -468,6 +484,10 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 	}
 	p.applyConfig(s, env.Dir, hc)
 	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
+	subs := s.subNeeds(env, IsolationVM, "a VM", p)
+	p.others = subs.creds
+	tools = withTools(tools, subs.tools)
+	p.Template.Layers = layerPlans(env.Dir, s.VMPrefix, tplPath, buildMemory(s), tools)
 
 	// 3. Instance: create argv. Runtime flags override what the pack carries.
 	// Under rex: vm the workload (the in-VM Rex server) runs as root, and
@@ -547,7 +567,7 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		create = append(create, "-e", "TZ="+env.TZ, "-e", "REX_BROWSER=off",
 			"--expose-socket", RexSocket+":"+RexSocketPath(env.Dir, s.Name))
 	}
-	for _, h := range dedupe(append(append([]string{}, hc.Egress...), s.Egress...)) {
+	for _, h := range dedupe(slices.Concat(hc.Egress, s.Egress, subs.egress)) {
 		create = append(create, "--allow-host", h)
 	}
 	for _, port := range s.Ports {
@@ -563,9 +583,9 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 		}
 	}
 	for i, c := range p.Credentials {
-		if w := vmPathsWarning(c); w != "" {
-			p.Credentials[i].Warn = w
-		}
+		p.Credentials[i].Warn = vmPathsWarning(c)
+	}
+	for _, c := range slices.Concat(p.Credentials, p.others) {
 		file, bind := c.File, c.Binding+"="+c.Env+"@"+strings.Join(c.Hosts, ",")
 		if c.Header != "" {
 			file, bind = c.HeaderFile(), bind+":set-header="+c.Header
@@ -607,7 +627,8 @@ func PlanSpawn(s *Spec, env Env) (*Plan, error) {
 			vmVars = append(vmVars, create[i+1])
 		}
 	}
-	hargv = s.startLaunch(sandboxLaunch(vmVars, "", hargv), nil) // TERM and the like are kept anyway
+	p.vars = vmVars
+	hargv = s.startLaunch(s.sandboxLaunch(vmVars, nil, "", hargv), nil) // TERM and the like are kept anyway
 	// rex: host runs it through smolvm exec; rex: vm as a plain child of the
 	// in-VM Rex server, which runs it as agent (root's login shell).
 	exec := VMExec(vm, env.TZ, "", hargv)
@@ -662,7 +683,7 @@ func argvHash(argv []string) string {
 // guestMCPArgs runs agentyard's MCP server: with --role orchestrator
 // for an orchestrator, which also gets the agentyard_* tools.
 func guestMCPArgs(s *Spec) []string {
-	if s.Kind == KindOrchestrator {
+	if s.Kind == KindOrchestrator && s.Sub == "" {
 		return []string{"guest", "mcp", "--role", "orchestrator"}
 	}
 	return []string{"guest", "mcp"}

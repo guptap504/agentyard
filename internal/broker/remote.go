@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -112,7 +113,7 @@ func peersFor(m *config.Mesh, addr, host string, owner bool) *RemotePeers {
 	p := &RemotePeers{From: []string{}, To: []string{}, Owner: owner}
 	for from, to := range m.Peers {
 		a, err := config.ParseAddress(from)
-		if err != nil || a.Host != host || !slices.Contains(to, addr) {
+		if err != nil || a.Host != host || !slices.Contains(to, config.MainOf(addr)) {
 			continue
 		}
 		if m.ProjectAt(a) != nil {
@@ -123,15 +124,71 @@ func peersFor(m *config.Mesh, addr, host string, owner bool) *RemotePeers {
 		switch a, err := config.ParseAddress(to); {
 		case err != nil:
 		case a.Host == host:
-			p.To = append(p.To, a.Name)
+			p.To = append(p.To, a.There())
 		case a.Host == "" && owner:
-			p.Here = append(p.Here, a.Name)
+			p.Here = append(p.Here, a.There())
 		}
 	}
 	slices.Sort(p.From)
 	slices.Sort(p.To)
 	slices.Sort(p.Here)
 	return p
+}
+
+// onHost is the address of host's agent that it calls name (web, web/review).
+func onHost(name, host string) string { return config.Address{Name: name, Host: host}.String() }
+
+// remoteSubs are the subagents of the agents on other hosts that this mesh
+// has, as their hosts told of them: they're in the mesh.yaml there. Callers
+// hold mu.
+func (b *Broker) remoteSubs() (out []*spec.Spec) {
+	if b.rs == nil {
+		return nil
+	}
+	for _, s := range b.specs {
+		if s.Local() || s.Sub != "" {
+			continue
+		}
+		cards := b.rs.cards[s.Host]
+		for _, name := range slices.Sorted(maps.Keys(cards)) {
+			sub, ok := strings.CutPrefix(name, s.Name+"/")
+			if !ok {
+				continue
+			}
+			x, c := *s, cards[name]
+			x.Sub, x.Main, x.Subs = sub, s, nil
+			x.Harness, x.Model, x.Description = c.Harness, c.Model, c.Description
+			out = append(out, &x)
+		}
+	}
+	return out
+}
+
+// peersOf is who the agent at addr may message, with the subagents that other
+// hosts told of. Callers hold mu.
+func (b *Broker) peersOf(addr string) []string {
+	peers := b.mesh().PeersOf(addr)
+	subs := b.remoteSubs()
+	if len(subs) == 0 {
+		return peers
+	}
+	var out []string
+	for _, p := range peers {
+		out = append(out, p)
+		for _, s := range subs {
+			if a := s.Address(); config.MainOf(a) == p {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// peersNow is peersOf for a caller without the lock.
+func (b *Broker) peersNow(addr string) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.peersOf(addr)
 }
 
 // allowsOf is a card's peers with this side's names for them.
@@ -141,7 +198,7 @@ func allowsOf(p *RemotePeers, host string) *registry.Allows {
 	}
 	out := &registry.Allows{From: append([]string{}, p.From...), To: append([]string{}, p.To...), All: p.Owner}
 	for _, n := range p.Here {
-		out.To = append(out.To, config.Address{Name: n, Host: host}.String())
+		out.To = append(out.To, onHost(n, host))
 	}
 	return out
 }
@@ -225,7 +282,7 @@ func (b *Broker) remoteNudgeLocked() {
 func (b *Broker) sendRemote(t *Task, s *spec.Spec) error {
 	b.mu.Lock()
 	rs := b.rs
-	rt := RemoteTask{ID: t.ID, From: t.From, To: s.Name, Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
+	rt := RemoteTask{ID: t.ID, From: t.From, To: config.Address{Name: s.Name, Sub: s.Sub}.String(), Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
 	b.mu.Unlock()
 	var err error
 	if rs == nil {
@@ -395,7 +452,7 @@ func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err 
 			return t.ID, t.Status, nil
 		}
 	}
-	sender := config.Address{Name: rt.From, Host: from}.String()
+	sender := onHost(rt.From, from)
 	refuse := func(limit, format string, args ...any) (string, string, error) {
 		b.audit(audit.Entry{Kind: "guardrail", Agent: sender, Trace: rt.Trace, Detail: map[string]any{"limit": limit, "to": rt.To, "host": from, "their_task": rt.ID}})
 		b.mu.Unlock()
@@ -407,10 +464,10 @@ func (b *Broker) RemoteTask(from string, rt RemoteTask) (id, status string, err 
 		return refuse("no_agent", "no agent %q on this host (%s)", rt.To, b.mesh().File)
 	case target.removed:
 		return refuse("removed", "%s was removed from the mesh here and takes no new tasks", rt.To)
-	case b.mesh().ProjectAt(config.Address{Name: rt.From, Host: from}) == nil:
-		return refuse("peers", "%s isn't in this host's mesh.yaml: add it (projects: { %s }) and let it message %s (peers: { %s: [%s] })", sender, b.mesh().EntryFor(rt.From, from), rt.To, sender, rt.To)
-	case !slices.Contains(b.mesh().PeersOf(sender), rt.To):
-		return refuse("peers", "%s may not message %s on this host: add it to peers: in this host's mesh.yaml (peers: { %s: [%s] })", sender, rt.To, sender, rt.To)
+	case b.mesh().ProjectAt(config.Address{Name: config.MainOf(rt.From), Host: from}) == nil:
+		return refuse("peers", "%s isn't in this host's mesh.yaml: add it (projects: { %s }) and let it message %s (peers: { %s: [%s] })", config.MainOf(sender), b.mesh().EntryFor(config.MainOf(rt.From), from), config.MainOf(rt.To), config.MainOf(sender), config.MainOf(rt.To))
+	case !b.mesh().MayMessage(sender, rt.To):
+		return refuse("peers", "%s may not message %s on this host: add it to peers: in this host's mesh.yaml (peers: { %s: [%s] })", sender, rt.To, config.MainOf(sender), config.MainOf(rt.To))
 	case strings.TrimSpace(rt.Message) == "":
 		return refuse("empty", "the message is empty")
 	}
@@ -679,10 +736,10 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 	for _, c := range registry.Build(b.allSpecs(), live, m.Home) {
 		// A project's workers aren't shared: each has the project's name,
 		// and would be taken for the project there.
-		if c.Host != nil || c.Kind == spec.KindWorker || !(all || shared[c.Address]) {
+		if c.Host != nil || c.Kind == spec.KindWorker || !(all || shared[config.MainOf(c.Address)]) {
 			continue
 		}
-		rc := RemoteCard{Name: c.Name, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
+		rc := RemoteCard{Name: c.Address, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
 			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
 			Peers: peersFor(m, c.Address, host, all)}
 		if c.Description != nil {
@@ -726,11 +783,12 @@ type liveChange struct {
 func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 	var out []liveChange
 	want := map[string]bool{}
-	for _, s := range b.specs {
+	for _, s := range b.allSpecs() {
 		if s.Local() {
 			continue
 		}
 		addr := s.Address()
+		name := config.Address{Name: s.Name, Sub: s.Sub}.String() // as it's called there
 		want[addr] = true
 		l := registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown, Inbox: &registry.Inbox{}}
 		if b.rs != nil && b.rs.up[s.Host] {
@@ -738,7 +796,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 			if b.rs.cards[s.Host] != nil { // it said which it shares: an agent that one of ours may message is
 				l.Allows = &registry.Allows{From: []string{}, To: []string{}, ToUnknown: true}
 			}
-			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
+			if c, ok := b.rs.cards[s.Host][name]; ok {
 				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
 					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}}
@@ -756,7 +814,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 			}
 		} else if b.rs != nil {
 			// Down: keep what was last heard, as unknown.
-			if c, ok := b.rs.cards[s.Host][s.Name]; ok {
+			if c, ok := b.rs.cards[s.Host][name]; ok {
 				l.Remote = &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 					Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}
 			}

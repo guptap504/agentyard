@@ -378,9 +378,10 @@ func (m *Mesh) NoAgent(name string) error {
 	var names []string
 	for _, p := range m.Projects {
 		names = append(names, p.Address().String())
+		names = append(names, m.subAddresses(p.Address().String())...)
 	}
 	for _, o := range m.Folderless {
-		names = append(names, o.Name)
+		names = append(append(names, o.Name), m.subAddresses(o.Name)...)
 	}
 	slices.Sort(names)
 	if len(names) == 0 {
@@ -468,9 +469,11 @@ func AddressThere(self, host, addr string) string {
 	case err != nil:
 		return addr
 	case a.Host == host:
-		return a.Name
+		a.Host = ""
+		return a.String()
 	case a.Host == "":
-		return Address{Name: a.Name, Host: self}.String()
+		a.Host = self
+		return a.String()
 	}
 	return addr
 }

@@ -59,6 +59,7 @@ type startFail struct {
 	folder   func() bool        // the project's folder is back
 	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
 	need     *signin.Need       // … and what's wrong
+	shared   bool               // it waits for its main agent's restart (errSharedBox)
 	checked  time.Time
 }
 
@@ -123,6 +124,9 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 	if _, ok := errors.AsType[*foreignVMError](err); ok {
 		return true, state.ReasonStartFailed // until that VM goes, or the project is renamed
 	}
+	if errors.Is(err, errSharedBox) {
+		return true, state.ReasonStartFailed // until its main agent restarts
+	}
 	if errors.Is(err, errNoFolder) {
 		return true, state.ReasonNoFolder
 	}
@@ -156,7 +160,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 	if step == "" {
 		step = progress.StepSpec
 	}
-	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now}
+	f := &startFail{msg: err.Error(), step: step, print: a.startPrint, specErr: a.specErr, checked: now, shared: errors.Is(err, errSharedBox)}
 	if f.permanent, f.reason = classify(step, err); !f.permanent {
 		err = networkError(err)
 		f.msg, a.failure = err.Error(), startFailed+err.Error()

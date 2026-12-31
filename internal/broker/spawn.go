@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/render"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -286,6 +287,28 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	b.mu.Lock()
 	a.atSignIn = atSignIn
 	b.mu.Unlock()
+	// From here on one start at a time in the sandbox and Rex session it
+	// shares with its subagents, or they with it.
+	release, err := b.lockBox(ctx, a, func(others string) {
+		if others != "" {
+			rep.Info(progress.StepSpec, "waiting for "+others+", which shares its sandbox and is starting or stopping", nil)
+		}
+	})
+	if err != nil {
+		return
+	}
+	defer release()
+	b.mu.Lock()
+	for _, o := range b.crewUp(a) {
+		if now, ierr := s.IsolationOn(b.planEnv()); ierr == nil && o.block.ID != "" && o.ranIn != "" && o.ranIn != now {
+			err = fmt.Errorf("%w (its settings ask for isolation %s, and it's %s now), and %s is running in it: restart %s, which restarts what runs with it", errSharedBox, now, o.ranIn, o.addr, config.MainOf(a.addr))
+			break
+		}
+	}
+	b.mu.Unlock()
+	if err != nil {
+		return
+	}
 	// A worker's clone of the project (worker.go).
 	if p, err = b.workerWorkspace(ctx, a, s, p, rep); err != nil {
 		return
@@ -371,7 +394,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		// recreate it (never while the harness runs: we only get here stopped).
 		// smolvm refuses a missing mount source, and reset removes the state dir.
 		rep.Begin(progress.StepVM)
-		if err = os.MkdirAll(s.StateDir(b.cfg.Dir), 0o700); err != nil {
+		if err = makeState(s.StateDir(b.cfg.Dir)); err != nil {
 			return
 		}
 		if s.RexInVM() {
@@ -394,7 +417,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			a.restartVM = false
 			b.mu.Unlock()
 			switch {
-			case m.Running && restart:
+			case m.Running && restart && b.sharedBox(a, "") == nil:
 				// rex: vm: its Rex server died with the VM up, and only a machine
 				// start runs the workload again.
 				if err = vmd.Stop(ctx, name); err == nil {
@@ -409,7 +432,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 				// went (a restart keeps the sandbox): end it now, so its last
 				// hooks come before this start, not in it. The launch
 				// checks again.
-				if eerr := vmd.Exec(ctx, name, spec.EndHarness()); eerr != nil {
+				if eerr := vmd.Exec(ctx, name, s.EndHarness()); eerr != nil {
 					rep.Info(progress.StepVM, "couldn't end the harness the last start left in "+name+" ("+eerr.Error()+"); the launch will", nil)
 				}
 			default:
@@ -423,6 +446,11 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 			if fe := b.foreignVM(m); fe != nil {
 				err = fe // D2: never delete another home's (or a hand-made) VM
 				return
+			}
+			if m.Running {
+				if err = b.sharedBox(a, why); err != nil {
+					return
+				}
 			}
 			if b.cfg.ContainerTool != nil && p.Isolation == spec.IsolationContainer {
 				var tools []Tool
@@ -579,15 +607,23 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	// The plan itself continues an unisolated agent's conversation when
 	// this account has one, so this says what the launch does.
 	cont = p.Launch.Continues(launch)
+	// Where others of the harness keep their conversations with it, the last
+	// one there may be a subagent's or its main agent's: it goes by its own.
+	mixed := p.Launch.Shared && (s.Sub != "" || len(s.Subs) > 0)
+	if cont && mixed && s.Sub != "" && a.conv.ID() == "" {
+		launch, cont = p.Launch.Fresh(launch), false
+	}
 	a.continued = cont
 	contHow := p.Launch.ContinueText()
-	if cont && p.Launch.Reopen != nil && (a.reopen || a.conv.Moved != "") {
+	if cont && p.Launch.Reopen != nil && (a.reopen || a.conv.Moved != "" || mixed && a.conv.ID() != "") {
 		// Its conversation isn't where continuing looks: the harness moved
 		// it to its background.
 		first, args := p.Launch.Reopen(a.conv)
 		launch = spec.LaunchFirst(launch, first)
 		if args != nil {
 			launch, contHow = p.Launch.Resume(launch, args), strings.Join(args, " ")
+		} else if mixed && s.Sub != "" { // it was never written: not another's in its place
+			launch, cont, a.continued = p.Launch.Fresh(launch), false, false
 		}
 	}
 	b.mu.Unlock()
@@ -636,6 +672,15 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	rep.Start(progress.StepHarness, launched+waitFor, map[string]any{"continue": cont, "task": task})
 	b.watch(a, blk.SessionID)
 	return
+}
+
+// makeState makes an agent's state dir.
+func makeState(dir string) error {
+	r, err := render.OpenState(dir)
+	if err != nil {
+		return err
+	}
+	return r.Close()
 }
 
 // openTabsLocked opens, once the start has recorded the agent's block,

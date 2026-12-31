@@ -304,7 +304,7 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	if entry != nil {
 		for i := 0; i+1 < len(entry.Content); i += 2 {
 			k := entry.Content[i].Value
-			if k != "path" && k != "host" && k != "coordinates" && !slices.Contains(updateKeys, k) {
+			if k != "path" && k != "host" && k != "coordinates" && k != subagentsKey && !slices.Contains(updateKeys, k) {
 				f.Other = append(f.Other, k)
 			}
 		}

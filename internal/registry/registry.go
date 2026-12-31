@@ -71,6 +71,9 @@ type Card struct {
 	// leave. Null: not known (its link is down, or its agentyard is older),
 	// and for this machine's own.
 	Allows *Allows `json:"allows,omitempty"`
+	// Parent is the address of the agent it's a subagent of: it shares that
+	// one's folder, sandbox and logins. "" for every other agent.
+	Parent string `json:"parent,omitempty"`
 }
 
 // Allows is what the machine of a card's agent lets it exchange with this
@@ -201,6 +204,7 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 	for _, s := range specs {
 		c := Card{
 			Address:          s.Address(),
+			Parent:           parentOf(s),
 			Name:             s.Name,
 			Kind:             s.Kind,
 			State:            state.Unknown,
@@ -211,6 +215,9 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 			ApprovalRequired: s.Approval,
 			RexSession:       s.RexSession(),
 			Description:      ptr(strings.TrimSpace(s.Description)),
+		}
+		if s.Sub != "" {
+			c.Name = s.Sub
 		}
 		if s.Host != "" {
 			c.Host = &s.Host
@@ -231,6 +238,14 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 		return cards[i].Address < cards[j].Address
 	})
 	return append(cards, workerCards(specs, live)...)
+}
+
+// parentOf is a subagent's main agent ("" for any other).
+func parentOf(s *spec.Spec) string {
+	if s.Sub == "" {
+		return ""
+	}
+	return config.MainOf(s.Address())
 }
 
 // workerCards are the cards of the workers in live (project#task), after
@@ -277,6 +292,9 @@ type AgentCard struct {
 	State            state.State `json:"state"`
 	Accepts          string      `json:"accepts"` // the inbound policy
 	ApprovalRequired bool        `json:"approval_required"`
+	// SubagentOf is the agent it's a subagent of: it works in that one's
+	// folder and sandbox, with a conversation of its own.
+	SubagentOf string `json:"subagent_of,omitempty"`
 }
 
 // Agent returns the card's agent-facing subset.
@@ -287,7 +305,7 @@ func (c Card) Agent() AgentCard {
 	}
 	return AgentCard{
 		Name: c.Name, Address: c.Address, Host: c.HostName(), Description: desc, Harness: c.Harness,
-		State: c.State, Accepts: c.Inbound, ApprovalRequired: c.ApprovalRequired,
+		State: c.State, Accepts: c.Inbound, ApprovalRequired: c.ApprovalRequired, SubagentOf: c.Parent,
 	}
 }
 
@@ -369,10 +387,9 @@ func (f Filter) Apply(cards []Card) []Card {
 	return out
 }
 
-// Visible returns the cards an agent may discover through a2a_list_peers:
-// only its peers (§4.1). The host user's `list` doesn't filter.
-func Visible(m *config.Mesh, caller string, cards []Card) []Card {
-	peers := m.PeersOf(caller)
+// Visible returns the cards of peers, those an agent may discover through
+// a2a_list_peers (§4.1). The host user's `list` doesn't filter.
+func Visible(peers []string, cards []Card) []Card {
 	out := []Card{}
 	for _, c := range cards {
 		for _, p := range peers {

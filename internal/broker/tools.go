@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -96,7 +97,7 @@ func (b *Broker) listPeers(caller string) []registry.AgentCard {
 	live, _ := b.Live(context.Background())
 	b.mu.Lock()
 	cards := registry.Build(b.allSpecs(), live, b.mesh().Home)
-	cards = registry.Visible(b.mesh(), caller, cards)
+	cards = registry.Visible(b.peersOf(caller), cards)
 	b.mu.Unlock()
 	out := make([]registry.AgentCard, 0, len(cards))
 	for _, c := range cards {
@@ -122,8 +123,8 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 	if c := contextOf(from.spec).WaitCap; wait && c > 0 && timeout > c {
 		timeout = c
 	}
-	peers := b.mesh().PeersOf(caller)
-	if !slices.Contains(peers, p.Peer) {
+	peers := b.peersOf(caller)
+	if !slices.Contains(peers, p.Peer) && !(b.mesh().MayMessage(caller, p.Peer) && b.agents[p.Peer] != nil) {
 		b.mu.Unlock()
 		return nil, toolErr("%q isn't one of your peers%s. Your peers: %s", p.Peer, bareHint(p.Peer, peers), listOr(peers, "none"))
 	}
@@ -178,7 +179,7 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 		Trace: trace, Hop: hop, Status: wire.TaskSubmitted, Created: now, Updated: now,
 		ToolUseID: p.ToolUseID, done: make(chan struct{}), nudge: make(chan struct{}, 1),
 	}
-	if target != nil && target.policy().Approval {
+	if target != nil && target.policy().Approval && config.MainOf(caller) != config.MainOf(p.Peer) { // between an agent and its subagents nobody asks
 		t.Status = wire.TaskAwaitingApproval
 	}
 	b.tasks[t.ID] = t
@@ -827,10 +828,10 @@ func (b *Broker) Tasks() []wire.Task {
 	return out
 }
 
-func (b *Broker) allSpecs() []*spec.Spec { return b.specs }
+func (b *Broker) allSpecs() []*spec.Spec { return slices.Concat(b.specs, b.remoteSubs()) }
 
 func (b *Broker) specOf(addr string) *spec.Spec {
-	for _, s := range b.specs {
+	for _, s := range b.allSpecs() {
 		if s.Address() == addr {
 			return s
 		}

@@ -212,7 +212,7 @@ func TestStop(t *testing.T) {
 func TestRestart(t *testing.T) {
 	h := newHarness(t)
 	old := working(h).block
-	end := strings.Join(spec.EndHarness(), " ")
+	end := strings.Join((&spec.Spec{}).EndHarness(), " ")
 	launchesAtEnd := -1
 	h.vm.OnExec = func(name string, argv []string) error {
 		if name == "backend-agent" && strings.Join(argv, " ") == end {

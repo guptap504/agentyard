@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -52,6 +53,9 @@ func (b *Broker) ListenAgents(ctx context.Context) error {
 // SSH agent socket, if the broker listens and it has none yet. Called
 // without the lock.
 func (b *Broker) listenAgent(addr, name string, withSSH bool) error {
+	if config.SubOf(addr) != "" {
+		return nil // it's on its main agent's (sayer)
+	}
 	b.mu.Lock()
 	ctx := b.listenCtx
 	_, open := b.listeners[addr]
@@ -174,7 +178,8 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 		w.Send(wire.NewError(first.ID, &wire.Error{Code: wire.CodeInvalidRequest, Message: fmt.Sprintf("protocol %d isn't supported (the broker speaks %d)", hello.Proto, wire.Proto)}))
 		return
 	}
-	reply(w, first.ID, wire.HelloResult{Agent: addr, Proto: wire.Proto}) // AgentHint is never trusted
+	addr = b.sayer(addr, hello.AgentHint) // which of the sandbox's agents; never one of another's
+	reply(w, first.ID, wire.HelloResult{Agent: addr, Proto: wire.Proto})
 
 	var mu sync.Mutex
 	calls := map[string]context.CancelFunc{}

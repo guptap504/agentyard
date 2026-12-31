@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -32,20 +33,21 @@ const connectorWait = 2 * time.Minute
 
 // connectorCall runs a connector tool for caller.
 func (b *Broker) connectorCall(ctx context.Context, caller, method string, params json.RawMessage) (any, error) {
+	who := config.MainOf(caller) // a subagent has what its main agent has
 	if method == wire.MethodConnectorList {
 		var p wire.ConnectorList
 		if len(params) > 0 && json.Unmarshal(params, &p) != nil {
 			return nil, toolErr("invalid arguments: connector and tool are texts")
 		}
-		b.connectors.Freshen(ctx, caller)
+		b.connectors.Freshen(ctx, who)
 		if p.Tool != "" {
-			t, err := b.connectors.Detail(caller, p.Connector, p.Tool)
+			t, err := b.connectors.Detail(who, p.Connector, p.Tool)
 			if err != nil {
 				return nil, toolErr("%v", err)
 			}
 			return t, nil
 		}
-		has, err := b.connectors.For(caller)
+		has, err := b.connectors.For(who)
 		if err != nil {
 			return nil, toolErr("%v", err)
 		}
@@ -67,7 +69,7 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 	if err := d.Decode(&p); err != nil {
 		return nil, toolErr("invalid arguments: %v", strings.TrimPrefix(err.Error(), "json: "))
 	}
-	call, err := b.connectors.May(caller, connectors.Call{Connector: p.Connector, Tool: p.Tool, Input: p.Input})
+	call, err := b.connectors.May(who, connectors.Call{Connector: p.Connector, Tool: p.Tool, Input: p.Input})
 	if err == nil && call.Asks {
 		err = b.connectors.Signed(ctx, call)
 	}
@@ -176,7 +178,7 @@ func (b *Broker) useApproved(ctx context.Context, caller string, raw json.RawMes
 	if err := json.Unmarshal(raw, &call); err != nil || call.Script == "" {
 		return nil, toolErr("what was approved can't be read, so nothing was done")
 	}
-	call, err := b.connectors.May(caller, call)
+	call, err := b.connectors.May(config.MainOf(caller), call)
 	if err != nil {
 		return nil, toolErr("%v", err)
 	}

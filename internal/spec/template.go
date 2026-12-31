@@ -64,7 +64,13 @@ func (s *Spec) initSteps() []string {
 			out = append(out, step)
 		}
 	}
-	if a, err := s.Adapter(); err == nil {
+	seen := map[string]bool{}
+	for _, x := range append([]*Spec{s}, s.Subs...) { // its subagents' harnesses run there too
+		a, err := x.Adapter()
+		if err != nil || seen[x.Harness] || x != s && s.noSubagents() != "" {
+			continue
+		}
+		seen[x.Harness] = true
 		if ins, _ := a.Install(harness.InstallInput{}); len(ins.Packages) > 0 {
 			out = append(out, "if command -v apt-get >/dev/null 2>&1; then apt-get install -yqq --no-install-recommends "+strings.Join(ins.Packages, " ")+" >/dev/null; fi")
 		}

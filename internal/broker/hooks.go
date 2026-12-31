@@ -95,7 +95,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 				}
 				a.briefed = t
 				res.Stdout = lead + b.harnessBrief(a)
-				b.audit(audit.Entry{At: at, Kind: "rebriefed", Agent: addr, Detail: map[string]any{"peers": b.mesh().PeersOf(a.addr)}})
+				b.audit(audit.Entry{At: at, Kind: "rebriefed", Agent: addr, Detail: map[string]any{"peers": b.peersOf(a.addr)}})
 			}
 		case hn.TurnEnd, hn.Interrupted, hn.Error:
 			a.turn = nil // the turn ended: nothing to re-deliver if it dies now
@@ -293,13 +293,19 @@ func (b *Broker) brief(a *agent) string {
 		return b.workerBrief(a)
 	}
 	s := a.spec
-	orch := s.Kind == spec.KindOrchestrator
+	orch := s.Kind == spec.KindOrchestrator && s.Sub == ""
 	host := b.unisolated(s)
 	mounted := func(name string) bool { _, ok := s.ReadPaths[name]; return ok && !host } // no VM, no mounts
-	peerList := b.mesh().PeersOf(s.Address())
-	var peers []string
+	peerList := b.peersOf(s.Address())
+	var peers, subs []string
+	firstSub := ""
 	for _, p := range peerList {
 		d := "`" + p + "`"
+		if main := config.MainOf(p); main == p && s.Sub != "" && p == config.MainOf(s.Address()) {
+			d += " (your main agent)"
+		} else if main != p && main != config.MainOf(s.Address()) {
+			d += " (a subagent of `" + main + "`)"
+		}
 		if ps := b.specOf(p); ps != nil && strings.TrimSpace(ps.Description) != "" {
 			d += ": " + oneLine(ps.Description, 200)
 		}
@@ -309,11 +315,17 @@ func (b *Broker) brief(a *agent) string {
 		case host && slices.Contains(s.Reads, p) && s.ReadPaths[p] != "":
 			d += fmt.Sprintf(" (its repo is at %s: read it, but leave changes to its agent)", s.ReadPaths[p])
 		}
+		if s.Sub == "" && p != config.MainOf(p) && config.MainOf(p) == s.Address() {
+			subs, firstSub = append(subs, d), cmpOr(firstSub, p)
+			continue
+		}
 		peers = append(peers, d)
 	}
 	var w strings.Builder
-	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Name)
-	if orch {
+	fmt.Fprintf(&w, "agentyard brief (replaces any earlier agentyard brief): you are `%s`", s.Address())
+	if s.Sub != "" {
+		w.WriteString(b.subBrief(s, host))
+	} else if orch {
 		w.WriteString(", an orchestrator in an agentyard mesh of project agents. You have no project of your own, and no copy of the projects you coordinate: their agents know their code. To learn how a project works, ask its agent with a2a_send_task; to change one, delegate the change to its agent.")
 	} else if s.Kind == spec.KindScratch {
 		w.WriteString(", a scratch agent in an agentyard mesh of project agents. You have no project: your home folder is yours to work in. It's inside your sandbox, where the user doesn't see it, and it goes when that's deleted, so put what they're to keep in your answers.")
@@ -340,9 +352,16 @@ func (b *Broker) brief(a *agent) string {
 	if !host && s.UsesSSH(spec.IsolationVM) {
 		fmt.Fprintf(&w, " Git over SSH to %s works with the user's SSH keys, through agentyard: the keys aren't in this sandbox, and each use is shown to the user. For ssh itself, use ssh -F /state/ssh/config.", strings.Join(s.SSH.Hosts, ", "))
 	}
+	if len(subs) > 0 {
+		fmt.Fprintf(&w, " You have subagents, each an agent with a conversation of its own that it keeps, who work in your folder and with your access: %s. Hand them work that fits them with a2a_send_task, as to any agent (peer: `%s`), several at once if the pieces are independent. They change the same files as you do: say which are theirs, and leave those alone meanwhile. They know only what you tell them and what they did before.", strings.Join(subs, "; "), firstSub)
+	}
 	switch {
 	case len(peers) > 0:
 		fmt.Fprintf(&w, " Peers: %s.", strings.Join(peers, "; "))
+		if slices.ContainsFunc(peerList, func(p string) bool { return config.SubOf(p) != "" && config.MainOf(p) != config.MainOf(s.Address()) }) {
+			w.WriteString(" A subagent works in its main agent's project: write to it when the work is just what it's for, and to the main agent for anything else.")
+		}
+	case len(subs) > 0:
 	case orch:
 		w.WriteString(" You have no projects yet. When the user wants work done in one, agentyard_status shows the projects agentyard has: agentyard_link from you to one makes it yours, and agentyard_add_agent adds a new one: a project in a folder, or a scratch agent with none.")
 	default:
@@ -362,6 +381,25 @@ func (b *Broker) brief(a *agent) string {
 	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
 		" agentyard task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
 	return w.String()
+}
+
+// subBrief says what a subagent is. Callers hold mu.
+func (b *Broker) subBrief(s *spec.Spec, host bool) string {
+	main := "`" + config.MainOf(s.Address()) + "`"
+	out := ", a subagent of " + main
+	switch {
+	case s.Kind != spec.KindProject:
+		out += ": you work in its sandbox and home folder, with its access"
+	case host:
+		out += ", the agent for the project in " + s.Path + ": you work in that folder too, with its access"
+	default:
+		out += ", the agent for the project in /workspace: you work in that folder too, in the same sandbox and with its access"
+	}
+	out += ", and have a conversation of your own, which goes on from one message to the next."
+	if d := strings.TrimSpace(s.Description); d != "" {
+		out += " What you're for: " + strings.TrimSuffix(oneLine(d, 300), ".") + "."
+	}
+	return out + " Others change the same files meanwhile, so keep to those your work needs, and leave changes that aren't yours as they are, also when you commit."
 }
 
 // mountsBrief tells the agent about the user's folders shared with it

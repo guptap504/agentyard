@@ -145,6 +145,7 @@ type agentRecord struct {
 // never to start it again.
 type runsAs struct {
 	Name        string             `json:"name"`
+	Sub         string             `json:"sub,omitempty"`
 	VMPrefix    string             `json:"vm_prefix,omitempty"`
 	Kind        spec.Kind          `json:"kind"`
 	Path        string             `json:"path,omitempty"`
@@ -158,7 +159,7 @@ type runsAs struct {
 }
 
 func runsAsOf(s *spec.Spec) *runsAs {
-	return &runsAs{Name: s.Name, VMPrefix: s.VMPrefix, Kind: s.Kind, Path: s.Path, Harness: s.Harness, Model: s.Model, Permissions: s.Permissions,
+	return &runsAs{Name: s.Name, Sub: s.Sub, VMPrefix: s.VMPrefix, Kind: s.Kind, Path: s.Path, Harness: s.Harness, Model: s.Model, Permissions: s.Permissions,
 		Session: s.Session, Rex: s.Rex, Tabs: s.Tabs, Lifecycle: s.Lifecycle}
 }
 
@@ -171,10 +172,14 @@ func (b *Broker) restoreRemoved(recs map[string]agentRecord) {
 		if x == nil || r.Block.ID == "" || r.Worker != nil || b.agents[addr] != nil {
 			continue
 		}
-		s := &spec.Spec{Name: x.Name, VMPrefix: x.VMPrefix, Kind: x.Kind, Path: x.Path, Harness: x.Harness, Model: x.Model, Permissions: x.Permissions,
+		s := &spec.Spec{Name: x.Name, Sub: x.Sub, VMPrefix: x.VMPrefix, Kind: x.Kind, Path: x.Path, Harness: x.Harness, Model: x.Model, Permissions: x.Permissions,
 			Session: x.Session, Rex: x.Rex, Tabs: x.Tabs, Lifecycle: x.Lifecycle, Isolation: r.Isolation}
 		if s.Address() != addr {
 			continue
+		}
+		if s.Sub != "" {
+			main := *s
+			main.Sub, s.Main = "", &main
 		}
 		b.agents[addr] = &agent{addr: addr, spec: s, want: s, m: state.New(), tabs: map[string]string{}, removed: true}
 	}
@@ -539,6 +544,10 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	sweep := (how == "stopped" || how == "vanished") && m.Running && b.ours(a, m, rec)
 
 	b.mu.Lock()
+	delete(b.unmatched, a.addr)
+	for _, o := range b.crew(a) { // one of its crew runs in it, or may: that one's turn is still to come
+		sweep = sweep && o.block.ID == "" && b.unmatched[o.addr].Block.ID == ""
+	}
 	now := b.clk.Now()
 	a.stoppedByUser = rec.StoppedByUser
 	a.spawnPrint, a.spawned, a.createdAs, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Isolation

@@ -323,7 +323,7 @@ func (Adapter) host(in harness.Input) (harness.Config, error) {
 	if c.Continues {
 		argv = append(argv, "--continue")
 	}
-	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars, Reopen: reopen(exe, filepath.Join(in.UserHome, ".claude"))}
+	c.Launch = harness.Launch{Argv: append(argv, harness.Envelope), Continue: []string{"--continue"}, Keep: AuthVars, Reopen: reopen(exe, filepath.Join(in.UserHome, ".claude")), Shared: true}
 	hostAuth(in, &c)
 	return c, withKeyHelper(in, &c)
 }

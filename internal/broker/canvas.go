@@ -26,7 +26,8 @@ type CanvasReadResult struct {
 	Shapes  []canvas.Shape `json:"shapes,omitempty"`
 }
 
-// canvasDir is where addr's canvas is: its state dir on this host.
+// canvasDir is where addr's canvas is: its state dir on this host, or its
+// main agent's.
 func (b *Broker) canvasDir(addr string) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -37,7 +38,7 @@ func (b *Broker) canvasDir(addr string) (string, error) {
 	if a.worker != nil {
 		return "", fmt.Errorf("%s is a worker: it has no canvas", addr)
 	}
-	return a.spec.StateDir(b.cfg.Dir), nil
+	return a.spec.SandboxState(b.cfg.Dir), nil // a subagent draws on its main agent's
 }
 
 // CanvasLoad is addr's canvas as it is (an empty one if it has none yet).

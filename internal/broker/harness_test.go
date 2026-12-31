@@ -235,6 +235,11 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if m := workerVMRE.FindStringSubmatch(name); m != nil { // an ephemeral worker's VM: project-t-N
 		name, stateDir = spec.WorkerAddress(m[1], m[2]), spec.WorkerStateDir(h.dir, m[1], m[2])
 	}
+	if sub := subOf(l.Argv); sub != "" { // a subagent, in its main agent's sandbox
+		name = sub
+		main, own, _ := strings.Cut(sub, "/")
+		stateDir = filepath.Join(h.dir, "state", main, "subs", own)
+	}
 	c := h.claude(name)
 	// Claude keeps a transcript in the state dir from its first start, so
 	// a later recovery passes --continue.
@@ -310,6 +315,16 @@ func (h *harness) onLaunch(l fake.Launch) {
 			})
 		}
 	})
+}
+
+// subOf is the subagent a launch is of ("": it's an agent's own).
+func subOf(argv []string) string {
+	for _, a := range argv {
+		if s, ok := strings.CutPrefix(a, "AGENTYARD_AGENT="); ok && strings.Contains(s, "/") {
+			return s
+		}
+	}
+	return ""
 }
 
 // workerVMRE is a worker's VM name (spec.WorkerVM).

@@ -8,7 +8,7 @@
 //
 //	AGENTYARD_SOCK   the agent socket (default /run/agentyard.sock)
 //	AGENTYARD_STATE  the agent's state dir, home of the hook spool (default /state)
-//	AGENTYARD_AGENT  the agent's name, sent as a diagnostic hint only
+//	AGENTYARD_AGENT  the agent's address: which it is of those in its sandbox
 //	AGENTYARD_DEBUG  non-empty: say on stderr why something failed
 package guest
 

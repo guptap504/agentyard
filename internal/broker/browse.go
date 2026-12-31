@@ -10,6 +10,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/browseproxy"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -17,7 +18,7 @@ import (
 // browserCall runs a browser tool for caller: in the app, on the user's
 // computer, as this only checks it and hands it on (Config.Browse).
 func (b *Broker) browserCall(ctx context.Context, caller, method string, params json.RawMessage) (any, error) {
-	c := wire.BrowseCall{Agent: caller, Method: method}
+	c := wire.BrowseCall{Agent: config.MainOf(caller), Method: method} // a subagent uses its main agent's browser
 	if len(params) > 0 && string(params) != "null" {
 		d := json.NewDecoder(bytes.NewReader(params))
 		d.DisallowUnknownFields()

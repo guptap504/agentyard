@@ -102,9 +102,9 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	if land == "branch" {
 		where = fmt.Sprintf("Do the work in your project. If you change files, commit on a new branch agentyard/%s from the current HEAD (git switch -c agentyard/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
 	}
-	if a := b.agents[t.To]; a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator {
+	if a := b.agents[t.To]; a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator && a.spec.Sub == "" {
 		where = "Do it through the agents you coordinate."
-	} else if a != nil && a.spec != nil && a.spec.Kind == spec.KindScratch {
+	} else if a != nil && a.spec != nil && a.spec.Kind != spec.KindProject {
 		where = "You have no project and nothing to commit: put what they need in the reply, as they can't see your files."
 	}
 	body := fmt.Sprintf("%s\n\n(agentyard: task %s from %s. %s When done, call a2a_reply once with task_id %q, a summary %s can act on, and artifacts {files, commit, branch, tests, deviations, breaking}: deviations is anything you did differently from what was asked, breaking is any contract change.)",

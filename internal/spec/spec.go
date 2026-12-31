@@ -91,6 +91,11 @@ type Spec struct {
 	// Ephemeral is lifecycle: ephemeral's settings, defaults applied; nil
 	// for any other lifecycle.
 	Ephemeral *config.Ephemeral `json:"ephemeral,omitempty"`
+	// Sub is a subagent's own name, and Main the spec of the agent it's in
+	// (subagent.go); "" and nil otherwise. Subs are the agent's subagents.
+	Sub  string  `json:"sub,omitempty"`
+	Main *Spec   `json:"-"`
+	Subs []*Spec `json:"-"`
 	// Task is the task a worker spec was made for (ForTask); "" otherwise.
 	Task        string   `json:"task,omitempty"`
 	IdleTimeout Duration `json:"idle_timeout"`
@@ -123,7 +128,8 @@ type Spec struct {
 	// Hold is all of how the repo spec was held (nil: it wasn't).
 	Hold *RepoHold `json:"-"`
 
-	repoWarnings []string // what Repo's reading warned of
+	repoWarnings []string                  // what Repo's reading warned of
+	authFor      func(harness string) Auth // how an agent of it signs in, as these layers say
 }
 
 // NamedMCP is one agent-level MCP server.
@@ -203,22 +209,27 @@ func (d Duration) String() string {
 
 func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
-// Address is the agent's mesh address: project#task for a worker.
+// Address is the agent's mesh address: project#task for a worker, agent/sub
+// for a subagent.
 func (s *Spec) Address() string {
 	if s.Task != "" {
 		return WorkerAddress(s.Name, s.Task)
 	}
-	return config.Address{Name: s.Name, Host: s.Host}.String()
+	return config.Address{Name: s.Name, Host: s.Host, Sub: s.Sub}.String()
 }
 
 // Local reports whether the agent runs on this host.
 func (s *Spec) Local() bool { return s.Host == "" }
 
 // StateDir is the agent's persistent state dir on the host (§2.1), under
-// the agentyard home dir. A worker's is its task's, inside the project's.
+// the agentyard home dir. A worker's is its task's, inside the project's, and
+// a subagent's is inside its main agent's.
 func (s *Spec) StateDir(dir string) string {
 	if s.Task != "" {
 		return WorkerStateDir(dir, s.Name, s.Task)
+	}
+	if s.Sub != "" {
+		return filepath.Join(dir, "state", s.Name, SubsDir, s.Sub)
 	}
 	return filepath.Join(dir, "state", s.Name)
 }
@@ -252,6 +263,8 @@ func (s *Spec) RexSession() string {
 // RexWindow is the label of the agent's own window in it.
 func (s *Spec) RexWindow() string {
 	switch {
+	case s.Sub != "":
+		return s.Name + "/" + s.Sub
 	case s.Folderless():
 		return s.Name
 	case s.Worker():
@@ -402,6 +415,16 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	if err != nil {
 		return nil, err
 	}
+	if a.Sub != "" {
+		s, err := resolve(m, a.Main().String(), hold, useRepo)
+		if err != nil {
+			return nil, err
+		}
+		if x := s.Subagent(a.Sub); x != nil {
+			return x, nil
+		}
+		return nil, m.NoAgent(nameOrAddr)
+	}
 	builtin := Builtin()
 	s := &Spec{Name: a.Name, VMPrefix: VMPrefix(m.Dir, m.Home), Sources: map[string]Source{}, EntrySources: map[string][]Source{}, Warnings: []string{}, ReadPaths: map[string]string{}}
 	var layers []layer
@@ -549,21 +572,25 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	// In a space the logins are those of the computer that dials it, and
 	// the machine's own, its owner's, only where the settings say so.
 	space := config.SpaceID(m.Dir) != ""
-	s.Auth = Auth{Mode: AuthReuse, Default: true, Forward: space && forwards(s.Harness)}
-	if ha, ok := auth[s.Harness]; ok {
-		switch {
-		case ha.APIKey.Scheme != "":
-			ref := ha.APIKey
-			s.Auth = Auth{Mode: AuthAPIKey, APIKey: &ref}
-		case ha.Mode == AuthForward && forwards(s.Harness):
-			s.Auth = Auth{Mode: AuthReuse, Forward: true}
-		case ha.Mode == AuthForward:
-			s.Warnings = append(s.Warnings, "auth: "+s.Harness+": it has no login that's reused, so there's none to forward: its default applies")
-		case ha.Mode != "":
-			s.Auth = Auth{Mode: ha.Mode, Machine: space && ha.Mode == AuthReuse && forwards(s.Harness)}
+	s.authFor = func(name string) Auth {
+		out := Auth{Mode: AuthReuse, Default: true, Forward: space && forwards(name)}
+		if ha, ok := auth[name]; ok {
+			switch {
+			case ha.APIKey.Scheme != "":
+				ref := ha.APIKey
+				out = Auth{Mode: AuthAPIKey, APIKey: &ref}
+			case ha.Mode == AuthForward && forwards(name):
+				out = Auth{Mode: AuthReuse, Forward: true}
+			case ha.Mode == AuthForward:
+				s.Warnings = append(s.Warnings, "auth: "+name+": it has no login that's reused, so there's none to forward: its default applies")
+			case ha.Mode != "":
+				out = Auth{Mode: ha.Mode, Machine: space && ha.Mode == AuthReuse && forwards(name)}
+			}
+			out.Endpoint = ha.Endpoint
 		}
-		s.Auth.Endpoint = ha.Endpoint
+		return out
 	}
+	s.Auth = s.authFor(s.Harness)
 	s.resolveNode()
 	if _, err := s.ToolLayers(); err != nil {
 		s.Warnings = append(s.Warnings, err.Error()+", so the agent can't start")
@@ -594,6 +621,14 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 			s.Warnings = append(s.Warnings, fmt.Sprintf("MCP server %s needs %s, which isn't in egress", srv.Name, u.Hostname()))
 		}
 	}
+	if a.Host == "" {
+		for _, c := range m.SubagentsOf(a.Name) {
+			s.Subs = append(s.Subs, s.ForSub(m, c))
+		}
+		if why := s.noSubagents(); why != "" && len(s.Subs) > 0 {
+			s.Warnings = append(s.Warnings, "its subagents can't start: "+why)
+		}
+	}
 	return s, nil
 }
 
@@ -615,7 +650,7 @@ func ResolveAnyway(m *config.Mesh, nameOrAddr string) (*Spec, error) {
 }
 
 // ResolveAll resolves every agent in the mesh, in mesh order (projects,
-// then those without a folder), a project as ResolveAnyway: its agent can write its
+// then those without a folder), each followed by its subagents, a project as ResolveAnyway: its agent can write its
 // .agentyard.yaml, and mustn't stop the daemon or every other agent with it.
 func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 	var out []*Spec
@@ -624,14 +659,14 @@ func ResolveAll(m *config.Mesh) ([]*Spec, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, s)
+		out = append(append(out, s), s.Subs...)
 	}
 	for _, o := range m.Folderless {
 		s, err := Resolve(m, o.Name)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, s)
+		out = append(append(out, s), s.Subs...)
 	}
 	return out, nil
 }

@@ -164,25 +164,37 @@ func SanitizeName(s string) string {
 }
 
 // Address is an agent's mesh address: "name" for a local agent, or
-// "name@host" for one on another host (§7).
+// "name@host" for one on another host (§7). A subagent's is "name/sub" or
+// "name/sub@host" (Subagent).
 type Address struct {
 	Name string
 	Host string // "" means local
+	Sub  string // "" means the agent itself
 }
 
 func (a Address) String() string {
-	if a.Host == "" {
-		return a.Name
+	s := a.Name
+	if a.Sub != "" {
+		s += "/" + a.Sub
 	}
-	return a.Name + "@" + a.Host
+	if a.Host != "" {
+		s += "@" + a.Host
+	}
+	return s
 }
 
-// ParseAddress parses "name" or "name@host". The host "local" is the same
-// as no host.
+// ParseAddress parses "name" or "name@host", or a subagent's "name/sub" or
+// "name/sub@host". The host "local" is the same as no host.
 func ParseAddress(s string) (Address, error) {
 	name, host, hasHost := strings.Cut(s, "@")
+	name, sub, hasSub := strings.Cut(name, "/")
 	if err := ValidName(name); err != nil {
 		return Address{}, fmt.Errorf("address %q: %w", s, err)
+	}
+	if hasSub {
+		if err := ValidName(sub); err != nil {
+			return Address{}, fmt.Errorf("address %q: subagent: %w", s, err)
+		}
 	}
 	if hasHost {
 		if host == LocalHost {
@@ -191,7 +203,7 @@ func ParseAddress(s string) (Address, error) {
 			return Address{}, fmt.Errorf("address %q: host: %w", s, err)
 		}
 	}
-	return Address{Name: name, Host: host}, nil
+	return Address{Name: name, Host: host, Sub: sub}, nil
 }
 
 // LocalHost is how the local host is shown (`agentyard list`'s host column).

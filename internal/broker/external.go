@@ -60,7 +60,7 @@ func (b *Broker) ExternalCards(principal string) []registry.Card {
 	b.mu.Unlock()
 	out := []registry.Card{}
 	for _, card := range cards {
-		if slices.Contains(c.Peers, card.Address) {
+		if slices.Contains(c.Peers, config.MainOf(card.Address)) {
 			out = append(out, card)
 		}
 	}
@@ -76,7 +76,7 @@ func (b *Broker) SendExternal(principal, peer, message, contextTrace string) (wi
 	if err != nil {
 		return wire.Task{}, err
 	}
-	if !slices.Contains(c.Peers, peer) {
+	if !slices.Contains(c.Peers, config.MainOf(peer)) {
 		b.audit(audit.Entry{Kind: "guardrail", Agent: principal, Detail: map[string]any{"limit": "peers", "to": peer, "via": "a2a"}})
 		return wire.Task{}, extErr("forbidden", "%s may not message %q: its peers are %s (a2a.clients.%s.peers in %s)", principal, peer, listOr(c.Peers, "none"), c.Name, b.mesh().File)
 	}

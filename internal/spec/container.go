@@ -194,7 +194,6 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	if p.Runs, err = s.runsLayer(env, tools); err != nil {
 		return nil, err
 	}
-	p.Template.Layers = containerLayerPlans(env.Dir, s.VMPrefix, image, c, tools)
 
 	// 2. The harness's config. Credentials: the daemon's swap proxy swaps
 	// them in, as for an agent without isolation; the container holds
@@ -205,6 +204,9 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	}
 	p.applyConfig(s, env.Dir, hc)
 	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
+	subs := s.subNeeds(env, IsolationContainer, "a dev container", p)
+	tools = withTools(tools, subs.tools)
+	p.Template.Layers = containerLayerPlans(env.Dir, s.VMPrefix, image, c, tools)
 
 	// 3. The container: devcontainer.json and relay.json.
 	var mounts, shown []string
@@ -246,6 +248,7 @@ func PlanContainer(s *Spec, env Env) (*Plan, error) {
 	}
 
 	relay := sandboxRelay(s, env, name, hc)
+	relay.Allow = dedupe(append(relay.Allow, subs.egress...))
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
 	run := []string{"--name", name, "--hostname", name, "--network=none", "--cap-drop=ALL", "--security-opt", "no-new-privileges"}
 	if s.Resources.CPUs > 0 {
@@ -493,15 +496,9 @@ func sandboxRex(s *Spec, p *Plan, hc harness.Config, cenv map[string]string, exe
 	for k, v := range cenv {
 		vars = append(vars, k+"="+v)
 	}
-	launch := s.startLaunch(sandboxLaunch(vars, ContainerEnvFile, hc.Launch.Argv), nil)
-	argv := exec(launch)
-	session, window := s.RexSession(), s.RexWindow()
-	p.Rex = RexPlan{
-		Session:    session,
-		Window:     window,
-		NewSession: Cmd{Argv: append([]string{"rex", "new", session, "--window", window, "--json", "--"}, argv...)},
-		NewWindow:  Cmd{Argv: append([]string{"rex", "window", "new", "-s", session, window, "--json", "--"}, argv...)},
-	}
+	p.vars = vars
+	launch := s.startLaunch(s.sandboxLaunch(vars, nil, ContainerEnvFile, hc.Launch.Argv), nil)
+	p.Rex = rexWindow(s, exec(launch))
 	if s.Session == "resume" && !cont {
 		p.Rex.Note = noContinueYet(hc.Launch, "the state dir holds no conversation")
 	}

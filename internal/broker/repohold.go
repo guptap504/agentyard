@@ -92,12 +92,12 @@ func (b *Broker) startedBy(a *agent) {
 }
 
 // ownerOf is the agent whose repo spec a's start uses: its project, for
-// a worker. Callers hold mu.
+// a worker, and its main agent, for a subagent. Callers hold mu.
 func (b *Broker) ownerOf(a *agent) *agent {
 	if a.worker != nil {
 		return b.agents[a.worker.project]
 	}
-	return a
+	return b.mainOf(a)
 }
 
 // holdRepo is s, owner's spec as m and the repo say now, held to the repo
@@ -239,7 +239,7 @@ func (b *Broker) repoNow(addr string) (a *agent, hs *spec.Spec, ok *repoOK, err 
 	if a == nil {
 		return nil, nil, nil, fmt.Errorf("no local agent %s", addr)
 	}
-	if a.worker != nil { // its project's repo spec is what it runs on
+	if a.worker != nil || config.SubOf(addr) != "" { // its project's repo spec is what it runs on
 		return a, &spec.Spec{}, nil, nil
 	}
 	s, err := b.cfg.Resolve(addr)

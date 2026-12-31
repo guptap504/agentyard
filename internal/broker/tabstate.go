@@ -175,17 +175,15 @@ func (b *Broker) OnSandboxPorts(vm string, ports []driver.ListenPort) {
 // the credential the daemon answers its requests with
 // (harness.Credential.Answered); ok is false for any other agent's VM.
 func (b *Broker) AnsweredCredential(vm string) (name, file string, ok bool) {
-	s := b.specInVM(vm)
-	if s == nil {
-		return "", "", false
-	}
-	p, err := spec.PlanSpawn(s, b.planEnv())
-	if err != nil {
-		return "", "", false
-	}
-	for _, c := range p.Credentials {
-		if c.Answered {
-			return s.Harness, c.File, true
+	for _, s := range b.specsInVM(vm) {
+		p, err := spec.PlanSpawn(s, b.planEnv())
+		if err != nil {
+			continue
+		}
+		for _, c := range p.Credentials {
+			if c.Answered {
+				return s.Harness, c.File, true
+			}
 		}
 	}
 	return "", "", false
@@ -194,22 +192,27 @@ func (b *Broker) AnsweredCredential(vm string) (name, file string, ok bool) {
 // UnopenedHosts are the hosts the harness of the agent in VM vm may reach
 // with its TLS unopened (harness.Auth.Unopened).
 func (b *Broker) UnopenedHosts(vm string) []string {
-	if s := b.specInVM(vm); s != nil {
-		return spec.UnopenedHostsOf(s.Harness)
+	var out []string
+	for _, s := range b.specsInVM(vm) {
+		for _, h := range spec.UnopenedHostsOf(s.Harness) {
+			if !slices.Contains(out, h) {
+				out = append(out, h)
+			}
+		}
 	}
-	return nil
+	return out
 }
 
-// specInVM is the spec of the agent in VM vm, or nil.
-func (b *Broker) specInVM(vm string) *spec.Spec {
+// specsInVM are the specs of the agents in VM vm: one's and its subagents'.
+func (b *Broker) specsInVM(vm string) (out []*spec.Spec) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, a := range b.agentList() {
 		if a.spec != nil && a.spec.VMName() == vm && b.inVM(a.spec) {
-			return a.spec
+			out = append(out, a.spec)
 		}
 	}
-	return nil
+	return out
 }
 
 // seedTabs reads a session's tabs' ports and programs once (after the

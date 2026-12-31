@@ -367,6 +367,9 @@ func RemoveProject(path, home, addr string) ([]string, error) {
 		if err != nil {
 			return m.NoAgent(addr)
 		}
+		if at.Sub != "" {
+			return errSubagent(at)
+		}
 		p := m.ProjectAt(at)
 		if p == nil {
 			if o := m.WithoutFolder(at.Name); at.Host == "" && o != nil {

@@ -101,7 +101,7 @@ type machineLister interface {
 // dispatcher: its tasks go to workers. Callers hold mu.
 func (b *Broker) dispatches(a *agent) bool {
 	p := a.policy()
-	return a.worker == nil && p != nil && p.Local() && p.Lifecycle == "ephemeral" && p.Ephemeral != nil
+	return a.worker == nil && p != nil && p.Sub == "" && p.Local() && p.Lifecycle == "ephemeral" && p.Ephemeral != nil
 }
 
 // workerRefusal is why Up and Restart don't apply to an agent: an
@@ -308,8 +308,11 @@ func (b *Broker) resolveFor(a *agent) (*spec.Spec, error) {
 // it's held to (repohold.go).
 func (b *Broker) resolveStart(a *agent) (*spec.Spec, *repoOK, error) {
 	b.mu.Lock()
-	ws, owner, addr := a.worker, b.ownerOf(a), a.addr
+	ws, owner, addr, sub := a.worker, b.ownerOf(a), a.addr, ""
 	task := ""
+	if ws == nil {
+		addr, sub = config.MainOf(addr), config.SubOf(addr)
+	}
 	if ws != nil {
 		addr, task = ws.project, ws.task
 	}
@@ -322,6 +325,11 @@ func (b *Broker) resolveStart(a *agent) (*spec.Spec, *repoOK, error) {
 		return nil, nil, fmt.Errorf("%s isn't in the mesh any more", addr)
 	}
 	ps, ok, err := b.holdRepo(b.mesh(), owner, s)
+	if err == nil && sub != "" {
+		if ps = ps.Subagent(sub); ps == nil {
+			return nil, nil, fmt.Errorf("%s has no subagent %s in mesh.yaml any more", addr, sub)
+		}
+	}
 	if err != nil || ws == nil {
 		return ps, ok, err
 	}

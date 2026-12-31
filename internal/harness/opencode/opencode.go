@@ -276,7 +276,7 @@ var ownData = func() string {
 
 func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	hostHome := HomeDir(in.StateDir)
-	home := GuestHome // where OpenCode sees it
+	home := guestHome(in) // where OpenCode sees it
 	if in.Isolation == harness.IsolationNone {
 		home = hostHome
 	}
@@ -293,6 +293,9 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 		if in.Apart { // else the user's own config is read too, before the agent's
 			c.Env = append(c.Env, "XDG_CONFIG_HOME="+joinHome(in, home, "global"))
 		}
+	}
+	if in.Isolation != harness.IsolationNone && home != GuestHome { // a sandbox's shells use the main agent's
+		c.Env = append(c.Env, "XDG_DATA_HOME="+joinHome(in, home, "data"), "XDG_STATE_HOME="+joinHome(in, home, "state"))
 	}
 	if in.Isolation == harness.IsolationNone {
 		if err := ownDirs(in, hostHome); err != nil {
@@ -317,6 +320,10 @@ func (a Adapter) Configure(in harness.Input) (harness.Config, error) {
 	c.Launch = launch(in)
 	return c, nil
 }
+
+// guestHome is the agent's OpenCode home in a sandbox: GuestHome, or a
+// subagent's.
+func guestHome(in harness.Input) string { return path.Join(in.GuestState, "opencode") }
 
 // joinHome is a path under the OpenCode home as OpenCode sees it (the
 // host's own separators unisolated).
@@ -668,7 +675,7 @@ func render(in harness.Input, host string, pl authPlan) ([]harness.File, error) 
 	if err != nil {
 		return nil, err
 	}
-	home := GuestHome
+	home := guestHome(in)
 	if in.Isolation == harness.IsolationNone {
 		home = host
 	}

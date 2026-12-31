@@ -178,7 +178,7 @@ func (s *Spec) resolveEphemeral(layers []layer) {
 // rex: host.
 func (s *Spec) ForTask(task string) *Spec {
 	w := *s
-	w.Kind, w.Task = KindWorker, task
+	w.Kind, w.Task, w.Subs = KindWorker, task, nil
 	w.Session = "fresh"
 	w.Ports = []config.Port{}
 	w.Windows = []config.Window{}

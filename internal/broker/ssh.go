@@ -96,7 +96,7 @@ func (b *Broker) sshUsed(addr string, u sshagent.Use) {
 // A host with no known host key can't be logged in to: the start says
 // how to fix that.
 func (b *Broker) renderSSH(s *spec.Spec, p *spec.Plan, rep *progress.Reporter) error {
-	dir := filepath.Join(s.StateDir(b.cfg.Dir), "ssh")
+	dir := filepath.Join(s.SandboxState(b.cfg.Dir), "ssh")
 	if !s.UsesSSH(p.Isolation) {
 		_ = os.RemoveAll(dir)
 		return nil

@@ -123,7 +123,10 @@ type Tab struct {
 	Agent bool `json:"agent,omitempty"`
 	// OpenedBy is the agent that opened it with agentyard_open_tab.
 	OpenedBy string `json:"opened_by,omitempty"`
-	Exited   bool   `json:"exited,omitempty"` // what it ran has ended; its output stays until it's closed
+	// Of is the other agent whose own tab it is: a subagent's, in its main
+	// agent's session, or the other way round.
+	Of     string `json:"of,omitempty"`
+	Exited bool   `json:"exited,omitempty"` // what it ran has ended; its output stays until it's closed
 }
 
 // TabsResult is agentyard_read_tab: the agent's tabs, and the lines read

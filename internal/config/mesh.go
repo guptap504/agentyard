@@ -109,6 +109,7 @@ type Project struct {
 	Key       string
 	Path      string // local: absolute, ~ expanded; remote: as written
 	Overrides Layer  // the entry's other keys, which override the repo spec
+	Subagents []*Subagent
 	Line      int
 }
 
@@ -123,6 +124,7 @@ type Folderless struct {
 	Scratch     bool
 	Coordinates []string // addresses; a scratch agent's are nil
 	Overrides   Layer
+	Subagents   []*Subagent
 	Line        int
 }
 
@@ -411,6 +413,7 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 	for _, f := range fields {
 		allowed = append(allowed, f.key)
 	}
+	allowed = append(allowed, subagentsKey)
 	d.mapping(n, "projects", func(key string, k, v *yaml.Node) {
 		what := "projects." + key
 		// name, or name@host for a project on another machine.
@@ -433,11 +436,14 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 		}
 		hostSaid := false
 		p := &Project{Name: name, Host: keyHost, Key: key, Line: k.Line}
-		var pathNode *yaml.Node
+		var pathNode, subsNode *yaml.Node
 		d.mapping(v, what, func(key string, kk, vv *yaml.Node) {
 			switch key {
 			case "path":
 				pathNode = vv
+			case subagentsKey:
+				subsNode = vv
+				p.Subagents = d.subagents(vv, what+"."+key)
 			case "host":
 				if h, ok := d.str(vv, what+".host"); ok {
 					if h == LocalHost {
@@ -483,6 +489,10 @@ func (m *Mesh) parseProjects(d *decoder, n *yaml.Node) {
 		if hostSaid {
 			return
 		}
+		if p.Host != "" && subsNode != nil {
+			d.errorf(subsNode, "%s.subagents: %s runs on host %s, and its subagents are in the mesh.yaml there", what, name, p.Host)
+			return
+		}
 		if o := m.ProjectAt(p.Address()); o != nil {
 			d.errorf(k, "%s: %s is listed twice (projects.%s too, line %d)", what, p.Address(), o.Key, o.Line)
 			return
@@ -501,6 +511,7 @@ func (m *Mesh) parseFolderless(d *decoder, n *yaml.Node, scratch bool) {
 			allowed = append(allowed, f.key)
 		}
 	}
+	allowed = append(allowed, subagentsKey)
 	d.mapping(n, section, func(name string, k, v *yaml.Node) {
 		what := section + "." + name
 		if err := ValidName(name); err != nil {
@@ -526,6 +537,8 @@ func (m *Mesh) parseFolderless(d *decoder, n *yaml.Node, scratch bool) {
 				d.unknownKey(kk, what, allowed, "an orchestrator reads the projects in its coordinates list (mounted read-only)")
 			case key == "land":
 				d.unknownKey(kk, what, allowed, a+" has no project of its own to land changes in")
+			case key == subagentsKey:
+				o.Subagents = d.subagents(vv, what+"."+key)
 			case fieldByKey(key) != nil:
 				fieldByKey(key).parse(d, vv, what+"."+key, &o.Overrides)
 			default:
@@ -625,6 +638,9 @@ func (m *Mesh) lookupAddress(s string) (Address, error) {
 	a, err := ParseAddress(s)
 	if err != nil {
 		return Address{}, err
+	}
+	if a.Sub != "" { // links and reads are the whole agent's
+		return Address{}, errSubagent(a)
 	}
 	if m.ProjectAt(a) != nil || a.Host == "" && m.WithoutFolder(a.Name) != nil {
 		return a, nil
@@ -766,6 +782,9 @@ func (m *Mesh) FindProject(s string) (*Project, error) {
 	if err != nil {
 		return nil, nil
 	}
+	if a.Sub != "" {
+		return nil, errSubagent(a)
+	}
 	if p := m.ProjectAt(a); p != nil || a.Host != "" || m.WithoutFolder(a.Name) != nil {
 		return p, nil
 	}
@@ -836,13 +855,38 @@ func (m *Mesh) Names() []string {
 	return out
 }
 
-// PeersOf is who the agent at addr may message: its peers entry, or for an
+// linked is who the agent at addr is linked to: its peers entry, or for an
 // orchestrator, its coordinates.
-func (m *Mesh) PeersOf(addr string) []string {
+func (m *Mesh) linked(addr string) []string {
 	if o := m.Orchestrator(addr); o != nil {
 		return o.Coordinates
 	}
 	return m.Peers[addr]
+}
+
+// PeersOf is who the agent at addr may message: its own subagents, or for one
+// its main agent and the others; then every agent it's linked to, each with
+// its subagents (those of another machine's agents only that machine knows;
+// MayMessage lets them through).
+func (m *Mesh) PeersOf(addr string) []string {
+	main := MainOf(addr)
+	links := m.linked(main)
+	var out []string
+	if main != addr {
+		out = append(out, main)
+	}
+	for _, s := range m.subAddresses(main) {
+		if s != addr {
+			out = append(out, s)
+		}
+	}
+	for _, l := range links {
+		out = append(append(out, l), m.subAddresses(l)...)
+	}
+	if out == nil {
+		return links // nil or empty, as it was
+	}
+	return out
 }
 
 // mapValue returns the value node for key in a mapping node, or nil.

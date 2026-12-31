@@ -102,13 +102,13 @@ func TestVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	cards := Build(specs(), nil, testkit.Abs("/home/me"))
-	if v := Visible(m, "zeta", cards); len(v) != 1 || v[0].Address != "backend" {
+	if v := Visible(m.PeersOf("zeta"), cards); len(v) != 1 || v[0].Address != "backend" {
 		t.Errorf("zeta sees %v", v)
 	}
-	if v := Visible(m, "lead", cards); len(v) != 2 {
+	if v := Visible(m.PeersOf("lead"), cards); len(v) != 2 {
 		t.Errorf("lead sees %v", v)
 	}
-	if v := Visible(m, "backend", cards); len(v) != 0 {
+	if v := Visible(m.PeersOf("backend"), cards); len(v) != 0 {
 		t.Errorf("backend sees %v", v)
 	}
 	if l, err := (Offline{}).Live(context.Background()); err != nil || len(l) != 0 {

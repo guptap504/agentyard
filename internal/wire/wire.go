@@ -192,7 +192,7 @@ type ShellStartResult struct {
 type HelloParams struct {
 	Proto     int    `json:"proto"`
 	Role      string `json:"role,omitempty"`
-	AgentHint string `json:"agent_hint,omitempty"` // diagnostic only, never trusted
+	AgentHint string `json:"agent_hint,omitempty"` // which of the agents in the sandbox: the socket's own, or a subagent of its
 }
 
 // HelloResult names the agent the broker attributes this socket to.

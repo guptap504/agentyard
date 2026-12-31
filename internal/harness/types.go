@@ -400,6 +400,9 @@ type Launch struct {
 	// said, so an agent may have made it up: only what's checked goes on a
 	// command line.
 	Reopen func(c Conversation) (first, args []string)
+	// Shared: Continue looks where other agents of this harness in the same
+	// folder keep theirs too, so one that isn't alone there goes by Reopen.
+	Shared bool
 }
 
 // Conversation is where an agent's conversation is, as its hooks last said.

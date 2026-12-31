@@ -239,10 +239,10 @@ func (d *Daemon) remoteAgent(addr string) (host, name string, ok bool) {
 		return "", "", false
 	}
 	m := d.Broker.Mesh()
-	if m.ProjectAt(a) == nil {
+	if m.ProjectAt(a.Main()) == nil {
 		return "", "", false
 	}
-	return a.Host, a.Name, true
+	return a.Host, a.There(), true
 }
 
 // control asks host's daemon to act on one of its agents (open, shell).
@@ -557,7 +557,7 @@ func (l *linkLocal) Step(host string, p link.StepParams) {
 	if p.Agent == "" || strings.Contains(p.Agent, "@") || l.d.hub == nil {
 		return
 	}
-	if l.d.Broker.Mesh().ProjectAt(config.Address{Name: p.Agent, Host: host}) == nil {
+	if l.d.Broker.Mesh().ProjectAt(config.Address{Name: config.MainOf(p.Agent), Host: host}) == nil {
 		return // not one of ours there
 	}
 	e := progress.Event{
@@ -827,6 +827,7 @@ var _ control.HostManager = (*Daemon)(nil)
 
 func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	var out []link.Card
+	at := map[string]int{}
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
@@ -843,6 +844,11 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 		if c.Trace != "" {
 			lc.Trace = &link.Trace{Local: c.Trace}
 		}
+		if i, ok := at[config.MainOf(c.Name)]; ok {
+			out[i].Subs = append(out[i].Subs, lc)
+			continue
+		}
+		at[c.Name] = len(out)
 		out = append(out, lc)
 	}
 	return out
@@ -850,7 +856,16 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 
 func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	var out []broker.RemoteCard
+	var all []link.Card
 	for _, c := range cards {
+		all = append(all, c)
+		for _, s := range c.Subs {
+			if config.MainOf(s.Name) == c.Name && s.Name != c.Name {
+				all = append(all, s)
+			}
+		}
+	}
+	for _, c := range all {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
 			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: broker.OnHost(c.StartError, c.Name, host), Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt}

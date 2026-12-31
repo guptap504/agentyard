@@ -20,6 +20,7 @@ import (
 	"maps"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -115,11 +116,19 @@ func (l Layer) GuestEnv() []string {
 // AGENTYARD_PATH_AFTER): "" when there are none.
 func PathEnv(ls []Layer) (path, front, after string) {
 	var f, a []string
+	add := func(to []string, dirs []string) []string {
+		for _, d := range dirs {
+			if !slices.Contains(to, d) { // several harnesses' are in one folder (Via)
+				to = append(to, d)
+			}
+		}
+		return to
+	}
 	for _, l := range ls {
 		if l.After {
-			a = append(a, l.PathDirs()...)
+			a = add(a, l.PathDirs())
 		} else {
-			f = append(f, l.PathDirs()...)
+			f = add(f, l.PathDirs())
 		}
 	}
 	front, after = strings.Join(f, ":"), strings.Join(a, ":")

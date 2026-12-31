@@ -201,29 +201,33 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 // as a root. If the guest replaced it with a symlink, the link is
 // removed: the host follows it into its own filesystem, never the
 // guest's.
-func OpenHome(dir string) (*os.Root, error) {
-	state := filepath.Dir(dir)
-	if err := os.MkdirAll(state, 0o700); err != nil {
+func OpenHome(dir string) (*os.Root, error) { return openIn(filepath.Dir(dir), filepath.Base(dir)) }
+
+// OpenState opens an agent's state dir as OpenHome does a home in it. A
+// subagent's is in what its main agent's sandbox can write to as well.
+func OpenState(dir string) (*os.Root, error) { return openIn(dir, ".") }
+
+func openIn(state, name string) (*os.Root, error) {
+	root, rel := spec.StateRoot(state)
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(state, 0o700); err != nil {
+	if err := os.Chmod(root, 0o700); err != nil {
 		return nil, err
 	}
-	sr, err := os.OpenRoot(state)
+	sr, err := os.OpenRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	defer sr.Close()
-	name := filepath.Base(dir)
-	if fi, err := sr.Lstat(name); err == nil && !fi.IsDir() {
-		if err := sr.Remove(name); err != nil {
-			return nil, err
-		}
+	at := path.Join(rel, name)
+	if at == "." {
+		return sr, nil
 	}
-	if err := sr.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	defer sr.Close()
+	if err := (Dir{sr}).MkdirAll(at); err != nil {
 		return nil, err
 	}
-	return sr.OpenRoot(name)
+	return sr.OpenRoot(at)
 }
 
 // fromVM reads the placeholder of p's credential i from the agent's VM.

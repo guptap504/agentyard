@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -90,7 +91,7 @@ func (b *Broker) terminals(ctx context.Context, a *agent, programs bool) (driver
 	// The session may be others' too, as the orchestrators' is, or anybody's
 	// by that name on a server somebody named: only what's known as the
 	// agent's is.
-	shared := b.cfg.Servers != nil && b.cfg.Servers.Named
+	shared := b.cfg.Servers != nil && b.cfg.Servers.Named || config.SubOf(a.addr) != ""
 	for _, o := range b.agents {
 		if o == a || o.spec == nil {
 			continue
@@ -98,6 +99,9 @@ func (b *Broker) terminals(ctx context.Context, a *agent, programs bool) (driver
 		skip[o.block.ID], skip[o.deadLaunch.ID] = true, true
 		for blk := range o.tabs {
 			skip[blk] = true
+		}
+		if a.worker == nil && o.worker == nil && config.MainOf(o.addr) == config.MainOf(a.addr) {
+			continue // the session's other tabs are its main agent's
 		}
 		shared = shared || o.worker == nil && o.spec.RexSession() == label
 	}

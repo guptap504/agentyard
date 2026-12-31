@@ -59,13 +59,17 @@ func (b *Broker) rexOf(a *agent) driver.Rex {
 	return b.cfg.Rex
 }
 
-// agentOfSession is the agent whose session this is. Callers hold mu.
+// agentOfSession is the agent whose session this is: the main one of those
+// in it. Callers hold mu.
 func (b *Broker) agentOfSession(id string) *agent {
 	if id == "" {
 		return nil
 	}
 	for _, a := range b.agentList() {
 		if a.watching == id || a.block.SessionID == id {
+			if m := b.mainOf(a); m != nil {
+				return m
+			}
 			return a
 		}
 	}
@@ -169,7 +173,7 @@ func (b *Broker) checkWindow(a *agent, session, window string) {
 // restart turned back into a plain shell). Called without the lock.
 func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 	b.mu.Lock()
-	if b.closed || a.checking[block] || (!again && a.tabs[block] != "") || block == a.block.ID {
+	if b.closed || a.checking[block] || (!again && a.tabs[block] != "") || b.byBlock[block] != nil {
 		b.mu.Unlock()
 		return
 	}
@@ -191,8 +195,8 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		// it returns: wait for it, then look again.
 		for i := 0; ; i++ {
 			b.mu.Lock()
-			known, opening := a.tabs[block] != "" || block == a.block.ID, a.opening
-			if a.spawning {
+			known, opening := a.tabs[block] != "" || b.byBlock[block] != nil, a.opening
+			if a.spawning || slices.ContainsFunc(b.crew(a), func(o *agent) bool { return o.spawning }) {
 				opening++
 			}
 			b.mu.Unlock()
@@ -223,7 +227,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 			time.Sleep(tabPoll)
 		}
 		b.mu.Lock()
-		known := a.tabs[block] != "" || block == a.block.ID
+		known := a.tabs[block] != "" || b.byBlock[block] != nil
 		switch {
 		case known:
 		case !p.Started:
@@ -245,7 +249,7 @@ func (b *Broker) checkTab(a *agent, session, block string, again bool) {
 		b.mu.Unlock()
 		return
 	}
-	if a.block.ID == "" && !again {
+	if b.blockIn(a).ID == "" && !again {
 		// The VM is down with the agent, and agentyard doesn't start one on
 		// its own: the tab stays a Mac shell.
 		a.tabs[block] = tabHost
@@ -388,11 +392,14 @@ func (b *Broker) OpenWindow(addr string, w WindowSpec) (Opened, error) {
 		b.mu.Unlock()
 		return Opened{}, fmt.Errorf("no local agent %s", addr)
 	}
+	if m := b.mainOf(a); m != nil && m != a { // the session's tabs are its main agent's
+		a, addr = m, m.addr
+	}
+	blk, rex := b.blockIn(a), b.rexOf(a)
 	s := a.spec
-	if a.want != nil && a.block.ID == "" {
+	if a.want != nil && blk.ID == "" {
 		s = a.want
 	}
-	blk, rex := a.block, b.rexOf(a)
 	server := ""
 	if s.RexInVM() {
 		server = spec.RexServerAddr(b.cfg.Dir, s.Name)
@@ -613,7 +620,15 @@ func (b *Broker) tabs(ctx context.Context, a *agent, rex driver.Rex, sid string)
 		return nil, nil, err
 	}
 	b.mu.Lock()
-	own, opened := a.block.ID, maps.Clone(a.opened)
+	own, opened, crew := a.block.ID, map[string]string{}, map[string]string{}
+	if m := b.mainOf(a); m != nil {
+		maps.Copy(opened, m.opened)
+	}
+	for _, o := range b.crew(a) {
+		if o.block.ID != "" {
+			crew[o.block.ID] = o.addr
+		}
+	}
 	b.mu.Unlock()
 	out := make([]wire.Tab, 0, len(wins))
 	for _, w := range wins {
@@ -621,6 +636,9 @@ func (b *Broker) tabs(ctx context.Context, a *agent, rex driver.Rex, sid string)
 		for _, blk := range w.Blocks {
 			if by := opened[blk]; by != "" {
 				t.OpenedBy = by
+			}
+			if of := crew[blk]; of != "" {
+				t.Of = of
 			}
 		}
 		if len(w.Blocks) == 1 && !t.Agent {
@@ -750,6 +768,9 @@ func (b *Broker) CloseTab(ctx context.Context, p wire.TabParams) (wire.Tab, erro
 	if t.Agent {
 		return wire.Tab{}, toolErr("%s is %s's own tab, where its harness runs: agentyard_stop stops it", t.Label, p.Agent)
 	}
+	if t.Of != "" {
+		return wire.Tab{}, toolErr("%s is %s's own tab, where its harness runs: agentyard_stop stops it", t.Label, t.Of)
+	}
 	if p.By != "" && t.OpenedBy == "" {
 		return wire.Tab{}, toolErr("%s is a tab the user opened (or agentyard did): only they close it. You may close the tabs agentyard_open_tab opened.", t.Label)
 	}
@@ -759,6 +780,9 @@ func (b *Broker) CloseTab(ctx context.Context, p wire.TabParams) (wire.Tab, erro
 		}
 	}
 	b.mu.Lock()
+	if m := b.mainOf(a); m != nil {
+		a = m
+	}
 	for _, blk := range wins[i].Blocks {
 		delete(a.tabs, blk)
 		delete(a.opened, blk)

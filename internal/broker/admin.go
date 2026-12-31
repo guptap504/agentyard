@@ -79,7 +79,7 @@ func isAdmin(method string) bool {
 func (b *Broker) adminCall(ctx context.Context, caller, method string, params json.RawMessage) (any, error) {
 	b.mu.Lock()
 	a := b.agents[caller]
-	orch := a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator
+	orch := a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator && a.spec.Sub == ""
 	b.mu.Unlock()
 	var target struct{ Agent string }
 	_ = json.Unmarshal(params, &target)
@@ -88,8 +88,8 @@ func (b *Broker) adminCall(ctx context.Context, caller, method string, params js
 		if !self {
 			return nil, toolErr("%s is only for orchestrators: you can send tasks to your peers with a2a_send_task", method)
 		}
-		if target.Agent != "" && target.Agent != caller {
-			return nil, toolErr("you may %s only yourself (%s): your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller)
+		if target.Agent != "" && target.Agent != caller && config.MainOf(target.Agent) != caller {
+			return nil, toolErr("you may %s only yourself (%s) and your subagents: your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller)
 		}
 	}
 	local := method == wire.MethodStatus || method == wire.MethodPause || method == wire.MethodResume
@@ -553,7 +553,7 @@ func (b *Broker) mayManage(caller, target string) error {
 	if target == "" {
 		return toolErr("name the agent")
 	}
-	if target == caller {
+	if target == caller || config.MainOf(target) == caller {
 		return nil
 	}
 	mine := b.mesh().PeersOf(caller)
@@ -567,7 +567,7 @@ func (b *Broker) isOrchestrator(addr string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a := b.agents[addr]
-	return a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator
+	return a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator && a.spec.Sub == ""
 }
 
 // selfLifecycle is an agent stopping or restarting itself: it answers
@@ -781,7 +781,7 @@ func (b *Broker) adminStatus(caller string) any {
 		if in := c.Inbox; c.State == state.Blocked || in != nil && in.AwaitingAccept+in.AwaitingApproval > 0 {
 			out.NeedUser = append(out.NeedUser, c.Address)
 		}
-		out.Agents = append(out.Agents, adminEntry{Card: c, Yours: slices.Contains(mine, c.Address), MaySendTo: m.PeersOf(c.Address)})
+		out.Agents = append(out.Agents, adminEntry{Card: c, Yours: slices.Contains(mine, c.Address), MaySendTo: b.peersNow(c.Address)})
 	}
 	return out
 }

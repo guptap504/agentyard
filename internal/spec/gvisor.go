@@ -221,7 +221,6 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	if p.Runs, err = s.runsLayer(env, tools); err != nil {
 		return nil, err
 	}
-	p.Template.Layers = gvisorLayerPlans(env.Dir, rootfs, tools)
 
 	// 2. The harness's config. Credentials: placeholders, swapped in by
 	// the daemon's proxy.
@@ -231,6 +230,9 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	}
 	p.applyConfig(s, env.Dir, hc)
 	p.Warnings = append(p.Warnings, s.notRemoved(a.Info().Label, hc.Egress)...)
+	subs := s.subNeeds(env, IsolationGVisor, "a gVisor sandbox", p)
+	tools = withTools(tools, subs.tools)
+	p.Template.Layers = gvisorLayerPlans(env.Dir, rootfs, tools)
 
 	// 3. The sandbox: config.json (the OCI bundle) and relay.json.
 	ws := s.Path
@@ -255,6 +257,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 		cenv["PATH"] = toollayer.BasePath
 	}
 	relay := sandboxRelay(s, env, name, hc)
+	relay.Allow = dedupe(append(relay.Allow, subs.egress...))
 	labels := map[string]string{LabelAgent: s.Name, LabelTemplate: hash}
 	bundle := Bundle{Rootfs: rootfs, Args: []string{"sleep", "infinity"}, Env: cenv, Cwd: workdir, Hostname: name, Binds: binds, Annotations: labels}
 	pre, err := bundle.JSON()

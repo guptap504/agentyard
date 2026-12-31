@@ -213,6 +213,9 @@ func (h *Host) menu() *mygo.Menu {
 		}
 		return it
 	}
+	view := func(label string, k app.Kind) *mygo.MenuItem {
+		return &mygo.MenuItem{Label: label, Click: h.run(func() { a.Show(app.View{Kind: k}) })}
+	}
 	sep := mygo.Separator
 	stop := &mygo.MenuItem{Label: "Stop agentyard…", Click: h.run(func() { a.StopAgentyard.Set(true) })}
 	settings := item("Settings…", keys.Settings)
@@ -257,8 +260,7 @@ func (h *Host) menu() *mygo.Menu {
 			item("Go to Agent…", keys.Agents), item("Find a File…", keys.GoFile), item("Find in Files…", keys.FindInFiles), item("Commands…", keys.Palette), item("Next Agent Needing You", keys.Attention), item("Messages in the Corner", keys.Notices), item("Keyboard to the Sidebar and Header", keys.Controls), sep(),
 			item("Next Agent", keys.NextAgent), item("Previous Agent", keys.PrevAgent), item("Next Window", keys.NextWindow), item("Previous Window", keys.PrevWindow), item("Back", keys.Back), sep(),
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add an Agent…", keys.AddProject), sep(),
-			item("Agents", keys.ViewHome), item("Results", keys.ViewResults), item("Messages", keys.ViewMessages), item("Activity", keys.ViewActivity), item("Peers", keys.ViewPeers), item("Machines", keys.ViewMachines),
-			{Label: "Connectors", Click: h.run(func() { a.Show(app.View{Kind: app.Connectors}) })}}},
+			view("Agents", app.Home), item("Results", keys.ViewResults), item("Messages", keys.ViewMessages), view("Activity", app.Activity), view("Peers", app.Peers), view("Machines", app.Machines), view("Connectors", app.Connectors)}},
 		window,
 		helpMenu(mac, help),
 	})

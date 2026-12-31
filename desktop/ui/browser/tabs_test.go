@@ -1219,7 +1219,7 @@ func TestPageMenu(t *testing.T) {
 func TestSheet(t *testing.T) {
 	r := start(t)
 	r.Press(keys.Shortcuts)
-	r.Settle()
+	r.Fill("Search shortcuts", "browser")
 	r.Has("Browser", "New tab, close it, open the closed one again", r.App.Keys.PageLabel(keys.PageAddress))
 }
 

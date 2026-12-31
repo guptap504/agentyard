@@ -104,9 +104,9 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.Settle()
 		},
 		"messages": func(r *uitest.Rig) { r.Press(keys.ViewMessages); r.Settle() },
-		"activity": func(r *uitest.Rig) { r.Press(keys.ViewActivity); r.Settle() },
-		"peers":    func(r *uitest.Rig) { r.Press(keys.ViewPeers); r.Settle() },
-		"machines": func(r *uitest.Rig) { r.Press(keys.ViewMachines); r.Settle() },
+		"activity": func(r *uitest.Rig) { r.Show(app.Activity) },
+		"peers":    func(r *uitest.Rig) { r.Show(app.Peers) },
+		"machines": func(r *uitest.Rig) { r.Show(app.Machines) },
 		"machine":  func(r *uitest.Rig) { r.App.HostSheet.Set("devbox"); r.Settle(); r.App.HostSheet.Set(""); r.Settle() },
 		"add machine": func(r *uitest.Rig) {
 			r.App.AddMachine.Set(&app.AddMachine{})

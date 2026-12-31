@@ -146,8 +146,8 @@ type AppView struct {
 }
 
 // AppViews are they.
-var AppViews = []AppView{{Home, "Agents", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", keys.ViewActivity},
-	{Peers, "Peers", keys.ViewPeers}, {Machines, "Machines", keys.ViewMachines}, {Connectors, "Connectors", ""}}
+var AppViews = []AppView{{Home, "Agents", ""}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", ""},
+	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {Connectors, "Connectors", ""}}
 
 // MenuItem is a menu's item of an app shortcut, which it shows.
 func (a *App) MenuItem(text string, act keys.Action) kit.MenuItem {
@@ -335,18 +335,10 @@ func (a *App) Do(act keys.Action) {
 		a.ToggleSidebar()
 	case keys.AddProject:
 		a.AddProject.Set(&AddProject{})
-	case keys.ViewHome:
-		a.Show(View{Kind: Home})
 	case keys.ViewResults:
 		view(Results)
 	case keys.ViewMessages:
 		view(Messages)
-	case keys.ViewActivity:
-		view(Activity)
-	case keys.ViewPeers:
-		view(Peers)
-	case keys.ViewMachines:
-		view(Machines)
 	default:
 		if i := act.Place(); i < 0 || a.TabAt(i) {
 			return

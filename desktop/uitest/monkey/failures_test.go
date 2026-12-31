@@ -40,9 +40,9 @@ func TestFailuresSayWhy(t *testing.T) {
 	fails("Machine", "Add a project", func() { a.AddProject.Set(&app.AddProject{}) }, func() { a.AddProject.Set(nil) })
 
 	// Known already, and read again after a check.
-	r.Press(keys.ViewMachines)
+	r.Show(app.Machines)
 	r.Settle()
-	fails("Machine", "Machines", func() { a.SetUp.Set(app.SetUp{Times: a.SetUp.Peek().Times + 1}) }, func() { r.Press(keys.ViewHome) })
+	fails("Machine", "Machines", func() { a.SetUp.Set(app.SetUp{Times: a.SetUp.Peek().Times + 1}) }, func() { r.Show(app.Home) })
 
 	fails("GitDiff", "the editor", func() {
 		r.Go("web")
@@ -132,7 +132,7 @@ func TestHomeSaysMachineFailed(t *testing.T) {
 	r.App.Show(app.View{Kind: app.Peers})
 	r.Settle()
 	r.Daemon.Fail("Machine", errors.New("the disk is on fire"))
-	r.Press(keys.ViewHome)
+	r.Show(app.Home)
 	r.Settle()
 	r.Has("couldn't be read: the disk is on fire")
 }

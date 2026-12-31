@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
-	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 )
 
@@ -35,8 +34,8 @@ func TestCheckAgain(t *testing.T) {
 	for range 4 {
 		press("Check again")
 	}
-	for _, act := range []keys.Action{keys.ViewMachines, keys.ViewHome} { // what goes on isn't this view's
-		r.App.Do(act)
+	for _, k := range []app.Kind{app.Machines, app.Home} { // what goes on isn't this view's
+		r.App.Show(app.View{Kind: k})
 		r.App.Drain()
 		r.Frame()
 	}
@@ -109,7 +108,7 @@ func here(r *uitest.Rig) string {
 // other failed shows as it is.
 func TestUnpeer(t *testing.T) {
 	r := rig(t, 1320, 900, nil)
-	r.Press(keys.ViewPeers)
+	r.Show(app.Peers)
 	r.Settle()
 	const both = "web and api may send each other tasks"
 	choose := func(item string) {

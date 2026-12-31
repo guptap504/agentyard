@@ -219,6 +219,8 @@ func (e *Editor) commands() []app.Command {
 
 // sheet is the editor's keys in the shortcuts sheet.
 func (e *Editor) sheet() []keys.Group {
+	v := e.a.View.Peek()
+	on := v.Kind == app.Agent && e.a.PeekTabs(v.Agent).Pane == app.Editor
 	var out []keys.Group
 	for _, g := range menu {
 		items := []keys.Item{}
@@ -231,7 +233,9 @@ func (e *Editor) sheet() []keys.Group {
 			items = slices.Insert(items, 0, keys.Item{Keys: []string{e.a.Keys.Mod("S")}, Text: "Save the file"},
 				keys.Item{Keys: []string{e.a.Keys.Label(keys.CloseWindow)}, Text: "Close the file, or with none the editor"})
 		}
-		out = append(out, keys.Group{Title: "Editor: " + strings.ToLower(g.title), Items: items})
+		if len(items) > 0 {
+			out = append(out, keys.Group{Title: "Editor: " + strings.ToLower(g.title), Items: items, Folded: !on})
+		}
 	}
 	return out
 }

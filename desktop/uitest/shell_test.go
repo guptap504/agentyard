@@ -702,8 +702,16 @@ func TestShortcutsSheet(t *testing.T) {
 	}
 	r.Advance(time.Second) // it has opened
 	at := rect(t, r, "Search shortcuts")
-	r.Type("next prev")
+	// The editor's are folded while it isn't on screen, and a search opens them.
+	r.Has("Essentials", "Editor: edit")
+	r.Hasnt("Save the file", "Editor: folding")
+	r.Click("Editor: edit")
+	r.Has("Save the file")
+	r.Click("Editor: edit")
+	r.Fill("Search shortcuts", "comment line")
 	r.Settle()
+	r.Has("Comment the line")
+	r.Fill("Search shortcuts", "next prev")
 	r.Has("Next, previous tab", "Next, previous agent")
 	r.Hasnt("Save the file", "Show or hide the sidebar")
 	if now := rect(t, r, "Search shortcuts"); now.Y != at.Y {

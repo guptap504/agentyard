@@ -7,12 +7,14 @@ package system
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
@@ -56,14 +58,39 @@ func shortcuts(a *app.App, q *ui.Signal[string]) {
 			all = append(all, f.Sheet()...)
 		}
 	}
+	open := map[string]*ui.Signal[bool]{} // the folded ones, which a search leaves as they were
+	for _, g := range all {
+		if g.Folded {
+			open[g.Title] = ui.NewSignal(false)
+		}
+	}
+	items := func(g keys.Group) {
+		for i, it := range g.Items {
+			line(it, i > 0)
+		}
+	}
 	col := func(gs []keys.Group) {
 		ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(0), s.Gap(20)).Children(func() {
 			for _, g := range gs {
 				ui.Column().Style(kit.Wide).Children(func() {
-					ui.Text(g.Title).Role(ui.RoleHeading).Style(kit.Small, s.FontWeight(s.Medium), s.PaddingBottom(4))
-					for i, it := range g.Items {
-						line(it, i > 0)
+					title := func() {
+						ui.Text(g.Title).Role(ui.RoleHeading).Style(kit.Small, s.FontWeight(s.Medium))
 					}
+					if !g.Folded {
+						title()
+						ui.Box().Style(s.Height(4))
+						items(g)
+						return
+					}
+					on := open[g.Title]
+					ui.CollapsibleBase(on).Trigger.Label(g.Title).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Padding(0), s.Gap(6), s.Height(24), s.Radius(6), s.Hover(s.TextColor(s.Palette.Text))).Children(func() {
+						ui.DynamicOn(on.Get, func(on bool) {
+							ui.Icon(map[bool]*ui.SVG{true: icon.ChevronDown, false: icon.ChevronRight}[on]).Style(kit.I14, kit.Muted)
+						})
+						title()
+						ui.Text(strconv.Itoa(len(g.Items))).Style(kit.Small)
+					})
+					ui.Show(on.Get, func() { ui.Column().Style(kit.Wide).Children(func() { items(g) }) })
 				})
 			}
 		})
@@ -81,11 +108,17 @@ func shortcuts(a *app.App, q *ui.Signal[string]) {
 		ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(32)).Children(func() {
 			// Halves as even as the groups allow.
 			total, left, at := 0, 0, 0
-			for _, g := range all {
-				total += len(g.Items) + 1
+			lines := func(g keys.Group) int {
+				if g.Folded {
+					return 1
+				}
+				return len(g.Items) + 1
 			}
-			for at < len(all) && 2*left+len(all[at].Items)+1 <= total {
-				left += len(all[at].Items) + 1
+			for _, g := range all {
+				total += lines(g)
+			}
+			for at < len(all) && 2*left+lines(all[at]) <= total {
+				left += lines(all[at])
 				at++
 			}
 			col(all[:at])

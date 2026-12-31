@@ -24,7 +24,7 @@ func TestPageKnowsTheKeys(t *testing.T) {
 				want++
 			}
 		})
-		if len(got.Keys) != want || want < 30 {
+		if len(got.Keys) != want || want < 25 {
 			t.Errorf("mac %v: %d keys, want %d", m.Mac, len(got.Keys), want)
 		}
 		for i, k := range got.Keys {

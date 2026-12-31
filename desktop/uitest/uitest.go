@@ -318,6 +318,13 @@ func (r *Rig) Go(agent string) {
 	r.Settle()
 }
 
+// Show shows an app-wide view.
+func (r *Rig) Show(k app.Kind) {
+	r.T.Helper()
+	r.App.Show(app.View{Kind: k})
+	r.Settle()
+}
+
 // Has fails the test unless each text is on screen.
 func (r *Rig) Has(texts ...string) {
 	r.T.Helper()

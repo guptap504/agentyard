@@ -47,7 +47,7 @@ func clean(t *testing.T, r *uitest.Rig, when string) {
 func TestHeadersFitNarrowWindows(t *testing.T) {
 	for _, width := range []float32{920, 900, 860, 800, 760} { // Linux's and Windows' may be made narrower
 		r := rig(t, width, 460, func(m *coretest.Mesh) { *m = *meshes["many"](); m.Snap.Tasks = nil })
-		r.Press(keys.ViewActivity)
+		r.Show(app.Activity)
 		clean(t, r, "Activity")
 		r.Click("Agent")
 		r.Click("a-very-long-name-of-forty-characters-100")
@@ -112,7 +112,7 @@ func TestLongChanges(t *testing.T) {
 // A list longer than its drop-down scrolls: every choice can be reached.
 func TestLongSelectScrolls(t *testing.T) {
 	r := rig(t, 900, 460, func(m *coretest.Mesh) { *m = *meshes["states"]() })
-	r.Press(keys.ViewActivity)
+	r.Show(app.Activity)
 	r.Click("Agent")
 	r.Key(0, ui.KeyEnd)
 	r.Advance(time.Second)
@@ -159,7 +159,7 @@ func TestToastsLeaveSend(t *testing.T) {
 			t.Errorf("at %v nothing was sent: %v", z, r.Daemon.Calls())
 		}
 		clean(t, r, "Messages")
-		r.Press(keys.ViewHome)
+		r.Show(app.Home)
 		r.Settle()
 		r.Has("lead → docs: accept this task?")
 	}
@@ -238,7 +238,7 @@ func TestTooltipUnderThePalette(t *testing.T) {
 func TestToastsInALowWindow(t *testing.T) {
 	for _, on := range []string{"Agents", "Messages"} {
 		r := rig(t, 760, 460, nil)
-		r.Press(map[string]keys.Action{"Agents": keys.ViewHome, "Messages": keys.ViewMessages}[on])
+		r.Show(map[string]app.Kind{"Agents": app.Home, "Messages": app.Messages}[on])
 		for _, x := range []string{"first", "second", "third"} {
 			r.App.Toast(ui.Toast{ID: x, Type: "error", Title: x + " went wrong", Description: strings.Repeat("the reason, at length, ", 30), Timeout: -1, Action: "Do " + x})
 			r.Settle()

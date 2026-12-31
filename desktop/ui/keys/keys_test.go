@@ -19,7 +19,7 @@ func TestKeys(t *testing.T) {
 		{mac, ui.Super, ui.KeyK, Palette},
 		{mac, ui.Super | ui.Shift, ui.KeyK, ""},
 		{mac, ui.Super, ui.KeyA, ""}, // select all
-		{mac, ui.Super | ui.Shift, ui.KeyA, ViewHome},
+		{mac, ui.Super | ui.Shift, ui.KeyA, ""},
 		{mac, ui.Super, ui.KeyBackspace, Back},
 		{mac, ui.Ctrl, ui.KeyK, ""},
 		{mac, ui.Super, ui.KeyP, GoFile},
@@ -31,10 +31,11 @@ func TestKeys(t *testing.T) {
 		{pc, ui.Ctrl | ui.Shift, ui.KeyF, Find},
 		{pc, ui.Ctrl, ui.KeyR, ""}, // the shell's search of its history
 		{mac, ui.Super | ui.Shift, ui.KeyR, ""},
-		{pc, ui.Ctrl | ui.Shift, ui.KeyP, ViewPeers},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyP, ""}, // the program's, as A, E and H are
+		{pc, ui.Ctrl | ui.Shift, ui.KeyM, ViewMessages},
 		{pc, ui.Ctrl, ui.KeyP, ""}, // the line before, in every shell
 		{pc, ui.Ctrl | ui.Shift, ui.KeyK, Palette},
-		{pc, ui.Ctrl | ui.Shift, ui.KeyA, ViewHome},
+		{pc, ui.Ctrl | ui.Shift, ui.KeyA, ""},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyBackquote, Back},
 		{pc, ui.Ctrl | ui.Shift, ui.KeyBackspace, Back},
 		{pc, ui.Ctrl, ui.KeyC, ""},
@@ -80,7 +81,7 @@ func TestKeys(t *testing.T) {
 	if !pc.ProgramGets(ui.Ctrl, ui.KeyC) || mac.ProgramGets(ui.Super, ui.KeyC) || !mac.ProgramGets(ui.Ctrl, ui.KeyC) {
 		t.Error("what a program gets")
 	}
-	if mac.Label(ViewPeers) != "⌘⇧P" || pc.Label(Back) != "Ctrl+Shift+`" || mac.Label("window-0") != "⌘1" {
+	if mac.Label(ViewMessages) != "⌘⇧M" || pc.Label(Back) != "Ctrl+Shift+`" || mac.Label("window-0") != "⌘1" {
 		t.Error("labels")
 	}
 	if got := [6]string{mac.Label(TextLarger), mac.Label(TextSmaller), mac.Label(TextUsual), pc.Label(TextLarger), pc.Label(TextSmaller), pc.Label(TextUsual)}; got != [6]string{"⌘+", "⌘-", "⌘0", "Ctrl+Shift+=", "Ctrl+Shift+-", "Ctrl+Shift+0"} {
@@ -101,7 +102,7 @@ func TestAccelerators(t *testing.T) {
 	mac, pc := Map{Mac: true}, Map{}
 	for a, want := range map[Action][2]string{
 		Palette: {"Cmd+K", "Ctrl+Shift+K"}, NextWindow: {"", ""}, Back: {"", ""}, Find: {"", "Ctrl+Shift+F"},
-		Shortcuts: {"", "Ctrl+Shift+/"}, ViewHome: {"Cmd+Shift+A", "Ctrl+Shift+A"}, "none": {"", ""},
+		Shortcuts: {"", "Ctrl+Shift+/"}, ViewMessages: {"Cmd+Shift+M", "Ctrl+Shift+M"}, "none": {"", ""},
 		GoFile: {"Cmd+P", "Ctrl+Shift+G"}, FindInFiles: {"Cmd+Shift+F", "Ctrl+Shift+R"},
 		// The canvas zooms its drawing with them: on macOS the menu would be first.
 		TextLarger: {"", "Ctrl+Shift+="}, TextSmaller: {"", "Ctrl+Shift+-"}, TextUsual: {"", "Ctrl+Shift+0"},
@@ -117,7 +118,8 @@ func TestAccelerators(t *testing.T) {
 func TestSheetSaysFind(t *testing.T) {
 	for _, m := range []Map{{Mac: true}, {}} {
 		found := 0
-		for _, it := range m.Sheet()[0].Items {
+		i := slices.IndexFunc(m.Sheet(), func(g Group) bool { return g.Title == "Find" })
+		for _, it := range m.Sheet()[i].Items {
 			if len(it.Keys) == 1 && (it.Keys[0] == m.Label(GoFile) || it.Keys[0] == m.Label(FindInFiles)) {
 				found++
 				if !strings.HasPrefix(it.Text, "Find ") {
@@ -126,7 +128,7 @@ func TestSheetSaysFind(t *testing.T) {
 			}
 		}
 		if found != 2 {
-			t.Errorf("mac %v: %d of the two keys that find are under Go to", m.Mac, found)
+			t.Errorf("mac %v: %d of the two keys that find are under Find", m.Mac, found)
 		}
 	}
 }
@@ -198,7 +200,7 @@ func TestSearch(t *testing.T) {
 		mod := map[bool]string{true: "cmd", false: "ctrl"}[m.Mac]
 		for q, want := range map[string]string{
 			mod + " left": m.Label(PrevWindow), mod + "+right": m.Label(NextWindow), "arrow down": m.Label(NextAgent), "up": m.Label(PrevAgent), m.Label(PrevWindow): m.Label(PrevWindow),
-			mod + " k": m.Label(Palette), "K": m.Label(Palette), "next tab": m.Label(NextWindow), "sidebar hide": m.Label(ToggleSidebar), "TABS shell": m.Label(NewShell),
+			mod + " k": m.Label(Palette), "K": m.Label(Palette), "next tab": m.Label(NextWindow), "sidebar hide": m.Label(ToggleSidebar), "NEW shell": m.Label(NewShell),
 			m.Label(TextLarger): m.Label(TextLarger), "larger": m.Label(TextLarger), mod + "+": m.Label(Palette), "canvas opens": "",
 		} {
 			found := Search(m.Sheet(), q)

@@ -73,7 +73,7 @@ func TestControlsKey(t *testing.T) {
 	at(terminal)
 }
 
-// view shows an app-wide page, by its key, which would leave it if it's shown.
+// view shows an app-wide page, unless it's shown.
 func (w *world) view(title string) error {
 	head := want{Role: "heading", Label: title}
 	if nodes, err := w.c.Tree(); err != nil {
@@ -81,7 +81,7 @@ func (w *world) view(title string) error {
 	} else if _, ok := see(nodes, head); ok {
 		return nil
 	}
-	if err := w.c.Key(map[string]string{"Machines": "CmdOrCtrl+Shift+H", "Peers": "CmdOrCtrl+Shift+P"}[title]); err != nil {
+	if err := w.palettePick(title); err != nil {
 		return err
 	}
 	_, err := w.find(head, 10*time.Second)

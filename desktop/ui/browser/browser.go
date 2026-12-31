@@ -408,7 +408,9 @@ func (b *browser) sheet() []keys.Group {
 		}
 		return out
 	}
-	return []keys.Group{{Title: "Browser", Items: []keys.Item{
+	v := b.a.View.Peek()
+	on := v.Kind == app.Agent && b.a.PeekTabs(v.Agent).Pane == app.Browser
+	return []keys.Group{{Title: "Browser", Folded: !on, Items: []keys.Item{
 		{Text: "While an agent's browser is on screen"},
 		{Keys: k(keys.PageNew, keys.PageClose, keys.PageReopen), Text: "New tab, close it, open the closed one again"},
 		{Keys: k(keys.PageNext, keys.PagePrev), Text: "Next, previous tab"},

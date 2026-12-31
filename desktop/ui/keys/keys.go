@@ -39,11 +39,7 @@ const (
 	Back          Action = "back"
 	ToggleSidebar Action = "toggle-sidebar"
 	AddProject    Action = "add-project"
-	ViewHome      Action = "view-home"
 	ViewMessages  Action = "view-messages"
-	ViewActivity  Action = "view-activity"
-	ViewPeers     Action = "view-peers"
-	ViewMachines  Action = "view-machines"
 	ViewResults   Action = "view-results"
 	TextLarger    Action = "text-larger"
 	TextSmaller   Action = "text-smaller"
@@ -106,12 +102,8 @@ var table = func() []chord {
 		{Find, false, ui.KeyF, "F", "F"},
 		{ToggleSidebar, false, ui.KeyB, "B", "B"},
 		{AddProject, false, ui.KeyN, "N", "N"},
-		{ViewHome, true, ui.KeyA, "A", "A"},
 		{ViewResults, true, ui.KeyD, "D", "D"},
 		{ViewMessages, true, ui.KeyM, "M", "M"},
-		{ViewActivity, true, ui.KeyE, "E", "E"},
-		{ViewPeers, true, ui.KeyP, "P", "P"},
-		{ViewMachines, true, ui.KeyH, "H", "H"},
 	}
 	for i := range 9 {
 		n := strconv.Itoa(i + 1)
@@ -121,8 +113,7 @@ var table = func() []chord {
 }()
 
 // The file finder is ⌘P on macOS, as in editors, and elsewhere Ctrl+Shift+G
-// (go): there Ctrl+P belongs to the program in the terminal, and
-// Ctrl+Shift+P is Peers.
+// (go): there Ctrl+P belongs to the program in the terminal.
 //
 // Finding text in the files is ⌘⇧F on macOS, as in editors, and elsewhere
 // Ctrl+Shift+R: there Ctrl+Shift+F is Find, and Ctrl+R is what searches in
@@ -350,6 +341,9 @@ func (m Map) ProgramGets(mods ui.Modifiers, key ui.Key) bool {
 type Group struct {
 	Title string
 	Items []Item
+	// Folded shows its title alone until it's opened, or a search is on: for
+	// the keys of a part of the app that isn't on screen.
+	Folded bool
 }
 
 // Item is a line of it: its keys as they're written (none: a remark).
@@ -368,45 +362,44 @@ func (m Map) Sheet() []Group {
 		}
 		return out
 	}
+	tab := m.Label(Window0) + "–9"
+	click := "Ctrl-click"
+	if m.Mac {
+		click = "⌘-click"
+	}
 	return []Group{
-		{"Go to", []Item{
-			{k(Agents), "An agent (type to find one of its windows too)"},
+		{Title: "Essentials", Items: []Item{
+			{k(Palette), "Commands: all you can do here"},
+			{k(Agents), "Go to an agent, or one of its tabs"},
 			{k(NextAgent, PrevAgent), "Next, previous agent in the sidebar"},
+			{k(Attention), "The next agent that needs you"},
+			{k(NextWindow, PrevWindow), "Next, previous tab of this agent"},
+			{[]string{tab}, "A tab by its place in the bar"},
+			{k(NewShell), "A new shell where the agent runs"},
+			{k(CloseWindow), "Close the tab, or the editor's file (the agent's own tab stays)"},
+		}},
+		{Title: "Find", Items: []Item{
+			{k(Find), "Find in this tab, its history too (Enter, Shift+Enter: next, previous)"},
 			{k(GoFile), "Find a file of this agent's project by its name (name:12 for a line)"},
 			{k(FindInFiles), "Find text in the files of this agent's project"},
-			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
-			{k(Attention), "The next agent that needs you"},
-			{k(Notices), "The messages in the window's corner: again for the one before, Tab for their buttons, Esc closes one"},
-			{k(Controls), "The sidebar and the header, from a terminal or an editor, which keep Tab: Tab and Shift+Tab go through their buttons, and the key again goes back"},
-			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
-			{k(ToggleSidebar), "Show or hide the sidebar"},
 		}},
-		{"Views", []Item{
-			{k(ViewHome), "Agents"},
-			{k(ViewResults), "Results: what your agents published"},
-			{k(ViewMessages), "Messages"},
-			{k(ViewActivity), "Activity"},
-			{k(ViewPeers), "Peers"},
-			{k(ViewMachines), "Machines"},
-			{nil, "A view's key again goes back to Agents"},
-		}},
-		{"Tabs", []Item{
-			{k(NextWindow, PrevWindow), "Next, previous tab: the agent, its canvas and editor (once opened), its shells"},
-			{[]string{m.Label(Window0) + "–9"}, "A tab of this agent, by its place in the bar"},
-			{k(NewShell), "A new shell where the agent runs"},
-			{k(CloseWindow), "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)"},
-			{k(Find), "Find in the window, its history too (Enter, Shift+Enter: next, previous); in the editor, find and replace"},
-			{k(TextLarger, TextSmaller, TextUsual), "Larger and smaller text in the terminals and the editor, and the usual size again (on the canvas they zoom the drawing)"},
-			{[]string{map[bool]string{true: "⌘-click", false: "Ctrl-click"}[m.Mac]}, "Open a link in the browser"},
-		}},
-		{"Canvas and editor", []Item{
-			{nil, "Open or close them, the results and the browser, from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
+		{Title: "Agents", Items: []Item{
+			{k(AddProject), "Add an agent"},
+			{[]string{"Enter"}, "Start a stopped agent, on its page"},
+			{[]string{"Shift+Enter"}, "A new line in an agent's prompt"},
+			{[]string{click}, "Open a link in the browser"},
+			{nil, "Open or close the canvas, the editor, the results and the browser from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
 			{nil, "The canvas opens by itself when the agent draws on it"},
 		}},
-		{"Agents", []Item{
-			{[]string{"Enter"}, "Start a stopped agent, on its page"},
-			{k(AddProject), "Add an agent"},
-			{[]string{"Shift+Enter"}, "A new line in an agent's prompt"},
+		{Title: "The app", Items: []Item{
+			{k(ViewResults), "Results: what your agents published"},
+			{k(ViewMessages), "Messages"},
+			{nil, "The key of either again goes back to Agents"},
+			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
+			{k(ToggleSidebar), "Show or hide the sidebar"},
+			{k(TextLarger, TextSmaller, TextUsual), "Text in the terminals and the editor: larger, smaller, the usual size (on the canvas, zoom)"},
+			{k(Notices), "The messages in the window's corner (Tab for their buttons, Esc closes one)"},
+			{k(Controls), "To the sidebar and the header from a terminal or an editor, and back (Tab goes through the buttons)"},
 			{k(Settings), "The app's settings"},
 			{k(Shortcuts), "This list"},
 		}},
@@ -435,7 +428,7 @@ func Search(sheet []Group, q string) []Group {
 				}
 			}
 			if len(items) > 0 {
-				out = append(out, Group{g.Title, items})
+				out = append(out, Group{Title: g.Title, Items: items})
 			}
 		}
 		if len(out) > 0 {

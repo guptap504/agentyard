@@ -724,7 +724,13 @@ func TestSettingsNoLid(t *testing.T) {
 }
 
 func TestShortcutsSheet(t *testing.T) {
-	r := New(t)
+	for name, m := range map[string]keys.Map{"mac": mac, "other": other} {
+		t.Run(name, func(t *testing.T) { shortcutsSheet(t, m) })
+	}
+}
+
+func shortcutsSheet(t *testing.T, m keys.Map) {
+	r := New(t, Options{Keys: m})
 	r.Press(keys.Shortcuts)
 	r.Has("Keyboard shortcuts", "They work in a terminal too")
 	r.Shots("shortcuts")
@@ -736,6 +742,7 @@ func TestShortcutsSheet(t *testing.T) {
 	// The editor's are folded while it isn't on screen, and a search opens them.
 	r.Has("Essentials", "Editor: edit", "Editor: folding")
 	r.Hasnt("Save the file", "Fold")
+	r.ScrollTo("Editor: edit") // the list is longer without a Mac's keys
 	r.Click("Editor: edit")
 	r.Has("Save the file")
 	r.Click("Editor: edit")

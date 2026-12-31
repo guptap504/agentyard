@@ -203,6 +203,7 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			if old.Value() != nil {
 				t.Errorf("after %s, the window that closed is still held", name)
 			}
+			r.Tester.Close() // or the next case has this window's foot too
 		}
 	}
 }

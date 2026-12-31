@@ -55,6 +55,7 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		"connectors": func(r *uitest.Rig) { // and its editor
 			r.App.Show(app.View{Kind: app.Connectors})
 			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
+			r.ScrollTo("Edit GitHub")
 			r.Click("Edit GitHub")
 			r.Until("its text", func() bool { return r.HasText("No mistakes found") })
 			r.Click("All connectors")
@@ -63,6 +64,7 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		"connector, in its editor": func(r *uitest.Rig) {
 			r.App.Show(app.View{Kind: app.Connectors})
 			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
+			r.ScrollTo("Edit GitHub")
 			r.Click("Edit GitHub")
 			r.Until("its text", func() bool { return r.HasText("No mistakes found") })
 			r.Settle()

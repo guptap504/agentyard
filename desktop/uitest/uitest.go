@@ -220,6 +220,26 @@ func (r *Rig) Click(label string) {
 	r.Settle()
 }
 
+// ScrollTo scrolls the page until what has the label is well inside it: not
+// under a toast, and not below the window where rows are higher.
+func (r *Rig) ScrollTo(label string) {
+	r.T.Helper()
+	for range 40 {
+		r.Settle()
+		for _, x := range r.AccessAll() {
+			if x.Name != label || x.Role == ui.RoleText {
+				continue
+			}
+			y := x.Bounds.Y + x.Bounds.H/2
+			if y >= 120 && y <= 500 {
+				return
+			}
+			r.Scroll(ui.Point{X: x.Bounds.X + 5, Y: 400}, 0, min(300, max(-300, y-300)))
+			break
+		}
+	}
+}
+
 // Fill clicks a text field by its label and replaces what's in it. A field
 // may share its label with the row it's in.
 func (r *Rig) Fill(label, text string) {

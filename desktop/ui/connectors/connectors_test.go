@@ -107,18 +107,7 @@ func TestGoogle(t *testing.T) {
 // click scrolls to a button or a field first, and clicks it.
 func click(r *uitest.Rig, label string) {
 	r.T.Helper()
-	for range 40 {
-		r.Settle()
-		for _, x := range r.AccessAll() {
-			if x.Name != label || x.Role == ui.RoleText {
-				continue
-			}
-			if y := x.Bounds.Y + x.Bounds.H/2; y < 120 || y > 500 {
-				r.Scroll(ui.Point{X: x.Bounds.X + 5, Y: 400}, 0, min(300, max(-300, y-300)))
-			}
-			break
-		}
-	}
+	r.ScrollTo(label)
 	r.Click(label)
 }
 

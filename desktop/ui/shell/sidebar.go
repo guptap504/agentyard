@@ -137,8 +137,27 @@ func (sh *Shell) group(host string) {
 			if host != "" {
 				ic = icon.Machine
 			}
-			ui.Icon(ic).Style(kit.I14)
-			ui.Text(orThis(host)).Style(kit.One, kit.Grow)
+			// Green while it can be used, red while it can't; its tooltip says why.
+			at := func() (s.Color, string) { return app.HostStatus(a.Snap.Get(), host, time.Now()) }
+			colour := s.Dynamic(func() s.Attr {
+				if !a.Loaded.Get() {
+					return s.TextColor(kit.Muted70)
+				}
+				c, _ := at()
+				return s.TextColor(c)
+			})
+			ui.Row().Style(kit.Row, kit.Grow, s.Gap(6), colour).Children(func() {
+				ui.Icon(ic).Style(kit.I14)
+				ui.Text(orThis(host)).Style(kit.One)
+			}).Tooltip(func() string {
+				_, how := at()
+				for _, l := range a.Snap.Get().Links {
+					if l.Host == host && !l.Up && l.LastError != "" {
+						how += ": " + kit.Calm(l.LastError)
+					}
+				}
+				return orThis(host) + ": " + how
+			})
 			ui.Dynamic(func() {
 				for _, l := range a.Snap.Get().Links {
 					if l.Host == host && l.Outdated {

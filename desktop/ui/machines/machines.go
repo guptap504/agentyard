@@ -148,15 +148,7 @@ func (f *feature) here() {
 		}
 		return ""
 	}, func() (s.Color, string) {
-		switch v := f.a.Snap.Get(); {
-		case v.Daemon != nil:
-			return kit.Green, "daemon running"
-		case v.DaemonStarting:
-			return kit.Amber, "starting the daemon"
-		case v.DaemonStartError != "":
-			return kit.Red, "the daemon didn't start"
-		}
-		return s.Palette.TextMuted, "the daemon isn't running"
+		return app.DaemonStatus(f.a.Snap.Get())
 	}, func() {
 		kit.ErrorBox(func() string { return f.a.Snap.Get().DaemonStartError })
 		forms.Facts(96, func() {
@@ -286,7 +278,7 @@ func (f *feature) host(h core.Host) {
 	card(icon.Machine, h.Name, func() string { return or(h.Target, "links in by itself") }, func() (s.Color, string) {
 		snap := f.a.Snap.Get()
 		l, ok := f.link(h.Name)
-		return status(snap.Daemon != nil, l, ok, time.Now())
+		return app.LinkStatus(snap.Daemon != nil, l, ok, time.Now())
 	}, func() {
 		ui.Dynamic(func() {
 			if l, ok := f.link(h.Name); ok && !l.Up && l.LastError != "" {
@@ -439,43 +431,6 @@ func or(a, b string) string {
 		return a
 	}
 	return b
-}
-
-// status is how a machine's link is, for people.
-func status(daemon bool, l control.LinkInfo, ok bool, now time.Time) (s.Color, string) {
-	since := func(word string) string {
-		if l.Since.IsZero() {
-			return ""
-		}
-		return word + ago(l.Since, now)
-	}
-	switch {
-	case !daemon:
-		return s.Palette.TextMuted, "not linked: the daemon isn't running"
-	case !ok:
-		return s.Palette.TextMuted, "linking…"
-	case l.Up:
-		rtt := ""
-		if l.RTTMs > 0 {
-			rtt = " · " + strconv.Itoa(int(l.RTTMs+0.5)) + " ms"
-		}
-		return kit.Green, "linked" + rtt + since(" · since ")
-	case l.Dials:
-		return kit.Red, "not linked" + since(" since ")
-	}
-	return s.Palette.TextMuted, "waits for it to link in"
-}
-
-func ago(t, now time.Time) string {
-	switch d := now.Sub(t); {
-	case d < time.Minute:
-		return "just now"
-	case d < time.Hour:
-		return strconv.Itoa(int(d/time.Minute)) + " min ago"
-	case d < 24*time.Hour:
-		return t.Local().Format("15:04")
-	}
-	return t.Local().Format("Jan 2")
 }
 
 // Outdated says how a machine's agentyard differs from this app's.

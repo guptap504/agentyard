@@ -8,12 +8,14 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shell"
 	"github.com/guptap504/agentyard/internal/state"
 	uib "github.com/guptap504/agentyard/internal/ui"
@@ -1210,4 +1212,32 @@ func TestTextSizeKeys(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A machine in the sidebar is green while it can be used and red while it
+// can't, and its tooltip says why.
+func TestMachinesColour(t *testing.T) {
+	r := New(t)
+	r.Settle()
+	is := func(host string, colour s.Color, says string) {
+		t.Helper()
+		if c, how := app.HostStatus(r.App.Snap.Peek(), host, time.Now()); c != colour || !strings.Contains(how, says) {
+			t.Errorf("%q is %v, %q; not %v, %q", host, c, how, colour, says)
+		}
+	}
+	is("", kit.Green, "daemon running")
+	is("devbox", kit.Green, "linked")
+	r.Shots("machines-up")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, "connection refused"
+	})
+	r.Refresh()
+	is("devbox", kit.Red, "not linked")
+	b := rect(t, r, "devbox: isolation and login")
+	r.MoveTo(ui.Point{X: 40, Y: b.Y + b.H/2}) // its name, in that row
+	r.Advance(2 * time.Second)
+	if all := strings.Join(r.Texts(), " | "); !strings.Contains(all, "devbox: not linked") || !strings.Contains(all, "connection refused") {
+		t.Errorf("no tooltip says why: %q", all)
+	}
+	r.Shots("machines-down")
 }

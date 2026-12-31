@@ -95,8 +95,12 @@ func mesh() *coretest.Mesh {
 	return m
 }
 
-// pdf is one page, black all over but for its edge.
+// pdf is one page, black all over but for its edge; or the file
+// $AGENTYARD_PDF, to look at with $AGENTYARD_SHOTS.
 func pdf() []byte {
+	if b, err := os.ReadFile(os.Getenv("AGENTYARD_PDF")); err == nil {
+		return b
+	}
 	var b bytes.Buffer
 	var at []int
 	b.WriteString("%PDF-1.4\n")
@@ -221,15 +225,15 @@ func (c *check) run(a *app.App, win *mygo.Window, fake *coretest.Fake, sys *nati
 		c.page = web.Of(w)
 	case <-time.After(2 * time.Second):
 	}
-	if c.eval(`document.visibilityState`) != "visible" {
-		fmt.Println("not checked: whether the PDF draws, as the screen is locked or asleep")
-		return
-	}
 	dark := 0.0
 	ok := until(func() bool { dark = c.dark(); return dark > 0.2 })
+	c.picture(win, "pdf")
+	if !ok && c.eval(`document.visibilityState`) != "visible" {
+		fmt.Println("not checked: whether the PDF draws, as nothing of the window is on screen")
+		return
+	}
 	c.report("what the PDF's view has", true, c.eval(`[location.href, document.contentType, document.visibilityState, document.documentElement?.outerHTML.slice(0, 400)]`))
 	c.report("the PDF shows: how much of the view is its black page", ok, dark)
-	c.picture(win, "pdf")
 }
 
 // dark is how much of the page's picture is black.

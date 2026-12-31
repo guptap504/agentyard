@@ -6,7 +6,7 @@ name: Browser
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/browser.yml', 'desktop/browser/**', 'internal/browsercheck/**', 'internal/browseproxy/**', 'internal/setup/browser*.go', 'internal/adblock/**', 'internal/setup/adblock*.go']
+    paths: ['.github/workflows/browser.yml', 'desktop/browser/**', 'desktop/third_party/mygo/**', 'internal/browsercheck/**', 'internal/browseproxy/**', 'internal/setup/browser*.go', 'internal/adblock/**', 'internal/setup/adblock*.go']
   workflow_dispatch:
 
 permissions:
@@ -84,6 +84,11 @@ jobs:
             mkdir -p pics/$p; echo "== $p"
             CHECK_PART=$p timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/$p" 2>&1 || { echo "::error::part $p failed"; bad=1; }
           done; exit ${bad:-0}
+
+      # Needs a screen, which CI's own job hasn't. -v: it says if it was skipped.
+      - name: MyGo's input method, after another window
+        if: ${{ !cancelled() }}
+        run: cd desktop/third_party/mygo && go test -count=1 -v -run TestInputMethodAfterAnotherWindow ./ui
 
       - name: An agent's pages
         if: ${{ !cancelled() }}

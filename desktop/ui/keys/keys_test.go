@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -188,6 +189,40 @@ func TestPageKeys(t *testing.T) {
 			if a := m.PageActionOf(ui.Cmd, x); a != "" {
 				t.Errorf("mac %v: %s takes an editing key of the page's", m.Mac, a)
 			}
+		}
+	}
+}
+
+func TestSearch(t *testing.T) {
+	for name, m := range map[string]Map{"mac": {Mac: true}, "other": {}} {
+		mod := map[bool]string{true: "cmd", false: "ctrl"}[m.Mac]
+		for q, want := range map[string]string{
+			mod + " left": m.Label(PrevWindow), mod + "+right": m.Label(NextWindow), "arrow down": m.Label(NextAgent), "up": m.Label(PrevAgent), m.Label(PrevWindow): m.Label(PrevWindow),
+			mod + " k": m.Label(Palette), "K": m.Label(Palette), "next tab": m.Label(NextWindow), "sidebar hide": m.Label(ToggleSidebar), "TABS shell": m.Label(NewShell),
+			m.Label(TextLarger): m.Label(TextLarger), "larger": m.Label(TextLarger), mod + "+": m.Label(Palette), "canvas opens": "",
+		} {
+			found := Search(m.Sheet(), q)
+			ok := false
+			for _, g := range found {
+				for _, it := range g.Items {
+					ok = ok || want == "" || slices.Contains(it.Keys, want)
+				}
+			}
+			if !ok {
+				t.Errorf("%s: %q doesn't find %s: %v", name, q, want, found)
+			}
+		}
+		if got := Search(m.Sheet(), mod+"+left"); len(got) != 1 || len(got[0].Items) != 1 {
+			t.Errorf("%s: %s+left finds more than its line: %v", name, mod, got)
+		}
+		if got := Search(m.Sheet(), "zebra"); got != nil {
+			t.Errorf("%s: zebra finds %v", name, got)
+		}
+		if got := Search(m.Sheet(), "  "); len(got) != len(m.Sheet()) {
+			t.Errorf("%s: nothing asked finds %d groups", name, len(got))
+		}
+		for _, q := range []string{"+", "++", "a++b", "⌘", "é", "–", "\xff", "+a+"} {
+			Search(m.Sheet(), q) // no panic
 		}
 	}
 }

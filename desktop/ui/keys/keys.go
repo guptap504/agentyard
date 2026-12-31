@@ -7,7 +7,11 @@ package keys
 
 import (
 	"runtime"
+	"slices"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -367,13 +371,13 @@ func (m Map) Sheet() []Group {
 	return []Group{
 		{"Go to", []Item{
 			{k(Agents), "An agent (type to find one of its windows too)"},
+			{k(NextAgent, PrevAgent), "Next, previous agent in the sidebar"},
 			{k(GoFile), "Find a file of this agent's project by its name (name:12 for a line)"},
 			{k(FindInFiles), "Find text in the files of this agent's project"},
 			{k(Palette), "Commands: this agent's actions, views, add a project or machine"},
 			{k(Attention), "The next agent that needs you"},
 			{k(Notices), "The messages in the window's corner: again for the one before, Tab for their buttons, Esc closes one"},
 			{k(Controls), "The sidebar and the header, from a terminal or an editor, which keep Tab: Tab and Shift+Tab go through their buttons, and the key again goes back"},
-			{k(NextAgent, PrevAgent), "Next, previous agent"},
 			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
 			{k(ToggleSidebar), "Show or hide the sidebar"},
 		}},
@@ -386,9 +390,9 @@ func (m Map) Sheet() []Group {
 			{k(ViewMachines), "Machines"},
 			{nil, "A view's key again goes back to Agents"},
 		}},
-		{"Windows", []Item{
-			{[]string{m.Label(Window0) + "–9"}, "A tab of this agent, by its place in the bar"},
+		{"Tabs", []Item{
 			{k(NextWindow, PrevWindow), "Next, previous tab: the agent, its canvas and editor (once opened), its shells"},
+			{[]string{m.Label(Window0) + "–9"}, "A tab of this agent, by its place in the bar"},
 			{k(NewShell), "A new shell where the agent runs"},
 			{k(CloseWindow), "Close the shell, the canvas (its drawing stays), or the editor's file (the agent's own window stays)"},
 			{k(Find), "Find in the window, its history too (Enter, Shift+Enter: next, previous); in the editor, find and replace"},
@@ -407,4 +411,74 @@ func (m Map) Sheet() []Group {
 			{k(Shortcuts), "This list"},
 		}},
 	}
+}
+
+// spelled is how the signs of a key are said, for a search.
+var spelled = strings.NewReplacer("⌘", " cmd command ", "⇧", " shift ", "⌥", " option alt ", "⌃", " ctrl control ", "⌫", " backspace delete ",
+	"←", " left arrow ", "→", " right arrow ", "↑", " up arrow ", "↓", " down arrow ", "–", " ", "+", " ")
+
+// Search is the lines of a sheet with every word of q, each the start of one
+// in the line's text, its group's title or its keys, which may be written
+// ("⌘←") or said ("cmd+left"). A letter alone is a key if any line has it.
+func Search(sheet []Group, q string) []Group {
+	words := words(q)
+	if len(words) == 0 {
+		return sheet
+	}
+	var out []Group
+	for _, loose := range []bool{false, true} {
+		for _, g := range sheet {
+			var items []Item
+			for _, it := range g.Items {
+				if it.has(g.Title, words, loose) {
+					items = append(items, it)
+				}
+			}
+			if len(items) > 0 {
+				out = append(out, Group{g.Title, items})
+			}
+		}
+		if len(out) > 0 {
+			break
+		}
+	}
+	return out
+}
+
+// words are those of a search: "cmd+left" is two, "⌘+" one, and so is "+".
+func words(q string) []string {
+	var out []string
+	for _, f := range strings.Fields(strings.ToLower(q)) {
+		for {
+			i := strings.Index(f, "+")
+			if i <= 0 || f[i-1] < 'a' || f[i-1] > 'z' {
+				break
+			}
+			out, f = append(out, f[:i]), f[i+1:]
+		}
+		if f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (it Item) has(group string, words []string, loose bool) bool {
+	label := strings.ToLower(strings.Join(it.Keys, " "))
+	said := strings.Fields(spelled.Replace(label))
+	text := strings.FieldsFunc(strings.ToLower(group+" "+it.Text), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for _, w := range words {
+		start := func(of string) bool { return strings.HasPrefix(of, w) }
+		one := utf8.RuneCountInString(w) == 1
+		switch {
+		case one && unicode.IsLetter([]rune(w)[0]):
+			if !slices.Contains(said, w) && !(loose && slices.ContainsFunc(text, start)) {
+				return false
+			}
+		case strings.Contains(label, w) && !unicode.IsLetter([]rune(w)[0]): // signs and digits, as written
+		case !slices.ContainsFunc(said, start) && !slices.ContainsFunc(text, start):
+			return false
+		}
+	}
+	return true
 }

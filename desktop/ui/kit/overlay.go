@@ -16,6 +16,9 @@ type Dialog struct {
 	Title, Description string
 	Icon               *ui.SVG // before the title
 	Width              float32 // 440 unless set
+	// Height, when set, is kept whatever the body has, as while a search
+	// goes through it, where the window has the room.
+	Height float32
 	// TitleOf and DescriptionOf, when set, are shown instead of Title (which
 	// still names the dialog) and Description, and follow what they read.
 	TitleOf, DescriptionOf func() string
@@ -26,6 +29,9 @@ type Dialog struct {
 	// Body scrolls when it's taller than the window; Footer, the buttons,
 	// doesn't. Either may be nil. Body starts anew each time it opens.
 	Body, Footer func()
+	// Under is what stays between the title and the body, as a search does;
+	// it may be nil.
+	Under func()
 	// Heading draws the title's place instead, for one that changes, and
 	// Pinned what stays between the body and the footer, as an error does.
 	// Either may be nil; Title still names the dialog.
@@ -47,6 +53,9 @@ func (d Dialog) Show(open *ui.Signal[bool]) {
 		back.Style(s.Background(Scrim), s.Align(s.Center), s.Justify(s.Center), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
 		panel.Label(d.Title).Style(popLook, s.Radius(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.MaxHeight(s.Percent(90)), s.Overflow(s.Clip),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Scale(0.97)), s.Exit(s.Opacity(0), s.Scale(0.97)))
+		if d.Height > 0 {
+			panel.Style(s.Height(d.Height))
+		}
 		d.inside(open)
 	})
 }
@@ -105,6 +114,9 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 		ui.ButtonBase().Label("Close").Style(btnBase, iconSize[SM], Muted, s.Margin(-4, 0, 0, 0), s.Hover(s.Background(Accent), s.TextColor(s.Palette.Text))).
 			OnClick(func() { open.Set(false) }).Children(func() { ui.Icon(icon.X).Style(I16) })
 	})
+	if d.Under != nil {
+		ui.Column().Style(Wide, s.NoShrink(true), s.Padding(0, 16, 12, 16)).Children(d.Under)
+	}
 	if d.Body != nil {
 		ui.ScrollView().Style(s.Shrink(1), s.Grow(1), Wide, s.MinHeight(0)).Children(func() {
 			ui.Column().Style(Wide, s.Gap(16), s.Padding(0, 16, 16, 16)).Children(d.Body)

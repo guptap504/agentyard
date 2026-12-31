@@ -697,6 +697,26 @@ func TestShortcutsSheet(t *testing.T) {
 	r.Press(keys.Shortcuts)
 	r.Has("Keyboard shortcuts", "They work in a terminal too")
 	r.Shots("shortcuts")
+	if !r.Focused("Search shortcuts") {
+		t.Errorf("the keyboard is at %q, not the search", focused(r))
+	}
+	r.Advance(time.Second) // it has opened
+	at := rect(t, r, "Search shortcuts")
+	r.Type("next prev")
+	r.Settle()
+	r.Has("Next, previous tab", "Next, previous agent")
+	r.Hasnt("Save the file", "Show or hide the sidebar")
+	if now := rect(t, r, "Search shortcuts"); now.Y != at.Y {
+		t.Errorf("the search moved from %v to %v as the list got shorter", at.Y, now.Y)
+	}
+	r.Shots("shortcuts-search")
+	r.Type(" zebra")
+	r.Settle()
+	r.Has("No shortcut found for “next prev zebra”.")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	r.Press(keys.Shortcuts)
+	r.Has("Show or hide the sidebar") // it starts anew
 }
 
 func TestErrorsShow(t *testing.T) {

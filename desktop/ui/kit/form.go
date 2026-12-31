@@ -44,9 +44,21 @@ func GrowingField(v *ui.Signal[string], label string, most int) *ui.TextAreaElem
 
 // SearchField is a text field with a magnifier.
 func SearchField(v *ui.Signal[string], label, placeholder string) ui.Element {
+	return searchField(v, label, placeholder, false)
+}
+
+// SearchFirst is a SearchField that has the keyboard as it shows.
+func SearchFirst(v *ui.Signal[string], label, placeholder string) ui.Element {
+	return searchField(v, label, placeholder, true)
+}
+
+func searchField(v *ui.Signal[string], label, placeholder string, first bool) ui.Element {
 	return ui.Row().Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 8), s.Radius(10), s.Background(AccentHalf)).Children(func() {
 		ui.Icon(icon.Search).Style(I16, Muted)
-		ui.TextInput(v).Label(label).Placeholder(placeholder).Style(BareInput)
+		in := ui.TextInput(v).Label(label).Placeholder(placeholder).Style(BareInput)
+		if first {
+			in.AutoFocus()
+		}
 	})
 }
 

@@ -7,6 +7,7 @@ package system
 
 import (
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,8 +26,18 @@ func New(a *app.App) app.Feature {
 		SidebarFoot: d.foot,
 		Overlay: func() {
 			d.stop()
-			kit.Dialog{Title: "Keyboard shortcuts", Description: "They work in a terminal too: the app takes them before the program does.", Width: 768,
-				Body: func() { shortcuts(a) }}.Show(a.Shortcuts)
+			q, mod := ui.NewSignal(""), "ctrl"
+			if a.Keys.Mac {
+				mod = "cmd"
+			}
+			ui.Watch(a.Shortcuts.Get, func(on, _ bool) {
+				if on {
+					q.Set("")
+				}
+			})
+			kit.Dialog{Title: "Keyboard shortcuts", Description: "They work in a terminal too: the app takes them before the program does.", Width: 768, Height: 720,
+				Under: func() { kit.SearchFirst(q, "Search shortcuts", "Search, like “new shell” or “"+mod+" left”") },
+				Body:  func() { shortcuts(a, q) }}.Show(a.Shortcuts)
 		},
 		Commands: d.commands,
 		Start: func() {
@@ -36,8 +47,9 @@ func New(a *app.App) app.Feature {
 	}
 }
 
-// shortcuts is every key, the features' own after the app's.
-func shortcuts(a *app.App) {
+// shortcuts is every key, the features' own after the app's, or those that a
+// search finds.
+func shortcuts(a *app.App, q *ui.Signal[string]) {
 	all := a.Keys.Sheet()
 	for _, f := range a.Features {
 		if f.Sheet != nil {
@@ -56,18 +68,29 @@ func shortcuts(a *app.App) {
 			}
 		})
 	}
-	ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(32)).Children(func() {
-		// Halves as even as the groups allow.
-		total, left, at := 0, 0, 0
-		for _, g := range all {
-			total += len(g.Items) + 1
+	ui.DynamicOn(func() string { return strings.TrimSpace(q.Get()) }, func(q string) {
+		if q != "" {
+			found := keys.Search(all, q)
+			if len(found) == 0 {
+				ui.Text("No shortcut found for “"+q+"”.").Style(kit.Wide, s.FontSize(14), kit.Muted, s.Padding(8, 0))
+				return
+			}
+			col(found)
+			return
 		}
-		for at < len(all) && 2*left+len(all[at].Items)+1 <= total {
-			left += len(all[at].Items) + 1
-			at++
-		}
-		col(all[:at])
-		col(all[at:])
+		ui.Row().Style(kit.Wide, s.Align(s.Start), s.Gap(32)).Children(func() {
+			// Halves as even as the groups allow.
+			total, left, at := 0, 0, 0
+			for _, g := range all {
+				total += len(g.Items) + 1
+			}
+			for at < len(all) && 2*left+len(all[at].Items)+1 <= total {
+				left += len(all[at].Items) + 1
+				at++
+			}
+			col(all[:at])
+			col(all[at:])
+		})
 	})
 }
 

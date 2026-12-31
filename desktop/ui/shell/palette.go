@@ -77,7 +77,7 @@ func (sh *Shell) commands() []app.Command {
 	add("notices", "Go to the messages in the corner", "toast notification dismiss keyboard", icon.Messages, keys.Notices, nil)
 	add("controls", "Keyboard to the sidebar and header", "focus tab leave terminal editor buttons", icon.Keyboard, keys.Controls, func() { kit.NextFrame(sh.toControls) }) // once this has closed
 	add("agents", "Go to an agent…", "switch window list", icon.Agent, keys.Agents, nil)
-	add("home", "Agents", "home overview all start", icon.Yard, "", func() { a.Show(app.View{Kind: app.Home}) })
+	add("home", "Home", "overview start agents needs problems news", icon.Home, keys.ViewHome, func() { a.Show(app.View{Kind: app.Home}) })
 	add("results", "Results", "reports documents pages pictures files published output", icon.Result, keys.ViewResults, func() { a.Show(app.View{Kind: app.Results}) })
 	add("messages", "Messages", "tasks approvals inbox a2a", icon.Messages, keys.ViewMessages, func() { a.Show(app.View{Kind: app.Messages}) })
 	add("activity", "Activity", "events log progress audit network", icon.Activity, "", func() { a.Show(app.View{Kind: app.Activity}) })

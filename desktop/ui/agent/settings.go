@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"reflect"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -23,6 +24,41 @@ type sheet struct {
 	save  *app.Call
 	was   core.Settings           // as read
 	form  *ui.Signal[*forms.Form] // nil until its settings are read
+	asis  core.Settings           // what the form had as it opened
+	own   bool                    // and whether its browser was its own
+	stays bool                    // the user keeps it open, though another agent is on screen
+}
+
+// changed says that the form has something to save.
+func (x *sheet) changed() bool {
+	f := x.form.Peek()
+	return f != nil && (x.save.Busy.Peek() || f.OwnBrowser() != x.own || !reflect.DeepEqual(f.Settings(), x.asis))
+}
+
+// follow has the sheet be of the agent on screen once the user goes to
+// another, or closes it on a page: after asking, if it has changes.
+func (x *sheet) follow(to app.View) {
+	a := x.a
+	if to.Agent == x.agent || x.stays {
+		return
+	}
+	move := func() {
+		at := a.AgentSettings.Peek()
+		if at == nil || at.Agent != x.agent {
+			return
+		}
+		if to := a.View.Peek().Agent; a.PeekAgent(to) != nil {
+			a.AgentSettings.Set(&app.AgentSettings{Agent: to})
+		} else {
+			a.AgentSettings.Set(nil)
+		}
+	}
+	if !x.changed() {
+		move()
+		return
+	}
+	x.stays = true // asked once
+	a.Confirm(app.Confirm{Title: "Discard the changes to " + x.agent + "'s settings?", Body: "They aren't saved. Cancel keeps its settings open, to go on with.", Action: "Discard", Danger: true, Run: move})
 }
 
 // settings is the sheet, for whichever agent the app asks.
@@ -37,6 +73,11 @@ func (v *view) settings() {
 	ui.Watch(a.AgentSettings.Get, func(at, _ *app.AgentSettings) {
 		if at != nil {
 			now.Set(newSheet(a, *at))
+		}
+	})
+	ui.Watch(a.View.Get, func(to, _ app.View) {
+		if x := now.Peek(); x != nil && a.AgentSettings.Peek() != nil {
+			x.follow(to)
 		}
 	})
 	with := func(fn func(*sheet)) func() {
@@ -64,10 +105,12 @@ func newSheet(a *app.App, at app.AgentSettings) *sheet {
 			a.Post(func() {
 				f := forms.New(a)
 				f.Open(at.Agent, st.Host, st)
+				x.asis = f.Settings()
 				if at.Port != 0 {
 					f.AddPort(at.Port)
 				}
 				x.was = st
+				x.own = f.OwnBrowser()
 				x.form.Set(f)
 			})
 		}

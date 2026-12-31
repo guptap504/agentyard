@@ -36,6 +36,9 @@ type Feature struct {
 	// AppMenu is a part of the app's menu (App.AppMenu), after the views.
 	AppMenu func() []kit.MenuItem
 
+	// Problems and News are its parts of Home (App.Problems, App.News).
+	Problems, News func() []Note
+
 	// SidebarFoot draws at the sidebar's foot.
 	SidebarFoot func()
 	// Overlay makes its dialogs and sheets, once per window; each opens
@@ -146,7 +149,7 @@ type AppView struct {
 }
 
 // AppViews are they.
-var AppViews = []AppView{{Home, "Agents", ""}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", ""},
+var AppViews = []AppView{{Home, "Home", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", ""},
 	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {Connectors, "Connectors", ""}}
 
 // MenuItem is a menu's item of an app shortcut, which it shows.
@@ -227,6 +230,9 @@ func (a *App) Do(act keys.Action) {
 	if q := a.SignIn.Peek(); act == keys.CloseWindow && q != nil && q.Run.Peek() != nil {
 		q.Again()
 		return
+	}
+	if act == keys.CloseWindow && kit.CloseSheet() {
+		return // it had the keyboard, not the tab beside it
 	}
 	v := a.View.Peek()
 	if p := a.PeekTabs(v.Agent).Pane; v.Kind == Agent && p != "" {
@@ -335,6 +341,10 @@ func (a *App) Do(act keys.Action) {
 		a.ToggleSidebar()
 	case keys.AddProject:
 		a.AddProject.Set(&AddProject{})
+	case keys.ViewHome:
+		if v.Kind != Home || !a.Back() { // its key again goes back
+			a.Show(View{Kind: Home})
+		}
 	case keys.ViewResults:
 		view(Results)
 	case keys.ViewMessages:

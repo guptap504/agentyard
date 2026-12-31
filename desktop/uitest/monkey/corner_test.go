@@ -150,9 +150,9 @@ func TestAPagesEndIsReached(t *testing.T) {
 	r.Scroll(ui.Point{X: 600, Y: 200}, 0, 9000)
 	r.Settle()
 	r.Advance(time.Second)
-	last, ok := r.Find("Open etl@devbox")
+	last, ok := r.Find("all shortcuts")
 	if toast, _ := r.Find("It failed"); !ok || last.Y+last.H > toast.Y {
-		t.Errorf("the last agent is under the toast: %v, %v, %v", last, ok, toast)
+		t.Errorf("the last line is under the toast: %v, %v, %v", last, ok, toast)
 	}
 }
 

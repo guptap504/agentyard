@@ -159,7 +159,7 @@ func TestToastsLeaveSend(t *testing.T) {
 			t.Errorf("at %v nothing was sent: %v", z, r.Daemon.Calls())
 		}
 		clean(t, r, "Messages")
-		r.Show(app.Home)
+		r.Show(app.Activity)
 		r.Settle()
 		r.Has("lead → docs: accept this task?")
 	}

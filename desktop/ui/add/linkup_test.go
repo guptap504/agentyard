@@ -36,6 +36,7 @@ func TestFormWaitsForTheLink(t *testing.T) {
 // with the settings it has there: not the form's, and not started.
 func TestListsWhatIsThere(t *testing.T) {
 	r := rig(t, func(m *coretest.Mesh) { m.Already = map[string]string{"~/shop": "store"} })
+	r.Show(app.Activity)
 	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
 	r.Settle()
 	r.Fill("Folder", "~/shop")

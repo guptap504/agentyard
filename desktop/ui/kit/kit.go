@@ -290,7 +290,11 @@ func Progress(label string, done func() float64) ui.Element {
 
 // Scroll is a column that scrolls and takes the room there is.
 func Scroll(fn func()) ui.Element {
-	return ui.ScrollView().Style(s.Grow(1), Wide, s.MinHeight(0)).Children(fn)
+	el := ui.ScrollView().Style(s.Grow(1), Wide, s.MinHeight(0))
+	if fn != nil {
+		el.Children(fn)
+	}
+	return el
 }
 
 // Column of a Table: its title, and its width (0: it shares what's left).

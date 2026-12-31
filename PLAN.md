@@ -1383,6 +1383,11 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 
 - [x] **Fewer things in the sidebar (2026-12-31).** Add a machine… is in ☰ (and ⌘K) alone. That the computer is kept awake is an icon beside "daemon running", which says why over it and to a click, and opens nothing.
 
+- [x] **Home, and sheets beside the page (2026-12-31).** The user: the Agents page repeats the sidebar. Home now answers "what needs me, and what happened while I was away?": Needs you (agents and tasks, with Approve and Deny), Problems, Worth knowing, Since you last looked, Go on. A part with nothing in it isn't there. It's the first row of the sidebar and ⌘⇧H; an agent's description is its tooltip there.
+  - **Features bring their own lines** (`Feature.Problems`, `Feature.News`, `app/home.go`): machines, connectors, results and messages. Home knows none of them.
+  - **A task is approved there only when all of it is on screen**, as in the corner's messages; a longer one is read in Messages. Home asks, so the corner doesn't ask the same over it.
+  - **No charts, and no tokens or costs:** agentyard doesn't record them.
+  - **Page, sheet or dialog:** a page is where one stays and comes back to; a sheet is the details of one thing of what's on screen; a dialog is one short task. A sheet (`kit.Dialog.Sheet`) no longer takes the window: nothing is dimmed, and the page beside it stays in use. An agent's settings follow the agent on screen, and ask first when something isn't saved. A connector opens in one, not inside the list.
 - [x] **The agentyard tools can do what the app can (2026-12-31).** They had fallen behind: `agentyard_add_project` wanted a folder, though agents without one had been there since v0.11.1, and it named an isolation (`container`) that isn't one.
   - **One tool adds every kind,** as the app's dialog does: `agentyard_add_agent` (project, scratch, orchestrator), and `agentyard_remove_agent`. The old names still work, for a guest or a held request from before an update.
   - **Orchestrators** also got `agentyard_machine` (isolation levels, coding agents, logins, versions, models) and `agentyard_set_version`. A new agent, a version, a check and start commands wait for the user. Mounts, SSH keys, logins, machines and the daemon stay the user's.

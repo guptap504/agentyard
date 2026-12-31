@@ -29,6 +29,7 @@ const you = "the user"
 // New is the feature.
 func New(a *app.App) app.Feature {
 	v := &view{a: a, search: ui.NewSignal(""), open: ui.NewSignalFunc[map[string]bool](nil, nil), waited: map[string]bool{}, full: map[string]*app.Load[core.Task]{},
+		seen:  ui.NewSignal(core.Pref(a.Core, seenPref, time.Time{})),
 		draft: ui.NewSignal(""), to: ui.NewSignal(""), send: a.NewCall(), goal: ui.NewSignal("")}
 	v.md = &markdown.Options{PreserveLineBreaks: true, Theme: &markdown.Theme{FontSize: 14, CodeFont: kit.MonoFamily, Link: kit.Sky, LinkUnderline: true}, OnLink: func(url string) bool {
 		if strings.HasPrefix(url, "#") {
@@ -37,12 +38,17 @@ func New(a *app.App) app.Feature {
 		a.OpenLink(url)
 		return true
 	}}
-	return app.Feature{Name: "messages", Screens: map[app.Kind]app.Screen{app.Messages: {Title: "Messages", Header: v.header, Body: v.body}}}
+	return app.Feature{Name: "messages", Screens: map[app.Kind]app.Screen{app.Messages: {Title: "Messages", Header: v.header, Body: v.body}}, News: v.news, Start: func() {
+		if v.seen.Peek().IsZero() { // the first start: what's old isn't news
+			v.saw()
+		}
+	}}
 }
 
 type view struct {
-	a  *app.App
-	md *markdown.Options
+	a    *app.App
+	seen *ui.Signal[time.Time] // when the user last looked here
+	md   *markdown.Options
 
 	search *ui.Signal[string]
 	tasks  *ui.Memo[tasks] // while the view shows
@@ -199,8 +205,35 @@ func (v *view) mine() []core.Agent {
 	return slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool { return x.Kind == "worker" || x.Host != nil })
 }
 
+const seenPref = "messages-seen"
+
+// saw notes that the user looks at the messages there are now.
+func (v *view) saw() {
+	now := time.Now()
+	v.seen.Set(now)
+	core.SetPref(v.a.Core, seenPref, now)
+}
+
+// news are the replies to the user's own tasks that they haven't seen.
+func (v *view) news() (out []app.Note) {
+	seen := v.seen.Get()
+	for _, t := range v.a.Snap.Get().Tasks {
+		if t.From != you || section(t) != finished || t.Status == "canceled" || !at(t.Updated).After(seen) {
+			continue
+		}
+		n := app.Note{ID: "task:" + t.TaskID, Icon: icon.Messages, Title: t.To + " replied", Detail: kit.Calm(cmp.Or(t.Summary, t.Message)), At: at(t.Updated), Run: func() { v.a.Go(app.Target{Task: t.TaskID}) }}
+		if t.Error != "" {
+			n.Title, n.Detail = "Your task for "+t.To+" failed", kit.Calm(t.Error)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
 func (v *view) body() {
 	a := v.a
+	a.Post(v.saw)
+	ui.OnCleanup(func() { a.Post(v.saw) }) // what came meanwhile too
 	minutes := kit.Minutes()
 	v.now = func() time.Time { // the mesh's last change, or since, a minute's
 		if at, m := a.Snap.Get().At, minutes(); at.After(m) {

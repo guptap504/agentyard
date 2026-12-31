@@ -286,6 +286,7 @@ func (a *App) Show(v View) {
 	a.View.Set(v)
 	a.Core.Viewing(v.Agent)
 	if x := a.PeekAgent(v.Agent); x != nil {
+		a.used(v.Agent)
 		a.seen(v.Agent)
 		a.openRunning(x)
 	}

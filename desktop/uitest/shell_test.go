@@ -72,9 +72,9 @@ func TestSidebarSlidesThroughAResize(t *testing.T) {
 		r.Frame()
 		r.Resize(900, 600)
 		r.Advance(time.Second)
-		at := rect(t, r, "5 of 8 running · 3 need you").X
+		at := rect(t, r, "5 of 8 running · 1 task done today · 2 new results").X
 		r.Resize(900, 601) // laid out anew, at rest
-		if want := rect(t, r, "5 of 8 running · 3 need you").X; at != want {
+		if want := rect(t, r, "5 of 8 running · 1 task done today · 2 new results").X; at != want {
 			t.Errorf("sidebar %v: what's beside it is at %v, not %v", on, at, want)
 		}
 	}
@@ -344,7 +344,7 @@ func TestKeyboardLeavesATerminal(t *testing.T) {
 					break
 				}
 			}
-			for _, want := range []string{"Agents", "Add an agent", "lead", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
+			for _, want := range []string{"Home", "Add an agent", "lead", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
 				if !slices.Contains(stops, want) {
 					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
 				}
@@ -589,13 +589,15 @@ func TestNotificationDenied(t *testing.T) {
 	r.Has("web needs you")
 }
 
-// A toast approves nothing it doesn't show whole.
+// A toast approves nothing it doesn't show whole. (Home asks the same itself.)
 func TestHeldToast(t *testing.T) {
 	held := func(message string, before func(*Rig)) *Rig {
 		m := coretest.Sample()
 		m.Snap.Tasks = m.Snap.Tasks[:1]
 		m.Snap.Tasks[0].Message = message
-		return New(t, Options{Mesh: m, Before: before})
+		r := New(t, Options{Mesh: m, Before: before})
+		r.Show(app.Activity)
+		return r
 	}
 	short := "Roll the new image out to staging, then to every region but the last, and run the smoke tests in each."
 	r := held(short, nil)
@@ -840,6 +842,7 @@ func TestTextZoom(t *testing.T) {
 func TestToastsLeaveADialogsButtons(t *testing.T) {
 	for _, width := range []float32{1320, 1000, 760} {
 		r := New(t, Options{Width: width, Height: 840})
+		r.Show(app.Activity) // Home asks the same itself
 		r.Settle()
 		r.Has("api → infra@devbox: approve this task?")
 		for what, open := range map[string]func(on bool){

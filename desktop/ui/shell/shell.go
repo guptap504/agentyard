@@ -77,7 +77,7 @@ func (sh *Shell) View() {
 		kit.Toaster(func(id string) (string, func()) {
 			x := a.SecondOf(id)
 			return x.Label, x.Run
-		}, func() bool { return a.View.Get().Kind == app.Messages }, func() { a.ToView() })
+		}, func() bool { k := a.View.Get().Kind; return k == app.Messages || k == app.Home }, func() { a.ToView() })
 	})
 	idle := func() { a.Post(a.DialogsClosed) }
 	kit.OnDialogs(func(open bool) {

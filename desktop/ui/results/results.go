@@ -36,6 +36,17 @@ func New(a *app.App) app.Feature {
 		Panes: map[app.Pane]app.PaneOf{app.Works: {
 			Title: "Results", Words: "reports documents pages pictures files published output", Icon: icon.Result, View: func(agent string) { f.view(f.shelf(agent)) },
 		}},
+		News: func() (out []app.Note) {
+			for _, r := range f.list.Value.Get().all {
+				if r.New() {
+					out = append(out, app.Note{ID: "result:" + r.ID, Icon: icon.Result, Title: r.Title, Detail: "by " + r.Agent, At: r.Last().At, Run: func() {
+						f.shelf("").choose(r.ID)
+						a.Show(app.View{Kind: app.Results})
+					}})
+				}
+			}
+			return out
+		},
 		Start: func() {
 			app.On(a, func(e core.Progress) {
 				if e.Op == progress.OpResult {

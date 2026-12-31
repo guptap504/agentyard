@@ -44,6 +44,18 @@ func New(a *app.App) app.Feature {
 		Name:    "machines",
 		Screens: map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}},
 		Overlay: func() { f.add.dialog(); f.gone.dialog(); f.sheet() },
+		Problems: func() (out []app.Note) {
+			show := func() { a.Show(app.View{Kind: app.Machines}) }
+			for _, l := range a.Snap.Get().Links {
+				switch {
+				case !l.Up && l.Dials:
+					out = append(out, app.Note{ID: "link:" + l.Host, Icon: icon.Machine, Title: l.Host + " isn't linked", Detail: kit.Calm(l.LastError), At: l.Since, Action: "Machines", Run: show})
+				case l.Up && l.Outdated:
+					out = append(out, app.Note{ID: "build:" + l.Host, Icon: icon.Machine, Title: l.Host + " runs another agentyard than this app", Detail: "Machines updates it.", Action: "Machines", Run: show})
+				}
+			}
+			return out
+		},
 		Start: func() {
 			app.On(a, func(e core.HostProgress) {
 				for _, j := range f.jobs.Peek() {

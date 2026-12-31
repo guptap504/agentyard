@@ -60,20 +60,38 @@ func (d Dialog) Show(open *ui.Signal[bool]) {
 	})
 }
 
-// Sheet shows the dialog as a sheet at the window's right edge.
+// Sheet shows the dialog as a sheet at the window's right edge, beside what's
+// on screen: that stays as it is, to look at and to use, and a page makes room
+// for it (Page). It's for the details of one of a list, so that another can be
+// chosen while it's open. Escape closes it, unless what has the keyboard, as a
+// terminal, keeps that key.
 func (d Dialog) Sheet(open *ui.Signal[bool]) {
 	d.guard(open)
 	w := d.Width
 	if w == 0 {
 		w = 520
 	}
-	track(open, w, true)
-	ui.DialogBase(open, func(back, panel ui.Element) {
-		back.Style(s.Background(Scrim), s.Direction(s.Horizontal), s.Align(s.Stretch), s.Justify(s.End), ui.Animate(enter), s.Enter(s.Opacity(0)), s.Exit(s.Opacity(0)))
-		panel.Label(d.Title).Style(s.Background(Popover), s.BorderWidth(0, 0, 0, 1), s.BorderColor(Ring), popShadow, s.FontSize(14), s.Width(w), s.MaxWidth(s.Percent(94)), s.Height(s.Fill),
-			ui.Animate(enter), s.Enter(s.Opacity(0), s.X(40)), s.Exit(s.Opacity(0), s.X(40)))
-		d.inside(open)
+	p := track(open, w, true)
+	ui.Show(open.Get, func() {
+		ui.Shortcut(0, ui.KeyEscape, func() { open.Set(false) })
+		ui.Overlay(func() {
+			panel := ui.Column().Role(ui.RoleDialog).Label(d.Title).Style(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Background(Popover), s.BorderWidth(0, 0, 0, 1), s.BorderColor(Ring), popShadow, s.FontSize(14), s.Width(w), s.MaxWidth(s.Percent(94)),
+				ui.Animate(enter), s.Enter(s.Opacity(0), s.X(40)), s.Exit(s.Opacity(0), s.X(40)))
+			p.at, p.close = panel, func() { open.Set(false) }
+			panel.Children(func() { d.inside(open).Focus() })
+		})
 	})
+}
+
+// CloseSheet closes the sheet that has the keyboard; false: none has.
+func CloseSheet() bool {
+	for _, p := range slices.Backward(panels.Peek()) {
+		if p.sheet && p.close != nil && p.at.Valid() && ui.Untrack(p.at.FocusWithin) {
+			p.close()
+			return true
+		}
+	}
+	return false
 }
 
 func (d Dialog) guard(open *ui.Signal[bool]) {
@@ -87,7 +105,8 @@ func (d Dialog) guard(open *ui.Signal[bool]) {
 	})
 }
 
-func (d Dialog) inside(open *ui.Signal[bool]) {
+// inside makes what's in it, and returns the button that closes it.
+func (d Dialog) inside(open *ui.Signal[bool]) (shut ui.Element) {
 	ui.Row().Style(Wide, s.NoShrink(true), s.Align(s.Start), s.Gap(8), s.Padding(16, 12, 12, 16)).Children(func() {
 		ui.Column().Style(Grow, s.Gap(6)).Children(func() {
 			if d.Heading != nil {
@@ -111,7 +130,7 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 				ui.Text(d.Description).Style(s.FontSize(14), Muted)
 			}
 		})
-		ui.ButtonBase().Label("Close").Style(btnBase, iconSize[SM], Muted, s.Margin(-4, 0, 0, 0), s.Hover(s.Background(Accent), s.TextColor(s.Palette.Text))).
+		shut = ui.ButtonBase().Label("Close").Style(btnBase, iconSize[SM], Muted, s.Margin(-4, 0, 0, 0), s.Hover(s.Background(Accent), s.TextColor(s.Palette.Text))).
 			OnClick(func() { open.Set(false) }).Children(func() { ui.Icon(icon.X).Style(I16) })
 	})
 	if d.Under != nil {
@@ -129,6 +148,7 @@ func (d Dialog) inside(open *ui.Signal[bool]) {
 	if d.Footer != nil {
 		ui.Row().Style(Row, Wide, s.NoShrink(true), s.Justify(s.End), s.Gap(8), s.Padding(12, 16), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Background(AccentHalf)).Children(d.Footer)
 	}
+	return shut
 }
 
 // Popup shows a panel beside anchor while open is true, under its end.

@@ -43,6 +43,15 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 			return sideBox
 		})).Children(func() {
 			sh.sidebarTop(bar)
+			kit.Tip(ui.ButtonBase().Label("Home").Style(menuItem, s.Justify(s.Start), s.Margin(0, 0, 4, 0), s.Dynamic(func() s.Attr {
+				if a.View.Get().Kind == app.Home {
+					return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
+				}
+				return s.Attr{}
+			})).OnClick(func() { a.Show(app.View{Kind: app.Home}) }).Children(func() {
+				ui.Icon(icon.Home).Style(kit.I16, kit.Muted)
+				ui.Text("Home").Style(kit.One)
+			}), "What needs you, and what happened", a.Keys.Label(keys.ViewHome))
 			kit.Scroll(func() {
 				ui.For(func() []string {
 					var out []string
@@ -85,7 +94,7 @@ func (sh *Shell) sidebarTop(bar ui.Reader[ui.TitleBar]) {
 		}), "Go to the next agent that needs you", a.Keys.Label(keys.Attention))
 	}
 	ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.PaddingRight(36), s.Dynamic(func() s.Attr { return s.PaddingLeft(max(8, bar.Get().Left+4)) })).DragWindow().Children(func() {
-		ui.ButtonBase().Label("Agents").OnClick(func() { a.Show(app.View{Kind: app.Home}) }).Style(s.Radius(4)).Children(func() {
+		ui.ButtonBase().Label("agentyard: Home").OnClick(func() { a.Show(app.View{Kind: app.Home}) }).Style(s.Radius(4)).Children(func() {
 			ui.Text("agentyard").Style(s.FontSize(14), s.FontWeight(s.Semibold), s.LetterSpacing(-0.2), s.SingleLine(true))
 		})
 		ui.Spacer()
@@ -202,10 +211,15 @@ func (sh *Shell) agent(addr string) {
 			return x.Attention
 		case app.Trouble(*x) != "":
 			return app.Trouble(*x)
-		case x.Path != nil:
-			return *x.Path
 		}
-		return x.Address
+		at := x.Address
+		if x.Path != nil {
+			at = *x.Path
+		}
+		if about := app.About(a.Snap.Get(), *x); about != "" {
+			return about + "\n" + at
+		}
+		return at
 	}))
 	// ⌘↓, the launcher and a notification may show one that's out of sight.
 	ui.Watch(func() bool { return a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) }, func(on, _ bool) {

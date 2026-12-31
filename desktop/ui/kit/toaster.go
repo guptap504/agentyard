@@ -16,7 +16,8 @@ import (
 //     past its end while they show, so that its end can be seen (Page,
 //     ListPadding); an editor does anyway.
 //     In a low window they're one line each, of which the newest shows.
-//   - With one open, at the bottom left, no wider than the room beside it.
+//   - With one open, at the bottom left, no wider than the room beside it;
+//     with a sheet, just left of it, as the page there goes on.
 //   - Without room beside it (a narrow window), at the top, over its title:
 //     one line of the newest, all of it once the dialog closes; and a
 //     question, which has buttons of its own and waits in Messages too,
@@ -38,36 +39,43 @@ const (
 type panel struct {
 	width float32
 	sheet bool
+	at    ui.Element // a sheet's, while it's open, and what closes it
+	close func()
+}
+
+// modal is those that take the window over: all but the sheets, which are
+// beside what's on screen.
+func modal(open []*panel) []*panel {
+	return slices.DeleteFunc(slices.Clone(open), func(p *panel) bool { return p.sheet })
 }
 
 // panels are those open, the last on top. The app has one window.
 var panels = ui.NewSignalFunc([]*panel(nil), nil)
 
-// DialogOpen says whether a Dialog or sheet is open. Don't call it in a
-// binding.
-func DialogOpen() bool { return len(panels.Peek()) > 0 }
+// DialogOpen says whether a Dialog is open, which has the window to itself: a
+// sheet hasn't. Don't call it in a binding.
+func DialogOpen() bool { return len(modal(panels.Peek())) > 0 }
 
 // Dialogs is DialogOpen for a binding, which follows it.
-func Dialogs() bool { return len(panels.Get()) > 0 }
+func Dialogs() bool { return len(modal(panels.Get())) > 0 }
 
-// TopDialog tells the Dialog or sheet on top from the others; nil if none is
-// open. Don't call it in a binding.
+// TopDialog tells the Dialog on top from the others; nil if none is open. Don't call it in a binding.
 func TopDialog() any {
-	if open := panels.Peek(); len(open) > 0 {
+	if open := modal(panels.Peek()); len(open) > 0 {
 		return open[len(open)-1]
 	}
 	return nil
 }
 
-// OnDialogs runs fn as the first Dialog or sheet opens and as the last closes.
+// OnDialogs runs fn as the first Dialog opens and as the last closes.
 // Call it in a view.
 func OnDialogs(fn func(open bool)) {
-	ui.Watch(func() bool { return len(panels.Get()) > 0 }, func(open, _ bool) { fn(open) })
+	ui.Watch(Dialogs, func(open, _ bool) { fn(open) })
 }
 
 // track keeps panels as open changes, in the view the dialog is made in.
-func track(open *ui.Signal[bool], width float32, sheet bool) {
-	p := &panel{width, sheet}
+func track(open *ui.Signal[bool], width float32, sheet bool) *panel {
+	p := &panel{width: width, sheet: sheet}
 	set := func(on bool) {
 		if on != slices.Contains(panels.Peek(), p) {
 			left := slices.DeleteFunc(slices.Clone(panels.Peek()), func(x *panel) bool { return x == p })
@@ -79,6 +87,18 @@ func track(open *ui.Signal[bool], width float32, sheet bool) {
 	}
 	ui.Watch(open.Get, func(on, _ bool) { set(on) })
 	ui.OnCleanup(func() { set(false) })
+	return p
+}
+
+// besideSheet is how much of the right edge open sheets take, 0 under a dialog.
+func besideSheet(open []*panel) (w float32) {
+	if len(modal(open)) > 0 {
+		return 0
+	}
+	for _, p := range open {
+		w = max(w, p.width)
+	}
+	return w
 }
 
 // place is where toasts go in a window this wide: the room for them beside
@@ -136,10 +156,19 @@ func foot() (h float32) {
 }
 
 // Page is a Scroll that fills the window's view to its foot: while toasts
-// show, it scrolls on until its end is above them.
+// show, it scrolls on until its end is above them. Beside a sheet it's as wide
+// as the room left, where that is enough for it.
 func Page(fn func()) ui.Element {
-	return Scroll(func() {
-		fn()
+	const least = 360 // what a page needs to be worth reading
+	el := Scroll(nil)
+	size := el.Size()
+	return el.Children(func() {
+		ui.Column().Style(Wide, s.Grow(1), s.Dynamic(func() s.Attr {
+			if w := besideSheet(panels.Get()); size.Get().Width-w >= least {
+				return s.PaddingRight(w)
+			}
+			return s.PaddingRight(0)
+		})).Children(fn)
 		ui.Box().Style(Wide, s.NoShrink(true), s.Dynamic(func() s.Attr { return s.Height(toastRoom()) }))
 	})
 }
@@ -153,7 +182,7 @@ func ListPadding(top, right, bottom, left float32) s.Attr {
 // toastRoom is the height above the page's foot that toasts are over: none
 // under a dialog, where nothing of the page can be pressed. It follows them.
 func toastRoom() float32 {
-	if h := toastHeight.Get(); h > 0 && len(panels.Get()) == 0 {
+	if h := toastHeight.Get(); h > 0 && !Dialogs() {
 		return h + toastEdge
 	}
 	return 0
@@ -223,6 +252,8 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 				return s.Of(s.Width(min(toastLong, size.Get().Width-toastSide)), s.MaxHeight(toastLine), s.Bottom(foot()+toastEdge/2), s.Right(toastEdge))
 			case len(open) == 0:
 				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height*0.45), s.Bottom(foot()+toastEdge), s.Right(toastEdge))
+			case beside && len(modal(open)) == 0:
+				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height*0.45), s.Bottom(foot()+toastEdge), s.Right(besideSheet(open)+toastEdge))
 			case beside:
 				return s.Of(s.Width(w), s.MaxHeight(size.Get().Height-2*toastEdge), s.Bottom(toastEdge), s.Left(toastEdge))
 			}

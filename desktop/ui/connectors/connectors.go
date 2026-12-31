@@ -5,6 +5,7 @@
 package connectors
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -31,7 +32,7 @@ func New(a *app.App) app.Feature {
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
 	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins(v.now.Swap(false)) })
-	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing)},
+	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.at)},
 		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
 			out := []app.Command{{ID: "connectors", Group: "agentyard", Title: "Connectors", Words: "services mail gmail github issues sign in mcp tools integrations", Icon: icon.Plug, Run: v.open},
@@ -59,6 +60,17 @@ func New(a *app.App) app.Feature {
 				})
 			})
 		},
+		Problems: func() (out []app.Note) {
+			for _, x := range v.all.Value.Get().All {
+				if st := state(x); st[0] == "warn" {
+					out = append(out, app.Note{ID: "connector:" + x.ID, Icon: icon.Plug, Title: kit.Visible(x.Called) + ": " + strings.ToLower(st[1][:1]) + st[1][1:], Detail: kit.Calm(cmp.Or(x.Broken, x.Error, x.Trouble)), Action: "Open", Run: func() {
+						v.open()
+						v.show(x.ID)
+					}})
+				}
+			}
+			return out
+		},
 		Unsaved: v.unsavedFiles,
 		Quit:    v.quit,
 	}
@@ -66,7 +78,7 @@ func New(a *app.App) app.Feature {
 
 type view struct {
 	a       *app.App
-	at      *ui.Signal[string]                // the ID of the one that's open
+	at      *ui.Signal[string]                // the ID of the one that's open, in the sheet
 	adding  *ui.Signal[*core.ConnectorScript] // a script to look at before it's added
 	naming  *ui.Signal[bool]                  // a new one's name is asked for
 	name    *ui.Signal[string]
@@ -148,6 +160,7 @@ func (v *view) body() {
 			v.plugins.Reload()
 			return
 		}
+		v.at.Set("")
 		v.letting.Err.Set("")
 		v.add.Err.Set("")
 		v.find.Set("")
@@ -172,7 +185,12 @@ func (v *view) body() {
 			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
 				ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
 					ui.Text(whatTheyDo).Style(kit.Small)
-					kit.ErrorBox(func() string { return v.add.Err.Get() + v.letting.Err.Get() })
+					kit.ErrorBox(func() string {
+						if v.at.Get() != "" {
+							return v.add.Err.Get() // the sheet has the other
+						}
+						return v.add.Err.Get() + v.letting.Err.Get()
+					})
 					v.list()
 					v.scripts()
 				})
@@ -184,6 +202,12 @@ func (v *view) body() {
 // overlay is the dialogs: a script to look at before it's added, the name of
 // a new one, and a connector's.
 func (v *view) overlay() {
+	// Home says which want something.
+	ui.Watch(func() bool { return v.a.View.Get().Kind == app.Home && v.a.Snap.Get().Daemon != nil }, func(on, _ bool) {
+		if on {
+			v.all.Reload()
+		}
+	})
 	shown := kit.Bind(func() bool { return v.adding.Get() != nil }, func(on bool) {
 		if !on {
 			v.adding.Set(nil)
@@ -330,6 +354,7 @@ func (v *view) overlay() {
 			kit.BusyButton(kit.Default, kit.MD, nil, word, v.call.Busy, done).Disabled(func() bool { return v.call.Busy.Get() || strings.TrimSpace(v.called.Get()) == "" })
 		},
 	}.Show(asked)
+	v.sheet()
 	v.serverDialog()
 	v.agentsDialog()
 }
@@ -341,7 +366,7 @@ func (v *view) callField(hint string, done func()) {
 	})
 }
 
-// show opens a connector's row, once it's there, and scrolls to it.
+// show opens a connector, once it's there, and scrolls to its row.
 func (v *view) show(id string) {
 	v.at.Set(id)
 	v.goTo = id
@@ -460,79 +485,47 @@ func (v *view) peekPlugin(name string) core.ConnectorPlugin {
 	return core.ConnectorPlugin{}
 }
 
-// one is a connector: a row, which opens and closes all of it under that.
+// one is a connector's row, which opens it in a sheet beside the list.
 func (v *view) one(x core.Connector) {
 	id := x.ID
-	isOpen := kit.Bind(func() bool { return v.at.Get() == id }, func(on bool) {
-		if on {
-			v.at.Set(id)
-		} else if v.at.Peek() == id {
-			v.at.Set("")
-		}
-	})
-	row := ui.Column().Role(ui.RoleGroup).Label(x.Called).Style(kit.Wide, s.NoShrink(true), s.Dynamic(func() s.Attr {
+	row := ui.Row().Role(ui.RoleGroup).Label(x.Called).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 12, 0, 0), s.Gap(4), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
+		look := s.Of(s.BorderWidth(0))
 		if all := v.all.Value.Get().All; len(all) > 0 && all[0].ID != id {
-			return s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+			look = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 		}
-		return s.Of()
+		if v.at.Get() == id {
+			look = s.Of(look, s.Background(kit.Accent))
+		}
+		return look
 	})).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Padding(0, 12, 0, 0), s.Gap(4), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
-			ui.CollapsibleBase(isOpen).Trigger.Label(x.Called).Style(kit.Row, kit.Grow, s.Gap(12), s.Padding(14, 8, 14, 16)).Children(func() {
-				ui.DynamicOn(isOpen.Get, func(on bool) {
-					ic := icon.ChevronRight
-					if on {
-						ic = icon.ChevronDown
-					}
-					ui.Icon(ic).Style(kit.I16, kit.Muted)
+		ui.ButtonBase().Label(x.Called).Expanded(func() bool { return v.at.Get() == id }).OnClick(func() {
+			if v.at.Peek() == id {
+				v.at.Set("")
+			} else {
+				v.at.Set(id)
+			}
+		}).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Gap(12), s.Padding(14, 8, 14, 16)).Children(func() {
+			ui.Column().Style(kit.Grow, s.Gap(2), s.Align(s.Start)).Children(func() {
+				ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+					ui.Text(kit.Visible(x.Called)).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.One)
+					v.badge(id)
 				})
-				ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
-					ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
-						ui.Text(kit.Visible(x.Called)).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.One)
-						ui.DynamicOn(of(v, id, state), func(st [2]string) {
-							if st[1] != "" {
-								kit.Badge(tones[st[0]], st[1])
-							}
-						})
-					})
-					about := kit.Visible(x.About)
-					if x.Broken != "" {
-						about = x.Broken
-					}
-					if about == "" && x.MCP != "" {
-						about = "The MCP server " + strings.Join(x.Hosts, "")
-					}
-					if x.Title != x.Called {
-						about = strings.TrimSuffix(kit.Visible(x.Title)+" · "+about, " · ")
-					}
-					ui.Text(about).Style(kit.Small)
-				})
+				ui.Text(about(x)).Style(kit.Small, s.TextAlign(s.Start))
 			})
-			kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+x.Called, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
-				return []kit.MenuItem{
-					{Text: "Rename…", Run: func() {
-						v.called.Set(x.Called)
-						v.calling.Set(&calling{id: id, was: x.Called})
-					}},
-					{Text: "Add another " + x.Title + "…", Disabled: x.Broken != "", Run: func() { v.another(x.Name, x.Title) }},
-					{Text: "Edit the plugin", Run: func() { v.edit(x.Name) }},
-					{},
-					{Text: "Remove…", Danger: true, Run: func() { v.remove(x) }},
-				}
-			}))
+			ui.Icon(icon.ChevronRight).Style(kit.I16, kit.Muted)
 		})
-		ui.Show(isOpen.Get, func() {
-			ui.Column().Style(kit.Wide, s.Gap(16), s.Padding(4, 16, 18, 44)).Children(func() {
-				if x.Broken != "" {
-					ui.Text("Agents can't use it until its plugin's script is right. Edit shows where the mistake is.").Style(kit.Small)
-					kit.Button(kit.Outline, kit.SM, icon.PencilLine, "Edit the plugin", func() { v.edit(x.Name) })
-					return
-				}
-				v.steps(x)
-				v.signIn(id)
-				v.agents(id)
-				v.does(x)
-			})
-		})
+		kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+x.Called, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
+			return []kit.MenuItem{
+				{Text: "Rename…", Run: func() {
+					v.called.Set(x.Called)
+					v.calling.Set(&calling{id: id, was: x.Called})
+				}},
+				{Text: "Add another " + x.Title + "…", Disabled: x.Broken != "", Run: func() { v.another(x.Name, x.Title) }},
+				{Text: "Edit the plugin", Run: func() { v.edit(x.Name) }},
+				{},
+				{Text: "Remove…", Danger: true, Run: func() { v.remove(x) }},
+			}
+		}))
 	})
 	if v.goTo == id {
 		v.goTo = ""
@@ -542,6 +535,86 @@ func (v *view) one(x core.Connector) {
 			}
 		})
 	}
+}
+
+// badge is how the connector id's sign-in is.
+func (v *view) badge(id string) {
+	ui.DynamicOn(of(v, id, state), func(st [2]string) {
+		if st[1] != "" {
+			kit.Badge(tones[st[0]], st[1]).Style(s.NoShrink(true))
+		}
+	})
+}
+
+// about is what a connector is, in a line.
+func about(x core.Connector) string {
+	t := kit.Visible(x.About)
+	if x.Broken != "" {
+		t = x.Broken
+	}
+	if t == "" && x.MCP != "" {
+		t = "The MCP server " + strings.Join(x.Hosts, "")
+	}
+	if x.Title != x.Called {
+		t = strings.TrimSuffix(kit.Visible(x.Title)+" · "+t, " · ")
+	}
+	return t
+}
+
+// sheet is all of the connector that's open, beside the list: how it's set up
+// and signed in to, who may use it, and what it can do.
+func (v *view) sheet() {
+	// By its script: made again when that's another; what else changes, it
+	// follows. It keeps the last one as it closes, for its way out.
+	type row struct{ id, called, broken, script string }
+	var last row
+	now := ui.NewMemo(func() row {
+		if x := v.got(v.at.Get()); x.ID != "" {
+			b, _ := json.Marshal(x.Connector)
+			last = row{x.ID, x.Called, x.Broken, string(b)}
+		}
+		return last
+	})
+	open := kit.Bind(func() bool {
+		return v.at.Get() != "" && v.onScreen() && v.editing.Get() == "" && v.got(v.at.Get()).ID != ""
+	}, func(on bool) {
+		if !on {
+			v.at.Set("")
+		}
+	})
+	of := func(fn func(core.Connector)) func() {
+		return func() {
+			ui.DynamicOn(now.Get, func(r row) {
+				if x := v.peek(r.id); x.ID != "" {
+					fn(x)
+				}
+			})
+		}
+	}
+	kit.Dialog{Title: "Connector", Width: 560,
+		Heading: of(func(x core.Connector) {
+			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+				ui.Icon(icon.Plug).Style(kit.I16, kit.Muted)
+				ui.Text(kit.Visible(x.Called)).Role(ui.RoleHeading).Style(s.FontSize(16), s.FontWeight(s.Medium), kit.One)
+				v.badge(x.ID)
+			})
+			ui.Text(about(x)).Style(s.FontSize(14), kit.Muted)
+		}),
+		Body: of(func(x core.Connector) {
+			ui.Column().Style(kit.Wide, s.Gap(20)).Children(func() {
+				kit.ErrorBox(v.letting.Err.Get)
+				if x.Broken != "" {
+					ui.Text("Agents can't use it until its plugin's script is right. Edit shows where the mistake is.").Style(kit.Small)
+					kit.Button(kit.Outline, kit.SM, icon.PencilLine, "Edit the plugin", func() { v.edit(x.Name) }).Style(s.AlignSelf(s.Start))
+					return
+				}
+				v.steps(x)
+				v.signIn(x.ID)
+				v.agents(x.ID)
+				v.does(x)
+			})
+		}),
+	}.Sheet(open)
 }
 
 var tones = map[string]kit.Tone{"ok": kit.Good, "warn": kit.Warn, "": kit.Neutral}
@@ -569,7 +642,12 @@ func (v *view) remove(x core.Connector) {
 	if x.Sign.Kind != lua.SignNone && x.Broken == "" {
 		body = "Your sign-in for it is deleted here. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector(x.ID) }, func() { delete(v.signing, x.ID) })
+	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector(x.ID) }, func() {
+		delete(v.signing, x.ID)
+		if v.at.Peek() == x.ID {
+			v.at.Set("")
+		}
+	})
 }
 
 func (v *view) removePlugin(x core.ConnectorPlugin) {

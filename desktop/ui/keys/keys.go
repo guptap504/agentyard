@@ -39,6 +39,7 @@ const (
 	Back          Action = "back"
 	ToggleSidebar Action = "toggle-sidebar"
 	AddProject    Action = "add-project"
+	ViewHome      Action = "view-home"
 	ViewMessages  Action = "view-messages"
 	ViewResults   Action = "view-results"
 	TextLarger    Action = "text-larger"
@@ -102,6 +103,7 @@ var table = func() []chord {
 		{Find, false, ui.KeyF, "F", "F"},
 		{ToggleSidebar, false, ui.KeyB, "B", "B"},
 		{AddProject, false, ui.KeyN, "N", "N"},
+		{ViewHome, true, ui.KeyH, "H", "H"},
 		{ViewResults, true, ui.KeyD, "D", "D"},
 		{ViewMessages, true, ui.KeyM, "M", "M"},
 	}
@@ -392,9 +394,10 @@ func (m Map) Sheet() []Group {
 			{nil, "The canvas opens by itself when the agent draws on it"},
 		}},
 		{Title: "The app", Items: []Item{
+			{k(ViewHome), "Home: what needs you, and what happened"},
 			{k(ViewResults), "Results: what your agents published"},
 			{k(ViewMessages), "Messages"},
-			{nil, "The key of either again goes back to Agents"},
+			{nil, "The key of Results or Messages again goes to Home, and that of Home back to where you were"},
 			{k(Back), "Back to the agent or page you were on before (not between an agent's tabs)"},
 			{k(ToggleSidebar), "Show or hide the sidebar"},
 			{k(TextLarger, TextSmaller, TextUsual), "Text in the terminals and the editor: larger, smaller, the usual size (on the canvas, zoom)"},

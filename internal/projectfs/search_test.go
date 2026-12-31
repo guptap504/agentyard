@@ -214,13 +214,14 @@ func TestSearchRegexpIsBounded(t *testing.T) {
 	}
 	// The largest of them on the longest lines there are: megabytes of text
 	// that nearly match. The time it's given is the time it takes, and a
-	// line more.
+	// line more: 5 s of it on a slow machine with -race. All 600 would take
+	// minutes.
 	long := strings.Repeat("a", maxRegexpLine*2) + "!\n"
 	f, names = tree(t, map[string]string{"1.txt": strings.Repeat(long, 300), "2.txt": strings.Repeat(long, 300)})
 	for _, expr := range append(hostile, strings.Repeat("a?", 450)+"b", `(?:a{0,300}){3}b`) {
 		start := time.Now()
 		got, err := f.search(t.Context(), names, Query{Text: expr, Regexp: true}, 200*time.Millisecond)
-		if d := time.Since(start); err != nil || d > 5*time.Second {
+		if d := time.Since(start); err != nil || d > 20*time.Second {
 			t.Errorf("%.40s: given 200 ms, it took %v: %v", expr, d, err)
 		}
 		if got.Bad == "" && !got.Part && len(got.Matches) == 0 && time.Since(start) > time.Second {

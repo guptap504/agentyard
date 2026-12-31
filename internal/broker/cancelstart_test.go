@@ -185,6 +185,54 @@ func TestStopThenStartWhileStarting(t *testing.T) {
 	}
 }
 
+// What's asked last counts, also between the end of a cancelled start and what
+// was asked while it ran: a start there isn't undone by the stop before it.
+func TestAskedAsACancelledStartEnds(t *testing.T) {
+	stop, up := (*Broker).Stop, (*Broker).Up
+	restart := (*Broker).Restart
+	for _, c := range []struct {
+		name        string
+		first, then func(*Broker, string) error
+		launches    int
+	}{
+		{"a start after a stop", stop, up, 1},
+		{"a restart after a stop", stop, restart, 1},
+		{"a stop after a restart", restart, stop, 0},
+		{"a stop after a stop", stop, stop, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.b.beforeAfterCancel = func() {
+				h.b.beforeAfterCancel = nil
+				if err := c.then(h.b, "backend"); err != nil {
+					t.Error(err)
+				}
+			}
+			release, over := building(h, func() {
+				if err := h.b.Up("backend"); err != nil {
+					t.Fatal(err)
+				}
+			}, false)
+			defer release()
+			if err := c.first(h.b, "backend"); err != nil {
+				t.Fatal(err)
+			}
+			wait(t, over)
+			h.advance(5 * time.Minute)
+			want := state.Stopped
+			if c.launches > 0 {
+				want = state.Idle
+			}
+			if st := h.state("backend"); st != want {
+				t.Errorf("it's %s, not %s", st, want)
+			}
+			if n := h.launchesOf("backend-agent"); n != c.launches {
+				t.Errorf("launched %d times, not %d", n, c.launches)
+			}
+		})
+	}
+}
+
 // A start that wins the race (its last step ends as the stop comes) is
 // stopped as soon as it's up: its window closes and its VM stops.
 func TestStopAfterAStartWonTheRace(t *testing.T) {

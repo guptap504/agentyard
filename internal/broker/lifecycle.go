@@ -272,7 +272,10 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 //
 // A spec it couldn't start from (a .agentyard.yaml that can't be read)
 // stops nothing: the agent stays as it is, and the error says why.
-func (b *Broker) Restart(addr string) error {
+func (b *Broker) Restart(addr string) error { return b.restartIf(addr, nil) }
+
+// restartIf is Restart, if ok (called with the lock held) still says so.
+func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
 	b.mu.Lock()
 	if a := b.agents[addr]; a != nil && !a.removed && b.workerRefusal(a) == nil {
 		b.mu.Unlock()
@@ -293,6 +296,10 @@ func (b *Broker) Restart(addr string) error {
 	if a.removed {
 		b.mu.Unlock()
 		return notStartedAgain(addr)
+	}
+	if ok != nil && !ok(a) {
+		b.mu.Unlock()
+		return nil
 	}
 	if b.cancelStart(a, cancelRestart) {
 		return nil // the start ends, then afterCancel restarts it
@@ -666,21 +673,45 @@ func (b *Broker) cancelledStart(a *agent, d *delivery, rep *progress.Reporter, t
 // afterCancel does what was asked while the agent was starting, once that
 // start has ended (cancelled, or up just before the cancel came): stop it
 // (its window, VM and session go, and its open tasks fail back as for any
-// stop), restart it, or start it. Called without the lock.
-func (b *Broker) afterCancel(addr, then string) {
-	var err error
-	switch then {
-	case cancelRestart:
-		err = b.Restart(addr)
-	case cancelUp:
-		err = b.Up(addr)
-	default:
-		err = b.stopAs(addr, then)
-	}
-	if err != nil {
+// stop), restart it, or start it. What's asked last counts, until the moment
+// it's done: a start right after a stop isn't undone by that stop. Called
+// without the lock.
+func (b *Broker) afterCancel(a *agent) {
+	addr := a.addr
+	for {
+		if b.beforeAfterCancel != nil {
+			b.beforeAfterCancel()
+		}
 		b.mu.Lock()
-		b.audit(audit.Entry{Kind: "spawn_cancel_failed", Agent: addr, Detail: map[string]any{"then": then, "error": err.Error()}})
+		then := a.cancelSpawn
+		if then == "" || b.agents[addr] != a {
+			a.cancelSpawn, a.spawnCancel = "", nil
+			b.mu.Unlock()
+			return
+		}
 		b.mu.Unlock()
-		progress.NewReporter(b.sink(), addr, progress.OpStop, b.clk.Now).Warn(progress.StepStop, "after its cancelled start: "+err.Error(), nil)
+		take := func(x *agent) bool {
+			if x != a || a.cancelSpawn != then {
+				return false // something else was asked: look again
+			}
+			a.cancelSpawn, a.spawnCancel = "", nil
+			return true
+		}
+		var err error
+		switch then {
+		case cancelRestart:
+			err = b.restartIf(addr, take)
+		case cancelUp:
+			err = b.upIf(addr, progress.OpUp, take)
+		default:
+			err = b.stopIf(addr, then, take)
+		}
+		if err != nil {
+			b.mu.Lock()
+			take(a) // refused before it was taken: not again
+			b.audit(audit.Entry{Kind: "spawn_cancel_failed", Agent: addr, Detail: map[string]any{"then": then, "error": err.Error()}})
+			b.mu.Unlock()
+			progress.NewReporter(b.sink(), addr, progress.OpStop, b.clk.Now).Warn(progress.StepStop, "after its cancelled start: "+err.Error(), nil)
+		}
 	}
 }

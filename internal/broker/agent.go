@@ -69,8 +69,9 @@ type agent struct {
 	spawns   int // starts begun since the broker started
 	// spawnCancel cancels the start in progress (nil when none, and in
 	// Restart's own stop phase). cancelSpawn is what a person asked for
-	// meanwhile, done once the start has ended: a stop's how ("user",
-	// "down", …), cancelRestart or cancelUp.
+	// meanwhile, the last of it, done once the start has ended
+	// (afterCancel, which clears both): a stop's how ("user", "down", …),
+	// cancelRestart or cancelUp.
 	spawnCancel context.CancelFunc
 	cancelSpawn string
 

@@ -28,7 +28,10 @@ func (b *Broker) Up(addr string) error { return b.UpFor(addr, progress.OpUp) }
 
 // UpFor is Up, reporting its progress under op (`agentyard open` starts a
 // stopped agent too).
-func (b *Broker) UpFor(addr string, op progress.Op) error {
+func (b *Broker) UpFor(addr string, op progress.Op) error { return b.upIf(addr, op, nil) }
+
+// upIf is UpFor, if ok (called with the lock held) still says so.
+func (b *Broker) upIf(addr string, op progress.Op, ok func(*agent) bool) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a := b.agents[addr]
@@ -40,6 +43,9 @@ func (b *Broker) UpFor(addr string, op progress.Op) error {
 	}
 	if err := b.workerRefusal(a); err != nil {
 		return err
+	}
+	if ok != nil && !ok(a) {
+		return nil
 	}
 	a.stoppedByUser, a.ended = false, false
 	if a.spawnCancel != nil && a.cancelSpawn != "" && a.cancelSpawn != cancelRestart {
@@ -124,13 +130,15 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	var then string
 	defer func() {
 		if then != "" {
-			b.afterCancel(a.addr, then)
+			b.afterCancel(a)
 		}
 	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	a.spawning, a.spawnCancel = false, nil
-	then, a.cancelSpawn = a.cancelSpawn, ""
+	a.spawning = false
+	if then = a.cancelSpawn; then == "" {
+		a.spawnCancel = nil // else afterCancel's: what's asked until then still counts
+	}
 	now := b.clk.Now()
 	if err != nil && then != "" {
 		b.cancelledStart(a, d, rep, then)

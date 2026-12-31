@@ -706,7 +706,15 @@ func Serve(ctx context.Context, ln net.Listener, d Daemon) {
 func serveConn(ctx context.Context, c net.Conn, d Daemon) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	go func() { <-ctx.Done(); c.Close() }()
+	go func() {
+		<-ctx.Done()
+		// Its end first: on Windows a client was once left waiting for more
+		// after a Close alone.
+		if x, ok := c.(interface{ CloseWrite() error }); ok {
+			_ = x.CloseWrite()
+		}
+		c.Close()
+	}()
 	r, w := wire.NewReader(c), wire.NewWriter(c)
 	for {
 		m, err := r.Next()

@@ -223,7 +223,10 @@ type Broker struct {
 	ctx context.Context // ends at Close; driver calls use it
 	// helloWait is the constant's, less in a test.
 	helloWait time.Duration
-	cur       atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
+	// beforeAfterCancel, in a test, is what comes between a start's end and
+	// what was asked while it ran.
+	beforeAfterCancel func()
+	cur               atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
 	results *results.Store // what agents published; it has its own lock
 

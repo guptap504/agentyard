@@ -458,7 +458,13 @@ func TestEventsLeaveNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 		stop()
-		for range c {
+		late := time.After(30 * time.Second)
+		for open := true; open; {
+			select {
+			case _, open = <-c:
+			case <-late:
+				t.Fatal("the daemon ended, and its events haven't")
+			}
 		}
 		<-served
 	}

@@ -226,7 +226,7 @@ func (sh *Shell) foot() {
 	a := sh.a
 	ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
 		if why != "" {
-			kit.FootLine(icon.Coffee, "Keeping this computer awake", why+". The display may still turn off.", func() { a.Settings.Set(true) })
+			kit.FootLine(icon.Coffee, "Keeping this computer awake", why+". The screen stays on too.", func() { a.Settings.Set(true) })
 		}
 	})
 	ui.DynamicOn(func() string {

@@ -103,7 +103,7 @@ func (system) OnWake(fn func()) (off func()) {
 	return func() { a(); b() }
 }
 
-func (system) KeepAwake(reason string) (release func()) { return mygo.Power.KeepAwake(reason, false) }
+func (system) KeepAwake(reason string) (release func()) { return mygo.Power.KeepAwake(reason, true) }
 
 func (system) WatchFolder(ctx context.Context, dir string, changed func()) error {
 	w, err := mygo.WatchFiles(ctx, dir, mygo.FileWatchOptions{Recursive: true, HintsOnly: true, Debounce: 150 * time.Millisecond, MaxDelay: time.Second, Ignore: bulky})

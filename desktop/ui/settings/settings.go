@@ -42,9 +42,9 @@ func body(a *app.App) {
 		kit.Switch(kit.Bind(a.TermDark.Get, a.SetTermDark), "Dark terminal in light mode", "")
 	})
 	lid := a.Core.HasLid()
-	awake := "So that agents go on while you're away. The display may still turn off, and closing the lid can still put the computer to sleep."
+	awake := "So that agents go on while you're away. The screen stays on too, so it doesn't lock by itself. Closing the lid can still put the computer to sleep."
 	if lid {
-		awake = "So that agents go on while you're away. The display may still turn off."
+		awake = "So that agents go on while you're away. The screen stays on too, so it doesn't lock by itself."
 	}
 	section(a, icon.Coffee, "Keep this computer awake", awake, func() {
 		mode := kit.Bind(func() string { return string(a.Awake.Get().Mode) }, func(m string) { a.Core.SetKeepAwake(core.KeepAwake(m)) })

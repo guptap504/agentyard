@@ -55,8 +55,8 @@ type System interface {
 	// OnWake runs fn, on any goroutine, when the machine woke or its network
 	// came back: a hint to look at everything again now.
 	OnWake(fn func()) (off func())
-	// KeepAwake keeps the computer from sleeping by itself until release;
-	// the display may turn off. The system shows people the reason. Only
+	// KeepAwake keeps the computer from sleeping by itself until release,
+	// and its display from turning off, which would lock it. The system shows people the reason. Only
 	// core's awake.go uses it.
 	KeepAwake(reason string) (release func())
 	// HasLid reports whether this computer has a lid and KeepAwakeClosed

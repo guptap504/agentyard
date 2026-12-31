@@ -11,7 +11,7 @@ import (
 )
 
 // KeepAwake is when the app keeps this computer from going to sleep by
-// itself. The display may still turn off, and closing the lid puts it to
+// itself, or its display from turning off. Closing the lid puts it to
 // sleep unless the user chose otherwise (SetKeepAwakeClosed).
 type KeepAwake string
 

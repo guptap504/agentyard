@@ -28,15 +28,17 @@ const (
 	Write Access = "write" // all of it
 )
 
-// Set is this machine's connectors: the scripts in <home>/connectors.
+// Set is this machine's plugins, the scripts in <home>/connectors, and the
+// connectors the user made of them.
 type Set struct {
 	home   string
 	client *http.Client
 
 	renew    sync.Mutex // held while a sign-in is renewed, before mu
+	making   sync.Mutex // held while the list of connectors is changed, before mu
 	mu       sync.Mutex
-	fetching sync.Mutex // held while the list of plugins is got
-	signing  map[string]*signing
+	fetching sync.Mutex            // held while the list of plugins is got
+	signing  map[string]*signing   // by the connector's ID
 	parsed   map[string]*Connector // by the hash of the source
 	offered  map[string]string     // the hash of each plugin the user was shown, by name
 }
@@ -46,21 +48,9 @@ func Open(home string) *Set {
 	return &Set{home: home, client: &http.Client{}, signing: map[string]*signing{}, parsed: map[string]*Connector{}, offered: map[string]string{}}
 }
 
-// Info is a connector as the user sees it.
-type Info struct {
-	Connector
-	Origin
-	Broken  string            `json:"broken,omitempty"`  // why it can't be used; then only Name is known
-	Signed  bool              `json:"signed,omitempty"`  // or it needs no sign-in
-	App     bool              `json:"app,omitempty"`     // the client ID is known from the last time
-	Signing bool              `json:"signing,omitempty"` // it waits for the user's browser
-	Error   string            `json:"error,omitempty"`   // why the last sign-in failed, or ended
-	Access  map[string]Access `json:"access,omitempty"`  // by agent
-}
-
 func (s *Set) dir() string { return filepath.Join(s.home, "connectors") }
 
-func errNone(name string) error { return fmt.Errorf("there's no connector %q", name) }
+func errNone(name string) error { return fmt.Errorf("there's no plugin %q", name) }
 
 // parse is Load, once for each script.
 func (s *Set) parse(source string) (*Connector, error) {
@@ -102,10 +92,10 @@ func (s *Set) get(name string) (*Connector, error) {
 	}
 	c, err := s.parse(src)
 	if err != nil {
-		return nil, fmt.Errorf("the connector %s can't be used: %v", name, err)
+		return nil, fmt.Errorf("the plugin %s can't be used: %v", name, err)
 	}
 	if c.Name != name {
-		return nil, fmt.Errorf("the connector in %s.lua calls itself %s", name, c.Name)
+		return nil, fmt.Errorf("the plugin in %s.lua calls itself %s", name, c.Name)
 	}
 	return c, nil
 }
@@ -121,42 +111,6 @@ func (s *Set) names() []string {
 	return out
 }
 
-// List is all of them.
-func (s *Set) List() ([]Info, error) {
-	all, err := s.access()
-	if err != nil {
-		return nil, err
-	}
-	out, origin := []Info{}, s.origins()
-	for _, name := range s.names() {
-		i := Info{Access: all[name]}
-		if src, err := s.source(name); err == nil {
-			i.Origin = origin(name, src)
-		}
-		c, err := s.get(name)
-		if err != nil {
-			i.Name, i.Title, i.Broken = name, name, err.Error()
-			out = append(out, i)
-			continue
-		}
-		i.Connector = *c
-		s.mu.Lock()
-		h := s.held(c)
-		i.Signed, i.App = c.Sign.Kind == SignNone || h.in(), h.ClientID != ""
-		if h.Ended {
-			i.Error = c.Title + " ended the sign-in. Sign in again."
-		}
-		if at := s.signing[name]; at != nil {
-			if i.Signing = at.busy; at.err != "" && !i.Signed {
-				i.Error = at.err
-			}
-		}
-		s.mu.Unlock()
-		out = append(out, i)
-	}
-	return out, nil
-}
-
 // Review reads a script the user might add, and says whether it would replace
 // one.
 func (s *Set) Review(source string) (c *Connector, replaces bool, err error) {
@@ -166,34 +120,35 @@ func (s *Set) Review(source string) (c *Connector, replaces bool, err error) {
 	return c, s.exists(c.Name), nil
 }
 
-// Add adds one, or replaces the one of its name. A
-// plugin is known by its text.
-func (s *Set) Add(source string) (*Connector, error) {
-	c, _, err := s.Review(source)
-	if err != nil {
-		return nil, err
+// Add adds a plugin, or replaces the one of its name for every connector made
+// of it; and with a name makes a connector of it, whose ID it gives. One that
+// others share is known by its text.
+func (s *Set) Add(source, name string) (c *Connector, id string, err error) {
+	if c, _, err = s.Review(source); err != nil {
+		return nil, "", err
+	}
+	if name != "" { // before anything is written
+		all, err := s.made()
+		if err == nil {
+			_, err = freeName(all, "", name)
+		}
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	if err := s.changeMade(nil); err != nil {
+		return nil, "", err
 	}
 	if err := s.write(c.Name, source); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return c, s.noteAdded(c.Name, source)
-}
-
-// Remove removes one, its sign-in and who had it.
-func (s *Set) Remove(name string) error {
-	if _, err := s.source(name); err != nil {
-		return err
+	if err := s.noteAdded(c.Name, source); err != nil {
+		return nil, "", err
 	}
-	if err := s.SignOut(name); err != nil {
-		return err
+	if name != "" {
+		id, err = s.Make(c.Name, name)
 	}
-	if err := s.changeAccess(func(all map[string]map[string]Access) { delete(all, name) }); err != nil {
-		return err
-	}
-	if err := os.Remove(s.file(name)); err != nil {
-		return err
-	}
-	return s.note(name, taken{})
+	return c, id, err
 }
 
 // ---- who may use them
@@ -235,22 +190,22 @@ func (s *Set) changeAccess(fn func(map[string]map[string]Access)) error {
 }
 
 // SetAccess is what the user lets an agent do with a connector.
-func (s *Set) SetAccess(name, agent string, a Access) error {
+func (s *Set) SetAccess(id, agent string, a Access) error {
 	if !slices.Contains([]Access{None, Read, Ask, Write}, a) {
 		return fmt.Errorf("%q is no access: read, ask or write", a)
 	}
-	if _, err := s.source(name); err != nil {
+	if _, err := s.find(id); err != nil {
 		return err
 	}
 	return s.changeAccess(func(all map[string]map[string]Access) {
 		if a == None {
-			delete(all[name], agent)
+			delete(all[id], agent)
 			return
 		}
-		if all[name] == nil {
-			all[name] = map[string]Access{}
+		if all[id] == nil {
+			all[id] = map[string]Access{}
 		}
-		all[name][agent] = a
+		all[id][agent] = a
 	})
 }
 
@@ -284,7 +239,8 @@ func (s *Set) Keep(here func(agent string) bool) error {
 
 // Usable is a connector as an agent sees it: only the tools it may use.
 type Usable struct {
-	Connector string       `json:"connector"`
+	Connector string       `json:"connector"`         // the user's name for it
+	Service   string       `json:"service,omitempty"` // what it is, if that's another
 	About     string       `json:"about,omitempty"`
 	Tools     []UsableTool `json:"tools"`
 	Note      string       `json:"note,omitempty"`
@@ -311,7 +267,10 @@ func (s *Set) For(agent string) ([]Usable, error) {
 		if a == None || i.Broken != "" {
 			continue
 		}
-		u := Usable{Connector: i.Name, About: i.About, Tools: []UsableTool{}}
+		u := Usable{Connector: i.Called, About: i.About, Tools: []UsableTool{}}
+		if i.Called != i.Title {
+			u.Service = i.Title
+		}
 		if !i.Signed {
 			u.Note = "The user isn't signed in to it now, so it can't be used: they can sign in in agentyard, Connectors."
 		} else if a == Read && slices.ContainsFunc(i.Tools, func(t Tool) bool { return t.Write }) {
@@ -335,8 +294,10 @@ type Call struct {
 	// Script is what it was checked against: what the user said yes to is
 	// that one's.
 	Script string `json:"script,omitempty"`
+	// ID is the connector's that it was checked for.
+	ID string `json:"id,omitempty"`
 
-	Title string `json:"-"` // the connector's
+	Title string `json:"-"` // the connector's, for the user
 	About string `json:"-"` // what the tool does, its first line
 	Shown string `json:"-"` // its input, for the user
 	Write bool   `json:"-"`
@@ -350,15 +311,11 @@ type Call struct {
 // May is whether agent may make a call, now. With a Script it's one the
 // user said yes to, which still needs that they'd be asked, or not even that.
 func (s *Set) May(agent string, call Call) (Call, error) {
-	all, err := s.access()
+	m, a, err := s.theirs(agent, call)
 	if err != nil {
 		return call, err
 	}
-	a := all[call.Connector][agent]
-	if a == None {
-		return call, fmt.Errorf("you have no connector %q: connector_list shows those the user gave you", call.Connector)
-	}
-	c, err := s.get(call.Connector)
+	c, err := s.get(m.Plugin)
 	if err != nil {
 		return call, err
 	}
@@ -368,10 +325,10 @@ func (s *Set) May(agent string, call Call) (Call, error) {
 		for i, t := range c.Tools {
 			names[i] = t.Name
 		}
-		return call, fmt.Errorf("%s has no tool %q: it has %s", c.Name, call.Tool, strings.Join(names, ", "))
+		return call, fmt.Errorf("%s has no tool %q: it has %s", m.Name, call.Tool, strings.Join(names, ", "))
 	}
 	if t.Write && a == Read {
-		return call, fmt.Errorf("the user lets you only read with %s, and %s changes something. Don't do it another way: tell them, if it's needed. They can allow it in agentyard, Connectors", c.Title, t.Name)
+		return call, fmt.Errorf("the user lets you only read with %s, and %s changes something. Don't do it another way: tell them, if it's needed. They can allow it in agentyard, Connectors", called(m.Name, c.Title), t.Name)
 	}
 	in, err := t.arguments(call.Input)
 	if err != nil {
@@ -379,9 +336,10 @@ func (s *Set) May(agent string, call Call) (Call, error) {
 	}
 	script := hash(c.source)[:16]
 	if call.Script != "" && call.Script != script {
-		return call, fmt.Errorf("the connector %s changed after this was asked, so nothing was done: ask again", c.Name)
+		return call, fmt.Errorf("the connector %s changed after this was asked, so nothing was done: ask again", m.Name)
 	}
-	call.Script, call.Title, call.About, call.Shown, call.Write, call.Asks = script, c.Title, oneLine(strings.SplitN(t.About, "\n", 2)[0]), t.shown(in), t.Write, t.Write && a == Ask
+	call.ID, call.Connector = m.ID, m.Name
+	call.Script, call.Title, call.About, call.Shown, call.Write, call.Asks = script, called(m.Name, c.Title), oneLine(strings.SplitN(t.About, "\n", 2)[0]), t.shown(in), t.Write, t.Write && a == Ask
 	call.c, call.tool, call.in = c, t, in
 	return call, nil
 }
@@ -389,7 +347,7 @@ func (s *Set) May(agent string, call Call) (Call, error) {
 // Signed says whether the call's connector can be used now, before the user
 // is asked about something that couldn't be done.
 func (s *Set) Signed(ctx context.Context, call Call) error {
-	_, _, err := s.sign(ctx, call.c)
+	_, _, err := s.sign(ctx, call.ID, call.Title, call.c)
 	return err
 }
 
@@ -398,7 +356,7 @@ func (s *Set) Run(ctx context.Context, call Call) (string, error) {
 	if call.c == nil {
 		return "", errors.New("the call wasn't checked")
 	}
-	auth, secret, err := s.sign(ctx, call.c)
+	auth, secret, err := s.sign(ctx, call.ID, call.Title, call.c)
 	if err != nil {
 		return "", err
 	}

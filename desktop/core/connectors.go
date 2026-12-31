@@ -19,17 +19,26 @@ import (
 // Connector is one, with its sign-in's state and who may use it.
 type Connector = connectors.Info
 
+// ConnectorPlugin is a script that connectors are made of, on this computer.
+type ConnectorPlugin = connectors.Installed
+
+// Connectors are the user's, and the plugins they're made of.
+type Connectors struct {
+	All     []Connector
+	Plugins []ConnectorPlugin
+}
+
 // ConnectorScript is what a script the user might add declares.
 type ConnectorScript struct {
 	connectors.Connector
 	Source   string
-	Replaces bool // one of the user's of the same name
+	Replaces bool // one that's here, of the same name
 }
 
-// Connectors are those the user added or wrote.
-func (c *Core) Connectors() ([]Connector, error) {
+// Connectors lists them.
+func (c *Core) Connectors() (Connectors, error) {
 	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsList})
-	return a.Connectors, err
+	return Connectors{All: a.Connectors, Plugins: a.Installed}, err
 }
 
 func (c *Core) connector(p control.ConnectorsParams) error {
@@ -38,14 +47,14 @@ func (c *Core) connector(p control.ConnectorsParams) error {
 }
 
 // SetConnectorKey keeps the user's key for one.
-func (c *Core) SetConnectorKey(name, key string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsKey, Name: name, Key: key})
+func (c *Core) SetConnectorKey(id, key string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsKey, ID: id, Key: key})
 }
 
 // SignInConnector signs in to one in the user's browser, with their app
-// there (id "": the one of the last time), and returns once that's over.
-func (c *Core) SignInConnector(name, id, secret string) error {
-	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsSignIn, Name: name, ClientID: id, ClientSecret: secret})
+// there (client "": the one of the last time), and returns once that's over.
+func (c *Core) SignInConnector(id, client, secret string) error {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsSignIn, ID: id, ClientID: client, ClientSecret: secret})
 	if err != nil {
 		return err
 	}
@@ -58,11 +67,12 @@ func (c *Core) SignInConnector(name, id, secret string) error {
 			return c.ctx.Err()
 		case <-time.After(time.Second):
 		}
-		all, err := c.Connectors()
+		l, err := c.Connectors()
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(all, func(x Connector) bool { return x.Name == name })
+		all := l.All
+		i := slices.IndexFunc(all, func(x Connector) bool { return x.ID == id })
 		switch {
 		case i < 0 || !all[i].Signing && all[i].Error == "":
 			return nil // it's done, or the user stopped it
@@ -73,14 +83,14 @@ func (c *Core) SignInConnector(name, id, secret string) error {
 }
 
 // SignOutConnector forgets a sign-in, or stops one under way.
-func (c *Core) SignOutConnector(name string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsSignOut, Name: name})
+func (c *Core) SignOutConnector(id string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsSignOut, ID: id})
 }
 
 // LetUse is what an agent may do with a connector: "" nothing, "read", "ask"
 // or "write".
-func (c *Core) LetUse(name, agent, access string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAccess, Name: name, Agent: agent, Access: connectors.Access(access)})
+func (c *Core) LetUse(id, agent, access string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAccess, ID: id, Agent: agent, Access: connectors.Access(access)})
 }
 
 // Plugins are the connectors people share.
@@ -113,13 +123,14 @@ func (c *Core) ReadPlugin(name string) (*ConnectorScript, error) {
 	return &ConnectorScript{Connector: *a.Script, Source: a.Text.Source, Replaces: a.Replaces}, nil
 }
 
-// RestoreConnector makes one the plugin it came from again, as that is now.
-func (c *Core) RestoreConnector(name string) error {
+// RestorePlugin makes a changed one what it came from again, as that is now.
+func (c *Core) RestorePlugin(name string) error {
 	x, err := c.ReadPlugin(name)
 	if err != nil {
 		return err
 	}
-	return c.AddConnector(x.Source)
+	_, err = c.AddPlugin(x.Source, "")
+	return err
 }
 
 // ReadConnector reads a script, for the user to see what it would do.
@@ -138,9 +149,22 @@ func (c *Core) ReadConnector(path string) (*ConnectorScript, error) {
 	return &ConnectorScript{Connector: *a.Script, Source: string(b), Replaces: a.Replaces}, nil
 }
 
-// AddConnector adds one that was read.
-func (c *Core) AddConnector(source string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsAdd, Source: source})
+// AddPlugin adds one that was read, or replaces the one of its name. With a
+// name for it, it makes a connector of it too, whose ID it gives.
+func (c *Core) AddPlugin(source, called string) (id string, err error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsAdd, Source: source, Called: called})
+	return a.ID, err
+}
+
+// MakeConnector makes another of a plugin that's here, and gives its ID.
+func (c *Core) MakeConnector(plugin, called string) (id string, err error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsMake, Name: plugin, Called: called})
+	return a.ID, err
+}
+
+// RenameConnector gives one another name; all else of it stays.
+func (c *Core) RenameConnector(id, called string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsRename, ID: id, Called: called})
 }
 
 // Writing one: its text, what's wrong with it, and how a tool of it did.
@@ -151,8 +175,8 @@ type (
 	ConnectorRequest = connectors.Request
 )
 
-// NewConnector makes one to start from.
-func (c *Core) NewConnector(name string) error {
+// NewPlugin writes one to start from, with a connector of it.
+func (c *Core) NewPlugin(name string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsNew, Name: name})
 }
 
@@ -178,7 +202,7 @@ func (c *Core) connectorText(p control.ConnectorsParams) (ConnectorText, error) 
 }
 
 // CheckedConnector is what a text that isn't saved declares, nil with a
-// Problem, and whether the user is signed in for it.
+// Problem, and whether the connector it was checked for is signed in for it.
 type CheckedConnector struct {
 	Script  *connectors.Connector
 	Signed  bool
@@ -186,21 +210,22 @@ type CheckedConnector struct {
 }
 
 // CheckConnector reads a text that isn't saved.
-func (c *Core) CheckConnector(name, source string) (CheckedConnector, error) {
-	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsCheck, Name: name, Source: source})
+func (c *Core) CheckConnector(name, id, source string) (CheckedConnector, error) {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsCheck, Name: name, ID: id, Source: source})
 	if err == nil && a.Script == nil && a.Problem == nil {
 		err = errors.New("the daemon didn't say what's in it")
 	}
 	return CheckedConnector{Script: a.Script, Signed: a.Signed, Problem: a.Problem}, err
 }
 
-// TryConnector runs a tool of a text that isn't saved, for real.
-func (c *Core) TryConnector(name, source, tool string, input map[string]any) (*ConnectorTried, error) {
+// TryConnector runs a tool of a text that isn't saved with the sign-in of the
+// connector id, for real.
+func (c *Core) TryConnector(name, id, source, tool string, input map[string]any) (*ConnectorTried, error) {
 	in, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
-	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsTry, Name: name, Source: source, Tool: tool, Input: in})
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsTry, Name: name, ID: id, Source: source, Tool: tool, Input: in})
 	if err == nil && a.Tried == nil {
 		err = errors.New("the daemon didn't say how it went")
 	}
@@ -232,9 +257,14 @@ func (c *Core) FollowConnector(name string, changed func(ConnectorText)) (stop f
 
 const followEvery = time.Second
 
-// RemoveConnector removes one, and its sign-in.
-func (c *Core) RemoveConnector(name string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsRemove, Name: name})
+// RemoveConnector removes one, and its sign-in. Its plugin stays.
+func (c *Core) RemoveConnector(id string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsRemove, ID: id})
+}
+
+// RemovePlugin removes one, and every connector made of it.
+func (c *Core) RemovePlugin(name string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsDrop, Name: name})
 }
 
 // ReadClient reads the file Google gives for an app made there: its ID and

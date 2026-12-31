@@ -97,18 +97,25 @@ func (s *Set) write(name, source string) error {
 }
 
 func errRenamed(name, now string) error {
-	return fmt.Errorf("a connector keeps its name, %s: make a new one to have it named %s", name, now)
+	return fmt.Errorf("a plugin keeps its name, %s: make a new one to have it named %s", name, now)
 }
 
-// New makes a connector to start from.
+// New makes a plugin to start from, and a connector of it.
 func (s *Set) New(name string) error {
 	if name = strings.TrimSpace(name); !nameRE.MatchString(name) {
 		return errName
 	}
 	if s.exists(name) {
-		return fmt.Errorf("there's a connector named %s already", name)
+		return fmt.Errorf("there's a plugin named %s already", name)
 	}
-	return s.write(name, strings.ReplaceAll(template, "NAME", name))
+	if err := s.changeMade(nil); err != nil {
+		return err
+	}
+	if err := s.write(name, strings.ReplaceAll(template, "NAME", name)); err != nil {
+		return err
+	}
+	_, err := s.Make(name, name)
+	return err
 }
 
 // template works as it is, against a service that anyone may call.
@@ -144,25 +151,46 @@ tool {
 }
 `
 
+// of makes sure that a text of the plugin name gets the sign-in of a
+// connector of that plugin alone.
+func (s *Set) of(name, id string) error {
+	if id == "" {
+		return nil
+	}
+	m, err := s.find(id)
+	if err == nil && m.Plugin != name {
+		err = fmt.Errorf("that connector is of %s, not %s", m.Plugin, name)
+	}
+	return err
+}
+
+func (s *Set) nameOf(id string) string {
+	m, _ := s.find(id)
+	return m.Name
+}
+
 // Check is what a text that isn't saved declares, or what's wrong with it,
-// and whether the user is signed in for it as it is.
-func (s *Set) Check(name, source string) (c *Connector, signed bool, p *Problem) {
+// and whether the connector id of it is signed in for it as it is.
+func (s *Set) Check(name, id, source string) (c *Connector, signed bool, p *Problem) {
 	c, err := s.parse(source)
 	if err == nil && c.Name != name {
 		err = errRenamed(name, c.Name)
+	}
+	if err == nil {
+		err = s.of(name, id)
 	}
 	if err != nil {
 		return nil, false, problem(err)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return c, c.Sign.Kind == SignNone || s.held(c).in(), nil
+	return c, c.Sign.Kind == SignNone || s.held(id, c).in(), nil
 }
 
-// Try runs a tool of a text that isn't saved, for the user, with their
-// sign-in: what it changes at the service is changed.
-func (s *Set) Try(ctx context.Context, name, source, tool string, input json.RawMessage) *Tried {
-	c, _, p := s.Check(name, source)
+// Try runs a tool of a text that isn't saved, for the user, with the sign-in
+// of the connector id: what it changes at the service is changed.
+func (s *Set) Try(ctx context.Context, name, id, source, tool string, input json.RawMessage) *Tried {
+	c, _, p := s.Check(name, id, source)
 	if p != nil {
 		return &Tried{Problem: p}
 	}
@@ -175,7 +203,7 @@ func (s *Set) Try(ctx context.Context, name, source, tool string, input json.Raw
 	if err != nil {
 		return fail(err)
 	}
-	auth, secret, err := s.sign(ctx, c)
+	auth, secret, err := s.sign(ctx, id, called(s.nameOf(id), c.Title), c)
 	if err != nil {
 		return fail(err)
 	}

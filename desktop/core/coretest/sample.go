@@ -169,7 +169,7 @@ func Sample() *Mesh {
 				Files: []results.File{{Name: "app.js", Size: 12}, {Name: "index.html", Size: 60}}}}},
 			{ID: "r-1", Agent: "gone", Title: "Old trace", Seen: 1, Versions: []results.Version{{N: 1, At: now.Add(-90 * time.Hour), Kind: results.Other, Files: []results.File{{Name: "trace.bin", Size: 9}}}}},
 		},
-		Connectors: sampleConnectors(), ConnectorTexts: samplePlugins("github", "gmail"), Plugins: samplePlugins("github", "gmail", "tracker"),
+		Connectors: sampleConnectors(), ConnectorTexts: samplePlugins("github", "gmail"), Taken: samplePlugins("github", "gmail"), Plugins: samplePlugins("github", "gmail", "tracker"),
 		ResultFiles: map[string][]byte{
 			"r-4/1/0":        []byte("# Three layouts\n\nA first look at them.\n"),
 			"r-4/2/0":        []byte("# Three layouts\n\nThe **single column** wins: people finish it faster, and make fewer mistakes.\n\n| Layout | Time | Errors |\n|---|---|---|\n| Single column | 21 s | 2% |\n| Two columns | 34 s | 7% |\n| Steps | 29 s | 3% |\n\n![Time by layout](chart.png)\n\nMore in [the test](https://example.com/test).\n"),
@@ -224,7 +224,7 @@ func samplePlugins(names ...string) map[string]string {
 	return out
 }
 
-// sampleConnectors are two of them, with GitHub signed in and web asking
+// sampleConnectors are one of each of two, with GitHub signed in and web asking
 // before it changes something there.
 func sampleConnectors() []connectors.Info {
 	var out []connectors.Info
@@ -234,7 +234,7 @@ func sampleConnectors() []connectors.Info {
 		if err != nil {
 			panic(err)
 		}
-		out = append(out, connectors.Info{Connector: *c, Origin: connectors.Origin{Plugin: true}})
+		out = append(out, connectors.Info{ID: c.Name, Called: c.Title, Connector: *c})
 	}
 	out[0].Signed, out[0].Access = true, map[string]connectors.Access{"web": connectors.Ask}
 	return out

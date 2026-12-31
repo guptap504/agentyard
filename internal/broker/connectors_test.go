@@ -32,16 +32,26 @@ func withService(t *testing.T, h *harness) (made *atomic.Int32) {
 	}))
 	t.Cleanup(srv.Close)
 	set := h.b.Connectors()
-	if _, err := set.Add(fmt.Sprintf(`connector { name = "notes", title = "Notes", hosts = { %q }, sign_in = key {} }
+	if _, _, err := set.Add(fmt.Sprintf(`connector { name = "notes", title = "Notes", hosts = { %q }, sign_in = key {} }
 tool { name = "read", access = "read", about = "Read them", run = function() return http.get(%[2]q) end }
 tool { name = "add", access = "write", about = "Add a note", input = { { name = "text" } }, run = function(a) return http.post(%[2]q, { body = a.text }) end }`,
-		strings.TrimPrefix(srv.URL, "http://"), srv.URL)); err != nil {
+		strings.TrimPrefix(srv.URL, "http://"), srv.URL), "Notes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := set.SetKey("notes", "k-123456"); err != nil {
+	if err := set.SetKey(idOf(set, "notes"), "k-123456"); err != nil {
 		t.Fatal(err)
 	}
 	return made
+}
+
+func idOf(set *connectors.Set, name string) string {
+	all, _ := set.List()
+	for _, x := range all {
+		if strings.EqualFold(x.Called, name) {
+			return x.ID
+		}
+	}
+	return name
 }
 
 func useNote(h *harness, ctx context.Context, tool, text string) (wire.ConnectorAnswer, error) {
@@ -83,7 +93,7 @@ func TestConnectors(t *testing.T) {
 	if _, err := useNote(h, ctx, "read", ""); err == nil {
 		t.Error("an agent used what the user didn't give it")
 	}
-	_ = set.SetAccess("notes", "backend", connectors.Read)
+	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Read)
 	if a, err := useNote(h, ctx, "read", ""); err != nil || a.Text != "two notes" {
 		t.Errorf("read: %+v, %v", a, err)
 	}
@@ -92,7 +102,7 @@ func TestConnectors(t *testing.T) {
 	}
 
 	// Asked, and yes while it waits: the answer is the call's.
-	_ = set.SetAccess("notes", "backend", connectors.Ask)
+	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Ask)
 	type got struct {
 		a   wire.ConnectorAnswer
 		err error
@@ -161,7 +171,7 @@ func TestConnectors(t *testing.T) {
 	}
 
 	// The user took it away before they said yes: nothing is done.
-	_ = set.SetAccess("notes", "backend", connectors.Read)
+	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Read)
 	if err := h.b.Approve(q.TaskID); err != nil {
 		t.Fatal(err)
 	}
@@ -179,14 +189,14 @@ func TestConnectors(t *testing.T) {
 		t.Errorf("with a script of its own: %v", err)
 	}
 	// Signed out, the user isn't asked about what can't be done.
-	_ = set.SetAccess("notes", "backend", connectors.Ask)
-	_ = set.SignOut("notes")
+	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Ask)
+	_ = set.SignOut(idOf(set, "notes"))
 	if _, err := useNote(h, ctx, "add", "x"); err == nil || !strings.Contains(err.Error(), "isn't signed in") {
 		t.Errorf("signed out: %v", err)
 	}
 	// All of it, without a question.
-	_ = set.SetKey("notes", "k-123456")
-	_ = set.SetAccess("notes", "backend", connectors.Write)
+	_ = set.SetKey(idOf(set, "notes"), "k-123456")
+	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Write)
 	if a, err := useNote(h, ctx, "add", "five"); err != nil || a.Text != "made five" {
 		t.Errorf("allowed: %+v, %v", a, err)
 	}

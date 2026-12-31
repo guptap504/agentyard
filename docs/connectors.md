@@ -1,6 +1,6 @@
 # Writing a connector
 
-A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's one Lua file. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
+A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's made of a plugin: one Lua file, and that's what you write. The user makes connectors of it, one for each login they have there, and names them. Your script doesn't know which one it runs for, so it needs nothing for that. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
 
 Those people share are in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), a folder for each. Two are good to start from: [github.lua](https://github.com/guptap504/agentyard-plugins/blob/main/github/github.lua) (a key) and [gmail.lua](https://github.com/guptap504/agentyard-plugins/blob/main/gmail/gmail.lua) (a sign-in in the browser).
 
@@ -45,14 +45,14 @@ tool {
 
 ## Writing it in agentyard
 
-**Connectors › New connector…** asks for a name and opens a small one that works. **Edit** opens any other. Saving a change to one that came from the plugins makes it your version, and you can go back.
+**Connectors › Write a plugin…** asks for a name and opens a small one that works, with a connector to try it. **Edit** opens any other. Saving a change to one that came from the plugins makes it your version, and you can go back.
 
 - **As you type** it's checked. A mistake is underlined, with what's wrong under the text.
-- **Try it** runs a tool with what you give it. It runs the text as it is in the editor, saved or not, with your sign-in, so a tool that changes something changes it for real. You see what an agent would get, what the script printed, and every request with its answer.
+- **Try it** runs a tool with what you give it. It runs the text as it is in the editor, saved or not, with your sign-in (you choose whose, if several connectors use it), so a tool that changes something changes it for real. You see what an agent would get, what the script printed, and every request with its answer.
 - **Setup** shows your `setup` as the user will read it.
 - **Saving** (⌘S, or Ctrl+S) gives it to agents at once. Nothing has to restart.
 
-It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents.
+It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a plugin too: **Add** makes a connector of it.
 
 To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`. It's then in everybody's list, under **Plugins**.
 
@@ -62,8 +62,8 @@ It comes first, once.
 
 | Field | |
 |---|---|
-| `name` | Lower case letters, digits and `_`, up to 31. It stays the same: the sign-in and what agents may do are kept by it. |
-| `title` | What people call it |
+| `name` | Lower case letters, digits and `_`, up to 31. It stays the same: connectors know their plugin by it. |
+| `title` | What people call the service. The first connector gets this name unless the user gives another. |
 | `about` | A line for people and agents |
 | `hosts` | Every host it calls: `"api.example.com"`, or `"*.example.com"` for all under that. No request goes anywhere else. They're https; `"localhost:8080"` and `"127.0.0.1:8080"` may be http. |
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |

@@ -26,24 +26,24 @@ func TestDevelop(t *testing.T) {
 	if err != nil || x.Origin != (Origin{}) || x.Path == "" {
 		t.Fatalf("%+v %v", x, err)
 	}
-	if c, signed, p := s.Check("weather", x.Source); p != nil || !signed || len(c.Tools) != 1 {
+	if c, signed, p := s.Check("weather", "", x.Source); p != nil || !signed || len(c.Tools) != 1 {
 		t.Errorf("what one starts from: %+v %+v", c, p)
 	}
 
 	// A mistake is where it is, and is kept as it's saved.
 	bad := strings.Replace(x.Source, "run = function(input)", "run = = function(input)", 1)
 	line := strings.Count(bad[:strings.Index(bad, "= =")], "\n") + 1
-	if _, _, p := s.Check("weather", bad); p == nil || p.Line != line || p.Col == 0 || strings.Contains(p.Text, "connector:") {
+	if _, _, p := s.Check("weather", "", bad); p == nil || p.Line != line || p.Col == 0 || strings.Contains(p.Text, "connector:") {
 		t.Errorf("%+v, not on line %d", p, line)
 	}
 	if _, err := s.Save("weather", bad); err != nil {
 		t.Error(err)
 	}
-	if i := info(t, s, "weather"); i.Broken == "" {
+	if info(t, s, "weather").Broken == "" || installed(t, s, "weather").Broken == "" {
 		t.Error("it isn't said to be broken")
 	}
 	renamed := strings.Replace(x.Source, `name = "weather"`, `name = "gmail"`, 1)
-	if _, _, p := s.Check("weather", renamed); p == nil {
+	if _, _, p := s.Check("weather", "", renamed); p == nil {
 		t.Error("another name passes")
 	}
 	if _, err := s.Save("weather", renamed); err == nil {
@@ -76,14 +76,16 @@ end }`, strings.TrimPrefix(at, "http://"), strings.ReplaceAll(run, "AT", at))
 	if err := s.New("fake"); err != nil {
 		t.Fatal(err)
 	}
-	try := func(run, in string) *Tried { return s.Try(t.Context(), "fake", src(run), "t", json.RawMessage(in)) }
+	try := func(run, in string) *Tried {
+		return s.Try(t.Context(), "fake", idOf(s, "fake"), src(run), "t", json.RawMessage(in))
+	}
 	if r := try(`return 1`, `{"n":1}`); r.Problem == nil {
 		t.Error("ran without a sign-in")
 	}
 	if _, err := s.Save("fake", src(`return 1`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetKey("fake", "secret_key_1"); err != nil {
+	if err := s.SetKey(idOf(s, "fake"), "secret_key_1"); err != nil {
 		t.Fatal(err)
 	}
 	r := try(`print("n is", input.n, { a = 1 }, nil, print)
@@ -115,6 +117,21 @@ return x`, `{"n":3}`)
 	if r := try(`for i = 1, 1000 do print(string.rep("x", 9000)) end`, `{"n":3}`); len(r.Printed) != maxPrinted || len(r.Printed[0]) > maxPrint+5 {
 		t.Errorf("%d lines", len(r.Printed))
 	}
+}
+
+func installed(t *testing.T, s *Set, name string) Installed {
+	t.Helper()
+	all, err := s.Installed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range all {
+		if i.Name == name {
+			return i
+		}
+	}
+	t.Fatalf("no plugin %s", name)
+	return Installed{}
 }
 
 func info(t *testing.T, s *Set, name string) Info {

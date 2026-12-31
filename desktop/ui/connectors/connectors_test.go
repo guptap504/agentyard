@@ -3,6 +3,7 @@ package connectors_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,26 +144,30 @@ func TestAddAScript(t *testing.T) {
 
 	r.Sys.Files = []string{write(t, "weather.lua", weather)}
 	click(r, "Add a script…")
-	r.Until("the review", func() bool { return r.HasText("Add this connector?") })
+	r.Until("the review", func() bool { return r.HasText("Add this plugin?") })
 	r.Has("It calls api.weather.example.", "The weather now (Its script says that it only reads, though it sends with POST.)", "How to set it up")
 	r.Shots("connectors-review")
 	r.Click("Cancel")
 	r.Hasnt("Weather")
 	click(r, "Add a script…")
-	r.Until("the review", func() bool { return r.HasText("Add this connector?") })
+	r.Until("the review", func() bool { return r.HasText("Add this plugin?") })
+	r.Fill("Name", "GitHub")
+	r.Click("Add")
+	r.Until("why not", func() bool { return r.HasText("you have a connector named GitHub already: give this one another name") })
+	r.Fill("Name", "Weather")
 	r.Click("Add")
 	r.Until("it's there", func() bool { return r.HasText("What it's like outside") })
-	r.Called("AddConnector weather")
+	r.Called("AddPlugin weather Weather")
 	r.Sys.Answer = func(native.Question) int { return 0 }
-	r.Click("Remove Weather")
+	click(r, "Remove the plugin Weather")
 	r.Until("it's gone", func() bool { return !r.HasText("What it's like outside") })
-	r.Called("RemoveConnector weather")
+	r.Called("RemovePlugin weather")
 }
 
 // edit opens one in the editor, with the keyboard in its text.
 func edit(r *uitest.Rig, title, name string) {
 	r.T.Helper()
-	r.Click("Edit " + title)
+	click(r, "Edit "+title)
 	r.Until("the text", func() bool { return r.HasText("No mistakes found") && r.HasText(name+".lua") })
 	r.Settle()
 }
@@ -208,7 +213,7 @@ func TestEditor(t *testing.T) {
 	edit(r, "GitHub", "github")
 	r.Click("Go back…")
 	r.Until("the plugin's again", func() bool { return r.HasText("GitHub") && !r.HasText("Your version") })
-	r.Called("AddConnector github")
+	r.Called("AddPlugin github")
 }
 
 func TestLiveReload(t *testing.T) {
@@ -223,7 +228,10 @@ func TestLiveReload(t *testing.T) {
 
 	// Somebody saves the file elsewhere: it's what shows.
 	set := func(text string) {
-		r.Daemon.Update(func(m *coretest.Mesh) { m.ConnectorTexts = map[string]string{"weather": text} })
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
+			m.ConnectorTexts["weather"] = text
+		})
 	}
 	set(strings.ReplaceAll(weather, `"now"`, `"tomorrow"`))
 	r.Until("the file's text", func() bool { return r.HasText("tomorrow") })
@@ -245,7 +253,7 @@ func own(m *coretest.Mesh, name, text string) {
 	if err != nil {
 		panic(err)
 	}
-	m.Connectors = append(m.Connectors, connectors.Info{Connector: *c, Signed: true})
+	m.Connectors = append(m.Connectors, connectors.Info{ID: name, Called: c.Title, Connector: *c, Signed: true})
 	m.ConnectorTexts[name] = text
 }
 
@@ -269,7 +277,7 @@ func TestTry(t *testing.T) {
 	})
 	r.Click("Run")
 	r.Until("the outcome", func() bool { return r.HasText("What the agent gets") })
-	r.Called(`TryConnector github search {"limit":3,"query":"is:open"}`)
+	r.Called(`TryConnector github github search {"limit":3,"query":"is:open"}`)
 	r.Has("got 2", "1 request", "120 ms")
 	click(r, "GET https://api.github.com/search/issues?q=is%3Aopen")
 	r.Until("the answer", func() bool { return strings.Contains(strings.Join(r.Texts(), "\n"), "total_count") })
@@ -296,13 +304,13 @@ func TestPlugins(t *testing.T) {
 	click(r, "Add Issue tracker")
 	r.Until("the review", func() bool { return r.HasText("It calls tracker.example.com.") })
 	r.Click("Add")
-	r.Until("it's there", func() bool { return r.HasText("You have all of them.") })
-	r.Called("AddConnector tracker")
+	r.Until("it's there", func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Add another Issue tracker"); return ok })
+	r.Called("AddPlugin tracker Issue tracker")
 	r.Has("Key") // it's open, to sign in
 
 	// A newer one waits for the user.
 	r.Daemon.Update(func(m *coretest.Mesh) {
-		m.Connectors[0].Update = true
+		m.Plugins = maps.Clone(m.Plugins)
 		m.Plugins["github"] = strings.Replace(m.Plugins["github"], "api.github.com", "api2.github.com", 1)
 	})
 	click(r, "Look for new ones")
@@ -311,15 +319,16 @@ func TestPlugins(t *testing.T) {
 	r.Shots("connectors-update")
 	click(r, "Update GitHub")
 	r.Until("the review", func() bool { return r.HasText("It calls api2.github.com.") })
+	r.Has("It changes what GitHub can do. What agents may do with each stays, and so does your sign-in, unless it's for other hosts now.")
 	r.Click("Replace")
 	r.Until("it's taken", func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Update GitHub"); return !ok })
 
 	r.Daemon.Update(func(m *coretest.Mesh) {
-		m.Connectors, m.PluginsError = nil, "the list of plugins couldn't be got: example.com didn't answer in time"
+		m.Connectors, m.ConnectorTexts, m.PluginsError = nil, nil, "the list of plugins couldn't be got: example.com didn't answer in time"
 		m.PluginsNewer = map[string]bool{"tracker": true}
 	})
 	click(r, "Look for new ones")
-	r.Until("none", func() bool { return r.HasText("You have none yet. Add a plugin below, or write one.") })
+	r.Until("none", func() bool { return r.HasText("You have none yet. Add one from a plugin below.") })
 	r.Has("the list of plugins couldn't be got: example.com didn't answer in time", "Issues in the team's tracker", "Needs a newer agentyard")
 	if _, ok := r.AccessByRole(ui.RoleButton, "Add Issue tracker"); ok {
 		t.Error("one that needs a newer agentyard can be added")
@@ -329,13 +338,96 @@ func TestPlugins(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	r := open(t)
-	r.Click("New connector…")
+	r.Click("Write a plugin…")
 	r.Fill("Name", "gmail")
 	r.Click("Create")
-	r.Until("why not", func() bool { return r.HasText("there's a connector named gmail already") })
+	r.Until("why not", func() bool { return r.HasText("there's a plugin named gmail already") })
 	r.Fill("Name", "tracker")
 	r.Key(0, ui.KeyEnter)
 	r.Until("the editor", func() bool { return r.HasText("tracker.lua") && r.HasText("hello") })
-	r.Called("NewConnector tracker")
+	r.Called("NewPlugin tracker")
+	r.Has("used by tracker")
 	r.Shots("connectors-new")
+}
+
+// Two logins at one service: a connector for each, of one plugin.
+func TestTwoAccounts(t *testing.T) {
+	r := open(t)
+	menu := func(of, item string) {
+		t.Helper()
+		click(r, "More for "+of)
+		if err := r.ChooseMenuItem(item); err != nil {
+			t.Fatal(err)
+		}
+		r.Settle()
+	}
+	menu("Gmail", "Rename…")
+	r.Has("Rename Gmail")
+	r.Fill("Name", "github")
+	r.Click("Rename")
+	r.Until("why not", func() bool {
+		return r.HasText("you have a connector named GitHub already: give this one another name")
+	})
+	r.Fill("Name", "Personal mail")
+	r.Key(0, ui.KeyEnter)
+	r.Until("its name", func() bool { return r.HasText("Personal mail") && !r.HasText("Rename Gmail") })
+	r.Called("RenameConnector gmail Personal mail")
+	r.Has("Used by Personal mail")
+
+	menu("Personal mail", "Add another Gmail…")
+	r.Has("Add a connector for Gmail")
+	r.Fill("Name", " ")
+	if !r.Off("Add") {
+		t.Error("it's added without a name")
+	}
+	r.Fill("Name", "Work mail")
+	r.Shots("connectors-another")
+	r.Click("Add")
+	r.Until("it's open", func() bool { return r.HasText("Work mail") && r.HasText("Client secret") })
+	r.Called("MakeConnector gmail Work mail")
+	r.Has("Used by Personal mail and Work mail")
+	r.Fill("Client ID", "id-2")
+	click(r, "Sign in")
+	r.Called("SignInConnector gmail-2 id-2")
+	click(r, "web may")
+	r.Click("Read only")
+	r.Called("LetUse gmail-2 web read")
+	r.Settle()
+	r.Shots("connectors-two")
+
+	// The script is tried as either, and says whose it is.
+	menu("Work mail", "Edit the plugin")
+	r.Until("the text", func() bool { return r.HasText("gmail.lua") && r.HasText("used by Personal mail and Work mail") })
+	r.Until("the first isn't signed in", func() bool {
+		return r.HasText("You aren't signed in to it. If you changed its hosts or how it signs in, save it first.")
+	})
+	r.Click("With the sign-in of")
+	r.Click("Work mail")
+	r.Until("the second is", func() bool {
+		return !r.HasText("You aren't signed in to it. If you changed its hosts or how it signs in, save it first.")
+	})
+	r.Shots("connectors-try-as")
+	r.Fill("query", "x")
+	click(r, "Run")
+	r.Until("the outcome", func() bool { return r.HasText("What the agent gets") })
+	r.Called(`TryConnector gmail gmail-2 search {"query":"x"}`)
+	r.Click("All connectors")
+	r.Settle()
+
+	// Removing one leaves the other and the plugin; the plugin takes all.
+	var asked native.Question
+	r.Sys.Answer = func(q native.Question) int { asked = q; return 0 }
+	menu("Personal mail", "Remove…")
+	r.Until("it's gone", func() bool { return !r.HasText("Personal mail") })
+	r.Called("RemoveConnector gmail")
+	r.Has("Work mail", "Used by Work mail")
+	click(r, "Add another Gmail")
+	r.Click("Add") // Gmail is free again
+	r.Until("a second", func() bool { return r.HasText("Used by Work mail and Gmail") })
+	click(r, "Remove the plugin Gmail")
+	r.Until("all gone", func() bool { return !r.HasText("Work mail") })
+	r.Called("RemovePlugin gmail")
+	if !strings.Contains(asked.Message+asked.Detail, "Work mail and Gmail") {
+		t.Errorf("it doesn't say which go: %+v", asked)
+	}
 }

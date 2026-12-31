@@ -81,7 +81,7 @@ func TestPlugins(t *testing.T) {
 			t.Errorf("reviewed %q", bad)
 		}
 	}
-	if _, err := s.Add(src); err != nil {
+	if _, _, err := s.Add(src, "weather"); err != nil {
 		t.Fatal(err)
 	}
 	if a := s.added()["weather"]; a != (taken{From: from, SHA256: hash(plugin)}) {
@@ -89,15 +89,15 @@ func TestPlugins(t *testing.T) {
 	}
 	is := func(want Origin) {
 		t.Helper()
-		if got := info(t, s, "weather").Origin; got != want {
+		if got := installed(t, s, "weather").Origin; got != want {
 			t.Errorf("%+v, not %+v", got, want)
 		}
 	}
 	is(Origin{Plugin: true})
-	if err := s.SetKey("weather", "key_1"); err != nil {
+	if err := s.SetKey(idOf(s, "weather"), "key_1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAccess("weather", "web", Read); err != nil {
+	if err := s.SetAccess(idOf(s, "weather"), "web", Read); err != nil {
 		t.Fatal(err)
 	}
 
@@ -106,7 +106,7 @@ func TestPlugins(t *testing.T) {
 		t.Errorf("%+v %v", x, err)
 	}
 	is(Origin{Plugin: true, Changed: true})
-	if _, err := s.Add(src); err != nil {
+	if _, _, err := s.Add(src, ""); err != nil {
 		t.Fatal(err)
 	}
 	is(Origin{Plugin: true})
@@ -135,7 +135,7 @@ func TestPlugins(t *testing.T) {
 	put(t, repo, "weather/weather.lua", newer+"-- newest\n")
 	publish(t, repo, site)
 	s.Plugins(t.Context(), true)
-	if _, err := s.Add(newer); err != nil {
+	if _, _, err := s.Add(newer, ""); err != nil {
 		t.Fatal(err)
 	}
 	is(Origin{Plugin: true, Update: true})
@@ -168,7 +168,7 @@ func TestPlugins(t *testing.T) {
 	// Those from elsewhere have nothing to do with it.
 	t.Setenv("AGENTYARD_PLUGINS", repo)
 	is(Origin{})
-	if err := s.Remove("weather"); err != nil {
+	if err := s.RemovePlugin("weather"); err != nil {
 		t.Fatal(err)
 	}
 	if len(s.added()) != 0 {
@@ -215,10 +215,10 @@ func TestFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Add(src); err != nil {
+	if _, _, err := s.Add(src, "weather"); err != nil {
 		t.Fatal(err)
 	}
-	if o := info(t, s, "weather").Origin; o != (Origin{Plugin: true}) {
+	if o := installed(t, s, "weather").Origin; o != (Origin{Plugin: true}) {
 		t.Errorf("%+v", o)
 	}
 	if n, err := Publish(t.Context(), repo, t.TempDir()); err == nil || n != 0 {

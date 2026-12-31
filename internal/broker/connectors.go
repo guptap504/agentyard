@@ -63,7 +63,7 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 // useConnector makes a call that may be made.
 func (b *Broker) useConnector(ctx context.Context, caller string, call connectors.Call) (any, error) {
 	out, err := b.connectors.Run(ctx, call)
-	did := map[string]any{"connector": call.Connector, "tool": call.Tool, "write": call.Write}
+	did := map[string]any{"connector": call.Title, "tool": call.Tool, "write": call.Write}
 	if err != nil {
 		did["error"] = err.Error()
 	}

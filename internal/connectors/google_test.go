@@ -52,10 +52,10 @@ func signedIn(t *testing.T, name, host string, answer func(asked) (int, string))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.hold(c, held{ClientID: "id-1", Tok: &oauth2.Token{AccessToken: "access-1", RefreshToken: "refresh-1", Expiry: time.Now().Add(time.Hour)}}); err != nil {
+	if err := s.hold(idOf(s, name), c, held{ClientID: "id-1", Tok: &oauth2.Token{AccessToken: "access-1", RefreshToken: "refresh-1", Expiry: time.Now().Add(time.Hour)}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAccess(name, "web", Write); err != nil {
+	if err := s.SetAccess(idOf(s, name), "web", Write); err != nil {
 		t.Fatal(err)
 	}
 	return func(tool, input string) (string, error) { return use(s, name, tool, input) }, all

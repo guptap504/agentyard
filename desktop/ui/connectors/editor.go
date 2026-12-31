@@ -34,7 +34,7 @@ const (
 	checkAfter = 250 * time.Millisecond
 )
 
-// draft is a script in the editor, and how trying it went. It's checked as
+// draft is a plugin's script in the editor, and how trying it went. It's checked as
 // it's typed; only saving gives it to agents.
 type draft struct {
 	v    *view
@@ -54,6 +54,7 @@ type draft struct {
 
 	tab   *ui.Signal[int]
 	tool  *ui.Signal[string]
+	as    *ui.Signal[string]            // the ID of the connector whose sign-in it's tried with
 	input map[string]*ui.Signal[string] // by tool and name; they stay as the script changes
 	try   *app.Call
 	tried *ui.Signal[*core.ConnectorTried]
@@ -70,7 +71,7 @@ func (v *view) draft(name string) *draft {
 	d := v.drafts[name]
 	if d == nil {
 		d = &draft{v: v, name: name, ready: ui.NewSignal(false), loading: v.a.NewCall(), file: ui.NewSignal(core.ConnectorText{}), theirs: ui.NewSignal[*string](nil), save: v.a.NewCall(), copy: v.a.Recovery.Draft(),
-			checked: ui.NewSignalFunc(core.CheckedConnector{}, nil), trouble: ui.NewSignal(""), tab: ui.NewSignal(0), tool: ui.NewSignal(""), input: map[string]*ui.Signal[string]{}, try: v.a.NewCall(), tried: ui.NewSignal[*core.ConnectorTried](nil)}
+			checked: ui.NewSignalFunc(core.CheckedConnector{}, nil), trouble: ui.NewSignal(""), tab: ui.NewSignal(0), tool: ui.NewSignal(""), as: ui.NewSignal(""), input: map[string]*ui.Signal[string]{}, try: v.a.NewCall(), tried: ui.NewSignal[*core.ConnectorTried](nil)}
 		v.drafts[name] = d
 	}
 	return d
@@ -211,11 +212,25 @@ func (d *draft) follow() {
 	})
 }
 
+// who is the connector to try it with: the chosen one, else the first. It
+// follows both.
+func (d *draft) who() string {
+	users := d.v.users(d.name)
+	if as := d.as.Get(); slices.ContainsFunc(users, func(x core.Connector) bool { return x.ID == as }) {
+		return as
+	}
+	if len(users) > 0 {
+		return users[0].ID
+	}
+	return ""
+}
+
 // check reads the text as it is now: what it declares, or its mistake, which
 // is underlined.
 func (d *draft) check() {
 	at, text := d.st.Buffer.Version(), d.text()
-	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector(d.name, text) }, func(c core.CheckedConnector, err error) {
+	as := ui.Untrack(d.who)
+	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector(d.name, as, text) }, func(c core.CheckedConnector, err error) {
 		if at != d.st.Buffer.Version() {
 			return // it was edited since: another check comes
 		}
@@ -330,23 +345,32 @@ func (v *view) editHeader(name string) {
 	kit.IconButton(kit.SM, icon.ArrowLeft, "All connectors", v.a.Keys.Label(keys.CloseWindow), func() { v.editing.Set("") })
 	ui.Text(name+".lua").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.One)
 	ui.Show(func() bool { return v.unsaved.Has(name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
-	ui.Spacer()
+	ui.Text(func() string {
+		var l []string
+		for _, x := range v.users(name) {
+			l = append(l, x.Called)
+		}
+		if len(l) == 0 {
+			return "no connector uses it"
+		}
+		return "used by " + names(l)
+	}).Style(kit.One, kit.Grow, kit.Small).TooltipTruncated()
 	kit.IconButton(kit.SM, icon.MoreHorizontal, "More", "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
 		f := d.file.Peek()
 		out := []kit.MenuItem{
 			{Text: "How to write one", Run: func() { v.a.OpenLink(guide) }},
 			{Text: "Show the file in its folder", Disabled: f.Path == "", Run: func() { v.a.Act("Showing the file", func() error { return v.a.Sys.Reveal(f.Path) }) }},
-			{Text: "Sign-in and agents", Run: func() { v.at.Set(name); v.editing.Set("") }},
+			{Text: "Sign-in and agents", Run: func() { v.show(ui.Untrack(d.who)); v.editing.Set("") }},
 		}
 		if v.unsaved.PeekHas(name) {
 			out = append(out, kit.MenuItem{Text: "Undo what isn't saved", Run: func() { d.put(f.Source) }})
 		}
 		out = append(out, kit.MenuItem{Text: "Share it: how to", Run: func() { v.a.OpenLink(lua.PluginsRepo + "#readme") }}, kit.MenuItem{})
-		x := v.peek(name)
+		x := v.peekPlugin(name)
 		if x.Changed {
 			out = append(out, kit.MenuItem{Text: "Go back to the plugin's version…", Danger: true, Run: func() { v.goBack(x) }})
 		}
-		return append(out, kit.MenuItem{Text: "Remove…", Danger: true, Run: func() { v.remove(x) }})
+		return append(out, kit.MenuItem{Text: "Remove the plugin…", Danger: true, Run: func() { v.removePlugin(x) }})
 	}))
 	kit.Tip(kit.BusyButton(kit.Default, kit.SM, nil, "Save", d.save.Busy, d.write).Disabled(func() bool { return d.save.Busy.Get() || !d.ready.Get() || !v.unsaved.Has(name) }), "Save: agents use it at once", saveKey(v.a.Keys))
 }
@@ -430,7 +454,7 @@ func (d *draft) textSide() {
 			case x.changed:
 				kit.Strip(kit.Info, func() {
 					ui.Text("This is your version of the plugin. What changes there doesn't reach it.").Style(kit.Grow)
-					kit.Button(kit.Outline, kit.XS, nil, "Go back…", func() { v.goBack(v.peek(d.name)) })
+					kit.Button(kit.Outline, kit.XS, nil, "Go back…", func() { v.goBack(v.peekPlugin(d.name)) })
 				})
 			}
 		})
@@ -537,6 +561,7 @@ func (d *draft) run() {
 		return
 	}
 	text := d.text()
+	as := ui.Untrack(d.who)
 	in, err := d.given(t)
 	var got *core.ConnectorTried
 	d.tried.Set(nil)
@@ -545,7 +570,7 @@ func (d *draft) run() {
 			return err
 		}
 		var err error
-		got, err = d.v.a.Core.TryConnector(d.name, text, t.Name, in)
+		got, err = d.v.a.Core.TryConnector(d.name, as, text, t.Name, in)
 		return err
 	}, func() { d.tried.Set(got) })
 }
@@ -606,10 +631,35 @@ func (d *draft) trySide() {
 					kit.Note(kit.Warn, icon.AlertTriangle, "", "This is for real: what it changes is changed at "+c.Title+".")
 				}
 			})
-			ui.Show(func() bool { c := d.checked.Get(); return c.Script != nil && c.Problem == nil && !c.Signed }, func() {
-				kit.Note(kit.Info, icon.Lock, "", "You aren't signed in to it. If you changed its hosts or how it signs in, save it first.", func() {
-					kit.Button(kit.Outline, kit.XS, nil, "Sign in…", func() { v.at.Set(d.name); v.editing.Set("") })
+			// With more than one connector it matters whose sign-in that is.
+			who := kit.Bind(d.who, d.as.Set)
+			ui.Watch(d.who, func(_, _ string) { d.check() })
+			ui.Show(func() bool { return len(v.users(d.name)) > 1 }, func() {
+				kit.Field{Label: "With the sign-in of"}.Show(func() {
+					kit.Select(who, "With the sign-in of", func() []kit.Option {
+						var out []kit.Option
+						for _, x := range v.users(d.name) {
+							out = append(out, kit.Option{Value: x.ID, Label: x.Called})
+						}
+						return out
+					})
 				})
+			})
+			type is struct{ out, none bool }
+			ui.DynamicOn(func() is {
+				c := d.checked.Get()
+				return is{c.Script != nil && c.Problem == nil && !c.Signed, d.who() == ""}
+			}, func(x is) {
+				switch {
+				case x.out && x.none:
+					kit.Note(kit.Info, icon.Plug, "", "It needs a sign-in, and no connector uses this plugin yet.", func() {
+						kit.Button(kit.Outline, kit.XS, nil, "Add a connector…", func() { v.another(d.name, d.checked.Peek().Script.Title) })
+					})
+				case x.out:
+					kit.Note(kit.Info, icon.Lock, "", "You aren't signed in to it. If you changed its hosts or how it signs in, save it first.", func() {
+						kit.Button(kit.Outline, kit.XS, nil, "Sign in…", func() { v.show(ui.Untrack(d.who)); v.editing.Set("") })
+					})
+				}
 			})
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 				kit.Tip(kit.BusyButton(kit.Default, kit.MD, icon.Play, "Run", d.try.Busy, d.run).Disabled(func() bool {

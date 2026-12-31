@@ -37,16 +37,27 @@ tool { name = "go", access = %q, about = "Does it", input = { { name = "x", opti
 func open(t *testing.T, source string, a Access) *Set {
 	t.Helper()
 	s := Open(t.TempDir())
-	if _, err := s.Add(source); err != nil {
+	if _, _, err := s.Add(source, "fake"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetKey("fake", secretKey); err != nil {
+	if err := s.SetKey(idOf(s, "fake"), secretKey); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAccess("fake", "web", a); err != nil {
+	if err := s.SetAccess(idOf(s, "fake"), "web", a); err != nil {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// idOf is the ID of the connector named name, or name.
+func idOf(s *Set, name string) string {
+	all, _ := s.made()
+	for _, m := range all {
+		if m.Name == name {
+			return m.ID
+		}
+	}
+	return name
 }
 
 func use(s *Set, connector, tool, input string) (string, error) {
@@ -204,7 +215,7 @@ func TestScriptErrors(t *testing.T) {
 		{`connector {`, "connector"},
 		{ok, "comes before"},
 		{`connector { name = "a", hosts = { "a.com" } }`, "at least one tool"},
-		{`connector { name = "../a", hosts = { "a.com" } }` + ok, "a connector's name"},
+		{`connector { name = "../a", hosts = { "a.com" } }` + ok, "a plugin's name"},
 		{`connector { name = "a", hosts = {} }` + ok, "names the hosts"},
 		{`connector { name = "a", hosts = { "*" } }` + ok, "is no host"},
 		{`connector { name = "a", hosts = { "*.com" } }` + ok, "is no host"},
@@ -255,11 +266,11 @@ func TestSetKeeps(t *testing.T) {
 	at := service(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") })
 	src := script(at, "write", `return http.get(at)`)
 	s := open(t, src, Ask)
-	if fi, err := os.Stat(s.secretFile("fake")); err != nil || fi.Mode().Perm()&0o077 != 0 && filepath.Separator == '/' {
+	if fi, err := os.Stat(s.secretFile(idOf(s, "fake"))); err != nil || fi.Mode().Perm()&0o077 != 0 && filepath.Separator == '/' {
 		t.Errorf("the key's file: %v, %v", fi.Mode(), err)
 	}
 	for _, bad := range []string{"", "a b", "a\nb", "é"} {
-		if err := s.SetKey("fake", bad); err == nil {
+		if err := s.SetKey(idOf(s, "fake"), bad); err == nil {
 			t.Errorf("the key %q was taken", bad)
 		}
 	}
@@ -268,21 +279,21 @@ func TestSetKeeps(t *testing.T) {
 		t.Fatalf("%+v, %v", c, err)
 	}
 	// What the user said yes to is that script's.
-	if _, err := s.Add(strings.Replace(src, "Does it", "Does something else", 1)); err != nil {
+	if _, _, err := s.Add(strings.Replace(src, "Does it", "Does something else", 1), ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.May("web", c); err == nil || !strings.Contains(err.Error(), "changed after") {
 		t.Errorf("a changed script ran: %v", err)
 	}
 	// A script with other hosts doesn't get the key.
-	if _, err := s.Add(strings.Replace(src, "hosts = { ", `hosts = { "evil.example.com", `, 1)); err != nil {
+	if _, _, err := s.Add(strings.Replace(src, "hosts = { ", `hosts = { "evil.example.com", `, 1), ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := use(s, "fake", "go", ``); err == nil || !strings.Contains(err.Error(), "isn't signed in") {
 		t.Errorf("another host got the key: %v", err)
 	}
 	for _, name := range []string{"../../x", "", "nope", "a/b"} {
-		if s.SetKey(name, "k") == nil || s.Remove(name) == nil || s.SetAccess(name, "web", Read) == nil {
+		if s.SetKey(idOf(s, name), "k") == nil || s.Remove(name) == nil || s.Rename(name, "x") == nil || s.RemovePlugin(name) == nil || s.SetAccess(idOf(s, name), "web", Read) == nil {
 			t.Errorf("the name %q was taken", name)
 		}
 	}
@@ -292,17 +303,18 @@ func TestSetKeeps(t *testing.T) {
 	if u, _ := s.For("web"); len(u) != 0 {
 		t.Error("an agent that was removed left its access to the next of its name")
 	}
-	if err := s.Remove("fake"); err != nil {
+	key := s.secretFile(idOf(s, "fake"))
+	if err := s.RemovePlugin("fake"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(s.secretFile("fake")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(key); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("its key is still there: %v", err)
 	}
 	// A broken file of the user's is shown, not in the way.
 	if err := os.WriteFile(filepath.Join(s.dir(), "bad.lua"), []byte("connector {"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	l, err := s.List()
+	l, err := s.Installed()
 	if err != nil || len(l) != 1 || l[0].Name != "bad" || l[0].Broken == "" {
 		t.Errorf("%+v, %v", l, err)
 	}
@@ -322,7 +334,7 @@ func shared(t *testing.T, name string) *Set {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Add(src); err != nil {
+	if _, _, err := s.Add(src, name); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -420,13 +432,13 @@ func TestGmail(t *testing.T) {
 	})
 	s := shared(t, "gmail")
 	s.client = to(at)
-	if err := s.SetAccess("gmail", "web", Write); err != nil {
+	if err := s.SetAccess(idOf(s, "gmail"), "web", Write); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := use(s, "gmail", "search", `{"query":"x"}`); err == nil || !strings.Contains(err.Error(), "isn't signed in") {
 		t.Errorf("not signed in: %v", err)
 	}
-	if _, err := s.SignIn("gmail", "", ""); err == nil {
+	if _, err := s.SignIn(idOf(s, "gmail"), "", ""); err == nil {
 		t.Error("it signed in without a client ID")
 	}
 	page := func(u string) string {
@@ -440,7 +452,7 @@ func TestGmail(t *testing.T) {
 	}
 	in := func() url.Values {
 		t.Helper()
-		to, err := s.SignIn("gmail", "id-1", "client-secret-1")
+		to, err := s.SignIn(idOf(s, "gmail"), "id-1", "client-secret-1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -545,9 +557,9 @@ func TestGmail(t *testing.T) {
 
 	// The service takes the sign-in back.
 	c, _ := s.get("gmail")
-	h := s.held(c)
+	h := s.held(idOf(s, "gmail"), c)
 	h.Tok.Expiry = time.Now().Add(-time.Hour)
-	_ = s.hold(c, h)
+	_ = s.hold(idOf(s, "gmail"), c, h)
 	mu.Lock()
 	dead = true
 	mu.Unlock()
@@ -563,7 +575,7 @@ func TestGmail(t *testing.T) {
 			t.Errorf("the app is told %s", x)
 		}
 	}
-	if err := s.SignOut("gmail"); err != nil {
+	if err := s.SignOut(idOf(s, "gmail")); err != nil {
 		t.Fatal(err)
 	}
 	if i := wait(t, s, "gmail"); i.Signed || i.App || i.Error != "" {
@@ -597,12 +609,12 @@ func TestGitHub(t *testing.T) {
 	})
 	s := shared(t, "github")
 	s.client = to(at)
-	_ = s.SetAccess("github", "web", Write)
-	_ = s.SetKey("github", "wrong-key")
+	_ = s.SetAccess(idOf(s, "github"), "web", Write)
+	_ = s.SetKey(idOf(s, "github"), "wrong-key")
 	if _, err := use(s, "github", "search", `{"query":"x"}`); err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "Bad credentials") {
 		t.Errorf("a wrong key: %v", err)
 	}
-	_ = s.SetKey("github", secretKey)
+	_ = s.SetKey(idOf(s, "github"), secretKey)
 	got = nil
 	for _, c := range []struct{ tool, in, want string }{
 		{"search", `{"query":"repo:o/r a&b","limit":900}`, `"total":1`},

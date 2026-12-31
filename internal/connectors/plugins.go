@@ -226,7 +226,7 @@ func (s *Set) ReviewPlugin(ctx context.Context, name string) (c *Connector, sour
 
 // ---- which of the user's came from it
 
-// Origin is what a connector has to do with the plugin it came from.
+// Origin is what a script here has to do with the one it came from.
 type Origin struct {
 	Plugin  bool `json:"plugin,omitempty"`  // it's one of the plugins, which still have it
 	Changed bool `json:"changed,omitempty"` // the user changed it since

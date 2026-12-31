@@ -29,7 +29,8 @@ import (
 	"github.com/guptap504/agentyard/internal/plaintext"
 )
 
-// Connector is what a script declares.
+// Connector is what a script declares. A connector the user has is made of
+// one: see made.go.
 type Connector struct {
 	API   int      `json:"api"` // what it needs of agentyard: see API
 	Name  string   `json:"name"`
@@ -128,7 +129,7 @@ func Load(ctx context.Context, source string) (*Connector, error) {
 	return c, nil
 }
 
-var errName = errors.New("a connector's name is lower case letters, digits and _, up to 31, such as github")
+var errName = errors.New("a plugin's name is lower case letters, digits and _, up to 31, such as github")
 
 func (c *Connector) check() error {
 	if !nameRE.MatchString(c.Name) {

@@ -448,7 +448,7 @@ func google(args []rt.Value) ([]rt.Value, error) {
 	return []rt.Value{plainLua(map[string]any{
 		"kind": SignOAuth, "google": true, "scopes": l,
 		"authorize": "https://accounts.google.com/o/oauth2/v2/auth", "token": "https://oauth2.googleapis.com/token",
-		"params": map[string]any{"access_type": "offline", "prompt": "consent"},
+		"params": map[string]any{"access_type": "offline", "prompt": "select_account consent"},
 	})}, nil
 }
 

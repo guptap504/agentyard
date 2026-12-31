@@ -72,11 +72,13 @@ type Mesh struct {
 	GitDid     []control.GitDoParams // the writes asked for
 	Canvas     map[string]control.CanvasScene
 	Results    []results.Result
-	Connectors []connectors.Info
-	// ConnectorTexts are their scripts, and Plugins those of the plugins
+	Connectors []connectors.Info // of these, only what the script doesn't say
+	// ConnectorTexts are the scripts here, and Plugins those of the plugins
 	// repository, by name; PluginsError is why that couldn't be looked at.
+	// Taken is what each that's from there was when it was added.
 	// Tried is how a tool did.
 	ConnectorTexts map[string]string
+	Taken          map[string]string
 	Plugins        map[string]string
 	PluginsError   string
 	PluginsNewer   map[string]bool // those that need a newer agentyard
@@ -691,36 +693,121 @@ func (f *Fake) Results(ctx context.Context, p control.ResultsParams) (a control.
 	}
 }
 
+// connectors are the user's, with what their scripts say now.
+func (m *Mesh) connectors() []connectors.Info {
+	out := slices.Clone(m.Connectors)
+	for i := range out {
+		x := &out[i]
+		if c, err := connectors.Load(context.Background(), m.ConnectorTexts[x.Name]); err != nil {
+			x.Broken = err.Error()
+		} else {
+			x.Connector = *c
+			x.Signed = x.Signed || c.Sign.Kind == connectors.SignNone
+		}
+	}
+	slices.SortStableFunc(out, func(a, b connectors.Info) int {
+		return strings.Compare(strings.ToLower(a.Called), strings.ToLower(b.Called))
+	})
+	return out
+}
+
+func (m *Mesh) origin(name string) (o connectors.Origin) {
+	is, was, now := m.ConnectorTexts[name], m.Taken[name], m.Plugins[name]
+	if was == "" || now == "" {
+		return o
+	}
+	o.Plugin, o.Changed = true, is != now && is != was
+	o.Update = is != now && !o.Changed
+	return o
+}
+
+func (m *Mesh) installed() []connectors.Installed {
+	var out []connectors.Installed
+	for _, name := range slices.Sorted(maps.Keys(m.ConnectorTexts)) {
+		x := connectors.Installed{Origin: m.origin(name)}
+		if c, err := connectors.Load(context.Background(), m.ConnectorTexts[name]); err != nil {
+			x.Name, x.Title, x.Broken = name, name, err.Error()
+		} else {
+			x.Connector = *c
+		}
+		for _, y := range m.Connectors {
+			if y.Name == name {
+				x.Used = append(x.Used, y.Called)
+			}
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func (m *Mesh) setScript(name, text string) {
+	if m.ConnectorTexts = maps.Clone(m.ConnectorTexts); m.ConnectorTexts == nil {
+		m.ConnectorTexts = map[string]string{}
+	}
+	m.ConnectorTexts[name] = text
+}
+
+// nameTaken is why the connector id can't be called that.
+func (m *Mesh) nameTaken(id, called string) error {
+	for _, x := range m.Connectors {
+		if x.ID != id && strings.EqualFold(x.Called, called) {
+			return fmt.Errorf("you have a connector named %s already: give this one another name", x.Called)
+		}
+	}
+	return nil
+}
+
+// makeConnector is named after its plugin, with a number from the second on.
+func (m *Mesh) makeConnector(plugin, called string) (id string, err error) {
+	if err := m.nameTaken("", called); err != nil {
+		return "", err
+	}
+	id = plugin
+	for n := 2; slices.ContainsFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == id }); n++ {
+		id = fmt.Sprintf("%s-%d", plugin, n)
+	}
+	m.Connectors = append(slices.Clone(m.Connectors), connectors.Info{ID: id, Called: called, Connector: connectors.Connector{Name: plugin}})
+	return id, nil
+}
+
 // Connectors is as the daemon's, but it calls no service.
 func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
 	change := func(name, args string, fn func(*connectors.Info)) error {
 		return f.do(ctx, name, args, func(m *Mesh) error {
 			m.Connectors = slices.Clone(m.Connectors)
-			i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.Name == p.Name })
+			i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == p.ID })
 			if i < 0 {
-				return fmt.Errorf("there's no connector %q", p.Name)
+				return errors.New("that connector isn't there any more")
 			}
 			fn(&m.Connectors[i])
 			return nil
 		})
 	}
-	switch p.Action {
-	case control.ConnectorsList:
-		if err := f.begin(ctx, "Connectors"); err != nil {
-			return a, err
+	// see looks, under the lock.
+	see := func(name string, fn func(m *Mesh)) error {
+		if err := f.begin(ctx, name); err != nil {
+			return err
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		return control.ConnectorsAnswer{Connectors: slices.Clone(f.Mesh.Connectors)}, nil
+		fn(f.Mesh)
+		return nil
+	}
+	drop := func(m *Mesh, is func(connectors.Info) bool) {
+		m.Connectors = slices.DeleteFunc(slices.Clone(m.Connectors), is)
+	}
+	switch p.Action {
+	case control.ConnectorsList:
+		return a, see("Connectors", func(m *Mesh) { a.Connectors, a.Installed = m.connectors(), m.installed() })
 	case control.ConnectorsKey:
-		return a, change("SetConnectorKey", p.Name, func(x *connectors.Info) { x.Signed = true })
+		return a, change("SetConnectorKey", p.ID, func(x *connectors.Info) { x.Signed = true })
 	case control.ConnectorsSignIn:
 		a.URL = "https://accounts.example.com/"
-		return a, change("SignInConnector", p.Name+" "+p.ClientID, func(x *connectors.Info) { x.Signed, x.App, x.Error = true, true, "" })
+		return a, change("SignInConnector", p.ID+" "+p.ClientID, func(x *connectors.Info) { x.Signed, x.App, x.Error = true, true, "" })
 	case control.ConnectorsSignOut:
-		return a, change("SignOutConnector", p.Name, func(x *connectors.Info) { x.Signed, x.App, x.Signing, x.Error = false, false, false, "" })
+		return a, change("SignOutConnector", p.ID, func(x *connectors.Info) { x.Signed, x.App, x.Signing, x.Error = false, false, false, "" })
 	case control.ConnectorsAccess:
-		return a, change("LetUse", p.Name+" "+p.Agent+" "+string(p.Access), func(x *connectors.Info) {
+		return a, change("LetUse", p.ID+" "+p.Agent+" "+string(p.Access), func(x *connectors.Info) {
 			if x.Access = maps.Clone(x.Access); x.Access == nil {
 				x.Access = map[string]connectors.Access{}
 			}
@@ -728,43 +815,51 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 				delete(x.Access, p.Agent)
 			}
 		})
-	case control.ConnectorsText:
-		if err := f.begin(ctx, "ConnectorText"); err != nil {
-			return a, err
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.connectorText(p.Name)
-	case control.ConnectorsSave:
-		if err := f.do(ctx, "SaveConnector", p.Name, func(m *Mesh) error {
-			m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
-			if m.ConnectorTexts == nil {
-				m.ConnectorTexts = map[string]string{}
+	case control.ConnectorsMake:
+		return a, f.do(ctx, "MakeConnector", p.Name+" "+p.Called, func(m *Mesh) (err error) {
+			a.ID, err = m.makeConnector(p.Name, p.Called)
+			return err
+		})
+	case control.ConnectorsRename:
+		return a, f.do(ctx, "RenameConnector", p.ID+" "+p.Called, func(m *Mesh) error {
+			if err := m.nameTaken(p.ID, p.Called); err != nil {
+				return err
 			}
-			m.ConnectorTexts[p.Name] = p.Source
 			m.Connectors = slices.Clone(m.Connectors)
 			for i := range m.Connectors {
-				if x := &m.Connectors[i]; x.Name == p.Name {
-					x.Broken = ""
-					x.Changed, x.Update = x.Plugin && p.Source != m.Plugins[p.Name], false
-					if c, err := connectors.Load(ctx, p.Source); err != nil {
-						x.Broken = err.Error()
-					} else {
-						x.Connector = *c
-					}
+				if m.Connectors[i].ID == p.ID {
+					m.Connectors[i].Called = p.Called
 				}
 			}
 			return nil
-		}); err != nil {
-			return a, err
+		})
+	case control.ConnectorsRemove:
+		return a, f.do(ctx, "RemoveConnector", p.ID, func(m *Mesh) error {
+			drop(m, func(x connectors.Info) bool { return x.ID == p.ID })
+			return nil
+		})
+	case control.ConnectorsDrop:
+		return a, f.do(ctx, "RemovePlugin", p.Name, func(m *Mesh) error {
+			drop(m, func(x connectors.Info) bool { return x.Name == p.Name })
+			m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
+			delete(m.ConnectorTexts, p.Name)
+			return nil
+		})
+	case control.ConnectorsText:
+		if e := see("ConnectorText", func(m *Mesh) { a, err = m.connectorText(p.Name) }); e != nil {
+			return a, e
 		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return f.connectorText(p.Name)
+		return a, err
+	case control.ConnectorsSave:
+		return a, f.do(ctx, "SaveConnector", p.Name, func(m *Mesh) (err error) {
+			m.setScript(p.Name, p.Source)
+			a, err = m.connectorText(p.Name)
+			return err
+		})
 	case control.ConnectorsNew:
-		return a, f.do(ctx, "NewConnector", p.Name, func(m *Mesh) error {
-			if slices.ContainsFunc(m.Connectors, func(x connectors.Info) bool { return x.Name == p.Name }) {
-				return fmt.Errorf("there's a connector named %s already", p.Name)
+		return a, f.do(ctx, "NewPlugin", p.Name, func(m *Mesh) error {
+			if _, ok := m.ConnectorTexts[p.Name]; ok {
+				return fmt.Errorf("there's a plugin named %s already", p.Name)
 			}
 			dir, err := os.MkdirTemp("", "connectors")
 			if err != nil {
@@ -779,32 +874,19 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			if err != nil {
 				return err
 			}
-			m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
-			if m.ConnectorTexts == nil {
-				m.ConnectorTexts = map[string]string{}
-			}
-			m.ConnectorTexts[p.Name] = text.Source
-			all, err := set.List()
-			for _, x := range all {
-				if x.Name == p.Name {
-					m.Connectors = append(slices.Clone(m.Connectors), x)
-				}
-			}
+			m.setScript(p.Name, text.Source)
+			_, err = m.makeConnector(p.Name, p.Name)
 			return err
 		})
 	case control.ConnectorsCheck:
-		if err := f.begin(ctx, "CheckConnector"); err != nil {
-			return a, err
-		}
-		a.Script, a.Signed, a.Problem = connectors.Open("no-such-folder").Check(p.Name, p.Source)
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		for _, x := range f.Mesh.Connectors {
-			a.Signed = a.Signed || a.Script != nil && x.Name == p.Name && x.Signed
-		}
-		return a, nil
+		return a, see("CheckConnector", func(m *Mesh) {
+			a.Script, a.Signed, a.Problem = connectors.Open("no-such-folder").Check(p.Name, "", p.Source)
+			for _, x := range m.connectors() {
+				a.Signed = a.Signed || a.Script != nil && x.ID == p.ID && x.Signed
+			}
+		})
 	case control.ConnectorsTry:
-		if err := f.do(ctx, "TryConnector", p.Name+" "+p.Tool+" "+string(p.Input), func(*Mesh) error { return nil }); err != nil {
+		if err := f.do(ctx, "TryConnector", p.Name+" "+p.ID+" "+p.Tool+" "+string(p.Input), func(*Mesh) error { return nil }); err != nil {
 			return a, err
 		}
 		f.mu.Lock()
@@ -835,17 +917,16 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		}
 		return a, nil
 	case control.ConnectorsReview:
-		if err := f.begin(ctx, "ReadConnector"); err != nil {
-			return a, err
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		if p.Source == "" {
-			p.Source = f.Mesh.Plugins[p.Name]
-			a.Text = &connectors.Script{Source: p.Source}
-		}
-		if a.Script, err = connectors.Load(ctx, p.Source); err == nil {
-			a.Replaces = slices.ContainsFunc(f.Mesh.Connectors, func(x connectors.Info) bool { return x.Name == a.Script.Name })
+		if e := see("ReadConnector", func(m *Mesh) {
+			if p.Source == "" {
+				p.Source = m.Plugins[p.Name]
+				a.Text = &connectors.Script{Source: p.Source}
+			}
+			if a.Script, err = connectors.Load(ctx, p.Source); err == nil {
+				_, a.Replaces = m.ConnectorTexts[a.Script.Name]
+			}
+		}); e != nil {
+			return a, e
 		}
 		return a, err
 	case control.ConnectorsAdd:
@@ -853,40 +934,32 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		if err != nil {
 			return a, err
 		}
-		return a, f.do(ctx, "AddConnector", c.Name, func(m *Mesh) error {
-			x := connectors.Info{Connector: *c, Origin: connectors.Origin{Plugin: p.Source == m.Plugins[c.Name]}, Signed: c.Sign.Kind == connectors.SignNone}
-			m.Connectors = slices.Clone(m.Connectors)
-			if i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.Name == c.Name }); i >= 0 {
-				x.Signed, x.Access = m.Connectors[i].Signed, m.Connectors[i].Access
-				m.Connectors[i] = x
-			} else {
-				m.Connectors = append(m.Connectors, x)
+		return a, f.do(ctx, "AddPlugin", strings.TrimSpace(c.Name+" "+p.Called), func(m *Mesh) (err error) {
+			if p.Called != "" {
+				if a.ID, err = m.makeConnector(c.Name, p.Called); err != nil {
+					return err
+				}
 			}
-			if m.ConnectorTexts = maps.Clone(m.ConnectorTexts); m.ConnectorTexts == nil {
-				m.ConnectorTexts = map[string]string{}
+			m.setScript(c.Name, p.Source)
+			m.Taken = maps.Clone(m.Taken)
+			if delete(m.Taken, c.Name); p.Source == m.Plugins[c.Name] {
+				if m.Taken == nil {
+					m.Taken = map[string]string{}
+				}
+				m.Taken[c.Name] = p.Source
 			}
-			m.ConnectorTexts[c.Name] = p.Source
-			return nil
-		})
-	default:
-		return a, f.do(ctx, "RemoveConnector", p.Name, func(m *Mesh) error {
-			m.Connectors = slices.DeleteFunc(slices.Clone(m.Connectors), func(x connectors.Info) bool { return x.Name == p.Name })
 			return nil
 		})
 	}
+	return a, fmt.Errorf("unknown connectors action %q", p.Action)
 }
 
-func (f *Fake) connectorText(name string) (a control.ConnectorsAnswer, err error) {
-	src, ok := f.Mesh.ConnectorTexts[name]
+func (m *Mesh) connectorText(name string) (a control.ConnectorsAnswer, err error) {
+	src, ok := m.ConnectorTexts[name]
 	if !ok {
-		return a, fmt.Errorf("there's no connector %q", name)
+		return a, fmt.Errorf("there's no plugin %q", name)
 	}
-	a.Text = &connectors.Script{Source: src, Path: "/home/me/.agentyard/connectors/" + name + ".lua"}
-	for _, x := range f.Mesh.Connectors {
-		if x.Name == name {
-			a.Text.Origin = x.Origin
-		}
-	}
+	a.Text = &connectors.Script{Source: src, Path: "/home/me/.agentyard/connectors/" + name + ".lua", Origin: m.origin(name)}
 	return a, nil
 }
 

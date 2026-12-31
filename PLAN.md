@@ -162,7 +162,7 @@ Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an 
 
 | | default | allow (default plus the list) | skip |
 |---|---|---|---|
-| Claude Code | its default mode: asks before shell commands and edits | the list as `permissions.allow` | `bypassPermissions` |
+| Claude Code | its default mode: asks before shell commands and edits; of agentyard's tools, messages, results and the canvas don't ask | the list as `permissions.allow` | `bypassPermissions` |
 | agy | Request Review: commands run in agy's own terminal sandbox (workspace, no network) without asking, ask to leave it (every command asks with no sandbox); web and MCP ask, agentyard's excepted | the list as `permissions.allow` (agy's ask and deny rules still come first) | `--dangerously-skip-permissions` |
 | Codex | `on-request` in its own `workspace-write` sandbox: commands and edits inside the workspace run, it asks to go outside (another folder, the network) | as default: no allow list agentyard can render, so the plan warns and the list isn't applied | `--dangerously-bypass-approvals-and-sandbox` |
 | opencode | rules in `opencode.json` (its build agent allows everything): ask for `shell`, `edit`, `write`, `execute`, `webfetch`; reads, searches and MCP tools don't ask. Never a rule for `*`: that would ask for `provider.use` too | then the list as allow rules (`action` or `action(resource)`), which win | `--auto` |

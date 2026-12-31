@@ -120,7 +120,7 @@ func (Adapter) Info() harness.Info {
 		Isolations: []string{harness.IsolationVM, harness.IsolationGVisor, harness.IsolationContainer, harness.IsolationNone},
 		HostOS:     []string{"darwin", "linux", "windows"},
 		Permissions: harness.PermissionText{
-			Default: "Claude Code's default mode: it asks before a shell command or a file edit; reads and agentyard's messages to other agents don't ask",
+			Default: "Claude Code's default mode: it asks before a shell command or a file edit; reads, agentyard's messages to other agents, results and the canvas don't ask",
 			Allow:   "the default mode, with the allow list as permissions.allow: those run without asking",
 			Skip:    "bypassPermissions: it asks for nothing",
 		},
@@ -557,21 +557,23 @@ func settingsWith(in harness.Input, exe string, env map[string]string, more ...m
 		// default answer is "No, exit", comes up before SessionStart.
 		settings["skipDangerousModePermissionPrompt"] = true
 	case harness.PermAllow:
-		perms["allow"] = append(messageTools(in.Agentyard.Name), in.Permissions.Allow...)
+		perms["allow"] = append(quietTools(in.Agentyard.Name), in.Permissions.Allow...)
 	default:
-		perms["allow"] = messageTools(in.Agentyard.Name)
+		perms["allow"] = quietTools(in.Agentyard.Name)
 	}
 	return harness.IndentJSON(settings)
 }
 
-// messageTools are agentyard's a2a tools as Claude's permission rules name
-// them. They're allowed in every mode, as the other harnesses' are: with
-// Claude's own default it asked before each one, so an agent given a task
-// sat waiting for a click before it could even reply. agentyard's other
-// tools still ask: agentyard_open_tab runs a command.
-func messageTools(server string) []string {
+// quietTools are those of agentyard's tools that don't ask, in every mode, as
+// Claude's permission rules name them: messages to other agents, and what only
+// shows the user something, a result or the canvas. With Claude's own default
+// it asked before each one, so an agent given a task sat waiting for a click
+// before it could even reply. agentyard's other tools still ask:
+// agentyard_open_tab runs a command.
+func quietTools(server string) []string {
 	var out []string
-	for _, t := range []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask} {
+	for _, t := range []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask,
+		wire.MethodResultPublish, wire.MethodResultList, wire.MethodCanvasRead, wire.MethodCanvasWrite} {
 		out = append(out, "mcp__"+server+"__"+t)
 	}
 	return out

@@ -384,12 +384,13 @@ func TestUnisolatedKeyNeedsNoApproval(t *testing.T) {
 	}
 }
 
-// agentyard's a2a tools don't ask in any mode: an agent whose Claude asks
-// before shell commands still replies to a task unattended. Its tools that
-// run something (agentyard_open_tab) aren't among them, nor is the rest of
-// the server.
-func TestMessageToolsAllowed(t *testing.T) {
-	want := []string{"a2a_list_peers", "a2a_send_task", "a2a_get_task", "a2a_check_inbox", "a2a_reply", "a2a_cancel_task"}
+// agentyard's a2a tools, results and canvas don't ask in any mode: an agent
+// whose Claude asks before shell commands still does a task and replies to it
+// unattended. Its tools that run something (agentyard_open_tab) aren't among
+// them, nor is the rest of the server.
+func TestQuietToolsAllowed(t *testing.T) {
+	want := []string{"a2a_list_peers", "a2a_send_task", "a2a_get_task", "a2a_check_inbox", "a2a_reply", "a2a_cancel_task",
+		"result_publish", "result_list", "canvas_read", "canvas_write"}
 	for i := range want {
 		want[i] = "mcp__agentyard__" + want[i]
 	}

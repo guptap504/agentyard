@@ -322,13 +322,13 @@ func (v *view) roomNote(agent string) {
 
 // moved asks where the project's folder is now, and starts it there.
 func (v *view) moved(agent string) {
-	a := v.a
-	app.Go(a, func() (string, error) { return a.Sys.PickFolder("Where "+agent+"'s folder is now", "") }, func(dir string, err error) {
+	a, main := v.a, app.MainOf(agent)
+	app.Go(a, func() (string, error) { return a.Sys.PickFolder("Where "+main+"'s folder is now", "") }, func(dir string, err error) {
 		switch {
 		case err != nil:
 			a.Fail("Choosing a folder", err)
 		case dir != "":
-			a.Act("Moving "+agent, func() error { return a.Core.MoveFolder(agent, dir) }, func() { a.Open(agent) })
+			a.Act("Moving "+main, func() error { return a.Core.MoveFolder(main, dir) }, func() { a.Open(agent) })
 		}
 	})
 }

@@ -390,6 +390,7 @@ func (b *browser) commands() []app.Command {
 	if v.Kind != app.Agent || !b.a.CanBrowse(v.Agent) {
 		return nil
 	}
+	v.Agent = app.MainOf(v.Agent)
 	s := func() *tabs { b.a.ShowPane(v.Agent, app.Browser); return b.of(v.Agent) }
 	out := []app.Command{{ID: "browser-new", Group: v.Agent, Title: "Browser: new tab", Words: "web page open internet url address", Icon: icon.Globe,
 		Run: func() { s().do(keys.PageNew) }}}

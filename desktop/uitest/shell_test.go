@@ -74,9 +74,15 @@ func TestSidebarSlidesThroughAResize(t *testing.T) {
 		r.Frame()
 		r.Resize(900, 600)
 		r.Advance(time.Second)
-		at := rect(t, r, "5 of 8 running · 1 task done today · 2 new results").X
+		line := ""
+		for _, x := range r.Texts() { // what's done today is none, just after midnight
+			if strings.HasPrefix(x, "5 of 8 running") {
+				line = x
+			}
+		}
+		at := rect(t, r, line).X
 		r.Resize(900, 601) // laid out anew, at rest
-		if want := rect(t, r, "5 of 8 running · 1 task done today · 2 new results").X; at != want {
+		if want := rect(t, r, line).X; at != want {
 			t.Errorf("sidebar %v: what's beside it is at %v, not %v", on, at, want)
 		}
 	}

@@ -2,7 +2,6 @@ package app
 
 import (
 	"fmt"
-	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -293,7 +292,7 @@ func (a *App) Do(act keys.Action) {
 		a.ToControls()
 	case keys.NextAgent, keys.PrevAgent:
 		by := map[bool]int{true: 1, false: -1}[act == keys.NextAgent]
-		switch list := Listed(a.Snap.Peek()); {
+		switch list := a.Rows(); {
 		case len(list) == 0:
 			a.Hint("There are no agents yet", "")
 		case len(list) == 1 && list[0].Address == v.Agent:
@@ -309,7 +308,8 @@ func (a *App) Do(act keys.Action) {
 			a.Hint(v.Agent+" has no other tab", "")
 		}
 	case keys.NewShell:
-		switch x := a.PeekAgent(v.Agent); {
+		main := MainOf(v.Agent)
+		switch x := a.PeekAgent(main); {
 		case x == nil:
 			a.Hint(noAgent, a.Keys.Label(act)+" opens a shell where the agent on screen runs.")
 		case x.Kind == "worker":
@@ -317,12 +317,11 @@ func (a *App) Do(act keys.Action) {
 		case x.Running:
 			a.NewShell(v.Agent)
 		default:
-			a.Hint(v.Agent+" isn't running", "Start it first (Enter, or Start on its page), then "+a.Keys.Label(act)+" opens a shell.")
+			a.Hint(main+" isn't running", "Start it first (Enter, or Start on its page), then "+a.Keys.Label(act)+" opens a shell.")
 		}
 	case keys.CloseWindow:
-		o := a.PeekTabs(v.Agent)
-		tabs := o.Named()
-		i := slices.IndexFunc(tabs, func(t Tab) bool { return t.ID == o.Shown() })
+		bar := a.PeekBar(v.Agent)
+		tabs, i := bar.Tabs, bar.At
 		switch {
 		case v.Kind != Agent || i < 0:
 			a.Hint("There's no tab to close here", "")

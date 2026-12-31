@@ -359,6 +359,7 @@ func (b *uiBackend) SignIn(ctx context.Context, p control.SignInParams) (control
 }
 
 func (b *uiBackend) OwnLogin(agent, harness string) error {
+	agent = config.MainOf(agent) // a subagent has its login
 	if host, name, ok := b.remoteEntry(agent); ok {
 		return b.manage(context.Background(), host, manageOwnLogin, ownLoginParams{Agent: name, Harness: harness}, nil)
 	}
@@ -366,6 +367,7 @@ func (b *uiBackend) OwnLogin(agent, harness string) error {
 }
 
 func (b *uiBackend) MoveFolder(agent, dir string) error {
+	agent = config.MainOf(agent)
 	if host, name, ok := b.remoteEntry(agent); ok {
 		return fmt.Errorf("%s runs on %s: change its path: in the mesh.yaml there", name, host)
 	}

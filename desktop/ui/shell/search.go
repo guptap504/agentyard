@@ -108,7 +108,7 @@ func (sh *Shell) findInFiles() {
 			changed()
 			return
 		}
-		if agent := a.View.Peek().Agent; x.agent != agent {
+		if agent := app.MainOf(a.View.Peek().Agent); x.agent != agent {
 			end(true)
 			x.agent, x.query, x.asked, x.found, x.err = agent, "", control.FileQuery{}, control.FileFound{}, ""
 			q.Set("")
@@ -119,7 +119,7 @@ func (sh *Shell) findInFiles() {
 		ask()
 	})
 	// The agent it's about has gone from the screen, by no key of ours.
-	ui.Watch(func() string { return a.View.Get().Agent }, func(now, _ string) {
+	ui.Watch(func() string { return app.MainOf(a.View.Get().Agent) }, func(now, _ string) {
 		if now != x.agent && a.FindInFiles.Peek() {
 			a.FindInFiles.Set(false)
 		}
@@ -161,7 +161,7 @@ func (sh *Shell) findInFiles() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Find in files", PlaceholderOf: func() string { return "Find text in the files of " + a.View.Get().Agent + "…" },
+	pick := kit.Pick{Label: "Find in files", PlaceholderOf: func() string { return "Find text in the files of " + app.MainOf(a.View.Get().Agent) + "…" },
 		Search: q, Width: 760, Fresh: answers.Get,
 		Key: func(mods ui.Modifiers, key ui.Key) bool {
 			for _, o := range options {

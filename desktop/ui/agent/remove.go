@@ -22,7 +22,9 @@ type removal struct {
 	takes                *ui.Signal[*core.Removal] // what goes with it, once asked
 	why                  *ui.Signal[string]        // why that couldn't be told
 	purge                *ui.Signal[bool]
-	browser              bool // its browser has a profile of its own
+	browser              bool     // its browser has a profile of its own
+	main                 string   // the agent it's a subagent of, "" for a whole agent
+	subs                 []string // its own subagents, which go with it
 }
 
 // remove asks before an agent is taken out: what stays, what closes, and
@@ -34,6 +36,10 @@ func (v *view) remove(agent string) {
 	}
 	q := &removal{agent: agent, where: "mesh.yaml", unsaved: a.Unsaved(agent), browser: a.OwnBrowser(agent),
 		asked: ui.NewSignal(false), takes: ui.NewSignal(&core.Removal{}), why: ui.NewSignal(""), purge: ui.NewSignal(false)}
+	q.main = x.Parent
+	for _, y := range app.SubsOf(a.Snap.Peek(), agent) {
+		q.subs = append(q.subs, y.Name)
+	}
 	if h := app.Host(x.Card); h != "" {
 		q.where = h + "'s mesh.yaml (and this computer's list)"
 		q.there = " on " + h
@@ -118,16 +124,16 @@ func (q *removal) body() {
 	if len(q.unsaved) > 0 {
 		ui.Text("Your changes to "+app.Files(q.unsaved)+" aren't saved, and removing it forgets them.").Style(kit.Wide, s.TextColor(kit.Amber))
 	}
-	ui.Text(func() string {
-		out := "Its agent stops and its entry leaves " + q.where + ". The project folder" + q.folder + " stays"
-		if q.purge.Get() {
-			return out + ": nothing in it is deleted."
-		}
-		return out + ", and so does what agentyard keeps for the agent: its saved state (history, logins) and its sandbox, if it has one. " +
-			"Adding the folder again picks them up; agentyard remove --purge" + q.there + " deletes them."
-	}).Style(kit.Wide)
-	if q.browser {
-		ui.Text("Its browser's own profile is deleted, with the cookies, sign-ins and history in it.").Style(kit.Wide)
+	if q.main != "" {
+		ui.Text(func() string {
+			out := "It stops, and its entry leaves " + strings.TrimSuffix(q.where, " (and this computer's list)") + ". " + q.main + ", its sandbox and its folder stay as they are"
+			if q.purge.Get() {
+				return out + "."
+			}
+			return out + ", and so does this one's conversation: adding a subagent of the same name picks it up."
+		}).Style(kit.Wide)
+	} else {
+		q.whole()
 	}
 	ui.Show(func() bool { return !q.asked.Get() }, func() {
 		ui.Text("Looking at what it has open and keeps…").Role(ui.RoleStatus).Style(kit.Wide, kit.Small)
@@ -146,12 +152,33 @@ func (q *removal) body() {
 	}, func(label string) {
 		if label != "" {
 			detail := "Its saved state and logins. Never the project folder."
-			if q.takes.Peek().Purge.Template {
+			switch {
+			case q.main != "":
+				detail = "What was said in it. Never the project folder."
+			case q.takes.Peek().Purge.Template:
 				detail = "Its saved state and logins, and the template that no other agent uses. Never the project folder."
 			}
 			kit.Checkbox(q.purge, label, detail)
 		}
 	})
+}
+
+// whole says what goes with an agent that's not a subagent.
+func (q *removal) whole() {
+	ui.Text(func() string {
+		out := "Its agent stops and its entry leaves " + q.where + ". The project folder" + q.folder + " stays"
+		if q.purge.Get() {
+			return out + ": nothing in it is deleted."
+		}
+		return out + ", and so does what agentyard keeps for the agent: its saved state (history, logins) and its sandbox, if it has one. " +
+			"Adding the folder again picks them up; agentyard remove --purge" + q.there + " deletes them."
+	}).Style(kit.Wide)
+	if q.browser {
+		ui.Text("Its browser's own profile is deleted, with the cookies, sign-ins and history in it.").Style(kit.Wide)
+	}
+	if len(q.subs) > 0 {
+		ui.Text(kit.Plural(len(q.subs), "subagent") + " of it " + map[bool]string{true: "goes", false: "go"}[len(q.subs) == 1] + " too: " + strings.Join(q.subs, ", ") + ".").Style(kit.Wide)
+	}
 }
 
 // closing says which terminals a removal closes.
@@ -175,5 +202,8 @@ func deleting(p core.Purge) string {
 	case p.Sandbox != "":
 		what = p.Sandbox
 	}
-	return "Also delete its " + what + ", " + disk.Human(p.Bytes) + ". This can't be undone."
+	if p.Bytes > 0 { // a subagent's isn't measured
+		what += ", " + disk.Human(p.Bytes)
+	}
+	return "Also delete its " + what + ". This can't be undone."
 }

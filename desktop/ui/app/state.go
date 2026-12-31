@@ -108,16 +108,24 @@ func (o Open) Bell(window string) bool {
 
 // Tab is one of an agent's tabs.
 type Tab struct {
-	ID     string // a window's ID, "pane:canvas", or "" for the page of an agent that isn't running
+	ID     string // a window's ID, "pane:canvas", "sub:web/review", or "" for the page of an agent that isn't running
 	Window *core.Window
 	Pane   Pane
+	Sub    string // the address of the subagent it goes to
 }
 
 func paneID(p Pane) string { return "pane:" + string(p) }
 
 // Tabs are its tabs in the header's order: its own window, its open panes,
 // its shells, unless the user moved them.
-func (o Open) Tabs() []Tab {
+func (o Open) Tabs() []Tab { return o.tabs(nil) }
+
+// with are its Named tabs and those of its subagents, after its own window.
+func (o Open) with(subs []Tab) []Tab {
+	return slices.DeleteFunc(o.tabs(subs), func(t Tab) bool { return t.ID == "" })
+}
+
+func (o Open) tabs(subs []Tab) []Tab {
 	var out []Tab
 	panes := func() {
 		for _, p := range Panes {
@@ -131,11 +139,13 @@ func (o Open) Tabs() []Tab {
 		if len(o.Windows) == 0 {
 			out = append(out, Tab{})
 		}
+		out = append(out, subs...)
 		panes()
 	}
 	for i, w := range o.Windows {
 		out = append(out, Tab{ID: w.ID, Window: &w})
 		if i == own {
+			out = append(out, subs...)
 			panes()
 		}
 	}
@@ -204,12 +214,27 @@ func (a *App) took(s core.Snapshot) {
 		return
 	}
 	x := s.Agent(v.Agent)
+	if main := MainOf(v.Agent); x == nil && main != v.Agent && s.Agent(main) != nil { // a subagent was: its agent
+		a.ShowAgent(main)
+		return
+	}
 	if x == nil {
 		a.View.Set(View{Kind: Home})
 		a.Core.Viewing("")
 		return
 	}
 	a.openRunning(x)
+	a.openMain(v.Agent)
+}
+
+// openMain opens the session of a subagent's main agent, whose tabs are in its
+// bar.
+func (a *App) openMain(agent string) {
+	if main := MainOf(agent); main != agent {
+		if x := a.PeekAgent(main); x != nil {
+			a.openRunning(x)
+		}
+	}
 }
 
 // regain opens an agent again whose opening failed for want of the connection
@@ -289,6 +314,7 @@ func (a *App) Show(v View) {
 		a.used(v.Agent)
 		a.seen(v.Agent)
 		a.openRunning(x)
+		a.openMain(v.Agent)
 	}
 }
 
@@ -351,9 +377,16 @@ func Listed(s core.Snapshot) []core.Agent {
 	return out
 }
 
+// Rows are the agents that show in the sidebar: a folded agent's subagents
+// don't, but for the one on screen.
+func (a *App) Rows() []core.Agent {
+	folded, here := a.Folded.Peek(), a.View.Peek().Agent
+	return slices.DeleteFunc(Listed(a.Snap.Peek()), func(x core.Agent) bool { return folded[x.Parent] && x.Parent != "" && x.Address != here })
+}
+
 // Step goes to the next (1) or previous (-1) agent of the sidebar.
 func (a *App) Step(by int) {
-	list := Listed(a.Snap.Peek())
+	list := a.Rows()
 	if len(list) == 0 {
 		return
 	}
@@ -476,6 +509,12 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 		if err == nil {
 			a.CloseToast("act:Opening " + agent) // an earlier try's, which is no longer so
 			a.readTabs(agent)
+			// Another machine's main agent too: it's connected to now.
+			if main := MainOf(agent); main != agent {
+				if x, o := a.PeekAgent(main), a.PeekTabs(main); x != nil && x.Running && o.Windows == nil && !o.asking && o.Error == "" {
+					a.openRun(main, "")
+				}
+			}
 		} else if !errors.Is(err, core.ErrNotRunning) {
 			a.cantOpen(agent, err)
 		} else if start {
@@ -545,8 +584,10 @@ func (a *App) ShowWindow(agent, window string) {
 	a.Show(View{Agent, agent})
 }
 
-// ShowPane opens an agent's canvas or editor and puts it on screen.
+// ShowPane opens an agent's canvas or editor and puts it on screen. A
+// subagent's are its main agent's.
 func (a *App) ShowPane(agent string, p Pane) {
+	agent = MainOf(agent)
 	if p == Editor && !CanEdit(a.PeekAgent(agent)) {
 		return
 	}
@@ -559,15 +600,24 @@ func (a *App) ShowPane(agent string, p Pane) {
 func (a *App) Beside(agent string, p Pane) { a.openPane(agent, p) }
 
 func (a *App) openPane(agent string, p Pane) {
+	agent = MainOf(agent)
 	if !slices.Contains(a.PeekTabs(agent).Panes, p) {
 		a.set(agent, func(o *Open) { o.Panes = append(slices.Clone(o.Panes), p) })
 		a.savePanes()
 	}
 }
 
-// ShowTab puts one of an agent's tabs on screen.
+// ShowTab puts one of the tabs over an agent on screen.
 func (a *App) ShowTab(agent string, t Tab) {
+	agent = MainOf(agent)
 	switch {
+	case t.Sub != "":
+		a.ShowAgent(t.Sub)
+		// Its tab is there as it runs. One on another machine is connected to
+		// as the user goes to it.
+		if x, o := a.PeekAgent(t.Sub), a.PeekTabs(t.Sub); x != nil && x.Running && o.Windows == nil && !o.Opening {
+			a.Open(t.Sub)
+		}
 	case t.Pane != "":
 		a.ShowPane(agent, t.Pane)
 	case t.Window != nil:
@@ -578,11 +628,12 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves an agent's tab to another place among the Named ones.
+// MoveTab moves a tab to another place in an agent's Bar.
 func (a *App) MoveTab(agent string, from, to int) {
-	a.set(agent, func(o *Open) {
+	bar := a.PeekBar(agent)
+	a.set(bar.Main, func(o *Open) {
 		var ids []string
-		for _, t := range o.Named() {
+		for _, t := range bar.Tabs {
 			ids = append(ids, t.ID)
 		}
 		if from < 0 || from >= len(ids) || to < 0 || to >= len(ids) {
@@ -597,10 +648,15 @@ func (a *App) MoveTab(agent string, from, to int) {
 // false if it has no other.
 func (a *App) StepTab(by int) bool {
 	agent := a.View.Peek().Agent
-	o := a.PeekTabs(agent)
-	tabs := o.Tabs()
-	at := slices.IndexFunc(tabs, func(t Tab) bool { return t.ID == o.Shown() })
-	if agent == "" || at < 0 || len(tabs) < 2 {
+	if agent == "" {
+		return false
+	}
+	bar := a.PeekBar(agent)
+	tabs, at := bar.Tabs, bar.At
+	if len(a.PeekTabs(bar.Main).Windows) == 0 { // the main agent's page is one of them
+		tabs, at = append([]Tab{{}}, tabs...), at+1
+	}
+	if at < 0 || len(tabs) < 2 {
 		return false
 	}
 	a.ShowTab(agent, tabs[(at+by+len(tabs))%len(tabs)])
@@ -611,7 +667,7 @@ func (a *App) StepTab(by int) bool {
 // False if there's none.
 func (a *App) TabAt(i int) bool {
 	agent := a.View.Peek().Agent
-	tabs := a.PeekTabs(agent).Named()
+	tabs := a.PeekBar(agent).Tabs
 	if agent == "" || i >= len(tabs) {
 		return false
 	}
@@ -620,8 +676,9 @@ func (a *App) TabAt(i int) bool {
 }
 
 // NewShell opens a shell where an agent runs and shows it, opening the
-// agent's session first.
+// agent's session first. A subagent's are its main agent's.
 func (a *App) NewShell(agent string) {
+	agent = MainOf(agent)
 	a.ShowAgent(agent)
 	if x := a.PeekAgent(agent); x != nil && !x.Running {
 		if a.PeekTabs(agent).asking {
@@ -651,8 +708,13 @@ func (a *App) newShell(agent string) {
 }
 
 // CloseTab closes a tab: a shell ends, a pane hides (the editor asks first
-// if files aren't saved). An agent's own window stays.
+// if files aren't saved), and a subagent stops. An agent's own window stays.
 func (a *App) CloseTab(agent string, t Tab) {
+	agent = MainOf(agent)
+	if t.Sub != "" {
+		a.closeSub(t.Sub)
+		return
+	}
 	if t.Pane != "" {
 		if f := a.pane(t.Pane); f != nil && f.MayClose != nil {
 			f.MayClose(agent, func() { a.hidePane(agent, t.Pane) })
@@ -923,7 +985,9 @@ func About(s core.Snapshot, x core.Agent) string {
 	if x.Description != nil && *x.Description != "" {
 		return kit.Calm(cut(*x.Description, 500))
 	}
-	switch string(x.Kind) {
+	switch KindOf(x) {
+	case KindSub:
+		return "subagent of " + x.Parent
 	case KindLead:
 		if of := s.Peers[x.Address]; len(of) > 0 {
 			return "orchestrator · manages " + strings.Join(of, ", ")

@@ -526,7 +526,7 @@ func LoginStatus(m core.Machine, harness string) {
 // ---- the harness and its model
 
 func (f *Form) harness() {
-	kit.Field{Label: "Agent", Icon: icon.Harness, Error: func() string {
+	kit.Field{Label: "Agent", Icon: icon.Harness, HintOf: f.otherHarness, Error: func() string {
 		if !f.Machine.Loaded() {
 			return ""
 		}
@@ -539,6 +539,9 @@ func (f *Form) harness() {
 				says = "your defaults say"
 			}
 			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless " + says + " otherwise", Icon: icon.Sparkles}}
+			if f.main != nil {
+				out[0].Label, out[0].Detail = "The same as "+f.main.Address, HarnessName(m, f.main.Harness)
+			}
 			for _, h := range m.Harnesses {
 				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
 				if !h.Available && h.ID != f.Harness.Get() {
@@ -554,7 +557,7 @@ func (f *Form) harness() {
 // model takes any ID. Its harness says which it may use only when told to:
 // that takes a moment, where the agent runs and with the login there.
 func (f *Form) model() {
-	name := func() string { return HarnessName(f.Machine.Get(), f.Harness.Get()) }
+	name := func() string { return HarnessName(f.Machine.Get(), f.harnessNow(f.Machine.Get(), f.Harness.Get())) }
 	listed := func() bool { return f.models.Ready.Get() && f.models.Err.Get() == "" && f.asked() }
 	kit.Field{Label: "Model", Icon: icon.Brain, Error: func() string {
 		if strings.ContainsAny(strings.TrimSpace(f.Model.Get()), " \t") {
@@ -568,12 +571,16 @@ func (f *Form) model() {
 		if listed() {
 			return kit.Plural(len(f.models.Value.Get()), "model") + " listed by " + name() + " on " + Where(f.Machine.Host()) + ", with its login there. Any other ID works too."
 		}
-		return "Its own default, unless you type a model ID. Ask " + name() + " which it can use with its login on " + Where(f.Machine.Host()) + "."
+		first := "Its own default"
+		if f.main != nil {
+			first = Upper(f.modelDefault())
+		}
+		return first + ", unless you type a model ID. Ask " + name() + " which it can use with its login on " + Where(f.Machine.Host()) + "."
 	}}.Show(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Column().Style(kit.Grow).Children(func() {
 				f.spot(f.Model, kit.Combo(f.Model, "Model", "Its own default", func() []kit.Option {
-					out := []kit.Option{{Label: "Default", Detail: name() + "'s own default", Icon: icon.Sparkles}}
+					out := []kit.Option{{Label: "Default", Detail: f.modelDefault(), Icon: icon.Sparkles}}
 					if f.asked() {
 						for _, c := range f.models.Value.Get() {
 							out = append(out, kit.Option{Value: c.ID, Label: c.Label, Detail: c.Detail})
@@ -596,7 +603,7 @@ func (f *Form) model() {
 					ic = icon.RotateCw
 				}
 				kit.BusyButton(kit.Outline, kit.MD, ic, label, f.models.Busy, func() {
-					host, h := f.Machine.host.Peek(), HarnessOf(ui.Untrack(f.Machine.Get), f.Harness.Peek())
+					host, h := f.Machine.host.Peek(), f.harnessNow(ui.Untrack(f.Machine.Get), f.Harness.Peek())
 					f.modelsOf.Set([2]string{host, h})
 					f.models.Fetch(func() ([]core.Choice, error) { return f.a.Core.Models(host, h) })
 				})
@@ -608,5 +615,5 @@ func (f *Form) model() {
 // asked says that the models listed are those of the machine and the harness
 // chosen now.
 func (f *Form) asked() bool {
-	return f.modelsOf.Get() == [2]string{f.Machine.Host(), HarnessOf(f.Machine.Get(), f.Harness.Get())}
+	return f.modelsOf.Get() == [2]string{f.Machine.Host(), f.harnessNow(f.Machine.Get(), f.Harness.Get())}
 }

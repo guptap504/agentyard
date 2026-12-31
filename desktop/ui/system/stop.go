@@ -174,7 +174,7 @@ func here(m core.Snapshot) []string {
 	var out []string
 	for _, x := range m.Agents {
 		if x.Host == nil && (x.Running || x.State != state.Stopped && x.State != state.Unknown) {
-			out = append(out, x.Name+" "+string(x.State))
+			out = append(out, x.Address+" "+string(x.State))
 		}
 	}
 	return out
@@ -184,7 +184,7 @@ func elsewhere(m core.Snapshot) string {
 	var out []string
 	for _, x := range m.Agents {
 		if x.Host != nil && x.Running {
-			out = append(out, x.Name+" on "+*x.Host)
+			out = append(out, strings.TrimSuffix(x.Address, "@"+*x.Host)+" on "+*x.Host)
 		}
 	}
 	if len(out) == 0 {

@@ -82,7 +82,7 @@ func (x *mesh) more(me string) bool {
 func read(m core.Snapshot) mesh {
 	x := mesh{Snapshot: m, links: map[string][]link{}}
 	known := map[string]map[string]way{}
-	for _, a := range app.Listed(m) {
+	for _, a := range app.Whole(app.Listed(m)) {
 		known[a.Address] = map[string]way{}
 		x.agents++
 		if string(a.Kind) == app.KindLead {
@@ -241,7 +241,7 @@ func needs(a *app.App, me string, l link) {
 		links = append(links, [2]string{l.peer, me})
 	}
 	var theirs []string // that machine's agents: one of ours with such a name is listed there by its address
-	for _, x := range m.Agents {
+	for _, x := range app.Whole(m.Agents) {
 		if app.Host(x.Card) == l.host {
 			theirs = append(theirs, x.Name)
 		}
@@ -287,14 +287,14 @@ func set(a *app.App, x, y string, from, want way) {
 func view(a *app.App) {
 	q := ui.NewSignal("")
 	m := ui.NewMemoFunc(func() mesh { return read(a.Snap.Get()) }, func(mesh, mesh) bool { return false })
-	all := func() []core.Agent { return app.Listed(m.Get().Snapshot) }
+	all := func() []core.Agent { return app.Whole(app.Listed(m.Get().Snapshot)) }
 	enough := func() bool { return len(all()) >= 2 }
 	// shown are the agents of a machine that match, or are linked to one
 	// that does.
 	shown := func(host string) []string {
 		x, f := m.Get(), strings.ToLower(strings.TrimSpace(q.Get()))
 		var got []string
-		for _, y := range app.Listed(x.Snapshot) {
+		for _, y := range app.Whole(app.Listed(x.Snapshot)) {
 			if app.Host(y.Card) == host && (strings.Contains(strings.ToLower(y.Address), f) ||
 				slices.ContainsFunc(x.links[y.Address], func(l link) bool { return strings.Contains(strings.ToLower(l.peer), f) })) {
 				got = append(got, y.Address)
@@ -442,7 +442,7 @@ func options(a *app.App, me string, l link) []kit.MenuItem {
 func add(a *app.App, m *ui.Memo[mesh], me string) {
 	others := func() []core.Agent {
 		x := m.Get()
-		return slices.DeleteFunc(app.Listed(x.Snapshot), func(y core.Agent) bool {
+		return slices.DeleteFunc(app.Whole(app.Listed(x.Snapshot)), func(y core.Agent) bool {
 			return y.Address == me || slices.ContainsFunc(x.links[me], func(l link) bool { return l.peer == y.Address }) ||
 				orchestrator(&x.Snapshot, me) && string(y.Kind) == app.KindLead // two of them can't be linked
 		})

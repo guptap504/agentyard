@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -242,7 +243,7 @@ func (c *Core) open(agent string, open func(context.Context, string) (cli.Target
 	c.targets[agent] = t
 	c.mu.Unlock()
 	kick(c.wake)
-	return Opened{Agent: t.Agent, Windows: windowsOf(t.Windows, t.Agent), Started: t.Started}, nil
+	return Opened{Agent: t.Agent, Windows: windowsOf(t.Windows, t.Agent, c.others(agent)), Started: t.Started}, nil
 }
 
 // CloseWindow closes one of an open agent's windows (not the agent's own).
@@ -268,14 +269,36 @@ func (c *Core) Windows(agent string) ([]Window, error) {
 	if err != nil {
 		return nil, err
 	}
-	return windowsOf(ws, t.Agent), nil
+	return windowsOf(ws, t.Agent, c.others(agent)), nil
+}
+
+// others says which windows of the session an agent shares with its subagents
+// aren't its own: a subagent has its own window alone, and an agent all but
+// those of its subagents, which are called by their addresses.
+func (c *Core) others(agent string) func(w ui.Window) bool {
+	if config.SubOf(agent) != "" {
+		return func(ui.Window) bool { return true }
+	}
+	subs := map[string]bool{}
+	c.mu.Lock()
+	for _, x := range c.snap.Agents {
+		if a, err := config.ParseAddress(x.Address); err == nil && x.Parent == agent {
+			subs[a.There()] = true
+		}
+	}
+	c.mu.Unlock()
+	return func(w ui.Window) bool { return subs[w.Label] }
 }
 
 // windowsOf lists the windows as tabs, the agent's own first: a restart
-// gives the agent a new window, which Rex puts last.
-func windowsOf(ws []ui.Window, agentWin string) []Window {
+// gives the agent a new window, which Rex puts last. Those of others are left
+// out.
+func windowsOf(ws []ui.Window, agentWin string, others func(ui.Window) bool) []Window {
 	out := make([]Window, 0, len(ws))
 	for _, w := range ws {
+		if w.ID != agentWin && others(w) {
+			continue
+		}
 		win := Window{ID: w.ID, Label: w.Label, Active: w.Active, Agent: w.ID == agentWin}
 		if win.Agent {
 			out = append([]Window{win}, out...)

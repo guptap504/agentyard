@@ -34,7 +34,8 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 			}
 			return s.Width(barStart(bar.Get()) + 28 - 4)
 		}))
-		ui.DynamicOn(a.View.Get, func(v app.View) {
+		// An agent and its subagents have one header, with their tabs.
+		ui.DynamicOn(func() app.View { v := a.View.Get(); return app.View{Kind: v.Kind, Agent: app.MainOf(v.Agent)} }, func(v app.View) {
 			if v.Kind == app.Agent {
 				a.Part("The agent's header", app.RoomLine, func() { sh.agentHeader(v.Agent) })
 				return
@@ -88,39 +89,51 @@ func (sh *Shell) views() {
 var tabLook = s.Of(kit.Row, s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(6), s.Radius(8), s.FontSize(12), kit.Muted,
 	s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(kit.Accent), s.TextColor(s.Palette.Text)))
 
-func (sh *Shell) agentHeader(addr string) {
+// agentHeader is main's and its subagents': its tabs are all of theirs, the
+// rest is of the one on screen.
+func (sh *Shell) agentHeader(main string) {
 	a := sh.a
-	// Its address: no machine's heading is beside this one, and another
-	// machine may have an agent of the same name.
-	name := app.OfAgent(a, addr, func(x *core.Agent) string { return x.Address })
-	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
-	ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
-		app.StateDot(8, st)
-		a.KindIcon(addr)
-		ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
-		app.StateText(st).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
-		a.Folderless(addr)
+	at := func() string {
+		if v := a.View.Get(); v.Kind == app.Agent && app.MainOf(v.Agent) == main {
+			return v.Agent
+		}
+		return main // on the way out
+	}
+	ui.DynamicOn(at, func(addr string) {
+		// Its address: no machine's heading is beside this one, and another
+		// machine may have an agent of the same name.
+		name := app.OfAgent(a, addr, func(x *core.Agent) string { return x.Address })
+		st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
+		ui.Row().Style(kit.Row, s.Gap(8), s.Shrink(4), s.MinWidth(48), s.Padding(3, 8, 3, 4), s.Overflow(s.Clip)).Children(func() {
+			app.StateDot(8, st)
+			a.KindIcon(addr)
+			ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
+			app.StateText(st).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
+			a.Folderless(addr)
+		})
 	})
 	ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(102), s.Gap(2)).Children(func() {
-		sh.tabs(addr)
-		ui.Show(func() bool { x := a.Agent(addr); return x != nil && x.Running && a.Tabs(addr).Windows != nil }, func() {
+		sh.tabs(main, at)
+		ui.Show(func() bool { x := a.Agent(main); return x != nil && x.Running && a.Tabs(main).Windows != nil }, func() {
 			where := ""
-			if x := a.PeekAgent(addr); x != nil {
+			if x := a.PeekAgent(main); x != nil {
 				if where = ", where " + x.Name + " runs"; app.Host(x.Card) != "" {
 					where += " (on " + app.Host(x.Card) + ")"
 				}
 			}
-			kit.IconButton(kit.SM, icon.Plus, "New shell"+where, a.Keys.Label(keys.NewShell), func() { a.NewShell(addr) })
+			kit.IconButton(kit.SM, icon.Plus, "New shell"+where, a.Keys.Label(keys.NewShell), func() { a.NewShell(main) })
 		})
 		ui.Spacer()
 	})
-	ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
-		for _, f := range a.Features {
-			if f.AgentTools != nil {
-				a.Part(bugs.Part(f.Name), app.RoomIcons, func() { f.AgentTools(addr) })
+	ui.DynamicOn(at, func(addr string) {
+		ui.Row().Style(kit.Row, s.NoShrink(true), s.Gap(4)).Children(func() {
+			for _, f := range a.Features {
+				if f.AgentTools != nil {
+					a.Part(bugs.Part(f.Name), app.RoomIcons, func() { f.AgentTools(addr) })
+				}
 			}
-		}
-		kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {}).Menu(kit.Menu(func() []kit.MenuItem { return append(sh.paneMenu(addr), a.AgentMenu(addr)...) }))
+			kit.IconButton(kit.SM, icon.MoreHorizontal, "Agent actions", "", func() {}).Menu(kit.Menu(func() []kit.MenuItem { return append(sh.paneMenu(addr), a.AgentMenu(addr)...) }))
+		})
 	})
 }
 
@@ -132,9 +145,10 @@ type paneItem struct {
 	toggle func()
 }
 
-// panes are those an agent can have.
+// panes are those an agent can have, for a subagent its main agent's.
 func (sh *Shell) panes(addr string) []paneItem {
 	a := sh.a
+	addr = app.MainOf(addr)
 	x := a.PeekAgent(addr)
 	if x == nil || x.Kind == "worker" {
 		return nil
@@ -173,18 +187,17 @@ func (sh *Shell) paneMenu(addr string) []kit.MenuItem {
 	return out
 }
 
-// tabs are an agent's tabs: they can be dragged to another place, and
-// scroll sideways when there's no room.
-func (sh *Shell) tabs(addr string) {
+// tabs are an agent's tabs, and its subagents': they can be dragged to another
+// place, and scroll sideways when there's no room. on is which of those agents
+// is on screen.
+func (sh *Shell) tabs(addr string, on func() string) {
 	a := sh.a
 	// The page of an agent that isn't running has no tab: with it on screen
 	// none is checked (-1).
-	list := func() []app.Tab { return a.Tabs(addr).Named() }
-	peek := func() []app.Tab { return a.PeekTabs(addr).Named() }
-	at := func() int {
-		o := a.Tabs(addr)
-		return slices.IndexFunc(o.Named(), func(t app.Tab) bool { return t.ID == o.Shown() })
-	}
+	bar := func() app.Bar { return a.Bar(on()) }
+	list := func() []app.Tab { return bar().Tabs }
+	peek := func() []app.Tab { return ui.Untrack(list) }
+	at := func() int { return bar().At }
 	sel := ui.NewSignal(ui.Untrack(at))
 	els := map[string]ui.Element{}
 	ui.Watch(at, func(i, _ int) {
@@ -197,14 +210,23 @@ func (sh *Shell) tabs(addr string) {
 			})
 		}
 	})
+	closing := false
 	ui.Watch(sel.Get, func(i, _ int) {
-		if ts := peek(); i >= 0 && i < len(ts) && i != ui.Untrack(at) {
+		if ts := peek(); !closing && i >= 0 && i < len(ts) && i != ui.Untrack(at) {
 			a.ShowTab(addr, ts[i])
 		}
 	})
 	tabs := ui.TabsBase(sel)
 	tabs.Reorder(func(from, to int) { a.MoveTab(addr, from, to) })
 	tabs.OnClose(func(i int) {
+		// The control chooses the tab after it as if this one was gone, but it
+		// goes later, or stays: the user may be asked first. The bar says which
+		// is on screen.
+		closing = true
+		kit.NextFrame(func() {
+			closing = false
+			sel.Set(ui.Untrack(at))
+		})
 		if ts := peek(); i < len(ts) {
 			a.CloseTab(addr, ts[i])
 		}
@@ -217,21 +239,31 @@ func (sh *Shell) tabs(addr string) {
 			}
 			return ids
 		}, func(id string) string { return id }, func(id string) {
-			els[id] = sh.tab(addr, id, tabs)
+			els[id] = sh.tab(addr, id, tabs, bar)
 		})
 	})
 }
 
-func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
+func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui.Element {
 	a := sh.a
 	var t app.Tab
-	for _, x := range a.PeekTabs(addr).Tabs() {
+	for _, x := range ui.Untrack(bar).Tabs {
 		if x.ID == id {
 			t = x
 		}
 	}
-	info := func() wire.TabInfo { return a.Tabs(addr).Info(id) }
+	shown := func() bool { b := bar(); return b.At >= 0 && b.Tabs[b.At].ID == id }
+	info := func() wire.TabInfo {
+		if t.Sub != "" { // it has one window: its own
+			o := a.Tabs(t.Sub)
+			return o.Info(o.Active)
+		}
+		return a.Tabs(addr).Info(id)
+	}
 	title := func() string {
+		if t.Sub != "" {
+			return app.OfAgent(a, t.Sub, func(x *core.Agent) string { return x.Name })()
+		}
 		if t.Pane != "" {
 			if p := a.PaneOf(t.Pane); p != nil {
 				return p.Title
@@ -246,7 +278,13 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		return ""
 	}
 	own := t.Window != nil && t.Window.Agent
-	bell := func() bool { return a.Tabs(addr).Bell(id) }
+	bell := func() bool {
+		if t.Sub != "" {
+			o := a.Tabs(t.Sub)
+			return !shown() && o.Bell(o.Active)
+		}
+		return a.Tabs(addr).Bell(id)
+	}
 	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
 	if !own {
 		el.Style(s.PaddingRight(6))
@@ -256,13 +294,16 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		case e.Kind != ui.PointerRelease:
 		case e.Button == 2 && !own: // a middle click, as in a browser
 			a.CloseTab(addr, t)
-		case e.Button == 0 && ui.Untrack(func() string { return a.Tabs(addr).Shown() }) == id:
+		case e.Button == 0 && ui.Untrack(shown):
 			kit.NextFrame(func() { a.ToView() }) // once; it's on screen already: what's typed next is for it
 		}
 	})
 	el.Children(func() {
 		ic := icon.Shell
-		if own {
+		if t.Sub != "" {
+			ic = icon.Subagent
+			app.StateDot(6, app.OfAgent(a, t.Sub, func(x *core.Agent) state.State { return x.State }))
+		} else if own {
 			ic = icon.AgentWindow
 		} else if p := a.PaneOf(t.Pane); t.Pane != "" && p != nil {
 			ic = p.Icon
@@ -281,7 +322,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 			return ":" + strconv.Itoa(p[0]) + strings.Repeat("+", min(1, len(p)-1))
 		}).Style(kit.Mono, s.FontSize(10), s.SingleLine(true))
 		ui.Text(func() string {
-			i := slices.IndexFunc(a.Tabs(addr).Named(), func(x app.Tab) bool { return x.ID == id })
+			i := slices.IndexFunc(bar().Tabs, func(x app.Tab) bool { return x.ID == id })
 			if i < 0 || i > 8 {
 				return ""
 			}
@@ -289,7 +330,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 		}).Style(s.FontSize(10), s.SingleLine(true), s.TextColor(kit.Muted70))
 		if !own {
 			tabs.CloseButton().Label("Close "+ui.Untrack(title)).Style(kit.Row, s.Justify(s.Center), s.Size(16, 16), s.Radius(4), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(kit.Faint)), s.Dynamic(func() s.Attr {
-				if a.Tabs(addr).Shown() == id {
+				if shown() {
 					return s.Opacity(1)
 				}
 				return s.Opacity(0)
@@ -300,6 +341,13 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts) ui.Element {
 	el.Tooltip(func() string {
 		if t.Pane != "" {
 			return ""
+		}
+		if x := a.Agent(t.Sub); x != nil {
+			parts := []string{"a subagent of " + x.Parent, app.HarnessName(x.Harness), string(x.State)}
+			if x.Attention != "" {
+				parts = append(parts, x.Attention)
+			}
+			return strings.Join(slices.DeleteFunc(parts, func(p string) bool { return p == "" }), " · ")
 		}
 		i := info()
 		name, harness := addr, ""

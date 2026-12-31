@@ -494,11 +494,17 @@ func (c *crawl) failing(x todo) {
 		// is its word. A restart that was asked for is another matter.
 		last := x.path[len(x.path)-1]
 		unasked := !strings.Contains(strings.ToLower(last.What), "restart") && w.HasText("The daemon is another version of agentyard")
+		// With a subagent on screen, its main agent's session is opened too,
+		// for its tabs: the main agent's page says why it isn't.
+		main := func(m string) bool {
+			at := w.App.View.Peek().Agent
+			return m == "OpenRunning" && app.MainOf(at) != at && w.App.PeekTabs(app.MainOf(at)).Error != ""
+		}
 		var made []string
 		for m, n := range calls() {
 			// A task's toast fetches its message, and offers to read it
 			// in Messages where that fails.
-			if !polled[m] && n > before[m] && !(m == "Task" && w.HasText("Read it")) && !(m == "RestartDaemon" && unasked) {
+			if !polled[m] && n > before[m] && !(m == "Task" && w.HasText("Read it")) && !(m == "RestartDaemon" && unasked) && !main(m) {
 				made = append(made, m)
 			}
 		}

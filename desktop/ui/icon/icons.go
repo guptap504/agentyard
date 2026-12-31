@@ -120,6 +120,8 @@ var (
 	Lead = parse(`<rect x="9" y="2" width="6" height="6" rx="1.5" fill="currentColor"/><path d="M12 8v4M6 12h12M6 12v4M18 12v4"/><rect x="3" y="16" width="6" height="6" rx="1.5"/><rect x="15" y="16" width="6" height="6" rx="1.5"/>`)
 	// A scratch agent: a pad, with no folder.
 	Scratch = parse(`<path d="M8 2v4M12 2v4M16 2v4"/><rect x="4" y="4" width="16" height="18" rx="2"/><path d="M8 11h8M8 16h5"/>`)
+	// A subagent: an agent inside another one's pen.
+	Subagent = parse(`<path d="M4 3v9a4 4 0 0 0 4 4h1"/><rect x="9" y="10" width="12" height="11" rx="3"/><path d="M13 14.5v2M17 14.5v2"/>`)
 	// Add a project: a new pen in the yard.
 	AddProject = parse(`<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/>`)
 	// Isolation in general: the agent inside its pen's walls.

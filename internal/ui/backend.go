@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/backup"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/gitguard"
@@ -162,6 +163,11 @@ type Backend interface {
 	Add(ctx context.Context, plan AddPlan) error
 	Settings(agent string) (Settings, error)
 	SaveSettings(agent string, s Settings) error
+	// Subagent is what the subagent at an address (web/review) has of its
+	// own, "" where it follows its agent; SaveSubagent writes that, for a new
+	// one with add.
+	Subagent(agent string) (config.SubagentFields, error)
+	SaveSubagent(agent string, f config.SubagentFields, add bool) error
 	Peer(a, b string, oneWay bool) error
 	Unpeer(a, b string, oneWay bool) error
 	// AllowLinks writes in host's mesh.yaml that it allows links, each from

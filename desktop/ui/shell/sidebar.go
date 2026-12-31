@@ -1,7 +1,10 @@
 package shell
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -122,9 +125,9 @@ func (sh *Shell) group(host string) {
 	list := func() []string {
 		for _, g := range app.Groups(a.Snap.Get()) {
 			if g.Host == host {
-				out := make([]string, len(g.Agents))
-				for i, x := range g.Agents {
-					out[i] = x.Address
+				var out []string
+				for _, x := range app.Whole(g.Agents) {
+					out = append(out, x.Address)
 				}
 				return out
 			}
@@ -173,7 +176,7 @@ func (sh *Shell) group(host string) {
 				sh.small(icon.Plus, "Add an agent on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 			}
 		})
-		ui.For(list, func(x string) string { return x }, sh.agent)
+		ui.For(list, func(x string) string { return x }, sh.crew)
 		ui.Show(func() bool { return a.Loaded.Get() && len(list()) == 0 }, func() {
 			tip := "Add one for a project's folder, or without one"
 			if host != "" {
@@ -191,12 +194,60 @@ func orThis(host string) string {
 	return host
 }
 
-// agent is an agent's row.
-func (sh *Shell) agent(addr string) {
+// crew is an agent's row, with its subagents' under it. Folded away, they show
+// in its own: the most urgent state among them all, and what waits for any.
+func (sh *Shell) crew(addr string) {
 	a := sh.a
-	st := app.OfAgent(a, addr, func(x *core.Agent) state.State { return x.State })
-	row := ui.ButtonBase().Label(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).
-		Description(app.OfAgent(a, addr, func(x *core.Agent) string { return string(x.State) })).
+	subs := func() []string {
+		var out []string
+		for _, x := range app.SubsOf(a.Snap.Get(), addr) {
+			out = append(out, x.Address)
+		}
+		return out
+	}
+	folded := func() bool { return a.Folded.Get()[addr] && len(subs()) > 0 }
+	sh.agent(addr, func() []core.Agent {
+		x := a.Agent(addr)
+		if x == nil {
+			return nil
+		}
+		if folded() {
+			return append([]core.Agent{*x}, app.SubsOf(a.Snap.Get(), addr)...)
+		}
+		return []core.Agent{*x}
+	}, func() int { return len(subs()) }, folded)
+	ui.Show(func() bool { return len(subs()) > 0 }, func() {
+		ui.Column().Role(ui.RoleGroup).Label("Subagents of "+addr).Style(kit.Wide, s.PaddingLeft(16)).Children(func() {
+			ui.For(func() []string { // the one on screen shows all the same
+				return slices.DeleteFunc(subs(), func(x string) bool { return folded() && a.View.Get().Agent != x })
+			}, func(x string) string { return x }, func(x string) {
+				sh.agent(x, func() []core.Agent {
+					if y := a.Agent(x); y != nil {
+						return []core.Agent{*y}
+					}
+					return nil
+				}, nil, nil)
+			})
+		})
+	})
+}
+
+// agent is an agent's row, which stands for those of stands: the agent, and
+// its subagents while they're folded away. subs is how many it has, and folded
+// whether they are; nil for one that has none of its own.
+func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int, folded func() bool) {
+	a := sh.a
+	st := func() state.State {
+		if x := app.Foremost(stands()); x != nil {
+			return x.State
+		}
+		return ""
+	}
+	any := func(is func(x core.Agent) bool) func() bool {
+		return func() bool { return slices.ContainsFunc(stands(), is) }
+	}
+	row := ui.ButtonBase().Label(app.OfAgent(a, addr, func(x *core.Agent) string { return strings.TrimSuffix(x.Address, "@"+app.Host(x.Card)) })).
+		Description(func() string { return string(st()) }).
 		Style(menuItem, s.Justify(s.Start), s.Dynamic(func() s.Attr {
 			if a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) {
 				return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
@@ -209,7 +260,7 @@ func (sh *Shell) agent(addr string) {
 		app.StateDot(8, st)
 		a.KindIcon(addr)
 		ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Name })).Style(kit.One)
-		ui.Show(app.OfAgent(a, addr, func(x *core.Agent) bool { return x.Unseen }), func() {
+		ui.Show(any(func(x core.Agent) bool { return x.Unseen }), func() {
 			kit.Dot(6, kit.Violet).Label("Finished since you last looked").Tooltip("Finished since you last looked")
 		})
 		ui.Spacer()
@@ -217,14 +268,45 @@ func (sh *Shell) agent(addr string) {
 			n    int
 			asks bool
 		}
-		ui.DynamicOn(app.OfAgent(a, addr, func(x *core.Agent) inbox { n, asks := app.Waiting(x.Card); return inbox{n, asks} }), func(i inbox) {
+		ui.DynamicOn(func() (i inbox) {
+			for _, x := range stands() {
+				n, asks := app.Waiting(x.Card)
+				i = inbox{i.n + n, i.asks || asks}
+			}
+			return i
+		}, func(i inbox) {
 			if i.n > 0 {
 				kit.Count(strconv.Itoa(i.n), i.asks).Tooltip(kit.Plural(i.n, "message") + " waiting")
 			}
 		})
 		app.StateText(st).Style(s.FontSize(11), s.FontWeight(s.Regular))
+		if subs == nil {
+			return
+		}
+		ui.Show(func() bool { return subs() > 0 }, func() {
+			label := func() string {
+				if folded() {
+					return "Show " + kit.Plural(subs(), "subagent") + " of " + addr
+				}
+				return "Hide the subagents of " + addr
+			}
+			ui.ButtonBase().Label(label).Expanded(func() bool { return !folded() }).Tooltip(label).OnClick(func() { a.Fold(addr, !ui.Untrack(folded)) }).
+				Style(kit.Row, s.Justify(s.Center), s.MinWidth(18), s.Height(20), s.Radius(6), s.NoShrink(true), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+				ui.Show(folded, func() {
+					ui.Text(func() string { return strconv.Itoa(subs()) }).Style(s.FontSize(11), kit.Muted)
+					ui.Icon(icon.ChevronRight).Style(kit.I14, kit.Muted)
+				}, func() { ui.Icon(icon.ChevronDown).Style(kit.I14, kit.Muted) })
+			})
+		})
 	})
-	row.Tooltip(app.OfAgent(a, addr, func(x *core.Agent) string {
+	row.Tooltip(func() string {
+		x := a.Agent(addr)
+		if x == nil {
+			return ""
+		}
+		if y := app.Foremost(stands()); y.Address != addr { // the state is a folded subagent's
+			return y.Address + ": " + cmp.Or(y.Attention, app.Trouble(*y), string(y.State))
+		}
 		switch {
 		case x.Attention != "":
 			return x.Attention
@@ -239,7 +321,7 @@ func (sh *Shell) agent(addr string) {
 			return about + "\n" + at
 		}
 		return at
-	}))
+	})
 	// ⌘↓, the launcher and a notification may show one that's out of sight.
 	ui.Watch(func() bool { return a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) }, func(on, _ bool) {
 		if on {

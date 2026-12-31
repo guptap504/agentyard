@@ -89,8 +89,9 @@ type Mesh struct {
 	ResultFiles    map[string][]byte // by "id/version/file"
 	NoResults      map[string]string // why a machine's can't be read
 	Settings       map[string]ui.Settings
-	NoShellStart   bool                  // the daemon is from before start commands
-	Machines       map[string]ui.Machine // "" is this one
+	Subs           map[string]config.SubagentFields // each subagent's own settings
+	NoShellStart   bool                             // the daemon is from before start commands
+	Machines       map[string]ui.Machine            // "" is this one
 	Hosts          []ui.Host
 	HostRemovals   map[string]ui.HostRemoval // what removing a machine would delete
 	Targets        []ui.SSHTarget
@@ -1478,6 +1479,31 @@ func (f *Fake) SaveSettings(agent string, s ui.Settings) error {
 	})
 }
 
+// Subagent and SaveSubagent keep a subagent's own settings in Subs, and its
+// card as they say.
+func (f *Fake) Subagent(agent string) (config.SubagentFields, error) {
+	if err := f.begin(context.Background(), "Subagent"); err != nil {
+		return config.SubagentFields{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	x, ok := f.Mesh.Subs[agent]
+	if !ok {
+		return x, fmt.Errorf("no agent %q", agent)
+	}
+	return x, nil
+}
+
+func (f *Fake) SaveSubagent(agent string, x config.SubagentFields, add bool) error {
+	return f.do(context.Background(), "SaveSubagent", fmt.Sprint(agent, " ", add), func(m *Mesh) error {
+		if c := m.card(agent); (c != nil) == add {
+			return fmt.Errorf("%s: there or not", agent)
+		}
+		m.AddSub(agent, x)
+		return nil
+	})
+}
+
 func (f *Fake) Peer(a, b string, oneWay bool) error {
 	return f.do(context.Background(), "Peer", a+" "+b, func(m *Mesh) error {
 		p := maps.Clone(m.Snap.Peers)
@@ -1857,12 +1883,27 @@ func (f *Fake) EnsureDaemon(ctx context.Context) (bool, error) {
 	return was, nil
 }
 
+// target is an agent's session. A subagent's is its agent's, in which its
+// window is called by its address.
 func (f *Fake) target(agent string) cli.Target {
-	t := cli.Target{Addr: "fake", SessionID: "s-" + agent, Session: agent, Windows: slices.Clone(f.Mesh.Windows[agent])}
-	if len(t.Windows) > 0 {
-		t.Agent = t.Windows[0].ID
+	main := config.MainOf(agent)
+	t := cli.Target{Addr: "fake", SessionID: "s-" + main, Session: main, Windows: slices.Clone(f.Mesh.Windows[main])}
+	own := func(w ui.Window) bool { return config.SubOf(w.Label) == "" }
+	if agent != main {
+		own = func(w ui.Window) bool { return w.Label == there(agent) }
+	}
+	if i := slices.IndexFunc(t.Windows, own); i >= 0 {
+		t.Agent = t.Windows[i].ID
 	}
 	return t
+}
+
+func there(agent string) string {
+	a, err := config.ParseAddress(agent)
+	if err != nil {
+		return agent
+	}
+	return a.There()
 }
 
 func (f *Fake) Open(ctx context.Context, agent string) (cli.Target, error) {
@@ -1877,10 +1918,11 @@ func (f *Fake) Open(ctx context.Context, agent string) (cli.Target, error) {
 			c.State = state.Idle
 			delete(m.Untold, agent)
 		}
-		if len(m.Windows[agent]) == 0 {
-			m.Windows[agent] = []ui.Window{{ID: "w-" + agent, Label: agent, Active: true}}
+		if t = f.target(agent); t.Agent == "" {
+			main := config.MainOf(agent)
+			m.Windows[main] = append(slices.Clone(m.Windows[main]), ui.Window{ID: "w-" + agent, Label: there(agent), Active: agent == main})
+			t = f.target(agent)
 		}
-		t = f.target(agent)
 		t.Started = started
 		return nil
 	})

@@ -157,7 +157,7 @@ func (f *feature) here() {
 			forms.Fact("Agents", func() {
 				ui.Text(func() string {
 					n := map[string]int{}
-					for _, x := range f.a.Snap.Get().Agents {
+					for _, x := range app.Whole(f.a.Snap.Get().Agents) {
 						if app.Host(x.Card) == "" {
 							n[string(x.Kind)]++
 						}
@@ -373,7 +373,7 @@ func (f *feature) update(h core.Host) {
 func (f *feature) agents(h core.Host) {
 	ui.Dynamic(func() {
 		known := []string{}
-		for _, x := range f.a.Snap.Get().Agents {
+		for _, x := range app.Whole(f.a.Snap.Get().Agents) {
 			if app.Host(x.Card) == h.Name {
 				known = append(known, x.Address)
 			}

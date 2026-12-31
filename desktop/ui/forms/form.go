@@ -55,6 +55,7 @@ type Form struct {
 	modelsOf                                  *ui.Signal[[2]string]
 	ssh                                       *app.Load[core.SSHStatus]
 	agent                                     *ui.Signal[string] // its address, "" a new one's
+	main                                      *core.Agent        // the agent it's a subagent of, or nil
 	from                                      core.Settings      // as opened, for what isn't edited here
 	was                                       core.Settings      // as opened, to know what changed
 	layers                                    *ui.Signal[[]string]
@@ -833,7 +834,7 @@ func (f *Form) accessTab() {
 // others are the projects on the agent's machine but itself, followed.
 func (f *Form) others() []string {
 	var out []string
-	for _, c := range f.a.Snap.Get().Agents {
+	for _, c := range app.Whole(f.a.Snap.Get().Agents) {
 		if c.Kind == "project" && app.Host(c.Card) == f.Machine.Host() && c.Address != f.agent.Get() {
 			out = append(out, c.Name)
 		}

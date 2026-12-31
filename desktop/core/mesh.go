@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -25,6 +26,7 @@ import (
 type (
 	LogLine             = ui.LogLine
 	Settings            = ui.Settings
+	Subagent            = config.SubagentFields
 	Mount               = ui.Mount
 	MCPServer           = ui.MCPServer
 	Machine             = ui.Machine
@@ -283,6 +285,15 @@ func (c *Core) Settings(agent string) (Settings, error) { return c.b.Settings(ag
 func (c *Core) SaveSettings(agent string, s Settings) error {
 	defer c.forceRefresh()
 	return c.b.SaveSettings(agent, s)
+}
+
+// Subagent is what the subagent at an address (web/review) has of its own: ""
+// where it follows its agent. SaveSubagent writes it, for a new one with add.
+func (c *Core) Subagent(agent string) (Subagent, error) { return c.b.Subagent(agent) }
+
+func (c *Core) SaveSubagent(agent string, x Subagent, add bool) error {
+	defer c.forceRefresh()
+	return c.b.SaveSubagent(agent, x, add)
 }
 
 // SSHStatus is host's ("" this machine's) SSH agent and its keys, and

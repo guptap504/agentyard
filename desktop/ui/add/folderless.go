@@ -76,7 +76,7 @@ func taken(snap core.Snapshot, name string) bool {
 			return true
 		}
 	}
-	return slices.ContainsFunc(snap.Agents, func(x core.Agent) bool { return x.Name == name && app.Host(x.Card) == "" })
+	return slices.ContainsFunc(app.Whole(snap.Agents), func(x core.Agent) bool { return x.Name == name && app.Host(x.Card) == "" })
 }
 
 func (o *folderless) nameProblem() string {

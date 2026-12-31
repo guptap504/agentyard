@@ -39,7 +39,7 @@ func (x *sheet) changed() bool {
 // another, or closes it on a page: after asking, if it has changes.
 func (x *sheet) follow(to app.View) {
 	a := x.a
-	if to.Agent == x.agent || x.stays {
+	if app.MainOf(to.Agent) == x.agent || x.stays {
 		return
 	}
 	move := func() {
@@ -47,7 +47,7 @@ func (x *sheet) follow(to app.View) {
 		if at == nil || at.Agent != x.agent {
 			return
 		}
-		if to := a.View.Peek().Agent; a.PeekAgent(to) != nil {
+		if to := app.MainOf(a.View.Peek().Agent); a.PeekAgent(to) != nil {
 			a.AgentSettings.Set(&app.AgentSettings{Agent: to})
 		} else {
 			a.AgentSettings.Set(nil)
@@ -65,13 +65,13 @@ func (x *sheet) follow(to app.View) {
 func (v *view) settings() {
 	a := v.a
 	now := ui.NewSignal[*sheet](nil) // kept as it closes, for its way out
-	open := follow(func() bool { return a.AgentSettings.Get() != nil }, func(on bool) {
+	open := follow(func() bool { at := a.AgentSettings.Get(); return at != nil && !isSub(at.Agent) }, func(on bool) {
 		if !on {
 			a.AgentSettings.Set(nil)
 		}
 	})
 	ui.Watch(a.AgentSettings.Get, func(at, _ *app.AgentSettings) {
-		if at != nil {
+		if at != nil && !isSub(at.Agent) {
 			now.Set(newSheet(a, *at))
 		}
 	})

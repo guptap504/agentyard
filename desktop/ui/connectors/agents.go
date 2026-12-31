@@ -19,7 +19,7 @@ import (
 
 // near are this computer's agents, by name.
 func (v *view) near() []core.Agent {
-	out := slices.DeleteFunc(slices.Clone(v.a.Snap.Get().Agents), func(x core.Agent) bool { return app.Host(x.Card) != "" })
+	out := slices.DeleteFunc(app.Whole(v.a.Snap.Get().Agents), func(x core.Agent) bool { return app.Host(x.Card) != "" })
 	slices.SortFunc(out, func(a, b core.Agent) int {
 		if a.Address < b.Address {
 			return -1

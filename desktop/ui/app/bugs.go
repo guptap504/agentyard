@@ -355,7 +355,7 @@ func (a *App) Requests(feature string) []Request {
 	case "machines":
 		return []Request{Asked(a.AddMachine), Asked(a.HostSheet), Asked(a.RemoveMachine)}
 	case "agent":
-		return []Request{Asked(a.AgentSettings), Asked(a.RepoSpec), a.askedSignIn()}
+		return []Request{Asked(a.AgentSettings), Asked(a.AddSubagent), Asked(a.RepoSpec), a.askedSignIn()}
 	case "system":
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":

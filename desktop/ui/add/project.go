@@ -159,7 +159,7 @@ func nameProblem(snap core.Snapshot, name, host string) string {
 			return name + " is a machine's name: give the agent another, such as " + name + "-app."
 		}
 	}
-	for _, x := range snap.Agents {
+	for _, x := range app.Whole(snap.Agents) {
 		if x.Name == name && app.Host(x.Card) == host {
 			on := ""
 			if host != "" {
@@ -178,7 +178,7 @@ func (p *project) pathProblem() string {
 	if dir == "" {
 		return ""
 	}
-	for _, x := range p.a.Snap.Get().Agents {
+	for _, x := range app.Whole(p.a.Snap.Get().Agents) {
 		if x.Kind == "project" && x.Path != nil && app.Host(x.Card) == p.host() && p.same(*x.Path, p.host()) == dir {
 			return "It's " + x.Name + "'s folder already, and a folder has one agent."
 		}
@@ -589,7 +589,7 @@ func (p *project) suggest() {
 // others are the agents a new one here may message.
 func (p *project) others() []string {
 	var out []string
-	for _, x := range app.Listed(p.a.Snap.Get()) {
+	for _, x := range app.Whole(app.Listed(p.a.Snap.Get())) {
 		if x.Kind != "worker" {
 			out = append(out, x.Address)
 		}

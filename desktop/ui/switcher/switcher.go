@@ -99,7 +99,7 @@ func groups(o Options, q string) []kit.PickGroup {
 		return out
 	}
 	var wins []window
-	for _, x := range all {
+	for _, x := range app.Whole(all) { // a subagent has one window: itself
 		for _, w := range o.Windows(x.Address) {
 			wins = append(wins, window{x.Address, w})
 		}
@@ -120,13 +120,13 @@ func groups(o Options, q string) []kit.PickGroup {
 }
 
 func agentItem(mesh core.Snapshot, x core.Agent, here string, choose func(app.Target)) kit.PickItem {
-	it := kit.PickItem{ID: "agent:" + x.Address, Title: x.Name, Label: x.Address, Badge: app.Host(x.Card), BadgeIcon: icon.Machine, Hint: first(x.Attention, string(x.State)),
-		Dot: func() { app.StateDot(8, func() state.State { return x.State }) }, DotKey: string(x.State) + string(x.Kind), Kind: app.IconOf(string(x.Kind)),
+	it := kit.PickItem{ID: "agent:" + x.Address, Title: strings.TrimSuffix(x.Address, "@"+app.Host(x.Card)), Label: x.Address, Badge: app.Host(x.Card), BadgeIcon: icon.Machine, Hint: first(x.Attention, string(x.State)),
+		Dot: func() { app.StateDot(8, func() state.State { return x.State }) }, DotKey: string(x.State) + app.KindOf(x), Kind: app.IconOf(app.KindOf(x)),
 		Run: func() { choose(app.Target{Agent: x.Address}) }}
 	if x.Address == here {
 		it.Mark = "here"
 	}
-	if x.Description != nil && *x.Description != "" || string(x.Kind) == app.KindLead || string(x.Kind) == app.KindScratch {
+	if x.Description != nil && *x.Description != "" || app.KindOf(x) == app.KindLead || app.KindOf(x) == app.KindScratch {
 		it.Detail = app.Subtitle(mesh, x, "")
 	}
 	return it
@@ -138,7 +138,7 @@ func words(x core.Agent) string {
 	if x.Description != nil {
 		d = kit.Calm(*x.Description)
 	}
-	return strings.Join([]string{x.Name, app.Host(x.Card), string(x.State), string(x.Kind), d}, " ")
+	return strings.Join([]string{x.Name, x.Parent, app.Host(x.Card), string(x.State), app.KindOf(x), d}, " ")
 }
 
 func filter(xs []core.Agent, running bool) []core.Agent {

@@ -121,7 +121,7 @@ func (v *view) port(agent string, p wire.Port, st func() wire.TabState, close fu
 		if p.Sandbox && p.Published == 0 {
 			kit.IconButton(kit.SM, icon.Plus, "Add it to the agent's ports setting: published for good after a restart", "", func() {
 				close()
-				a.AgentSettings.Set(&app.AgentSettings{Agent: agent, Port: p.Port})
+				a.AgentSettings.Set(&app.AgentSettings{Agent: app.MainOf(agent), Port: p.Port})
 			})
 		}
 	})

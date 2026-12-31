@@ -43,7 +43,7 @@ func New(a *app.App) app.Feature {
 		Asks:       []app.Request{app.Asked(v.removing)},
 		AgentPage:  v.page,
 		AgentStrip: v.strip,
-		AgentTools: v.ports,
+		AgentTools: func(agent string) { v.ports(app.MainOf(agent)) }, // what listens where they both run
 		AgentOver:  v.over,
 		AgentMenu: func(agent string) []kit.MenuItem {
 			var out []kit.MenuItem
@@ -61,13 +61,16 @@ func New(a *app.App) app.Feature {
 		Commands: func() []app.Command {
 			var out []app.Command
 			if at := a.View.Peek(); at.Agent != "" {
-				x := a.PeekAgent(at.Agent)
-				if x != nil && x.Running && x.Kind != "worker" {
-					out = append(out, app.Command{ID: "shell:" + at.Agent, Group: at.Agent, Title: "New shell in " + at.Agent, Words: "terminal tab", Icon: icon.Shell, Action: keys.NewShell,
-						Run: func() { a.NewShell(at.Agent) }})
+				main := app.MainOf(at.Agent)
+				if x := a.PeekAgent(main); x != nil && x.Running && x.Kind != "worker" {
+					out = append(out, app.Command{ID: "shell:" + main, Group: at.Agent, Title: "New shell in " + main, Words: "terminal tab", Icon: icon.Shell, Action: keys.NewShell,
+						Run: func() { a.NewShell(main) }})
 				}
 				for _, c := range v.actions(at.Agent) {
 					c.ID, c.Group, c.Title = c.ID+":"+at.Agent, at.Agent, strings.TrimSuffix(c.Title, "…")+" "+at.Agent
+					if c.ID == "subagent:"+at.Agent {
+						c.Title = "Add a subagent to " + at.Agent + "…"
+					}
 					if c.ID == "remove:"+at.Agent {
 						c.Title = "Remove " + at.Agent + " from agentyard"
 					}
@@ -85,6 +88,7 @@ func New(a *app.App) app.Feature {
 		Overlay: func() {
 			v.find.follow(a)
 			v.settings()
+			v.subs()
 			v.repoSpec()
 			v.signIn()
 			v.removeDialog()
@@ -106,6 +110,9 @@ func (v *view) actions(agent string) []app.Command {
 	var more []app.Command
 	if len(x.Held) > 0 {
 		more = append(more, app.Command{ID: "asks", Title: "Review what it asks for…", Words: "agentyard.yaml allow approve permissions", Icon: icon.ShieldAlert, Run: func() { a.Look(agent) }})
+	}
+	if x.Kind != "worker" && x.Parent == "" && x.Lifecycle != "ephemeral" {
+		more = append(more, app.Command{ID: "subagent", Title: "Add a subagent…", Words: "another agent same folder review test team parallel", Icon: icon.Subagent, Run: func() { a.AddSubagent.Set(agent) }})
 	}
 	more = append(more, []app.Command{
 		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: agent}) }},

@@ -246,6 +246,7 @@ func (a *App) openPath(agent, path, dir string) {
 		a.Toast(ui.Toast{ID: "hint", Title: "That file isn't in " + agent + "'s project", Description: path})
 		return
 	}
+	agent = MainOf(agent)
 	a.ShowPane(agent, Editor)
 	a.OpenFile.Set(&OpenFile{Agent: agent, Path: rel, Line: line})
 }

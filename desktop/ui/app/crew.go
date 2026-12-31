@@ -1,0 +1,130 @@
+package app
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/state"
+)
+
+// A subagent (web/review) is an agent with a view of its own: its page, its
+// terminal, its start and stop are as any agent's. It works in its main
+// agent's session and folder, so what belongs to those, the tab bar, the panes
+// and the shells, is the main agent's, whichever of the two is on screen.
+
+// KindSub is what KindOf calls a subagent.
+const KindSub = "subagent"
+
+// KindOf is what an agent is to the user: its card's Kind, or KindSub.
+func KindOf(x core.Agent) string {
+	if x.Parent != "" {
+		return KindSub
+	}
+	return string(x.Kind)
+}
+
+// MainOf is the address of the agent that has the one at addr as a subagent, or
+// addr.
+func MainOf(addr string) string { return config.MainOf(addr) }
+
+// Whole leaves out subagents: for what's about folders, links, access and
+// whatever else a whole agent has.
+func Whole(xs []core.Agent) []core.Agent {
+	return slices.DeleteFunc(slices.Clone(xs), func(x core.Agent) bool { return x.Parent != "" })
+}
+
+// SubsOf are the subagents of the agent at main, in the sidebar's order.
+func SubsOf(s core.Snapshot, main string) []core.Agent {
+	return slices.DeleteFunc(slices.Clone(s.Agents), func(x core.Agent) bool { return x.Parent == "" || x.Parent != main })
+}
+
+// urgency is how much a state asks for the user's eye.
+func urgency(s state.State) int {
+	return map[Tone]int{ToneBlocked: 6, ToneError: 5, ToneStarting: 4, ToneWorking: 3, ToneIdle: 2, ToneStopped: 1}[ToneOf(s)]
+}
+
+// Foremost is the agent among xs whose state is the most urgent, the first of
+// those.
+func Foremost(xs []core.Agent) *core.Agent {
+	var out *core.Agent
+	for i := range xs {
+		if out == nil || urgency(xs[i].State) > urgency(out.State) {
+			out = &xs[i]
+		}
+	}
+	return out
+}
+
+const foldedPref = "folded-subagents"
+
+// Fold hides an agent's subagents in the sidebar, or shows them again.
+func (a *App) Fold(agent string, on bool) {
+	m := maps.Clone(a.Folded.Peek())
+	if m == nil {
+		m = map[string]bool{}
+	}
+	if delete(m, agent); on {
+		m[agent] = true
+	}
+	a.Folded.Set(m)
+	core.SetPref(a.Core, foldedPref, m)
+}
+
+// ---- the tab bar
+
+// Bar is the tab bar over an agent: its main agent's tabs, with one for each
+// subagent that runs or is on screen.
+type Bar struct {
+	Main string
+	Tabs []Tab
+	At   int // the tab on screen, -1 for the page of an agent that isn't running
+}
+
+func subID(addr string) string { return "sub:" + addr }
+
+func barOf(s core.Snapshot, main Open, view View) Bar {
+	b := Bar{Main: MainOf(view.Agent)}
+	for _, x := range SubsOf(s, b.Main) {
+		if x.Running || x.Address == view.Agent {
+			b.Tabs = append(b.Tabs, Tab{ID: subID(x.Address), Sub: x.Address})
+		}
+	}
+	b.Tabs = main.with(b.Tabs)
+	id := main.Shown()
+	if view.Agent != b.Main {
+		id = subID(view.Agent)
+	}
+	b.At = slices.IndexFunc(b.Tabs, func(t Tab) bool { return t.ID == id && id != "" })
+	return b
+}
+
+// Bar is the tab bar over agent as it is while that's on screen. It follows it.
+func (a *App) Bar(agent string) Bar {
+	return barOf(a.Snap.Get(), a.Tabs(MainOf(agent)), View{Agent, agent})
+}
+
+// PeekBar is Bar outside a binding.
+func (a *App) PeekBar(agent string) Bar {
+	return barOf(a.Snap.Peek(), a.PeekTabs(MainOf(agent)), View{Agent, agent})
+}
+
+// closeSub stops a subagent, which closes its tab; it stays in the sidebar. One
+// at work is asked about first.
+func (a *App) closeSub(agent string) {
+	x := a.PeekAgent(agent)
+	stop := func() {
+		if a.View.Peek() == (View{Agent, agent}) {
+			a.ShowAgent(MainOf(agent))
+		}
+		if x := a.PeekAgent(agent); x != nil && x.Running {
+			a.Act("Stopping "+agent, func() error { return a.Core.Stop(agent) }, func() { a.AgentEnded(agent, true) })
+		}
+	}
+	if x == nil || ToneOf(x.State) != ToneWorking {
+		stop()
+		return
+	}
+	a.Confirm(Confirm{Title: "Stop " + agent + "?", Body: "It's working. It stays in the sidebar, and goes on with its conversation when you start it or send it a message.", Action: "Stop", Run: stop})
+}

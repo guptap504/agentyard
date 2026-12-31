@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -83,6 +84,13 @@ var meshes = map[string]func() *coretest.Mesh{
 		m := coretest.Sample()
 		m.Snap.Cards, m.Snap.Links, m.Hosts = m.Snap.Cards[1:2], nil, nil
 		m.Snap.Tasks, m.Snap.Peers = nil, nil
+		return m
+	},
+	"subagents": func() *coretest.Mesh { // and one whose agent isn't there
+		m := coretest.Sample()
+		m.AddSubs()
+		m.AddSub("etl/lost@devbox", config.SubagentFields{Description: "Its agent isn't there"})
+		m.Snap.Cards = slices.DeleteFunc(m.Snap.Cards, func(x registry.Card) bool { return x.Address == "etl@devbox" })
 		return m
 	},
 	"many": func() *coretest.Mesh {
@@ -267,7 +275,7 @@ func meshNames() []string {
 // methods are the daemon's calls that can fail or be slow.
 var methods = []string{"Snapshot", "Events", "Log", "Report", "FileNames", "FileSearch", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "Results", "ReadResult", "SeeResult", "AskOfResult", "DeleteResult", "Connectors", "SetConnectorKey", "SignInConnector", "SignOutConnector", "LetUse", "ReadConnector", "ReadServer", "LookAgain", "AddPlugin", "MakeConnector", "RenameConnector", "RemoveConnector", "RemovePlugin", "NewPlugin", "ConnectorText", "SaveConnector", "Plugins", "LookForPlugins", "CheckConnector", "TryConnector", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "SendNow", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
-	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "CheckVersions", "InstallBrowser", "ForwardLogin", "UseLogins", "Hosts", "AddHost", "RemoveHost", "HostRemoval", "EnsureDaemon",
+	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Subagent", "SaveSubagent", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "CheckVersions", "InstallBrowser", "ForwardLogin", "UseLogins", "Hosts", "AddHost", "RemoveHost", "HostRemoval", "EnsureDaemon",
 	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}
 
 // gate holds the calls of some methods until it's told to answer them, in

@@ -72,6 +72,7 @@ func view(a *app.App) {
 
 // count is Home in one line of numbers.
 func count(loaded bool, m core.Snapshot, results int, now time.Time) string {
+	m.Agents = app.Whole(m.Agents)
 	switch {
 	case !loaded:
 		return "Reading your projects…"

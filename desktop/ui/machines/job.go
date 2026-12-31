@@ -239,7 +239,7 @@ func (d *adding) nameProblem() string {
 	}
 	// An agent's, on this computer or any machine: name@name reads as one
 	// thing, and the backend refuses it.
-	for _, x := range d.f.a.Snap.Get().Agents {
+	for _, x := range app.Whole(d.f.a.Snap.Get().Agents) {
 		if x.Name != name {
 			continue
 		}

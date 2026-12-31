@@ -203,6 +203,7 @@ const BrowseLabel = "Open in agentyard's browser"
 // Browse opens an address in a new tab of an agent's browser: http and https
 // only, as OpenLink.
 func (a *App) Browse(agent, url string) {
+	agent = MainOf(agent)
 	a.ShowPane(agent, Browser)
 	a.OpenPage.Set(&OpenPage{agent, url})
 }

@@ -4,9 +4,11 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/cli"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -202,6 +204,53 @@ func Sample() *Mesh {
 			"~/code": {Path: "~/code", Parent: "~", Dirs: []ui.Dir{{Name: "api", Git: true}, {Name: "billing", Git: true}, {Name: "web", Git: true}}},
 		},
 	}
+}
+
+// AddSub adds a subagent that isn't running, by its address (web/review), right
+// after its agent and that one's others; or changes one that's there.
+func (m *Mesh) AddSub(agent string, x config.SubagentFields) *registry.Card {
+	main := m.card(config.MainOf(agent))
+	c := *main
+	c.Address, c.Name, c.Parent = agent, config.SubOf(agent), main.Address
+	c.State, c.StateReason, c.StartError, c.Lifecycle = state.Stopped, nil, "", "on-demand"
+	c.Description, c.Inbox, c.Task, c.Trace = nil, &registry.Inbox{}, nil, nil
+	if x.Harness != "" {
+		c.Harness, c.Model = x.Harness, nil
+	}
+	if x.Model != "" {
+		c.Model = &x.Model
+	}
+	if x.Description != "" {
+		c.Description = &x.Description
+	}
+	if m.Subs == nil {
+		m.Subs = map[string]config.SubagentFields{}
+	}
+	m.Subs[agent] = x
+	if old := m.card(agent); old != nil {
+		c.State, c.Inbox = old.State, old.Inbox
+		*old = c
+		return old
+	}
+	at := 0
+	for i, y := range m.Snap.Cards {
+		if config.MainOf(y.Address) == main.Address {
+			at = i + 1
+		}
+	}
+	m.Snap.Cards = slices.Insert(slices.Clone(m.Snap.Cards), at, c)
+	return &m.Snap.Cards[at]
+}
+
+// AddSubs gives web and infra subagents: web/review is idle and has its window,
+// web/tests works, web/docs is stopped, and so is infra/audit on devbox.
+func (m *Mesh) AddSubs() {
+	other := cli.FallbackMachine().Harnesses[1].ID
+	m.AddSub("web/docs", config.SubagentFields{Description: "Keeps the docs in step"})
+	m.AddSub("web/review", config.SubagentFields{Harness: other, Description: "Reviews each change before it's committed", Instructions: "Be strict."}).State = state.Idle
+	m.AddSub("web/tests", config.SubagentFields{Model: "sonnet", Description: "Writes and runs the tests"}).State = state.Working
+	m.AddSub("infra/audit@devbox", config.SubagentFields{Description: "Looks for open ports"})
+	m.Windows["web"] = append(slices.Clone(m.Windows["web"]), ui.Window{ID: "w-web/review", Label: "web/review"}, ui.Window{ID: "w-web/tests", Label: "web/tests"})
 }
 
 // onePixel is a picture: a PNG of one pixel.

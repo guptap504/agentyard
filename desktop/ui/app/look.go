@@ -31,7 +31,7 @@ var toneLooks = [...]toneLook{
 // KindIcon is what an agent is at a glance: one with a folder, one without, or
 // one that manages others. Grey: colours are for how it is.
 func (a *App) KindIcon(addr string) ui.Element {
-	kind := OfAgent(a, addr, func(x *core.Agent) string { return string(x.Kind) })
+	kind := OfAgent(a, addr, func(x *core.Agent) string { return KindOf(*x) })
 	return ui.Box().Style(s.NoShrink(true), s.Size(14, 14)).Tooltip(func() string { return KindWords(a.Snap.Get(), addr) }).Children(func() {
 		ui.DynamicOn(kind, func(k string) { ui.Icon(IconOf(k)).Style(kit.I14, s.TextColor(kit.Muted70)) })
 	})
@@ -40,7 +40,7 @@ func (a *App) KindIcon(addr string) ui.Element {
 // Folderless is what stands where an agent with a folder has its path: that
 // this has none, or how many it manages, which opens where that's set.
 func (a *App) Folderless(addr string) {
-	ui.DynamicOn(OfAgent(a, addr, func(x *core.Agent) string { return string(x.Kind) }), func(k string) {
+	ui.DynamicOn(OfAgent(a, addr, func(x *core.Agent) string { return KindOf(*x) }), func(k string) {
 		switch k {
 		case KindScratch:
 			ui.Text("No folder").Style(kit.One, kit.Small)
@@ -62,6 +62,8 @@ func IconOf(kind string) *ui.SVG {
 		return icon.Lead
 	case "worker":
 		return icon.Worker
+	case KindSub:
+		return icon.Subagent
 	}
 	return icon.Folder
 }
@@ -72,7 +74,9 @@ func KindWords(m core.Snapshot, addr string) string {
 	if x == nil {
 		return ""
 	}
-	switch string(x.Kind) {
+	switch KindOf(*x) {
+	case KindSub:
+		return "A subagent of " + x.Parent
 	case KindScratch:
 		return "No folder"
 	case KindLead:

@@ -22,7 +22,7 @@ const (
 // Manageable are the agents that an orchestrator may manage: those with a
 // folder, and this computer's scratch agents.
 func Manageable(m core.Snapshot, but string) []core.Agent {
-	return slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool {
+	return slices.DeleteFunc(app.Whole(m.Agents), func(x core.Agent) bool {
 		return x.Address == but || string(x.Kind) != app.KindProject && (string(x.Kind) != app.KindScratch || app.Host(x.Card) != "")
 	})
 }

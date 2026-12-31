@@ -34,7 +34,7 @@ func (sh *Shell) goFile() {
 	sh.files = &files{}
 	search := "" // as it's typed
 	read := func() {
-		agent := a.View.Peek().Agent
+		agent := app.MainOf(a.View.Peek().Agent)
 		if sh.files.agent != agent {
 			sh.files = &files{agent: agent}
 		}
@@ -75,7 +75,7 @@ func (sh *Shell) goFile() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Find a file", PlaceholderOf: func() string { return "Find a file in " + a.View.Get().Agent + " by its name…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
+	pick := kit.Pick{Label: "Find a file", PlaceholderOf: func() string { return "Find a file in " + app.MainOf(a.View.Get().Agent) + " by its name…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
 		if x := sh.files; mods == 0 && key == ui.KeyEnter && x.all == nil && x.err == "" && search != "" {
 			x.enter = true
 			return true

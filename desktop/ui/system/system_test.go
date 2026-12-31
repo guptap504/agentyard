@@ -10,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -22,7 +23,7 @@ func TestDaemonsMenu(t *testing.T) {
 	r.Has(up)
 	pick := func(item ...string) {
 		t.Helper()
-		if err := r.Tester.Click(up); err != nil {
+		if err := r.Tester.Click("Menu"); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.ChooseMenuItem(item...); err != nil {
@@ -53,6 +54,41 @@ func TestDaemonsMenu(t *testing.T) {
 	r.Has("Stop agentyard?")
 }
 
+// Everything of the app's is in one menu, also with the sidebar away.
+func TestMenu(t *testing.T) {
+	r := uitest.New(t)
+	pick := func(item ...string) {
+		t.Helper()
+		if err := r.Tester.Click("Menu"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.ChooseMenuItem(item...); err != nil {
+			t.Fatal(err)
+		}
+		r.Settle()
+	}
+	for _, v := range app.AppViews {
+		for range 2 { // again: it stays there
+			pick(v.Title)
+			if got := r.App.View.Peek().Kind; got != v.Kind {
+				t.Errorf("%s shows %s", v.Title, got)
+			}
+		}
+	}
+	r.Press(keys.ToggleSidebar)
+	r.Advance(time.Second)
+	r.Shots("menu-no-sidebar")
+	pick("Keyboard shortcuts")
+	r.Has("This list")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	pick("Add an agent…")
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+	pick("Stop agentyard…")
+	r.Has("Stop agentyard?")
+}
+
 // The settings are there while the daemon isn't too.
 func TestSettingsWithoutADaemon(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) {
@@ -60,7 +96,7 @@ func TestSettingsWithoutADaemon(t *testing.T) {
 		r.Daemon.Fail("EnsureDaemon", errors.New("no room"))
 	}})
 	r.Until("the failure", func() bool { return r.App.Snap.Peek().DaemonStartError != "" })
-	if err := r.Tester.Click("daemon not running"); err != nil {
+	if err := r.Tester.Click("Menu"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.ChooseMenuItem("Settings…"); err != nil {

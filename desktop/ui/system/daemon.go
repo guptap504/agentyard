@@ -187,8 +187,7 @@ func (d *daemon) foot() {
 
 	minutes := kit.Minutes()
 	now := func() string { minutes(); return daemonLine(snap(), time.Now()) }
-	ui.ButtonBase().Label(now).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.Gap(8), s.Padding(5, 8), s.Radius(8), kit.Small, s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).
-		Menu(kit.Menu(d.menu)).Children(func() {
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(8), s.Padding(5, 8), kit.Small).Children(func() {
 		ui.Row().Style(kit.Square(14), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Show(func() bool { return snap().DaemonStarting }, func() { kit.Spinner(12) }, func() {
 				ui.Box().Style(kit.Square(6), s.Radius(3), s.Dynamic(func() s.Attr {
@@ -200,7 +199,7 @@ func (d *daemon) foot() {
 			})
 		})
 		ui.Text(now).Style(kit.One)
-	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. Click to pause, restart or stop it, and for the app's settings.")
+	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. The menu at the top right pauses, restarts or stops it.")
 }
 
 func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }
@@ -282,32 +281,29 @@ func (d *daemon) update() kit.MenuItem {
 	return up
 }
 
+// menu is its part of the app's menu, and the app's own settings.
 func (d *daemon) menu() []kit.MenuItem {
 	a := d.a
 	m := a.Snap.Peek()
-	var out []kit.MenuItem
-	if m.Daemon == nil {
-		out = append(out, kit.MenuItem{Text: "Start the always-on agents", Run: d.start()})
-	} else {
-		if paused(m) {
-			out = append(out, kit.MenuItem{Text: "Resume all delivery", Run: d.resumeAll()})
-		} else {
-			out = append(out, kit.MenuItem{Text: "Pause all delivery", Run: d.pause()})
-		}
-		out = append(out, kit.MenuItem{Text: "Restart the daemon (agents keep running)", Run: d.restartAll()}, kit.MenuItem{},
-			d.update(), kit.MenuItem{}, kit.MenuItem{Text: "Stop agentyard…", Danger: true, Run: d.askStop})
-	}
 	look := []kit.MenuItem{}
 	for _, t := range [][2]string{{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}} {
 		look = append(look, kit.MenuItem{Text: t[1], Checked: a.Theme.Peek() == t[0], Run: func() { a.SetTheme(t[0]) }})
 	}
 	dark := a.TermDark.Peek()
 	look = append(look, kit.MenuItem{}, kit.MenuItem{Text: "Dark terminal in light mode", Checked: dark, Run: func() { a.SetTermDark(!dark) }})
-	// The menu bar has the settings too, but off the Mac it hides behind Alt.
-	mods, key := a.Keys.Of(keys.Settings)
-	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Appearance", Items: look},
-		kit.MenuItem{Text: "Settings…", Mods: mods, Key: key, Run: func() { a.Do(keys.Settings) }},
-		kit.MenuItem{Text: "Report a problem…", Run: func() { a.ReportProblem(nil) }})
+	out := []kit.MenuItem{
+		a.MenuItem("Settings…", keys.Settings), {Text: "Appearance", Items: look}, a.MenuItem("Keyboard shortcuts", keys.Shortcuts), {},
+		d.update(), {Text: "Report a problem…", Run: func() { a.ReportProblem(nil) }}, {},
+	}
+	if m.Daemon == nil {
+		return append(out, kit.MenuItem{Text: "Start the always-on agents", Run: d.start()})
+	}
+	if paused(m) {
+		out = append(out, kit.MenuItem{Text: "Resume all delivery", Run: d.resumeAll()})
+	} else {
+		out = append(out, kit.MenuItem{Text: "Pause all delivery", Run: d.pause()})
+	}
+	return append(out, kit.MenuItem{Text: "Restart the daemon (agents keep running)", Run: d.restartAll()}, kit.MenuItem{Text: "Stop agentyard…", Danger: true, Run: d.askStop})
 }
 
 func (d *daemon) commands() []app.Command {

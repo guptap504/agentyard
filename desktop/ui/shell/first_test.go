@@ -67,14 +67,14 @@ func TestClickGivesTheKeyboardOnce(t *testing.T) {
 			r.Click(label)
 			r.Settle()
 		}
-		if err := r.Focus("Peers"); err != nil {
+		if err := r.Focus("Menu"); err != nil {
 			t.Fatal(err)
 		}
 		for range 5 {
 			r.Frame()
 		}
 		r.Settle()
-		if !r.Focused("Peers") {
+		if !r.Focused("Menu") {
 			t.Errorf("after a click on %q the terminal takes the keyboard back", label)
 		}
 		r.Press(keys.Find)

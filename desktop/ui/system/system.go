@@ -21,6 +21,7 @@ func New(a *app.App) app.Feature {
 	d := newDaemon(a)
 	return app.Feature{
 		Name:        "system",
+		AppMenu:     d.menu,
 		SidebarFoot: d.foot,
 		Overlay: func() {
 			d.stop()

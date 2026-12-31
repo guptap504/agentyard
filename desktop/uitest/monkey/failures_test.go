@@ -40,9 +40,9 @@ func TestFailuresSayWhy(t *testing.T) {
 	fails("Machine", "Add a project", func() { a.AddProject.Set(&app.AddProject{}) }, func() { a.AddProject.Set(nil) })
 
 	// Known already, and read again after a check.
-	r.Click("Machines")
+	r.Press(keys.ViewMachines)
 	r.Settle()
-	fails("Machine", "Machines", func() { a.SetUp.Set(app.SetUp{Times: a.SetUp.Peek().Times + 1}) }, func() { r.Click("Agents") })
+	fails("Machine", "Machines", func() { a.SetUp.Set(app.SetUp{Times: a.SetUp.Peek().Times + 1}) }, func() { r.Press(keys.ViewHome) })
 
 	fails("GitDiff", "the editor", func() {
 		r.Go("web")

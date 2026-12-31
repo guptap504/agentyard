@@ -89,8 +89,8 @@ func TestTitleBarRoom(t *testing.T) {
 		}
 		r := New(t, Options{TitleBar: bar, Width: w, Height: 460})
 		r.Go("web")
-		if m := rect(t, r, "Machines"); m.X+m.W > w-bar.Right {
-			t.Errorf("%s: Machines ends at %v, under the window's buttons", name, m.X+m.W)
+		if m := rect(t, r, "Menu"); m.X+m.W > w-bar.Right {
+			t.Errorf("%s: Menu ends at %v, under the window's buttons", name, m.X+m.W)
 		}
 		if m := rect(t, r, "Agent actions"); m.X+m.W > w-bar.Right || m.W < 20 {
 			t.Errorf("%s: Agent actions at %+v", name, m)
@@ -261,11 +261,11 @@ func TestFocusStaysWhereTheUserPutsIt(t *testing.T) {
 	if !r.Focused("Terminal") {
 		t.Fatal("the terminal didn't get the keyboard")
 	}
-	if err := r.Focus("Peers"); err != nil {
+	if err := r.Focus("Menu"); err != nil {
 		t.Fatal(err)
 	}
 	r.Settle()
-	if !r.Focused("Peers") {
+	if !r.Focused("Menu") {
 		t.Error("the terminal took the keyboard back")
 	}
 }
@@ -344,7 +344,7 @@ func TestKeyboardLeavesATerminal(t *testing.T) {
 					break
 				}
 			}
-			for _, want := range []string{"Agents", "Add an agent", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Messages", "Machines", "Terminal"} {
+			for _, want := range []string{"Agents", "Add an agent", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Messages", "Menu", "Terminal"} {
 				if !slices.Contains(stops, want) {
 					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
 				}

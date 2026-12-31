@@ -336,7 +336,9 @@ func (sh *Shell) Term() *app.Term {
 // header. From any of those it goes back to the view.
 func (sh *Shell) toControls() {
 	a := sh.a
-	out := ui.Untrack(func() bool { return sh.side.FocusWithin() || sh.head.FocusWithin() || sh.toggle.Focused() })
+	out := ui.Untrack(func() bool {
+		return sh.side.FocusWithin() || sh.head.FocusWithin() || sh.toggle.Focused()
+	})
 	switch {
 	case kit.DialogOpen() || ui.Untrack(a.Picking): // it has the keyboard, and Tab
 	case out:

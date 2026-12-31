@@ -143,7 +143,7 @@ func TestAHiddenFoot(t *testing.T) {
 // be reached.
 func TestAPagesEndIsReached(t *testing.T) {
 	r := rig(t, 1000, 600, nil)
-	r.Click("Agents")
+	r.Press(keys.ViewHome)
 	r.App.Toast(ui.Toast{ID: "x", Type: "error", Title: "It failed", Description: strings.Repeat("the reason ", 40), Timeout: -1})
 	r.Settle()
 	r.Advance(time.Second)

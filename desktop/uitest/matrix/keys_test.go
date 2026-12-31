@@ -57,7 +57,7 @@ func TestControlsKey(t *testing.T) {
 		}
 	}
 	t.Logf("Tab from the sidebar's button stops at: %q", stops)
-	for _, want := range []string{"Agents", "Add an agent", mate, "Add a machine…", "Agent actions", "Messages", "Machines", terminal} {
+	for _, want := range []string{"Agents", "Add an agent", mate, "Add a machine…", "Agent actions", "Messages", "Menu", terminal} {
 		if !slices.Contains(stops, want) {
 			t.Errorf("Tab from there doesn't stop at %q", want)
 		}
@@ -71,6 +71,21 @@ func TestControlsKey(t *testing.T) {
 	}
 	press(key)
 	at(terminal)
+}
+
+// view shows an app-wide page, by its key, which would leave it if it's shown.
+func (w *world) view(title string) error {
+	head := want{Role: "heading", Label: title}
+	if nodes, err := w.c.Tree(); err != nil {
+		return err
+	} else if _, ok := see(nodes, head); ok {
+		return nil
+	}
+	if err := w.c.Key(map[string]string{"Machines": "CmdOrCtrl+Shift+H", "Peers": "CmdOrCtrl+Shift+P"}[title]); err != nil {
+		return err
+	}
+	_, err := w.find(head, 10*time.Second)
+	return err
 }
 
 // keyboard is the label of what has the keyboard: of a terminal for any

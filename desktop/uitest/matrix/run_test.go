@@ -679,7 +679,7 @@ const mate = "mate"
 
 // link links two agents on the Peers page, by clicks.
 func (w *world) link(a, b string) error {
-	if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
+	if err := w.view("Peers"); err != nil {
 		return err
 	}
 	if err := w.click(want{Role: "button", Label: "Link " + a + " with another agent"}); err != nil {
@@ -706,13 +706,10 @@ func (w *world) link(a, b string) error {
 
 // linked waits until the Peers page says so of a link.
 func (w *world) linked(says string) error {
-	if n, err := w.find(want{Role: "button", Label: "Peers", In: "Views"}, 10*time.Second); err != nil {
+	if err := w.view("Peers"); err != nil {
 		return err
-	} else if !n.Is("checked") { // another click would leave it
-		if err := w.click(want{Role: "button", Label: "Peers", In: "Views"}); err != nil {
-			return err
-		}
 	}
+
 	_, err := w.find(want{Role: "menuButton", Label: says}, 30*time.Second)
 	return err
 }

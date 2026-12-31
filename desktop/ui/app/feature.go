@@ -32,6 +32,9 @@ type Feature struct {
 	// with a separator between.
 	AgentMenu func(agent string) []kit.MenuItem
 
+	// AppMenu is a part of the app's menu (App.AppMenu), after the views.
+	AppMenu func() []kit.MenuItem
+
 	// SidebarFoot draws at the sidebar's foot.
 	SidebarFoot func()
 	// Overlay makes its dialogs and sheets, once per window; each opens
@@ -126,12 +129,55 @@ func (a *App) PaneOf(p Pane) *PaneOf { return a.pane(p) }
 
 // AgentMenu is an agent's whole menu.
 func (a *App) AgentMenu(agent string) []kit.MenuItem {
-	var out []kit.MenuItem
-	for _, f := range a.Features {
+	return a.menu(nil, func(f *Feature) []kit.MenuItem {
 		if f.AgentMenu == nil {
-			continue
+			return nil
 		}
-		if items := Guard(func() []kit.MenuItem { return f.AgentMenu(agent) }); len(items) > 0 {
+		return f.AgentMenu(agent)
+	})
+}
+
+// AppView is one of the app-wide views, in the order they're listed.
+type AppView struct {
+	Kind  Kind
+	Title string
+	Key   keys.Action // "" for none
+}
+
+// AppViews are they.
+var AppViews = []AppView{{Home, "Agents", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", keys.ViewActivity},
+	{Peers, "Peers", keys.ViewPeers}, {Machines, "Machines", keys.ViewMachines}, {Connectors, "Connectors", ""}}
+
+// MenuItem is a menu's item of an app shortcut, which it shows.
+func (a *App) MenuItem(text string, act keys.Action) kit.MenuItem {
+	mods, key := a.Keys.Of(act)
+	return kit.MenuItem{Text: text, Mods: mods, Key: key, Run: func() { a.Do(act) }}
+}
+
+// AppMenu is everything of the app's in one menu: its views, what can be
+// added, and the features' parts.
+func (a *App) AppMenu() []kit.MenuItem {
+	var out []kit.MenuItem
+	at := a.View.Peek().Kind
+	for _, v := range AppViews {
+		it := a.MenuItem(v.Title, v.Key)
+		it.Checked = v.Kind == at
+		it.Run = func() { a.Show(View{Kind: v.Kind}) } // not Do, which leaves the one that's on screen
+		out = append(out, it)
+	}
+	out = append(out, kit.MenuItem{}, a.MenuItem("Add an agent…", keys.AddProject), kit.MenuItem{Text: "Add a machine…", Run: func() { a.AddMachine.Set(&AddMachine{}) }}, a.MenuItem("Commands…", keys.Palette))
+	return a.menu(out, func(f *Feature) []kit.MenuItem {
+		if f.AppMenu == nil {
+			return nil
+		}
+		return f.AppMenu()
+	})
+}
+
+// menu is the features' parts of a menu, after out.
+func (a *App) menu(out []kit.MenuItem, part func(f *Feature) []kit.MenuItem) []kit.MenuItem {
+	for i := range a.Features {
+		if items := Guard(func() []kit.MenuItem { return part(&a.Features[i]) }); len(items) > 0 {
 			if len(out) > 0 {
 				out = append(out, kit.MenuItem{})
 			}

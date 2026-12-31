@@ -18,14 +18,8 @@ const cutOff = "Don't"
 
 // sheet opens the machine's page.
 func (w *world) sheet(host string) error {
-	n, err := w.find(want{Role: "button", Label: "Machines", In: "Views"}, 10*time.Second)
-	if err != nil {
+	if err := w.view("Machines"); err != nil {
 		return err
-	}
-	if !n.Is("checked") { // another click would leave it
-		if err := w.click(want{Role: "button", Label: "Machines", In: "Views"}); err != nil {
-			return err
-		}
 	}
 	return w.click(want{Role: "button", Label: "Isolation and login: " + host})
 }

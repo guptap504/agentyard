@@ -54,7 +54,8 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 	})
 }
 
-// views are the app-wide views.
+// views are the two app-wide views that have news, and the menu, which has
+// all of them.
 func (sh *Shell) views() {
 	a := sh.a
 	ui.Row().Role(ui.RoleNavigation).Label("Views").Style(kit.Row, s.NoShrink(true), s.Gap(2)).Children(func() {
@@ -65,14 +66,10 @@ func (sh *Shell) views() {
 			label, tip string
 			key        keys.Action
 		}{
-			{app.Home, icon.Yard, "Agents", "Your agents: pick one in the sidebar", keys.ViewHome},
 			{app.Results, icon.Result, "Results", "What your agents published: reports, pages, pictures, files", keys.ViewResults},
 			{app.Messages, icon.Messages, "Messages", "Tasks between agents, and those held for you", keys.ViewMessages},
-			{app.Activity, icon.Activity, "Activity", "Starts, stops, builds and the audit log", keys.ViewActivity},
-			{app.Peers, icon.Peers, "Peers", "Who may send tasks to whom", keys.ViewPeers},
-			{app.Machines, icon.Machine, "Machines", "Other machines over ssh: add, update or remove one", keys.ViewMachines},
 		} {
-			on := func() bool { k := a.View.Get().Kind; return k == v.kind || v.kind == app.Home && k == app.Agent }
+			on := func() bool { return a.View.Get().Kind == v.kind }
 			b := ui.ButtonBase().Label(func() string {
 				if n := a.NewResults(); v.kind == app.Results && n > 0 {
 					return v.label + ", " + strconv.Itoa(n) + " new"
@@ -102,6 +99,7 @@ func (sh *Shell) views() {
 			})
 			kit.Tip(b, v.label+" · "+v.tip, a.Keys.Label(v.key))
 		}
+		kit.IconButton(kit.SM, icon.Menu, "Menu", "", func() {}).Menu(kit.Menu(a.AppMenu))
 	})
 }
 

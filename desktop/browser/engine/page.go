@@ -190,10 +190,11 @@ func (e *engine) end(p *page) {
 
 // changed tells the app of the page's state, if it's another.
 func (e *engine) changed(p *page) {
-	p.state.Audible, p.state.Edited = false, false
+	p.state.Audible, p.state.Edited, p.state.InText = false, false, false
 	for _, v := range p.frames {
 		p.state.Audible = p.state.Audible || v&sounds != 0
 		p.state.Edited = p.state.Edited || v&edited != 0
+		p.state.InText = p.state.InText || v&writes != 0
 	}
 	if p.state == p.told || p.arriving() || p.id < 0 {
 		return

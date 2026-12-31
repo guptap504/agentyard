@@ -323,6 +323,32 @@ func TestMenuBar(t *testing.T) {
 }
 
 // Keys pressed in a page come to the app first.
+// The arrows go through the agents and the tabs from a page as from anywhere,
+// but for one with the keyboard in a text field.
+func TestArrowsInAPage(t *testing.T) {
+	r := browse(t)
+	p := five(r)[4]
+	for _, act := range []keys.Action{keys.NextWindow, keys.PrevWindow, keys.NextAgent, keys.PrevAgent} {
+		r.App.ShowAgent("web")
+		r.App.ShowPane("web", app.Browser)
+		r.Settle()
+		p.Set(func(s *app.PageState) { s.InText = true })
+		r.Settle()
+		if p.Key(r.App.Keys.Of(act)) {
+			t.Errorf("%s is taken from a text field", act)
+		}
+		p.Set(func(s *app.PageState) { s.InText = false })
+		r.Settle()
+		if !p.Key(r.App.Keys.Of(act)) {
+			t.Errorf("%s does nothing in a page", act)
+		}
+		r.Settle()
+		if at := r.App.View.Peek(); at.Agent == "web" && r.App.PeekTabs("web").Pane == app.Browser {
+			t.Errorf("%s leaves the page on screen", act)
+		}
+	}
+}
+
 func TestKeysInAPage(t *testing.T) {
 	r := browse(t)
 	p := five(r)[4]

@@ -188,6 +188,7 @@ type State struct {
 	Loading         bool
 	Back, Forward   bool
 	Audible, Edited bool
+	InText          bool
 	Error           string
 	Secure          bool
 }

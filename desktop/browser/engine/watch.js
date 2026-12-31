@@ -1,14 +1,21 @@
-// Tells agentyard whether the page plays sound (1) and whether something is
-// typed in it that wasn't sent (2); and of the trackpad, what the page leaves
+// Tells agentyard whether the page plays sound (1), whether something is typed
+// in it that wasn't sent (2) and whether a text of it has the keyboard (32); and of the trackpad, what the page leaves
 // to the browser (gesture.go). It runs before the page's own scripts,
 // and changes nothing that they can see.
 (tell) => {
   const later = setTimeout.bind(window);
   const playing = new Set(), typed = new Set();
   let last = 0, soon = false;
+  const button = /^(button|checkbox|color|file|image|radio|range|reset|submit)$/;
+  const writes = () => {
+    if (!document.hasFocus()) return false;
+    let e = document.activeElement;
+    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
+    return !!e && (e.isContentEditable || e instanceof HTMLTextAreaElement || (e instanceof HTMLInputElement && !button.test(e.type)));
+  };
   const look = () => {
     soon = false;
-    let now = 0;
+    let now = writes() ? 32 : 0;
     for (const m of playing) {
       if (m.paused || m.ended) playing.delete(m);
       else if (!m.muted && m.volume > 0) now |= 1;
@@ -38,6 +45,9 @@
     else if (at.isContentEditable) typed.add(at);
     ask();
   });
+  // A key too, as a field that's taken away says nothing: ⌘ comes before its arrow.
+  for (const n of ["focus", "blur", "keydown"]) on(n, () => later(look, 0));
+  on("pageshow", (e) => e.persisted && ((last = 0), look()));
   // Sent: with the form, or by a script, which empties the field after.
   on("submit", () => later(() => (typed.clear(), look()), 400));
   for (const n of ["keyup", "click"]) on(n, () => typed.size && ask());

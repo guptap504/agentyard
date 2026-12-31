@@ -98,6 +98,8 @@ type PageState struct {
 	// Audible: it plays sound. Edited: the user typed in a form of it that
 	// wasn't sent. Such a page isn't unloaded.
 	Audible, Edited bool
+	// InText: a text field of it has the keyboard.
+	InText bool
 	// Error is why URL didn't load, in plain words; "" while it's fine.
 	Error string
 	// Secure: it came over HTTPS with a good certificate.

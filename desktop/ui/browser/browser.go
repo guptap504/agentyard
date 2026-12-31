@@ -252,13 +252,18 @@ func (s *tabs) do(act keys.Action) bool {
 }
 
 // key sees each key pressed in a page first. The arrows with ⌘ and ⌘⌫ are the
-// page's, as they're a text field's.
+// page's while it has the keyboard in a text field, as in the app's own.
 func (s *tabs) key(mods ui.Modifiers, key ui.Key) bool {
 	k := s.b.a.Keys
 	if act := k.PageActionOf(mods, key); act != "" {
 		return s.do(act)
 	}
-	return !keys.TextKeeps(k.ActionOf(mods, key)) && s.b.a.Key(mods, key)
+	if keys.TextKeeps(k.ActionOf(mods, key)) {
+		if t := s.shown.Peek(); t != nil && t.at.Peek().InText {
+			return false
+		}
+	}
+	return s.b.a.Key(mods, key)
 }
 
 // goTo opens an address in the tab on screen, or a new one with none.

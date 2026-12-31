@@ -23,6 +23,7 @@ type Kind string
 const (
 	Home     Kind = "home"
 	Agent    Kind = "agent"
+	Results  Kind = "results"
 	Messages Kind = "messages"
 	Activity Kind = "activity"
 	Peers    Kind = "peers"
@@ -43,10 +44,11 @@ const (
 	Canvas  Pane = "canvas"
 	Editor  Pane = "editor"
 	Browser Pane = "browser"
+	Works   Pane = "results" // what the agent published
 )
 
 // Panes are all of them, in the tabs' order.
-var Panes = []Pane{Canvas, Editor, Browser}
+var Panes = []Pane{Canvas, Editor, Browser, Works}
 
 // Open is the state of an agent's tabs.
 type Open struct {
@@ -264,10 +266,13 @@ func (a *App) step(e progress.Event) {
 		all = all[n:]
 	}
 	a.Progress.Set(all)
-	// The agent drew on its canvas: its tab opens, and what's on screen
-	// stays there.
+	// The agent drew on its canvas, or published a result: its tab opens,
+	// and what's on screen stays there.
 	if e.Op == progress.OpCanvas && e.Agent != "" {
 		a.openPane(e.Agent, Canvas)
+	}
+	if e.Step == progress.StepResult && e.Agent != "" {
+		a.openPane(e.Agent, Works)
 	}
 }
 

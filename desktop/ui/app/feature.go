@@ -284,6 +284,8 @@ func (a *App) Do(act keys.Action) {
 		a.AddProject.Set(&AddProject{})
 	case keys.ViewHome:
 		a.Show(View{Kind: Home})
+	case keys.ViewResults:
+		view(Results)
 	case keys.ViewMessages:
 		view(Messages)
 	case keys.ViewActivity:

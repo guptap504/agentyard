@@ -13,7 +13,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -21,7 +20,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
-	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -307,29 +305,4 @@ func (x *canvas) answer(w http.ResponseWriter, sc control.CanvasScene, err error
 	_ = json.NewEncoder(w).Encode(scene{sc.Scene, sc.Version}) // fails only once the page is gone
 }
 
-// link asks before opening one: the agent may have written it. The system's
-// dialog shows it whole; the page can't draw over that, nor put up a second.
-func (x *canvas) link(raw string) {
-	u, err := url.Parse(raw)
-	if err != nil || len(raw) > 2048 || !x.asking.CompareAndSwap(false, true) {
-		return
-	}
-	link := u.String() // what isn't plain ASCII shows escaped
-	x.a.Post(func() {
-		if u.Scheme != "http" && u.Scheme != "https" {
-			x.asking.Store(false)
-			x.a.OpenLink(link) // which says why it doesn't
-			return
-		}
-		app.Go(x.a, func() (int, error) {
-			return x.a.Sys.Ask(native.Question{Message: "Open this link?", Detail: link, Buttons: []string{"Open in browser", "Cancel"}, Cancel: 1, Destructive: -1})
-		}, func(i int, err error) {
-			x.asking.Store(false)
-			if err != nil {
-				x.a.Fail("Opening the link", err)
-			} else if i == 0 {
-				x.a.OpenLink(link)
-			}
-		})
-	})
-}
+func (x *canvas) link(raw string) { x.a.PageLink(raw, &x.asking) }

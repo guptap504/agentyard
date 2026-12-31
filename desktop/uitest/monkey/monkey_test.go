@@ -515,7 +515,7 @@ func (w *world) do(s Step) bool {
 		}
 		x.Post(q[0], q[1])
 	case "pane":
-		w.App.ShowPane([]string{"web", "api"}[s.N/3%2], []app.Pane{app.Editor, app.Canvas, app.Browser}[s.N%3])
+		w.App.ShowPane([]string{"web", "api"}[s.N/3%2], []app.Pane{app.Editor, app.Canvas, app.Browser, app.Works}[s.N%4])
 	case "browser":
 		return w.browser(s.N)
 	case "go":

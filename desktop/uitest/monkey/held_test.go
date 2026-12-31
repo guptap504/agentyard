@@ -75,11 +75,25 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		},
 		"shortcuts":    func(r *uitest.Rig) { r.Press(keys.Shortcuts); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
 		"settings app": func(r *uitest.Rig) { r.Press(keys.Settings); r.Settle(); r.Key(0, ui.KeyEscape); r.Settle() },
-		"messages":     func(r *uitest.Rig) { r.Press(keys.ViewMessages); r.Settle() },
-		"activity":     func(r *uitest.Rig) { r.Press(keys.ViewActivity); r.Settle() },
-		"peers":        func(r *uitest.Rig) { r.Press(keys.ViewPeers); r.Settle() },
-		"machines":     func(r *uitest.Rig) { r.Press(keys.ViewMachines); r.Settle() },
-		"machine":      func(r *uitest.Rig) { r.App.HostSheet.Set("devbox"); r.Settle(); r.App.HostSheet.Set(""); r.Settle() },
+		"results":      func(r *uitest.Rig) { r.Press(keys.ViewResults); r.Settle(); r.Click("Sign-ups by week"); r.Settle() },
+		"result page": func(r *uitest.Rig) {
+			r.Press(keys.ViewResults)
+			r.Settle()
+			r.Click("Cost of the cluster, new")
+			r.Settle()
+		},
+		"result, its tab closed": func(r *uitest.Rig) {
+			r.App.ShowPane("web", app.Works)
+			r.Settle()
+			r.Advance(time.Second)
+			r.App.CloseTab("web", app.Tab{Pane: app.Works})
+			r.Settle()
+		},
+		"messages": func(r *uitest.Rig) { r.Press(keys.ViewMessages); r.Settle() },
+		"activity": func(r *uitest.Rig) { r.Press(keys.ViewActivity); r.Settle() },
+		"peers":    func(r *uitest.Rig) { r.Press(keys.ViewPeers); r.Settle() },
+		"machines": func(r *uitest.Rig) { r.Press(keys.ViewMachines); r.Settle() },
+		"machine":  func(r *uitest.Rig) { r.App.HostSheet.Set("devbox"); r.Settle(); r.App.HostSheet.Set(""); r.Settle() },
 		"add machine": func(r *uitest.Rig) {
 			r.App.AddMachine.Set(&app.AddMachine{})
 			r.Settle()

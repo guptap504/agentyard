@@ -40,6 +40,7 @@ const (
 	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
 	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
 	OpCanvas  Op = "canvas"         // the agent drew on its canvas (canvas_write)
+	OpResult  Op = "result"         // the agent published a result (result_publish), or one was seen or deleted
 	OpBrowser Op = "browser"        // the agent opened a page in its browser (browser_open)
 	OpPorts   Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
 )
@@ -139,6 +140,10 @@ const (
 	// Op canvas: the agent changed its canvas. Detail has "version",
 	// "added", "updated" and "deleted" (counts).
 	StepCanvas = "canvas"
+	// Op result: StepResult is a result an agent published, its id in
+	// Detail; StepResults only that the list changed otherwise (verbose).
+	StepResult  = "result"
+	StepResults = "results.changed"
 	// StepBrowser is a page an agent opened: its url in Detail.
 	StepBrowser = "browser"
 )
@@ -237,9 +242,9 @@ func (e Event) Final() bool {
 
 // Spawn reports whether the event is part of bringing an agent up (or
 // building its template), rather than news about tasks, state, a stop,
-// its tabs, its use of SSH keys, its canvas or its ports.
+// its tabs, its use of SSH keys, its canvas, its results or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpBrowser && e.Op != OpPorts
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpBrowser && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's
@@ -257,7 +262,7 @@ func (e Event) Involves(agent string) bool {
 // Verbose reports whether the event is only shown with -v: build output,
 // and the cues that an agent's tabs, their state or its ports changed.
 func (e Event) Verbose() bool {
-	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged
+	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged || e.Step == StepResults
 }
 
 // Tick reports whether the event is a download's progress: an Info a

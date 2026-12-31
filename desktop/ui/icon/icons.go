@@ -146,6 +146,8 @@ var (
 	AgentWindow = parse(`<rect x="2" y="3" width="20" height="18" rx="3"/><path d="M2 8h20"/><path d="M9 13v3M15 13v3"/>`)
 	// Peers: agents' pens linked, as in the logo's corner.
 	Peers = parse(`<rect x="3" y="3" width="6" height="6" rx="1.5" fill="currentColor"/><path d="M9 6h6M6 9v6"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="15" width="6" height="6" rx="1.5"/>`)
+	// Results: a finished sheet out of an agent's pen.
+	Result = parse(`<path d="M5 3h9l5 5v13H5z"/><path d="M14 3v5h5"/><rect x="8.5" y="12" width="7" height="5.5" rx="1" fill="currentColor"/>`)
 	// Messages: a tray with a task dropping in.
 	Messages = parse(`<path d="M3 13v5a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-5h-5l-1.5 2.5h-5L8 13z"/><rect x="10" y="3" width="4" height="4" rx="0.5" fill="currentColor"/><path d="M12 7v2.5"/>`)
 	// A task, sent from one agent to another.

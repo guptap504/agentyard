@@ -122,11 +122,11 @@ func TestMCPListTools(t *testing.T) {
 		byName[tl.Name] = tl
 	}
 	// The a2a tools, the agentyard_* ones every agent has for itself, and
-	// its canvas's and its browser's.
+	// its canvas's, its results' and its browser's.
 	want := []string{wire.MethodCancelTask, wire.MethodCheckInbox, wire.MethodGetTask, wire.MethodListPeers, wire.MethodReply, wire.MethodSendTask,
 		wire.MethodCloseTab, wire.MethodOpenTab, wire.MethodReadTab, wire.MethodRestart, wire.MethodStop,
 		wire.MethodBrowserAct, wire.MethodBrowserOpen, wire.MethodBrowserRead, wire.MethodBrowserRun,
-		wire.MethodCanvasRead, wire.MethodCanvasWrite}
+		wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodResultList, wire.MethodResultPublish}
 	slices.Sort(names)
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v", names)

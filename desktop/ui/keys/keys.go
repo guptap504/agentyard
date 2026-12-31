@@ -40,6 +40,7 @@ const (
 	ViewActivity  Action = "view-activity"
 	ViewPeers     Action = "view-peers"
 	ViewMachines  Action = "view-machines"
+	ViewResults   Action = "view-results"
 	TextLarger    Action = "text-larger"
 	TextSmaller   Action = "text-smaller"
 	TextUsual     Action = "text-usual"
@@ -102,6 +103,7 @@ var table = func() []chord {
 		{ToggleSidebar, false, ui.KeyB, "B", "B"},
 		{AddProject, false, ui.KeyN, "N", "N"},
 		{ViewHome, true, ui.KeyA, "A", "A"},
+		{ViewResults, true, ui.KeyD, "D", "D"},
 		{ViewMessages, true, ui.KeyM, "M", "M"},
 		{ViewActivity, true, ui.KeyE, "E", "E"},
 		{ViewPeers, true, ui.KeyP, "P", "P"},
@@ -377,6 +379,7 @@ func (m Map) Sheet() []Group {
 		}},
 		{"Views", []Item{
 			{k(ViewHome), "Agents"},
+			{k(ViewResults), "Results: what your agents published"},
 			{k(ViewMessages), "Messages"},
 			{k(ViewActivity), "Activity"},
 			{k(ViewPeers), "Peers"},
@@ -393,7 +396,7 @@ func (m Map) Sheet() []Group {
 			{[]string{map[bool]string{true: "⌘-click", false: "Ctrl-click"}[m.Mac]}, "Open a link in the browser"},
 		}},
 		{"Canvas and editor", []Item{
-			{nil, "Open or close them, and the browser, from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
+			{nil, "Open or close them, the results and the browser, from the agent's ⋯ menu, or " + m.Label(Palette) + " (Canvas: show/hide, Editor: show/hide)"},
 			{nil, "The canvas opens by itself when the agent draws on it"},
 		}},
 		{"Agents", []Item{

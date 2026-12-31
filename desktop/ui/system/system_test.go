@@ -242,9 +242,9 @@ func TestCommands(t *testing.T) {
 // agentyard down in a terminal: whatever is on screen, and whatever opens by
 // itself, the daemon stays stopped, the app says so, and the user starts it.
 func TestDownInATerminalSticks(t *testing.T) {
-	views := []app.View{{Kind: app.Home}, {Kind: app.Agent, Agent: "web"}, {Kind: app.Agent, Agent: "api"}, {Kind: app.Messages}, {Kind: app.Peers}, {Kind: app.Activity}, {Kind: app.Machines}}
+	views := []app.View{{Kind: app.Home}, {Kind: app.Agent, Agent: "web"}, {Kind: app.Agent, Agent: "api"}, {Kind: app.Results}, {Kind: app.Messages}, {Kind: app.Peers}, {Kind: app.Activity}, {Kind: app.Machines}}
 	for _, from := range views {
-		for _, pane := range []app.Pane{"", app.Editor, app.Canvas} {
+		for _, pane := range []app.Pane{"", app.Editor, app.Canvas, app.Works} {
 			if pane != "" && from.Agent == "" {
 				continue
 			}

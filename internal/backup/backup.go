@@ -51,7 +51,7 @@ import (
 const Format = 1
 
 // NotIn is what a backup doesn't have, for people.
-const NotIn = "sign-ins, API keys and tokens, SSH keys, project folders, the agents' conversations and canvases, and their sandboxes"
+const NotIn = "sign-ins, API keys and tokens, SSH keys, project folders, the agents' conversations, canvases and results, and their sandboxes"
 
 // The files in it.
 const (

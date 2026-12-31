@@ -84,6 +84,10 @@ type Backend interface {
 	// canvas.
 	CanvasLoad(ctx context.Context, agent string) (control.CanvasScene, error)
 	CanvasSave(ctx context.Context, agent, elements, files string) (control.CanvasScene, error)
+	// Results lists what agents published on every machine, reads a part of
+	// one's file, notes that it was seen, or deletes it. A change comes as a
+	// progress event, op result.
+	Results(ctx context.Context, p control.ResultsParams) (control.ResultsAnswer, error)
 	// FileList, FileRead, FileWrite and FileStat are the editor's: a
 	// project's files through the daemon (on its machine, over the link),
 	// by a path relative to its folder, with forward slashes. The daemon

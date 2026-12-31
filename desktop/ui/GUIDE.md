@@ -37,7 +37,7 @@ In `$(go list -m -f '{{.Dir}}' github.com/egoist/mygo)/examples`; don't rewrite 
 - shell: `vibrancy` (hidden title bar, sidebar material, sliding), done.
 - editor: `code-editor` (DiffBase for change marks, DiffState split and unified, Markdown live preview, soft wrap, status bar), `text-buffer` (large files).
 - messages: `markdown-chat` (`markdown.Stream`, a list that follows its end only while the end shows).
-- canvas: `embed-webview` (menus and dialogs over a web view).
+- canvas, results: `embed-webview` (menus and dialogs over a web view).
 - launcher: `launcher` (a panel that hides instead of closing, except when quitting).
 
 Don't copy: `launcher`'s tray icon and accessory policy; `terminal`'s shell (ours attaches to Rex); `mygo.NewDocuments` from `documents` (it reads and writes local files, ours go through the daemon); DiffState's `HunkActions` in the git pane, unless it stays within today's rule (writes only while the agent is idle, under the git lock).

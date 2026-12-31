@@ -73,6 +73,9 @@ type App struct {
 	last     View                        // the view before (Back)
 	// Task is a task for Messages to show, which sets it back to "".
 	Task *ui.Signal[string]
+	// NewResults is how many results the user hasn't looked at; the feature
+	// of that name says.
+	NewResults func() int
 
 	Dark     *ui.Signal[bool]    // the window is dark
 	Theme    *ui.Signal[string]  // system, light or dark
@@ -233,7 +236,7 @@ func New(o Options) *App {
 		Core: c, Sys: c.System(), Keys: o.Keys, opts: o,
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
-		Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil), OpenPage: ui.NewSignal[*OpenPage](nil),
+		NewResults: func() int { return 0 }, Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil), OpenPage: ui.NewSignal[*OpenPage](nil),
 		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),

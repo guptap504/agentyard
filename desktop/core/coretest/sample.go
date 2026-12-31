@@ -8,6 +8,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/results"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -156,6 +157,23 @@ func Sample() *Mesh {
 			Remote: "origin", PushURL: "https://example.com/acme/web.git", Branches: []string{"login-form", "main"},
 			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
 		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
+		Results: []results.Result{
+			{ID: "r-4", Agent: "web", Title: "Login form: three layouts compared", Seen: 1, Versions: []results.Version{
+				{N: 1, At: now.Add(-50 * time.Minute), Kind: results.Markdown, Files: []results.File{{Name: "index.md", Size: 40}}},
+				{N: 2, At: now.Add(-6 * time.Minute), Note: "With the numbers from the second test", Kind: results.Markdown, Files: []results.File{{Name: "index.md", Size: 300}, {Name: "chart.png", Size: 67}}}}},
+			{ID: "r-3", Agent: "web", Title: "Sign-ups by week", Seen: 1, Versions: []results.Version{{N: 1, At: now.Add(-2 * time.Hour), Kind: results.Table, Files: []results.File{{Name: "signups.csv", Size: 60}}}}},
+			{ID: "r-2@devbox", Agent: "infra@devbox", Title: "Cost of the cluster", Versions: []results.Version{{N: 1, At: now.Add(-5 * time.Hour), Note: "An interactive page", Kind: results.Page, Main: 1,
+				Files: []results.File{{Name: "app.js", Size: 12}, {Name: "index.html", Size: 60}}}}},
+			{ID: "r-1", Agent: "gone", Title: "Old trace", Seen: 1, Versions: []results.Version{{N: 1, At: now.Add(-90 * time.Hour), Kind: results.Other, Files: []results.File{{Name: "trace.bin", Size: 9}}}}},
+		},
+		ResultFiles: map[string][]byte{
+			"r-4/1/0":        []byte("# Three layouts\n\nA first look at them.\n"),
+			"r-4/2/0":        []byte("# Three layouts\n\nThe **single column** wins: people finish it faster, and make fewer mistakes.\n\n| Layout | Time | Errors |\n|---|---|---|\n| Single column | 21 s | 2% |\n| Two columns | 34 s | 7% |\n| Steps | 29 s | 3% |\n\n![Time by layout](chart.png)\n\nMore in [the test](https://example.com/test).\n"),
+			"r-4/2/1":        onePixel,
+			"r-3/1/0":        []byte("week,sign-ups,share\n2026-50,120,\"4,1%\"\n2026-51,180,\"5,0%\"\n"),
+			"r-2@devbox/1/0": []byte("let cost = 1"), "r-2@devbox/1/1": []byte("<!doctype html><h1>Cost</h1><script src=app.js></script>"),
+			"r-1/1/0": []byte("\x00binary\x00\x00"),
+		},
 		Settings: map[string]ui.Settings{
 			"web":          {Harness: harness, Model: "opus", Description: "Vite and React front end", Isolation: "none", Auth: "reuse", Toolchains: []string{"node"}, Layers: []string{"node@24"}},
 			"docs":         {Harness: harness, Inbound: "ask", Isolation: "vm", Auth: "reuse"},
@@ -181,3 +199,6 @@ func Sample() *Mesh {
 		},
 	}
 }
+
+// onePixel is a picture: a PNG of one pixel.
+var onePixel = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\b\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\fIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82")

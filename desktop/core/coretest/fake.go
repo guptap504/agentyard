@@ -27,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/report"
+	"github.com/guptap504/agentyard/internal/results"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -68,6 +69,9 @@ type Mesh struct {
 	Git          map[string]control.GitStatus
 	GitDid       []control.GitDoParams // the writes asked for
 	Canvas       map[string]control.CanvasScene
+	Results      []results.Result
+	ResultFiles  map[string][]byte // by "id/version/file"
+	NoResults    map[string]string // why a machine's can't be read
 	Settings     map[string]ui.Settings
 	NoShellStart bool                  // the daemon is from before start commands
 	Machines     map[string]ui.Machine // "" is this one
@@ -621,6 +625,59 @@ func (f *Fake) CanvasSave(ctx context.Context, agent, elements, files string) (c
 		return nil
 	})
 	return sc, err
+}
+
+func (f *Fake) Results(ctx context.Context, p control.ResultsParams) (a control.ResultsAnswer, err error) {
+	at := func(m *Mesh) int {
+		return slices.IndexFunc(m.Results, func(r results.Result) bool { return r.ID == p.ID })
+	}
+	f.mu.Lock()
+	gone := f.gone || f.died
+	f.mu.Unlock()
+	if gone {
+		return a, errors.New("the daemon isn't running: starting an agent starts it (or agentyard up)")
+	}
+	switch p.Action {
+	case control.ResultsList:
+		if err := f.begin(ctx, "Results"); err != nil {
+			return a, err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return control.ResultsAnswer{Results: slices.Clone(f.Mesh.Results), Missing: maps.Clone(f.NoResults)}, nil
+	case control.ResultsRead:
+		if err := f.begin(ctx, "ReadResult"); err != nil {
+			return a, err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		b, ok := f.ResultFiles[fmt.Sprintf("%s/%d/%d", p.ID, p.Version, p.File)]
+		if !ok || p.Off > int64(len(b)) {
+			return a, results.ErrNone
+		}
+		return control.ResultsAnswer{Data: b[p.Off:], Size: int64(len(b))}, nil
+	case control.ResultsSee:
+		return a, f.do(ctx, "SeeResult", fmt.Sprint(p.ID, " ", p.Version), func(m *Mesh) error {
+			if i := at(m); i >= 0 {
+				m.Results = slices.Clone(m.Results)
+				m.Results[i].Seen = max(m.Results[i].Seen, p.Version)
+				return nil
+			}
+			return results.ErrNone
+		})
+	case control.ResultsAsk:
+		a.Task = "t-99"
+		return a, f.do(ctx, "AskOfResult", fmt.Sprint(p.ID, " ", p.Version, " ", p.Text), func(*Mesh) error { return nil })
+	default:
+		return a, f.do(ctx, "DeleteResult", p.ID, func(m *Mesh) error {
+			i := at(m)
+			if i < 0 {
+				return results.ErrNone
+			}
+			m.Results = slices.Delete(slices.Clone(m.Results), i, i+1)
+			return nil
+		})
+	}
 }
 
 func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileList, error) {

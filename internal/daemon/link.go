@@ -197,14 +197,14 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 }
 
 // forOwner says whether one of our agents' events goes to the host that
-// owns it: a start step (not build output), a canvas write, or the cue
+// owns it: a start step (not build output), a canvas write, a result, or the cue
 // that its tabs or what shows on them changed. Never our ports news or
 // the cue that our forwards changed: the owner keeps its own (ports.go).
 func forOwner(e progress.Event) bool {
 	switch {
 	case e.Agent == "" || strings.Contains(e.Agent, "@"):
 		return false
-	case e.Op == progress.OpCanvas || e.Step == progress.StepTabsChanged || e.Step == progress.StepTabState:
+	case e.Op == progress.OpCanvas || e.Op == progress.OpResult || e.Step == progress.StepTabsChanged || e.Step == progress.StepTabState:
 		return true
 	}
 	return e.Spawn() && !e.Verbose()
@@ -256,7 +256,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -622,6 +622,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		}
 		l.d.log.Info("links: "+host+" asks to "+tp.Action+" a tab of "+tp.Agent, "host", host, "by", tp.By)
 		return l.d.Tabs(ctx, tp)
+	case control.MethodResults:
+		return l.d.resultsFromLink(ctx, p.Params)
 	case "canvas":
 		return l.d.canvasFromLink(ctx, host, p.Params)
 	case control.MethodFileList, control.MethodFileRead, control.MethodFileWrite, control.MethodFileStat, control.MethodFileNames:

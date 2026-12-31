@@ -379,7 +379,7 @@ func (Adapter) Status() harness.Status {
 func ToolName(tool string) string { return "agentyard-" + tool }
 
 // toolRE finds agentyard's tool names in a brief or a description.
-var toolRE = regexp.MustCompile(`\b(a2a_(?:list_peers|send_task|get_task|check_inbox|reply|cancel_task)|agentyard_[a-z_]+|canvas_(?:read|write))\b`)
+var toolRE = regexp.MustCompile(`\b(a2a_(?:list_peers|send_task|get_task|check_inbox|reply|cancel_task)|agentyard_[a-z_]+|canvas_(?:read|write)|result_(?:publish|list))\b`)
 
 // toolNames is t with agentyard's tool names as Copilot shows them.
 func toolNames(t string) string { return toolRE.ReplaceAllString(t, "agentyard-$1") }

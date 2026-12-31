@@ -1,5 +1,5 @@
 # From a change to a release:
-#   check    make vet test desktop-check   (canvas-check, it and e2e need more: see each)
+#   check    make vet test desktop-check   (canvas-check, results-check, it and e2e need more: see each)
 #   build    make                          the command: host and guest
 #            make linux windows            the builds `agentyard host add` copies
 #            make desktop                  the app, to run from here (desktop-run)
@@ -17,7 +17,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check browser-check canvas canvas-check update test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check browser-check canvas canvas-check results-check update test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -69,6 +69,10 @@ $(CANVAS)/built/canvas.html: $(wildcard $(CANVAS)/page/src/*) $(addprefix $(CANV
 # takes no focus.
 canvas-check: canvas
 	cd desktop && go run -tags e2e ./ui/canvas/check
+
+# Pages and a PDF as agents publish them, the same way.
+results-check:
+	cd desktop && go run -tags e2e ./ui/results/check
 
 # Vet, tests, and a build for each platform (Windows without a console).
 # The browser's pages in a real window, against a site of its own: needs a

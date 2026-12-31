@@ -32,6 +32,7 @@ import (
 	harnesses "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/results"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -224,6 +225,8 @@ type Broker struct {
 	helloWait time.Duration
 	cur       atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
+	results *results.Store // what agents published; it has its own lock
+
 	mu         sync.Mutex
 	cancel     context.CancelFunc
 	agents     map[string]*agent // local agents by address
@@ -301,6 +304,7 @@ func New(cfg Config) (*Broker, error) {
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 		asks: map[string]int{}, preOK: map[string][]string{},
 		checks: map[string]*checkRun{}, farChecks: map[string]*tabCheck{},
+		results: results.Open(cfg.Dir, cfg.Clock.Now),
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }

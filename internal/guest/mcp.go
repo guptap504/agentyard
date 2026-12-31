@@ -85,6 +85,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 		instr += ` The agentyard_* tools manage your own agent: restart or stop yourself, and open, read and close the tabs of your session (a dev server, a watcher, a long build). Give each a reason.`
 	}
 	defs, instr = append(defs, canvasTools()...), instr+canvasInstructions
+	defs, instr = append(defs, resultTools()...), instr+resultInstructions
 	defs, instr = append(defs, browserTools()...), instr+browserInstructions
 	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
@@ -200,7 +201,14 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 			}
 		}
 		start := time.Now()
-		raw, err := b.forward(ctx, name, params, progress)
+		if td.first != nil {
+			send := func(method string, params any) (json.RawMessage, error) { return b.forward(ctx, method, params, nil) }
+			params, err = td.first(params, send)
+		}
+		var raw json.RawMessage
+		if err == nil {
+			raw, err = b.forward(ctx, name, params, progress)
+		}
 		pmu.Lock()
 		id := taskID
 		pmu.Unlock()

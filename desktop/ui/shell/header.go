@@ -24,7 +24,8 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	sh.head = ui.Row().Style(kit.Row, kit.Wide, s.Height(barHeight), s.NoShrink(true), s.Gap(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline), s.PaddingLeft(8), s.Dynamic(func() s.Attr {
 		return s.PaddingRight(max(8, bar.Get().Right+4))
-	})).DragWindow().Children(func() {
+	})).DragWindow()
+	sh.head.Children(func() {
 		// The room of the window's buttons and the sidebar's, while the
 		// sidebar is away; it widens as that slides out.
 		ui.Box().Style(s.NoShrink(true), ui.Animate(slide), s.Dynamic(func() s.Attr {
@@ -65,21 +66,37 @@ func (sh *Shell) views() {
 			key        keys.Action
 		}{
 			{app.Home, icon.Yard, "Agents", "Your agents: pick one in the sidebar", keys.ViewHome},
+			{app.Results, icon.Result, "Results", "What your agents published: reports, pages, pictures, files", keys.ViewResults},
 			{app.Messages, icon.Messages, "Messages", "Tasks between agents, and those held for you", keys.ViewMessages},
 			{app.Activity, icon.Activity, "Activity", "Starts, stops, builds and the audit log", keys.ViewActivity},
 			{app.Peers, icon.Peers, "Peers", "Who may send tasks to whom", keys.ViewPeers},
 			{app.Machines, icon.Machine, "Machines", "Other machines over ssh: add, update or remove one", keys.ViewMachines},
 		} {
 			on := func() bool { k := a.View.Get().Kind; return k == v.kind || v.kind == app.Home && k == app.Agent }
-			b := ui.ButtonBase().Label(v.label).Checked(on).OnClick(func() { a.Do(v.key) }).
-				Style(kit.Row, s.Justify(s.Center), s.Height(28), s.MinWidth(28), s.Padding(0, 6), s.Gap(4), s.Radius(8), kit.Muted,
+			b := ui.ButtonBase().Label(func() string {
+				if n := a.NewResults(); v.kind == app.Results && n > 0 {
+					return v.label + ", " + strconv.Itoa(n) + " new"
+				}
+				return v.label
+			}).Checked(on).OnClick(func() { a.Do(v.key) }).
+				Style(kit.Row, s.Justify(s.Center), s.Height(28), s.Gap(4), s.Radius(8), kit.Muted, s.Dynamic(func() s.Attr {
+					if w := sh.head.Size().Get().Width; w > 0 && w < 560 {
+						return s.Of(s.MinWidth(24), s.Padding(0, 4))
+					}
+					return s.Of(s.MinWidth(28), s.Padding(0, 6))
+				}),
 					s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(kit.Accent), s.TextColor(s.Palette.Text))).Children(func() {
 				ui.Icon(v.icon).Style(kit.I16)
-				if v.kind == app.Messages {
+				switch v.kind {
+				case app.Messages:
 					ui.DynamicOn(func() int { return len(app.Held(a.Snap.Get())) }, func(n int) {
 						if n > 0 {
 							kit.Count(strconv.Itoa(n), true)
 						}
+					})
+				case app.Results: // only a dot: it asks nothing of the user, and the header is narrow
+					ui.Show(func() bool { return a.NewResults() > 0 }, func() {
+						kit.Dot(7, kit.Sky).Style(s.Position(s.Absolute), s.Top(3), s.Right(3))
 					})
 				}
 			})

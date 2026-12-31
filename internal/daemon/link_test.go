@@ -286,6 +286,7 @@ peers:
 	if r, err := b.d.Broker.Call(ctx, "y", "canvas_read", nil, nil); err != nil || !strings.Contains(r.(broker.CanvasReadResult).Text, "ellipse mine") {
 		t.Errorf("y reads %v, %v", r, err)
 	}
+	testResultsOverTheLink(t, ctx, a.d, b.d)
 	// y opens a tab on B: A's progress gets the cue that y@b's tabs
 	// changed (the app lists them again).
 	evs, stopEvs = a.d.SubscribeEvents([]string{"y@b"})

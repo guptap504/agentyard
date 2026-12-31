@@ -265,7 +265,7 @@ func meshNames() []string {
 }
 
 // methods are the daemon's calls that can fail or be slow.
-var methods = []string{"Snapshot", "Events", "Log", "Report", "FileNames", "FileSearch", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "FileList", "FileRead", "FileWrite", "FileStat",
+var methods = []string{"Snapshot", "Events", "Log", "Report", "FileNames", "FileSearch", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "Results", "ReadResult", "SeeResult", "AskOfResult", "DeleteResult", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "SendNow", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
 	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "CheckVersions", "InstallBrowser", "ForwardLogin", "UseLogins", "Hosts", "AddHost", "RemoveHost", "HostRemoval", "EnsureDaemon",
 	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}
@@ -486,8 +486,8 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 
 // event is a step the daemon says by itself.
 func event(r *rand.Rand) progress.Event {
-	steps := []string{progress.StepTabsChanged, progress.StepPortsChanged, progress.StepVM, progress.StepReady, progress.StepTaskHeld, progress.StepCanvas, progress.StepState}
-	ops := []progress.Op{progress.OpUp, progress.OpCanvas, progress.OpTasks, progress.OpState, progress.OpSetup, progress.OpTabs}
+	steps := []string{progress.StepTabsChanged, progress.StepPortsChanged, progress.StepVM, progress.StepReady, progress.StepTaskHeld, progress.StepCanvas, progress.StepResult, progress.StepResults, progress.StepState}
+	ops := []progress.Op{progress.OpUp, progress.OpCanvas, progress.OpResult, progress.OpTasks, progress.OpState, progress.OpSetup, progress.OpTabs}
 	return progress.Event{Time: time.Now(), Agent: []string{"web", "api", "lead", "docs", "infra@devbox", "gone", ""}[r.IntN(7)], Op: ops[r.IntN(len(ops))], Step: steps[r.IntN(len(steps))],
 		Status: []progress.Status{progress.Start, progress.OK, progress.Fail, progress.Info}[r.IntN(4)], Msg: hostile[r.IntN(len(hostile))]}
 }

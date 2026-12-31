@@ -329,6 +329,8 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 			s = "ran JavaScript on a page in its browser"
 		}
 		return s + reason(d, "error"), "2"
+	case "result_published":
+		return detailStr(d, "did"), "2"
 	case "canvas_write":
 		return detailStr(d, "did"), "2"
 	case "port_opened", "port_closed", "forward_opened", "forward_closed":

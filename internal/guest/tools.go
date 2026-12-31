@@ -24,6 +24,9 @@ type toolDef struct {
 	// params turns the model's arguments plus Claude's tool-use id into
 	// the broker's params.
 	params func(args json.RawMessage, toolUseID string) (any, error)
+	// first does what the call needs before it's made, with calls of its
+	// own (send), and returns its params (nil: nothing).
+	first func(params any, send func(method string, params any) (json.RawMessage, error)) (any, error)
 	// lost is what to do when the connection died mid-call. taskID is the
 	// agentyard task id, if the call learnt one.
 	lost func(taskID string) string

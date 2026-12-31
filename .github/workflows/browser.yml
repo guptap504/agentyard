@@ -38,7 +38,7 @@ jobs:
       - name: What it needs
         run: |
           sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libgtk-4-1 libnss3 libasound2t64 libgbm1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers sway xwayland dbus fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme >/dev/null
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends libgtk-4-1 libnss3 libasound2t64 libgbm1 libegl1 libgl1-mesa-dri mesa-vulkan-drivers sway xwayland wtype dbus fonts-dejavu-core fonts-noto-color-emoji adwaita-icon-theme >/dev/null
           nproc; free -m | sed -n 2p; dpkg -l libgtk-4-1 sway | grep ^ii | cut -c1-70
 
       - name: Build
@@ -85,10 +85,15 @@ jobs:
             CHECK_PART=$p timeout 150 bin/browser-check bin/agentyard-browser "$FRAMEWORK" "$PWD/pics/$p" 2>&1 || { echo "::error::part $p failed"; bad=1; }
           done; exit ${bad:-0}
 
-      # Needs a screen, which CI's own job hasn't. -v: it says if it was skipped.
+      # Needs a screen, which CI's own job hasn't, and a keyboard, which this one
+      # has while wtype runs: without one the test skips itself, which fails here.
       - name: MyGo's input method, after another window
         if: ${{ !cancelled() }}
-        run: cd desktop/third_party/mygo && go test -count=1 -v -run TestInputMethodAfterAnotherWindow ./ui
+        run: |
+          cd desktop/third_party/mygo && go test -c -o /tmp/mygo-ui.test ./ui && cd ui
+          wtype -s 20000 -k Shift_L & sleep 1
+          /tmp/mygo-ui.test -test.v -test.run TestInputMethodAfterAnotherWindow | tee /tmp/input.txt
+          grep -q -e '--- PASS: TestInputMethodAfterAnotherWindow' /tmp/input.txt
 
       - name: An agent's pages
         if: ${{ !cancelled() }}

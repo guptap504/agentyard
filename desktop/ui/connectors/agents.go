@@ -95,13 +95,13 @@ func (v *view) agentsDialog() {
 		})
 		return out
 	}
-	set := func(who []core.Agent, on bool) {
+	set := func(who []string, on bool) {
 		has := maps.Clone(v.chosen.Peek())
 		for _, x := range who {
 			if !on {
-				delete(has, x.Address)
-			} else if has[x.Address] == lua.None {
-				has[x.Address] = lua.Access(v.fresh.Peek())
+				delete(has, x)
+			} else if has[x] == lua.None {
+				has[x] = lua.Access(v.fresh.Peek())
 			}
 		}
 		v.chosen.Set(has)
@@ -173,7 +173,13 @@ func (v *view) agentsDialog() {
 							return "Select none"
 						}
 						return "Select all"
-					}, func() { set(ui.Untrack(shown), !ui.Untrack(all)) })
+					}, func() {
+						var who []string
+						for _, x := range ui.Untrack(shown) {
+							who = append(who, x.Address)
+						}
+						set(who, !ui.Untrack(all))
+					})
 				})
 			})
 		},
@@ -187,15 +193,23 @@ func (v *view) agentsDialog() {
 				}).Style(kit.Muted, s.FontSize(14))
 			})
 			ui.Column().Role(ui.RoleGroup).Label("Agents on this computer").Style(kit.Wide, s.Gap(2)).Children(func() {
-				ui.For(shown, func(x core.Agent) string { return x.Address }, func(x core.Agent) {
-					who := x.Address
-					on := kit.Bind(func() bool { return v.chosen.Get()[who] != lua.None }, func(on bool) { set([]core.Agent{x}, on) })
-					ui.Row().Style(kit.Row, kit.Wide, s.NoShrink(true), s.MinHeight(48), s.Gap(12), s.Padding(4, 0)).Children(func() {
-						about := ""
+				// By what a row shows: agents change all the time, and a row
+				// made anew would close its menu.
+				type row struct{ who, about string }
+				ui.For(func() (out []row) {
+					for _, x := range shown() {
+						r := row{who: x.Address}
 						if x.Description != nil {
-							about = kit.Visible(*x.Description)
+							r.about = kit.Visible(*x.Description)
 						}
-						ui.Column().Style(kit.Grow).Children(func() { kit.Checkbox(on, who, about).Label(who) })
+						out = append(out, r)
+					}
+					return out
+				}, func(x row) string { return x.who }, func(x row) {
+					who := x.who
+					on := kit.Bind(func() bool { return v.chosen.Get()[who] != lua.None }, func(on bool) { set([]string{who}, on) })
+					ui.Row().Style(kit.Row, kit.Wide, s.NoShrink(true), s.MinHeight(48), s.Gap(12), s.Padding(4, 0)).Children(func() {
+						ui.Column().Style(kit.Grow).Children(func() { kit.Checkbox(on, who, x.about).Label(who) })
 						ui.Show(on.Get, func() {
 							can := kit.Bind(func() string { return string(v.chosen.Get()[who]) }, func(to string) {
 								has := maps.Clone(v.chosen.Peek())

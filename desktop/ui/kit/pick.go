@@ -73,6 +73,44 @@ func (it PickItem) key() string {
 	return strings.Join([]string{it.ID, it.Title, it.Label, it.Mark, it.Badge, it.Detail, it.Hint, it.DotKey}, "\x1f")
 }
 
+// draw is what's in its row.
+func (it PickItem) draw() {
+	ui.Row().Style(Row, s.Justify(s.Center), s.Width(16), s.NoShrink(true)).Children(func() {
+		if it.Dot != nil {
+			it.Dot()
+		} else if it.Icon != nil {
+			ui.Icon(it.Icon).Style(I16, Muted)
+		}
+	})
+	if it.Kind != nil {
+		ui.Icon(it.Kind).Style(I14, s.TextColor(Muted70), s.NoShrink(true))
+	}
+	// The detail gives way first, all of it; then the title, which
+	// can be as long as the row (an agent's name has up to 40
+	// letters, a task's row two of them) and pushed the rest out
+	// of it.
+	ui.Text(it.Title).Style(One)
+	if it.Mark != "" {
+		ui.Text(it.Mark).Style(Small, s.NoShrink(true))
+	}
+	if it.Badge != "" {
+		ui.Row().Style(Row, s.Gap(4), s.Padding(2, 6), s.Radius(4), s.Background(Accent), s.FontSize(11), Muted, s.NoShrink(true)).Children(func() {
+			if it.BadgeIcon != nil {
+				ui.Icon(it.BadgeIcon).Style(I12)
+			}
+			ui.Text(it.Badge).Style(s.SingleLine(true))
+		})
+	}
+	if it.Spans != nil {
+		ui.Spans(it.Spans).Style(One, Grow, Small, Mono, s.Shrink(1e9))
+	} else {
+		ui.Text(it.Detail).Style(One, Grow, Small, s.Shrink(1e9))
+	}
+	if it.Hint != "" {
+		ui.Text(it.Hint).Style(Small, One, s.NoShrink(true), s.MaxWidth(240))
+	}
+}
+
 // chosenMark starts what a kept search is set to for the moment a row is
 // chosen (the row's value, as a combo box has it): no text typed has it.
 const chosenMark = "\x00chosen:"
@@ -83,7 +121,7 @@ func (p Pick) Show(q *ui.Signal[string]) {
 		PickItem
 		head string
 	}
-	rows := func() []row {
+	rows := ui.NewMemoFunc(func() []row {
 		var out []row
 		for _, g := range p.Groups(q.Get()) {
 			for i, it := range g.Items {
@@ -95,7 +133,23 @@ func (p Pick) Show(q *ui.Signal[string]) {
 			}
 		}
 		return out
-	}
+	}, nil)
+	// A row is its ID, and stays while what it says changes, as an agent's
+	// state does all the time: the keys' place in the list is that row.
+	ids := ui.NewMemoFunc(func() []string {
+		var out []string
+		for _, r := range rows.Get() {
+			out = append(out, r.ID)
+		}
+		return out
+	}, slices.Equal)
+	byID := ui.NewMemoFunc(func() map[string]row {
+		out := map[string]row{}
+		for _, r := range rows.Get() {
+			out[r.ID] = r
+		}
+		return out
+	}, nil)
 	// Choosing sets the field to the item's value: it's cleared at once, or
 	// with a search that's kept set back to what was typed.
 	var cb *ui.ComboboxParts
@@ -127,67 +181,54 @@ func (p Pick) Show(q *ui.Signal[string]) {
 	}
 	cb.Inline(func(list ui.Element) {
 		list.Label(p.Label).Style(Wide, s.Shrink(1), s.MinHeight(0), s.Overflow(s.Scroll))
-		ui.For(rows, func(r row) string { return r.head + "\x1e" + r.key() }, func(r row) {
-			if r.head != "" {
-				ui.Text(r.head).Style(s.Padding(8, 8, 4, 8), s.FontSize(12), s.FontWeight(s.Medium), Muted)
-			}
-			value := r.ID
+		ui.For(ids, func(id string) string { return id }, func(id string) {
+			last := ui.Untrack(byID.Get)[id]
+			now := ui.NewMemoFunc(func() row {
+				if r, ok := byID.Get()[id]; ok {
+					last = r
+				}
+				return last // it's about to go
+			}, func(a, b row) bool { return a.head == b.head && a.key() == b.key() })
+			ui.DynamicOn(func() string { return now.Get().head }, func(head string) {
+				if head != "" {
+					ui.Text(head).Style(s.Padding(8, 8, 4, 8), s.FontSize(12), s.FontWeight(s.Medium), Muted)
+				}
+			})
+			value := id
 			if p.Search != nil {
-				value = chosenMark + r.ID
+				value = chosenMark + id
 			}
-			cb.Item(value).Label(cmp.Or(r.Label, r.Title)).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
+			cb.Item(value).Label(func() string { r := now.Get(); return cmp.Or(r.Label, r.Title) }).Style(Row, Wide, s.Height(32), s.NoShrink(true), s.Gap(8), s.Padding(0, 14, 0, 8), s.Radius(8), s.FontSize(14), s.Checked(s.Background(Accent))).
 				OnClick(func() {
+					run := last.Run
+					if r, ok := ui.Untrack(byID.Get)[id]; ok {
+						run = r.Run
+					}
 					if p.Search != nil {
 						q.Set(typed)
 					}
 					if p.Chosen != nil {
 						p.Chosen()
 					}
-					r.Run()
+					run()
 				}).Children(func() {
-				ui.Row().Style(Row, s.Justify(s.Center), s.Width(16), s.NoShrink(true)).Children(func() {
-					if r.Dot != nil {
-						r.Dot()
-					} else if r.Icon != nil {
-						ui.Icon(r.Icon).Style(I16, Muted)
-					}
-				})
-				if r.Kind != nil {
-					ui.Icon(r.Kind).Style(I14, s.TextColor(Muted70), s.NoShrink(true))
-				}
-				// The detail gives way first, all of it; then the title, which
-				// can be as long as the row (an agent's name has up to 40
-				// letters, a task's row two of them) and pushed the rest out
-				// of it.
-				ui.Text(r.Title).Style(One)
-				if r.Mark != "" {
-					ui.Text(r.Mark).Style(Small, s.NoShrink(true))
-				}
-				if r.Badge != "" {
-					ui.Row().Style(Row, s.Gap(4), s.Padding(2, 6), s.Radius(4), s.Background(Accent), s.FontSize(11), Muted, s.NoShrink(true)).Children(func() {
-						if r.BadgeIcon != nil {
-							ui.Icon(r.BadgeIcon).Style(I12)
-						}
-						ui.Text(r.Badge).Style(s.SingleLine(true))
-					})
-				}
-				if r.Spans != nil {
-					ui.Spans(r.Spans).Style(One, Grow, Small, Mono, s.Shrink(1e9))
-				} else {
-					ui.Text(r.Detail).Style(One, Grow, Small, s.Shrink(1e9))
-				}
-				if r.Hint != "" {
-					ui.Text(r.Hint).Style(Small, One, s.NoShrink(true), s.MaxWidth(240))
-				}
+				ui.DynamicOn(func() string { return now.Get().key() }, func(string) { ui.Untrack(now.Get).draw() })
 			})
 		})
-		ui.Show(func() bool { return len(rows()) == 0 }, func() {
+		ui.Show(func() bool { return len(ids.Get()) == 0 }, func() {
 			empty := p.EmptyOf
 			if empty == nil {
 				empty = func() string { return p.Empty }
 			}
 			ui.Text(empty).Style(s.Padding(24), Wide, s.TextAlign(s.Center), s.FontSize(14))
 		})
+	})
+	// Another search starts at its best row, also when all of them were there
+	// before, in another order.
+	ui.Watch(q.Get, func(now, _ string) {
+		if !strings.HasPrefix(now, chosenMark) {
+			cb.Suggest()
+		}
 	})
 	if p.Footer != nil {
 		ui.Row().Style(Row, Wide, s.NoShrink(true), s.Gap(12), s.Padding(8, 12, 4, 12), s.BorderWidth(1, 0, 0, 0), s.BorderColor(Hairline), s.FontSize(11), Muted).Children(p.Footer)

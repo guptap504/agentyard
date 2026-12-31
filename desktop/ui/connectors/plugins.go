@@ -50,12 +50,19 @@ func matches(find string, texts ...string) bool {
 // entry is a row: a plugin that's here, one that isn't, or a folder of those.
 type entry struct {
 	First  bool
-	Here   *core.ConnectorPlugin
-	There  *core.Plugin
+	Is     int // here, there or folder
+	Here   core.ConnectorPlugin
+	There  core.Plugin
 	Folder string
 	Count  int
 	In     string // the folder it's in, said while searching
 }
+
+const (
+	isHere = iota
+	isThere
+	isFolder
+)
 
 func (e entry) key() string {
 	b, _ := json.Marshal(e)
@@ -80,7 +87,7 @@ func (v *view) installed() (out []entry) {
 			words = append(words, t.Name)
 		}
 		if matches(find, words...) {
-			out = append(out, entry{Here: &x})
+			out = append(out, entry{Is: isHere, Here: x})
 		}
 	}
 	return out
@@ -101,7 +108,7 @@ func (v *view) available() (out []entry) {
 	for _, p := range v.left() {
 		if strings.TrimSpace(find) == "" {
 			if p.Folder == in {
-				out = append(out, entry{There: &p})
+				out = append(out, entry{Is: isThere, There: p})
 			} else if in == "" {
 				folders[p.Folder]++
 			}
@@ -114,12 +121,12 @@ func (v *view) available() (out []entry) {
 			}
 		}
 		if matches(find, words...) {
-			out = append(out, entry{There: &p, In: folderTitle(p.Folder)})
+			out = append(out, entry{Is: isThere, There: p, In: folderTitle(p.Folder)})
 		}
 	}
 	var first []entry
 	for name, n := range folders {
-		first = append(first, entry{Folder: name, Count: n})
+		first = append(first, entry{Is: isFolder, Folder: name, Count: n})
 	}
 	slices.SortFunc(first, func(a, b entry) int { return cmp.Compare(a.Folder, b.Folder) })
 	return append(first, out...)
@@ -214,10 +221,10 @@ func (v *view) shelf(title string, all func() []entry, page *ui.Signal[int], whe
 var line = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 
 func (v *view) entry(e entry) {
-	switch {
-	case e.Here != nil:
-		v.here(*e.Here, e.First)
-	case e.There != nil:
+	switch e.Is {
+	case isHere:
+		v.here(e.Here, e.First)
+	case isThere:
 		x := e.There
 		v.plugin(x.Title, e.First, func() {
 			ui.Text(kit.Visible(x.About)).Style(kit.Small)

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
@@ -18,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/connectors"
+	"github.com/guptap504/agentyard/internal/state"
 )
 
 func open(t *testing.T) *uitest.Rig {
@@ -433,7 +435,15 @@ func TestChooseAgents(t *testing.T) {
 	}
 	r.Hasnt("docs may")
 	r.Shots("connectors-agents")
+	// An open menu stays, whatever the agents do meanwhile.
 	r.Click("web may")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			m.Snap.Cards[i].State = state.Idle
+		}
+	})
+	r.Advance(time.Second)
+	r.Settle()
 	r.Click("Everything, without asking")
 	r.Click("docs")
 	r.Click("Cancel")

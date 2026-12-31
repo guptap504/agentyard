@@ -6,7 +6,6 @@ package connectors
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -417,10 +416,15 @@ func (v *view) list() {
 		}
 		return bordered
 	})).Children(func() {
-		ui.For(all, func(x core.Connector) string { // made again when its script is another
-			b, _ := json.Marshal(x.Connector)
-			return fmt.Sprintf("%s\x00%s\x00%s\x00%s", x.ID, x.Called, x.Broken, b)
-		}, v.one)
+		// Made again when its script is another; what else changes, it follows.
+		type row struct{ id, called, broken, script string }
+		ui.For(func() (out []row) {
+			for _, x := range all() {
+				b, _ := json.Marshal(x.Connector)
+				out = append(out, row{x.ID, x.Called, x.Broken, string(b)})
+			}
+			return out
+		}, func(r row) row { return r }, func(r row) { v.one(v.peek(r.id)) })
 	})
 }
 

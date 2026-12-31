@@ -175,18 +175,15 @@ func needYou(a *app.App) {
 					ui.Text(app.OfAgent(a, addr, func(x *core.Agent) string { return x.Attention })).Style(kit.One, s.TextColor(kit.Amber), s.Shrink(1e9))
 				})
 			})
-			type row struct {
-				id, held string
-				repo     bool
-			}
+			type row struct{ id, held string }
 			ui.For(func() (out []row) {
 				for _, t := range tasks() {
 					if len(out) < most {
-						out = append(out, row{t.TaskID, t.Held, t.RepoAsks})
+						out = append(out, row{t.TaskID, t.Held})
 					}
 				}
 				return out
-			}, func(r row) row { return r }, func(r row) { ask(a, r.id, r.repo) })
+			}, func(r row) row { return r }, func(r row) { ask(a, r.id) })
 			ui.Show(func() bool { return len(tasks()) > most }, func() {
 				kit.Button(kit.Outline, kit.SM, icon.Messages, "All of them, in Messages", func() { a.Show(app.View{Kind: app.Messages}) }).Style(s.AlignSelf(s.Start))
 			})
@@ -194,9 +191,10 @@ func needYou(a *app.App) {
 	})
 }
 
-// ask is a task that waits for the user's word. Yes can be said here only to
-// what's all on screen, as it is: a longer one is read in Messages.
-func ask(a *app.App, id string, repo bool) {
+// ask is a task that waits for the user's word: all it says is here, a longer
+// one's once it's asked for. While only its start is known, it's read in
+// Messages.
+func ask(a *app.App, id string) {
 	i := slices.IndexFunc(a.Snap.Peek().Tasks, func(t wire.Task) bool { return t.TaskID == id })
 	if i < 0 {
 		return
@@ -218,30 +216,33 @@ func ask(a *app.App, id string, repo bool) {
 			ui.Text(t.To).Style(kit.One, s.FontWeight(s.Medium))
 			ui.Text(word).Style(kit.One, s.TextColor(kit.Amber), s.Shrink(1e9))
 		})
-		ui.DynamicOn(func() [2]bool {
-			return [2]bool{full.Ready.Get(), full.Ready.Get() && !repo && short(full.Value.Get().Message)}
-		}, func(is [2]bool) {
-			text, look := kit.Visible(t.Message), s.MaxLines(3)
-			if is[1] {
-				text, look = full.Value.Peek().Message, s.Of()
+		whole := ui.NewSignal(false)
+		ui.DynamicOn(func() bool { return full.Ready.Get() && full.Err.Get() == "" }, func(known bool) {
+			text := kit.Visible(t.Message)
+			if known {
+				text = kit.Visible(full.Value.Peek().Message)
 			}
-			ui.Text(text).Style(kit.Wide, kit.Muted, look, s.FontFeatures("liga=0,calt=0"))
+			long := len([]rune(text)) > 600 || strings.Count(text, "\n") > 8
+			ui.Text(text).Style(kit.Wide, kit.Muted, s.FontFeatures("liga=0,calt=0"), s.Dynamic(func() s.Attr {
+				if long && !whole.Get() || !known {
+					return s.MaxLines(8)
+				}
+				return s.MaxLines(0)
+			}))
 			ui.Row().Style(kit.Row, s.Gap(6)).Children(func() {
-				if is[1] {
+				if known {
 					kit.BusyButton(kit.Default, kit.XS, icon.Check, yes, call.Busy, do(fn)).Label(yes + " " + id)
 				} else {
 					kit.Button(kit.Default, kit.XS, icon.Messages, "Read it", func() { a.Go(app.Target{Task: id}) }).Label("Read " + id)
 				}
 				kit.Button(kit.Outline, kit.XS, nil, no, do(not)).Label(no + " " + id).Disabled(call.Busy)
+				ui.Show(func() bool { return known && long && !whole.Get() }, func() {
+					kit.Button(kit.Ghost, kit.XS, nil, "Show all of it", func() { whole.Set(true) }).Label("Show all of " + id)
+				})
 			})
 		})
 		kit.ErrorBox(call.Err.Get, 3)
 	})
-}
-
-// short is whether all of a message can be on Home, as it is.
-func short(text string) bool {
-	return len([]rune(text)) <= 600 && strings.Count(text, "\n") < 8 && kit.Visible(text) == text
 }
 
 func problems(a *app.App, now func() time.Time) {

@@ -56,7 +56,7 @@ func (a *App) Fail(what string, err error) {
 				c.WriteClipboard(what + " failed: " + err.Error())
 			}
 		}}
-	a.ToastAsk(t, "Report…", a.AfterDialogs(t, func() { a.ReportProblem(&report.Problem{Part: what, Error: err.Error()}) }))
+	a.ToastAsk(t, "Report…", a.AfterDialogs(t, func() { a.ReportProblem(&report.Problem{Part: what, Error: err.Error()}) }), nil)
 }
 
 // Hint says briefly why what was just asked for did nothing.
@@ -92,9 +92,10 @@ func cut(text string, n int) string {
 }
 
 // ToastAsk is Toast with a second button beside its action, for a question
-// that can wait. t needs an ID.
-func (a *App) ToastAsk(t ui.Toast, second string, fn func()) {
-	a.seconds[t.ID] = Second{second, fn}
+// that can wait. t needs an ID. open, if there is one, is what a press of its
+// text does.
+func (a *App) ToastAsk(t ui.Toast, second string, fn, open func()) {
+	a.seconds[t.ID] = Second{second, fn, open}
 	a.Toast(t)
 }
 
@@ -183,6 +184,7 @@ func (a *App) DialogsClosed() {
 type Second struct {
 	Label string
 	Run   func()
+	Open  func() // what a press of the toast's text does, nil for nothing
 }
 
 // SecondOf is that of the toast with an ID, for the shell, which draws them.

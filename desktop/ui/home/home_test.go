@@ -72,8 +72,9 @@ func TestHome(t *testing.T) {
 	}
 }
 
-// Yes can be said only to what can be read here, whole.
-func TestLongTaskIsReadFirst(t *testing.T) {
+// A long task can be read whole where it's asked about. With only its start
+// known, it's read in Messages first.
+func TestLongTask(t *testing.T) {
 	m := coretest.Sample()
 	id := ""
 	for i := range m.Snap.Tasks {
@@ -83,12 +84,24 @@ func TestLongTaskIsReadFirst(t *testing.T) {
 	}
 	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1500})
 	r.Settle()
+	r.Has("Approve", "Deny")
+	was, _ := r.Find("Task " + id)
+	r.Click("Show all of " + id)
+	r.Settle()
+	if b, _ := r.Find("Task " + id); b.H <= was.H {
+		t.Errorf("it isn't all there: %v high, was %v", b.H, was.H)
+	}
+	r.Hasnt("Show all of it")
+	r.Click("Approve " + id)
+	r.Called("Approve " + id)
+
+	r = uitest.New(t, uitest.Options{Mesh: coretest.Sample(), Width: 1320, Height: 1500, Before: func(r *uitest.Rig) { r.Daemon.Fail("Task", errors.New("busy")) }})
+	r.Settle()
 	r.Hasnt("Approve")
 	r.Click("Read " + id)
 	if v := r.App.View.Peek(); v.Kind != app.Messages {
 		t.Errorf("went to %+v", v)
 	}
-	r.Until("all of it", func() bool { return strings.Contains(strings.Join(r.Texts(), " "), "Then drop the old database.") })
 }
 
 // What happened is there until it's looked at; then all is quiet.

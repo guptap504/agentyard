@@ -589,7 +589,8 @@ func TestNotificationDenied(t *testing.T) {
 	r.Has("web needs you")
 }
 
-// A toast approves nothing it doesn't show whole. (Home asks the same itself.)
+// A toast that asks has all of the request, with its two answers, and a press
+// of its text opens it in Messages. (Home asks the same itself.)
 func TestHeldToast(t *testing.T) {
 	held := func(message string, before func(*Rig)) *Rig {
 		m := coretest.Sample()
@@ -597,29 +598,50 @@ func TestHeldToast(t *testing.T) {
 		m.Snap.Tasks[0].Message = message
 		r := New(t, Options{Mesh: m, Before: before})
 		r.Show(app.Activity)
+		r.Settle()
 		return r
 	}
-	short := "Roll the new image out to staging, then to every region but the last, and run the smoke tests in each."
-	r := held(short, nil)
-	r.Settle()
-	r.Has(short)
-	r.Click("Approve")
-	r.Called("Approve t-15")
+	// As the broker writes an orchestrator's.
+	lead := "Approve: add the project shop, in ~/code/shop, with Claude Code.\n\nWhy, says lead: the shop's checkout needs an agent of its own, " +
+		"so that the front end and the payments can be worked on at the same time.\n\nIt waits for you because it's a new agent."
+	for name, message := range map[string]string{"lead": lead, "short": "Roll it out.", "long": strings.Repeat("Check it. ", 100) + "Then delete it.", "hidden": "Delete \u202eit."} {
+		r := held(message, nil)
+		r.Has("Approve", "Deny")
+		r.Hasnt("Read it")
+		all := strings.Join(r.Texts(), " ")
+		for _, want := range map[string][]string{"lead": {"add the project shop", "at the same time.", "because it's a new agent."}, "short": {"Roll it out."}, "long": {"Then delete it."}, "hidden": {"it."}}[name] {
+			if !strings.Contains(all, want) {
+				t.Errorf("%s: %q isn't in %q", name, want, all)
+			}
+		}
+		if strings.Contains(all, "\u202e") {
+			t.Errorf("%s: what turns the text around isn't shown", name)
+		}
+		r.Shots("ask-" + name)
+		r.Click("Approve")
+		r.Called("Approve t-15")
 
-	for _, long := range []string{strings.Repeat("Check it. ", 40) + "Then delete it.", "Fine.\nDelete it.", "Delete \u202eit."} {
-		r = held(long, nil)
+		r = held(message, nil)
+		text := "Open it: api → infra@devbox: approve this task?"
+		if name == "long" { // it scrolls: its middle is out of sight
+			text = "api → infra@devbox: approve this task?"
+		}
+		r.Click(text)
 		r.Settle()
-		r.Has("Read it", "Deny")
-		r.Hasnt("Approve")
-		r.Click("Read it")
-		if v := r.App.View.Peek(); v.Kind != app.Messages {
-			t.Errorf("went to %+v", v)
+		if v := r.App.View.Peek(); v.Kind != app.Messages || r.Daemon.Called("Approve t-15") {
+			t.Errorf("%s: went to %+v", name, v)
 		}
 		r.Has("t-15 · tr-5")
 	}
+	// Longer than any toast: it says so.
+	r := held(strings.Repeat("Check it. ", 400)+"Then delete it.", nil)
+	r.Has("Approve", "Deny")
+	if all := strings.Join(r.Texts(), " "); !strings.Contains(all, "There's more, 2515 characters") {
+		t.Errorf("nothing says that there's more: %q", all)
+	}
+	// With only its start known, it's read first.
 	r = held("Fine.", func(r *Rig) { r.Daemon.Fail("Task", errors.New("busy")) })
-	r.Settle()
-	r.Has("Read it")
+	r.Has("Read it", "Deny")
 	r.Hasnt("Approve")
 }
 

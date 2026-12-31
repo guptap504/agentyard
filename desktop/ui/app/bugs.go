@@ -186,7 +186,7 @@ func (a *App) bugToast(title, text, part string, value any, stack []byte, again 
 		a.Toast(t)
 		return
 	}
-	a.ToastAsk(t, "Try again", a.AfterDialogs(t, again))
+	a.ToastAsk(t, "Try again", a.AfterDialogs(t, again), nil)
 }
 
 // LastCrash tells of what ended the app the last time, as the runtime wrote

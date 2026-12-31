@@ -32,6 +32,7 @@ const (
 	toastLine  = 38  // one line of one
 	toastLow   = 560 // a window lower than this is a low one
 	toastLong  = 640 // the widest of one line
+	toastAll   = 144 // what a question's text has, scrolling: half a line shows that there's more
 	toastSide  = 290 // what one line leaves of the width: the sidebar's
 )
 
@@ -230,10 +231,12 @@ func FocusToast() bool {
 func AtToast() bool { return atToast != nil }
 
 // Toaster shows the window's toasts (app.Toast adds them). second gives the
-// one with an ID a second button, "" for none: that one is a question. quiet
+// one with an ID a second button, "" for none: that one is a question. open is
+// what a press of its text does, nil for nothing; then all of it is there, and
+// scrolls. quiet
 // says that questions are on the page already. back takes the keyboard from a
 // toast that has it as it goes.
-func Toaster(second func(id string) (label string, run func()), quiet func() bool, back func()) {
+func Toaster(second func(id string) (label string, run, open func()), quiet func() bool, back func()) {
 	c := ui.Current()
 	size := c.Size()
 	// beside: there's room for whole toasts.
@@ -260,7 +263,7 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 			return s.Of(s.Width(w), s.MaxHeight(toastLine), s.Top(4), s.Left(toastEdge))
 		})).FollowEnd()
 	}, func(t ui.ToastParts) {
-		label, run := second(t.ID)
+		label, run, open := second(t.ID)
 		t.Root.Hidden(func() bool { return label != "" && t.Type != "error" && (!beside() || quiet()) })
 		t.Root.Style(Row, s.Align(s.Start), popLook, Wide, s.NoShrink(true), s.Gap(8), s.FontSize(13),
 			ui.Animate(enter), s.Enter(s.Opacity(0), s.Y(12)), s.Exit(s.Opacity(0)), s.Dynamic(func() s.Attr {
@@ -293,7 +296,7 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 			}
 			return s.Gap(2)
 		})).Children(func() {
-			ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
+			says := ui.Text(t.Title).Style(s.FontWeight(s.Medium), s.Dynamic(func() s.Attr {
 				if beside() && !low() {
 					return s.MaxLines(4)
 				}
@@ -302,7 +305,25 @@ func Toaster(second func(id string) (label string, run func()), quiet func() boo
 				}
 				return s.SingleLine(true)
 			})).TooltipTruncated()
-			if t.Description != "" {
+			if open != nil {
+				says.OnClick(open).Style(s.Cursor(s.CursorPointer))
+			}
+			switch {
+			case t.Description != "" && open != nil:
+				ui.ScrollView().Style(Wide, s.NoShrink(true), s.Dynamic(func() s.Attr {
+					if low() {
+						return s.Of(Grow, s.MaxHeight(toastLine/2))
+					}
+					return s.MaxHeight(toastAll)
+				})).Hidden(func() bool { return !beside() }).Children(func() {
+					ui.Text(t.Description).Label("Open it: "+t.Title).OnClick(open).Style(Wide, s.FontSize(13), Muted, s.Cursor(s.CursorPointer), s.Hover(s.TextColor(s.Palette.Text)), s.Dynamic(func() s.Attr {
+						if low() {
+							return One
+						}
+						return s.Attr{}
+					}))
+				})
+			case t.Description != "":
 				ui.Text(t.Description).Style(s.FontSize(13), Muted, s.Dynamic(func() s.Attr {
 					if low() {
 						return s.Of(One, Grow)

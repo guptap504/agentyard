@@ -74,9 +74,9 @@ func (sh *Shell) View() {
 	ui.OnCleanup(func() { a.Attach(nil) })
 	a.Whole(sh.window)
 	a.Part("The messages in the corner", app.RoomCorner, func() {
-		kit.Toaster(func(id string) (string, func()) {
+		kit.Toaster(func(id string) (string, func(), func()) {
 			x := a.SecondOf(id)
-			return x.Label, x.Run
+			return x.Label, x.Run, x.Open
 		}, func() bool { k := a.View.Get().Kind; return k == app.Messages || k == app.Home }, func() { a.ToView() })
 	})
 	idle := func() { a.Post(a.DialogsClosed) }

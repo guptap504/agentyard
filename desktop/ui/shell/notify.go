@@ -2,7 +2,9 @@ package shell
 
 import (
 	"errors"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -143,16 +145,16 @@ func (n *notifier) held(t wire.Task) {
 		q = ": approve this task?"
 	}
 	title := t.From + " → " + t.To + q
-	// The list has only a message's start. A toast approves nothing the user
-	// couldn't read: with more than fits in it, it goes to Messages.
+	// The list has only a message's start. The toast has all of it, scrolling,
+	// and a press of its text goes to it in Messages. It approves nothing the
+	// user couldn't read: with only the start, it goes there too.
 	toast := func(full wire.Task, err error) {
 		if !n.tasks[t.TaskID] {
 			return // settled meanwhile
 		}
 		x := ui.Toast{ID: id, Title: title, Description: cut(t.Message), Timeout: 30 * time.Second}
-		whole := err == nil && fits(full.Message)
-		if whole {
-			x.Description = full.Message
+		if err == nil {
+			x.Description = all(full.Message)
 		}
 		yes, fn, no, not := "Accept", a.Core.Accept, "Later", a.Core.Defer
 		doing, undoing := "Accepting", "Deferring"
@@ -161,10 +163,11 @@ func (n *notifier) held(t wire.Task) {
 			doing, undoing = "Approving", "Denying"
 		}
 		x.Action, x.OnAction = yes, func() { a.Act(doing, func() error { return fn(t.TaskID) }) }
-		if !whole {
-			x.Action, x.OnAction = "Read it", a.AfterDialogs(x, func() { a.Go(TargetOf(id)) })
+		open := a.AfterDialogs(x, func() { a.Go(TargetOf(id)) })
+		if err != nil {
+			x.Action, x.OnAction = "Read it", open
 		}
-		a.ToastAsk(x, no, func() { a.Act(undoing, func() error { return not(t.TaskID) }) })
+		a.ToastAsk(x, no, func() { a.Act(undoing, func() error { return not(t.TaskID) }) }, open)
 	}
 	ask := func() { app.Go(a, func() (wire.Task, error) { return a.Core.Task(t.TaskID) }, toast) }
 	if a.Core.Front() {
@@ -175,7 +178,8 @@ func (n *notifier) held(t wire.Task) {
 }
 
 const (
-	toastText = 160
+	toastText = 160  // of a message only announced
+	toastMost = 1500 // of one that's asked about
 	// manyTasks is how many waiting tasks are announced one by one.
 	manyTasks = 5
 	manyID    = "tasks:many"
@@ -191,10 +195,17 @@ func cut(text string) string {
 	return text
 }
 
-// fits is whether a toast can show all of a message, as it is.
-func fits(text string) bool {
-	return len([]rune(text)) <= toastText && !strings.Contains(text, "\n") && kit.Visible(text) == text
+// all is a whole message for a toast, with nothing in it hidden. One too long
+// for that says how much is missing.
+func all(text string) string {
+	text = blank.ReplaceAllString(kit.Visible(strings.TrimSpace(text)), "\n")
+	if r := []rune(text); len(r) > toastMost {
+		return string(r[:toastMost]) + "…\n\nThere's more, " + strconv.Itoa(len(r)-toastMost) + " characters: click to read it all."
+	}
+	return text
 }
+
+var blank = regexp.MustCompile(`\n\s*\n`)
 
 // settled takes away what no longer needs the user.
 func (n *notifier) settled(s core.Snapshot) {

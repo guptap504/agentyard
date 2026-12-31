@@ -104,7 +104,8 @@ func TestOutdated(t *testing.T) {
 // marked, and of many those like what's typed.
 func TestServersOffered(t *testing.T) {
 	r := rig(t)
-	r.Click("Add a machine")
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
 	r.Has("Servers named in ~/.ssh/config.", "added")
 	if !r.Off("Use devbox") || r.Off("Use buildbox") {
 		t.Error("only the one that isn't added can be chosen")
@@ -115,7 +116,8 @@ func TestServersOffered(t *testing.T) {
 			m.Targets = append(m.Targets, core.SSHTarget{Alias: fmt.Sprintf("node-%02d", i)})
 		}
 	})
-	r.Click("Add a machine")
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
 	r.Has("Servers named in ~/.ssh/config: 40, type to find one.", "node-11")
 	r.Hasnt("node-12")
 	r.Fill("SSH host", "33")
@@ -124,14 +126,16 @@ func TestServersOffered(t *testing.T) {
 	r.Has("name@node-33", "node-33", "node-01") // chosen: it stays, and others are there again
 	r.Shots("machine-servers")
 	r = rig(t, func(m *coretest.Mesh) { m.Targets = nil })
-	r.Click("Add a machine")
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
 	r.Hasnt("Servers named in")
 	r.Has("SSH host")
 }
 
 func TestAdd(t *testing.T) {
 	r := rig(t)
-	r.Click("Add a machine")
+	r.App.AddMachine.Set(&app.AddMachine{})
+	r.Settle()
 	r.Has("What it does there, as you", "Set up as your user there, never as root.")
 	if !r.Off("Set it up") {
 		t.Error("it can be set up with no host")

@@ -69,7 +69,6 @@ func (f *feature) open() { f.a.AddMachine.Set(&app.AddMachine{}) }
 func (f *feature) header() {
 	ui.Text("Machines").Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold), s.NoShrink(true))
 	ui.Text("where agents run: this computer, and others over ssh").Style(kit.One, kit.Grow, kit.Small)
-	kit.Button(kit.Default, kit.XS, icon.AddMachine, "Add a machine", f.open)
 }
 
 func (f *feature) view() {
@@ -97,8 +96,7 @@ func (f *feature) view() {
 				}, f.host)
 				ui.Show(func() bool { return f.hosts.Ready.Get() && len(f.hosts.Value.Get()) == 0 }, func() {
 					kit.Empty("machines", "No other machines yet",
-						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other.",
-						func() { kit.Button(kit.Default, kit.SM, icon.AddMachine, "Add your first machine", f.open) })
+						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add a machine… is in the menu at the top right.")
 				})
 			})
 		})

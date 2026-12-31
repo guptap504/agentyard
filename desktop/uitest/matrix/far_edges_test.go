@@ -34,7 +34,7 @@ func TestRemoteEdges(t *testing.T) {
 	r.do("cut while it's set up", true, func() (string, error) {
 		w.pass.Store(true)
 		defer w.pass.Store(false)
-		if err := errors.Join(w.click(button("Add a machine…")), w.fill(field("SSH host"), "far"), w.fill(field("Name"), farHost), w.click(button(setUp))); err != nil {
+		if err := errors.Join(w.palettePick("Add a machine…"), w.fill(field("SSH host"), "far"), w.fill(field("Name"), farHost), w.click(button(setUp))); err != nil {
 			return "", err
 		}
 		if w.far.set.SSH != "" {
@@ -80,7 +80,7 @@ func TestRemoteEdges(t *testing.T) {
 	} {
 		r.do("refused: "+x.target+" as "+x.name, false, func() (string, error) {
 			defer w.clear()
-			if err := errors.Join(w.click(button("Add a machine…")), w.fill(field("SSH host"), x.target), w.fill(field("Name"), x.name)); err != nil {
+			if err := errors.Join(w.palettePick("Add a machine…"), w.fill(field("SSH host"), x.target), w.fill(field("Name"), x.name)); err != nil {
 				return "", err
 			}
 			if err := w.until(5*time.Second, "why not", func() (bool, string) { return strings.Contains(w.texts(), x.says), tail(w.texts(), 400) }); err != nil {
@@ -95,7 +95,7 @@ func TestRemoteEdges(t *testing.T) {
 	}
 	r.do("the same machine as another name", false, func() (string, error) {
 		defer w.clear()
-		if err := errors.Join(w.click(button("Add a machine…")), w.fill(field("SSH host"), "far"), w.fill(field("Name"), "twin")); err != nil {
+		if err := errors.Join(w.palettePick("Add a machine…"), w.fill(field("SSH host"), "far"), w.fill(field("Name"), "twin")); err != nil {
 			return "", err
 		}
 		n, err := w.find(button(setUp), time.Second)

@@ -33,7 +33,7 @@ func rect(t *testing.T, r *Rig, label string) ui.Rect {
 
 func TestSidebarListsAgentsByMachine(t *testing.T) {
 	r := New(t)
-	r.Has("agentyard", "This computer", "devbox", "lead", "web", "api", "docs", "billing", "mobile", "infra", "etl", "Add a machine…", "need you", "daemon running")
+	r.Has("agentyard", "This computer", "devbox", "lead", "web", "api", "docs", "billing", "mobile", "infra", "etl", "need you", "daemon running")
 	if this, that := rect(t, r, "api").Y, rect(t, r, "infra").Y; this > that {
 		t.Errorf("api (this computer) at %v is under infra (devbox) at %v", this, that)
 	}
@@ -344,7 +344,7 @@ func TestKeyboardLeavesATerminal(t *testing.T) {
 					break
 				}
 			}
-			for _, want := range []string{"Agents", "Add an agent", "lead", "Add a machine…", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
+			for _, want := range []string{"Agents", "Add an agent", "lead", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
 				if !slices.Contains(stops, want) {
 					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
 				}
@@ -667,10 +667,17 @@ func TestSettingsAndAwake(t *testing.T) {
 	}
 	r.Core.SetKeepAwake(core.AwakeAlways)
 	r.Settle()
+	// It only says why: the setting is in Settings.
+	r.Hasnt("The screen stays on too.")
 	r.Click("Keeping this computer awake")
-	if !r.App.Settings.Peek() {
-		t.Error("the line didn't open the setting")
+	r.Has("The screen stays on too.")
+	r.Shots("awake-why")
+	if r.App.Settings.Peek() {
+		t.Error("the icon opened the settings")
 	}
+	r.Key(0, ui.KeyEscape)
+	r.Hasnt("The screen stays on too.")
+	r.Press(keys.Settings)
 	r.Shots("settings-awake")
 	r.Click("Also with the lid closed")
 	if !r.Core.KeepAwakeClosed() || r.Sys.LidHolds() != 1 {
@@ -912,7 +919,7 @@ func TestAgentHasANewWindow(t *testing.T) {
 // An agent shown some other way than by its row has its row in sight.
 func TestSidebarFollows(t *testing.T) {
 	r := New(t, Options{Width: 1000, Height: 360})
-	foot := rect(t, r, "Add a machine…").Y
+	foot := rect(t, r, "daemon running · up 3 h").Y
 	row := func(name string) float32 {
 		x, ok := r.AccessByRole(ui.RoleButton, name)
 		if !ok {

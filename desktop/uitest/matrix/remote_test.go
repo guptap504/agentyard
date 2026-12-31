@@ -194,7 +194,7 @@ func (w *world) addMachine(name, target string) error {
 	const add = "Add a machine"
 	w.pass.Store(true) // it fetches Rex there
 	defer w.pass.Store(false)
-	if err := w.click(want{Role: "button", Label: "Add a machine…"}); err != nil {
+	if err := w.palettePick("Add a machine…"); err != nil {
 		return err
 	}
 	if err := w.fill(want{Role: "textField", Label: "SSH host"}, target); err != nil {

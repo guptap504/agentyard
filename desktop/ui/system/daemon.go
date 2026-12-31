@@ -199,7 +199,28 @@ func (d *daemon) foot() {
 			})
 		})
 		ui.Text(now).Style(kit.One)
+		ui.Spacer()
+		d.awake()
 	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. The menu at the top right pauses, restarts or stops it.")
+}
+
+// awake is an icon while the app keeps this computer awake. It only says
+// why: over it, and to a click.
+func (d *daemon) awake() {
+	ui.DynamicOn(func() string { return d.a.Awake.Get().Reason }, func(why string) {
+		if why == "" {
+			return
+		}
+		const what = "Keeping this computer awake"
+		text := strings.TrimPrefix(why, "agentyard: ") + ". The screen stays on too."
+		open := ui.NewSignal(false)
+		b := ui.ButtonBase().Label(what).Description(text).Style(kit.Square(18), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center), s.Radius(5), s.Hover(s.Background(kit.SidebarAccent), s.TextColor(s.Palette.Text))).
+			OnClick(func() { open.Set(!open.Peek()) }).Children(func() { ui.Icon(icon.Coffee).Style(kit.I14) })
+		kit.Popup(kit.Tip(b, what+": "+text, ""), open, 260, func() {
+			ui.Text(what).Style(s.FontSize(12), s.FontWeight(s.Medium))
+			ui.Text(text).Style(kit.Small)
+		})
+	})
 }
 
 func paused(m core.Snapshot) bool { return m.Paused != nil && m.Paused.All }

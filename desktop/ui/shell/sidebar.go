@@ -55,7 +55,6 @@ func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 				})
 			}).Style(s.Shrink(1e4), s.MinHeight(36)) // before the foot does
 			ui.ScrollView().Style(kit.Wide, s.Shrink(1), s.MinHeight(0), s.Gap(4), s.PaddingTop(8)).Children(func() {
-				sh.item(icon.AddMachine, "Add a machine…", "Set up another machine over ssh, as you there (no root)", func() { a.AddMachine.Set(&app.AddMachine{}) })
 				for _, f := range a.Features {
 					if f.SidebarFoot != nil {
 						a.Part(bugs.Part(f.Name), app.RoomLine, f.SidebarFoot)
@@ -221,14 +220,9 @@ func (sh *Shell) agent(addr string) {
 }
 
 // foot is what the app itself has to say, under the features' parts: a
-// newer version, and that it keeps the computer awake.
+// newer version.
 func (sh *Shell) foot() {
 	a := sh.a
-	ui.DynamicOn(func() string { return a.Awake.Get().Reason }, func(why string) {
-		if why != "" {
-			kit.FootLine(icon.Coffee, "Keeping this computer awake", why+". The screen stays on too.", func() { a.Settings.Set(true) })
-		}
-	})
 	ui.DynamicOn(func() string {
 		if u := a.Update.Get(); !u.Installed {
 			return u.Available

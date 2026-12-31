@@ -82,6 +82,9 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 	if wire.IsResult(method) {
 		return b.resultCall(caller, method, params)
 	}
+	if wire.IsConnector(method) {
+		return b.connectorCall(ctx, caller, method, params)
+	}
 	if wire.IsBrowser(method) {
 		return b.browserCall(ctx, caller, method, params)
 	}

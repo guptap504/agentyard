@@ -951,6 +951,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		return cl.Terminals(ctx, p)
 	case MethodResults:
 		return handleResults(ctx, d, m.DecodeParams)
+	case MethodConnectors:
+		return handleConnectors(ctx, d, m.DecodeParams)
 	case MethodCanvas:
 		return handleCanvas(ctx, d, m.DecodeParams)
 	case MethodFileList, MethodFileRead, MethodFileWrite, MethodFileStat, MethodFileNames, MethodFileSearch:

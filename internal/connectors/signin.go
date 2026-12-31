@@ -1,0 +1,321 @@
+package connectors
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io/fs"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"github.com/guptap504/agentyard/internal/sys"
+)
+
+// held is what's kept of the user's sign-in to one service: a file only they
+// can read, with agentyard's other secrets. No agent, script or answer has
+// anything of it.
+type held struct {
+	// For is what it was given for (signedFor): a script that names other
+	// hosts by now doesn't get it.
+	For string `json:"for"`
+
+	Key string `json:"key,omitempty"`
+
+	ClientID     string        `json:"client_id,omitempty"`
+	ClientSecret string        `json:"client_secret,omitempty"`
+	Tok          *oauth2.Token `json:"token,omitempty"`
+	// Ended: the service took the sign-in back.
+	Ended bool `json:"ended,omitempty"`
+}
+
+func (h held) in() bool { return h.Key != "" || h.Tok != nil }
+
+// signedFor names where a connector's sign-in goes.
+func signedFor(c *Connector) string {
+	b, _ := json.Marshal([]any{c.Hosts, c.Sign.Kind, c.Sign.Header, c.Sign.Authorize, c.Sign.Token, c.Sign.Scopes})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:8])
+}
+
+func (s *Set) secretFile(name string) string {
+	return filepath.Join(s.home, "secrets", "connector-"+name+".json")
+}
+
+// held reads c's sign-in; the zero one when there's none for it.
+func (s *Set) held(c *Connector) held {
+	var h held
+	b, err := sys.ReadAtomic(s.secretFile(c.Name))
+	if err != nil || json.Unmarshal(b, &h) != nil {
+		return held{}
+	}
+	if h.For != signedFor(c) {
+		return held{}
+	}
+	return h
+}
+
+func (s *Set) hold(c *Connector, h held) error {
+	h.For = signedFor(c)
+	b, err := json.Marshal(h)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(s.home, "secrets"), 0o700); err != nil {
+		return err
+	}
+	return sys.WriteAtomic(s.secretFile(c.Name), b, 0o600)
+}
+
+// SetKey keeps the user's key for a connector.
+func (s *Set) SetKey(name, key string) error {
+	c, err := s.get(name)
+	if err != nil {
+		return err
+	}
+	if c.Sign.Kind != SignKey {
+		return fmt.Errorf("%s takes no key", c.Title)
+	}
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return errors.New("paste the key")
+	}
+	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return errors.New("that's no key: it has a space, a line break or another character that no key has")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hold(c, held{Key: key})
+}
+
+// signing is a sign-in that waits for the user's browser.
+type signing struct {
+	stop context.CancelFunc
+	err  string // what the last one ended with
+	busy bool
+}
+
+const signInFor = 10 * time.Minute
+
+// SignIn starts signing in with the user's own app at the service, and gives
+// the address for their browser. It comes back to this computer, and Info
+// says how it went. id and secret "" are those of the last time.
+func (s *Set) SignIn(name, id, secret string) (string, error) {
+	c, err := s.get(name)
+	if err != nil {
+		return "", err
+	}
+	if c.Sign.Kind != SignOAuth {
+		return "", fmt.Errorf("%s has no sign-in of this kind", c.Title)
+	}
+	id, secret = strings.TrimSpace(id), strings.TrimSpace(secret)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.held(c)
+	if id != "" {
+		if id != h.ClientID {
+			h.Tok = nil // another app's
+		}
+		h.ClientID, h.ClientSecret = id, secret
+		if err := s.hold(c, h); err != nil { // so a second try needn't ask for it
+			return "", err
+		}
+	}
+	if h.ClientID == "" {
+		return "", errors.New("the app's client ID is missing")
+	}
+	if at := s.signing[name]; at != nil && at.stop != nil {
+		at.stop()
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	conf := oauthConf(c, h)
+	conf.RedirectURL = "http://" + ln.Addr().String()
+	ctx, stop := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), signInFor)
+	at := &signing{stop: stop, busy: true}
+	s.signing[name] = at
+	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
+	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
+	for _, k := range sortedKeys(c.Sign.Params) {
+		opts = append(opts, oauth2.SetAuthURLParam(k, c.Sign.Params[k]))
+	}
+
+	done := make(chan error, 1)
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if r.Method != http.MethodGet || r.URL.Path != "/" || q.Get("state") != state {
+			http.NotFound(w, r) // not the answer to what we asked
+			return
+		}
+		err := func() error {
+			if e := q.Get("error"); e != "" {
+				if e == "access_denied" {
+					return errors.New("you said no to it, or this account isn't allowed to use the app")
+				}
+				return fmt.Errorf("%s said %q", c.Title, clip(oneLine(e+" "+q.Get("error_description")), 200))
+			}
+			tok, err := conf.Exchange(ctx, q.Get("code"), oauth2.VerifierOption(verifier))
+			if err != nil {
+				return errors.New(oauthSays(err))
+			}
+			if err := granted(c, tok); err != nil {
+				return err
+			}
+			h.Tok, h.Ended = tok, false
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.signing[name] != at {
+				return errors.New("it was cancelled")
+			}
+			return s.hold(c, h)
+		}()
+		title, text := "Signed in", "agentyard can use "+c.Title+" now. You can close this page."
+		if err != nil {
+			title, text = "Not signed in", "agentyard couldn't sign in to "+c.Title+": "+err.Error()+". Go back to agentyard to try again."
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>%s</title><body style="font:16px system-ui;max-width:32em;margin:20vh auto;padding:0 1em"><h1 style="font-size:1.4em">%s</h1><p>%s</p>`,
+			title, title, html.EscapeString(text))
+		select {
+		case done <- err:
+		default:
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	go func() {
+		var err error
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			err = errors.New("nothing came back from the browser")
+		}
+		end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(end) // the page is on its way
+		cancel()
+		_ = srv.Close()
+		stop()
+		s.mu.Lock()
+		at.busy, at.stop = false, nil
+		if err != nil {
+			at.err = err.Error()
+		}
+		s.mu.Unlock()
+	}()
+	return conf.AuthCodeURL(state, opts...), nil
+}
+
+// granted checks that the user left nothing unticked that the connector
+// needs.
+func granted(c *Connector, tok *oauth2.Token) error {
+	got, _ := tok.Extra("scope").(string)
+	if !c.Sign.Google || got == "" {
+		return nil
+	}
+	have := strings.Fields(got)
+	for _, sc := range c.Sign.Scopes {
+		if !slices.Contains(have, sc) {
+			return fmt.Errorf("it needs all of what it asked for: sign in again and tick every box (%s is missing)", sc[strings.LastIndexByte(sc, '/')+1:])
+		}
+	}
+	return nil
+}
+
+func oauthConf(c *Connector, h held) *oauth2.Config {
+	return &oauth2.Config{ClientID: h.ClientID, ClientSecret: h.ClientSecret, Scopes: c.Sign.Scopes,
+		Endpoint: oauth2.Endpoint{AuthURL: c.Sign.Authorize, TokenURL: c.Sign.Token}}
+}
+
+// oauthSays is what a service said was wrong, without what was sent to it.
+func oauthSays(err error) string {
+	var re *oauth2.RetrieveError
+	if errors.As(err, &re) {
+		return clip(oneLine(strings.TrimSpace(re.ErrorCode+" "+re.ErrorDescription)+" (HTTP "+re.Response.Status+")"), 300)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err.Error()
+	}
+	return clip(oneLine(err.Error()), 300)
+}
+
+// SignOut forgets a sign-in, and stops one that's under way. The service may
+// still list agentyard as allowed.
+func (s *Set) SignOut(name string) error {
+	if !nameRE.MatchString(name) {
+		return errNone(name)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if at := s.signing[name]; at != nil && at.stop != nil {
+		at.stop()
+	}
+	delete(s.signing, name)
+	if err := os.Remove(s.secretFile(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// sign gives what adds the sign-in to c's requests, and the texts no answer
+// may have in it.
+func (s *Set) sign(ctx context.Context, c *Connector) (func(*http.Request) error, []string, error) {
+	if c.Sign.Kind == SignNone {
+		return nil, nil, nil
+	}
+	s.renew.Lock()
+	defer s.renew.Unlock() // one at a time: a service may take each refresh token once
+	h := s.held(c)
+	// keep writes what became of the sign-in, unless the user signed out, or
+	// in again, meanwhile.
+	keep := func(was *oauth2.Token) error {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if now := s.held(c); now.Tok == nil || now.Tok.RefreshToken != was.RefreshToken {
+			return errors.New("the sign-in changed just now: try again")
+		}
+		return s.hold(c, h)
+	}
+	switch {
+	case h.Ended:
+		return nil, nil, fmt.Errorf("%s ended the user's sign-in: they need to sign in again, in agentyard, Connectors", c.Title)
+	case !h.in():
+		return nil, nil, fmt.Errorf("the user isn't signed in to %s: they can, in agentyard, Connectors", c.Title)
+	case h.Key != "":
+		return func(r *http.Request) error { r.Header.Set(c.Sign.Header, c.Sign.Prefix+h.Key); return nil }, []string{h.Key}, nil
+	}
+	if !h.Tok.Valid() {
+		ctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, s.client), oneRequest)
+		defer cancel()
+		was := h.Tok
+		tok, err := oauthConf(c, h).TokenSource(ctx, was).Token()
+		if err != nil {
+			var re *oauth2.RetrieveError
+			if was.RefreshToken == "" || errors.As(err, &re) && (re.ErrorCode == "invalid_grant" || re.ErrorCode == "unauthorized_client" || re.ErrorCode == "invalid_client") {
+				h.Tok, h.Ended = nil, true
+				_ = keep(was)
+				return nil, nil, fmt.Errorf("%s ended the user's sign-in: they need to sign in again, in agentyard, Connectors", c.Title)
+			}
+			return nil, nil, fmt.Errorf("signing in to %s: %s", c.Title, oauthSays(err))
+		}
+		h.Tok = tok
+		if err := keep(was); err != nil {
+			return nil, nil, err
+		}
+	}
+	tok := h.Tok
+	return func(r *http.Request) error { tok.SetAuthHeader(r); return nil }, []string{tok.AccessToken, tok.RefreshToken, h.ClientSecret}, nil
+}

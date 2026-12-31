@@ -111,6 +111,12 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		return b.holdAdmin(caller, method, raw, what, why, reason, nil), nil
 	}
 	switch method {
+	case wire.MethodConnectorUse:
+		if held == nil {
+			return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
+		}
+		return b.useApproved(ctx, caller, raw)
+
 	case methodApproveRepo:
 		var p wire.AgentParams
 		if err := decode(&p); err != nil || held == nil {
@@ -626,10 +632,15 @@ func (b *Broker) approveAdmin(t *Task) {
 			did = r.Did
 		}
 		t.Status, t.Summary, t.Updated = wire.TaskCompleted, "Approved by the user, and done: "+did+".", b.clk.Now()
+		if r, ok := res.(wire.ConnectorAnswer); ok {
+			t.Summary, did = r.Text, "it's done"
+		}
 		b.audit(audit.Entry{Kind: "replied", Agent: UserSender, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"via": "agentyard"}})
 		b.taskEvent(t.From, t, progress.StepTaskReplied, progress.OK, t.ID+": "+did, nil, 0)
 		t.closeWaiters()
-		b.queueReply(t)
+		if t.waiters == 0 {
+			b.queueReply(t)
+		}
 	}()
 }
 

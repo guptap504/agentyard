@@ -183,7 +183,7 @@ func (l *Log) events(s *Scrubber, agent string, n int) []Event {
 			detail, _ = x.fields["detail"].(map[string]any)
 		}
 		switch e.Op {
-		case "browser", "canvas", "git", "result": // pages, words and files
+		case "browser", "canvas", "connector", "git", "result": // pages, words and files
 			e.Msg, detail = "", nil
 		case "task":
 			if e.Status != "fail" { // what's asked

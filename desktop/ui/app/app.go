@@ -110,6 +110,7 @@ type App struct {
 	Settings       *ui.Signal[bool]           // settings: the app's own
 	ImportSettings *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
 	Report         *ui.Signal[*ReportAsk]     // problem: a report of one; ReportProblem sets it
+	Connectors     *ui.Signal[bool]           // connectors: the services agents use
 	Palette        *ui.Signal[bool]           // the shell
 	Switcher       *ui.Signal[bool]           // the shell
 	Files          *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
@@ -241,7 +242,7 @@ func New(o Options) *App {
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Connectors: ui.NewSignal(false), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.readPrefs()

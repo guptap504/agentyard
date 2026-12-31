@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/checkpoint"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/driver"
 	harnesses "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -229,6 +230,8 @@ type Broker struct {
 	cur               atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
 	results *results.Store // what agents published; it has its own lock
+	// connectors are the services the user connected; they have their own.
+	connectors *connectors.Set
 
 	mu         sync.Mutex
 	cancel     context.CancelFunc
@@ -307,7 +310,7 @@ func New(cfg Config) (*Broker, error) {
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 		asks: map[string]int{}, preOK: map[string][]string{},
 		checks: map[string]*checkRun{}, farChecks: map[string]*tabCheck{},
-		results: results.Open(cfg.Dir, cfg.Clock.Now),
+		results: results.Open(cfg.Dir, cfg.Clock.Now), connectors: connectors.Open(cfg.Dir),
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -333,6 +336,11 @@ func New(cfg Config) (*Broker, error) {
 			a.specErr, b.specErrs[s.Address()] = s.RepoErr, s.RepoErr
 		}
 		b.agents[s.Address()] = a
+	}
+	// An agent removed while agentyard was off leaves nothing to the next of
+	// its name.
+	if err := b.connectors.Keep(func(agent string) bool { return b.agents[agent] != nil }); err != nil {
+		b.audit(audit.Entry{Kind: "connectors_kept", Detail: map[string]any{"error": err.Error()}})
 	}
 	// What listens in a sandbox, from its relay (tabstate.go).
 	for _, d := range []driver.VM{cfg.VM, cfg.Container, cfg.GVisor} {

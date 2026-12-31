@@ -25,24 +25,25 @@ import (
 type Op string
 
 const (
-	OpUp      Op = "up"             // agentyard up
-	OpOpen    Op = "open"           // agentyard open started it
-	OpRestart Op = "restart"        // agentyard restart
-	OpTask    Op = "spawn-for-task" // a message arrived for a stopped agent
-	OpRecover Op = "recover"        // the harness, its VM or Rex died; or the daemon restarted
-	OpBuild   Op = "build"          // agentyard build
-	OpStop    Op = "stop"           // the agent was stopped: agentyard stop or down, its window or session closed, /exit
-	OpTasks   Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
-	OpState   Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
-	OpTabs    Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
-	OpWorker  Op = "worker"         // an ephemeral project's worker: its commits landed as agentyard/<task>, kept, or removed
-	OpSetup   Op = "setup"          // agentyard setup: smolvm and Rex, installed as the user
-	OpGit     Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
-	OpSSH     Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
-	OpCanvas  Op = "canvas"         // the agent drew on its canvas (canvas_write)
-	OpResult  Op = "result"         // the agent published a result (result_publish), or one was seen or deleted
-	OpBrowser Op = "browser"        // the agent opened a page in its browser (browser_open)
-	OpPorts   Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
+	OpUp        Op = "up"             // agentyard up
+	OpOpen      Op = "open"           // agentyard open started it
+	OpRestart   Op = "restart"        // agentyard restart
+	OpTask      Op = "spawn-for-task" // a message arrived for a stopped agent
+	OpRecover   Op = "recover"        // the harness, its VM or Rex died; or the daemon restarted
+	OpBuild     Op = "build"          // agentyard build
+	OpStop      Op = "stop"           // the agent was stopped: agentyard stop or down, its window or session closed, /exit
+	OpTasks     Op = "task"           // a delegated task's life: created, held, delivered, replied, returned, failed
+	OpState     Op = "state"          // the agent's state changed (idle, working, blocked, waiting, stopped)
+	OpTabs      Op = "tabs"           // a tab in the agent's session: opened (shell, windows:), or a plain tab replaced with a VM shell
+	OpWorker    Op = "worker"         // an ephemeral project's worker: its commits landed as agentyard/<task>, kept, or removed
+	OpSetup     Op = "setup"          // agentyard setup: smolvm and Rex, installed as the user
+	OpGit       Op = "git"            // the project's .git changed in a way that can run a command on the host (git.guard)
+	OpSSH       Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
+	OpCanvas    Op = "canvas"         // the agent drew on its canvas (canvas_write)
+	OpConnector Op = "connector"      // the agent changed something at a service the user connected
+	OpResult    Op = "result"         // the agent published a result (result_publish), or one was seen or deleted
+	OpBrowser   Op = "browser"        // the agent opened a page in its browser (browser_open)
+	OpPorts     Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
 )
 
 // Status is what an event says about its step.
@@ -142,8 +143,9 @@ const (
 	StepCanvas = "canvas"
 	// Op result: StepResult is a result an agent published, its id in
 	// Detail; StepResults only that the list changed otherwise (verbose).
-	StepResult  = "result"
-	StepResults = "results.changed"
+	StepConnector = "connector" // op connector
+	StepResult    = "result"
+	StepResults   = "results.changed"
 	// StepBrowser is a page an agent opened: its url in Detail.
 	StepBrowser = "browser"
 )
@@ -244,7 +246,7 @@ func (e Event) Final() bool {
 // building its template), rather than news about tasks, state, a stop,
 // its tabs, its use of SSH keys, its canvas, its results or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpBrowser && e.Op != OpPorts
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpConnector && e.Op != OpBrowser && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's

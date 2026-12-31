@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/internal/backup"
 	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -70,6 +71,7 @@ type Mesh struct {
 	GitDid       []control.GitDoParams // the writes asked for
 	Canvas       map[string]control.CanvasScene
 	Results      []results.Result
+	Connectors   []connectors.Info
 	ResultFiles  map[string][]byte // by "id/version/file"
 	NoResults    map[string]string // why a machine's can't be read
 	Settings     map[string]ui.Settings
@@ -675,6 +677,66 @@ func (f *Fake) Results(ctx context.Context, p control.ResultsParams) (a control.
 				return results.ErrNone
 			}
 			m.Results = slices.Delete(slices.Clone(m.Results), i, i+1)
+			return nil
+		})
+	}
+}
+
+// Connectors is as the daemon's, but it calls no service.
+func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
+	change := func(name, args string, fn func(*connectors.Info)) error {
+		return f.do(ctx, name, args, func(m *Mesh) error {
+			m.Connectors = slices.Clone(m.Connectors)
+			i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.Name == p.Name })
+			if i < 0 {
+				return fmt.Errorf("there's no connector %q", p.Name)
+			}
+			fn(&m.Connectors[i])
+			return nil
+		})
+	}
+	switch p.Action {
+	case control.ConnectorsList:
+		if err := f.begin(ctx, "Connectors"); err != nil {
+			return a, err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return control.ConnectorsAnswer{Connectors: slices.Clone(f.Mesh.Connectors)}, nil
+	case control.ConnectorsKey:
+		return a, change("SetConnectorKey", p.Name, func(x *connectors.Info) { x.Signed = true })
+	case control.ConnectorsSignIn:
+		a.URL = "https://accounts.example.com/"
+		return a, change("SignInConnector", p.Name+" "+p.ClientID, func(x *connectors.Info) { x.Signed, x.App, x.Error = true, true, "" })
+	case control.ConnectorsSignOut:
+		return a, change("SignOutConnector", p.Name, func(x *connectors.Info) { x.Signed, x.App, x.Signing, x.Error = false, false, false, "" })
+	case control.ConnectorsAccess:
+		return a, change("LetUse", p.Name+" "+p.Agent+" "+string(p.Access), func(x *connectors.Info) {
+			if x.Access = maps.Clone(x.Access); x.Access == nil {
+				x.Access = map[string]connectors.Access{}
+			}
+			if x.Access[p.Agent] = p.Access; p.Access == "" {
+				delete(x.Access, p.Agent)
+			}
+		})
+	case control.ConnectorsReview:
+		if err := f.begin(ctx, "ReadConnector"); err != nil {
+			return a, err
+		}
+		a.Script, err = connectors.Load(ctx, p.Source)
+		return a, err
+	case control.ConnectorsAdd:
+		c, err := connectors.Load(ctx, p.Source)
+		if err != nil {
+			return a, err
+		}
+		return a, f.do(ctx, "AddConnector", c.Name, func(m *Mesh) error {
+			m.Connectors = append(slices.Clone(m.Connectors), connectors.Info{Connector: *c, Own: true, Signed: c.Sign.Kind == connectors.SignNone})
+			return nil
+		})
+	default:
+		return a, f.do(ctx, "RemoveConnector", p.Name, func(m *Mesh) error {
+			m.Connectors = slices.DeleteFunc(slices.Clone(m.Connectors), func(x connectors.Info) bool { return x.Name == p.Name })
 			return nil
 		})
 	}

@@ -88,6 +88,9 @@ type Backend interface {
 	// one's file, notes that it was seen, or deletes it. A change comes as a
 	// progress event, op result.
 	Results(ctx context.Context, p control.ResultsParams) (control.ResultsAnswer, error)
+	// Connectors sets up the services agents use, on this machine: the
+	// sign-ins, which agent may do what, and the user's own scripts.
+	Connectors(ctx context.Context, p control.ConnectorsParams) (control.ConnectorsAnswer, error)
 	// FileList, FileRead, FileWrite and FileStat are the editor's: a
 	// project's files through the daemon (on its machine, over the link),
 	// by a path relative to its folder, with forward slashes. The daemon

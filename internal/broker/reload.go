@@ -435,6 +435,9 @@ func (b *Broker) pruneLocked() {
 		}
 		delete(b.agents, addr)
 		b.forgetLocked(addr) // nothing of it comes back with a re-add: not its tabs either
+		if err := b.connectors.Forget(addr); err != nil {
+			b.audit(audit.Entry{Kind: "connectors_kept", Agent: addr, Detail: map[string]any{"error": err.Error()}})
+		}
 		for _, k := range []string{addr, addr + sshListener} {
 			if l := b.listeners[k]; l != nil {
 				l.Close() // nothing runs it any more; a re-add opens a new one

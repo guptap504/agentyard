@@ -53,6 +53,13 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.App.Report.Set(nil)
 			r.Settle()
 		},
+		"connectors": func(r *uitest.Rig) {
+			r.App.Connectors.Set(true)
+			r.Settle()
+			r.Click("Set up Gmail")
+			r.App.Connectors.Set(false)
+			r.Settle()
+		},
 		"editor":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Editor); r.Settle(); r.Advance(time.Second) },
 		"canvas":   func(r *uitest.Rig) { r.App.ShowPane("web", app.Canvas); r.Settle(); r.Advance(time.Second) },
 		"find":     func(r *uitest.Rig) { r.Go("web"); r.Press(keys.Find); r.Settle() },

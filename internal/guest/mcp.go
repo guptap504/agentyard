@@ -87,6 +87,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 	defs, instr = append(defs, canvasTools()...), instr+canvasInstructions
 	defs, instr = append(defs, resultTools()...), instr+resultInstructions
 	defs, instr = append(defs, browserTools()...), instr+browserInstructions
+	defs, instr = append(defs, connectorTools()...), instr+connectorInstructions
 	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging

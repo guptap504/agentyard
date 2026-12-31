@@ -27,6 +27,9 @@ var allow = map[string][]string{
 	// How to add agentyard's MCP server to the user's own Claude Code (an
 	// MCP client, not an agent agentyard runs).
 	"internal/cli/mcpserve.go": {"claude mcp add agentyard -- agentyard mcp"},
+	// Where a user of a connector signs in with Google, whose address an
+	// adapter's login has too.
+	"internal/connectors/lua.go": {"https://oauth2.googleapis.com/token"},
 	// The test stand-in for the model APIs harnesses call: it speaks
 	// providers' wire formats (Google's Gemini API among them), not a
 	// choice of harness.

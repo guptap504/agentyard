@@ -602,6 +602,11 @@ func (r *Renderer) imageTexture(img *scene.Image) uintptr {
 		}
 		// It could not be imported: its pixels, as an image's.
 	}
+	if s := img.Surface; s != nil && s.Format == scene.SurfaceBGRA && s.DMABUF != nil && img.W <= r.d.maxImage && img.H <= r.d.maxImage {
+		if view := r.dmabufTexture(img, s); view != 0 { // (agentyard): another process's picture
+			return view
+		}
+	}
 	// An image larger than images can be goes to a smaller one.
 	w, h := gpu.TextureSize(img.W, img.H, r.d.maxImage)
 	t := r.images[img.ID()]

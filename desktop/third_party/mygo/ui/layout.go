@@ -76,6 +76,9 @@ rounds:
 		if l.ghost || !l.open {
 			continue
 		}
+		if l.rests() {
+			continue // hidden with what broke, maybe by its layout (agentyard)
+		}
 		var saved Stats
 		if inspectorBuilt {
 			saved = e.stats
@@ -108,7 +111,7 @@ func (e *engine) window(id nodeID) {
 	if n.dirty&dirtyWindow != 0 {
 		n.dirty &^= dirtyWindow
 		if x := e.ext[id]; x != nil && x.scroll.virt != nil && n.laid {
-			x.scroll.virt.layout(false)
+			e.runs(id, func() { x.scroll.virt.layout(false) }) // (agentyard)
 			if r, ok := x.scroll.virt.(rowsOwner); ok && r.empty() != r.laidEmpty() {
 				// Its other children show, or hide, as it empties or
 				// fills (arrangeListExtras).
@@ -404,7 +407,7 @@ func (e *engine) arrange(id nodeID, w, h float32) {
 		v := e.ext[id].scroll.virt
 		prevWI, prevHI := e.layWIndep, e.layHIndep
 		e.layWIndep, e.layHIndep = false, false
-		v.layout(true)
+		e.runs(id, func() { v.layout(true) }) // (agentyard)
 		if r, ok := v.(rowsOwner); ok {
 			e.arrangeListExtras(id, w, h, r)
 		}
@@ -941,6 +944,12 @@ type childAligner interface {
 // the room the layout gives it.
 func (e *engine) sizing(c nodeID, cs *cstyle, row bool) (float32, bool) {
 	if e.n(c).flags&flagMoving == 0 || cs.growIn(row) != 0 {
+		return 0, false
+	}
+	if e.resized || e.reduceMotion || e.instant || e.n(c).flags&flagExiting != 0 {
+		// sized ends the transition there, at the size it goes to: placed
+		// by the size on the way, what is beside it would stay there.
+		// (agentyard)
 		return 0, false
 	}
 	m := e.ext[c].more.motion

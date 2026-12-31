@@ -472,7 +472,7 @@ func installUpdate(ctx context.Context, get update.Getter, m update.Manifest, ke
 		keep := prev
 		if keepsVersion(prev, current) {
 			keep = "" // for the version installed since, which never started
-		} else if err := os.RemoveAll(prev); err != nil {
+		} else if err := clearPrevious(prev, target); err != nil {
 			return err
 		}
 		if err := swapFiles(dir, target, keep); err != nil {

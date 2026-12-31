@@ -52,7 +52,7 @@ func (e *engine) paint() {
 	if e.gesture != nil {
 		e.gesture.beforePaint()
 	}
-	e.painting = true
+	e.painting, e.painting0 = true, true // painting0 (agentyard)
 	defer e.markPainted()
 	cur, prev := e.cur, e.prev
 	s := e.scale
@@ -205,7 +205,7 @@ func (e *engine) paint() {
 	e.paintDirty = 0
 	e.paintMoved = e.moved
 	e.paintTreeGen = e.treeGen
-	e.painter = Painter{}
+	e.painter, e.painting0 = Painter{}, false
 }
 
 // tryPatchPaint handles the common single-node repaint fast path without
@@ -215,6 +215,7 @@ func (e *engine) paint() {
 //   - Case B (visible single leaf): paints only target into cur and patches
 //     prev.Ops / prev.Glyphs / prev.Kept in place when op count and invariants
 //     hold.
+//
 //go:noinline
 func (e *engine) tryPatchPaint(pw, ph int, s float32) bool {
 	if e.moved != e.paintMoved || e.treeGen != e.paintTreeGen || e.checkScene || noInkCull {
@@ -1282,7 +1283,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.more.draw != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.more.draw(p, box)
+		e.runs(id, func() { xe.more.draw(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, true)
 	}
 	if n.kind == kindText {
@@ -1293,7 +1294,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 		if xe != nil && xe.more.drawOver != nil {
 			p.at = id
 			from, spilled := len(p.s.Ops), e.spilled()
-			xe.more.drawOver(p, box)
+			e.runs(id, func() { xe.more.drawOver(p, box) }) // (agentyard)
 			p.drawnInk(id, box, from, spilled, xe.more.draw == nil)
 		}
 		if xe != nil && xe.more.rules != nil && xe.more.rules.debug {
@@ -1381,7 +1382,7 @@ func (p *Painter) paintSelf(id nodeID, x, y float32, childPrev, start [3]int32, 
 	if xe != nil && xe.more.drawOver != nil {
 		p.at = id
 		from, spilled := len(p.s.Ops), e.spilled()
-		xe.more.drawOver(p, box)
+		e.runs(id, func() { xe.more.drawOver(p, box) }) // (agentyard)
 		p.drawnInk(id, box, from, spilled, xe.more.draw == nil)
 	}
 	if xe != nil && xe.more.rules != nil && xe.more.rules.debug {

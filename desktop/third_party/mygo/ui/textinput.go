@@ -33,6 +33,14 @@ func (e *engine) compositionEvent(ev platform.SurfaceEvent) bool {
 		// where text still comes, as the Character Viewer's.
 		return false
 	}
+	if ev.DeadKey {
+		// Text fields have nothing to do for it, and an empty composition
+		// would delete their selection (agentyard).
+		if c, ok := ed.(textClient); ok {
+			e.handle(func() { c.tc.Compose("", 0, false, 0, 0) })
+		}
+		return true
+	}
 	if c, ok := ed.(textClient); ok && ev.Text != "" {
 		if r, ok := c.tc.(compositionRefuser); ok {
 			var refused bool

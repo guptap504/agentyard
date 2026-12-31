@@ -62,14 +62,42 @@ func View(t *Terminal) ui.Element {
 	// A post to the old window can run after the move, or never run if
 	// that window closes.
 	var queued atomic.Bool
-	refresh := func() {
+	now := func() {
 		queued.Store(false)
 		if v.root == root {
 			v.refresh()
 		}
 	}
+	// One refresh a frame: what comes after it, before the frame, is in
+	// the refresh the frame starts with. A frame can be long in coming, of
+	// a window out of sight: then lateRefresh is (agentyard).
+	fresh := false
+	next := ui.OnFrame(func(ui.Frame) bool {
+		fresh = false
+		now()
+		return false
+	})
+	next.Stop()
+	ui.AfterFrame(func() { fresh = false })
+	refresh := func() {
+		if !fresh || v.root != root {
+			now()
+			fresh = true
+			return
+		}
+		next.Start()
+		if v.lateTimer == nil {
+			v.lateTimer = c.After(lateRefresh, func() {
+				v.lateTimer = nil
+				if next.Running() {
+					next.Stop()
+					now()
+				}
+			})
+		}
+	}
 	draw := func() {
-		if queued.CompareAndSwap(false, true) {
+		if !t.resting.Load() && queued.CompareAndSwap(false, true) {
 			c.Post(refresh)
 		}
 	}
@@ -85,7 +113,16 @@ func View(t *Terminal) ui.Element {
 	// what they are told: input methods still type through TextClient.
 	root.Role(ui.RoleTextField).Multiline(true).ReadOnly(true).AccessText(v.accessText)
 	root.OnKey(v.keyDown)
-	root.OnFocus(v.focus)
+	// It's in focus while the window is too (agentyard).
+	var has bool
+	active := c.WindowActive()
+	follow := func(on bool) {
+		if on = on && has; on != v.focused {
+			v.focus(on)
+		}
+	}
+	root.OnFocus(func(in bool) { has = in; follow(active.Peek()) })
+	ui.Watch(active.Get, func(on, _ bool) { follow(on) })
 	// A finger selects across, and scrolls up and down.
 	root.DragAxis(style.Horizontal).OnPointer(func(ev ui.PointerEvent) {
 		in := ptrEvent{kind: ev.Kind, x: ev.X, y: ev.Y, button: ev.Button, mods: ev.Mods}
@@ -155,6 +192,10 @@ func View(t *Terminal) ui.Element {
 	v.invalidate()
 	return root
 }
+
+// lateRefresh is how long output waits for a frame at most before the view
+// takes it without one, for what a program copies or asks (agentyard).
+const lateRefresh = 250 * time.Millisecond
 
 // cover is the style of the rows and the overlay: each covers the view,
 // and paints only its part.
@@ -355,8 +396,12 @@ type view struct {
 	shapeKey []byte
 	// images are the placements of images that show, and bitmaps their
 	// images' (readImages).
-	images  []shownImage
-	bitmaps map[uint32]*cachedImage
+	images []shownImage
+	// newBitmap tells that the last refresh made an image's bitmap anew;
+	// animTimer is when an animation's next frame is due.
+	newBitmap bool
+	animTimer func()
+	bitmaps   map[uint32]*cachedImage
 	// virtual are the virtual placements, by their images' ids, which
 	// placeholder cells show.
 	virtual map[uint32][]virtualImage
@@ -397,6 +442,10 @@ type view struct {
 	// The timers the view waits on: the cursor's blink, a synchronized
 	// update's second, the autoscroll's tick and the search's next step.
 	blinkTimer, holdTimer, tickTimer, searchTimer func()
+	// lateTimer refreshes when no frame comes, and refreshed counts the
+	// refreshes, for tests (agentyard).
+	lateTimer func()
+	refreshed int
 	// selecting tells that the primary button selects; reporting that a
 	// press went to the program, which gets the release too.
 	selecting, reporting bool
@@ -519,7 +568,7 @@ func (v *view) resetPointer() {
 
 // stopTimers stops what the view waits on.
 func (v *view) stopTimers() {
-	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer, &v.announceTimer} {
+	for _, stop := range []*func(){&v.blinkTimer, &v.holdTimer, &v.tickTimer, &v.searchTimer, &v.announceTimer, &v.animTimer, &v.lateTimer} {
 		if *stop != nil {
 			(*stop)()
 			*stop = nil
@@ -641,9 +690,10 @@ func (v *view) grid(r ui.Rect) (ox, oy, cw, ch, base float32) {
 // again.
 func (v *view) refresh() {
 	t := v.t
-	if v.c == nil || !v.root.Valid() {
+	if v.c == nil || !v.root.Valid() || t.resting.Load() {
 		return
 	}
+	v.refreshed++
 	c := v.c
 	v.lang = c.Locale()
 	now := c.Now()
@@ -833,6 +883,12 @@ func (v *view) update(now time.Time, all bool) {
 	t.selectionGrid = v.selectionLayout()
 	held := t.held
 	if !held {
+		ms := uint64(now.UnixMilli())
+		if next, playing := t.term.TickAnimations(ms); playing {
+			v.after(&v.animTimer, time.Duration(max(int64(next)-int64(ms), 8))*time.Millisecond)
+		} else {
+			v.cancel(&v.animTimer)
+		}
 		t.stateForUpdate().BeginUpdate(t.term)
 	}
 	v.scrollbar = t.term.Scrollbar()
@@ -844,7 +900,7 @@ func (v *view) update(now time.Time, all bool) {
 	// reading it would take the changes the view's render state has yet to.
 	var above *vt.RenderState
 	if !held {
-		v.readImages(t.term)
+		v.readImages(t.term, t.rs)
 		above = v.beginAbove(t.term)
 	}
 	v.matches = append(v.matches, v.aboveMatches...)
@@ -998,7 +1054,7 @@ func (v *view) update(now time.Time, all bool) {
 		v.shownHover = v.hoverSpans
 	}
 	if nv := len(v.virtual); !slices.Equal(v.shownImages, v.images) || nv > 0 || v.shownVirtual > 0 {
-		if !slices.Equal(v.shownImages, v.images) || nv != v.shownVirtual || nv > 0 && v.moved != nil {
+		if !slices.Equal(v.shownImages, v.images) || nv != v.shownVirtual || nv > 0 && (v.moved != nil || v.newBitmap) {
 			for y := range v.lines {
 				repaint(y)
 			}
@@ -1300,9 +1356,13 @@ func (v *view) menu(m *ui.Menu, press bool) {
 		tracking = t.term != nil && t.term.MouseTracking() && v.c.Modifiers()&ui.Shift == 0
 	}
 	text, selected, alt := "", false, false
+	t.menuLink = ""
 	if t.term != nil && !tracking && action == RightClickContextMenu {
 		text, selected = t.selectionTextLocked()
 		alt = t.term.AltScreen()
+		if link, path, _ := v.linkAt(v.cellAt(v.pointer[0], v.pointer[1])); press && !path { // (agentyard)
+			t.menuLink = link
+		}
 	}
 	t.mu.Unlock()
 	if tracking {
@@ -2818,4 +2878,14 @@ func shiftedText(k ui.Key, unshifted rune) string {
 		return string(unshifted - 'a' + 'A')
 	}
 	return string(unshifted)
+}
+
+// MenuLink is the link that was clicked with the secondary button as the
+// context menu opened, "" for none: Options.ContextMenu can offer what else
+// there is to do with it. HoveredLink has one only while Command is held
+// (agentyard).
+func (t *Terminal) MenuLink() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.menuLink
 }

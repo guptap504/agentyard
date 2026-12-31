@@ -155,6 +155,15 @@ func (ed *editor) detach() {
 	ed.scrollbar = scrollbarDrag{}
 	ed.root, ed.content, ed.overlay, ed.c = ui.Element{}, ui.Element{}, ui.Element{}, nil
 	ed.rows = nil
+	// Any of these kept the window, once closed, for as long as its State
+	// (agentyard)
+	ed.lines, ed.elemBox, ed.barsIn = ui.Element{}, ui.Element{}, ui.Element{}
+	ed.free, ed.elems, ed.owner = nil, nil, nil
+	p := &ed.parts
+	for _, el := range []*ui.Element{&p.findBar, &p.goBar, &p.findBox, &p.goBox, &p.goIn, &p.caretAnchor, &p.hoverAnchor, &p.popupAnchor, &p.markAnchor, &p.popupPanel} {
+		*el = ui.Element{}
+	}
+	p.queryIn = nil
 }
 
 // watchBuffer returns what hears of the buffer's edits, from any

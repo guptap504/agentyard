@@ -2,6 +2,7 @@ package results
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"image"
 	"net/http"
@@ -250,7 +251,7 @@ func (f *feature) markdown(r core.Result, v results.Version, text string) {
 		LinkColor: func(string) (s.Color, bool) { return kit.Sky, true },
 		// Only its own pictures: one from the network would tell its writer
 		// that this was read.
-		LoadImage: func(link string) (ui.ImageSource, error) {
+		LoadImage: func(_ context.Context, link string) (ui.ImageSource, error) {
 			i, ok := beside(v, link)
 			if !ok {
 				return nil, errors.New("not one of its files")

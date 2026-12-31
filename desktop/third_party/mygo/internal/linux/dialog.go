@@ -69,6 +69,7 @@ var (
 	gtkCheckButtonNewWithLabel     func(label *byte) ptr
 	gtkCheckButtonGetActive        func(b ptr) bool
 	gtkCheckButtonSetActive        func(b ptr, v bool)
+	gtkFileChooserDialogGetType    func() uintptr // nil where GTK has none
 )
 
 func loadDialogs() {
@@ -122,6 +123,9 @@ func loadDialogs() {
 		mustBind(t, &gtkCheckButtonNewWithLabel, "gtk_check_button_new_with_label")
 		mustBind(t, &gtkCheckButtonGetActive, "gtk_check_button_get_active")
 		mustBind(t, &gtkCheckButtonSetActive, "gtk_check_button_set_active")
+		if !bind(t, &gtkFileChooserDialogGetType, "gtk_file_chooser_dialog_get_type") {
+			gtkFileChooserDialogGetType = nil
+		}
 	})
 }
 
@@ -147,7 +151,7 @@ func fileDialogParent(pw platform.Window) ptr {
 // await runs an asynchronous dialog: start begins it with a cancellable
 // and the async call's data, and finish takes its result. The main loop
 // runs until it is done; Quit cancels it.
-func (b *Backend) awaitDialog(start func(cancellable, data ptr), finish func(res ptr)) {
+func (b *Backend) awaitDialog(parent ptr, start func(cancellable, data ptr), finish func(res ptr)) {
 	cancellable := gCancellableNew()
 	defer gObjectUnref(cancellable)
 	done := false
@@ -156,7 +160,7 @@ func (b *Backend) awaitDialog(start func(cancellable, data ptr), finish func(res
 		done = true
 	})
 	start(cancellable, id)
-	b.runModal(func() bool { return done }, func() { gCancellableCancel(cancellable) })
+	b.runModalFor(modal{func() { gCancellableCancel(cancellable) }, parent, true}, func() bool { return done })
 }
 
 // dialogFolder returns the folder and, when saving, the file name a file
@@ -266,7 +270,7 @@ func fileChooserNative(title, accept, defaultPath string, filters []platform.Fil
 // until it responds or Quit dismisses it, as awaitDialog does for
 // GtkFileDialog. It returns the paths accepted, and destroys and unrefs
 // the dialog.
-func (d dialogs) runFileChooser(dlg ptr, multiple bool) []string {
+func (d dialogs) runFileChooser(parent, dlg ptr, multiple bool) []string {
 	var paths []string
 	done := false
 	key := connectInt(dlg, "response", func(r int32) {
@@ -284,10 +288,10 @@ func (d dialogs) runFileChooser(dlg ptr, multiple bool) []string {
 		}
 	})
 	gtkNativeDialogShow(dlg)
-	d.b.runModal(func() bool { return done }, func() {
+	d.b.runModalFor(modal{func() {
 		gtkNativeDialogHide(dlg)
 		done = true
-	})
+	}, parent, true}, func() bool { return done })
 	handlers.drop(key)
 	gtkNativeDialogDestroy(dlg)
 	gObjectUnref(dlg)
@@ -351,7 +355,7 @@ func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOp
 		start, finish = gtkFileDialogOpenMultiple, gtkFileDialogOpenMultipleFinish
 	}
 	var paths []string
-	d.b.awaitDialog(func(cancellable, data ptr) {
+	d.b.awaitDialog(parentWindow(parent), func(cancellable, data ptr) {
 		start(dlg, fileDialogParent(parent), cancellable, cbAsyncReady, data)
 	}, func(res ptr) {
 		var gerr ptr
@@ -376,7 +380,7 @@ func (d dialogs) showOpenDialogChooser(parent platform.Window, title string, o *
 		action = 2 // GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER
 	}
 	dlg := fileChooserNative(title, o.ButtonLabel, o.DefaultPath, o.Filters, action, o.Multiple, false, fileDialogParent(parent))
-	cb(d.runFileChooser(dlg, o.Multiple), nil)
+	cb(d.runFileChooser(parentWindow(parent), dlg, o.Multiple), nil)
 }
 
 // showSaveDialogChooser shows a GtkFileChooserNative for saving, which GTK
@@ -384,7 +388,7 @@ func (d dialogs) showOpenDialogChooser(parent platform.Window, title string, o *
 func (d dialogs) showSaveDialogChooser(parent platform.Window, title string, o *platform.SaveDialogOptions, cb func(string, error)) {
 	dlg := fileChooserNative(title, o.ButtonLabel, o.DefaultPath, o.Filters, 1, false, true, fileDialogParent(parent)) // GTK_FILE_CHOOSER_ACTION_SAVE
 	path := ""
-	if paths := d.runFileChooser(dlg, false); len(paths) > 0 {
+	if paths := d.runFileChooser(parentWindow(parent), dlg, false); len(paths) > 0 {
 		path = paths[0]
 	}
 	cb(path, nil)
@@ -404,7 +408,7 @@ func (d dialogs) ShowSaveDialog(parent platform.Window, o *platform.SaveDialogOp
 	dlg := fileDialog(title, o.ButtonLabel, o.DefaultPath, o.Filters, true)
 	defer gObjectUnref(dlg)
 	path := ""
-	d.b.awaitDialog(func(cancellable, data ptr) {
+	d.b.awaitDialog(parentWindow(parent), func(cancellable, data ptr) {
 		gtkFileDialogSave(dlg, fileDialogParent(parent), cancellable, cbAsyncReady, data)
 	}, func(res ptr) {
 		var gerr ptr

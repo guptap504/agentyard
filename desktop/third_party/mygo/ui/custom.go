@@ -40,8 +40,14 @@ type placer struct {
 	shown   Rect
 }
 
+// size is the Placer's ContentSize (agentyard).
+func (pl *placer) size() (w, h float32) {
+	pl.e.runs(pl.id, func() { w, h = pl.p.ContentSize() })
+	return w, h
+}
+
 func (pl *placer) contentSize() (float32, float32) {
-	w, h := pl.p.ContentSize()
+	w, h := pl.size()
 	pl.w, pl.h = w, h
 	return w, h
 }
@@ -66,7 +72,7 @@ func (pl *placer) layout(full bool) {
 		saved := e.windowing
 		e.windowing = pl.id
 		defer func() { e.windowing = saved }()
-		pl.p.Place(w, h)
+		e.runs(pl.id, func() { pl.p.Place(w, h) }) // (agentyard)
 	})
 	// An element as wide or as high as its content, measured since it
 	// last laid out, lays out again when placing it (or what Relayout
@@ -79,7 +85,7 @@ func (pl *placer) layout(full bool) {
 		_, wFixed := ps.Width.Resolve(inf)
 		_, hFixed := ps.Height.Resolve(inf)
 		if wide, high := n.ipass != 0 && !wFixed, n.hpass != 0 && !hFixed; wide || high {
-			if cw, ch := pl.p.ContentSize(); wide && cw != pl.w || high && ch != pl.h {
+			if cw, ch := pl.size(); wide && cw != pl.w || high && ch != pl.h {
 				saved := e.windowing
 				e.windowing = pl.id
 				e.mark(pl.id, dirtyLayout)

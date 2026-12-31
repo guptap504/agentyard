@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/internal/update"
 )
@@ -109,6 +110,32 @@ func copyAppImageFile(src, dst string) error {
 	}
 	return os.Chmod(dst, mode)
 }
+
+// clearPrevious removes prev, the version that an earlier update of the app
+// at target left (agentyard). On Windows one of its programs may still run,
+// as a helper that outlives the app, and its file can't be deleted, only
+// moved: it goes to the names that cleanUpdateLeftovers deletes at a later
+// launch, so that it doesn't stop this update.
+func clearPrevious(prev, target string) error {
+	err := removePrevious(prev)
+	if err == nil {
+		return nil
+	}
+	entries, rerr := os.ReadDir(prev)
+	if rerr != nil {
+		return err
+	}
+	for i, e := range entries {
+		aside := filepath.Join(target, "."+e.Name()+".old-"+strconv.FormatInt(time.Now().Unix()+int64(i), 10))
+		if os.Rename(filepath.Join(prev, e.Name()), aside) != nil {
+			return err
+		}
+	}
+	return os.RemoveAll(prev)
+}
+
+// removePrevious is os.RemoveAll, which tests replace.
+var removePrevious = os.RemoveAll
 
 // markPrevious marks the version kept in prev, from, as the one that
 // version replaced.
@@ -272,6 +299,10 @@ func confirmUpdate(target, version string) {
 		}
 		aside := prev + ".old-" + strconv.Itoa(os.Getpid())
 		if err := os.Rename(prev, aside); err != nil {
+			// The mark first (agentyard): a program that still runs there
+			// keeps the rest on Windows, and a mark left would have the next
+			// start put it back.
+			_ = os.Remove(filepath.Join(prev, "update"))
 			_ = os.RemoveAll(prev)
 		} else {
 			deletingPrevious.Go(func() {
@@ -318,55 +349,91 @@ var rolledBackFile = func() (string, error) {
 	return filepath.Join(dir, "mygo-rolled-back"), nil
 }
 
+// rolledBackBeside (agentyard) names the file that takes rolledBackFile's
+// place when that can't be written: beside the previous version, where the
+// update that failed could write. "" is none.
+var rolledBackBeside = func() string {
+	target, err := installTarget()
+	if err != nil {
+		return ""
+	}
+	return previousDir(target) + ".undone"
+}
+
 // rememberRolledBack remembers that version was put back, so that Check
 // skips it.
 func rememberRolledBack(version string) {
 	path, err := rolledBackFile()
 	if err == nil {
 		if err = os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-			err = os.WriteFile(path, []byte(version+"\n"), 0o644)
+			err = writeRolledBack(path, version+"\n")
 		}
 	}
-	if err != nil {
-		log.Printf("mygo: cannot remember that %s was put back, so it may be offered again: %v", version, err)
+	beside := rolledBackBeside()
+	if err == nil {
+		if beside != "" {
+			_ = os.Remove(beside)
+		}
+		return
 	}
+	if beside != "" && writeRolledBack(beside, version+"\n") == nil {
+		return
+	}
+	log.Printf("mygo: cannot remember that %s was put back, so it may be offered again: %v", version, err)
 }
 
-// readRolledBack reads rolledBackFile: the version put back last, and
-// whether the app was told.
-func readRolledBack() (version string, told bool) {
-	path, err := rolledBackFile()
-	if err != nil {
-		return "", false
+// writeRolledBack writes the file at path, where nothing else than a file of
+// its own is written to.
+func writeRolledBack(path, text string) error {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return errors.New(path + " isn't a regular file")
 	}
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
+	return os.WriteFile(path, []byte(text), 0o644)
+}
+
+// readRolledBack reads rolledBackFile, or rolledBackBeside when that names a
+// newer version: the version put back last, whether the app was told, and
+// the file that says so.
+func readRolledBack() (version string, told bool, path string) {
+	var paths []string
+	if p, err := rolledBackFile(); err == nil {
+		paths = append(paths, p)
 	}
-	f := strings.Fields(string(b))
-	if len(f) == 0 {
-		return "", false
+	if p := rolledBackBeside(); p != "" {
+		paths = append(paths, p)
 	}
-	return f[0], len(f) > 1 && f[1] == "told"
+	for _, p := range paths {
+		if info, err := os.Lstat(p); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		f := strings.Fields(string(b))
+		if len(f) == 0 || version != "" && update.Compare(f[0], version) <= 0 {
+			continue
+		}
+		version, told, path = f[0], len(f) > 1 && f[1] == "told", p
+	}
+	return version, told, path
 }
 
 // rolledBackOnce returns the version put back last, the first time it is
 // asked, and "" after.
 func rolledBackOnce() string {
-	v, told := readRolledBack()
+	v, told, path := readRolledBack()
 	if v == "" || told {
 		return ""
 	}
-	if path, err := rolledBackFile(); err == nil {
-		_ = os.WriteFile(path, []byte(v+"\ntold\n"), 0o644)
-	}
+	_ = writeRolledBack(path, v+"\ntold\n")
 	return v
 }
 
 // skipsUpdate reports whether Check skips version: it is not newer than a
 // version that was put back.
 func skipsUpdate(version string) bool {
-	v, _ := readRolledBack()
+	v, _, _ := readRolledBack()
 	return v != "" && update.Compare(version, v) <= 0
 }
 

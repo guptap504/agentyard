@@ -57,62 +57,63 @@ var (
 )
 
 const (
-	wmPaint              = 0x000F
-	wmKillFocus          = 0x0008
-	wmSetCursor          = 0x0020
-	wmGetDlgCode         = 0x0087
-	wmKeyDown            = 0x0100
-	wmKeyUp              = 0x0101
-	wmChar               = 0x0102
-	wmSysKeyDown         = 0x0104
-	wmSysKeyUp           = 0x0105
-	wmSysChar            = 0x0106
-	wmImeStartComp       = 0x010D
-	wmImeEndComp         = 0x010E
-	wmImeComposition     = 0x010F
-	wmMouseMove          = 0x0200
-	wmLButtonDown        = 0x0201
-	wmLButtonDblClk      = 0x0203
-	wmRButtonDown        = 0x0204
-	wmRButtonDblClk      = 0x0206
-	wmMButtonDown        = 0x0207
-	wmMButtonUp          = 0x0208
-	wmMButtonDblClk      = 0x0209
-	wmMouseWheel         = 0x020A
-	wmMouseHWheel        = 0x020E
-	wmXButtonDown        = 0x020B
-	wmXButtonUp          = 0x020C
-	wmXButtonDblClk      = 0x020D
-	wmAppCommand         = 0x0319
-	wmCaptureChanged     = 0x0215
-	wmImeSetContext      = 0x0281
-	wmImeNotify          = 0x0282
-	wmImeChar            = 0x0286
-	wmGetObject          = 0x003D
-	dlgcWantAllKeys      = 0x0004
-	dlgcWantChars        = 0x0080
-	iscShowUICompWindow  = 0x80000000
-	gcsCompStr           = 0x0008
-	gcsCursorPos         = 0x0080
-	gcsResultStr         = 0x0800
-	cfsPoint             = 0x0002
-	cfsExclude           = 0x0080
-	iaceDefault          = 0x0010
-	imeCModeNative       = 0x0001
-	imeCModeFullShape    = 0x0008
-	imnCloseCandidate    = 0x0004
-	imnOpenCandidate     = 0x0005
-	imnSetOpenStatus     = 0x0008
-	niCompositionStr     = 0x0015
-	cpsComplete          = 0x0001
-	cpsCancel            = 0x0004
-	iphkProcessByIME     = 0x0002
-	imeInvalidHotkey     = 0xFFFFFFFF
+	wmPaint                     = 0x000F
+	wmKillFocus                 = 0x0008
+	wmSetCursor                 = 0x0020
+	wmGetDlgCode                = 0x0087
+	wmKeyDown                   = 0x0100
+	wmKeyUp                     = 0x0101
+	wmChar                      = 0x0102
+	wmDeadChar                  = 0x0103
+	wmSysKeyDown                = 0x0104
+	wmSysKeyUp                  = 0x0105
+	wmSysChar                   = 0x0106
+	wmImeStartComp              = 0x010D
+	wmImeEndComp                = 0x010E
+	wmImeComposition            = 0x010F
+	wmMouseMove                 = 0x0200
+	wmLButtonDown               = 0x0201
+	wmLButtonDblClk             = 0x0203
+	wmRButtonDown               = 0x0204
+	wmRButtonDblClk             = 0x0206
+	wmMButtonDown               = 0x0207
+	wmMButtonUp                 = 0x0208
+	wmMButtonDblClk             = 0x0209
+	wmMouseWheel                = 0x020A
+	wmMouseHWheel               = 0x020E
+	wmXButtonDown               = 0x020B
+	wmXButtonUp                 = 0x020C
+	wmXButtonDblClk             = 0x020D
+	wmAppCommand                = 0x0319
+	wmCaptureChanged            = 0x0215
+	wmImeSetContext             = 0x0281
+	wmImeNotify                 = 0x0282
+	wmImeChar                   = 0x0286
+	wmGetObject                 = 0x003D
+	dlgcWantAllKeys             = 0x0004
+	dlgcWantChars               = 0x0080
+	iscShowUICompWindow         = 0x80000000
+	gcsCompStr                  = 0x0008
+	gcsCursorPos                = 0x0080
+	gcsResultStr                = 0x0800
+	cfsPoint                    = 0x0002
+	cfsExclude                  = 0x0080
+	iaceDefault                 = 0x0010
+	imeCModeNative              = 0x0001
+	imeCModeFullShape           = 0x0008
+	imnCloseCandidate           = 0x0004
+	imnOpenCandidate            = 0x0005
+	imnSetOpenStatus            = 0x0008
+	niCompositionStr            = 0x0015
+	cpsComplete                 = 0x0001
+	cpsCancel                   = 0x0004
+	iphkProcessByIME            = 0x0002
+	imeInvalidHotkey            = 0xFFFFFFFF
 	tfProfileTypeInputProcessor = 1
-	rdwInvalidate        = 0x0001
-	rdwUpdateNow         = 0x0100
-	spiGetWheelScrollLns = 0x0068
-	tmeLeaveFlag         = 0x0002
+	rdwInvalidate               = 0x0001
+	rdwUpdateNow                = 0x0100
+	spiGetWheelScrollLns        = 0x0068
+	tmeLeaveFlag                = 0x0002
 )
 
 type paintStruct struct {
@@ -397,7 +398,7 @@ const (
 	dwmwaCloak   = 13 // DWMWA_CLOAK
 	timerUncloak = 3  // the surface's timer that shows a window still cloaked
 	// timerIMEASCII starts a focused ASCII field in alphanumeric mode.
-	timerIMEASCII    = 6
+	timerIMEASCII = 6
 	// timerIMEOpen bounds how long a first keystroke waits for an IME to
 	// finish opening asynchronously after ImmAssociateContextEx (#4954).
 	timerIMEOpen     = 8
@@ -1547,7 +1548,9 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 		}
 		// Alt+F4, Alt+Space and F10 keep working, and Alt the menu bar, unless
 		// the content took it as a key of its own, or records the keys.
-		return 0, m == wmKeyDown || rawTaken || captured || s.capture
+		// F10 on its own the content took opens no menu, which would eat
+		// the next key (agentyard).
+		return 0, m == wmKeyDown || rawTaken || captured || s.capture || s.keyTaken && wp == 0x79 /* VK_F10 */ && modifiers&platform.ModAlt == 0
 	case wmKeyUp, wmSysKeyUp:
 		captured := s.captured == wp
 		if captured {
@@ -1587,6 +1590,10 @@ func (s *surface) message(hwnd uintptr, m uint32, wp, lp uintptr) (uintptr, bool
 			procSendMessageW.Call(s.w.hwnd, wmSysCommand, scKeyMenu, wp)
 			return 0, true
 		}
+	case wmDeadChar:
+		// The key composes with the next one: it is no key of its own
+		// (agentyard).
+		s.send(platform.SurfaceEvent{Kind: platform.TextComposition, DeadKey: true})
 	case wmChar:
 		if s.menuRan || s.acted || (s.imeDropLP != 0 && lp == s.imeDropLP) {
 			return 0, true

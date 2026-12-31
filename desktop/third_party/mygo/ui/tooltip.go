@@ -474,6 +474,20 @@ func (t *tipState) update() {
 	if ok, k := t.tipped(e.focused, true); ok && e.focusVisible && e.n(e.focused).flags&flagDisabled == 0 {
 		focus, focusLink = e.focused, k
 	}
+	// What a dialog that opened covers has no tip, though the pointer rests
+	// there still: it would show over the dialog.
+	// (agentyard)
+	if i := e.topModal(); i >= 0 {
+		over := func(id nodeID) bool {
+			return slices.ContainsFunc(e.layers[i:], func(l *layer) bool { return e.within(id, l.root) })
+		}
+		if hover != 0 && !over(hover) {
+			hover, hoverLink = 0, -1
+		}
+		if focus != 0 && !over(focus) {
+			focus, focusLink = 0, -1
+		}
+	}
 	if hover != t.hover {
 		t.hover, t.hoverSince = hover, now
 	}
@@ -681,7 +695,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 		}
 	}
 	if t.text == nil {
-		t.text = NewSignal("")
+		t.text = NewSignal("").OwnedWrite() // a view that takes the focus as it's made shows a tip (agentyard)
 	}
 	look := t.looks[id]
 	if tn, ok := e.ext[id].widget.(*textNode); ok && link >= 0 {
@@ -715,7 +729,7 @@ func (t *tipState) show(id nodeID, link int, pointer bool) {
 			style.FontSize(e.themeOf(id).FontSize-1),
 			style.Shadow(style.BoxShadow{Y: 2, Blur: 8, Color: style.RGBA(0, 0, 0, 0.2)}), t.style,
 		).Role(RoleTooltip)
-		Text(t.text)
+		Text(t.text).Style(style.MaxLines(12)) // else a long one runs off the window (agentyard)
 	})
 }
 

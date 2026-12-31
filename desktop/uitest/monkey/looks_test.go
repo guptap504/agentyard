@@ -115,7 +115,8 @@ func TestDropDownStaysInWindow(t *testing.T) {
 	}
 	r.Shots("dropdown")
 	for _, dy := range []float32{300, 300, -900, -900} {
-		scroll(dy)
+		r.Scroll(ui.Point{X: 300, Y: 120}, 0, dy) // beside the list, which scrolls itself
+		r.Settle()
 		for _, p := range look(r.Tester).problems() {
 			t.Errorf("scrolled %.0f: %s", dy, p)
 		}
@@ -127,6 +128,9 @@ func TestDropDownStaysInWindow(t *testing.T) {
 		if b := v.boxes[v.layers[before-1].Box].Rect; b.H < 50 || b.Y < 0 || b.Y+b.H > 560 {
 			t.Errorf("scrolled %.0f: the list is at %v", dy, b)
 		}
+	}
+	if now, _ := r.AccessNamed("Runs"); now.Bounds.Y < 560 {
+		t.Errorf("what opened it is still at %v", now.Bounds)
 	}
 }
 

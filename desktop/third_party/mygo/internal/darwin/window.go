@@ -1717,7 +1717,9 @@ func (w *window) takeKeyWithoutActivating() {
 
 func (w *window) Focus() {
 	if w.host != nil {
-		if !w.closed {
+		// Out of the window, as while it's hidden, it can't have the
+		// keyboard: the window would take it, and drop every key (agentyard).
+		if !w.closed && send(w.web, "window") == w.win {
 			send(w.win, "makeFirstResponder:", uintptr(w.web))
 		}
 		return

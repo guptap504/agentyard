@@ -177,7 +177,7 @@ TryExec=` + exe + `
 Icon=agentyard
 Categories=Development;
 Terminal=false
-StartupWMClass=agentyard-gui
+StartupWMClass=agentyard
 `
 	icons, err := filepath.Glob(filepath.Join(os.Getenv("APPDIR"), "usr/share/icons/hicolor/*/apps/"+program+".png"))
 	if err != nil {

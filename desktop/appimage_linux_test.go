@@ -92,7 +92,7 @@ func TestAppMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := read(t, filepath.Join(data, "applications/agentyard.desktop"))
-	if !strings.Contains(entry, `da\$ta/agentyard/app/agentyard-gui" %u`) || read(t, filepath.Join(data, icon, "agentyard.png")) != "png" {
+	if !strings.Contains(entry, "\nStartupWMClass=agentyard\n") || !strings.Contains(entry, `da\$ta/agentyard/app/agentyard-gui" %u`) || read(t, filepath.Join(data, icon, "agentyard.png")) != "png" {
 		t.Errorf("the entry:\n%s", entry)
 	}
 }

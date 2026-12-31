@@ -154,6 +154,7 @@ func (f *finder) setQuery(q FindQuery) {
 const maxMatches = 100000
 
 func (f *finder) show(ed *editor, replace bool) {
+	ed.goTo.open, ed.goTo.preview = false, -1 // they'd be over each other (agentyard)
 	f.open = true
 	f.replacing = f.replacing || replace
 	if replace {
@@ -358,7 +359,11 @@ func (f *finder) scan(ed *editor, text, lower string, foldASCII bool, base int, 
 			}
 		}
 	default:
-		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(f.query))
+		var err error
+		if re, err = regexp.Compile("(?i)" + regexp.QuoteMeta(f.query)); err != nil {
+			f.err = err // it isn't UTF-8: what's selected in a file may not be (agentyard)
+			return
+		}
 	}
 	var hidden []diffRange
 	if ds, ok := ed.o.decor.(*diffSide); ok {
@@ -1025,6 +1030,9 @@ type goToLine struct {
 }
 
 func (g *goToLine) show(ed *editor) {
+	if ed.find.master == nil { // they'd be over each other (agentyard)
+		ed.find.open = false
+	}
 	g.open, g.text, g.focus = true, "", true
 	g.savedY, g.savedX = ed.scrollY, ed.scrollX
 	g.preview = -1

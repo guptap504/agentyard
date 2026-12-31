@@ -734,8 +734,8 @@ func TestShortcutsSheet(t *testing.T) {
 	r.Advance(time.Second) // it has opened
 	at := rect(t, r, "Search shortcuts")
 	// The editor's are folded while it isn't on screen, and a search opens them.
-	r.Has("Essentials", "Editor: edit")
-	r.Hasnt("Save the file", "Editor: folding")
+	r.Has("Essentials", "Editor: edit", "Editor: folding")
+	r.Hasnt("Save the file", "Fold")
 	r.Click("Editor: edit")
 	r.Has("Save the file")
 	r.Click("Editor: edit")

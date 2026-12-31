@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/accelerator"
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/surface"
 	"github.com/egoist/mygo/transfer"
@@ -1027,7 +1028,7 @@ func (g *GlobalShortcutModule) pressed(id int) {
 	fn := g.byID[id]
 	g.mu.Unlock()
 	if fn != nil {
-		fn()
+		caught.Do(fn) // (agentyard)
 	}
 }
 
@@ -1051,7 +1052,7 @@ func (g *GlobalShortcutModule) bound(id int, keys string) {
 	}
 	g.mu.Unlock()
 	if fn != nil && (!heard || last != keys) {
-		fn(keys)
+		caught.Do(func() { fn(keys) }) // (agentyard)
 	}
 }
 

@@ -1540,6 +1540,7 @@ func (s *surface) keyEvent(typ int32, event ptr) bool {
 		s.pressing = event
 		defer func() { s.pressing = 0 }()
 	}
+	s.comes(kind, keyval, keycode, state, repeat) // (agentyard)
 	wasTextInput := s.textInput
 	if s.rawInput() {
 		if kind == platform.KeyPressed {
@@ -1570,6 +1571,25 @@ func (s *surface) keyEvent(typ int32, event ptr) bool {
 		}
 	}
 	return stop
+}
+
+// comes tells the content of a key before the input method sees it.
+// (agentyard)
+func (s *surface) comes(kind platform.SurfaceEventKind, keyval, keycode, state uint32, repeat bool) {
+	k, mods := keyvalKey(keyval), gdkMods(state)
+	if bit := modifierKeyval(keyval); bit != 0 { // the state is the one before it
+		k = platform.KeyUnknown
+		if kind == platform.KeyPressed || s.down.otherSideHeld(uint16(keycode)) {
+			mods |= bit
+		} else {
+			mods &^= bit
+		}
+	}
+	as := platform.KeyComes
+	if kind == platform.KeyReleased {
+		as = platform.KeyGoes
+	}
+	s.send(platform.SurfaceEvent{Kind: as, Key: k, PhysicalKey: physicalKey(keycode), Code: keyCode(keycode), Mods: mods, Repeat: repeat})
 }
 
 // key sends a key's press or release, not taken by an input method, and

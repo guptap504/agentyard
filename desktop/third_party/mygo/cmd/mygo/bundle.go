@@ -22,8 +22,8 @@ import (
 // which is moved into it, with the icon icns (or nil), the asset catalog car
 // (or nil) and the resources res, and returns the bundle path.
 func writeBundle(c *Config, dir, bin string, icns []byte, car *assetCatalog, res []resource) (string, error) {
-	name := c.executableName()
-	app := filepath.Join(dir, name+".app")
+	name := c.programName("darwin")
+	app := filepath.Join(dir, c.executableName()+".app")
 	if err := os.RemoveAll(app); err != nil {
 		return "", err
 	}

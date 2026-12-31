@@ -21,8 +21,9 @@
 //
 // libghostty-vt is a native library loaded at run time, with no cgo: `mygo
 // build` and `mygo dev` put the build this package binds into the app, and
-// programs run without them, as with `go run` and `go test`, download it
-// once into the user's cache. See LibraryPath.
+// programs run without them, as with `go run` and `go test`, find it in the
+// user's cache, where agentyard's desktop/term/natives puts it. See
+// LibraryPath.
 package terminal
 
 import (
@@ -39,6 +40,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/internal/caught"
 	"github.com/egoist/mygo/plugins/terminal/internal/pty"
 	"github.com/egoist/mygo/plugins/terminal/internal/vt"
 	"github.com/egoist/mygo/transfer"
@@ -218,6 +220,14 @@ type Options struct {
 	// gray on a light theme, darkens or lightens as little as reaches it,
 	// keeping its hue. SetMinimumContrast changes it.
 	MinimumContrast float32
+	// NoReplies keeps the terminal from answering programs' queries (the
+	// device's attributes, the cursor's place, modes, colors, sizes, the
+	// clipboard, images) and from telling them of a new size or color
+	// scheme, for a Conn whose other end is a terminal that answers them
+	// itself, as a multiplexer's: a second answer would reach the program
+	// as typed. Keys, the mouse, focus and pastes go on as ever, the read
+	// of a paste offered to the program included (mode 5522). (agentyard)
+	NoReplies bool
 	// ImageLimit is the most bytes the images programs show take (the
 	// Kitty graphics protocol), as Ghostty's image-storage-limit: 320 MB
 	// when zero; a negative limit refuses images, for programs to show
@@ -616,7 +626,7 @@ type Terminal struct {
 	painterGen int
 
 	// mu guards the emulator, which the reader changes and frames read.
-	mu      sync.Mutex
+	mu      caught.Mutex // (agentyard)
 	term    *vt.Terminal
 	size    gridSize
 	asked   gridSize // what the view last asked Conn for, with ResizeByConn
@@ -644,7 +654,7 @@ type Terminal struct {
 	// that a PrependHistory found the scrollback at its limit, which stops
 	// OnNearTop.
 	prep        *prepending
-	pmu         sync.Mutex
+	pmu         caught.Mutex // (agentyard)
 	rebuilt     bool
 	historyFull bool
 	// mirrors are the terminal's Mirrors, each of which passes on what
@@ -661,6 +671,8 @@ type Terminal struct {
 	// the main thread writes hold t.mu too (view.finishRead).
 	offer    *pasteOffer
 	replying bool
+	// offering tells that WritePTY gets a paste's offer (NoReplies).
+	offering bool
 	// binds are the keys bound to actions; fontSize is the size zooms
 	// set, 0 for the font's.
 	binds    []Keybind
@@ -683,20 +695,22 @@ type Terminal struct {
 	srcErr  error
 	// connMu guards the size and the theme Conn is told, from a goroutine
 	// at a time, and those it was told.
-	connMu               sync.Mutex
+	connMu               caught.Mutex // (agentyard)
 	connSize, connSent   gridSize
 	connTheme, themeSent *Theme
 	connBusy             bool
 
 	// rmu guards what frames draw from: the render state, which a
 	// program's synchronized update (mode 2026) holds.
-	rmu       sync.Mutex
+	rmu       caught.Mutex // (agentyard)
 	rs        *vt.RenderState
 	rsStale   bool // rs needs a full copy (mu and rmu; see shareDirty)
 	held      bool
 	heldSince time.Time
 
 	draw     atomic.Pointer[func()] // asks for a frame of the view
+	resting  atomic.Bool            // Rest (agentyard)
+	menuLink string                 // MenuLink (agentyard)
 	done     chan struct{}
 	doneOnce sync.Once
 	code     atomic.Int64
@@ -833,7 +847,7 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 	q := func() bool { return quiet != nil && quiet.on }
 	term, err := vt.NewTerminal(cols, rows, vt.Effects{
 		WritePTY: func(p []byte) {
-			if q() {
+			if q() || t.opts.NoReplies && !t.replying && !t.offering {
 				return
 			}
 			if !t.replying {
@@ -897,6 +911,12 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 	if err != nil {
 		return nil, err
 	}
+	t.configure(term)
+	return term, nil
+}
+
+// configure sets the options of an emulator.
+func (t *Terminal) configure(term *vt.Terminal) {
 	opts := &t.opts
 	term.SetTerminfoName("xterm-256color")
 	switch {
@@ -904,6 +924,8 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 		term.SetImageLimit(320 << 20)
 	case opts.ImageLimit > 0:
 		term.SetImageLimit(uint64(opts.ImageLimit))
+	default:
+		term.SetImageLimit(0)
 	}
 	// Grapheme clusters take the cells of their width, as in Ghostty:
 	// emoji with modifiers and joined emoji take two.
@@ -917,18 +939,69 @@ func (t *Terminal) newVT(cols, rows int, quiet *quietVT) (*vt.Terminal, error) {
 		term.SetScrollback(10 << 20)
 	}
 	term.SetDefaultCursor(vtCursor(opts.Cursor), !opts.NoBlink)
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && !opts.ResizeByConn {
 		// ConPTY keeps a screen of its own, which a resize pulling rows
 		// back from the scrollback would disagree with.
 		term.SetResizePullBack(false)
 	}
-	return term, nil
+}
+
+// EncodeSnapshot returns the terminal as a Ghostty snapshot, which Restore
+// takes: a server's, or a test's (agentyard).
+func (t *Terminal) EncodeSnapshot() ([]byte, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil {
+		return nil, errors.New("terminal: closed")
+	}
+	return t.term.EncodeSnapshot()
+}
+
+// Restore makes the screen, the scrollback, the images and the modes those
+// of a Ghostty snapshot, as Rex's stream begins with; what Conn sends after
+// goes on from there. The grid takes the terminal's size. On an error the
+// terminal is as it was. Not to be mixed with PrependHistory (agentyard).
+func (t *Terminal) Restore(snapshot []byte) error {
+	title, err := t.restore(snapshot)
+	if err == nil && t.opts.OnTitle != nil {
+		t.opts.OnTitle(title)
+	}
+	return err
+}
+
+func (t *Terminal) restore(snapshot []byte) (title string, err error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil {
+		return "", errors.New("terminal: closed")
+	}
+	term, err := t.newVT(t.size.cols, t.size.rows, nil)
+	if err != nil {
+		return "", err
+	}
+	if err := term.Restore(snapshot); err != nil {
+		term.Free()
+		return "", err
+	}
+	t.configure(term)
+	if t.curTheme != nil {
+		t.curTheme.apply(term)
+	}
+	term.Resize(t.size.cols, t.size.rows, t.size.cellW, t.size.cellH)
+	t.swap(term)
+	t.renderHold(term.Mode(vt.ModeSyncOutput))
+	t.redraw()
+	return term.Title(), nil
 }
 
 // run reads the output and writes the input of the program, or Conn.
 func (t *Terminal) run() {
 	go t.read()
-	go t.in.run(t.src)
+	go func() {
+		if caught.Do(func() { t.in.run(t.src) }) != nil {
+			t.closeSrc() // (agentyard) no key would arrive: the reader ends it
+		}
+	}()
 }
 
 // startPTY is a seam for tests.
@@ -1065,13 +1138,15 @@ func (t *Terminal) read() {
 	for {
 		n, err := t.src.Read(buf)
 		if n > 0 {
-			t.write(buf[:n])
+			if caught.Do(func() { t.write(buf[:n]) }) != nil {
+				break // (agentyard) the screen isn't the program's any more: as if it had hung up
+			}
 		}
 		if err != nil {
 			break
 		}
 	}
-	t.ended()
+	caught.Do(t.ended) // (agentyard)
 }
 
 // write processes output, then runs the callbacks of what it did.
@@ -1339,6 +1414,50 @@ func (t *Terminal) SetCopyOnSelect(c CopyOnSelect) {
 	t.mu.Unlock()
 }
 
+// KittyKeyboardFlags returns the flags of the Kitty keyboard protocol the
+// program turned on, 0 for none: an app that sends a key itself (OnKey)
+// leaves it to the terminal then (agentyard).
+func (t *Terminal) KittyKeyboardFlags() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil {
+		return 0
+	}
+	return t.term.KittyKeyboardFlags()
+}
+
+// Hold keeps the view at what it shows now, or lets it go on, as a
+// program's synchronized update does (mode 2026), which has the last word:
+// for a resize whose program draws its screen again a moment later. The
+// view goes on by itself after a second (agentyard).
+func (t *Terminal) Hold(on bool) {
+	t.mu.Lock()
+	if t.term != nil && !t.term.Mode(vt.ModeSyncOutput) {
+		t.renderHold(on)
+	}
+	t.mu.Unlock()
+	t.redraw()
+}
+
+// SetNoClipboardWrite changes whether programs may write to the clipboard,
+// as Options.NoClipboardWrite: an app turns it on for a terminal off
+// screen, whose copies would come once it shows (agentyard).
+func (t *Terminal) SetNoClipboardWrite(on bool) {
+	t.mu.Lock()
+	t.opts.NoClipboardWrite = on
+	t.mu.Unlock()
+}
+
+// Rest has the terminal's view leave the screen unread while the app hides
+// it (Element.Hidden), as each read costs the main thread as much as one
+// that shows; the view catches up when it's over. The terminal goes on
+// taking its program's output (agentyard).
+func (t *Terminal) Rest(on bool) {
+	if t.resting.Swap(on) && !on {
+		t.redraw()
+	}
+}
+
 // SetRightClick changes what a secondary click does, as Options.RightClick.
 func (t *Terminal) SetRightClick(action RightClickAction) {
 	t.mu.Lock()
@@ -1391,7 +1510,7 @@ func (t *Terminal) UseTheme(theme *Theme) {
 // colors went from light to dark or back, from old to theme, as Ghostty
 // does; t.mu is held.
 func (t *Terminal) schemeChanged(old, theme *Theme) {
-	if old == nil || old == theme || old.dark() == theme.dark() || !t.term.Mode(vt.ModeColorScheme) {
+	if t.opts.NoReplies || old == nil || old == theme || old.dark() == theme.dark() || !t.term.Mode(vt.ModeColorScheme) {
 		return
 	}
 	n := 2
@@ -1561,6 +1680,7 @@ func (t *Terminal) Close() error {
 		return nil
 	}
 	t.closed = true
+	t.resting.Store(false) // the view lets go of what it keeps (agentyard)
 	t.stopCompression()
 	t.offer = nil
 	t.clipReads = nil
@@ -1971,7 +2091,7 @@ func unhex(c byte) (byte, bool) {
 // goroutine of its own: a program that does not read its input must not
 // block the reader, which answers its queries.
 type inputQueue struct {
-	mu       sync.Mutex
+	mu       caught.Mutex // (agentyard)
 	cond     *sync.Cond
 	closedCh chan struct{}
 	queue    []queued

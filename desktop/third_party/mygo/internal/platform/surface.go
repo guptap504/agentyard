@@ -169,6 +169,14 @@ type ViewSurface interface {
 	EmbedView(view uintptr) (WebView, error)
 }
 
+// KeyboardSurface is a Surface that takes the keyboard back from a web view
+// under it (agentyard), as the content moves the focus out of the page.
+type KeyboardSurface interface {
+	// TakeKeyboard gives the surface the keyboard if a web view under it
+	// has it, and reports whether one had.
+	TakeKeyboard() bool
+}
+
 // GlassSurface is a Surface that draws the system's glass under its
 // content, as macOS 26's NSGlassEffectView does, where the content leaves a
 // hole.
@@ -749,6 +757,11 @@ const (
 	// than an enclosing native sheet: WindowHandler.SurfaceEvent reports
 	// it, and changes nothing.
 	SurfaceScrollsAt
+	// KeyComes and KeyGoes report a key, by Key, PhysicalKey, Code, Mods
+	// and Repeat, before the input method sees it, which may keep it from
+	// the content (Linux). (agentyard)
+	KeyComes
+	KeyGoes
 )
 
 // EditCommands are the menu roles of edit commands, which native UI takes as
@@ -824,6 +837,9 @@ type SurfaceEvent struct {
 	Handled *bool
 	Text    string
 	Caret   int
+	// DeadKey marks a TextComposition of no text that tells of a dead key
+	// (Windows): a terminal's, which sends no key for it (agentyard).
+	DeadKey bool
 	// Replace makes TextInput replace, and TextComposition compose over,
 	// the runes From to To of the last TextInputState.Text, instead of the
 	// selection.

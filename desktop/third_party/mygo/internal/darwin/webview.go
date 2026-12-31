@@ -382,6 +382,21 @@ func (w *window) top() *window {
 	return w
 }
 
+// TakeKeyboard implements platform.KeyboardSurface (agentyard).
+func (s *surface) TakeKeyboard() (had bool) {
+	withPool(func() {
+		for _, v := range s.w.webViews {
+			if !v.closed && v.hasKeyboard() {
+				had = true
+			}
+		}
+		if had {
+			send(s.w.win, "makeFirstResponder:", uintptr(s.view))
+		}
+	})
+	return had
+}
+
 // hasKeyboard reports whether the web view, or a view in it, is the first
 // responder of its window.
 func (w *window) hasKeyboard() bool {
@@ -649,9 +664,31 @@ func clipWebView(clip id) *window {
 	return nil
 }
 
+// foreignPressed tells the content of a press on the view of a native module
+// in the pane or clip view v (agentyard).
+func foreignPressed(v, ev id, button int) {
+	for _, s := range theBackend.bySurface {
+		if s.w.closed {
+			continue
+		}
+		for _, w := range s.w.webViews {
+			if w.foreign && !w.closed && (w.pane == v || w.clip == v) {
+				w.pressed(ev, button)
+				return
+			}
+		}
+	}
+}
+
 func registerClipViewClass() {
 	classDef("MyGoClipView", "NSView", nil, []objc.MethodDef{
 		method("isFlipped", func(self id, _ objc.SEL) bool { return true }),
+		// A view of a native module passes a press on, as NSResponder's
+		// does, and the content hears of it, as of one on a page: it closes
+		// its popovers and moves the focus there (agentyard).
+		method("mouseDown:", func(self id, _ objc.SEL, ev id) { foreignPressed(self, ev, 0) }),
+		method("rightMouseDown:", func(self id, _ objc.SEL, ev id) { foreignPressed(self, ev, 1) }),
+		method("otherMouseDown:", func(self id, _ objc.SEL, ev id) { foreignPressed(self, ev, 2) }),
 		method("keyDown:", func(self id, cmd objc.SEL, ev id) {
 			if !unhandledKey(self, ev) {
 				sendSuper(self, "MyGoClipView", cmd, uintptr(ev))

@@ -252,11 +252,6 @@ func (s *Set) List() ([]Info, error) {
 			out = append(out, i)
 			continue
 		}
-		i.Connector = *s.whole(m.ID, c)
-		if c.MCP != "" {
-			l := s.listed(m.ID, c)
-			i.Looked, i.Trouble = l.Checked, l.Error
-		}
 		s.mu.Lock()
 		h := s.held(m.ID, c)
 		i.Signed, i.App = c.Sign.Kind == SignNone || h.in(), h.ClientID != ""
@@ -269,6 +264,12 @@ func (s *Set) List() ([]Info, error) {
 			}
 		}
 		s.mu.Unlock()
+		// After its sign-in: that's over once the tools are written.
+		i.Connector = *s.whole(m.ID, c)
+		if c.MCP != "" {
+			l := s.listed(m.ID, c)
+			i.Looked, i.Trouble = l.Checked, l.Error
+		}
 		out = append(out, i)
 	}
 	slices.SortStableFunc(out, func(a, b Info) int {

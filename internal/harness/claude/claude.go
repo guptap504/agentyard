@@ -567,14 +567,16 @@ func settingsWith(in harness.Input, exe string, env map[string]string, more ...m
 // quietTools are those of agentyard's tools that don't ask, in every mode, as
 // Claude's permission rules name them: messages to other agents, and what only
 // shows the user something, a result or the canvas, or is asked about by
-// agentyard itself where the user wants that, connectors. With Claude's own default
+// agentyard itself where the user wants that, connectors; and trying a plugin,
+// which reaches nothing. With Claude's own default
 // it asked before each one, so an agent given a task sat waiting for a click
 // before it could even reply. agentyard's other tools still ask:
 // agentyard_open_tab runs a command.
 func quietTools(server string) []string {
 	var out []string
 	for _, t := range []string{wire.MethodListPeers, wire.MethodSendTask, wire.MethodGetTask, wire.MethodCheckInbox, wire.MethodReply, wire.MethodCancelTask,
-		wire.MethodResultPublish, wire.MethodResultList, wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodConnectorList, wire.MethodConnectorUse} {
+		wire.MethodResultPublish, wire.MethodResultList, wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodConnectorList, wire.MethodConnectorUse,
+		wire.ToolPluginCheck, wire.ToolPluginTry} {
 		out = append(out, "mcp__"+server+"__"+t)
 	}
 	return out

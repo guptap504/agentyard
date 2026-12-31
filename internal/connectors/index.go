@@ -156,14 +156,8 @@ func folder(dir string, parse func(string) (*Connector, error)) (list []Plugin, 
 		if err == nil {
 			c, err = parse(src)
 		}
-		switch {
-		case err != nil:
-		case c.Name != name:
-			err = fmt.Errorf("it calls itself %s", c.Name)
-		case c.About == "":
-			err = errors.New("about doesn't say what it's for")
-		case c.Setup == "" && c.Sign.Kind != SignNone:
-			err = errors.New("setup doesn't say how to sign in")
+		if err == nil {
+			err = c.shareable(name)
 		}
 		if err != nil {
 			broken = append(broken, name+": "+err.Error())
@@ -180,6 +174,20 @@ func folder(dir string, parse func(string) (*Connector, error)) (list []Plugin, 
 		list = append(list, p)
 	}
 	return list, scripts, broken, nil
+}
+
+// shareable says what's missing for it to be in the repository, in the
+// folder name.
+func (c *Connector) shareable(name string) error {
+	switch {
+	case c.Name != name:
+		return fmt.Errorf("it calls itself %s", c.Name)
+	case c.About == "":
+		return errors.New("about doesn't say what it's for")
+	case c.Setup == "" && c.Sign.Kind != SignNone:
+		return errors.New("setup doesn't say how to sign in")
+	}
+	return nil
 }
 
 func readScript(root *os.Root, name string) (string, error) {

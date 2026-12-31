@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,6 +89,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 	defs, instr = append(defs, resultTools()...), instr+resultInstructions
 	defs, instr = append(defs, browserTools()...), instr+browserInstructions
 	defs, instr = append(defs, connectorTools()...), instr+connectorInstructions
+	defs, instr = append(defs, pluginTools()...), instr+pluginInstructions
 	s := mcp.NewServer(&mcp.Implementation{Name: "agentyard", Title: "agentyard", Version: version}, &mcp.ServerOptions{
 		Instructions: instr,
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging
@@ -173,6 +175,19 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 		params, err := td.params(req.Params.Arguments, toolUseID)
 		if err != nil {
 			return toolError("%s: %v", name, err), nil
+		}
+		if td.local != nil {
+			out, err := td.local(ctx, params)
+			if err != nil {
+				return toolError("%v", err), nil
+			}
+			var text strings.Builder
+			e := json.NewEncoder(&text)
+			e.SetEscapeHTML(false)
+			if err := e.Encode(out); err != nil {
+				return toolError("%s: %v", name, err), nil
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: strings.TrimSpace(text.String())}}}, nil
 		}
 		token := req.Params.GetProgressToken()
 		var (

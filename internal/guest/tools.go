@@ -1,6 +1,7 @@
 package guest
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -24,6 +25,8 @@ type toolDef struct {
 	// params turns the model's arguments plus Claude's tool-use id into
 	// the broker's params.
 	params func(args json.RawMessage, toolUseID string) (any, error)
+	// local answers the call here, without the broker.
+	local func(ctx context.Context, params any) (any, error)
 	// first does what the call needs before it's made, with calls of its
 	// own (send), and returns its params (nil: nothing).
 	first func(params any, send func(method string, params any) (json.RawMessage, error)) (any, error)

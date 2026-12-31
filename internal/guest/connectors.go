@@ -34,11 +34,7 @@ func connectorTools() []toolDef {
 		if p.Connector == "" || p.Tool == "" {
 			return nil, errors.New("give connector and tool, as connector_list names them")
 		}
-		// Some models write an object inside another as a text.
-		var text string
-		if json.Unmarshal(p.Input, &text) == nil && json.Valid([]byte(text)) {
-			p.Input = json.RawMessage(text)
-		}
+		p.Input = unquoted(p.Input)
 		return p, nil
 	}
 	use.lost = func(string) string {

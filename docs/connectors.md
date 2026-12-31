@@ -56,6 +56,15 @@ It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor i
 
 To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`. It's then in everybody's list, under **Plugins**.
 
+## With an agent
+
+An agent in agentyard can write a plugin and test it by itself, whichever coding agent it is. Clone [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), or use any folder, add an agent there, and ask. There's nothing to install. It has two tools for it:
+
+- **`plugin_check`** checks a script, or every plugin in a folder, by the rules below and those of agentyard-plugins. It gives the line of a mistake.
+- **`plugin_try`** runs a tool of the script as agentyard would, with answers the agent makes up in place of the service. It gets what an agent would, what the script printed, and each request with its body. Where no answer fits, the run stops and shows the request.
+
+Neither calls the service nor uses a sign-in, so nothing real changes, and the made-up answers are only as right as whoever wrote them. Before you share a plugin, add it with **Add a script…** and use **Try it** on the real service.
+
 ## connector { … }
 
 It comes first, once.

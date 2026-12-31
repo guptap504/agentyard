@@ -14,6 +14,13 @@ const (
 	MethodConnectorUse  = "connector_use"
 )
 
+// The plugin tools, for an agent that writes connectors. They're answered
+// where the agent runs (internal/guest), and never reach the broker.
+const (
+	ToolPluginCheck = "plugin_check"
+	ToolPluginTry   = "plugin_try"
+)
+
 // ConnectorMethods are the connector tools.
 var ConnectorMethods = []string{MethodConnectorList, MethodConnectorUse}
 

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -183,7 +184,7 @@ func (c *clientBackend) Events(ctx context.Context) (<-chan clientapi.Event, err
 	return out, nil
 }
 
-func (c *clientBackend) admin() orchAdmin { return orchAdmin{b: c.b} }
+func (c *clientBackend) admin() orchAdmin { return orchAdmin{b: c.b, user: true} }
 
 var errNoAgent = errors.New("name the agent")
 
@@ -201,11 +202,8 @@ func (c *clientBackend) Restart(ctx context.Context, agent string) error {
 }
 
 func (c *clientBackend) Add(ctx context.Context, p clientapi.AddParams) (clientapi.Added, error) {
-	if p.Path == "" {
-		return clientapi.Added{}, errors.New("give the project's folder")
-	}
-	a, err := c.admin().AddProject(ctx, wire.AddProjectParams{Path: p.Path, Host: p.Machine, Name: p.Name, Description: p.Description,
-		Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
+	a, err := c.admin().AddAgent(ctx, wire.AddAgentParams{Kind: cmp.Or(p.Kind, wire.AddProject), Path: p.Path, Host: p.Machine, Name: p.Name, Description: p.Description,
+		Harness: p.Harness, Model: p.Model, Isolation: p.Isolation, Coordinates: p.Coordinates})
 	return clientapi.Added{Agent: a}, err
 }
 

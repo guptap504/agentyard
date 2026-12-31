@@ -79,7 +79,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 	}
 	if b.role == RoleOrchestrator {
 		defs = append(defs, adminTools()...)
-		instr += ` As an orchestrator you also manage agentyard with the agentyard_* tools: starting, stopping and restarting yourself and the projects you coordinate, their tabs, adding and removing projects, their settings and links, and pausing delivery. Give each a reason.`
+		instr += ` As an orchestrator you also manage agentyard with the agentyard_* tools: seeing how your agents are doing (agentyard_status, agentyard_inspect), starting, stopping and restarting yourself and the projects you coordinate, their tabs, adding and removing agents (in a folder or with none), their settings and links, what each machine has, and pausing delivery. Give each a reason.`
 	} else {
 		defs = append(defs, selfTools()...)
 		instr += ` The agentyard_* tools manage your own agent: restart or stop yourself, and open, read and close the tabs of your session (a dev server, a watcher, a long build). Give each a reason.`

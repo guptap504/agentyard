@@ -1,6 +1,8 @@
+agent.add params.coordinates?[] string
 agent.add params.description? string
 agent.add params.harness? string
 agent.add params.isolation? string
+agent.add params.kind? string
 agent.add params.machine? string
 agent.add params.model? string
 agent.add params.name? string

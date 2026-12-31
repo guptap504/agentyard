@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -27,14 +28,24 @@ type Admin interface {
 	Start(ctx context.Context, agent string) (string, error)
 	Stop(ctx context.Context, agent string) error
 	Restart(ctx context.Context, agent string) error
-	// AddProject adds a project and returns its address.
-	AddProject(ctx context.Context, p wire.AddProjectParams) (string, error)
-	RemoveProject(ctx context.Context, agent string, purge bool) error
+	// AddAgent adds a project, a scratch agent or an orchestrator, and
+	// returns its address.
+	AddAgent(ctx context.Context, p wire.AddAgentParams) (string, error)
+	RemoveAgent(ctx context.Context, agent string, purge bool) error
 	// Terminals are those agent has open, which its removal closes.
 	Terminals(ctx context.Context, agent string) (wire.Terminals, error)
 	Settings(ctx context.Context, agent string) (json.RawMessage, error)
 	// SetSettings changes the named keys of Settings's result.
 	SetSettings(ctx context.Context, agent string, changes map[string]json.RawMessage) error
+	// Inspect, Tasks and Activity are how agents do (agentyard_inspect,
+	// _tasks and _activity).
+	Inspect(ctx context.Context, agent string) (any, error)
+	Tasks(ctx context.Context, agents []string, finished bool) (any, error)
+	Activity(ctx context.Context, agents []string, limit int) (any, error)
+	// Machine is what a machine offers (agentyard_machine), and SetVersion
+	// chooses, installs or removes a program's version there.
+	Machine(ctx context.Context, p wire.MachineParams) (any, error)
+	SetVersion(ctx context.Context, p wire.VersionParams) error
 	Link(from, to string, oneWay bool) error
 	Unlink(from, to string, oneWay bool) error
 	// The tab tools, for an agent on another machine (the broker does a
@@ -60,7 +71,9 @@ type AdminRequest struct {
 }
 
 // isAdmin reports whether method is one of the agentyard_* tools.
-func isAdmin(method string) bool { return slices.Contains(wire.AdminMethods, method) }
+func isAdmin(method string) bool {
+	return slices.Contains(wire.AdminMethods, method) || method == wire.MethodAddProject || method == wire.MethodRemoveProject
+}
 
 // adminCall is an agentyard_* tool call from caller.
 func (b *Broker) adminCall(ctx context.Context, caller, method string, params json.RawMessage) (any, error) {
@@ -127,6 +140,34 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 	case wire.MethodStatus:
 		return b.adminStatus(caller), nil
 
+	case wire.MethodInspect, wire.MethodTasks, wire.MethodActivity:
+		var p wire.WatchParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		// Its own agents and itself: what others do and are sent is theirs.
+		agents := append(b.mesh().PeersOf(caller), caller)
+		if p.Agent != "" || method == wire.MethodInspect {
+			if err := b.mayManage(caller, p.Agent); err != nil {
+				return nil, err
+			}
+			agents = []string{p.Agent}
+		}
+		var out any
+		var err error
+		switch method {
+		case wire.MethodInspect:
+			out, err = b.cfg.Admin.Inspect(ctx, p.Agent)
+		case wire.MethodTasks:
+			out, err = b.cfg.Admin.Tasks(ctx, agents, p.Finished)
+		default:
+			out, err = b.cfg.Admin.Activity(ctx, agents, p.Limit)
+		}
+		if err != nil {
+			return nil, toolErr("%v", err)
+		}
+		return out, nil
+
 	case wire.MethodStart, wire.MethodStop, wire.MethodRestart:
 		var p wire.AgentParams
 		if err := decode(&p); err != nil {
@@ -179,54 +220,66 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		}
 		return b.adminDone(caller, verb, p.Agent, p.Reason, did, err, held)
 
-	case wire.MethodAddProject:
-		var p wire.AddProjectParams
+	case wire.MethodAddAgent, wire.MethodAddProject:
+		var p wire.AddAgentParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
-		if err := b.addableFolder(p.Host, p.Path); err != nil {
-			return nil, err
+		if err := p.Check(); err != nil {
+			return nil, toolErr("%v", err)
+		}
+		if p.Kind == wire.AddProject {
+			if err := b.addableFolder(p.Host, p.Path); err != nil {
+				return nil, err
+			}
 		}
 		if held == nil {
-			// A new project's folder goes into its agent's sandbox, read-write,
-			// and the agent is the caller's to manage: that widens what the
-			// caller reaches, so the user says yes to it.
-			target := or(p.Name, filepath.Base(p.Path))
-			what := "add project " + target + " at " + p.Path + on(p.Host) + ": its agent gets that folder, read-write"
-			why := "a new folder for an agent"
-			if p.Coordinate == nil || *p.Coordinate {
-				what += ", and becomes one of " + caller + "'s projects (it may start, stop and restart it, and run commands in its tabs)"
-			}
-			if p.Isolation == spec.IsolationNone {
-				what += "; with no isolation: its agent runs as you, with your files"
-				why = "an agent with no isolation"
-			}
-			asks := b.addAsks(p)
-			switch {
-			case spec.TooMuch(asks) != "":
-				what += "; it starts without what its " + config.SpecFileName + " asks for: " + spec.TooMuch(asks)
-				asks = nil
-			case len(spec.Asks(asks)) > 0:
-				what += "; and lets in what its " + config.SpecFileName + " asks for"
-			}
+			what, why, asks := b.addWords(caller, p)
 			return b.holdAdmin(caller, method, raw, what, why, p.Reason, asks), nil
 		}
-		addr, err := b.cfg.Admin.AddProject(ctx, p)
-		if err == nil {
+		addr, err := b.cfg.Admin.AddAgent(ctx, p)
+		if err == nil && p.Kind == wire.AddProject {
 			b.preApprove(addr, held.Admin.Asks)
 		}
 		did := "added " + addr + on(p.Host) + ": it starts with its first task, or agentyard_start"
-		if err == nil && (p.Coordinate == nil || *p.Coordinate) {
+		if p.Kind != wire.AddProject {
+			did = "added " + p.What() + ", " + addr + ": it's starting"
+		}
+		if err == nil && p.Mine() {
 			if lerr := b.cfg.Admin.Link(caller, addr, true); lerr != nil {
-				did += "; but it isn't one of your projects yet: " + lerr.Error()
+				did += "; but it isn't one of yours yet: " + lerr.Error()
 			} else {
-				did += "; it's one of your projects now"
+				did += "; it's one of yours now"
 			}
 		}
-		return b.adminDone(caller, "add_project", or(addr, p.Path), p.Reason, did, err, held)
+		return b.adminDone(caller, "add_agent", or(addr, or(p.Name, p.Path)), p.Reason, did, err, held)
 
-	case wire.MethodRemoveProject:
-		var p wire.RemoveProjectParams
+	case wire.MethodMachine:
+		var p wire.MachineParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		m, err := b.cfg.Admin.Machine(ctx, p)
+		if err != nil {
+			return nil, toolErr("%v", err)
+		}
+		return m, nil
+
+	case wire.MethodSetVersion:
+		var p wire.VersionParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		if err := p.Check(); err != nil {
+			return nil, toolErr("%v", err)
+		}
+		if r, err := ask(p.What(), "a program that every agent there uses", p.Reason); r != nil || err != nil {
+			return r, err
+		}
+		return b.adminDone(caller, "set_version", p.Program, p.Reason, "done: "+p.What(), b.cfg.Admin.SetVersion(ctx, p), held)
+
+	case wire.MethodRemoveAgent, wire.MethodRemoveProject:
+		var p wire.RemoveAgentParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}
@@ -235,7 +288,7 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		}
 		did := "removed " + p.Agent + " from the mesh (its VM and history are kept; add it again any time)"
 		if p.Purge {
-			if r, err := ask("remove project "+p.Agent+" and delete its VM, logins and history (purge)", "deleting an agent's VM, logins and history", p.Reason); r != nil || err != nil {
+			if r, err := ask("remove "+p.Agent+" and delete its VM, logins and history (purge)", "deleting an agent's VM, logins and history", p.Reason); r != nil || err != nil {
 				return r, err
 			}
 			did = "removed " + p.Agent + " and deleted its VM, logins and history"
@@ -243,14 +296,14 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			// Its removal closes its terminals, and a person's shell is theirs
 			// to close (CloseTab).
 			if t, err := b.cfg.Admin.Terminals(ctx, p.Agent); err == nil && t.Open > t.ByAgents {
-				what := "remove project " + p.Agent + ", which closes your " + openTerminals(t.Open-t.ByAgents) + " there"
+				what := "remove " + p.Agent + ", which closes your " + openTerminals(t.Open-t.ByAgents) + " there"
 				if len(t.Programs) > 0 {
 					what += " (running " + strings.Join(t.Programs, ", ") + ")"
 				}
 				return b.holdAdmin(caller, method, raw, what, "closing terminals you opened", p.Reason, nil), nil
 			}
 		}
-		return b.adminDone(caller, "remove_project", p.Agent, p.Reason, did, b.cfg.Admin.RemoveProject(ctx, p.Agent, p.Purge), held)
+		return b.adminDone(caller, "remove_agent", p.Agent, p.Reason, did, b.cfg.Admin.RemoveAgent(ctx, p.Agent, p.Purge), held)
 
 	case wire.MethodGetSettings:
 		var p wire.AgentParams
@@ -410,6 +463,47 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		return b.adminDone(caller, strings.TrimPrefix(method, "agentyard_"), or(p.Trace, "all"), p.Reason, what, err, held)
 	}
 	return nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + method}
+}
+
+// addWords is what the user reads before they approve a new agent: what it
+// would be, why it waits for them, and what its folder's repo spec asks
+// for. It waits because its folder goes into its sandbox, read-write, or,
+// with no folder, because it's one more agent on the user's logins; and
+// because the caller may manage it, which widens what the caller reaches.
+func (b *Broker) addWords(caller string, p wire.AddAgentParams) (what, why string, asks []spec.RepoChange) {
+	mine := ""
+	if p.Mine() {
+		mine = ", and becomes one of " + caller + "'s projects (it may start, stop and restart it, and run commands in its tabs)"
+	}
+	switch p.Kind {
+	case wire.AddOrchestrator:
+		what = "add orchestrator " + p.Name + ", in a sandbox of its own, which may manage "
+		if len(p.Coordinates) == 0 {
+			return what + "no agent yet", "an agent that can manage others", nil
+		}
+		return what + strings.Join(p.Coordinates, ", ") + " (start, stop and restart them, and run commands in their tabs)", "an agent that can manage others", nil
+	case wire.AddScratch:
+		what = "add scratch agent " + p.Name
+		if p.Harness != "" {
+			what += " (" + p.Harness + ")"
+		}
+		return what + ": it has no folder, works in a sandbox of its own" + mine, "a new agent, which uses your login", nil
+	}
+	what = "add project " + or(p.Name, filepath.Base(p.Path)) + " at " + p.Path + on(p.Host) + ": its agent gets that folder, read-write" + mine
+	why = "a new folder for an agent"
+	if p.Isolation == spec.IsolationNone {
+		what += "; with no isolation: its agent runs as you, with your files"
+		why = "an agent with no isolation"
+	}
+	asks = b.addAsks(p)
+	switch {
+	case spec.TooMuch(asks) != "":
+		what += "; it starts without what its " + config.SpecFileName + " asks for: " + spec.TooMuch(asks)
+		asks = nil
+	case len(spec.Asks(asks)) > 0:
+		what += "; and lets in what its " + config.SpecFileName + " asks for"
+	}
+	return what, why, asks
 }
 
 func on(host string) string {
@@ -663,17 +757,29 @@ func (b *Broker) adminStatus(caller string) any {
 	mine := m.PeersOf(caller)
 	b.mu.Unlock()
 	out := struct {
-		You          string       `json:"you"`
-		Yours        []string     `json:"yours"`
-		Agents       []adminEntry `json:"agents"`
-		PausedAll    bool         `json:"delivery_paused"`
-		PausedTraces []string     `json:"paused_traces,omitempty"`
-		Note         string       `json:"note"`
-	}{You: caller, Yours: mine, PausedAll: all, PausedTraces: traces,
+		You   string   `json:"you"`
+		Yours []string `json:"yours"`
+		// Summary counts the agents by state, and NeedUser are those that
+		// wait for the user.
+		Summary      map[string]int `json:"summary"`
+		NeedUser     []string       `json:"need_user"`
+		Agents       []adminEntry   `json:"agents"`
+		Machines     []string       `json:"machines"` // the others, linked over ssh
+		PausedAll    bool           `json:"delivery_paused"`
+		PausedTraces []string       `json:"paused_traces,omitempty"`
+		Note         string         `json:"note"`
+	}{You: caller, Yours: mine, Summary: map[string]int{}, NeedUser: []string{}, PausedAll: all, PausedTraces: traces,
 		Note: "yours: the projects you may start, stop and restart. stale: running on older settings, applied by a restart; new_vm says when that restart replaces its VM (the user must approve it)."}
+	for _, h := range m.Hosts {
+		out.Machines = append(out.Machines, h.Name)
+	}
 	for _, c := range cards {
 		if c.Kind == spec.KindWorker {
 			continue
+		}
+		out.Summary[string(c.State)]++
+		if in := c.Inbox; c.State == state.Blocked || in != nil && in.AwaitingAccept+in.AwaitingApproval > 0 {
+			out.NeedUser = append(out.NeedUser, c.Address)
 		}
 		out.Agents = append(out.Agents, adminEntry{Card: c, Yours: slices.Contains(mine, c.Address), MaySendTo: m.PeersOf(c.Address)})
 	}

@@ -52,6 +52,11 @@ func widens(cur, changes map[string]json.RawMessage) []string {
 			added(key, "a tool it may use without asking")
 		case "toolchains":
 			added(key, "its setup commands and the hosts they need")
+		case "check", "shell_start":
+			if a, b := str(cur[key]), str(v); b != "" && a != b {
+				what := map[string]string{"check": "its check runs", "shell_start": "its shells and its harness start with"}[key]
+				out = append(out, what+" `"+oneLine(b, 200)+"`")
+			}
 		case "init":
 			for _, c := range strs(v) {
 				if !slices.Contains(strs(cur[key]), c) {

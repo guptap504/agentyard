@@ -206,16 +206,18 @@ type AgentParams struct {
 	Agent string `json:"agent"`
 }
 
-// AddParams is a new project with its agent. What's empty is agentyard's
-// to choose.
+// AddParams is a new agent. What's empty is agentyard's to choose.
 type AddParams struct {
-	Path        string `json:"path"` // absolute, or from ~/
+	Kind        string `json:"kind,omitempty"` // project (the default), or with no folder scratch or orchestrator
+	Path        string `json:"path"`           // a project's folder: absolute, or from ~/
 	Machine     string `json:"machine,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Description string `json:"description,omitempty"`
 	Harness     string `json:"harness,omitempty"`
 	Model       string `json:"model,omitempty"`
 	Isolation   string `json:"isolation,omitempty"`
+	// Coordinates are the agents a new orchestrator manages.
+	Coordinates []string `json:"coordinates,omitempty"`
 }
 
 // Added is the address it got.

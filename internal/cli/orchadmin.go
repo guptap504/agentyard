@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/ui"
+	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -19,7 +21,12 @@ import (
 // with the app's own backend, from inside the daemon: so an orchestrator
 // does exactly what the app's buttons do, and the broker has already
 // decided it may.
-type orchAdmin struct{ b *uiBackend }
+type orchAdmin struct {
+	b *uiBackend
+	// user: it's for a program that acts as the user (agentyard mcp), who
+	// may change more.
+	user bool
+}
 
 func newOrchAdmin(env Env) broker.Admin {
 	env.StartDaemon = nil // it runs in the daemon: never start another
@@ -40,7 +47,14 @@ func (o orchAdmin) Start(ctx context.Context, agent string) (string, error) {
 func (o orchAdmin) Stop(ctx context.Context, agent string) error    { return o.b.Stop(ctx, agent) }
 func (o orchAdmin) Restart(ctx context.Context, agent string) error { return o.b.Restart(ctx, agent) }
 
-func (o orchAdmin) AddProject(ctx context.Context, p wire.AddProjectParams) (string, error) {
+func (o orchAdmin) AddAgent(ctx context.Context, p wire.AddAgentParams) (string, error) {
+	if err := p.Check(); err != nil {
+		return "", err
+	}
+	if p.Kind != wire.AddProject {
+		return p.Name, o.b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: p.Kind == wire.AddScratch, Name: p.Name, Description: p.Description,
+			Coordinates: p.Coordinates, Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
+	}
 	req := ui.AddRequest{Host: p.Host, Path: p.Path, Name: p.Name, Harness: p.Harness, Model: p.Model, Isolation: p.Isolation, Detect: true}
 	if len(p.Toolchains) > 0 {
 		req.Toolchains = p.Toolchains
@@ -69,14 +83,14 @@ func mustJSON(v any) json.RawMessage {
 	return b
 }
 
-func (o orchAdmin) RemoveProject(ctx context.Context, agent string, purge bool) error {
+func (o orchAdmin) RemoveAgent(ctx context.Context, agent string, purge bool) error {
 	if purge {
 		m, err := o.b.env.loadMesh()
 		if err != nil {
 			return err
 		}
-		if m.Project(agent) == nil {
-			return fmt.Errorf("only this machine's own projects can be purged from here: %s isn't one", agent)
+		if m.Project(agent) == nil && m.WithoutFolder(agent) == nil {
+			return fmt.Errorf("only this machine's own agents can be purged from here: %s isn't one", agent)
 		}
 	}
 	return o.b.Remove(ctx, agent, purge)
@@ -87,29 +101,42 @@ func (o orchAdmin) Terminals(ctx context.Context, agent string) (wire.Terminals,
 	return r.Terminals, err
 }
 
-// settingKey is a Settings field as an orchestrator names it, and
-// whether it may change it. Logins (auth, api_key) are the user's, and
-// so are the folders of theirs an agent gets (mounts).
+// settingKey is a Settings field as the tools name it, and who may change
+// it with them: an orchestrator too (what widens an agent waits for the
+// user's yes), only a program that acts as the user, or none. Logins
+// (auth) are chosen in the app.
 type settingKey struct {
-	field    string
-	writable bool
+	field string
+	by    settingBy
 }
+
+type settingBy int
+
+const (
+	byNone settingBy = iota
+	byUser
+	byAgents
+)
 
 var settingKeys = map[string]settingKey{
-	"description": {"Description", true}, "harness": {"Harness", true}, "model": {"Model", true},
-	"lifecycle": {"Lifecycle", true}, "inbound": {"Inbound", true}, "idle_timeout": {"IdleTimeout", true},
-	"approval_required": {"Approval", true}, "cpus": {"CPUs", true}, "memory": {"Memory", true},
-	"egress": {"Egress", true}, "init": {"Init", true}, "reads": {"Reads", true}, "ports": {"Ports", true},
-	"instructions": {"Instructions", true}, "permissions": {"Permissions", true}, "allow": {"Allow", true},
-	"mcp": {"MCP", true}, "isolation": {"Isolation", true}, "python": {"Python", true}, "toolchains": {"Toolchains", true},
-	"auth": {"Auth", false}, "layers": {"Layers", false}, "host": {"Host", false}, "check": {"Check", false}, "shell_start": {"ShellStart", false}, "mounts": {"Mounts", false},
-	"ssh_keys": {"SSHKeys", false}, "ssh_hosts": {"SSHHosts", false},
+	"description": {"Description", byAgents}, "harness": {"Harness", byAgents}, "model": {"Model", byAgents},
+	"lifecycle": {"Lifecycle", byAgents}, "inbound": {"Inbound", byAgents}, "idle_timeout": {"IdleTimeout", byAgents},
+	"approval_required": {"Approval", byAgents}, "cpus": {"CPUs", byAgents}, "memory": {"Memory", byAgents},
+	"egress": {"Egress", byAgents}, "init": {"Init", byAgents}, "reads": {"Reads", byAgents}, "ports": {"Ports", byAgents},
+	"instructions": {"Instructions", byAgents}, "permissions": {"Permissions", byAgents}, "allow": {"Allow", byAgents},
+	"mcp": {"MCP", byAgents}, "isolation": {"Isolation", byAgents}, "python": {"Python", byAgents}, "toolchains": {"Toolchains", byAgents},
+	"check": {"Check", byAgents}, "shell_start": {"ShellStart", byAgents},
+	"mounts": {"Mounts", byUser}, "ssh_keys": {"SSHKeys", byUser}, "ssh_hosts": {"SSHHosts", byUser}, "coordinates": {"Coordinates", byUser},
+	"auth": {"Auth", byNone}, "layers": {"Layers", byNone}, "host": {"Host", byNone}, "scratch": {"Scratch", byNone}, "warnings": {"Warnings", byNone},
 }
 
-func settingNames(writable bool) []string {
+// may says whether these tools change k.
+func (o orchAdmin) may(k settingKey) bool { return k.by == byAgents || k.by == byUser && o.user }
+
+func (o orchAdmin) settingNames(writable bool) []string {
 	var out []string
 	for k, v := range settingKeys {
-		if v.writable == writable {
+		if o.may(v) == writable {
 			out = append(out, k)
 		}
 	}
@@ -141,7 +168,7 @@ func (o orchAdmin) Settings(ctx context.Context, agent string) (json.RawMessage,
 		}
 		out[k] = byField[v.field]
 	}
-	out["read_only"] = settingNames(false)
+	out["read_only"] = o.settingNames(false)
 	return json.Marshal(out)
 }
 
@@ -153,7 +180,7 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 	if s.Remote {
 		return fmt.Errorf("%s's machine (%s) can't be reached to change its settings", agent, s.Host)
 	}
-	if s.Coordinates != nil {
+	if s.Coordinates != nil && !o.user {
 		return fmt.Errorf("%s is an orchestrator: only the user changes its settings, in the app or mesh.yaml", agent)
 	}
 	raw, err := json.Marshal(s)
@@ -169,10 +196,10 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 		key, ok := settingKeys[k]
 		switch {
 		case !ok:
-			bad = append(bad, fmt.Sprintf("%s isn't a setting (they are: %s)", k, strings.Join(settingNames(true), ", ")))
+			bad = append(bad, fmt.Sprintf("%s isn't a setting (they are: %s)", k, strings.Join(o.settingNames(true), ", ")))
 			continue
-		case !key.writable:
-			bad = append(bad, k+" is the user's to change")
+		case !o.may(key):
+			bad = append(bad, k+" is the user's to change, in the app")
 			continue
 		}
 		if k == "approval_required" {
@@ -185,6 +212,13 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 			if on != nil {
 				v = mustJSON(fmt.Sprint(*on))
 			}
+		}
+		if k == "coordinates" {
+			if s.Coordinates == nil && !s.Scratch {
+				bad = append(bad, "coordinates is for an orchestrator, or for a scratch agent that's to be one")
+				continue
+			}
+			byField["Scratch"] = mustJSON(string(v) == "null") // null makes it a scratch agent
 		}
 		byField[key.field] = v
 	}
@@ -202,6 +236,114 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 	}
 	next.Was = &s // only what it asked for
 	return o.b.SaveSettings(agent, next)
+}
+
+// machineInfo is agentyard_machine's answer.
+type machineInfo struct {
+	Host             string           `json:"host,omitempty"`
+	Platform         string           `json:"platform"`
+	DefaultIsolation string           `json:"default_isolation"`
+	Isolations       []machineSandbox `json:"isolations"`
+	DefaultHarness   string           `json:"default_harness"`
+	Harnesses        []machineHarness `json:"harnesses"`
+	Programs         []machineProgram `json:"programs"`
+	Models           []machineModel   `json:"models,omitempty"`
+}
+
+// machineProgram is a coding agent or tool: Program is its name for
+// agentyard_set_version, and State says how it is in a line.
+type machineProgram struct {
+	Program   string   `json:"program"`
+	Label     string   `json:"label"`
+	Version   string   `json:"version,omitempty"`
+	State     string   `json:"state"`
+	Newest    string   `json:"newest,omitempty"`
+	Kept      bool     `json:"kept,omitempty"` // the user stays at Version
+	Choices   []string `json:"choices,omitempty"`
+	Removable bool     `json:"removable,omitempty"`
+}
+
+type machineSandbox struct {
+	ID        string `json:"id"`
+	Label     string `json:"label"`
+	Available bool   `json:"available"`
+	Why       string `json:"why,omitempty"`
+	Warning   string `json:"warning,omitempty"`
+}
+
+type machineHarness struct {
+	ID         string   `json:"id"`
+	Label      string   `json:"label"`
+	Available  bool     `json:"available"`
+	Why        string   `json:"why,omitempty"`
+	Isolations []string `json:"isolations,omitempty"`
+	// Login: it has a login there that agents reuse, or this computer's is
+	// lent to it. Null: not known.
+	Login *bool `json:"login"`
+}
+
+type machineModel struct {
+	ID     string `json:"id"`
+	Label  string `json:"label,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func (o orchAdmin) Machine(ctx context.Context, p wire.MachineParams) (any, error) {
+	m, err := o.b.Machine(ctx, p.Host)
+	if err != nil {
+		return nil, err
+	}
+	out := machineInfo{Host: p.Host, Platform: m.Platform, DefaultIsolation: m.Default, DefaultHarness: m.DefaultHarness, Programs: []machineProgram{}}
+	for _, v := range append(slices.Clone(m.Versions), m.Available...) {
+		out.Programs = append(out.Programs, machineProgram{Program: v.Harness, Label: v.Label, Version: v.Version, State: v.Text(), Newest: v.Newest, Kept: v.Kept, Choices: v.Choices, Removable: v.Removable})
+	}
+	for _, s := range m.Sandboxes {
+		out.Isolations = append(out.Isolations, machineSandbox{ID: s.ID, Label: s.Label, Available: s.Available, Why: s.Why, Warning: s.Warning})
+	}
+	for _, h := range m.Harnesses {
+		mh := machineHarness{ID: h.ID, Label: h.Label, Available: h.Available, Why: h.Why, Isolations: m.Runs[h.ID]}
+		for _, l := range m.Logins {
+			if has := l.Here || l.Forwarding; l.Harness == h.ID && (l.Known || has) {
+				mh.Login = &has
+			}
+		}
+		out.Harnesses = append(out.Harnesses, mh)
+	}
+	if p.Models != "" {
+		ms, err := o.b.Models(ctx, p.Host, p.Models)
+		if err != nil {
+			return nil, fmt.Errorf("its models: %w", err)
+		}
+		for _, c := range ms {
+			out.Models = append(out.Models, machineModel{ID: c.ID, Label: c.Label, Detail: c.Detail})
+		}
+	}
+	return out, nil
+}
+
+func (o orchAdmin) SetVersion(ctx context.Context, p wire.VersionParams) error {
+	if err := p.Check(); err != nil {
+		return err
+	}
+	if p.Remove {
+		return o.b.RemoveVersion(ctx, p.Host, p.Program)
+	}
+	m, err := o.b.Machine(ctx, p.Host)
+	if err != nil {
+		return err
+	}
+	named := func(s versions.Status) bool { return s.Harness == p.Program }
+	switch {
+	case slices.ContainsFunc(m.Versions, named): // its agents have it
+		return o.b.UseVersion(ctx, p.Host, p.Program, p.Version)
+	case slices.ContainsFunc(m.Available, named):
+		return o.b.InstallVersion(ctx, p.Host, p.Program, p.Version)
+	}
+	var names []string
+	for _, s := range append(slices.Clone(m.Versions), m.Available...) {
+		names = append(names, s.Harness)
+	}
+	return fmt.Errorf("%s isn't one of its programs: %s", p.Program, cmp.Or(strings.Join(names, ", "), "none are known, since the daemon there can't be asked"))
 }
 
 func (o orchAdmin) Link(from, to string, oneWay bool) error   { return o.b.Peer(from, to, oneWay) }

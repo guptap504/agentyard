@@ -187,7 +187,7 @@ func TestScratchSpawn(t *testing.T) {
 			t.Errorf("its brief lacks %q:\n%s", want, brief)
 		}
 	}
-	for _, no := range []string{"/workspace", "You also manage agentyard", "agentyard_add_project"} {
+	for _, no := range []string{"/workspace", "You also manage agentyard", "agentyard_add_agent"} {
 		if strings.Contains(brief, no) {
 			t.Errorf("its brief has %q:\n%s", no, brief)
 		}

@@ -8,28 +8,39 @@ import "encoding/json"
 // coordinates. The broker checks each call, and anything that can't be
 // undone waits for the user's approval.
 const (
-	MethodStatus        = "agentyard_status"
-	MethodStart         = "agentyard_start"
-	MethodStop          = "agentyard_stop"
-	MethodRestart       = "agentyard_restart"
+	MethodStatus      = "agentyard_status"
+	MethodStart       = "agentyard_start"
+	MethodStop        = "agentyard_stop"
+	MethodRestart     = "agentyard_restart"
+	MethodAddAgent    = "agentyard_add_agent"
+	MethodRemoveAgent = "agentyard_remove_agent"
+	MethodGetSettings = "agentyard_get_settings"
+	MethodSetSettings = "agentyard_set_settings"
+	MethodLink        = "agentyard_link"
+	MethodUnlink      = "agentyard_unlink"
+	MethodPause       = "agentyard_pause"
+	MethodResume      = "agentyard_resume"
+	MethodReadTab     = "agentyard_read_tab"
+	MethodOpenTab     = "agentyard_open_tab"
+	MethodCloseTab    = "agentyard_close_tab"
+	MethodInspect     = "agentyard_inspect"
+	MethodTasks       = "agentyard_tasks"
+	MethodActivity    = "agentyard_activity"
+	MethodMachine     = "agentyard_machine"
+	MethodSetVersion  = "agentyard_set_version"
+
+	// What add_agent and remove_agent were called until v0.12: a guest that
+	// started before an update calls them, and so does a request that waited
+	// for the user meanwhile.
 	MethodAddProject    = "agentyard_add_project"
 	MethodRemoveProject = "agentyard_remove_project"
-	MethodGetSettings   = "agentyard_get_settings"
-	MethodSetSettings   = "agentyard_set_settings"
-	MethodLink          = "agentyard_link"
-	MethodUnlink        = "agentyard_unlink"
-	MethodPause         = "agentyard_pause"
-	MethodResume        = "agentyard_resume"
-	MethodReadTab       = "agentyard_read_tab"
-	MethodOpenTab       = "agentyard_open_tab"
-	MethodCloseTab      = "agentyard_close_tab"
 )
 
 // AdminMethods are the agentyard_* tools, in the order they're listed.
 var AdminMethods = []string{
-	MethodStatus, MethodStart, MethodStop, MethodRestart, MethodAddProject, MethodRemoveProject,
+	MethodStatus, MethodInspect, MethodTasks, MethodActivity, MethodStart, MethodStop, MethodRestart, MethodAddAgent, MethodRemoveAgent,
 	MethodGetSettings, MethodSetSettings, MethodLink, MethodUnlink, MethodPause, MethodResume,
-	MethodReadTab, MethodOpenTab, MethodCloseTab,
+	MethodMachine, MethodSetVersion, MethodReadTab, MethodOpenTab, MethodCloseTab,
 }
 
 // SelfMethods are the agentyard_* tools every agent gets, for itself.
@@ -42,25 +53,9 @@ type AgentParams struct {
 	Reason string `json:"reason,omitempty"`
 }
 
-// AddProjectParams is agentyard_add_project: a folder on this machine,
-// or on Host, as the app's Add a project does it.
-type AddProjectParams struct {
-	Path        string   `json:"path"`
-	Name        string   `json:"name,omitempty"`
-	Host        string   `json:"host,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Harness     string   `json:"harness,omitempty"`
-	Model       string   `json:"model,omitempty"`
-	Isolation   string   `json:"isolation,omitempty"`
-	Toolchains  []string `json:"toolchains,omitempty"`
-	// Coordinate makes it one of the caller's projects (default true).
-	Coordinate *bool  `json:"coordinate,omitempty"`
-	Reason     string `json:"reason,omitempty"`
-}
-
-// RemoveProjectParams is agentyard_remove_project. Purge also deletes its
+// RemoveAgentParams is agentyard_remove_agent. Purge also deletes its
 // VM, logins and history, and waits for the user's approval.
-type RemoveProjectParams struct {
+type RemoveAgentParams struct {
 	Agent  string `json:"agent"`
 	Purge  bool   `json:"purge,omitempty"`
 	Reason string `json:"reason,omitempty"`

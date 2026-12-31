@@ -382,9 +382,9 @@ func (b *Broker) newHeldLocked(caller, method string, raw json.RawMessage, asks 
 }
 
 // addAsks is what the repo spec asks for in the folder an orchestrator's
-// agentyard_add_project names, on this machine (none: nothing, or it's on
+// agentyard_add_agent names, on this machine (none: nothing, or it's on
 // another, where nothing of it is approved).
-func (b *Broker) addAsks(p wire.AddProjectParams) []spec.RepoChange {
+func (b *Broker) addAsks(p wire.AddAgentParams) []spec.RepoChange {
 	if p.Host != "" || b.cfg.UserHome == "" {
 		return nil
 	}
@@ -406,7 +406,7 @@ func (b *Broker) addAsks(p wire.AddProjectParams) []spec.RepoChange {
 }
 
 // preApprove is what the user approved of a repo spec with an
-// orchestrator's agentyard_add_project, for the agent it made: now if it's
+// orchestrator's agentyard_add_agent, for the agent it made: now if it's
 // in the mesh, or once it is.
 func (b *Broker) preApprove(addr string, asks []string) {
 	if len(asks) == 0 {

@@ -2,11 +2,10 @@ package guest
 
 import (
 	"encoding/json"
-	"strings"
+	"maps"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -24,6 +23,12 @@ func arr(desc string) map[string]any {
 
 func boolean(desc string) map[string]any {
 	return map[string]any{"type": "boolean", "description": desc}
+}
+
+// with adds more to a tool's arguments.
+func with(args, more map[string]any) map[string]any {
+	maps.Copy(args, more)
+	return args
 }
 
 // adminDef makes an agentyard_* tool: the broker gets the arguments as
@@ -68,10 +73,13 @@ func adminTools() []toolDef {
 	def := adminDef()
 	return append([]toolDef{
 		def(wire.MethodStatus, "agentyard status",
-			"Every agent agentyard runs, on this machine and the ones it's linked to: address, state, harness, model, lifecycle, isolation, "+
+			"Every agent agentyard runs, on this machine and the ones it's linked to, how many are in each state, and who waits for the user (need_user). Of each: address, state, harness, model, lifecycle, isolation, "+
 				"whether it's yours (one of the projects you coordinate, which you may start, stop and restart), who it may send tasks to, "+
 				"and whether a restart would apply changed settings (stale, changes) or replace its VM (new_vm). Also whether delivery is paused.",
 			obj(map[string]any{}), true, false),
+		def(wire.MethodInspect, "See how an agent is doing", wire.InspectAbout+" Yourself, or one of yours.", obj(wire.InspectArgs(), "agent"), true, false),
+		def(wire.MethodTasks, "See agents' tasks", wire.TasksAbout, obj(wire.TasksArgs("yours and your agents'")), true, false),
+		def(wire.MethodActivity, "See what happened lately", wire.ActivityAbout, obj(wire.ActivityArgs("yours and your agents'")), true, false),
 		def(wire.MethodStart, "Start an agentyard agent",
 			"Start one of your projects' agents (agentyard_status: yours). It starts with its harness and session where it left off. "+
 				"You don't need it to send a task: a2a_send_task starts a stopped peer itself.",
@@ -86,39 +94,29 @@ func adminTools() []toolDef {
 				"changed settings). When that would replace its VM (agentyard_status: new_vm), it waits for the user's approval. Restarting yourself happens a "+
 				"few seconds after the result, and this conversation carries on.",
 			agent("The agent's address, as agentyard_status gives it (yours to restart yourself)."), false, true),
-		def(wire.MethodAddProject, "Add an agentyard project",
-			"Add a folder as a project with its own agent, as the user would in agentyard's Add a project: on this machine, or on host "+
-				"(a machine agentyard_status lists). It becomes one of yours unless coordinate is false. Its agent starts with its first task. "+
-				"It waits for the user's approval: a new folder for an agent is theirs to give. The home folder, folders above it, and hidden or "+
+		def(wire.MethodAddAgent, "Add an agent",
+			wire.AddAgentAbout+"A project or a scratch agent becomes one of yours unless coordinate is false. A project's agent starts with its first task; the others start at once. "+
+				"It waits for the user's approval: a new agent is theirs to give. The home folder, folders above it, and hidden or "+
 				"Library folders in it are the user's to add.",
-			obj(map[string]any{
-				"path":        str("The folder: absolute, or starting with ~/."),
-				"name":        str("Its agent's name ([a-z0-9-], unique). Default: from the folder's name."),
-				"host":        str("Another machine to add it on, by the name agentyard_status gives it. Default: this machine."),
-				"description": str("What the project is, in a line, for its peers."),
-				"harness":     str(harnessChoices()),
-				"model":       str("The model. Default: the harness's."),
-				"isolation":   str("vm, gvisor, container or none. Default: the machine's best."),
-				"toolchains":  arr("Toolchains its sandbox gets: go, node, python, rust, ruby, java, cmake. Default: what the folder's files call for."),
-				"coordinate":  boolean("Make it one of your projects (default true)."),
-				"reason":      str(reasonDesc),
-			}, "path", "reason"), false, false),
-		def(wire.MethodRemoveProject, "Remove an agentyard project",
-			"Take a project out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
+			obj(with(wire.AddAgentArgs(), map[string]any{
+				"coordinate": boolean("Make it one of yours, to manage (default true; not for an orchestrator)."),
+				"reason":     str(reasonDesc),
+			}), "reason"), false, false),
+		def(wire.MethodRemoveAgent, "Remove an agent",
+			"Take an agent out of agentyard, a project's, a scratch one or an orchestrator: it stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
 				"carries on; purge deletes them too, and waits for the user's approval. Its folder is never touched.",
 			obj(map[string]any{
-				"agent":  str("The project's agent, as agentyard_status gives it."),
+				"agent":  str("The agent, as agentyard_status gives it."),
 				"purge":  boolean("Also delete its VM, logins and history (waits for the user's approval)."),
 				"reason": str(reasonDesc),
 			}, "agent", "reason"), false, true),
 		def(wire.MethodGetSettings, "Get an agentyard project's settings",
-			"A project's settings, as agentyard's settings sheet shows them: description, harness, model, isolation, lifecycle, inbound, "+
-				"approval_required, toolchains, egress, mounts and the rest. agentyard_set_settings takes the same keys.",
+			wire.SettingsAbout,
 			obj(map[string]any{"agent": str("The project's agent, as agentyard_status gives it.")}, "agent"), true, false),
 		def(wire.MethodSetSettings, "Change an agentyard project's settings",
 			"Change some of a project's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
 				"A running agent uses them from its next restart (agentyard_restart). Only your projects', never your own. A change that widens what "+
-				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands or allowed tools; looser permissions or isolation; "+
+				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands, a check, start commands or allowed tools; looser permissions or isolation; "+
 				"another harness; approval_required off; inbound auto) waits for the user's approval, even when the agent asked you for it.",
 			obj(map[string]any{
 				"agent":    str("The project's agent, as agentyard_status gives it."),
@@ -140,6 +138,9 @@ func adminTools() []toolDef {
 		def(wire.MethodResume, "Resume agentyard delivery",
 			"Deliver again what agentyard_pause held: one trace, or with none all of them.",
 			obj(map[string]any{"trace": str("The trace to resume. Default: all delivery."), "reason": str(reasonDesc)}, "reason"), false, false),
+		def(wire.MethodMachine, "What a machine offers", wire.MachineAbout, obj(wire.MachineArgs()), true, false),
+		def(wire.MethodSetVersion, "Choose a program's version", wire.VersionAbout+"It waits for the user's approval.",
+			obj(with(wire.VersionArgs(), map[string]any{"reason": str(reasonDesc)}), "program", "reason"), false, false),
 	}, tabTools(def, "yours or one of your projects' (agentyard_status: yours), by address. Default: yours.")...)
 }
 
@@ -165,7 +166,7 @@ func selfTools() []toolDef {
 // what the agent argument is ("": no argument, the caller's own tabs).
 func tabTools(def func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef, agentDesc string) []toolDef {
 	whose := "your"
-	with := func(props map[string]any, required ...string) map[string]any {
+	args := func(props map[string]any, required ...string) map[string]any {
 		if agentDesc != "" {
 			props["agent"] = str("Whose tabs: " + agentDesc)
 		}
@@ -180,7 +181,7 @@ func tabTools(def func(name, title, desc string, schema map[string]any, readOnly
 			"List the tabs of "+whose+" session (the agent's own, where its harness runs, and the shells and programs beside it) and read one's "+
 				"output as text: its last lines, or with scroll further back. earlier says there's more above: scroll by lines to read it. "+
 				"Default tab: the agent's own.",
-			with(map[string]any{
+			args(map[string]any{
 				"tab":    str("The tab to read, by its id or label. Default: the agent's own."),
 				"lines":  map[string]any{"type": "integer", "description": "How many lines to read (default 60, at most 400)."},
 				"scroll": map[string]any{"type": "integer", "description": "How many lines up from the end to start: 0 (the default) reads the latest output; scroll back by adding lines."},
@@ -193,7 +194,7 @@ func tabTools(def func(name, title, desc string, schema map[string]any, readOnly
 				"until agentyard_close_tab. When you open a tab that runs a command, start a background monitor on it at once, if you can run one, "+
 				"that reads it with agentyard_read_tab: then you see its errors, and when it ends, without the user telling you. Otherwise read it "+
 				"yourself later.",
-			with(map[string]any{
+			args(map[string]any{
 				"command": arr(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
 				"label":   str("The tab's name. Default: the command's name, or shell."),
 				"reason":  str(reasonDesc),
@@ -201,20 +202,6 @@ func tabTools(def func(name, title, desc string, schema map[string]any, readOnly
 		def(wire.MethodCloseTab, "Close a tab",
 			"Close a tab that agentyard_open_tab opened, ending what runs in it. The agent's own tab isn't one (agentyard_stop stops the agent), "+
 				"nor a tab the user opened: those are theirs to close.",
-			with(map[string]any{"tab": tab, "reason": str(reasonDesc)}, "tab", "reason"), false, true),
+			args(map[string]any{"tab": tab, "reason": str(reasonDesc)}, "tab", "reason"), false, true),
 	}
-}
-
-// harnessChoices is the harness argument's description: "claude (the
-// default) or agy.".
-func harnessChoices() string {
-	names := harness.Names()
-	if len(names) == 0 {
-		return ""
-	}
-	names[0] += " (the default)"
-	if len(names) == 1 {
-		return names[0] + "."
-	}
-	return strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1] + "."
 }

@@ -21,16 +21,19 @@ import (
 // (Claude Desktop, an editor, a script) to manage it. It acts as the user,
 // as the app and the CLI do, over every agent: it runs the app's own
 // backend, so each tool does what the app's button does. Approving an
-// orchestrator's held request stays with the user, in the app or the CLI.
+// orchestrator's held request, signing in, and what an agent may do with a
+// connector stay with the user, in the app or the CLI.
 // Destructive tools say so (MCP annotations), so a client asks first.
 
 const mcpUsage = `usage: agentyard mcp
 
 An MCP server on stdin and stdout, for programs outside agentyard to
-manage it: list, start, stop and restart agents, add and remove
-projects and orchestrators, change settings and links, send any agent a
-task and read its reply, and open, read and close the tabs of an agent's
-session. It acts as you, like the app.
+manage it: list, start, stop and restart agents, add them in a folder or
+with none (scratch agents, orchestrators), remove them, change settings
+and links, send any agent a task and read its reply, read what agents
+published, use the tabs and ports of an agent's session, and see to your
+other machines and the versions of the coding agents. It acts as you, like
+the app.
 
 Add it to an MCP client as the command "agentyard" with the argument
 "mcp". For Claude Code: claude mcp add agentyard -- agentyard mcp
@@ -115,10 +118,32 @@ func newHostMCP(b *uiBackend, version string) *mcp.Server {
 	return s
 }
 
+// defTool makes a hostTool. kind is read, change or destructive.
+type defTool func(name, title, desc string, schema map[string]any, kind string, run func(context.Context, json.RawMessage) (any, error)) hostTool
+
+// The arguments' schemas.
+func argStr(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
+func argBool(d string) map[string]any {
+	return map[string]any{"type": "boolean", "description": d}
+}
+func argInt(d string) map[string]any {
+	return map[string]any{"type": "integer", "description": d}
+}
+func argStrs(d string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": d}
+}
+func obj(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
 func hostTools(b *uiBackend) []hostTool {
-	admin := orchAdmin{b: b} // the app's backend, with the daemon started when needed
+	admin := orchAdmin{b: b, user: true} // the app's backend, with the daemon started when needed
 	f, t := false, true
-	def := func(name, title, desc string, schema map[string]any, kind string, run func(context.Context, json.RawMessage) (any, error)) hostTool {
+	var def defTool = func(name, title, desc string, schema map[string]any, kind string, run func(context.Context, json.RawMessage) (any, error)) hostTool {
 		ann := &mcp.ToolAnnotations{Title: title, OpenWorldHint: &f}
 		switch kind {
 		case "read":
@@ -130,19 +155,7 @@ func hostTools(b *uiBackend) []hostTool {
 		}
 		return hostTool{tool: &mcp.Tool{Name: name, Description: desc, InputSchema: schema, Annotations: ann}, run: run}
 	}
-	str := func(d string) map[string]any { return map[string]any{"type": "string", "description": d} }
-	boolean := func(d string) map[string]any { return map[string]any{"type": "boolean", "description": d} }
-	strs := func(d string) map[string]any {
-		return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": d}
-	}
-	obj := func(props map[string]any, required ...string) map[string]any {
-		s := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
-		if len(required) > 0 {
-			s["required"] = required
-		}
-		return s
-	}
-	agentArg := obj(map[string]any{"agent": str("The agent's address, as agentyard_status gives it: a name, or name@machine.")}, "agent")
+	agentArg := obj(map[string]any{"agent": argStr("The agent's address, as agentyard_status gives it: a name, or name@machine.")}, "agent")
 	agentOf := func(args json.RawMessage) (string, error) {
 		var p struct{ Agent string }
 		if err := json.Unmarshal(args, &p); err != nil {
@@ -154,24 +167,25 @@ func hostTools(b *uiBackend) []hostTool {
 		return p.Agent, nil
 	}
 	linkArg := func(what string) map[string]any {
-		return obj(map[string]any{"from": str("An agent's address."), "to": str("Another agent's address."), "one_way": boolean(what)}, "from", "to")
+		return obj(map[string]any{"from": argStr("An agent's address."), "to": argStr("Another agent's address."), "one_way": argBool(what)}, "from", "to")
 	}
 	type linkP struct {
 		From, To string
 		OneWay   bool `json:"one_way"`
 	}
 
-	return []hostTool{
+	return append([]hostTool{
 		def("agentyard_status", "agentyard status",
-			"Every agent agentyard runs, on this computer and the machines it's linked to: address, kind (project, scratch or orchestrator), state, "+
+			"Every agent agentyard runs, on this computer and the machines it's linked to, how many are in each state, and who waits for the user (need_user). Of each: address, kind (project, scratch or orchestrator), state, "+
 				"harness, model, isolation, its folder, who it may send tasks to, whether a restart would apply changed settings (stale) "+
-				"and why its start failed (start_error). Also the open and recent tasks, and whether delivery is paused.",
+				"and why its start failed (start_error). Also the other machines and whether each is linked, the open and recent tasks, and whether delivery is paused.",
 			obj(map[string]any{}), "read", func(ctx context.Context, _ json.RawMessage) (any, error) {
 				snap := b.Snapshot(ctx)
 				if snap.Err != nil && len(snap.Cards) == 0 {
 					return nil, snap.Err
 				}
 				var agents []map[string]any
+				summary, need := map[string]int{}, []string{}
 				for _, c := range snap.Cards {
 					if c.Kind == spec.KindWorker {
 						continue
@@ -181,8 +195,25 @@ func hostTools(b *uiBackend) []hostTool {
 					_ = json.Unmarshal(j, &m)
 					m["may_send_to"] = snap.Peers[c.Address]
 					agents = append(agents, m)
+					if summary[string(c.State)]++; ui.NeedsYou(c) {
+						need = append(need, c.Address)
+					}
 				}
-				out := map[string]any{"agents": agents, "tasks": snap.Tasks, "daemon_running": snap.Daemon != nil}
+				machines := []map[string]any{}
+				hosts, _ := b.Hosts()
+				for _, h := range hosts {
+					m := map[string]any{"name": h.Name, "linked": false}
+					for _, l := range snap.Links {
+						if l.Host == h.Name {
+							m["linked"] = l.Up
+							if !l.Up && l.LastError != "" {
+								m["error"] = l.LastError
+							}
+						}
+					}
+					machines = append(machines, m)
+				}
+				out := map[string]any{"summary": summary, "need_user": need, "agents": agents, "machines": machines, "tasks": snap.Tasks, "daemon_running": snap.Daemon != nil}
 				if snap.Paused != nil {
 					out["paused"] = snap.Paused
 				}
@@ -224,7 +255,7 @@ func hostTools(b *uiBackend) []hostTool {
 			"Send an agent a message as a task, as agentyard's Messages does: it starts the agent if it's stopped, and the agent replies "+
 				"with a summary, a commit and any deviations. Returns the task; wait_seconds waits that long for the reply (at most 600). "+
 				"Otherwise read it later with agentyard_get_task.",
-			obj(map[string]any{"to": str("The agent's address, as agentyard_status gives it."), "message": str("What it should do, said in full."),
+			obj(map[string]any{"to": argStr("The agent's address, as agentyard_status gives it."), "message": argStr("What it should do, said in full."),
 				"wait_seconds": map[string]any{"type": "integer", "description": "How long to wait for the reply, in seconds (0 to 600). Default 0: don't wait."}}, "to", "message"),
 			"change", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct {
@@ -246,7 +277,7 @@ func hostTools(b *uiBackend) []hostTool {
 		def("agentyard_get_task", "Read a task",
 			"A task's status and, once it's done, the reply: its summary and artifacts (files, commit, branch, tests, deviations, breaking). "+
 				"wait_seconds waits for it to finish (at most 600).",
-			obj(map[string]any{"task_id": str("The task's id, like t-12."), "wait_seconds": map[string]any{"type": "integer", "description": "How long to wait for it to finish, in seconds (0 to 600). Default 0."}}, "task_id"),
+			obj(map[string]any{"task_id": argStr("The task's id, like t-12."), "wait_seconds": map[string]any{"type": "integer", "description": "How long to wait for it to finish, in seconds (0 to 600). Default 0."}}, "task_id"),
 			"read", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct {
 					ID   string `json:"task_id"`
@@ -265,8 +296,8 @@ func hostTools(b *uiBackend) []hostTool {
 			"List an agent's tabs (its own, where its harness runs, and the shells and programs beside it) and read one's output as text: "+
 				"its last lines, or with scroll further back. earlier says there's more above: scroll by lines to read it. Default tab: the agent's own.",
 			obj(map[string]any{
-				"agent":  str("The agent's address."),
-				"tab":    str("The tab to read, by its id or label. Default: the agent's own."),
+				"agent":  argStr("The agent's address."),
+				"tab":    argStr("The tab to read, by its id or label. Default: the agent's own."),
 				"lines":  map[string]any{"type": "integer", "description": "How many lines to read (default 60, at most 400)."},
 				"scroll": map[string]any{"type": "integer", "description": "How many lines up from the end to start: 0 (the default) reads the latest output; scroll back by adding lines."},
 			}, "agent"),
@@ -286,9 +317,9 @@ func hostTools(b *uiBackend) []hostTool {
 				"a long build). The command runs in the login shell, and the tab first prints it, as `$ npm run dev`, so the user knows what the "+
 				"new tab is running: don't add an echo of your own. It starts the agent if it's stopped. Read it with agentyard_read_tab.",
 			obj(map[string]any{
-				"agent":   str("The agent's address."),
-				"command": strs(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
-				"label":   str("The tab's name. Default: the command's name, or shell."),
+				"agent":   argStr("The agent's address."),
+				"command": argStrs(`What to run, as argv: ["npm", "run", "dev"]. A shell line: ["sh", "-c", "make 2>&1 | tee build.log"]. Default: a login shell.`),
+				"label":   argStr("The tab's name. Default: the command's name, or shell."),
 			}, "agent"),
 			"change", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p wire.TabParams
@@ -303,7 +334,7 @@ func hostTools(b *uiBackend) []hostTool {
 			}),
 		def(wire.MethodCloseTab, "Close a tab in an agent's session",
 			"Close one of an agent's tabs, ending what runs in it, as the tab's × in the app does. Not the agent's own tab: agentyard_stop stops the agent.",
-			obj(map[string]any{"agent": str("The agent's address."), "tab": str("The tab, by its id or label, as agentyard_read_tab lists them.")}, "agent", "tab"),
+			obj(map[string]any{"agent": argStr("The agent's address."), "tab": argStr("The tab, by its id or label, as agentyard_read_tab lists them.")}, "agent", "tab"),
 			"destructive", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p wire.TabParams
 				if err := json.Unmarshal(args, &p); err != nil {
@@ -316,71 +347,26 @@ func hostTools(b *uiBackend) []hostTool {
 				t, err := admin.CloseTab(ctx, p)
 				return "closed tab " + t.Label + " in " + p.Agent, err
 			}),
-		def("agentyard_add_project", "Add a project",
-			"Add a folder as a project with its own agent, as the app's Add a project does: on this computer, or on host (a machine "+
-				"agentyard_status lists). Its agent starts with its first task.",
-			obj(map[string]any{
-				"path":        str("The folder: absolute, or starting with ~/."),
-				"name":        str("Its agent's name ([a-z0-9-], unique). Default: the folder's name."),
-				"host":        str("Another machine to add it on. Default: this computer."),
-				"description": str("What the project is, in a line, for the other agents."),
-				"harness":     str(harnessList("(the default)") + "."),
-				"model":       str("The model. Default: the harness's."),
-				"isolation":   str("vm, gvisor, container or none (runs as the user, with their files). Default: the machine's best sandbox."),
-				"toolchains":  strs("Toolchains its sandbox gets: go, node, python, rust, ruby, java, cmake. Default: what the folder's files call for."),
-			}, "path"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
-				var p wire.AddProjectParams
+		def(wire.MethodAddAgent, "Add an agent",
+			wire.AddAgentAbout+"A project's agent starts with its first task; the others start at once.",
+			obj(wire.AddAgentArgs()), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
+				var p wire.AddAgentParams
 				if err := json.Unmarshal(args, &p); err != nil {
 					return nil, err
 				}
-				addr, err := admin.AddProject(ctx, p)
+				if err := p.Check(); err != nil {
+					return nil, err
+				}
+				addr, err := admin.AddAgent(ctx, p)
+				if p.Kind != wire.AddProject {
+					return "added " + p.What() + ", " + addr + ": it's starting", err
+				}
 				return "added " + addr + ": it starts with its first task, or agentyard_start", err
 			}),
-		def("agentyard_add_orchestrator", "Add an orchestrator",
-			"Add an orchestrator: an agent with no project of its own that plans across the projects it coordinates, sends their agents "+
-				"tasks and may start, stop and restart them. It always runs in a sandbox.",
-			obj(map[string]any{
-				"name":        str("Its name ([a-z0-9-], unique). Default: lead."),
-				"coordinates": strs("The projects it coordinates, by address. Default: none yet."),
-				"description": str("What it's for, in a line."),
-				"harness":     str(harnessList("(the default)") + "."),
-				"model":       str("The model. Default: the harness's."),
-				"isolation":   str("vm, gvisor or container. Default: the machine's best sandbox."),
-			}), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
-				var p struct {
-					Name, Description, Harness, Model, Isolation string
-					Coordinates                                  []string
-				}
-				if err := json.Unmarshal(args, &p); err != nil {
-					return nil, err
-				}
-				if p.Name == "" {
-					p.Name = "lead"
-				}
-				err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Name: p.Name, Description: p.Description, Coordinates: p.Coordinates,
-					Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
-				return "added orchestrator " + p.Name, err
-			}),
-		def("agentyard_add_scratch", "Add a scratch agent",
-			"Add a scratch agent: one with no project folder, for a question or an experiment. It works in its own sandbox, always, and manages no other agent.",
-			obj(map[string]any{
-				"name":        str("Its name ([a-z0-9-], unique)."),
-				"description": str("What it's for, in a line."),
-				"harness":     str(harnessList("(the default)") + "."),
-				"model":       str("The model. Default: the harness's."),
-				"isolation":   str("vm, gvisor or container. Default: the machine's best sandbox."),
-			}, "name"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
-				var p struct{ Name, Description, Harness, Model, Isolation string }
-				if err := json.Unmarshal(args, &p); err != nil {
-					return nil, err
-				}
-				err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: true, Name: p.Name, Description: p.Description, Harness: p.Harness, Model: p.Model, Isolation: p.Isolation})
-				return "added scratch agent " + p.Name, err
-			}),
-		def("agentyard_remove_project", "Remove a project",
-			"Take a project, a scratch agent or an orchestrator out of agentyard: its agent stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
+		def(wire.MethodRemoveAgent, "Remove an agent",
+			"Take an agent out of agentyard, a project's, a scratch one or an orchestrator: it stops and takes no more tasks, and the terminals open in its session close. Its VM, logins and history are kept, "+
 				"so adding it again carries on; purge deletes them too, and can't be undone. Its folder is never touched.",
-			obj(map[string]any{"agent": str("The agent's address."), "purge": boolean("Also delete its VM, logins and conversation history.")}, "agent"),
+			obj(map[string]any{"agent": argStr("The agent's address."), "purge": argBool("Also delete its VM, logins and conversation history.")}, "agent"),
 			"destructive", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct {
 					Agent string
@@ -393,11 +379,10 @@ func hostTools(b *uiBackend) []hostTool {
 				if p.Purge {
 					did += ", with its VM, logins and history"
 				}
-				return did, admin.RemoveProject(ctx, p.Agent, p.Purge)
+				return did, admin.RemoveAgent(ctx, p.Agent, p.Purge)
 			}),
 		def("agentyard_get_settings", "Get an agent's settings",
-			"An agent's settings, as the app's settings sheet shows them: description, harness, model, isolation, lifecycle, inbound, "+
-				"approval_required, toolchains, egress, reads and the rest. agentyard_set_settings takes the same keys.",
+			wire.SettingsAbout,
 			agentArg, "read", func(ctx context.Context, args json.RawMessage) (any, error) {
 				a, err := agentOf(args)
 				if err != nil {
@@ -408,8 +393,9 @@ func hostTools(b *uiBackend) []hostTool {
 			}),
 		def("agentyard_set_settings", "Change an agent's settings",
 			"Change some of an agent's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
-				"A running agent uses them from its next restart. Logins (auth, api_key) are changed in the app only.",
-			obj(map[string]any{"agent": str("The agent's address."),
+				"A running agent uses them from its next restart. coordinates, a list, are the agents an orchestrator manages: setting it makes a scratch agent an orchestrator, "+
+				"and null makes an orchestrator a scratch agent. How an agent signs in (auth) is chosen in the app only.",
+			obj(map[string]any{"agent": argStr("The agent's address."),
 				"settings": map[string]any{"type": "object", "description": "The keys to change, as agentyard_get_settings names them, with their new values."}}, "agent", "settings"),
 			"change", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct {
@@ -444,7 +430,7 @@ func hostTools(b *uiBackend) []hostTool {
 			}),
 		def("agentyard_pause", "Pause delivery",
 			"Hold new tasks until agentyard_resume: one trace (tr-N), or with none all of them. Work already delivered carries on.",
-			obj(map[string]any{"trace": str("The trace to pause, like tr-3. Default: all delivery.")}), "change",
+			obj(map[string]any{"trace": argStr("The trace to pause, like tr-3. Default: all delivery.")}), "change",
 			func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct{ Trace string }
 				if err := json.Unmarshal(args, &p); err != nil {
@@ -454,7 +440,7 @@ func hostTools(b *uiBackend) []hostTool {
 			}),
 		def("agentyard_resume", "Resume delivery",
 			"Deliver again what agentyard_pause held: one trace, or with none all of them.",
-			obj(map[string]any{"trace": str("The trace to resume. Default: all delivery.")}), "change",
+			obj(map[string]any{"trace": argStr("The trace to resume. Default: all delivery.")}), "change",
 			func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p struct{ Trace string }
 				if err := json.Unmarshal(args, &p); err != nil {
@@ -462,7 +448,7 @@ func hostTools(b *uiBackend) []hostTool {
 				}
 				return b.Resume(ctx, p.Trace)
 			}),
-	}
+	}, hostMoreTools(b, admin, def)...)
 }
 
 // waitTask polls task until it closes or wait seconds pass.

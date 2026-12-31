@@ -94,7 +94,7 @@ Within a version, nothing an app relies on goes away: no method, field or notifi
 | `agent.start` | `agent` | answered once it's under way; the state says how it goes |
 | `agent.stop` | `agent` | |
 | `agent.restart` | `agent` | it goes on with its conversation |
-| `agent.add` | `path`, and optionally `machine`, `name`, `description`, `harness`, `model`, `isolation` | adds a folder as a project; the result's `agent` is its address |
+| `agent.add` | `path`, and optionally `machine`, `name`, `description`, `harness`, `model`, `isolation` | adds a folder as a project; the result's `agent` is its address. After v0.12.0 also `kind`: `scratch` (give a `name`) or `orchestrator` (and the agents it manages, as `coordinates`), without `path` and `machine` |
 | `agent.remove` | `agent`, `purge` | off the list, stopped. `purge` also deletes its sandbox, logins and history, for good: ask first. The folder is never touched |
 | `folders.list` | `path`, `machine` | a folder's subfolders, to pick one: `path`, `parent`, `git`, and `folders` with `name` and `git` |
 | `agent.options` | `machine` | the choices for a new agent: `harnesses` and `isolations`, each with `id` (what `agent.add` takes), `label`, `detail`, `default`, `available` and `why` it isn't |

@@ -17,7 +17,7 @@ import (
 )
 
 // A folder that's already a project can't be added again from any path:
-// the app's dialog, an orchestrator's (and MCP's) agentyard_add_project.
+// the app's dialog, an orchestrator's (and MCP's) agentyard_add_agent.
 func TestAddUsedFolderRefused(t *testing.T) {
 	f := newFixture(t)
 	f.env.StartDaemon = nil
@@ -26,7 +26,7 @@ func TestAddUsedFolderRefused(t *testing.T) {
 	if _, err := b.PlanAdd(ctx, ui.AddRequest{Path: "~/code/backend", Name: "other"}); err == nil || !strings.Contains(err.Error(), "already project backend's folder") {
 		t.Errorf("app: %v", err)
 	}
-	if _, err := (orchAdmin{b: b}).AddProject(ctx, wire.AddProjectParams{Path: "~/code/backend"}); err == nil || !strings.Contains(err.Error(), "already project backend's folder") {
+	if _, err := (orchAdmin{b: b}).AddAgent(ctx, wire.AddAgentParams{Path: "~/code/backend"}); err == nil || !strings.Contains(err.Error(), "already project backend's folder") {
 		t.Errorf("orchestrator/MCP: %v", err)
 	}
 }

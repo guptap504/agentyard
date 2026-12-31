@@ -1,6 +1,6 @@
 ---
 name: agentyard
-description: Manage agentyard, which runs coding agents each in its own sandbox with its own project and lets them send each other tasks. Use it when the user asks to see, start, stop or restart their agents, add or remove a project or an orchestrator, link agents, change an agent's settings, or have one of their agents do something and report back.
+description: Manage agentyard, which runs coding agents each in its own sandbox with its own project and lets them send each other tasks. Use it when the user asks to see, start, stop or restart their agents, add or remove a project, a scratch agent or an orchestrator, link agents, change an agent's settings, or have one of their agents do something and report back.
 ---
 
 # agentyard
@@ -9,7 +9,9 @@ agentyard runs one coding agent per project folder, each in its own sandbox
 (a microVM, gVisor or a container), on this computer or on machines linked
 over ssh. Agents send each other tasks. An **orchestrator** is an agent with
 no project of its own: it plans across the projects it coordinates and
-sends their agents tasks.
+sends their agents tasks. A **scratch agent** has no project either and
+manages no one: it works in a sandbox of its own, for a question or an
+experiment.
 
 You manage it with the `agentyard` command, as the user would in the app.
 Every command starts the daemon if it isn't running.
@@ -61,9 +63,11 @@ agentyard unpeer api web
 agentyard remove api                  # its agent stops; its VM and history are kept. Never touches the folder
 ```
 
-Orchestrators and most settings are easiest in the app (⌘K). In `mesh.yaml`
+Orchestrators, scratch agents and most settings are easiest in the app (⌘K)
+or with the MCP tools below. In `mesh.yaml`
 (`~/.agentyard/mesh.yaml`), an orchestrator is
-`orchestrator: { lead: { coordinates: [api, web] } }`.
+`orchestrator: { lead: { coordinates: [api, web] } }`, and a scratch agent is
+`scratch: { notes: {} }`.
 
 ## Be careful
 
@@ -80,7 +84,8 @@ Orchestrators and most settings are easiest in the app (⌘K). In `mesh.yaml`
 
 `agentyard mcp` is an MCP server on stdio with the same operations as tools
 (`agentyard_status`, `agentyard_send_task`, `agentyard_get_task`,
-`agentyard_start` and the rest), plus `agentyard_read_tab`,
-`agentyard_open_tab` and `agentyard_close_tab` for an agent's tabs. For
-Claude Code:
+`agentyard_start` and the rest), and more: `agentyard_add_agent` for every
+kind of agent, `agentyard_inspect` to see how one is doing,
+`agentyard_set_settings`, an agent's tabs and ports, what
+agents published, and machines and versions. For Claude Code:
 `claude mcp add agentyard -- agentyard mcp`.

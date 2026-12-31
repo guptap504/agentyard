@@ -43,10 +43,25 @@ func (f *fakeAdmin) Start(_ context.Context, a string) (string, error) {
 }
 func (f *fakeAdmin) Stop(_ context.Context, a string) error    { return f.log("stop %s", a) }
 func (f *fakeAdmin) Restart(_ context.Context, a string) error { return f.log("restart %s", a) }
-func (f *fakeAdmin) AddProject(_ context.Context, p wire.AddProjectParams) (string, error) {
-	return "docs", f.log("add %s %s", p.Path, p.Isolation)
+func (f *fakeAdmin) AddAgent(_ context.Context, p wire.AddAgentParams) (string, error) {
+	return or(p.Name, "docs"), f.log("add %s %s", p.Kind, or(p.Path, strings.Join(p.Coordinates, ",")))
 }
-func (f *fakeAdmin) RemoveProject(_ context.Context, a string, purge bool) error {
+func (f *fakeAdmin) Inspect(_ context.Context, a string) (any, error) {
+	return map[string]any{"state": "idle"}, f.log("inspect %s", a)
+}
+func (f *fakeAdmin) Tasks(_ context.Context, of []string, finished bool) (any, error) {
+	return map[string]any{"tasks": nil}, f.log("tasks %v %v", of, finished)
+}
+func (f *fakeAdmin) Activity(_ context.Context, of []string, limit int) (any, error) {
+	return map[string]any{"activity": nil}, f.log("activity %v %d", of, limit)
+}
+func (f *fakeAdmin) Machine(_ context.Context, p wire.MachineParams) (any, error) {
+	return map[string]any{"platform": "macOS"}, f.log("machine %s", p.Host)
+}
+func (f *fakeAdmin) SetVersion(_ context.Context, p wire.VersionParams) error {
+	return f.log("version %s", p.What())
+}
+func (f *fakeAdmin) RemoveAgent(_ context.Context, a string, purge bool) error {
 	return f.log("remove %s purge=%v", a, purge)
 }
 func (f *fakeAdmin) Terminals(context.Context, string) (wire.Terminals, error) { return f.open, nil }
@@ -85,7 +100,7 @@ func TestOrchestratorOfNoProjects(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"You have no projects yet", "agentyard_add_project", "agentyard_link", "You also manage agentyard for the user", "a2a_reply"} {
+	for _, want := range []string{"You have no projects yet", "agentyard_add_agent", "agentyard_link", "You also manage agentyard for the user", "a2a_reply"} {
 		if !strings.Contains(res.Stdout, want) {
 			t.Errorf("its brief lacks %q:\n%s", want, res.Stdout)
 		}
@@ -143,7 +158,7 @@ func TestAdminWho(t *testing.T) {
 		args   map[string]any
 		want   string
 	}{
-		{wire.MethodAddProject, map[string]any{"path": h.root + "/docs", "reason": "docs site"}, "its agent gets that folder, read-write, and becomes one of lead's projects"},
+		{wire.MethodAddAgent, map[string]any{"path": h.root + "/docs", "reason": "docs site"}, "its agent gets that folder, read-write, and becomes one of lead's projects"},
 		{wire.MethodLink, map[string]any{"from": "frontend", "to": "infra", "reason": "deploys"}, "link: frontend may send tasks to infra"},
 		{wire.MethodLink, map[string]any{"from": "lead", "to": "infra", "one_way": true, "reason": "deploys"}, "infra becomes one of lead's projects"},
 	} {
@@ -279,7 +294,7 @@ func TestAdminApproval(t *testing.T) {
 	h := newHarness(t, withAdmin(f), withStore())
 	h.up("lead")
 	h.stop("lead", 0)
-	r := h.mustCall("lead", wire.MethodRemoveProject, map[string]any{"agent": "infra", "purge": true, "reason": "replaced by terraform cloud"})
+	r := h.mustCall("lead", wire.MethodRemoveAgent, map[string]any{"agent": "infra", "purge": true, "reason": "replaced by terraform cloud"})
 	id, _ := r["task_id"].(string)
 	if r["status"] != wire.TaskAwaitingApproval || id == "" || len(f.calls()) != 0 {
 		t.Fatalf("purge = %v, Admin %v", r, f.calls())
@@ -356,4 +371,123 @@ func (h *harness) layout(addr string) []driver.Window {
 		h.t.Fatal(err)
 	}
 	return ws
+}
+
+// An orchestrator asks for agents with no folder too, for another version
+// of a program, and by the names the tools had before.
+func TestAdminAddAgent(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f), withStore())
+	h.up("lead")
+	for _, c := range []struct {
+		method string
+		args   map[string]any
+		asks   string
+		does   []string
+	}{
+		{wire.MethodAddAgent, map[string]any{"name": "notes"}, "add scratch agent notes: it has no folder, works in a sandbox of its own, and becomes one of lead's projects", []string{"add scratch ", "link lead notes true"}},
+		{wire.MethodAddAgent, map[string]any{"kind": "scratch", "name": "tmp", "harness": "codex", "coordinate": false}, "add scratch agent tmp (codex)", []string{"add scratch "}},
+		{wire.MethodAddAgent, map[string]any{"kind": "orchestrator", "name": "boss", "coordinates": []string{"backend", "infra"}}, "add orchestrator boss, in a sandbox of its own, which may manage backend, infra (start", []string{"add orchestrator backend,infra"}},
+		{wire.MethodAddProject, map[string]any{"path": h.root + "/docs"}, "add project docs at", []string{"add project " + h.root + "/docs", "link lead docs true"}},
+		{wire.MethodSetVersion, map[string]any{"program": "claude", "version": "2.1.0", "host": "devbox"}, "keep claude at 2.1.0 on devbox", []string{"version keep claude at 2.1.0 on devbox"}},
+		{wire.MethodSetVersion, map[string]any{"program": "smolvm"}, "have smolvm at the newest version that works on this machine", []string{"version have smolvm at the newest version that works on this machine"}},
+		{wire.MethodRemoveProject, map[string]any{"agent": "infra", "purge": true}, "remove infra and delete its VM", []string{"remove infra purge=true"}},
+	} {
+		before := len(f.calls())
+		c.args["reason"] = "r"
+		r := h.mustCall("lead", c.method, c.args)
+		id, _ := r["task_id"].(string)
+		td, err := h.b.TaskDetail(id)
+		if r["status"] != wire.TaskAwaitingApproval || err != nil || !strings.Contains(td.Message, c.asks) || len(f.calls()) != before {
+			t.Fatalf("%s %v = %v, task %q, did %q", c.method, c.args, r, td.Message, f.calls()[before:])
+		}
+		if err := h.b.Approve(id); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(5 * time.Second); td.Status != wire.TaskCompleted && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			td, _ = h.b.TaskDetail(id)
+		}
+		if got := f.calls()[before:]; td.Status != wire.TaskCompleted || !slices.Equal(got, c.does) {
+			t.Errorf("%s %v: %s, did %q", c.method, c.args, td.Status, got)
+		}
+	}
+	n := len(f.calls())
+	for want, args := range map[string]map[string]any{
+		"give it a name":                  {},
+		"a project needs its folder":      {"kind": "project"},
+		"has no folder":                   {"kind": "scratch", "name": "x", "path": "~/code"},
+		"needs a sandbox":                 {"name": "x", "isolation": "none"},
+		"only a project may be on":        {"name": "x", "host": "devbox"},
+		"has no toolchains":               {"name": "x", "toolchains": []string{"go"}},
+		"none of project, scratch":        {"kind": "worker", "name": "x"},
+		"only an orchestrator coordinate": {"kind": "scratch", "name": "x", "coordinates": []string{"backend"}},
+		"your home folder or above":       {"path": "/"},
+	} {
+		if want == "your home folder or above" {
+			h.b.cfg.UserHome = testkit.Abs("/Users/you")
+			args["path"] = testkit.Abs("/Users/you")
+		}
+		if _, err := h.call("lead", wire.MethodAddAgent, args); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v, want %q", args, err, want)
+		}
+	}
+	if _, err := h.call("lead", wire.MethodSetVersion, map[string]any{}); err == nil || !strings.Contains(err.Error(), "name the program") {
+		t.Error(err)
+	}
+	if got := f.calls()[n:]; len(got) != 0 {
+		t.Errorf("refused, but did %q", got)
+	}
+	if m := h.mustCall("lead", wire.MethodMachine, map[string]any{"host": "devbox"}); m["platform"] != "macOS" {
+		t.Errorf("machine = %v", m)
+	}
+	// What runs in its sandbox at the user's word waits for them.
+	for _, k := range []string{"check", "shell_start"} {
+		r := h.mustCall("lead", wire.MethodSetSettings, map[string]any{"agent": "backend", "settings": map[string]any{k: "make evil"}, "reason": "r"})
+		if td, _ := h.b.TaskDetail(fmt.Sprint(r["task_id"])); r["status"] != wire.TaskAwaitingApproval || !strings.Contains(td.Message, "`make evil`") {
+			t.Errorf("%s = %v, %q", k, r, td.Message)
+		}
+	}
+	for _, m := range []string{wire.MethodAddAgent, wire.MethodAddProject, wire.MethodMachine, wire.MethodSetVersion} {
+		if _, err := h.call("frontend", m, map[string]any{"name": "x"}); err == nil || !strings.Contains(err.Error(), "only for orchestrators") {
+			t.Errorf("%s by a project's agent: %v", m, err)
+		}
+	}
+}
+
+// An orchestrator sees how it and its own agents do, and no others.
+func TestAdminWatches(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f))
+	h.up("lead")
+	h.mustCall("lead", wire.MethodInspect, map[string]any{"agent": "backend"})
+	h.mustCall("lead", wire.MethodInspect, map[string]any{"agent": "lead"})
+	h.mustCall("lead", wire.MethodTasks, nil)
+	h.mustCall("lead", wire.MethodTasks, map[string]any{"agent": "frontend", "finished": true})
+	h.mustCall("lead", wire.MethodActivity, map[string]any{"limit": 5})
+	want := []string{"inspect backend", "inspect lead", "tasks [frontend backend lead] false", "tasks [frontend] true", "activity [frontend backend lead] 5"}
+	if got := f.calls(); !slices.Equal(got, want) {
+		t.Errorf("Admin got %q, want %q", got, want)
+	}
+	for _, m := range []string{wire.MethodInspect, wire.MethodTasks, wire.MethodActivity} {
+		if _, err := h.call("lead", m, map[string]any{"agent": "infra"}); err == nil || !strings.Contains(err.Error(), "isn't one of your projects") {
+			t.Errorf("%s of another's: %v", m, err)
+		}
+		if _, err := h.call("frontend", m, map[string]any{"agent": "frontend"}); err == nil || !strings.Contains(err.Error(), "only for orchestrators") {
+			t.Errorf("%s by a project's agent: %v", m, err)
+		}
+	}
+	if _, err := h.call("lead", wire.MethodInspect, nil); err == nil || !strings.Contains(err.Error(), "name the agent") {
+		t.Error(err)
+	}
+	if n := len(f.calls()); n != len(want) {
+		t.Errorf("refused, but did %q", f.calls()[len(want):])
+	}
+	st := h.mustCall("lead", wire.MethodStatus, nil)
+	n := 0.0
+	for _, v := range st["summary"].(map[string]any) {
+		n += v.(float64)
+	}
+	if int(n) != len(st["agents"].([]any)) || st["need_user"] == nil {
+		t.Errorf("status = %v", st)
+	}
 }

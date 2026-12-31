@@ -31,7 +31,7 @@ func TestOrchAdminSettings(t *testing.T) {
 		`{"modle":"opus"}`:           "modle isn't a setting",
 		`{"auth":"login"}`:           "auth is the user's to change",
 		`{"approval_required":"no"}`: "approval_required is true, false or null",
-		`{"shell_start":"echo hi"}`:  "shell_start is the user's to change",
+		`{"mounts":[]}`:              "mounts is the user's to change",
 		`{"egress":"github.com"}`:    "wrong type",
 	} {
 		var m map[string]json.RawMessage
@@ -50,7 +50,7 @@ func TestOrchAdminSettings(t *testing.T) {
 	if err := o.SetSettings(ctx, "boss", map[string]json.RawMessage{"model": json.RawMessage(`"opus"`)}); err == nil || !strings.Contains(err.Error(), "only the user changes its settings") {
 		t.Errorf("an orchestrator's settings: %v", err)
 	}
-	// Nor makes a scratch agent one: no setting of that name.
+	// Nor makes a scratch agent one.
 	b := newUIBackend(f.env)
 	if err := b.AddOrchestrator(ctx, ui.OrchestratorRequest{Scratch: true, Name: "notes", Isolation: "none"}); err == nil || !strings.Contains(err.Error(), "needs a sandbox") {
 		t.Errorf("a scratch agent with no isolation: %v", err)
@@ -59,7 +59,7 @@ func TestOrchAdminSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, k := range []string{"scratch", "coordinates"} {
-		if err := o.SetSettings(ctx, "notes", map[string]json.RawMessage{k: json.RawMessage(`false`)}); err == nil || !strings.Contains(err.Error(), "isn't a setting") {
+		if err := o.SetSettings(ctx, "notes", map[string]json.RawMessage{k: json.RawMessage(`false`)}); err == nil || !strings.Contains(err.Error(), "the user's to change") {
 			t.Errorf("%s: %v", k, err)
 		}
 	}

@@ -139,7 +139,7 @@ func TestHostileScripts(t *testing.T) {
 			s := open(t, script(at, "write", c.body), Write)
 			began := time.Now()
 			got, err := use(s, "fake", "go", `{}`)
-			if d := time.Since(began); d > 20*time.Second {
+			if d := time.Since(began); d > maxTime {
 				t.Errorf("took %s", d)
 			}
 			if want, ok := strings.CutPrefix(c.want, "!"); ok {

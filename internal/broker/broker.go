@@ -273,7 +273,7 @@ type Broker struct {
 	gg *gitGuard
 	// asks: starts and restarts an agent asked for, by address, not yet
 	// begun (MarkAgentAsk). preOK: what the user approved of the repo
-	// spec with an orchestrator's agentyard_add_project, for the agent it
+	// spec with an orchestrator's agentyard_add_agent, for the agent it
 	// makes.
 	asks  map[string]int
 	preOK map[string][]string

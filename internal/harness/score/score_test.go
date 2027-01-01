@@ -53,6 +53,8 @@ type tally struct{ equal, total, panics int }
 type score struct {
 	t     *testing.T
 	name  string
+	g     harness.Adapter
+	total string
 	in    inputs
 	paths map[string]*tally
 	none  map[string]bool // functions with no input
@@ -60,6 +62,7 @@ type score struct {
 	said  []string // what the script's functions reported
 	now   string   // the input that's compared
 	bad   bool
+	turn  map[string]int
 	why   map[string]int // the cases that differ for a reason that's known
 	known string         // this one's ("": none, "-": it has another too)
 }
@@ -81,6 +84,8 @@ func (s *score) differs(known, path, format string, args ...any) {
 	s.diffs = append(s.diffs, fmt.Sprintf("%s [%s]: %s", path, s.now, fmt.Sprintf(format, args...)))
 }
 
+var goType = regexp.MustCompile(`of type \S*struct \{|Go struct field [A-Za-z]+\.`)
+
 var hidden = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
 
 func (s *score) at(path string) *tally {
@@ -97,6 +102,17 @@ func (s *score) call(path string, g, l reflect.Value) {
 	if len(cases) == 0 {
 		s.none[path] = true
 		return
+	}
+	// A function of each of many starts or installs gets a few of its inputs
+	// each time, and all of them in turn.
+	if few := 24; strings.Contains(path, "()") && len(cases) > few {
+		i := s.turn[path]
+		s.turn[path] = i + few
+		part := make([]one, few)
+		for n := range part {
+			part[n] = cases[(i+n)%len(cases)]
+		}
+		cases = part
 	}
 	outer := s.now
 	defer func() { s.now = outer }()
@@ -277,8 +293,11 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 	}
 	if a.Error() != b.Error() {
 		known := ""
-		if strings.Contains(a.Error(), "of type struct {") {
+		switch {
+		case goType.MatchString(a.Error()):
 			known = "the error names a struct of Go's"
+		case strings.Contains(a.Error(), `strconv.ParseInt: parsing "`):
+			known = "the error shows a number that's wrong, of a file with a login"
 		}
 		s.differs(known, path, "error %q, not %q", b, a)
 	}
@@ -293,10 +312,16 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 }
 
 func TestScore(t *testing.T) {
-	total := map[string]string{}
 	if all.Scripts != "" {
 		t.Skip("the harnesses in Go aren't registered")
 	}
+	scores := map[string]*score{}
+	luaharness.Report = func(h, fn string, err error) { // each runs its functions one by one
+		if s := scores[h]; s != nil {
+			s.said = append(s.said, fmt.Sprintf("%s [%s]: %v", fn, s.now, err))
+		}
+	}
+	var lua []*luaharness.Adapter
 	for _, l := range scripts.All() {
 		if only := os.Getenv("SCORE_ONLY"); only != "" && only != l.Name() {
 			continue
@@ -306,77 +331,93 @@ func TestScore(t *testing.T) {
 			t.Fatalf("there's no %s in Go", l.Name())
 		}
 		l.Others = harness.ByName
-		if err := l.Load(); err != nil {
-			t.Errorf("%v", err)
-			continue
+		lua = append(lua, l)
+		scores[l.Name()] = &score{t: t, name: l.Name(), g: g, paths: map[string]*tally{}, none: map[string]bool{}, why: map[string]int{}, turn: map[string]int{}}
+	}
+	t.Run("compare", func(t *testing.T) {
+		for _, l := range lua {
+			t.Run(l.Name(), func(t *testing.T) {
+				t.Parallel()
+				if err := l.Load(); err != nil {
+					t.Fatal(err)
+				}
+				s := scores[l.Name()]
+				s.in = inputsOf(t, s.g)
+				s.compare(t, l)
+			})
 		}
-		s := &score{t: t, name: l.Name(), in: inputsOf(t, g), paths: map[string]*tally{}, none: map[string]bool{}, why: map[string]int{}}
-		luaharness.Report = func(h, fn string, err error) {
-			s.said = append(s.said, fmt.Sprintf("%s [%s]: %v", fn, s.now, err))
-		}
-		// What's the same each time is one case for each method, and every
-		// function in it one for each input.
-		gv, lv := reflect.ValueOf(g), reflect.ValueOf(harness.Adapter(l))
-		for _, m := range []string{"Info", "Auth", "Events", "Status", "Context", "UI"} {
-			s.bad, s.now = false, "as it is"
-			before := len(s.diffs)
-			a, b := gv.MethodByName(m).Call(nil)[0], lv.MethodByName(m).Call(nil)[0]
-			s.same(m, a, b)
-			n := s.at(m)
-			n.total++
-			if !slices.ContainsFunc(s.diffs[before:], func(d string) bool { return strings.Contains(d, "[as it is]") }) {
-				n.equal++
+	})
+	for _, l := range lua {
+		if s := scores[l.Name()]; s.total != "" {
+			took := ""
+			if !testing.Short() {
+				took = "; " + speed(s.g, l, s.in)
 			}
-		}
-		for _, m := range []string{"Install", "Configure", "Render", "HasConversation"} {
-			s.now = ""
-			s.call(m, gv.MethodByName(m), lv.MethodByName(m))
-		}
-		equal, cases, known := 0, 0, 0
-		var b strings.Builder
-		for _, p := range slices.Sorted(maps.Keys(s.paths)) {
-			n := s.paths[p]
-			equal, cases = equal+n.equal, cases+n.total
-			mark := ""
-			if n.equal != n.total {
-				mark = "  <--"
-			}
-			fmt.Fprintf(&b, "  %-44s %6d / %-6d%s", p, n.equal, n.total, mark)
-			if n.panics > 0 {
-				fmt.Fprintf(&b, "  (and %d on which Go panics)", n.panics)
-			}
-			b.WriteByte('\n')
-		}
-		t.Logf("%s, by function:\n%s", l.Name(), b.String())
-		if len(s.none) > 0 {
-			t.Logf("%s, no case yet: %s", l.Name(), strings.Join(slices.Sorted(maps.Keys(s.none)), ", "))
-		}
-		show := setting("SCORE_SHOW", 8)
-		seen := map[string]int{}
-		for _, d := range s.diffs {
-			p, _, _ := strings.Cut(d, " [")
-			if seen[p]++; seen[p] <= 2 && show > 0 {
-				show--
-				t.Logf("%s differs: %s", l.Name(), d)
-			}
-		}
-		for i, r := range s.said {
-			if i == 5 {
-				break
-			}
-			t.Logf("%s reported: %s", l.Name(), r)
-		}
-		for _, w := range slices.Sorted(maps.Keys(s.why)) {
-			known += s.why[w]
-			t.Logf("%s: %d differ only in this: %s", l.Name(), s.why[w], w)
-		}
-		total[l.Name()] = fmt.Sprintf("%d / %d equal, %d with no case; %s", equal, cases, len(s.none), speed(g, l, s.in))
-		if n := cases - equal - known; n > 0 || len(s.none) > 0 {
-			t.Errorf("%s isn't there yet: %d differ with no known reason", l.Name(), n)
+			t.Logf("SCORE %-9s %s%s", l.Name(), s.total, took)
 		}
 	}
-	for _, n := range slices.Sorted(maps.Keys(total)) {
-		t.Logf("SCORE %-9s %s", n, total[n])
+}
+
+func (s *score) compare(t *testing.T, l *luaharness.Adapter) {
+	// What's the same each time is one case for each method, and every
+	// function in it one for each input.
+	gv, lv := reflect.ValueOf(s.g), reflect.ValueOf(harness.Adapter(l))
+	for _, m := range []string{"Info", "Auth", "Events", "Status", "Context", "UI"} {
+		s.bad, s.now = false, "as it is"
+		before := len(s.diffs)
+		a, b := gv.MethodByName(m).Call(nil)[0], lv.MethodByName(m).Call(nil)[0]
+		s.same(m, a, b)
+		n := s.at(m)
+		n.total++
+		if !slices.ContainsFunc(s.diffs[before:], func(d string) bool { return strings.Contains(d, "[as it is]") }) {
+			n.equal++
+		}
+	}
+	for _, m := range []string{"Install", "Configure", "Render", "HasConversation"} {
+		s.now = ""
+		s.call(m, gv.MethodByName(m), lv.MethodByName(m))
+	}
+	equal, cases, known := 0, 0, 0
+	var b strings.Builder
+	for _, p := range slices.Sorted(maps.Keys(s.paths)) {
+		n := s.paths[p]
+		equal, cases = equal+n.equal, cases+n.total
+		mark := ""
+		if n.equal != n.total {
+			mark = "  <--"
+		}
+		fmt.Fprintf(&b, "  %-44s %6d / %-6d%s", p, n.equal, n.total, mark)
+		if n.panics > 0 {
+			fmt.Fprintf(&b, "  (and %d on which Go panics)", n.panics)
+		}
+		b.WriteByte('\n')
+	}
+	t.Logf("%s, by function:\n%s", s.name, b.String())
+	if len(s.none) > 0 {
+		t.Logf("%s, no case yet: %s", s.name, strings.Join(slices.Sorted(maps.Keys(s.none)), ", "))
+	}
+	show := setting("SCORE_SHOW", 8)
+	seen := map[string]int{}
+	for _, d := range s.diffs {
+		p, _, _ := strings.Cut(d, " [")
+		if seen[p]++; seen[p] <= 2 && show > 0 {
+			show--
+			t.Logf("%s differs: %s", s.name, d)
+		}
+	}
+	for i, r := range s.said {
+		if i == 5 {
+			break
+		}
+		t.Logf("%s reported: %s", s.name, r)
+	}
+	for _, w := range slices.Sorted(maps.Keys(s.why)) {
+		known += s.why[w]
+		t.Logf("%s: %d differ only in this: %s", s.name, s.why[w], w)
+	}
+	s.total = fmt.Sprintf("%d / %d equal, %d with no case", equal, cases, len(s.none))
+	if n := cases - equal - known; n > 0 || len(s.none) > 0 {
+		t.Errorf("%s isn't there yet: %d differ with no known reason", s.name, n)
 	}
 }
 

@@ -41,10 +41,12 @@ func setting(name string, or int) int {
 type one struct {
 	name string
 	args func() (args []any, after func() any)
+	// known is why it differs, when that's told in docs/harness-lua.md.
+	known string
 }
 
 func given(name string, args ...any) one {
-	return one{name, func() ([]any, func() any) { return args, nil }}
+	return one{name: name, args: func() ([]any, func() any) { return args, nil }}
 }
 
 // tally is what there is to say of one function or method.
@@ -84,7 +86,7 @@ func (s *score) differs(known, path, format string, args ...any) {
 	s.diffs = append(s.diffs, fmt.Sprintf("%s [%s]: %s", path, s.now, fmt.Sprintf(format, args...)))
 }
 
-var goType = regexp.MustCompile(`of type \S*struct \{|Go struct field [A-Za-z]+\.`)
+var goType = regexp.MustCompile(`of type \S*struct \{|of type [a-z]+\.[a-z]|Go struct field [A-Za-z]+\.`)
 
 var hidden = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
 
@@ -157,6 +159,8 @@ func (s *score) call(path string, g, l reflect.Value) {
 		}
 		if !s.bad {
 			n.equal++
+		} else if c.known != "" {
+			s.why[c.known]++
 		} else if s.known != "" && s.known != "-" {
 			s.why[s.known]++
 		}
@@ -295,7 +299,7 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 		known := ""
 		switch {
 		case goType.MatchString(a.Error()):
-			known = "the error names a struct of Go's"
+			known = "the error names a type of Go's"
 		case strings.Contains(a.Error(), `strconv.ParseInt: parsing "`):
 			known = "the error shows a number that's wrong, of a file with a login"
 		}
@@ -332,6 +336,7 @@ func TestScore(t *testing.T) {
 			t.Fatalf("there's no %s in Go", l.Name())
 		}
 		l.Others = harness.ByName
+		l.Client = madeUpService // never the network
 		lua = append(lua, l)
 		scores[l.Name()] = &score{t: t, name: l.Name(), g: g, paths: map[string]*tally{}, none: map[string]bool{}, why: map[string]int{}, turn: map[string]int{}}
 	}

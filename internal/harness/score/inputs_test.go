@@ -54,6 +54,8 @@ type fixture struct {
 	mcp      []string            // a project's file of servers
 	urls     []string
 	hook     [2]string // one that's common
+	// more are the inputs of functions that only some harnesses have.
+	more map[string]func(inputs) []one
 }
 
 type host struct {
@@ -141,6 +143,9 @@ func (in inputs) make(path string) []one {
 	ctx := context.Background()
 	var out []one
 	add := func(o ...one) { out = append(out, o...) }
+	if more := f.more[path]; more != nil {
+		return more(in)
+	}
 	switch path {
 	case "Info.Newest":
 		pages := f.pages
@@ -261,7 +266,7 @@ func (in inputs) make(path string) []one {
 		}
 	case "Auth.Host.Find", "Auth.Host.SignIn":
 		for _, h := range in.hosts() {
-			add(one{h.String(), func() ([]any, func() any) {
+			add(one{name: h.String(), args: func() ([]any, func() any) {
 				fake := h.fake()
 				args := []any{ctx, harness.HostEnv(fake)}
 				if path == "Auth.Host.SignIn" {
@@ -548,7 +553,7 @@ func (in inputs) renders(relogin bool) []one {
 			}
 			return slices.Clone(logins), nil
 		}
-		out = append(out, one{fmt.Sprintf("%d: auth=%s creds=%d ph=%q meta=%+v logins=%+v fault=%q home=%.600q input=%s", i, ri.AuthMode, ri.Credentials, ph, meta, logins, fault, fmt.Sprint(home), tell(c)), func() ([]any, func() any) {
+		out = append(out, one{name: fmt.Sprintf("%d: auth=%s creds=%d ph=%q meta=%+v logins=%+v fault=%q home=%.600q input=%s", i, ri.AuthMode, ri.Credentials, ph, meta, logins, fault, fmt.Sprint(home), tell(c)), args: func() ([]any, func() any) {
 			d := &memDir{files: maps.Clone(home), fault: fault}
 			after := func() any { return d.String() }
 			if relogin {

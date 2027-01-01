@@ -1,0 +1,159 @@
+package copilot
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"path/filepath"
+	"slices"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	"github.com/guptap504/agentyard/internal/harness/scripts"
+)
+
+var lua = func() *luaharness.Adapter {
+	all := scripts.All()
+	a := all[slices.IndexFunc(all, func(a *luaharness.Adapter) bool { return a.Name() == Name })]
+	a.Others = harness.ByName
+	a.Client = &http.Client{Transport: mocked(func() *http.Client { return LookupClient })}
+	return a
+}()
+
+func init() { harness.Register(Adapter{}) }
+
+// Adapter asks the script.
+type Adapter struct{}
+
+func (Adapter) Info() harness.Info                                       { return lua.Info() }
+func (Adapter) Install(in harness.InstallInput) (harness.Install, error) { return lua.Install(in) }
+func (Adapter) Configure(in harness.Input) (harness.Config, error)       { return lua.Configure(in) }
+func (Adapter) Render(d harness.Dir, f []harness.File, in harness.RenderInput) error {
+	return lua.Render(d, f, in)
+}
+func (Adapter) HasConversation(state, workdir string) bool {
+	return lua.HasConversation(state, workdir)
+}
+func (Adapter) Events() harness.Events   { return lua.Events() }
+func (Adapter) Status() harness.Status   { return lua.Status() }
+func (Adapter) Context() harness.Context { return lua.Context() }
+func (Adapter) UI() harness.UI           { return lua.UI() }
+
+func (Adapter) Auth() harness.Auth {
+	a := lua.Auth()
+	for _, list := range []*[]harness.Answer{&a.Answers, &a.GuestAnswers} {
+		*list = slices.Clone(*list)
+		for i := range *list {
+			(*list)[i].Serve = atMock((*list)[i].Serve)
+		}
+	}
+	return a
+}
+
+// GitHubURL is where a test has GitHub: the script always asks
+// https://api.github.com, and its requests are taken there on the way.
+var (
+	GitHubURL    = "https://" + GitHubAPI
+	LookupClient = http.DefaultClient
+)
+
+type serveFunc = func(http.ResponseWriter, *http.Request, []byte, *http.Client)
+
+func atMock(serve serveFunc) serveFunc {
+	return func(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {
+		serve(w, r, secret, &http.Client{Transport: mocked(func() *http.Client { return client })})
+	}
+}
+
+type mocked func() *http.Client
+
+func (m mocked) RoundTrip(r *http.Request) (*http.Response, error) {
+	to, err := url.Parse(GitHubURL)
+	if err != nil {
+		return nil, err
+	}
+	if r.URL.Host == GitHubAPI && to.Host != GitHubAPI {
+		r = r.Clone(r.Context())
+		r.URL.Scheme, r.URL.Host, r.Host = to.Scheme, to.Host, to.Host
+	}
+	t := m().Transport
+	if t == nil {
+		t = http.DefaultTransport
+	}
+	return t.RoundTrip(r)
+}
+
+// What the tests call things.
+const (
+	Name               = "copilot"
+	GuestHome          = "/state/copilot"
+	ConfigEnv          = "COPILOT_HOME"
+	CacheEnv           = "COPILOT_CACHE_HOME"
+	Settings           = "settings.json"
+	ConfigJSON         = "config.json"
+	HooksFile          = "hooks/agentyard.json"
+	MCPFile            = "mcp-config.json"
+	InstructionsFile   = "copilot-instructions.md"
+	InstructionsHeader = "<!-- agentyard: rendered from the agent spec's instructions at every start; edits here are overwritten -->\n"
+	APIIndividual      = "api.individual.githubcopilot.com"
+	DefaultEndpoint    = "https://" + APIIndividual
+	GitHubAPI          = "api.github.com"
+	GHHost             = "copilot.agentyard.invalid"
+	AnswerHost         = "api." + GHHost
+	GHHostEnv          = "COPILOT_GH_HOST"
+	APIURLEnv          = "COPILOT_DEBUG_GITHUB_API_URL"
+	TokenEnv           = "COPILOT_GITHUB_TOKEN"
+	VMToken            = "gho_smphagentyard0placeholder0swapped0on0egress"
+	EnvLoginFile       = "AGENTYARD_COPILOT_LOGIN_FILE"
+)
+
+var (
+	Version    = lua.Info().Version
+	HookEvents = lua.Events().Hooks
+	APIHosts   = slices.DeleteFunc(slices.Clone(lua.Auth().SwapHosts), func(h string) bool { return h == AnswerHost })
+)
+
+func ConfigDir(stateDir string) string { return filepath.Join(stateDir, "copilot") }
+
+func HostCache(version string) string {
+	return filepath.Join(harness.InstallDir(Name, version), "cache")
+}
+
+// The functions of the adapter the tests call themselves, by the way the rest
+// of agentyard reaches them.
+
+func Build(version, platform string) (harness.Artifact, bool) {
+	a, ok := lua.Info().Artifacts[version][platform]
+	return a, ok
+}
+
+func ParseLogin(b []byte) (harness.Login, error) { return lua.Auth().Host.Parse(b) }
+
+func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
+	return lua.Auth().Host.Find(ctx, h)
+}
+
+func AuthMode(in harness.AuthInput, stateDir string) (mode, note string) {
+	return lua.Auth().Pick(in, stateDir)
+}
+
+func Lookup(ctx context.Context, token string) (harness.LoginMeta, error) {
+	return lua.Auth().Host.Lookup(ctx, token)
+}
+
+func ServeGitHub(w http.ResponseWriter, r *http.Request, secret []byte, client *http.Client) {
+	Adapter{}.Auth().Answers[0].Serve(w, r, secret, client)
+}
+
+func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
+	return lua.Events().Translate(event, raw)
+}
+
+func Reply(event, brief, instructions string) string {
+	return lua.Events().Reply(event, brief, instructions)
+}
+
+func Brief(t string) string { return lua.Context().Brief(t) }
+
+func Tool(name, d string, schema []byte) (string, []byte) { return lua.Context().Tools(name, d, schema) }

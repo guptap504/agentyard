@@ -140,6 +140,14 @@ func At(name, script string) (Adapter, bool) {
 	return a, ok
 }
 
+// Forget drops what At keeps of one script, as a process that's started now has
+// it.
+func Forget(name, script string) {
+	mu.Lock()
+	defer mu.Unlock()
+	delete(past, [2]string{name, script})
+}
+
 // SetPast is how At reads a script that isn't in use.
 func SetPast(get func(name, script string) (Adapter, bool)) {
 	mu.Lock()

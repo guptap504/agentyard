@@ -310,6 +310,9 @@ type Config struct {
 	// TryWith tries a harness's program with a plugin that isn't the one in
 	// use, by its version (nil: plugins are only checked).
 	TryWith func(ctx context.Context, name, bin, plugin string) (Result, error)
+	// InstallWith is Install of a harness as such a plugin does it (nil:
+	// Install).
+	InstallWith func(ctx context.Context, rep *progress.Reporter, name, version, plugin string) (string, error)
 	// Hold is why name can't be tried now ("": it can).
 	Hold func(name string) string
 	// Changed: what agents use of a harness is another version. Shown: what
@@ -527,7 +530,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		return
 	}
 	if held, ok := errors.AsType[*plugins.Held](err); ok {
-		m.change(name, func(r *record) { r.Looked, r.Next, r.Note = now, now.Add(in.every()), held.Why })
+		m.change(name, func(r *record) { r.Looked, r.Next, r.Note, r.Failed = now, now.Add(in.every()), held.Why, nil })
 		return
 	}
 	if err != nil {

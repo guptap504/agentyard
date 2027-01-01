@@ -340,7 +340,13 @@ func InstallVersion(ctx context.Context, o Options, rep *progress.Reporter, name
 	if !ok {
 		return "", fmt.Errorf("no harness %s", name)
 	}
-	name = a.Info().Name
+	return InstallVersionOf(ctx, o, rep, a, version)
+}
+
+// InstallVersionOf is InstallVersion as a does it, which may be a plugin that
+// isn't in use.
+func InstallVersionOf(ctx context.Context, o Options, rep *progress.Reporter, a harness.Adapter, version string) (string, error) {
+	name := a.Info().Name
 	done, err := oneInstall(ctx, o.Home, name)
 	if err != nil {
 		return "", err

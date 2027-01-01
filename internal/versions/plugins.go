@@ -184,6 +184,13 @@ func (m *Manager) both(ctx context.Context, q *ask, t Tool, rel harness.Release,
 	if !ok || m.c.TryWith == nil {
 		return o, orel, res, false, nil
 	}
+	if t.Of != "" { // what there is of its program, and how to get that, is the new plugin's to say
+		a, known := harness.At(t.Of, rel.Version)
+		if !known || harness.ScriptOf(a) != rel.Version || a.Info().Newest == nil {
+			return o, orel, res, false, nil
+		}
+		o = toolOf(a)
+	}
 	if orel, err = o.Newest(ctx, m.c.Fetch); err == nil {
 		err = o.check(orel)
 	}
@@ -193,7 +200,13 @@ func (m *Manager) both(ctx context.Context, q *ask, t Tool, rel harness.Release,
 	if err != nil || kept || !harness.Older(o.inUse(), orel.Version) {
 		return o, orel, res, false, nil // what it's tried with isn't what's wrong with it
 	}
-	obin, err := m.install(ctx, q.report(), o, orel.Version)
+	var obin string
+	if t.Of != "" && m.c.InstallWith != nil {
+		harness.Know(o.Name, orel)
+		obin, err = m.c.InstallWith(ctx, q.report(), o.Name, orel.Version, rel.Version)
+	} else {
+		obin, err = m.install(ctx, q.report(), o, orel.Version)
+	}
 	if err != nil {
 		return o, orel, res, false, nil
 	}

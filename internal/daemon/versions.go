@@ -130,6 +130,13 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			return setup.InstallVersion(ctx, so, rep, name, version)
 		},
+		InstallWith: func(ctx context.Context, rep *progress.Reporter, name, version, plugin string) (string, error) {
+			a, ok := harness.At(name, plugin)
+			if !ok {
+				return "", fmt.Errorf("no harness %s", name)
+			}
+			return setup.InstallVersionOf(ctx, so, rep, a, version)
+		},
 		TryWith: func(ctx context.Context, name, bin, plugin string) (versions.Result, error) {
 			a, _ := harness.At(name, plugin)
 			return d.tryHarness(ctx, name, bin, a)

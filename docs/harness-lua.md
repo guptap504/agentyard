@@ -25,6 +25,8 @@ SCORE_TESTS=on go test ./internal/harness/score -run TestAdapterTests -v
 
 Of agy's 15 and of Claude's 19 pass all; the live ones (2 and 3) skip themselves, as with the adapters in Go.
 
+Both scripts have also run for real, without isolation and with the login this computer has: agentyard installed the harness, started it, and it answered one message with agentyard's own tool. For Claude, its question about auto mode was turned off by hand for that test; agentyard leaves that one to the user.
+
 ## Log
 
 | Step | agy | claude | opencode | What changed |
@@ -48,6 +50,8 @@ Tried and dropped:
 3. A text that looks like a token in a field that's shown, such as an e-mail address, is left out.
 
 They count as unequal in the score, each with its reason. A difference for any other reason makes it fail.
+
+A script's function that can't return an error, such as a status, gives nothing when it fails; the daemon's log says why ("the plugin of … failed").
 
 Two parts of the interface can't be in a script yet, as neither harness here has them: `Answer.Serve` and `HostLogin.Lookup`. A script that gives one is refused with "a script can't be asked that yet".
 

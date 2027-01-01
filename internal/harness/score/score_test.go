@@ -86,7 +86,7 @@ func (s *score) differs(known, path, format string, args ...any) {
 	s.diffs = append(s.diffs, fmt.Sprintf("%s [%s]: %s", path, s.now, fmt.Sprintf(format, args...)))
 }
 
-var goType = regexp.MustCompile(`of type \S*struct \{|of type [a-z]+\.[a-z]|Go struct field [A-Za-z]+\.`)
+var goType = regexp.MustCompile(`of type \S*struct \{|of type [][*]*[a-z]+\.[a-z]|Go struct field [A-Za-z]+\.`)
 
 var hidden = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
 

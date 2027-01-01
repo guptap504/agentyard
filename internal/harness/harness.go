@@ -1,16 +1,15 @@
-// Package harness is the one interface every coding-agent harness
-// (Claude Code, agy, and later Codex, opencode, Copilot CLI, pi) sits
+// Package harness is the one interface every coding-agent harness sits
 // behind (PLAN.md §2.2), the neutral types it speaks, and the registry.
 //
-// Nothing outside an adapter package (internal/harness/<name>) names a
+// Nothing outside a harness's script (internal/harness/scripts) names a
 // harness: spec, creds, the broker, the state machine, the screen reader,
 // the CLI and the app ask the registry. An adapter gets neutral inputs and
 // returns plain data, so it never sees agentyard's spec, plan or drivers;
 // this package imports only the standard library, so every package that
 // uses it can.
 //
-// Adapters register themselves in init(); internal/harness/all imports
-// them all, and whoever needs the registry populated imports that.
+// internal/harness/all registers them, and whoever needs the registry
+// populated imports that.
 package harness
 
 import (

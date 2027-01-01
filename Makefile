@@ -114,8 +114,8 @@ it: guest
 	AGENTYARD_IT=1 go test -count=1 -v -run IT ./internal/guest
 
 # Scenario 1 end to end, for real: two agents (haiku), a throwaway Rex server
-# and AGENTYARD_HOME=/tmp/e2e-sm. Uses your Claude subscription (~25 turns a
-# run). E2E_RUNS=3 by default; logs in e2e/logs/.
+# and AGENTYARD_HOME=/tmp/e2e-sm. Uses your own login's plan (~25 turns a run).
+# E2E_RUNS=3 by default; logs in e2e/logs/.
 E2E_RUNS ?= 3
 e2e: host guest
 	e2e/setup.sh && e2e/series.sh run $(E2E_RUNS)

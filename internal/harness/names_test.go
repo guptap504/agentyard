@@ -1,74 +1,71 @@
 package harness_test
 
 import (
+	"cmp"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all"
 )
 
-// allow are the parts of string literals outside the adapters that may
-// name a harness token, by file (slash-separated, from the repo root),
-// because they aren't a harness choice ("*": the whole file). Keep it tiny.
+// allow are what may name a harness outside its script, by file or folder
+// (slash-separated, from the repo root), with the reason. Keep it tiny.
 var allow = map[string][]string{
-	// Where `agentyard skills install` puts agentyard's skill for each
-	// coding agent the user has, agentyard's harness or not: Claude
-	// Code's and Gemini CLI's own skill folders.
-	"internal/cli/skills.go": {"*"},
-	// How to add agentyard's MCP server to the user's own Claude Code (an
-	// MCP client, not an agent agentyard runs).
-	"internal/cli/mcpserve.go": {"claude mcp add agentyard -- agentyard mcp"},
-	// Where a user of a connector signs in with Google, whose address an
-	// adapter's login has too.
+	// A field of what goes between agentyards, which older ones read and
+	// write by this name.
+	"internal/control/control.go": {"claude_login"},
+	// Where a user of a connector signs in with Google, whose address a
+	// harness's login has too.
 	"internal/connectors/lua.go": {"https://oauth2.googleapis.com/token"},
-	// The test stand-in for the model APIs harnesses call: it speaks
-	// providers' wire formats (Google's Gemini API among them), not a
-	// choice of harness.
-	"internal/harness/mockmodel/mockmodel.go":   {"*"},
-	"internal/harness/mockmodel/front/front.go": {"*"}, // and plays their hosts
+	// The stand-in for model services speaks the protocol of Google's Gemini
+	// API, which a harness has in its folders' names.
+	"internal/harness/mockmodel/": {"gemini"},
 }
 
-// TestHarnessNamesStayInAdapters fails if any non-test Go file outside
-// internal/harness/<adapter>/ names something an adapter declares (Info.Tokens: its
-// name, binary, config variables, API hosts, …). Everything else asks
-// the registry. Import paths and struct tags (data formats) don't count.
-func TestHarnessNamesStayInAdapters(t *testing.T) {
-	var toks []string
+// TestHarnessNamesStayInScripts fails if Go code that isn't a test names a
+// harness: by its name, label, short name or binary, or by something else its
+// script says is its own (Info.Tokens: config variables, API hosts, …; the flags
+// of its command lines). That's for texts, comments, struct tags and the names of
+// things and files alike. Everything asks the registry, and a comment says what
+// some harness does, not which.
+func TestHarnessNamesStayInScripts(t *testing.T) {
+	var names, toks, flags []string
+	adapters := map[string]bool{}
 	for _, a := range harness.All() {
-		toks = append(toks, a.Info().Name, a.Info().Binary)
-		toks = append(toks, a.Info().Tokens...)
-		toks = append(toks, launchFlags(t, a)...)
+		in := a.Info()
+		adapters[in.Name] = true
+		names = append(names, in.Name, in.Label, in.Short, in.Binary)
+		toks = append(toks, in.Tokens...)
+		flags = append(flags, launchFlags(t, a)...)
 	}
-	re := tokenRE(toks)
+	toks = append(toks, names...)
+	text, comment, ident := tokenRE(slices.Concat(toks, flags)), tokenRE(toks), identRE(names)
 	root, err := filepath.Abs(filepath.Join("..", ".."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	adapters := map[string]bool{}
-	for _, a := range harness.All() {
-		adapters[a.Info().Name] = true
-	}
-	check := func(rel string, pos string, lit string) {
-		for _, ok := range allow[rel] {
-			if ok == "*" {
-				return
+	check := func(re *regexp.Regexp, rel, pos, what, s string) {
+		for at, oks := range allow {
+			if at == rel || strings.HasSuffix(at, "/") && strings.HasPrefix(rel, at) {
+				for _, ok := range oks {
+					s = regexp.MustCompile("(?i)"+regexp.QuoteMeta(ok)).ReplaceAllString(s, "")
+				}
 			}
-			lit = strings.ReplaceAll(lit, ok, "")
 		}
-		m := re.FindString(lit)
-		if m == "" {
-			return
+		if m := re.FindString(s); m != "" {
+			t.Errorf("%s: %s names %q: ask the harness registry, and have the script say what's missing (or for a comment, say what some harnesses do)", pos, what, strings.TrimSpace(m))
 		}
-		t.Errorf("%s: %q names %q: ask the harness registry (or add it to the adapter)", pos, lit, strings.Trim(m, " "))
 	}
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -85,41 +82,78 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 			case rel == "skeleton": // where the removed prototype was: e2e keeps its untracked fixture repos there
 				return filepath.SkipDir
 			}
-			if dir, ok := strings.CutPrefix(rel, "internal/harness/"); ok && (adapters[dir] || dir == "all") {
+			if dir, ok := strings.CutPrefix(rel, "internal/harness/"); ok && (adapters[dir] || dir == "score") {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		switch ext := filepath.Ext(path); {
-		case ext == ".go" && !strings.HasSuffix(path, "_test.go"):
-			fset := token.NewFileSet()
-			f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
-			if err != nil {
-				return err
+		if filepath.Ext(path) == ".md" && strings.HasPrefix(rel, "internal/") { // a text in the program, such as its skill
+			b, err := os.ReadFile(path)
+			check(text, rel, rel, "the text", string(b))
+			return err
+		}
+		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		check(ident, rel, rel, "the file", strings.TrimSuffix(d.Name(), ".go"))
+		fset := token.NewFileSet()
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution|parser.ParseComments)
+		if err != nil {
+			return err
+		}
+		at := func(n ast.Node) string { return fset.Position(n.Pos()).String() }
+		for _, g := range f.Comments {
+			for _, c := range g.List {
+				check(comment, rel, at(c), "a comment", c.Text)
 			}
-			skip := map[*ast.BasicLit]bool{}
-			ast.Inspect(f, func(n ast.Node) bool {
-				switch n := n.(type) {
-				case *ast.ImportSpec:
-					skip[n.Path] = true
-				case *ast.Field:
-					if n.Tag != nil {
-						skip[n.Tag] = true
-					}
-				case *ast.BasicLit:
-					if n.Kind == token.STRING && !skip[n] {
-						if s, err := strconv.Unquote(n.Value); err == nil {
-							check(rel, fset.Position(n.Pos()).String(), s)
-						}
+		}
+		skip := map[*ast.BasicLit]bool{}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.ImportSpec:
+				skip[n.Path] = true
+			case *ast.Field:
+				if n.Tag != nil {
+					skip[n.Tag] = true
+					check(ident, rel, at(n.Tag), "a struct tag", n.Tag.Value)
+				}
+			case *ast.Ident:
+				check(ident, rel, at(n), "the name "+n.Name, n.Name)
+			case *ast.BasicLit:
+				if n.Kind == token.STRING && !skip[n] {
+					if s, err := strconv.Unquote(n.Value); err == nil {
+						check(text, rel, at(n), strconv.Quote(s), s)
 					}
 				}
-				return true
-			})
-		}
+			}
+			return true
+		})
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The check finds what it's for, and no more.
+func TestWhatNamesAHarness(t *testing.T) {
+	names := []string{"longname", "Long Name", "ab", "abc"}
+	words, ident := tokenRE(append(names, ".longname", "LONG_HOME")), identRE(names)
+	for s, want := range map[string]bool{
+		"as Longname does": true, "longname's": true, "a Long Name of it": true, "~/.longname/x": true, "$LONG_HOME": true, "ab asks": true, "(ab)": true, "abc": true,
+		"Ab ovo": false, "cab": false, "longnames": false, "ABs": false, "abcd": false,
+	} {
+		if words.MatchString(s) != want {
+			t.Errorf("the text %q: %v", s, !want)
+		}
+	}
+	for s, want := range map[string]bool{
+		"LongnameLogin": true, "hasLongName": true, "long_name": true, "isAbc": true, "abc": true, "AbcLogin": true, "json:\"abc_login\"": true,
+		"ab": false, "fabcd": false, "Abcissa": false, "math": false,
+	} {
+		if ident.MatchString(s) != want {
+			t.Errorf("the name %q: %v", s, !want)
+		}
 	}
 }
 
@@ -128,7 +162,7 @@ func TestHarnessNamesStayInAdapters(t *testing.T) {
 var genericFlags = map[string]bool{"-i": true, "--model": true, "--settings": true, "--": true, "--session": true, "--last": true}
 
 // launchFlags are the flags of a's command lines, in each isolation it
-// runs in (how it continues a conversation among them): only its adapter
+// runs in (how it continues a conversation among them): only its script
 // may write them, so a broker can't hardcode one harness's --continue.
 func launchFlags(t *testing.T, a harness.Adapter) []string {
 	var out []string
@@ -152,19 +186,38 @@ func launchFlags(t *testing.T, a harness.Adapter) []string {
 	return out
 }
 
-// tokenRE matches any of toks as a whole word, case-sensitively.
+// tokenRE matches any of toks as a whole word, in small letters or big: but one
+// of two letters only as it is, which may be a word else.
 func tokenRE(toks []string) *regexp.Regexp {
 	slices.SortFunc(toks, func(a, b string) int {
-		if len(a) != len(b) {
-			return len(b) - len(a) // longest first
-		}
-		return strings.Compare(a, b)
+		return cmp.Or(cmp.Compare(len(b), len(a)), cmp.Compare(a, b)) // longest first
 	})
 	var alt []string
 	for _, t := range slices.Compact(toks) {
-		if t != "" {
+		switch {
+		case len(t) > 2:
+			alt = append(alt, `(?i:`+regexp.QuoteMeta(t)+`)`)
+		case t != "":
 			alt = append(alt, regexp.QuoteMeta(t))
 		}
 	}
 	return regexp.MustCompile(`(?:^|[^A-Za-z0-9_])(?:` + strings.Join(alt, "|") + `)(?:$|[^A-Za-z0-9_])`)
+}
+
+// identRE matches the name of a thing with any of names in it, as a word of its
+// own: claudeLogin, HasClaude, claude_login. One of two letters may be anything.
+func identRE(names []string) *regexp.Regexp {
+	var alt []string
+	for _, n := range names {
+		words := strings.FieldsFunc(n, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		if len(strings.Join(words, "")) < 3 {
+			continue
+		}
+		small, big := strings.ToLower(strings.Join(words, "_?")), ""
+		for _, w := range words {
+			big += strings.ToUpper(w[:1]) + w[1:] + "_?"
+		}
+		alt = append(alt, `(?:^|[^a-zA-Z])`+small+`(?:$|[^a-z])`, strings.TrimSuffix(big, "_?")+`(?:$|[^a-z])`, `(?:^|[^A-Z])`+strings.ToUpper(small)+`(?:$|[^A-Z])`)
+	}
+	return regexp.MustCompile(strings.Join(alt, "|"))
 }

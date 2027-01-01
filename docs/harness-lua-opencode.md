@@ -15,6 +15,8 @@ No function is without a case. The 194 that differ do so in one way: reading a p
 
 The suites of `internal/broker`, `daemon`, `cli`, `spec`, `creds`, `setup` and `harness` pass with the three scripts switched on.
 
+It has also run for real, without isolation and with the login this computer has: agentyard started OpenCode 2.6.7 with a free model, and it answered one message with agentyard's own tool. Its login file had a placeholder, and the key was put in on the way out. The plan (`agentyard spec`) was the same, line for line, as that of a build with the adapter in Go.
+
 ## Speed
 
 | | Go | Lua |
@@ -33,7 +35,7 @@ No new function was needed. Two that exist changed:
 
 ## Found
 
-- **golua 0.4.3 has a bug.** `local x = a and b or c`, where a function made later uses `x`, fails with "register does not hold a box" when `a` is false. `local x; x = a and b or c` works, and so does an `if`. Scripts have to be written around it until golua is put right; a script's author can't guess it from the error.
+- **golua 0.4.3 has a bug.** `local x = a and b or c`, where a function made later uses `x`, fails with "register does not hold a box" when `a` is false. `local x; x = a and b or c` works, and so does an `if`. Scripts have to be written around it until golua is put right; a script's author can't guess it from the error. No other line in the three scripts is one it fails on.
 
 ## Tried and dropped
 

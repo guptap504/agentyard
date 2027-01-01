@@ -331,7 +331,7 @@ func (w *world) try(c cell) row {
 	if err != nil {
 		w.t.Fatal(err)
 	}
-	marker := w.in("h", ".has-"+c.Harness)
+	marker := w.in("m", ".has-"+c.Harness)
 	first := 5 * time.Minute
 	if c.boxed() {
 		first = 25 * time.Minute // its template is built

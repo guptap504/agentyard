@@ -216,7 +216,7 @@ func (w *world) again(c cell, dir string, long time.Duration) error {
 	if err != nil {
 		return err
 	}
-	if marker := w.in("h", ".has-"+c.Harness); c.Isolation == "none" && !exists(marker) {
+	if marker := w.in("m", ".has-"+c.Harness); c.Isolation == "none" && !exists(marker) {
 		w.pass.Store(true)
 		defer w.pass.Store(false)
 	}

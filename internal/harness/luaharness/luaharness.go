@@ -92,6 +92,7 @@ type Adapter struct {
 	reading sync.Once
 	source  string
 	unread  error
+	saidOf  sync.Map // by what's looked for (said)
 
 	declaring sync.Once
 	unit      *code.Unit
@@ -196,13 +197,17 @@ var (
 
 // said is the first number in the script's text that re finds (-1: none).
 func (a *Adapter) said(re *regexp.Regexp) int {
+	if n, ok := a.saidOf.Load(re); ok { // all are sorted each time one's asked for
+		return n.(int)
+	}
+	n := -1
 	if a.text() == nil {
 		if m := re.FindStringSubmatch(a.source); m != nil {
-			n, _ := strconv.Atoi(m[1])
-			return n
+			n, _ = strconv.Atoi(m[1])
 		}
 	}
-	return -1
+	a.saidOf.Store(re, n)
+	return n
 }
 
 // Place is its rank and name.

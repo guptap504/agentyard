@@ -26,6 +26,12 @@ type fakeVersions struct {
 	firsts  int
 	started []string
 	failed  []string
+	plugins bool // it's told of them too: these tests are about the programs
+}
+
+func (f *fakeVersions) not(name string) bool {
+	_, plugin := hn.IsPlugin(name)
+	return plugin && !f.plugins
 }
 
 func (f *fakeVersions) First(_ context.Context, name string, _ *progress.Reporter) {
@@ -38,12 +44,18 @@ func (f *fakeVersions) First(_ context.Context, name string, _ *progress.Reporte
 }
 
 func (f *fakeVersions) Started(name, v string) {
+	if f.not(name) {
+		return
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.started = append(f.started, name+" "+v)
 }
 
 func (f *fakeVersions) StartFailed(name, v, why string) string {
+	if f.not(name) {
+		return ""
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failed = append(f.failed, v+": "+why)

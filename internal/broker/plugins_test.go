@@ -46,7 +46,7 @@ func (h *harness) runs(addr string) string {
 // restart of the daemon too. What starts after has the new one.
 func TestPluginWhileAnAgentRuns(t *testing.T) {
 	name, use := withPlugins(t)
-	f := &fakeVersions{}
+	f := &fakeVersions{plugins: true}
 	h := newHarness(t, withStore(), withVersions(t, f))
 	h.up("backend")
 	use(plugin2)
@@ -103,7 +103,7 @@ func TestPluginDoesntStart(t *testing.T) {
 	_, use := withPlugins(t)
 	use(plugin2)
 	var log eventLog
-	f := &fakeVersions{}
+	f := &fakeVersions{plugins: true}
 	h := newHarness(t, withEvents(&log), func(_ *harness, c *Config) { c.Versions = back{f, use} })
 	c := h.claude("backend")
 	h.mu.Lock()

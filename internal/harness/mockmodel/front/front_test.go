@@ -36,6 +36,7 @@ func TestWhatServicesSay(t *testing.T) {
 	if err := f.Start(); err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { f.out.Close() }) // Windows removes no open file
 	for _, c := range []struct {
 		at, key string
 		status  int

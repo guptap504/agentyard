@@ -88,6 +88,7 @@ func (f *feature) sheet() {
 		return x != nil && !x.save.Busy.Peek() && ui.Untrack(x.changed)
 	})
 	kit.Dialog{Title: "Scheduled task", Width: 560, Keep: keep, Icon: icon.Repeat,
+		Of: func() string { return fmt.Sprintf("%p", a.Schedule.Get()) },
 		TitleOf: func() string {
 			if x := now.Get(); x != nil && x.was.ID != "" {
 				return x.was.Name

@@ -105,10 +105,10 @@ func (a *App) Fold(agent string, on bool) {
 
 // ---- the tab bar
 
-// Bar is the tab bar over an agent: its main agent's tabs, with one for each
-// subagent that runs or is on screen.
+// Bar is the tab bar over an agent. A subagent has one tab, its own, and can
+// have no others; one that works on several tasks at once has one for each
+// instance that runs, which are nowhere else. Its agent's tabs have none of them.
 type Bar struct {
-	Main string
 	Tabs []Tab
 	At   int // the tab on screen, -1 for the page of an agent that isn't running
 }
@@ -116,16 +116,14 @@ type Bar struct {
 func subID(addr string) string { return "sub:" + addr }
 
 func barOf(s core.Snapshot, main Open, view View) Bar {
-	b := Bar{Main: MainOf(view.Agent)}
-	for _, x := range crewOf(s, b.Main) {
-		if x.Running || x.Address == view.Agent {
-			b.Tabs = append(b.Tabs, Tab{ID: subID(x.Address), Sub: x.Address})
+	b, id := Bar{Tabs: main.Named()}, main.Shown()
+	if at := MainOf(view.Agent); view.Agent != at {
+		b.Tabs, id = nil, subID(view.Agent)
+		for _, x := range crewOf(s, at) {
+			if FirstOf(x.Address) == FirstOf(view.Agent) && (x.Running || x.Address == view.Agent) {
+				b.Tabs = append(b.Tabs, Tab{ID: subID(x.Address), Sub: x.Address})
+			}
 		}
-	}
-	b.Tabs = main.with(b.Tabs)
-	id := main.Shown()
-	if view.Agent != b.Main {
-		id = subID(view.Agent)
 	}
 	b.At = slices.IndexFunc(b.Tabs, func(t Tab) bool { return t.ID == id && id != "" })
 	return b
@@ -141,13 +139,18 @@ func (a *App) PeekBar(agent string) Bar {
 	return barOf(a.Snap.Peek(), a.PeekTabs(MainOf(agent)), View{Agent, agent})
 }
 
-// closeSub stops a subagent, which closes its tab; it stays in the sidebar. One
-// at work is asked about first.
+// closeSub stops an instance of a subagent, which closes its tab. One at work is
+// asked about first.
 func (a *App) closeSub(agent string) {
 	x := a.PeekAgent(agent)
 	stop := func() {
 		if a.View.Peek() == (View{Agent, agent}) {
-			a.ShowAgent(MainOf(agent))
+			for _, t := range a.PeekBar(agent).Tabs {
+				if t.Sub != agent {
+					a.ShowAgent(t.Sub)
+					break
+				}
+			}
 		}
 		if x := a.PeekAgent(agent); x != nil && x.Running {
 			which := agent
@@ -161,9 +164,5 @@ func (a *App) closeSub(agent string) {
 		stop()
 		return
 	}
-	body := "It's working. It stays in the sidebar, and goes on with its conversation when you start it or send it a message."
-	if x.Instances > 1 || x.InstanceOf != "" {
-		body = "It's working on a task, which then fails. The others go on."
-	}
-	a.Confirm(Confirm{Title: "Stop " + agent + "?", Body: body, Action: "Stop", Run: stop})
+	a.Confirm(Confirm{Title: "Stop " + agent + "?", Body: "It's working on a task, which then fails. The others go on.", Action: "Stop", Run: stop})
 }

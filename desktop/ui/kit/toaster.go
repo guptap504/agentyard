@@ -42,6 +42,65 @@ type panel struct {
 	sheet bool
 	at    ui.Element // a sheet's, while it's open, and what closes it
 	close func()
+	of    func() string // what it's of, nil for one that doesn't change
+	kept  int           // how often it was to close and didn't (Dialog.Keep)
+}
+
+// is what the sheet is of.
+func (p *panel) is() string {
+	if p.of == nil {
+		return ""
+	}
+	return ui.Untrack(p.of)
+}
+
+// clicking is whether a click beside a sheet is under way: it closes that, and
+// asks about what isn't saved there.
+var clicking bool
+
+// Clicking is that, for a sheet that follows what's on screen.
+func Clicking() bool { return clicking }
+
+// SheetsIn has a click in view, the window's, close the sheets beside it, once
+// what was clicked had its click: the page may move as it gets their room back.
+// A click on a toast, a menu or a dialog isn't in the view, and a drag, as of
+// a scroll bar, a selection or the window, isn't a click.
+func SheetsIn(view ui.Element) {
+	const still = 5
+	type was struct {
+		p    *panel
+		of   string
+		kept int
+	}
+	var open []was
+	var x, y float32
+	view.ObserveInput(func(e ui.InputEvent) {
+		switch {
+		case e.Kind == ui.InputPointerDown:
+			open = nil
+			if e.Button != 0 {
+				break
+			}
+			for _, p := range panels.Peek() {
+				if p.sheet && p.close != nil {
+					open = append(open, was{p, p.is(), p.kept})
+				}
+			}
+			x, y, clicking = e.X, e.Y, len(open) > 0
+		case e.Kind == ui.InputPointerUp && len(open) > 0:
+			at := open
+			open = nil
+			click := !e.Canceled && max(e.X-x, x-e.X, e.Y-y, y-e.Y) <= still
+			NextFrame(func() {
+				clicking = false
+				for _, o := range at {
+					if click && slices.Contains(panels.Peek(), o.p) && o.p.is() == o.of && o.p.kept == o.kept {
+						o.p.close()
+					}
+				}
+			})
+		}
+	})
 }
 
 // modal is those that take the window over: all but the sheets, which are

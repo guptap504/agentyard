@@ -215,7 +215,7 @@ func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
 		{Text: "Text Size", Items: []kit.MenuItem{
 			item("Larger", keys.TextLarger), item("Smaller", keys.TextSmaller), usual,
 		}}, {}}...)
-	if x := a.PeekAgent(agent); x != nil && x.Kind != "worker" {
+	if x := a.PeekAgent(agent); x != nil && x.Kind != "worker" && MainOf(agent) == agent { // a subagent has none of its own
 		out = append(out, item("New Shell", keys.NewShell))
 	}
 	for _, t := range a.PeekTabs(agent).Tabs() {

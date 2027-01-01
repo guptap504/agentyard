@@ -125,7 +125,9 @@ func (sh *Shell) window() {
 	bar := c.TitleBar()
 	a.ToControls = sh.toControls
 	sh.sidebarToggle(bar) // the first stop of Tab, and of the keyboard's way out of a terminal (toControls)
-	ui.Row().Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
+	view := ui.Row()
+	kit.SheetsIn(view)
+	view.Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
 		a.Part("The sidebar", app.RoomSection, func() { sh.sidebar(bar) })
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			a.Part("The window's header", app.RoomLine, func() { sh.header(bar) })

@@ -655,7 +655,7 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 		c.Close()
 		return
 	}
-	var raw net.Conn = c
+	raw := c
 	if br.Buffered() > 0 {
 		raw = &bufConn{Conn: c, r: br}
 	}

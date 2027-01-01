@@ -111,7 +111,7 @@ func (s *Server) writeGemini(w http.ResponseWriter, r *http.Request, c *conv, p 
 	var call map[string]any
 	if p.call != nil {
 		var args any = map[string]any{}
-		json.Unmarshal([]byte(p.call.args), &args)
+		_ = json.Unmarshal([]byte(p.call.args), &args)
 		call = map[string]any{"functionCall": map[string]any{"name": p.call.tool.full(), "args": args}}
 	}
 	usage := map[string]any{"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}

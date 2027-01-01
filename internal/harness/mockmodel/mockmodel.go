@@ -929,7 +929,7 @@ func (s *Server) countTokens(w http.ResponseWriter, r *http.Request, api string)
 	var m struct {
 		Model string `json:"model"`
 	}
-	json.Unmarshal(body, &m)
+	_ = json.Unmarshal(body, &m)
 	if api == APIGemini {
 		m.Model, _ = geminiModel(r.URL.Path)
 	}

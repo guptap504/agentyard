@@ -435,7 +435,7 @@ func (s *server) passOn() {
 				case <-s.ctx.Done():
 					return
 				}
-				s.changed(nil)
+				_ = s.changed(nil)
 				s.mu.Lock()
 				wanted := s.events
 				s.mu.Unlock()

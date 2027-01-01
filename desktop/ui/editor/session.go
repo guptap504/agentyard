@@ -516,7 +516,7 @@ func (d *doc) against(text string, on bool) {
 func raw(s editor.Snapshot) string {
 	var b strings.Builder
 	b.Grow(s.Len())
-	s.WriteTo(&b)
+	_, _ = s.WriteTo(&b)
 	return b.String()
 }
 

@@ -174,7 +174,7 @@ func (f *filter) upstream() (agent.ExtendedAgent, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.upConn, f.up = c, agent.NewClient(c).(agent.ExtendedAgent)
+	f.upConn, f.up = c, agent.NewClient(c)
 	return f.up, nil
 }
 

@@ -61,7 +61,7 @@ func (sh *Shell) findInFiles() {
 		if agent, seq := x.agent, x.seq; was && tell {
 			app.Go(a, func() (struct{}, error) {
 				if x.latest.Load() == int64(seq) { // none was asked for since
-					a.Core.FileSearch(agent, control.FileQuery{}, false)
+					_, _ = a.Core.FileSearch(agent, control.FileQuery{}, false)
 				}
 				return struct{}{}, nil
 			}, func(struct{}, error) {})

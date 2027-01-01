@@ -142,10 +142,9 @@ type agent struct {
 
 	// Progress events about state (Op state): the state last reported and
 	// the task last reported as being worked on.
-	reported    string
-	workingOn   string
-	stopWhy     string // how it last stopped, for the stopped state event
-	stopSession string // the Rex session it stopped in, for B4's empty-session cleanup
+	reported  string
+	workingOn string
+	stopWhy   string // how it last stopped, for the stopped state event
 
 	// idle_timeout (idle.go): forMessage says agentyard started it for a
 	// message (not up, open or restart); touched, that a person has since

@@ -89,7 +89,7 @@ func (s *Server) writeAnthropic(w http.ResponseWriter, r *http.Request, c *conv,
 	if p.call != nil {
 		p.call.id = s.id("toolu")
 		var input any = map[string]any{}
-		json.Unmarshal([]byte(p.call.args), &input)
+		_ = json.Unmarshal([]byte(p.call.args), &input)
 		content = append(content, map[string]any{"type": "tool_use", "id": p.call.id, "name": p.call.tool.full(), "input": input})
 		stop = "tool_use"
 	}

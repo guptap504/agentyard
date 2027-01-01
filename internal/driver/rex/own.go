@@ -68,7 +68,6 @@ type Own struct {
 	started  bool // this daemon started it, or saw it up (a later start is a restart)
 	poke     chan struct{}
 	starting chan struct{} // holds the one Ensure that starts it
-	notified func(rexhome.Info)
 }
 
 // Own is the supervisor of this driver's server. home names agentyard's

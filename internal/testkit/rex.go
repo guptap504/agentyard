@@ -19,7 +19,7 @@ func StartRex(t testing.TB) string {
 	t.Helper()
 	dir := ShortDir(t)
 	addr := "unix://" + filepath.Join(dir, "rx.sock")
-	os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "init.lua"), []byte("-- test\n"), 0o600)
 	srv := sys.Command("rex", "server", "run", "--listen", addr, "--state-dir", filepath.Join(dir, "state"), "--config", filepath.Join(dir, "init.lua"))
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)

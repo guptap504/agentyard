@@ -491,7 +491,7 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			if err != nil {
 				return nil, tabErr(err)
 			}
-			b.adminDone(caller, "open_tab", p.Agent, p.Reason, "opened tab "+t.Label+" in "+p.Agent, nil, held)
+			_, _ = b.adminDone(caller, "open_tab", p.Agent, p.Reason, "opened tab "+t.Label+" in "+p.Agent, nil, held)
 			return map[string]any{"ok": true, "tab": t, "note": "It runs where " + p.Agent + "'s other tabs do: in its sandbox, if it has one, and its folder. agentyard_read_tab with tab " + t.ID + " reads its output; agentyard_close_tab closes it."}, nil
 		default:
 			var t wire.Tab

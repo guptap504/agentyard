@@ -256,7 +256,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		b.mu.Unlock()
 		return false // it comes back once its harness has ended
 	}
-	st, why := a.m.State(now), a.m.Reason(now)
+	st := a.m.State(now)
 	mayStart := b.mayStart(a, now) // no failed start holds it back (startfail.go)
 	if st == state.Stopped && a.inflight == nil && !a.spawning && mayStart {
 		if a.waiting = b.waitsTurn(a, d, now); a.waiting {
@@ -307,14 +307,14 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	if pres != notFocused {
 		b.touch(a, "focused") // a person is at the pane: idle_timeout no longer applies
 	}
-	st, why = a.m.State(now), a.m.Reason(now)
+	st = a.m.State(now)
 	act, reason := decide(decision{
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
 		Paused:           b.pausedFor(d),
 		CanSpawn:         a.spec.Local() && !a.removed && mayStart && !a.exiting && d.task != nil && (d.kind == kindTask || !a.stoppedByUser || d.forced),
 		State:            st,
-		Reason:           why,
+		Reason:           a.m.Reason(now),
 		Policy:           policyFor(a, d),
 		Presence:         pres,
 		Accepted:         d.accepted,

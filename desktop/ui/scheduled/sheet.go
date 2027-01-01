@@ -54,8 +54,8 @@ func (f *feature) sheet() {
 		}
 		x := core.Schedule{Agent: ask.Agent, Message: ask.Message, When: schedule.When{At: "09:00"}}
 		if ask.ID != "" {
-			was, ok := ui.Untrack(func() core.Schedule { x, _ := f.get(ask.ID); return x }), true
-			if ok = was.ID != ""; !ok {
+			was := ui.Untrack(func() core.Schedule { x, _ := f.get(ask.ID); return x })
+			if was.ID == "" {
 				a.Toast(ui.Toast{ID: "schedule-gone", Type: "warning", Title: "That scheduled task isn't there any more"})
 				a.Post(func() { a.Schedule.Set(nil) })
 				return

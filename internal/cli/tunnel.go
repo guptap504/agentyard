@@ -151,7 +151,7 @@ func (t *tunnels) rexTunnel(ctx context.Context, env Env, h config.Host, remote 
 		return "", fmt.Errorf("ssh to %s for its terminals: %w", h.Name, err)
 	}
 	if tn.cmd.Process != nil {
-		os.WriteFile(local+".pid", []byte(strconv.Itoa(tn.cmd.Process.Pid)), 0o600)
+		_ = os.WriteFile(local+".pid", []byte(strconv.Itoa(tn.cmd.Process.Pid)), 0o600)
 	}
 	go func() { tn.cmd.Wait(); close(tn.done) }()
 	// Up once the socket answers; ssh exits at once if it can't forward.

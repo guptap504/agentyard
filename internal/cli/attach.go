@@ -294,7 +294,7 @@ func (n *attachNav) attachOnce(ctx context.Context, agent string, res control.Op
 		ty := rexattach.NewTyping(func(ended bool) {
 			c, cancel := context.WithTimeout(ctx, 5*time.Second)
 			defer cancel()
-			k.Keys(c, control.KeysParams{Agent: agent, Ended: ended})
+			_ = k.Keys(c, control.KeysParams{Agent: agent, Ended: ended})
 		}, 0)
 		defer ty.Close()
 		o.Typed = ty.Keys
@@ -402,7 +402,7 @@ func (n *attachNav) navigate(ctx context.Context, action string, at, last attach
 				cur = i
 			}
 		}
-		next := cur
+		var next int
 		switch action {
 		case attachui.ActNextWindow:
 			next = (cur + 1) % len(wins)

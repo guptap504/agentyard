@@ -104,8 +104,8 @@ func (f *files) histories() []string {
 	list, _ := os.ReadDir(f.dir)
 	var out []string
 	for _, x := range list {
-		name, ok := strings.CutSuffix(strings.TrimSuffix(x.Name(), damaged), suffix)
-		if name, ok = strings.CutPrefix(name, "history-"); ok && x.Type().IsRegular() && wire.ProfileOK(name) && !slices.Contains(out, name) {
+		name, _ := strings.CutSuffix(strings.TrimSuffix(x.Name(), damaged), suffix)
+		if name, ok := strings.CutPrefix(name, "history-"); ok && x.Type().IsRegular() && wire.ProfileOK(name) && !slices.Contains(out, name) {
 			out = append(out, name)
 		}
 	}
@@ -189,8 +189,9 @@ func (f *files) agents() []string {
 	list, _ := os.ReadDir(f.dir)
 	var out []string
 	for _, x := range list {
-		name, ok := strings.CutSuffix(x.Name(), suffix)
-		if name, ok = strings.CutPrefix(name, prefix); !ok || !x.Type().IsRegular() {
+		name, _ := strings.CutSuffix(x.Name(), suffix)
+		name, ok := strings.CutPrefix(name, prefix)
+		if !ok || !x.Type().IsRegular() {
 			continue
 		}
 		if agent, err := url.PathUnescape(name); err == nil && filepath.Base(f.file(agent)) == x.Name() {

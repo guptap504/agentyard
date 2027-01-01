@@ -1209,7 +1209,7 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	}
 	// Adding it here means using it, as with a project.
 	if lc, _, err := b.lc(ctx); err == nil {
-		lc.Up(ctx, []string{req.Name})
+		_, _ = lc.Up(ctx, []string{req.Name})
 	}
 	return nil
 }

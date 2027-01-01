@@ -180,7 +180,7 @@ func (b *Broker) repoHeld(owner *agent, s *spec.Spec, rep *progress.Reporter) {
 			t = nil
 		}
 		if t == nil {
-			t = b.askRepoLocked(owner.addr, s)
+			b.askRepoLocked(owner.addr, s)
 		}
 		msg += ". To allow it: Review in the app, or agentyard approve " + owner.addr
 	}

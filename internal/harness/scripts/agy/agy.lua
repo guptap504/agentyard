@@ -24,6 +24,7 @@
 
 connector {
   api = 6,
+  version = 1,
   kind = "harness",
   name = "agy",
   title = "Antigravity CLI",

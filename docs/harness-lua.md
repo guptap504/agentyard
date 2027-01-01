@@ -128,6 +128,22 @@ The fields are those of `internal/harness` with small letters and underscores: `
 
 The six in `scripts` are examples of all of it. OpenCode's and pi's also bring a file (`plugin.js`, `extension.ts`), which is the same as the Go adapter's while both are there.
 
+### What only this harness does
+
+agentyard's own code names no harness, and `TestHarnessNamesStayInScripts` holds it to that: in texts, comments, the names of things and of files, for every name and every one of `info.tokens`. So what's only so for one harness is said in its script:
+
+| | |
+|---|---|
+| `info.skills` | the folders the user's own copy reads skills from, for `agentyard skills`. Harnesses that read the same one give it the same `id` and `dir` |
+| `info.add_mcp` | the command that gives the user's own copy agentyard's MCP server |
+| `info.tokens` | what only this script may name: its variables, its hosts, its files |
+| `context.tools`, `context.mcp_instructions` | agentyard's tools in the harness's words. The texts a script is given hold for any harness, so it adds what its own does, such as moving a long call to the background, and has nothing of another's to take out |
+| `context.own_task_id` | what it calls the id of a background task of its own, which a model may take for agentyard's |
+| `context.own_prompts` | what stands in a prompt that the harness put in by itself, which so isn't taken for the user's |
+| `info.check.hosts` `models` `args` `answer` | for agentyard's own check of a version: what else the harness asks besides `auth.swap_hosts`, and what its service says there. `answer` gets a request with no login in it, and gives `{ status, body, headers }`, or nil for what a model answers |
+
+What goes between two agentyards, or is on a disk already, keeps the names it has there: `claude_login` in what a machine says of itself, for an older app, and the default harness's entry in a manifest from before all were in `host_harnesses`, which is read and no longer written.
+
 ### Logins
 
 A login, and every file that may hold one, comes sealed. A script can pass it on, as a login's `access_token` or back into the file it's from, and do this with it:

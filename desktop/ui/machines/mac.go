@@ -31,7 +31,7 @@ var permissions = []permission{
 	{native.Accessibility, "Accessibility", "clicking and typing in other apps", func(p core.MacPermissions) bool { return p.Accessibility }},
 }
 
-// mac is the fact of this computer's card about them; nothing off macOS.
+// mac is the fact of this computer's details about them; nothing off macOS.
 func (f *feature) mac() {
 	a := f.a
 	load := app.NewLoad(a, a.Core.MacPermissions)

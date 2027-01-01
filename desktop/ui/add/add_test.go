@@ -333,7 +333,7 @@ func TestAddThere(t *testing.T) {
 	// It has no login, so the form asks; this computer's will do.
 	r.Click("Choose how it logs in first.")
 	// The machine gets none until that's turned on for it.
-	r.Has(forms.Here()+" doesn't forward to devbox yet", "Isolation and login", "Use "+forms.Here()+"'s logins on devbox")
+	r.Has(forms.Here()+" doesn't forward to devbox yet", "in Machines, under Logins", "Use "+forms.Here()+"'s logins on devbox")
 	r.Click("Login of " + forms.Here())
 	r.Click("Add and start")
 	r.Called("Add shop")

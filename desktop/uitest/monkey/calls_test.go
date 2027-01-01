@@ -88,6 +88,7 @@ func TestForwardLogin(t *testing.T) {
 	r.Called("ForwardLogin devbox true")
 	clean(t, r, "the sheet")
 	r.Daemon.Fail("Machine", errors.New("the link is down"))
+	r.ScrollTo("Log in on that machine")
 	r.Click("Log in on that machine")
 	r.Settle()
 	r.Called("ForwardLogin devbox false")

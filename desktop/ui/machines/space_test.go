@@ -45,7 +45,7 @@ func removal(fn func(v *core.HostRemoval)) func(*coretest.Mesh) {
 // Removing says what goes, by name and size, and does nothing before a yes.
 func TestRemoveSpace(t *testing.T) {
 	r := rig(t, spaced)
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("Remove devbox?", "deletes everything of yours on devbox", "It can't be undone.", "infra (running)", "etl", "With their conversations.",
 		"MicroVM of infra, 3.", "Its copies of your logins: Claude Code", ours, "project folders stay as they are")
 	r.Shots("machine-remove")
@@ -54,7 +54,7 @@ func TestRemoveSpace(t *testing.T) {
 	if r.Daemon.Called("RemoveHost devbox") {
 		t.Fatal("removed without a yes")
 	}
-	r.Click("Remove devbox")
+	remove(r)
 	r.Click("Delete it all")
 	r.Called("RemoveHost devbox")
 	r.Has("devbox is removed", "No other machines yet")
@@ -67,7 +67,7 @@ func TestRemoveSpace(t *testing.T) {
 func TestRemoveFails(t *testing.T) {
 	r := rig(t, spaced)
 	r.Daemon.Fail("RemoveHost", errors.New("stopping its agents: devbox went away"))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Click("Delete it all")
 	r.Has("devbox isn't removed", "It's still in your list.", "devbox went away")
 	r.Shots("machine-remove-failed")
@@ -78,7 +78,7 @@ func TestRemoveFails(t *testing.T) {
 	// It couldn't say what's there: asked again, not removed unseen.
 	r = rig(t, spaced)
 	r.Daemon.Fail("HostRemoval", errors.New("no answer"))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("no answer")
 	r.Daemon.Fail("HostRemoval", nil)
 	r.Click("Try again")
@@ -93,7 +93,7 @@ func TestRemoveUnreachable(t *testing.T) {
 	r := rig(t, removal(func(v *core.HostRemoval) {
 		*v = core.HostRemoval{Space: ours, Unreachable: "ssh: connect to host devbox port 22: Operation timed out", Command: wipe}
 	}))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("devbox can't be reached", wipe, "Operation timed out", "Try to reach it again")
 	r.Hasnt("Delete it all")
 	r.Shots("machine-remove-unreachable")
@@ -104,15 +104,15 @@ func TestRemoveUnreachable(t *testing.T) {
 
 func TestRemoveOther(t *testing.T) {
 	r := rig(t, removal(func(v *core.HostRemoval) { v.Shared = []string{"Laptop"} }))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("This computer leaves "+ours, "Laptop uses it too")
 	r.Hasnt("Delete it all")
 	r.Shots("machine-remove-shared")
 	r = rig(t, removal(func(v *core.HostRemoval) { *v = core.HostRemoval{Space: ours, Gone: true} }))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("isn't on devbox any more")
 	r = rig(t, removal(func(v *core.HostRemoval) { v.Inside = []string{ours + "/work/shop"} }))
-	r.Click("Remove devbox")
+	remove(r)
 	r.Has("Move this out first", "work/shop")
 	if !r.Off("Delete it all") {
 		t.Error("a project folder can be deleted with it")
@@ -122,7 +122,7 @@ func TestRemoveOther(t *testing.T) {
 // It goes on without its dialog, and says so when it fails there.
 func TestRemoveInBackground(t *testing.T) {
 	r := rig(t, spaced)
-	r.Click("Remove devbox")
+	remove(r)
 	release := r.Daemon.Hold("RemoveHost")
 	r.Daemon.Fail("RemoveHost", errors.New("the network went"))
 	click := func(label string) {
@@ -232,7 +232,7 @@ func TestAddIntoSpace(t *testing.T) {
 	}
 	// Removing that one deletes nothing there, and asks as ever.
 	r.Click("Done")
-	r.Click("Remove buildbox")
+	r.Choose("Details of buildbox", "Remove…")
 	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "Nothing changes on buildbox") {
 		t.Errorf("asked %+v", q)
 	}

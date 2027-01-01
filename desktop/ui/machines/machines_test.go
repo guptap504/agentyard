@@ -32,6 +32,23 @@ func rig(t *testing.T, change ...func(*coretest.Mesh)) *uitest.Rig {
 	return r
 }
 
+// details opens a machine's, "" this computer's.
+func details(r *uitest.Rig, host string) {
+	r.T.Helper()
+	if host == "" {
+		host = app.ThisComputer
+	}
+	r.App.HostSheet.Set(host)
+	r.Settle()
+}
+
+// remove asks to remove devbox, in its details.
+func remove(r *uitest.Rig) {
+	r.T.Helper()
+	details(r, "devbox")
+	r.Click("Remove…")
+}
+
 func link(r *uitest.Rig, fn func(m *coretest.Mesh)) {
 	r.Daemon.Update(fn)
 	r.Refresh()
@@ -39,11 +56,19 @@ func link(r *uitest.Rig, fn func(m *coretest.Mesh)) {
 
 func TestList(t *testing.T) {
 	r := rig(t)
-	r.Has("This computer", "daemon running", "macOS on arm64", "me@devbox.example.com", "linked · 18 ms", "Ubuntu 26.04 on amd64",
-		"infra@devbox", "smolvm microVM needs one administrator's step", "None yet: open its isolation and login to sign in")
+	r.Has("This computer", "daemon running", "me@devbox.example.com", "linked · 18 ms", "2, 1 running", "no login yet for its agents")
+	r.Hasnt("Ubuntu 26.04 on amd64")
 	r.Shots("machines")
-	r.Click("smolvm microVM needs one administrator's step")
-	r.Has("sudo usermod -aG kvm $USER", "agentyard never runs an administrator's command itself.")
+	r.Click("Details of devbox")
+	r.Has("Ubuntu 26.04 on amd64", "infra@devbox", "None yet: sign in below", "sudo usermod -aG kvm $USER", "agentyard never runs an administrator's command itself.")
+	r.Shots("machines-details")
+	r.Click("Details of This computer") // the next one, with the first still open
+	r.Has("macOS on arm64", "Add an agent here")
+	r.Hasnt("Ubuntu 26.04 on amd64")
+	r.Shots("machines-details-here")
+	r.Click("Details of This computer")
+	r.Hasnt("Add an agent here")
+	r.Click("Details of devbox")
 	r.Click("Show infra@devbox")
 	if v := r.App.View.Peek(); v.Agent != "infra@devbox" {
 		t.Errorf("shows %+v", v)
@@ -53,6 +78,7 @@ func TestList(t *testing.T) {
 // What a machine's state is and, when ssh failed, why and what to do.
 func TestTrouble(t *testing.T) {
 	r := rig(t)
+	details(r, "devbox")
 	for err, want := range map[string][]string{
 		"me@devbox.example.com: Permission denied (publickey).":                 {"didn't let you in", "ssh agent", "ssh -o BatchMode=yes me@devbox.example.com hostname"},
 		"ssh: connect to host devbox port 22: Connection refused":               {"takes no ssh connections"},
@@ -69,7 +95,7 @@ func TestTrouble(t *testing.T) {
 			r.Shots("machines-trouble")
 		}
 	}
-	if !r.Off("Add a project there: devbox") {
+	if !r.Off("Add a project") {
 		t.Error("a project can be added on a machine that isn't linked")
 	}
 	link(r, func(m *coretest.Mesh) { m.Snap.Links = nil })
@@ -79,12 +105,14 @@ func TestTrouble(t *testing.T) {
 func TestOutdated(t *testing.T) {
 	r := rig(t)
 	link(r, func(m *coretest.Mesh) { m.Snap.Links[0].Outdated, m.Snap.Links[0].Outbox = true, 2 })
+	r.Has("runs an older agentyard (0.8.5) than this app")
+	details(r, "devbox")
 	r.Has("devbox runs an older agentyard (0.8.5) than this app", "its agents keep running", "2 messages to deliver when it's linked")
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		m.HostSteps = []progress.Event{{Step: "copy", Status: progress.Start, Msg: "copying agentyard"}}
 	})
 	release := r.Daemon.Hold("AddHost")
-	if err := r.Tester.Click("Update devbox"); err != nil {
+	if err := r.Tester.Click("Update"); err != nil {
 		t.Fatal(err)
 	}
 	for range 5 {
@@ -238,7 +266,7 @@ func TestLeaveAndStop(t *testing.T) {
 func TestRemove(t *testing.T) {
 	r := rig(t)
 	r.Sys.Answer = func(q native.Question) int { return q.Cancel }
-	r.Click("Remove devbox")
+	remove(r)
 	if q := r.Sys.Asked(); len(q) != 1 || !strings.Contains(q[0].Detail, "Nothing changes on devbox") {
 		t.Fatalf("asked %+v", q)
 	}
@@ -246,16 +274,20 @@ func TestRemove(t *testing.T) {
 		t.Fatal("removed without a yes")
 	}
 	r.Sys.Answer = func(native.Question) int { return 0 }
-	r.Click("Remove devbox")
+	r.Choose("Details of devbox", "Remove…")
 	r.Called("RemoveHost devbox")
 	r.Has("No other machines yet")
+	r.Hasnt("Find by name, address, state or agent")
+	if r.App.HostSheet.Peek() != "" {
+		t.Error("the details of a machine that's gone stay open")
+	}
 	r.Shots("machines-none")
 }
 
 func TestSheet(t *testing.T) {
 	r := rig(t)
-	r.Click("Isolation and login: devbox")
-	r.Has("devbox · Ubuntu 26.04 on amd64", "its default", "How should its agents sign in?", "Never a refresh token")
+	details(r, "devbox")
+	r.Has("Ubuntu 26.04 on amd64", "its default", "How should its agents sign in?", "Never a refresh token")
 	r.Shots("machine-sheet")
 	r.Click("Use " + forms.Here() + "'s logins")
 	r.Called("ForwardLogin devbox true")
@@ -263,9 +295,9 @@ func TestSheet(t *testing.T) {
 	r.Daemon.Fail("ForwardLogin", errors.New("mesh.yaml is read-only"))
 	r.Click("Log in on that machine")
 	r.Has("mesh.yaml is read-only")
+	r.Has("Its own, else this computer's")
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
-	r.Has("Its own, else this computer's")
 	r.Daemon.Fail("Machine", errors.New("devbox isn't linked"))
 	r.App.HostSheet.Set("devbox")
 	r.Settle()
@@ -285,7 +317,8 @@ func TestSheet(t *testing.T) {
 	}
 	link(false)
 	r.Daemon.Fail("Machine", nil)
-	r.Has("Ask again")
+	r.Has("show here once it's linked")
+	r.Hasnt("Ask again", "its default")
 	link(true)
 	r.Hasnt("Ask again")
 	r.Has("its default")
@@ -298,7 +331,7 @@ func TestMacPermissions(t *testing.T) {
 	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Tasks = nil })
 	r.Sys.Guide = func(context.Context, native.Permission, string, string) (bool, error) { guided++; return true, nil }
 	r.App.Show(app.View{Kind: app.Machines})
-	r.Settle()
+	details(r, "")
 	r.Click("Screen Recording: off for agents without isolation")
 	r.Has("Example Terminal", "can see your screen or control your Mac")
 	if guided != 0 {
@@ -329,8 +362,8 @@ func TestSheetLentByAnother(t *testing.T) {
 		}
 		m.Machines["devbox"] = v
 	})
+	details(r, "devbox")
 	r.Has("Its own, else laptop's")
-	r.Click("Isolation and login: devbox")
 	r.Has("Agents there use laptop's logins", "They stay with laptop until you switch", "'s logins too", "uses laptop's login")
 	r.Shots("machine-sheet-lent")
 	r.Daemon.Fail("UseLogins", errors.New("devbox isn't linked"))
@@ -366,13 +399,16 @@ func TestVersions(t *testing.T) {
 	r := rig(t)
 	all := core.HarnessChoices()
 	// A line each at first, with what's wrong if anything is.
+	details(r, "")
 	r.Hasnt("Newest that works", "Check now")
-	r.Has("didn't pass")
+	r.Has("0.9.2 waits: this computer's battery is low")
 	r.Shots("machines-versions-closed")
 	r.Click("Versions on " + forms.Here())
-	r.Has("Check now")
+	r.Has("Check now", "up to date", "0.9.2 waits: this computer's battery is low")
+	details(r, "devbox")
+	r.Has("didn't pass")
 	r.Click("Versions on devbox")
-	r.Has(all[0].Label, "Newest that works", "3.1.4", "up to date", "0.9.2 waits: this computer's battery is low",
+	r.Has(all[0].Label, "Newest that works", "3.1.4",
 		"3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use")
 	r.Shots("machines-versions")
 	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
@@ -384,14 +420,16 @@ func TestVersions(t *testing.T) {
 		r.Frame()
 	}
 	r.Has("checking")
-	if !r.Off("Look for newer versions on devbox") || r.Off("Look for newer versions on "+forms.Here()) {
-		t.Error("the button pressed isn't the one that's busy")
+	if !r.Off("Look for newer versions on devbox") {
+		t.Error("the button pressed isn't busy")
 	}
 	release()
 	r.Settle()
 	r.Called("CheckVersions devbox")
-	r.Has(all[0].Label+" 3.2.1", "Newest that works", "3.1.4")
+	r.Has(all[0].Label + " 3.2.1")
 	r.Hasnt("didn't pass", "checking")
+	details(r, "")
+	r.Click("Versions on " + forms.Here())
 	r.Daemon.Fail("CheckVersions", errors.New("the daemon can't look for newer versions"))
 	r.Click("Look for newer versions on " + forms.Here())
 	r.Has("the daemon can't look for newer versions")
@@ -402,8 +440,8 @@ func TestVersions(t *testing.T) {
 
 	// One to stay on, and back; a refusal leaves the menu as it was.
 	r = rig(t)
+	details(r, "")
 	r.Click("Versions on " + forms.Here())
-	r.Click("Versions on devbox")
 	menu := all[0].Label + "'s version on " + forms.Here()
 	r.Click(menu)
 	r.Has("the one in use now")
@@ -422,6 +460,8 @@ func TestVersions(t *testing.T) {
 	r.Click("Newest that works")
 	r.Has("Newest that works", "3.1.4")
 	r.Hasnt("you keep it at this version")
+	details(r, "devbox")
+	r.Click("Versions on devbox")
 	r.Click(all[0].Label + "'s version on devbox")
 	r.Click("Stay on 3.1.2")
 	r.Called("UseVersion devbox " + all[0].ID + " 3.1.2")
@@ -435,7 +475,10 @@ func TestVersions(t *testing.T) {
 			m.Machines[host] = v
 		}
 	})
-	r.Hasnt("Versions", "Check now")
+	for _, host := range []string{"", "devbox"} {
+		details(r, host)
+		r.Hasnt("Versions", "Check now")
+	}
 }
 
 // What no agent uses is in the list too: installed at a version of the
@@ -445,6 +488,7 @@ func TestInstallAhead(t *testing.T) {
 	all := core.HarnessChoices()
 	absent, had := all[2], all[3]
 	here := func() []versions.Status { return r.App.Snap.Peek().Versions }
+	details(r, "")
 	r.Click("Versions on " + forms.Here())
 	r.Has("Not used by an agent here", "not installed", "installed", "devcontainer CLI")
 	r.Shots("machines-available")
@@ -507,6 +551,7 @@ func TestInstallAhead(t *testing.T) {
 		v.Versions = nil
 		m.Machines["devbox"] = v
 	})
+	details(r, "devbox")
 	r.Has("nothing in use yet")
 	r.Click("Versions on devbox")
 	r.Click("Install smolvm on devbox")

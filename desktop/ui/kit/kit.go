@@ -297,37 +297,6 @@ func Scroll(fn func()) ui.Element {
 	return el
 }
 
-// Column of a Table: its title, and its width (0: it shares what's left).
-type Column struct {
-	Title string
-	Width float32
-}
-
-// Table is a plain table of a few dozen rows, each with a cell per column.
-// For thousands, or sorting and resizing, use ui.Table.
-func Table[T any, K comparable](cols []Column, rows func() []T, key func(T) K, cell func(row T, col int)) ui.Element {
-	width := func(c Column) s.Attr {
-		if c.Width > 0 {
-			return s.Of(s.Width(c.Width), s.NoShrink(true))
-		}
-		return s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0))
-	}
-	return ui.Column().Role(ui.RoleTable).Style(Wide, s.FontSize(14)).Children(func() {
-		ui.Row().Role(ui.RoleRow).Style(Row, Wide, s.Height(40), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border)).Children(func() {
-			for _, c := range cols {
-				ui.Text(c.Title).Role(ui.RoleColumnHeader).Style(width(c), s.Padding(0, 8), s.FontWeight(s.Medium), s.SingleLine(true))
-			}
-		})
-		ui.For(rows, key, func(r T) {
-			ui.Row().Role(ui.RoleRow).Style(Row, Wide, s.MinHeight(40), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Hover(s.Background(AccentHalf))).Children(func() {
-				for i, c := range cols {
-					ui.Row().Role(ui.RoleCell).Style(Row, width(c), s.Padding(8), s.Gap(6)).Children(func() { cell(r, i) })
-				}
-			})
-		})
-	})
-}
-
 // Plural is "1 agent", "2 agents".
 func Plural(n int, one string) string {
 	if n == 1 {

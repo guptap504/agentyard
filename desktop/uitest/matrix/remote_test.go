@@ -225,10 +225,10 @@ const removingDialog = "Remove a machine"
 // askRemoval opens the dialog that asks before a machine is removed, and gives
 // what it says once it knows.
 func (w *world) askRemoval(name, button string) (string, error) {
-	if err := w.view("Machines"); err != nil {
+	if err := w.sheet(name); err != nil {
 		return "", err
 	}
-	if err := w.click(want{Role: "button", Label: "Remove " + name}); err != nil {
+	if err := w.click(want{Role: "button", Label: "Remove…"}); err != nil {
 		return "", err
 	}
 	err := w.until(2*time.Minute, "the dialog knowing what goes", func() (bool, string) {

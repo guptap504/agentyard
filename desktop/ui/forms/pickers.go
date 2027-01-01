@@ -372,7 +372,7 @@ func loginCards(m core.Machine, harness string, sandboxed, key bool) []card {
 			forward.warning = "Not available: " + from + " has no " + HarnessName(m, harness) + " login to forward."
 		}
 	} else if m.Host != "" && !l.Forwarding {
-		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on above, or for " + m.Host + " in Machines, under Isolation and login."
+		forward.warning = from + " doesn't forward to " + m.Host + " yet, so the agent can't start with it: turn that on above, or for " + m.Host + " in Machines, under Logins."
 	}
 	if m.Space != "" {
 		// The machine's own login is its owner's: never what an agent gets

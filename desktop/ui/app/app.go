@@ -99,7 +99,7 @@ type App struct {
 	// other.
 	AddProject     *ui.Signal[*AddProject]    // add
 	AddMachine     *ui.Signal[*AddMachine]    // machines
-	HostSheet      *ui.Signal[string]         // machines: a linked machine's settings, by its name
+	HostSheet      *ui.Signal[string]         // machines: a machine's details, by its name or ThisComputer
 	RemoveMachine  *ui.Signal[string]         // machines: asks before it removes one, by its name
 	AgentSettings  *ui.Signal[*AgentSettings] // agent: also a subagent's, by its address
 	AddSubagent    *ui.Signal[string]         // agent: the agent that a subagent is added to
@@ -170,6 +170,9 @@ const (
 	KindScratch = string(spec.KindScratch)
 	KindLead    = string(spec.KindOrchestrator)
 )
+
+// ThisComputer is this computer in App.HostSheet: no machine can be named so.
+const ThisComputer = "this computer"
 
 // AddMachine opens the add-a-machine dialog with what to fill in. Update:
 // set up again a machine that's there.

@@ -164,7 +164,7 @@ func (sh *Shell) group(host string) {
 			ui.Dynamic(func() {
 				for _, l := range a.Snap.Get().Links {
 					if l.Host == host && l.Outdated {
-						kit.IconButton(kit.XS, icon.TriangleAlert, host+" runs another agentyard than this app: Machines → Update", "", func() { a.Show(app.View{Kind: app.Machines}) }).
+						kit.IconButton(kit.XS, icon.TriangleAlert, host+" runs another agentyard than this app: update it", "", func() { a.HostSheet.Set(host) }).
 							Style(smallAct, s.TextColor(kit.Amber))
 					}
 				}
@@ -172,7 +172,7 @@ func (sh *Shell) group(host string) {
 			if host == "" {
 				sh.small(icon.Plus, "Add an agent", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
 			} else {
-				sh.small(icon.Settings2, host+": isolation and login", "", func() { a.HostSheet.Set(host) })
+				sh.small(icon.Settings2, host+": details", "", func() { a.HostSheet.Set(host) })
 				sh.small(icon.Plus, "Add an agent on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 			}
 		})

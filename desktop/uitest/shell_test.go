@@ -1239,7 +1239,7 @@ func TestMachinesColour(t *testing.T) {
 	})
 	r.Refresh()
 	is("devbox", kit.Red, "not linked")
-	b := rect(t, r, "devbox: isolation and login")
+	b := rect(t, r, "devbox: details")
 	r.MoveTo(ui.Point{X: 40, Y: b.Y + b.H/2}) // its name, in that row
 	r.Advance(2 * time.Second)
 	if all := strings.Join(r.Texts(), " | "); !strings.Contains(all, "devbox: not linked") || !strings.Contains(all, "connection refused") {

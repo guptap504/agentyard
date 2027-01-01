@@ -125,7 +125,7 @@ func (d *Daemon) borrow(ctx context.Context, p link.LoginParams) (link.LoginResu
 }
 
 func awayFrom(computer string) error {
-	return fmt.Errorf("%w: agents here use %s's logins, and it isn't connected (to use another computer's, choose that in Machines on it, under Isolation and login)", creds.ErrAway, computer)
+	return fmt.Errorf("%w: agents here use %s's logins, and it isn't connected (to use another computer's, choose that in Machines on it, under Logins)", creds.ErrAway, computer)
 }
 
 // lend has computer's login of a harness be the one agents here use, if

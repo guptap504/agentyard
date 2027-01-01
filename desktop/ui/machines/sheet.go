@@ -14,64 +14,177 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
 
-// sheet is one linked machine: what its agents can run in, and how they log
-// in.
+// sheet is one machine's details: how it's doing, what its agents can run in,
+// and how they log in.
 func (f *feature) sheet() {
-	a, open, m := f.a, ui.NewSignal(false), forms.NewMachine(f.a)
-	ui.Watch(a.HostSheet.Get, func(host, _ string) {
-		if host != "" {
-			m.At(host)
-		}
-		open.Set(host != "")
-	})
+	a, open := f.a, ui.NewSignal(false)
+	ui.Watch(a.HostSheet.Get, func(id, _ string) { open.Set(id != "") })
 	ui.Watch(open.Get, func(on, was bool) {
 		if was && !on {
 			a.HostSheet.Set("")
 		}
 	})
-	// Asked before it was linked, as right after adding it: once it is, it's
-	// asked again by itself.
-	ui.Watch(func() bool { l, ok := f.link(m.Host()); return ok && l.Up }, func(up, _ bool) {
-		if up && open.Peek() && m.Err() != "" {
-			m.Reload()
+	known := func() bool { _, ok := f.hostNamed(a.HostSheet.Get()); return ok }
+	ui.Watch(known, func(is, was bool) {
+		if id := a.HostSheet.Peek(); was && !is && id != "" && id != app.ThisComputer && f.hosts.Ready.Peek() {
+			open.Set(false) // it was removed
 		}
 	})
-	name := func() string { return m.Host() }
-	kit.Dialog{Title: "Machine", Icon: icon.Machine, Width: 560, TitleOf: func() string {
-		if p := m.Get().Platform; p != "" {
-			return name() + " · " + p
+	last := "" // while it slides away
+	id := func() string {
+		if x := a.HostSheet.Get(); x != "" {
+			last = x
 		}
-		return name()
-	}, DescriptionOf: func() string {
-		return "What agents on " + name() + " get. Its own mesh.yaml sets each agent there; this is the machine's side."
-	}, Body: func() {
-		ui.Show(m.Loaded, func() { f.machine(m) }, func() {
-			ui.Show(func() bool { return m.Err() != "" }, func() {
-				ui.Dynamic(func() {
-					l, ok := f.link(name())
-					if ok && !l.Up {
-						kit.Note(kit.Warn, icon.TriangleAlert, name()+" isn't linked", "What it offers is read from it, once it's linked. Machines says why it isn't.")
+		return last
+	}
+	each := func(fn func(h core.Host)) func() {
+		return func() { ui.DynamicOn(id, func(x string) { fn(ui.Untrack(func() core.Host { return f.at(x) })) }) }
+	}
+	kit.Dialog{Title: "Machine", Icon: icon.Machine, Width: 640, TitleOf: func() string { return called(f.at(id())) }, DescriptionOf: func() string {
+		h := f.at(id())
+		if h.Name != "" {
+			return or(h.Target, "links in by itself")
+		}
+		for _, l := range a.Snap.Get().Links {
+			if l.Self != "" {
+				return "known to others as " + l.Self
+			}
+		}
+		return "the one you're at"
+	}, Body: each(f.details), Footer: each(f.actions)}.Sheet(open)
+}
+
+// at is the machine a sheet is asked for by id.
+func (f *feature) at(id string) core.Host {
+	if id == app.ThisComputer {
+		return core.Host{}
+	}
+	h, _ := f.hostNamed(id)
+	h.Name = id
+	return h
+}
+
+func called(h core.Host) string { return or(h.Name, "This computer") }
+
+func (f *feature) details(h core.Host) {
+	m := f.follow(h.Name)
+	up := func() bool { return f.up(h.Name) }
+	now := func() core.Host { return f.at(or(h.Name, app.ThisComputer)) } // its logins and agents change while it's open
+	ui.Column().Style(kit.Wide, s.Gap(12)).Children(func() {
+		ui.Dynamic(func() {
+			colour, text := app.HostStatus(f.a.Snap.Get(), h.Name, time.Now())
+			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
+				kit.Dot(8, colour)
+				ui.Text(text).Role(ui.RoleStatus)
+			})
+		})
+		f.wrong(h)
+		forms.Facts(96, func() {
+			ui.Show(up, func() {
+				f.offers(m, func() string {
+					if h.Name == "" {
+						return f.a.Core.Info().Version
 					}
-					trouble(m.Err(), name(), name(), nil)
+					l, _ := f.link(h.Name)
+					return or(l.Version, "older than build stamps")
 				})
-				kit.Button(kit.Outline, kit.SM, icon.RefreshCw, "Ask again", m.Reload).Style(s.AlignSelf(s.Start))
-			}, func() {
-				ui.Row().Style(kit.Row, s.Gap(8), kit.Small).Children(func() {
-					kit.Spinner(16)
-					ui.Text(func() string { return "Asking " + name() + "…" })
+				f.versions(h.Name, m)
+			})
+			forms.Fact("Agents", func() {
+				ui.DynamicOn(func() string { return strings.Join(now().Agents, ",") }, func(string) { f.agents(ui.Untrack(now)) })
+			})
+			if h.Name == "" {
+				f.mac()
+				return
+			}
+			forms.Fact("Login", func() {
+				ui.Dynamic(func() {
+					text, bad := login(now(), m.Get(), m.Loaded())
+					t := ui.Text(text)
+					if bad {
+						t.Style(s.TextColor(kit.Amber))
+					}
+				})
+			})
+			ui.Show(func() bool { l, _ := f.link(h.Name); return l.Outbox > 0 }, func() {
+				forms.Fact("Waiting", func() {
+					ui.Text(func() string {
+						l, _ := f.link(h.Name)
+						return kit.Plural(l.Outbox, "message") + " to deliver when it's linked"
+					})
 				})
 			})
 		})
-	}}.Sheet(open)
+	})
+	ui.Show(up, func() {
+		ui.Show(func() bool { return m.Loaded() || m.Err() == "" }, func() {
+			ui.Show(m.Loaded, func() { f.machine(m) }, func() {
+				ui.Row().Style(kit.Row, s.Gap(8), kit.Small).Children(func() {
+					kit.Spinner(16)
+					ui.Text("Asking " + forms.Where(h.Name) + "…")
+				})
+			})
+		}, func() { ui.Dynamic(func() { trouble(m.Err(), forms.Where(h.Name), h.Name, nil) }) })
+		ui.Show(func() bool { return m.Err() != "" }, func() {
+			kit.Button(kit.Outline, kit.SM, icon.RefreshCw, "Ask again", func() { m.At(h.Name) }).Style(s.AlignSelf(s.Start))
+		})
+	}, func() {
+		ui.Text("Its isolation and logins show here once it's linked.").Style(kit.Small)
+	})
 }
 
-// machine is another machine's isolation and login: the sheet's content, and
-// the end of adding one.
+// wrong is what's amiss with a machine, and what to do about it.
+func (f *feature) wrong(h core.Host) {
+	if h.Name == "" {
+		kit.ErrorBox(func() string { return f.a.Snap.Get().DaemonStartError })
+		return
+	}
+	ui.Dynamic(func() {
+		l, _ := f.link(h.Name)
+		switch {
+		case !l.Up && l.LastError != "":
+			trouble(l.LastError, or(h.Target, h.Name), h.Name, h.SSHArgs)
+		case l.Up && l.Outdated:
+			do := " It links in by itself: install this build on " + h.Name + "."
+			if h.Target != "" {
+				do = " Update copies this app's build there and restarts its daemon; its agents keep running."
+			}
+			kit.Note(kit.Warn, icon.TriangleAlert, Outdated(l, f.a.Core.Info().Version), "Something new here may not work there until it's updated."+do)
+		}
+	})
+}
+
+// actions are the buttons under a machine's details.
+func (f *feature) actions(h core.Host) {
+	if h.Name == "" {
+		kit.Button(kit.Outline, kit.MD, icon.Plus, "Add an agent here", func() { f.a.AddProject.Set(&app.AddProject{}) })
+		return
+	}
+	ui.Dynamic(func() {
+		word := "Remove…"
+		if f.gone.under(h.Name) {
+			word = "Removing…"
+		}
+		kit.Button(kit.Ghost, kit.MD, icon.Trash2, word, func() { f.remove(ui.Untrack(func() core.Host { return f.at(h.Name) })) }).Style(s.TextColor(kit.Red)).Disabled(func() bool { return f.settingUp(h.Name) })
+	})
+	ui.Box().Style(kit.Grow)
+	if h.Target == "" {
+		return
+	}
+	kit.Tip(kit.Button(kit.Outline, kit.MD, icon.Update, "Update", func() { f.update(h) }).Disabled(func() bool { return f.gone.under(h.Name) }), updates, "")
+	kit.Tip(kit.Button(kit.Outline, kit.MD, icon.AddProject, "Add a project", func() { f.a.AddProject.Set(&app.AddProject{Host: h.Name}) }).
+		Disabled(func() bool { return !f.up(h.Name) }), "Its folder is on "+h.Name+", which has to be linked", "")
+}
+
+const updates = "Copy this build of agentyard there again and re-run its setup"
+
+// machine is a machine's isolation and login: most of its details, and the end
+// of adding one.
 func (f *feature) machine(m *forms.Machine) {
 	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
 		m.Stale()
 		ui.Dynamic(func() { f.space(m.Get()) })
-		kit.Section(icon.Isolation, "Isolation", "What an agent there can run in, the strongest first. Each agent's settings choose one; Automatic takes the best there is.", func() {
+		kit.Section(icon.Isolation, "Isolation", "What an agent can run in, the strongest first. Each agent's settings choose one; Automatic takes the best there is.", func() {
 			ui.Dynamic(func() {
 				v := m.Get()
 				ui.Column().Role(ui.RoleList).Label("Isolation").Style(kit.Wide, s.Gap(6)).Children(func() {
@@ -80,9 +193,32 @@ func (f *feature) machine(m *forms.Machine) {
 					}
 				})
 			})
-			forms.AdminSteps(f.a, m, false)
+			ui.DynamicOn(func() [2]bool {
+				v := m.Get()
+				return [2]bool{forms.Missing(v) != "", v.Host == "" && stronger(v) == ""}
+			}, func(is [2]bool) {
+				switch {
+				case is[0]:
+					forms.Containment(f.a, m)
+				case is[1]:
+					forms.CheckAgainStatus(f.a)
+				default:
+					forms.AdminSteps(f.a, m, false)
+				}
+			})
 		})
-		kit.Section(icon.Credentials, "Logins", "How agents there sign in, whatever their isolation.", func() { f.logins(m) })
+		where := "there"
+		here := ui.Untrack(m.Host) == ""
+		if here {
+			where = "here"
+		}
+		kit.Section(icon.Credentials, "Logins", "How agents "+where+" sign in, whatever their isolation.", func() {
+			if here {
+				ui.Dynamic(func() { forms.Logins(f.a, m, m.Get()) })
+				return
+			}
+			f.logins(m)
+		})
 	})
 }
 

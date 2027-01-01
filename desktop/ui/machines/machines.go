@@ -1,8 +1,10 @@
 // Package machines is the Machines view: this computer and the ones linked
 // over ssh.
 //
-//   - The view (this file) has a card for each: whether it's linked, what's
-//     wrong and what to do about it, what it offers its agents, its agentyard.
+//   - The list (table.go) has a row for each: whether it's linked, what's
+//     wrong, its agents, isolation and agentyard, and what's done most.
+//   - A machine's details (sheet.go) are beside the list: all there is to know
+//     and set of one.
 //   - Setting a machine up, and updating one, is a job (job.go): it belongs to
 //     the feature, not to its dialog, so closing that leaves it running.
 //   - Setting up is as the user there: never root. What needs an administrator
@@ -15,7 +17,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -25,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/control"
+	agent "github.com/guptap504/agentyard/internal/state"
 )
 
 type feature struct {
@@ -33,25 +35,26 @@ type feature struct {
 	jobs  *ui.Signal[[]*job]
 	add   *adding
 	gone  *removals
-	there map[string]bool // machines whose agents log in there: the user's answer
+	offer map[string]*forms.Machine // what each offers, by name
+	there map[string]bool           // machines whose agents log in there: the user's answer
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), there: map[string]bool{}}
+	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), offer: map[string]*forms.Machine{}, there: map[string]bool{}}
 	f.add, f.gone = newAdding(f), newRemovals(f)
 	return app.Feature{
 		Name:    "machines",
 		Screens: map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}},
 		Overlay: func() { f.add.dialog(); f.gone.dialog(); f.sheet() },
 		Problems: func() (out []app.Note) {
-			show := func() { a.Show(app.View{Kind: app.Machines}) }
 			for _, l := range a.Snap.Get().Links {
+				show := func() { a.Show(app.View{Kind: app.Machines}); a.HostSheet.Set(l.Host) }
 				switch {
 				case !l.Up && l.Dials:
-					out = append(out, app.Note{ID: "link:" + l.Host, Icon: icon.Machine, Title: l.Host + " isn't linked", Detail: kit.Calm(l.LastError), At: l.Since, Action: "Machines", Run: show})
+					out = append(out, app.Note{ID: "link:" + l.Host, Icon: icon.Machine, Title: l.Host + " isn't linked", Detail: kit.Calm(l.LastError), At: l.Since, Action: "Open", Run: show})
 				case l.Up && l.Outdated:
-					out = append(out, app.Note{ID: "build:" + l.Host, Icon: icon.Machine, Title: l.Host + " runs another agentyard than this app", Detail: "Machines updates it.", Action: "Machines", Run: show})
+					out = append(out, app.Note{ID: "build:" + l.Host, Icon: icon.Machine, Title: l.Host + " runs another agentyard than this app", Detail: "Update it, so that all that's new works there.", Action: "Open", Run: show})
 				}
 			}
 			return out
@@ -94,7 +97,7 @@ func (f *feature) view() {
 	}, func(string, string) { f.hosts.Reload() })
 	kit.Page(func() {
 		ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-			ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
+			ui.Column().Style(kit.Wide, s.MaxWidth(1080), s.Gap(12)).Children(func() {
 				kit.ErrorBox(func() string {
 					if e := f.hosts.Err.Get(); e != "" {
 						return "The list of machines couldn't be read: " + e
@@ -102,10 +105,7 @@ func (f *feature) view() {
 					return ""
 				})
 				ui.For(f.jobs, func(j *job) *job { return j }, f.jobCard)
-				f.here()
-				ui.For(f.hosts.Value, func(h core.Host) string {
-					return h.Name + "\x00" + h.Target + "\x00" + strconv.FormatBool(h.ForwardLogin) + strings.Join(h.Agents, ",")
-				}, f.host)
+				f.list()
 				ui.Show(func() bool { return f.hosts.Ready.Get() && len(f.hosts.Value.Get()) == 0 }, func() {
 					kit.Empty("machines", "No other machines yet",
 						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add a machine… is in the menu at the top right.")
@@ -115,74 +115,42 @@ func (f *feature) view() {
 	})
 }
 
-// card is a machine: its name, how it's doing, and what fn makes.
-func card(ic *ui.SVG, title string, sub func() string, state func() (s.Color, string), fn func()) {
-	kit.Card(func() {
-		ui.Column().Role(ui.RoleGroup).Label(title).Style(kit.Wide, s.Gap(12)).Children(func() {
-			ui.Row().Style(kit.Row, kit.Wide, s.Gap(10)).Children(func() {
-				ui.Icon(ic).Style(kit.I16, kit.Muted)
-				ui.Column().Style(kit.Grow).Children(func() {
-					ui.Text(title).Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Medium))
-					ui.Show(func() bool { return sub() != "" }, func() { ui.Text(sub).Style(kit.One, kit.Mono, kit.Small) })
-				})
-				ui.Dynamic(func() {
-					colour, text := state()
-					kit.Dot(8, colour)
-					ui.Text(text).Role(ui.RoleStatus).Style(kit.Small, s.NoShrink(true))
-				})
-			})
-			fn()
-		})
-	})
+// of is what a machine ("" this one) offers, one for its row and its details.
+func (f *feature) of(host string) *forms.Machine {
+	if f.offer[host] == nil {
+		f.offer[host] = forms.NewMachine(f.a)
+	}
+	return f.offer[host]
 }
 
-func (f *feature) here() {
-	m := forms.NewMachine(f.a)
-	forms.Now(func() { m.At("") })
-	m.Follow()
-	card(icon.ThisComputer, "This computer", func() string {
-		for _, l := range f.a.Snap.Get().Links {
-			if l.Self != "" {
-				return "known to others as " + l.Self
-			}
+// follow reads what a machine offers, and again once it's linked anew or has
+// another agentyard. Call it in a view.
+func (f *feature) follow(host string) *forms.Machine {
+	m := f.of(host)
+	read := func() {
+		if m.Ready() {
+			m.Reload() // what's known shows till then
+		} else {
+			m.At(host)
 		}
-		return ""
-	}, func() (s.Color, string) {
-		return app.DaemonStatus(f.a.Snap.Get())
-	}, func() {
-		kit.ErrorBox(func() string { return f.a.Snap.Get().DaemonStartError })
-		forms.Facts(96, func() {
-			f.offers(m, func() string { return f.a.Core.Info().Version })
-			f.versions("", m)
-			forms.Fact("Agents", func() {
-				ui.Text(func() string {
-					n := map[string]int{}
-					for _, x := range app.Whole(f.a.Snap.Get().Agents) {
-						if app.Host(x.Card) == "" {
-							n[string(x.Kind)]++
-						}
-					}
-					var out []string
-					for _, k := range []string{app.KindProject, app.KindScratch, app.KindLead} {
-						if n[k] > 0 {
-							what := k
-							if k == app.KindScratch {
-								what = "scratch agent"
-							}
-							out = append(out, kit.Plural(n[k], what))
-						}
-					}
-					if len(out) == 0 {
-						return "none yet"
-					}
-					return strings.Join(out, ", ")
-				})
-			})
-			f.mac()
-		})
-		m.Stale()
-		f.setup(m)
+	}
+	if host == "" {
+		forms.Now(read)
+		m.Follow()
+		return m
+	}
+	ui.Watch(func() string { l, _ := f.link(host); return strconv.FormatBool(l.Up) + l.Build + l.Version }, func(string, string) {
+		if ui.Untrack(func() bool { return f.up(host) }) {
+			read()
+		}
 	})
+	return m
+}
+
+// up says that a machine can be asked.
+func (f *feature) up(host string) bool {
+	l, _ := f.link(host)
+	return host == "" || l.Up
 }
 
 // offers are the facts a machine gives of itself.
@@ -206,56 +174,19 @@ func (f *feature) offers(m *forms.Machine, version func() string) {
 	forms.Fact("agentyard", func() { ui.Text(func() string { return or(version(), "…") }).Style(kit.Mono, s.FontSize(12)) })
 }
 
-// setup is what would isolate the machine's agents better, under one line
-// until it's opened; when it has no isolation at all it's open.
-func (f *feature) setup(m *forms.Machine) {
-	line := func() string {
-		if !m.Loaded() {
-			return ""
+// stronger says what would isolate the machine's agents better, or "".
+func stronger(v core.Machine) string {
+	if all := forms.Upgrades(v, false); len(all) > 0 {
+		t := all[0].Label + " needs one administrator's step"
+		if n := len(all) - 1; n > 0 {
+			t += " (or " + kit.Plural(n, "other choice") + ")"
 		}
-		v := m.Get()
-		if all := forms.Upgrades(v, false); len(all) > 0 {
-			t := all[0].Label + " needs one administrator's step"
-			if n := len(all) - 1; n > 0 {
-				t += " (or " + kit.Plural(n, "other choice") + ")"
-			}
-			return t
-		}
-		if why := forms.Missing(v); why != "" {
-			return forms.IsolationName(v, "vm") + " isn't usable: " + why
-		}
-		return ""
+		return t
 	}
-	open := ui.NewSignal(false)
-	ui.Watch(func() bool { return m.Loaded() && m.Get().Default == "none" }, func(on, _ bool) {
-		if on {
-			open.Set(true)
-		}
-	})
-	ui.DynamicOn(line, func(t string) {
-		if t == "" {
-			if ui.Untrack(m.Host) == "" {
-				forms.CheckAgainStatus(f.a)
-			}
-			return
-		}
-		co := ui.CollapsibleBase(open)
-		co.Trigger.Label(t).Style(kit.Row, s.Gap(6), s.FontSize(14), s.TextColor(kit.Amber), s.Radius(6), s.AlignSelf(s.Start), s.Hover(s.Underline(true))).Children(func() {
-			ui.Icon(icon.TriangleAlert).Style(kit.I14)
-			ui.Text(t)
-			ui.Icon(icon.ChevronDown).Style(kit.I12)
-		})
-		co.Panel(func(p ui.Element) {
-			p.Style(kit.Wide, s.Gap(8))
-			ui.Dynamic(func() {
-				if forms.Missing(m.Get()) != "" {
-					forms.Containment(f.a, m)
-				} else {
-					forms.AdminSteps(f.a, m, false)
-				}
-			})
-		})
-	})
+	if why := forms.Missing(v); why != "" {
+		return forms.IsolationName(v, "vm") + " isn't usable: " + why
+	}
+	return ""
 }
 
 func (f *feature) link(host string) (l control.LinkInfo, ok bool) {
@@ -267,125 +198,62 @@ func (f *feature) link(host string) (l control.LinkInfo, ok bool) {
 	return l, false
 }
 
-func (f *feature) host(h core.Host) {
-	m := forms.NewMachine(f.a)
-	up := func() bool { l, _ := f.link(h.Name); return l.Up }
-	ui.Watch(func() string { l, _ := f.link(h.Name); return strconv.FormatBool(l.Up) + l.Build + l.Version }, func(string, string) {
-		if ui.Untrack(up) {
-			m.At(h.Name)
+// login says whose logins agents on a machine use; bad: it has none yet.
+func login(h core.Host, v core.Machine, loaded bool) (text string, bad bool) {
+	switch by, _ := lentBy(v); {
+	case by != "" && h.Space != "":
+		return by + "'s", false
+	case by != "":
+		return "Its own, else " + by + "'s", false
+	case h.Space != "" && h.ForwardLogin:
+		return "This computer's", false
+	case h.Space != "":
+		return "Each agent's own: this computer's aren't used there", false
+	case h.ForwardLogin:
+		return "Its own, else this computer's", false
+	case !loaded:
+		return "Its own", false
+	}
+	var have []string
+	for _, l := range v.Logins {
+		if l.Here {
+			have = append(have, forms.HarnessName(v, l.Harness))
 		}
-	})
-	card(icon.Machine, h.Name, func() string { return or(h.Target, "links in by itself") }, func() (s.Color, string) {
-		snap := f.a.Snap.Get()
-		l, ok := f.link(h.Name)
-		return app.LinkStatus(snap.Daemon != nil, l, ok, time.Now())
-	}, func() {
-		ui.Dynamic(func() {
-			if l, ok := f.link(h.Name); ok && !l.Up && l.LastError != "" {
-				trouble(l.LastError, or(h.Target, h.Name), h.Name, h.SSHArgs)
-			}
-		})
-		ui.Dynamic(func() {
-			l, _ := f.link(h.Name)
-			if !l.Up || !l.Outdated {
-				return
-			}
-			do := " It links in by itself: install this build on " + h.Name + "."
-			if h.Target != "" {
-				do = " Update copies this app's build there and restarts its daemon; its agents keep running."
-			}
-			kit.Note(kit.Warn, icon.TriangleAlert, Outdated(l, f.a.Core.Info().Version), "Something new here may not work there until it's updated."+do)
-		})
-		forms.Facts(96, func() {
-			ui.Show(up, func() {
-				f.offers(m, func() string { l, _ := f.link(h.Name); return or(l.Version, "older than build stamps") })
-				f.versions(h.Name, m)
-			})
-			forms.Fact("Agents", func() { f.agents(h) })
-			forms.Fact("Login", func() {
-				ui.Dynamic(func() {
-					switch by, _ := lentBy(m.Get()); {
-					case by != "" && h.Space != "":
-						ui.Text(by + "'s")
-					case by != "":
-						ui.Text("Its own, else " + by + "'s")
-					case h.Space != "" && h.ForwardLogin:
-						ui.Text("This computer's")
-					case h.Space != "":
-						ui.Text("Each agent's own: this computer's aren't used there")
-					case h.ForwardLogin:
-						ui.Text("Its own, else this computer's")
-					case !m.Loaded():
-						ui.Text("Its own")
-					default:
-						v, have := m.Get(), []string(nil)
-						for _, l := range v.Logins {
-							if l.Here {
-								have = append(have, forms.HarnessName(v, l.Harness))
-							}
-						}
-						if len(have) == 0 {
-							ui.Text("None yet: open its isolation and login to sign in").Style(s.TextColor(kit.Amber))
-						} else {
-							ui.Text("Its own, for " + strings.Join(have, ", "))
-						}
-					}
-				})
-			})
-			ui.Show(func() bool { l, _ := f.link(h.Name); return l.Outbox > 0 }, func() {
-				forms.Fact("Waiting", func() {
-					ui.Text(func() string {
-						l, _ := f.link(h.Name)
-						return kit.Plural(l.Outbox, "message") + " to deliver when it's linked"
-					})
-				})
-			})
-		})
-		ui.Show(up, func() { f.setup(m) })
-		ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(6)).Children(func() {
-			if h.Target != "" {
-				add := kit.Button(kit.Outline, kit.XS, icon.AddProject, "Add a project", func() { f.a.AddProject.Set(&app.AddProject{Host: h.Name}) }).
-					Label("Add a project there: " + h.Name).Disabled(func() bool { return !up() })
-				kit.Tip(add, "Its folder is on "+h.Name+", which has to be linked", "")
-			}
-			kit.Button(kit.Outline, kit.XS, icon.Isolation, "Isolation and login", func() { f.a.HostSheet.Set(h.Name) }).Label("Isolation and login: " + h.Name)
-			if h.Target != "" {
-				b := kit.Button(kit.Ghost, kit.XS, icon.Update, "Update", func() { f.update(h) }).Label("Update " + h.Name).Disabled(func() bool { return f.gone.under(h.Name) })
-				kit.Tip(b, "Copy this build of agentyard there again and re-run its setup", "")
-			}
-			ui.Box().Style(kit.Grow)
-			ui.Dynamic(func() {
-				word := "Remove"
-				if f.gone.under(h.Name) {
-					word = "Removing…"
-				}
-				kit.Button(kit.Ghost, kit.XS, icon.Trash2, word, func() { f.remove(h) }).Label("Remove " + h.Name).Style(s.TextColor(kit.Red)).Disabled(func() bool { return f.settingUp(h.Name) })
-			})
-		})
-	})
+	}
+	if len(have) == 0 {
+		return "None yet: sign in below", true
+	}
+	return "Its own, for " + strings.Join(have, ", "), false
 }
 
 func (f *feature) update(h core.Host) {
 	f.a.AddMachine.Set(&app.AddMachine{Name: h.Name, Target: h.Target, SSHArgs: h.SSHArgs, Update: true})
 }
 
-// agents are those listed here that run there, and those it says it has.
+// agentsOn are those that run on a machine, and those of them listed here.
+func (f *feature) agentsOn(h core.Host) (all, known []string, running int) {
+	for _, x := range app.Whole(f.a.Snap.Get().Agents) {
+		if app.Host(x.Card) == h.Name {
+			known = append(known, x.Address)
+			if x.State != agent.Stopped && x.State != agent.Error {
+				running++
+			}
+		}
+	}
+	all = slices.Clone(known)
+	for _, x := range h.Agents {
+		if !slices.Contains(all, x) {
+			all = append(all, x)
+		}
+	}
+	return all, known, running
+}
+
 func (f *feature) agents(h core.Host) {
 	ui.Dynamic(func() {
-		known := []string{}
-		for _, x := range app.Whole(f.a.Snap.Get().Agents) {
-			if app.Host(x.Card) == h.Name {
-				known = append(known, x.Address)
-			}
-		}
-		all := slices.Clone(known)
-		for _, x := range h.Agents {
-			if !slices.Contains(all, x) {
-				all = append(all, x)
-			}
-		}
+		all, known, _ := f.agentsOn(h)
 		if len(all) == 0 {
-			ui.Text("none listed here yet").Style(kit.Muted)
+			ui.Text("none yet").Style(kit.Muted)
 			return
 		}
 		ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(4)).Children(func() {

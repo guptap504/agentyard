@@ -63,8 +63,6 @@ func TestKit(t *testing.T) {
 				kit.CodeBox("sudo usermod -aG kvm $USER")
 				kit.Progress("Downloading", func() float64 { return 0.4 })
 				kit.Card(func() { ui.Text("A card") })
-				kit.Table([]kit.Column{{Title: "Host"}, {Title: "Agents"}}, func() []string { return []string{"devbox", "gpu"} }, func(x string) string { return x },
-					func(x string, col int) { ui.Text([]string{x, "2"}[col]) })
 				ui.Box().Style(s.Height(150), kit.Wide).Children(func() {
 					kit.Tabs(at, "Settings", []kit.Tab{{Label: "General", View: func() { ui.Text("general things") }}, {Label: "Network", Mark: func() bool { return true }, View: func() { ui.Text("network things") }}})
 				})

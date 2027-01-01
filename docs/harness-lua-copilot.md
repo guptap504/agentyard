@@ -14,6 +14,8 @@ Notes on `internal/harness/scripts/copilot/copilot.lua`, to go into [harness-lua
 
 It was also tried with 15 times the made-up inputs (112,100 cases). Six differed for no reason the score knows, and all six are random in Go or in the test's own Keychain: see "Found in the Go adapter".
 
+With the scripts on (`all.Scripts=on`), harness, spec, creds, setup, config, broker, daemon and cli pass. One test of `internal/harness/copilot` can't: `TestGuestAnswers` puts its stand-in for GitHub in a variable of the Go package, which the script doesn't read, so it asks the real GitHub with its made-up token and gets a 401. Run that package's tests with `SCORE_TESTS=on`, where they all pass, and not with the switch.
+
 ## Functions added
 
 All are in `luaharness/web.go` and `luaharness/more.go`, and any harness can use them.
@@ -54,6 +56,10 @@ What keeps a login where it belongs:
 `TestNoFunctionGivesALoginAway` has all of them. `web_test.go` tries the ways out one by one.
 
 **One hole closed.** A function about a login that was given by name (`parse = later("parse")`) got the login as text, because only its place in `auth.host` was looked at. It's sealed there too now. No script did this.
+
+## Tried for real
+
+Without isolation, with the scripts on and the login this computer has: agentyard found the GitHub CLI's login by the script, started Copilot 1.0.129 with a placeholder, and Copilot signed in through `serve`. It answered no message: GitHub said this account has no Copilot access (403 from the Copilot API, for the list of models too), so the test stopped there. Not tried for real, then: a prompt, the hooks that come with one, and agentyard's tools. The Go adapter wasn't run beside it, so that the account is the whole reason is what GitHub's answers say, not something compared. `lookup` is for a microVM, and has only been tried against a made-up GitHub.
 
 ## What still differs from Go
 

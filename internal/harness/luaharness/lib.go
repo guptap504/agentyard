@@ -1145,7 +1145,8 @@ func (x *instance) installLib(lib addLib, str giveText, raise func(error) error)
 			}
 			return str(p.PowerShell(s(args, 1), rt.Truth(arg(args, 2)))), nil
 		},
-		// github is the newest release there (harness.GitHubRelease).
+		// github is the newest release there (harness.GitHubRelease), and what's
+		// wrong with it.
 		"github": func(args []rt.Value) ([]rt.Value, error) {
 			builds, err := of(arg(args, 3), reflect.TypeFor[map[string]string](), "the builds")
 			if err != nil {
@@ -1167,10 +1168,11 @@ func (x *instance) installLib(lib addLib, str giveText, raise func(error) error)
 				return []byte(b), nil
 			}
 			r, err := harness.GitHubRelease(x.call.ctx, fetch, s(args, 1), s(args, 2), builds.(map[string]string))
+			out := []rt.Value{x.give(reflect.ValueOf(r), false)}
 			if err != nil {
-				return nil, raise(err)
+				out = append(out, x.hold(&failure{err}))
 			}
-			return []rt.Value{x.give(reflect.ValueOf(r), false)}, nil
+			return out, nil
 		},
 		// check raises what's wrong with a release read off the network.
 		"check": func(args []rt.Value) ([]rt.Value, error) {

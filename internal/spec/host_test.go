@@ -3,9 +3,9 @@ package spec
 import (
 	"encoding/json"
 	"errors"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -102,7 +102,7 @@ func TestHostPlanContinuesTheUsersConversation(t *testing.T) {
 	if slices.Contains(p.Rex.NewSession.Argv, "--continue") {
 		t.Error("--continue with no conversation")
 	}
-	conv := filepath.Join(home, ".claude", "projects", claude.NonAlnum.ReplaceAllString(s.Path, "-"))
+	conv := filepath.Join(home, ".claude", "projects", regexp.MustCompile("[^A-Za-z0-9]").ReplaceAllString(s.Path, "-"))
 	if err := os.MkdirAll(conv, 0o700); err != nil {
 		t.Fatal(err)
 	}

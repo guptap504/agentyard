@@ -18,7 +18,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/guptap504/agentyard/internal/broker"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -205,7 +204,7 @@ func TestIT(t *testing.T) {
 		}
 		call := func(ctx context.Context, name string, args any, tok any) *mcp.CallToolResult {
 			t.Helper()
-			p := &mcp.CallToolParams{Name: name, Arguments: args, Meta: mcp.Meta{claude.ToolUseMeta: "toolu_it"}}
+			p := &mcp.CallToolParams{Name: name, Arguments: args, Meta: mcp.Meta{"claudecode/toolUseId": "toolu_it"}}
 			if tok != nil {
 				p.Meta["progressToken"] = tok
 			}

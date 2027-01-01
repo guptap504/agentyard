@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/harness/opencode"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -33,7 +32,7 @@ type manyLogins struct {
 func newManyLogins(t *testing.T, rows ...[2]string) *manyLogins {
 	store := fakeOpenCode(t, rows...)
 	return &manyLogins{t: t, home: t.TempDir(), store: store, now: time.Now(),
-		srcs: map[string]Source{opencode.Name: File{Path: store, Host: opencode.Adapter{}.Auth().Host}}}
+		srcs: map[string]Source{"opencode": File{Path: store, Host: script("opencode").Auth().Host}}}
 }
 
 func (m *manyLogins) exec(q string, args ...any) {
@@ -106,7 +105,7 @@ func (m *manyLogins) text() string {
 
 func (m *manyLogins) copies() string {
 	var out []string
-	for _, st := range accountStores(StoreNamed(m.home, opencode.Name)) {
+	for _, st := range accountStores(StoreNamed(m.home, "opencode")) {
 		out = append(out, st.Account)
 	}
 	return strings.Join(out, " ")
@@ -162,14 +161,14 @@ func TestLoginsWhileTheStoreIsLocked(t *testing.T) {
 		}
 	}
 	// Its refresh loop deletes nothing then.
-	r := RefresherFor(opencode.Adapter{}, m.srcs[opencode.Name], m.home)
+	r := RefresherFor(script("opencode"), m.srcs["opencode"], m.home)
 	r.Check(context.Background())
 	if got := m.copies(); got != "opencode openrouter" {
 		t.Errorf("the copies while it's locked: %q", got)
 	}
 	unlock()
 	m.exec("DELETE FROM credential")
-	if ms, err := known(opencode.Name); len(ms) != 0 {
+	if ms, err := known("opencode"); len(ms) != 0 {
 		t.Errorf("none any more: %v %v", ms, err)
 	}
 	if _, err := known("nobody"); !errors.Is(err, ErrNoLogin) {
@@ -190,7 +189,7 @@ func TestCopiesFollowTheHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	var told []Status
-	r := RefresherFor(opencode.Adapter{}, m.srcs[opencode.Name], m.home)
+	r := RefresherFor(script("opencode"), m.srcs["opencode"], m.home)
 	r.Notify = func(s Status) { told = append(told, s) }
 	r.Now = func() time.Time { return soon.Add(-time.Minute) }
 	r.Spare = func(account string) bool { return account != "openrouter" }
@@ -202,7 +201,7 @@ func TestCopiesFollowTheHost(t *testing.T) {
 	if got := m.copies(); got != "openrouter xai" {
 		t.Errorf("copies %q", got)
 	}
-	if _, err := os.Stat(StoreFor(m.home, opencode.Adapter{}, "groq").Meta); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(StoreFor(m.home, script("opencode"), "groq").Meta); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("its fields are there still: %v", err)
 	}
 	r.Spare = nil
@@ -216,8 +215,8 @@ func TestCopiesFollowTheHost(t *testing.T) {
 	if _, err := r.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(StoreFor(m.home, opencode.Adapter{}, "xai").Token)
-	if meta, _, _ := ReadMetaAt(StoreFor(m.home, opencode.Adapter{}, "xai")); string(b) != "FAKE-KEY" || meta.TokenType != "key" {
+	b, _ := os.ReadFile(StoreFor(m.home, script("opencode"), "xai").Token)
+	if meta, _, _ := ReadMetaAt(StoreFor(m.home, script("opencode"), "xai")); string(b) != "FAKE-KEY" || meta.TokenType != "key" {
 		t.Errorf("another kind: %s", meta.TokenType)
 	}
 }
@@ -229,7 +228,7 @@ func TestForwardedPerProvider(t *testing.T) {
 	m := newManyLogins(t, [2]string{"openrouter", `{"type":"key","key":"FAKE-OWN"}`})
 	theirs := []string{"openrouter", "groq", "opencode"}
 	var fail error
-	fw := Forwarded{Home: m.home, Adapter: opencode.Adapter{}, Ask: func(_ context.Context, account string, list bool) (Login, []Meta, error) {
+	fw := Forwarded{Home: m.home, Adapter: script("opencode"), Ask: func(_ context.Context, account string, list bool) (Login, []Meta, error) {
 		if fail != nil {
 			return Login{}, nil, fail
 		}
@@ -245,8 +244,8 @@ func TestForwardedPerProvider(t *testing.T) {
 		}
 		return Login{AccessToken: "FAKE-THEIRS-" + account, Meta: Meta{AuthMethod: account, TokenType: "key", Via: "studio"}}, nil, nil
 	}}
-	own := m.srcs[opencode.Name]
-	m.srcs[opencode.Name] = Fallback{own, fw}
+	own := m.srcs["opencode"]
+	m.srcs["opencode"] = Fallback{own, fw}
 	known := KnownLogins(m.home, m.srcs)
 	s, p := m.plan(known)
 	if err := m.ensure(s, p); err != nil {
@@ -256,7 +255,7 @@ func TestForwardedPerProvider(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 	for id, want := range map[string]string{"openrouter": "FAKE-OWN", "groq": "FAKE-THEIRS-groq", "opencode": "FAKE-THEIRS-opencode"} {
-		if b, _ := os.ReadFile(StoreFor(m.home, opencode.Adapter{}, id).Token); string(b) != want {
+		if b, _ := os.ReadFile(StoreFor(m.home, script("opencode"), id).Token); string(b) != want {
 			t.Errorf("%s: %s", id, b)
 		}
 	}
@@ -264,7 +263,7 @@ func TestForwardedPerProvider(t *testing.T) {
 		t.Errorf("Activity:\n%s", m.text())
 	}
 
-	r := RefresherFor(opencode.Adapter{}, m.srcs[opencode.Name], m.home)
+	r := RefresherFor(script("opencode"), m.srcs["opencode"], m.home)
 	r.Reread = true
 	was := accountsIn(p)
 	for _, fail = range []error{ErrAway, context.DeadlineExceeded, errors.New("its store is busy")} {

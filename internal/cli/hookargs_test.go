@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/harness/agy"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -49,7 +49,7 @@ func TestAgySpecAndList(t *testing.T) {
 	}
 	out := f.out.String()
 	for _, want := range []string{
-		"harness            agy", "harness_version    " + agy.Version,
+		"harness            agy", "harness_version    " + agyVersion(),
 		"auth               login (default: no fresh host agy login",
 		"agy --gemini_dir=/state/gemini --no-server --settings=/state/gemini/agentyard-settings.json --model gemini-3.6-flash-low --dangerously-skip-permissions -i '<envelope>'",
 		"--allow-host daily-cloudcode-pa.googleapis.com",
@@ -99,12 +99,17 @@ func TestAgyOfferedEverywhere(t *testing.T) {
 		var m ui.Machine
 		harnessesOf(&m, []ui.Sandbox{{ID: iso, Available: true}})
 		for _, c := range m.Harnesses {
-			if c.ID == agy.Name && (!c.Available || c.Why != "" || strings.Contains(c.Detail, "microVM")) {
+			if c.ID == "agy" && (!c.Available || c.Why != "" || strings.Contains(c.Detail, "microVM")) {
 				t.Errorf("%s: %+v", iso, c)
 			}
 		}
-		if !slices.Contains(m.Runs[agy.Name], iso) {
-			t.Errorf("%s: runs %v", iso, m.Runs[agy.Name])
+		if !slices.Contains(m.Runs["agy"], iso) {
+			t.Errorf("%s: runs %v", iso, m.Runs["agy"])
 		}
 	}
+}
+
+func agyVersion() string {
+	a, _ := harness.Get("agy")
+	return a.Info().Version
 }

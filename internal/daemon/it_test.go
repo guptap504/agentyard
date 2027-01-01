@@ -25,7 +25,6 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -58,8 +57,8 @@ func TestITLifecycle(t *testing.T) {
 	if os.Getenv("AGENTYARD_IT_EXE") == "" {
 		t.Skip("AGENTYARD_IT_EXE names no agentyard for this machine")
 	}
-	if os.Getenv(claude.EnvTokenFile) == "" {
-		t.Skip("set " + claude.EnvTokenFile)
+	if os.Getenv("AGENTYARD_CLAUDE_TOKEN_FILE") == "" {
+		t.Skip("set AGENTYARD_CLAUDE_TOKEN_FILE")
 	}
 	_, file, _, _ := runtime.Caller(0)
 	repo := filepath.Join(filepath.Dir(file), "../..")

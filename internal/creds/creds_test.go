@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,8 +13,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/spec"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const (
@@ -47,7 +46,7 @@ func (f *fakeSecurity) run(_ context.Context, name string, args ...string) ([]by
 func TestKeychainProjectsAccessTokenOnly(t *testing.T) {
 	home := t.TempDir()
 	sec := &fakeSecurity{item: keychainItem(1797600000000)}
-	m, err := ProjectTo(context.Background(), Keychain{Run: sec.run, Host: claudeHost}, StoreOf(home, claude.Adapter{}))
+	m, err := ProjectTo(context.Background(), Keychain{Run: sec.run, Host: claudeHost}, StoreOf(home, script("claude")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,11 +57,11 @@ func TestKeychainProjectsAccessTokenOnly(t *testing.T) {
 	if m.ExpiresAt != 1797600000000 || m.RefreshTokenExpiresAt != 1798000000000 || m.SubscriptionType != "max" || len(m.Scopes) != 2 {
 		t.Errorf("meta = %+v", m)
 	}
-	tok, err := os.ReadFile(StoreOf(home, claude.Adapter{}).Token)
+	tok, err := os.ReadFile(StoreOf(home, script("claude")).Token)
 	if err != nil || string(tok) != fakeAccess {
 		t.Errorf("token file = %q, %v", tok, err)
 	}
-	for _, p := range []string{StoreOf(home, claude.Adapter{}).Token, StoreOf(home, claude.Adapter{}).Meta} {
+	for _, p := range []string{StoreOf(home, script("claude")).Token, StoreOf(home, script("claude")).Meta} {
 		fi, _ := os.Stat(p)
 		if testkit.UnixModes && fi.Mode().Perm() != 0o600 {
 			t.Errorf("%s mode %v", p, fi.Mode())
@@ -78,20 +77,20 @@ func TestKeychainProjectsAccessTokenOnly(t *testing.T) {
 			if strings.Contains(string(b), "ort01") {
 				t.Errorf("%s holds the refresh token", p)
 			}
-			if p != StoreOf(home, claude.Adapter{}).Token && strings.Contains(string(b), "oat01") {
+			if p != StoreOf(home, script("claude")).Token && strings.Contains(string(b), "oat01") {
 				t.Errorf("%s holds the access token", p)
 			}
 		}
 		return nil
 	})
-	got, ok, err := ReadMetaAt(StoreOf(home, claude.Adapter{}))
+	got, ok, err := ReadMetaAt(StoreOf(home, script("claude")))
 	if err != nil || !ok || !reflect.DeepEqual(got, m) {
 		t.Errorf("ReadMeta = %+v %v %v", got, ok, err)
 	}
 }
 
 func TestLoginNeverPrintsToken(t *testing.T) {
-	l, err := claude.ParseLogin([]byte(keychainItem(1)))
+	l, err := claudeHost.Parse([]byte(keychainItem(1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +111,7 @@ func TestKeychainErrors(t *testing.T) {
 		{"no oauth", &fakeSecurity{item: `{"mcpOAuth":{}}`}, ErrNoLogin},
 		{"empty token", &fakeSecurity{item: `{"claudeAiOauth":{"accessToken":""}}`}, ErrNoLogin},
 	} {
-		_, err := ProjectTo(context.Background(), Keychain{Run: tc.sec.run, Host: claudeHost}, StoreOf(t.TempDir(), claude.Adapter{}))
+		_, err := ProjectTo(context.Background(), Keychain{Run: tc.sec.run, Host: claudeHost}, StoreOf(t.TempDir(), script("claude")))
 		if !errors.Is(err, tc.is) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
@@ -124,7 +123,7 @@ func TestKeychainErrors(t *testing.T) {
 	}
 	// A placeholder is never projected as a token.
 	ph := `{"claudeAiOauth":{"accessToken":"SMOL_PLACEHOLDER_CLAUDE_0123"}}`
-	if _, err := ProjectTo(context.Background(), Keychain{Run: (&fakeSecurity{item: ph}).run, Host: claudeHost}, StoreOf(t.TempDir(), claude.Adapter{})); err == nil {
+	if _, err := ProjectTo(context.Background(), Keychain{Run: (&fakeSecurity{item: ph}).run, Host: claudeHost}, StoreOf(t.TempDir(), script("claude"))); err == nil {
 		t.Error("projected a placeholder")
 	}
 }
@@ -136,7 +135,7 @@ func TestFileSource(t *testing.T) {
 	os.WriteFile(p+".expiresAt", []byte("1797600000000\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "claude-oauth-meta.json"), []byte(`{"expiresAt":1,"refreshTokenExpiresAt":1798000000000,"scopes":["user:inference"],"subscriptionType":"max","rateLimitTier":"t"}`), 0o600)
 	src := FromEnv(claudeHost, func(k string) string {
-		if k == claude.EnvTokenFile {
+		if k == "AGENTYARD_CLAUDE_TOKEN_FILE" {
 			return p
 		}
 		return ""
@@ -202,7 +201,7 @@ func TestRefresher(t *testing.T) {
 	if !st.Refreshed || st.Stale {
 		t.Errorf("refresh check: %+v", st)
 	}
-	if b, _ := os.ReadFile(StoreOf(home, claude.Adapter{}).Token); string(b) != fakeAccess+"-2" {
+	if b, _ := os.ReadFile(StoreOf(home, script("claude")).Token); string(b) != fakeAccess+"-2" {
 		t.Error("token file not rewritten")
 	}
 	// The login's hard end is near.
@@ -219,7 +218,7 @@ func TestEnsure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pr := &Projector{Home: home, Sources: map[string]Source{claude.Name: staticSource{Login{AccessToken: fakeAccess}}}, Getenv: func(k string) string {
+	pr := &Projector{Home: home, Sources: map[string]Source{"claude": staticSource{Login{AccessToken: fakeAccess}}}, Getenv: func(k string) string {
 		if k == "MY_KEY" {
 			return "sk-ant-api03-FAKE\n"
 		}
@@ -243,8 +242,8 @@ func TestEnsure(t *testing.T) {
 		if err != nil || string(b) != want {
 			t.Errorf("%s: %s = %q %v", name, f, b, err)
 		}
-		if name == "a" && f != StoreOf(home, claude.Adapter{}).Token {
-			t.Errorf("plan binds %s, creds writes %s", f, StoreOf(home, claude.Adapter{}).Token)
+		if name == "a" && f != StoreOf(home, script("claude")).Token {
+			t.Errorf("plan binds %s, creds writes %s", f, StoreOf(home, script("claude")).Token)
 		}
 	}
 }

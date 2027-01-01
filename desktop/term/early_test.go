@@ -48,12 +48,15 @@ func TestTypedBeforeTheWindowShows(t *testing.T) {
 			for _, k := range c.keys {
 				typist.Write([]byte(k))
 			}
-			f.mu.Lock()
-			f.refuse = nil
 			if c.other {
+				f.mu.Lock()
 				window = "2"
+				n := f.attaches
+				f.mu.Unlock()
+				// The next try may have looked before that.
+				r.wait("a try of the other", func() bool { return get(f, func() int { return f.attaches }) >= n+2 })
 			}
-			f.mu.Unlock()
+			f.setRefuse(nil)
 			r.live()
 			typist.Write([]byte("later"))
 			if got := r.sent("later"); got != c.want {

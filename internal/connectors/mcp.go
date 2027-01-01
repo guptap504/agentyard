@@ -14,10 +14,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -70,7 +68,7 @@ func (s *Set) listed(id string, c *Connector) (l listed) {
 }
 
 func (s *Set) forgetList(id string) error {
-	if err := os.Remove(s.listFile(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := sys.Remove(s.listFile(id)); err != nil {
 		return err
 	}
 	return nil

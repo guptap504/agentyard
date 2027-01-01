@@ -204,7 +204,7 @@ func (s *Set) RemovePlugin(name string) error {
 			}
 		}
 	}
-	if err := os.Remove(s.file(name)); err != nil {
+	if err := sys.Remove(s.file(name)); err != nil {
 		return err
 	}
 	return s.note(name, taken{})

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,5 +73,33 @@ func TestReadAtomic(t *testing.T) {
 	}
 	if _, err := sys.ReadAtomic(filepath.Dir(p)); err == nil || time.Since(start) > 900*time.Millisecond {
 		t.Fatalf("a folder: %v after %v", err, time.Since(start))
+	}
+}
+
+// A file is removed also while it's being written, and while it's read.
+func TestRemoveWhileInUse(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	end := time.Now().Add(time.Second)
+	var busy sync.WaitGroup
+	for _, do := range []func(){
+		func() { _ = sys.WriteAtomic(p, []byte("x"), 0o600) },
+		func() { _, _ = os.ReadFile(p) },
+	} {
+		busy.Go(func() {
+			for time.Now().Before(end) {
+				do()
+				time.Sleep(time.Millisecond)
+			}
+		})
+	}
+	for time.Now().Before(end) {
+		if err := sys.Remove(p); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	busy.Wait()
+	if err := errors.Join(sys.Remove(p), sys.Remove(p)); err != nil {
+		t.Errorf("one that's gone: %v", err)
 	}
 }

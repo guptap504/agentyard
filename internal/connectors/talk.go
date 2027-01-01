@@ -182,16 +182,13 @@ func (s *Set) forgetTalk(id string) error {
 			return err
 		}
 	}
-	if err := os.Remove(s.TalkState(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return nil
+	return sys.Remove(s.TalkState(id))
 }
 
 // DropTalkState removes the file of a connector that's gone.
 func (s *Set) DropTalkState(id string) {
 	if _, err := s.find(id); errors.Is(err, errGone) {
-		_ = os.Remove(s.TalkState(id))
+		_ = sys.Remove(s.TalkState(id))
 	}
 }
 

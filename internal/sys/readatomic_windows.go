@@ -2,6 +2,7 @@ package sys
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"time"
 
@@ -28,5 +29,20 @@ func WhileFree(name string, read func() ([]byte, error)) ([]byte, error) {
 			return b, err // not for being in use, or in use for too long
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Remove deletes a file that may be in use just now, such as one WriteAtomic
+// is replacing: Windows refuses it for that moment. One that isn't there is
+// fine.
+func Remove(name string) error {
+	for end := time.Now().Add(patience); ; time.Sleep(5 * time.Millisecond) {
+		err := os.Remove(name)
+		switch {
+		case err == nil || errors.Is(err, fs.ErrNotExist):
+			return nil
+		case !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION), time.Now().After(end):
+			return err
+		}
 	}
 }

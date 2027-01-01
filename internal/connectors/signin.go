@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -359,7 +358,7 @@ func (s *Set) SignOut(id string) error {
 		at.stop()
 	}
 	delete(s.signing, id)
-	if err := os.Remove(s.secretFile(id)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := sys.Remove(s.secretFile(id)); err != nil {
 		return err
 	}
 	return nil

@@ -285,10 +285,11 @@ func TestSwap(t *testing.T) {
 
 // The CA can't vouch for any host outside its constraint.
 func TestCANameConstrained(t *testing.T) {
-	c, err := loadCA(t.TempDir(), []string{anthropic})
+	cs, err := loadCA(t.TempDir(), []string{anthropic})
 	if err != nil {
 		t.Fatal(err)
 	}
+	c := cs.all[0]
 	pool := x509.NewCertPool()
 	pool.AddCert(c.cert)
 	for host, ok := range map[string]bool{anthropic: true, other: false} {
@@ -302,6 +303,66 @@ func TestCANameConstrained(t *testing.T) {
 		if (err == nil) != ok {
 			t.Errorf("%s verifies: %v (want %v)", host, err, ok)
 		}
+	}
+}
+
+// A host that's needed later gets a certificate of its own: what trusts the
+// first goes on with it, and the next daemon has both.
+func TestCAForMoreHosts(t *testing.T) {
+	dir := t.TempDir()
+	c, err := loadCA(dir, []string{anthropic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	trusts := func(bundle, host string) error {
+		t.Helper()
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM([]byte(bundle)) {
+			t.Fatal("no certificate in the bundle")
+		}
+		leaf, err := c.leaf(host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = leaf.Leaf.Verify(x509.VerifyOptions{DNSName: host, Roots: pool})
+		return err
+	}
+	before := mustRead(t, filepath.Join(dir, "ca.pem"))
+	if c.covers(other) {
+		t.Fatal("it covers a host nobody asked for")
+	}
+	for range 2 { // the second time there's nothing to do
+		if err := c.cover([]string{anthropic, other}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := mustRead(t, filepath.Join(dir, "ca.pem"))
+	if len(c.all) != 2 || !strings.HasPrefix(after, before) {
+		t.Fatalf("%d certificates, or the first is another one", len(c.all))
+	}
+	if err := trusts(before, anthropic); err != nil {
+		t.Errorf("what runs already: %v", err)
+	}
+	if trusts(before, other) == nil {
+		t.Error("the first one vouches for the other host")
+	}
+	for _, h := range []string{anthropic, other} {
+		if err := trusts(after, h); err != nil {
+			t.Errorf("what starts now, %s: %v", h, err)
+		}
+	}
+	if c, err = loadCA(dir, []string{other, anthropic}); err != nil || len(c.all) != 2 || mustRead(t, filepath.Join(dir, "ca.pem")) != after {
+		t.Fatalf("the next daemon made others: %v", err)
+	}
+	for _, h := range []string{anthropic, other} {
+		if err := trusts(after, h); err != nil {
+			t.Errorf("after the next daemon's start, %s: %v", h, err)
+		}
+	}
+	// One whose key is gone is of no use: all are made again.
+	os.Remove(filepath.Join(dir, "ca-2.key"))
+	if c, err = loadCA(dir, []string{other, anthropic}); err != nil || len(c.all) != 1 || !c.covers(other) || !c.covers(anthropic) {
+		t.Fatalf("with a key gone: %v", err)
 	}
 }
 

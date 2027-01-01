@@ -185,14 +185,15 @@ type Options struct {
 // Proxy is a running swap proxy.
 type Proxy struct {
 	o        Options
-	ca       *ca
+	ca       *cas
 	ln       net.Listener
 	token    string // the session token every CONNECT must carry (Proxy-Authorization)
 	mu       sync.Mutex
 	bindings []Binding
 	mitm     *chanListener
 	rp       *httputil.ReverseProxy
-	local    []local // Serve's handlers
+	local    []local  // Serve's handlers
+	unopened []string // Options.Unopened, and Allow's
 }
 
 // local is a host and path the proxy answers itself.
@@ -221,7 +222,7 @@ func Start(ctx context.Context, o Options) (*Proxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("swap proxy CA: %w", err)
 	}
-	p := &Proxy{o: o, ca: c, mitm: newChanListener()}
+	p := &Proxy{o: o, ca: c, mitm: newChanListener(), unopened: o.Unopened}
 	if p.token, err = loadToken(filepath.Join(o.Dir, "token")); err != nil {
 		return nil, err
 	}
@@ -337,6 +338,23 @@ func (p *Proxy) authorized(h string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(p.token)) == 1
 }
 
+// Allow has the proxy serve more hosts than it was started with: those a
+// credential may be swapped in for, and those nothing opens the traffic of.
+// What runs already goes on as it was.
+func (p *Proxy) Allow(hosts, unopened []string) error {
+	if err := p.ca.cover(hosts); err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, h := range unopened {
+		if !slices.Contains(p.unopened, h) {
+			p.unopened = append(slices.Clone(p.unopened), h)
+		}
+	}
+	return nil
+}
+
 // CAFile is the interception CA alone (NODE_EXTRA_CA_CERTS).
 func (p *Proxy) CAFile() string { return filepath.Join(p.o.Dir, "ca.pem") }
 
@@ -393,7 +411,7 @@ func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, err
 	paths := map[string][]string{}
 	anyPath := map[string]bool{}
 	for _, r := range routes {
-		if !slices.Contains(p.ca.hosts, r.Host) {
+		if !p.ca.covers(r.Host) {
 			return "", fmt.Errorf("swap proxy: %s isn't a host credentials may be swapped for", r.Host)
 		}
 		if !slices.Contains(hosts, r.Host) {
@@ -455,7 +473,7 @@ func (p *Proxy) BindRoutes(id, prefix, file string, routes []Route) (string, err
 func (p *Proxy) Serve(host, at string, h http.Handler) error { return p.serve(host, at, nil, h) }
 
 func (p *Proxy) serve(host, at string, takes func(string) bool, h http.Handler) error {
-	if !slices.Contains(p.ca.hosts, host) {
+	if !p.ca.covers(host) {
 		return fmt.Errorf("swap proxy: %s isn't a host the proxy may answer for", host)
 	}
 	if !clean(at) {
@@ -642,7 +660,10 @@ func (p *Proxy) handle(c net.Conn, allow []string) {
 		raw = &bufConn{Conn: c, r: br}
 	}
 	if u := p.o.UnopenedUser; u != "" && proxyUser(req.Header.Get("Proxy-Authorization")) == u {
-		Tunnel(raw, host, port, p.o.Unopened, p.o.Dial, p.o.Log)
+		p.mu.Lock()
+		unopened := p.unopened
+		p.mu.Unlock()
+		Tunnel(raw, host, port, unopened, p.o.Dial, p.o.Log)
 		return
 	}
 	if port == "443" && p.swaps(host) {

@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -36,7 +35,7 @@ type KeyCopy struct {
 // keySuffixes are the harnesses' key files' suffixes, the longest first. Only
 // made when it's asked for: every hook starts this program, and has no use for
 // it.
-var keySuffixes = sync.OnceValue(func() []string {
+var keySuffixes = harness.Cached(func() []string {
 	var out []string
 	for _, a := range harness.All() {
 		if f := a.Auth().KeyFile; f != "" {

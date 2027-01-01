@@ -20,6 +20,7 @@ import (
 	"io/fs"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -51,30 +52,109 @@ type Adapter interface {
 var (
 	mu       sync.RWMutex
 	adapters = map[string]Adapter{}
+	changed  int
+	// past are the scripts that gave way to another one while this process
+	// runs, by name and Script, and open reads one that agents were started
+	// with before it did.
+	past = map[[2]string]Adapter{}
+	open func(name, script string) (Adapter, bool)
 )
 
 // Register adds an adapter (from its package's init). A second adapter
 // with the same name panics.
 func Register(a Adapter) {
+	n := a.Info().Name
 	mu.Lock()
 	defer mu.Unlock()
-	n := a.Info().Name
 	if _, dup := adapters[n]; dup {
 		panic("harness: two adapters named " + n)
 	}
 	adapters[n] = a
+	changed++
 }
 
-// Replace puts a in the place of the adapter named name, which it doesn't ask
-// anything: one that's a plugin is read when it's first used.
-func Replace(name string, a Adapter) {
+// Put has a be the adapter named name, in the place of the one there is, if
+// any. It isn't asked anything: one that's a plugin is read when it's first
+// used. What had the other one goes on with it.
+func Put(name string, a Adapter) {
 	mu.Lock()
-	defer mu.Unlock()
-	if _, ok := adapters[name]; !ok {
+	was := adapters[name]
+	adapters[name] = a
+	changed++
+	mu.Unlock()
+	if was != nil && was != a {
+		if s := ScriptOf(was); s != "" {
+			mu.Lock()
+			past[[2]string{name, s}] = was
+			mu.Unlock()
+		}
+	}
+}
+
+// Replace is Put for a name that there has to be.
+func Replace(name string, a Adapter) {
+	if _, ok := Get(name); !ok {
 		panic("harness: no adapter named " + name + " to replace")
 	}
-	adapters[name] = a
+	Put(name, a)
 }
+
+// scripted is an adapter that's a plugin, which there may be several of: one
+// that new starts use, and those that agents were started with.
+type scripted interface {
+	// Script says which one it is.
+	Script() string
+}
+
+// ScriptOf says which script a is ("": it isn't one).
+func ScriptOf(a Adapter) string {
+	if s, ok := a.(scripted); ok {
+		return s.Script()
+	}
+	return ""
+}
+
+// At is the adapter of name as an agent was started with it: script is what
+// ScriptOf said then. One that can't be had any more, or "", is the one in use.
+func At(name, script string) (Adapter, bool) {
+	a, ok := Get(name)
+	if script == "" || ok && ScriptOf(a) == script {
+		return a, ok
+	}
+	key := [2]string{name, script}
+	mu.RLock()
+	was, had := past[key]
+	get := open
+	mu.RUnlock()
+	if had {
+		return was, true
+	}
+	if get != nil {
+		if was, had = get(name, script); had {
+			mu.Lock()
+			past[key] = was
+			mu.Unlock()
+			return was, true
+		}
+	}
+	return a, ok
+}
+
+// SetPast is how At reads a script that isn't in use.
+func SetPast(get func(name, script string) (Adapter, bool)) {
+	mu.Lock()
+	defer mu.Unlock()
+	open = get
+}
+
+// PluginOf is the name that the plugin of the harness name has where versions
+// are looked after (internal/versions). No harness can have such a name.
+func PluginOf(name string) string { return name + pluginSuffix }
+
+// IsPlugin is the harness whose plugin name is ("", false: it's none's).
+func IsPlugin(name string) (string, bool) { return strings.CutSuffix(name, pluginSuffix) }
+
+const pluginSuffix = "-plugin"
 
 // ByName are the adapters, by name, none of them asked anything.
 func ByName() map[string]Adapter {
@@ -83,12 +163,28 @@ func ByName() map[string]Adapter {
 	return maps.Clone(adapters)
 }
 
-// Registered is how many adapters there are: what's worked out from all of
-// them holds while it's the same.
-func Registered() int {
+// Cached is what work gives, worked out from all adapters, and again once one
+// was registered or replaced. What it gives isn't to be changed.
+func Cached[T any](work func() T) func() T {
+	var (
+		mu  sync.Mutex
+		of  = -1
+		was T
+	)
+	return func() T {
+		mu.Lock()
+		defer mu.Unlock()
+		if n := changes(); n != of {
+			was, of = work(), n
+		}
+		return was
+	}
+}
+
+func changes() int {
 	mu.RLock()
 	defer mu.RUnlock()
-	return len(adapters)
+	return changed
 }
 
 // Get is the adapter of the harness named name.

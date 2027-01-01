@@ -45,7 +45,7 @@ func TestBundleHasRootsAndCA(t *testing.T) {
 				t.Errorf("twice: %s", c.Subject)
 			}
 			seen[sum] = true
-			own = own || c.Equal(p.ca.cert)
+			own = own || c.Equal(p.ca.all[0].cert)
 		}
 		if len(seen) < 80 || !own {
 			t.Errorf("no file here %v: %d certificates, the proxy's own %v", none, len(seen), own)

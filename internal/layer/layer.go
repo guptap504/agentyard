@@ -23,7 +23,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/guptap504/agentyard/internal/harness"
 )
@@ -333,21 +332,7 @@ func npmTool(pkg, v string) Layer {
 // exact versions are tool layers (harness.Install.Layer).
 // It's asked for several times for each agent at each look at the mesh, and
 // building it reads every harness's manifest: it's kept. Not to be changed.
-func catalogue() map[string]recipe {
-	n := harness.Registered()
-	catalogued.Lock()
-	defer catalogued.Unlock()
-	if catalogued.of == nil || catalogued.n != n {
-		catalogued.of, catalogued.n = buildCatalogue(), n
-	}
-	return catalogued.of
-}
-
-var catalogued struct {
-	sync.Mutex
-	n  int
-	of map[string]recipe
-}
+var catalogue = harness.Cached(buildCatalogue)
 
 func buildCatalogue() map[string]recipe {
 	out := make(map[string]recipe, len(recipes)+2)

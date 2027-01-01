@@ -943,6 +943,7 @@ harness {
       skip = "--dangerously-bypass-approvals-and-sandbox: it asks for nothing, and no sandbox of its own",
     },
     home_vars = { HOME },
+    skills = { { id = "agents", who = "Codex", dir = ".agents", signs = { ".codex" } } },
     tokens = { "codex", HOME, ".codex", CHATGPT, API, SIGN_IN, TOKEN_ENV, KEY_ENV, LOGIN_FILE_ENV, TOKEN_FILE, KEY_FILE, "codex-package" },
   },
 

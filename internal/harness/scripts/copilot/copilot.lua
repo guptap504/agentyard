@@ -954,6 +954,7 @@ harness {
       skip = "--yolo: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, CACHE_ENV },
+    skills = { { id = "agents", who = "GitHub Copilot", dir = ".agents", signs = { ".copilot" } } },
     tokens = { "copilot", ".copilot", "copilot-cli", CONFIG_ENV, CACHE_ENV, TOKEN_ENV, VM_ENV, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
       "COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", "AGENTYARD_COPILOT_LOGIN_FILE", API_HOSTS[1], API_HOSTS[2], API_HOSTS[3], API_HOSTS[4],
       "githubcopilot.com", "copilot_internal", TOKEN_FILE, KEY_FILE, VM_TOKEN, "copilotUrl", GH_HOST_ENV, GH_HOST, API_URL_ENV },

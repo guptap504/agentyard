@@ -622,7 +622,7 @@ func (b *uiBackend) PlanAdd(ctx context.Context, req ui.AddRequest) (ui.AddPlan,
 	if req.Host != "" {
 		return b.planAddOn(ctx, req) // its machine works it out
 	}
-	if _, err := harnessAuth(req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
+	if _, err := harnessAuth(req.Harness, req.Auth, ""); err != nil && req.Auth != config.AuthModes[0] {
 		return ui.AddPlan{}, err
 	}
 	if msg := detect.PyFlavorProblem(req.Python); msg != "" {
@@ -818,7 +818,7 @@ func (b *uiBackend) saveOn(host, name string, s ui.Settings) error {
 	at := config.RefMachine + ":" + m.NameOn(host)
 	kept := config.SecretRef{}
 	if s.Auth == config.AuthModes[0] && s.KeyHere {
-		ha, err := harnessAuth(s.Auth, s.APIKey)
+		ha, err := harnessAuth(s.Harness, s.Auth, s.APIKey)
 		if err != nil {
 			return err
 		}
@@ -954,7 +954,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	if harness == "" {
 		harness = loginHarness().Info().Name // the default
 	}
-	ha, err := harnessAuth(s.Auth, s.APIKey)
+	ha, err := harnessAuth(s.Harness, s.Auth, s.APIKey)
 	if err != nil {
 		return err
 	}
@@ -1188,7 +1188,7 @@ func (b *uiBackend) AddOrchestrator(ctx context.Context, req ui.OrchestratorRequ
 	if req.Isolation == "none" {
 		return errors.New("an orchestrator needs a sandbox: it manages agentyard for you, so it never runs unisolated")
 	}
-	ha, err := harnessAuth(req.Auth, req.APIKey)
+	ha, err := harnessAuth(req.Harness, req.Auth, req.APIKey)
 	if err != nil {
 		return err
 	}
@@ -1275,15 +1275,16 @@ func recheckSummary(before, after setup.Manifest) string {
 	return "Nothing changed (" + why + "). If the step added you to a group, log out and back in (a new ssh session on a remote machine), then check again."
 }
 
-// harnessAuth is the auth entry for a settings form's Auth and APIKey:
+// harnessAuth is the auth entry for a settings form's Auth and APIKey of the
+// harness of ("": the default):
 // "" removes it (the default: reuse this machine's login).
-func harnessAuth(mode, key string) (config.HarnessAuth, error) {
+func harnessAuth(of, mode, key string) (config.HarnessAuth, error) {
 	switch mode {
 	case "":
 		return config.HarnessAuth{}, nil
 	case config.AuthModes[0]: // api_key
 		if key == "" {
-			return config.HarnessAuth{}, errors.New("auth: an API key needs a reference to where it's kept, such as keychain:anthropic-key (never the key itself)")
+			return config.HarnessAuth{}, fmt.Errorf("auth: an API key needs a reference to where it's kept, such as %s (never the key itself)", keyHint(of))
 		}
 		ref, err := config.ParseSecretRef(key)
 		if err != nil {

@@ -54,7 +54,7 @@ func (b *uiBackend) AddHost(ctx context.Context, req ui.HostRequest, step func(p
 	if res.Space != "" {
 		space = &control.SpaceInfo{ID: res.Space, Others: res.Others, Owner: res.Owner}
 	}
-	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.ClaudeLogin, res.Forward, b.selfCanForward(ctx), space), nil
+	return remoteMachineOf(req.Name, b.selfName(), res.OS, res.Arch, res.Manifest, res.HasLogin, res.Forward, b.selfCanForward(ctx), space), nil
 }
 
 func stepsTo(name string, step func(progress.Event)) *progress.Reporter {

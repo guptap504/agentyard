@@ -1058,6 +1058,8 @@ harness {
       skip = "bypassPermissions: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, "CLAUDE_CODE_FORCE_WINDOWS_CREDMAN" },
+    skills = { { id = "claude", who = "Claude Code", dir = ".claude", dir_var = CONFIG_ENV } },
+    add_mcp = "claude mcp add agentyard -- agentyard mcp",
     tokens = { "claude", "claude-code", "claudecode/toolUseId", CONFIG_ENV, KEY, TOKEN, OAUTH, BEARER, "ANTHROPIC_BASE_URL",
       API_HOST, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
       ".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KEY_FILE, TOKEN_FILE },

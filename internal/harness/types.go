@@ -84,9 +84,31 @@ type Info struct {
 	// config variables, API hosts, …): the no-names test looks for them
 	// everywhere else.
 	Tokens []string
+	// Skills are the folders that the user's own copy of it reads skills
+	// from, for `agentyard skills`.
+	Skills []SkillFolder
+	// AddMCP is the command line with which the user's own copy of it gets
+	// agentyard's MCP server (`agentyard mcp`; "": not known).
+	AddMCP string
 	// Permissions says what each of mesh.yaml's permission modes makes
 	// the harness do (`agentyard spec` shows it; PLAN.md §2.2's table).
 	Permissions PermissionText
+}
+
+// SkillFolder is a folder coding agents read skills from: <Dir>/skills, in the
+// user's home and in a project. Several harnesses may name the same one.
+type SkillFolder struct {
+	ID  string // its name on a command line
+	Who string // who reads it, as the user knows them
+	Dir string // slash-separated, under the home or the project (".agents")
+	// DirVar is a variable that names another folder in place of Dir in the
+	// user's home.
+	DirVar string
+	// Signs are folders in the user's home, besides Dir, that are there when
+	// Who is installed.
+	Signs []string
+	// WhenNamed: a project gets a skill there only when the folder is named.
+	WhenNamed bool
 }
 
 // Check is what trying a version of a harness takes that differs by harness
@@ -687,7 +709,7 @@ type Auth struct {
 	// Host is where the host keeps the harness's own login; nil when it
 	// can't be reused.
 	Host *HostLogin
-	// KeyHint is the API-key hint in the app ("keychain:anthropic-key").
+	// KeyHint is the API-key hint in the app ("keychain:my-key").
 	KeyHint string
 	// KeyFile is the suffix of an agent's API key file in the secrets
 	// folder (secrets/<agent><KeyFile>).

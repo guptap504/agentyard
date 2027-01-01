@@ -287,7 +287,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	if len(mi.Manifest) > 0 {
 		_ = json.Unmarshal(mi.Manifest, &man)
 	}
-	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.ClaudeLogin, mi.ForwardLogin, b.selfCanForward(ctx), mi.Space)
+	m := remoteMachineOf(host, b.selfName(), mi.OS, mi.Arch, man, mi.DefaultLogin, mi.ForwardLogin, b.selfCanForward(ctx), mi.Space)
 	if l := defaultLogin(mi.Logins); l != nil {
 		m.Logins[0] = *l
 	}
@@ -426,9 +426,9 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	return m
 }
 
-// hostLogin says whether agents here can reuse a Claude login (the
-// default harness's): the daemon's view of the Keychain login, or the
-// account's own login file (~/.claude) on a machine with no sandbox.
+// hostLogin says whether agents here can reuse a login of the default
+// harness: the daemon's view of the one it found, or the account's own
+// login file on a machine with no sandbox.
 func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login {
 	a := loginHarness()
 	l := ui.Login{Harness: a.Info().Name, Known: true}
@@ -438,7 +438,7 @@ func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login 
 			dir, _, _ := strings.Cut(file, "/")
 			l.Here, l.Detail = true, "this account's own "+a.Info().Short+" login (~/"+dir+")"
 		} else {
-			l.Detail = "no Claude login on this account yet: the agent asks you to log in once, in its window"
+			l.Detail = "no " + a.Info().Short + " login on this account yet: the agent asks you to log in once, in its window"
 		}
 		return l
 	}
@@ -449,11 +449,11 @@ func (b *uiBackend) hostLogin(ctx context.Context, man setup.Manifest) ui.Login 
 	case snap.Daemon.LoginVia != "":
 		l.Here, l.Detail = true, "uses "+snap.Daemon.LoginVia+"'s "+a.Info().Short+" login"
 	case !snap.Daemon.Login.IsZero():
-		l.Here, l.Detail = true, "your Claude login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
+		l.Here, l.Detail = true, "your "+a.Info().Short+" login on this Mac, reused; token "+creds.ExpiryText(snap.Daemon.Login, time.Now())
 	case snap.Daemon.LastError != "":
-		l.Detail, l.More = "no Claude login to reuse yet: sign in with "+a.Info().Binary+" here, or the agent signs in once in its window", snap.Daemon.LastError
+		l.Detail, l.More = "no "+a.Info().Short+" login to reuse yet: sign in with "+a.Info().Binary+" here, or the agent signs in once in its window", snap.Daemon.LastError
 	default:
-		l.Known, l.Detail = false, "not checked yet: the daemon looks for your Claude login when an agent first needs it"
+		l.Known, l.Detail = false, "not checked yet: the daemon looks for your "+a.Info().Short+" login when an agent first needs it"
 	}
 	return l
 }

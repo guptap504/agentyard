@@ -930,6 +930,7 @@ harness {
       skip = "no questions: pi runs every tool",
     },
     home_vars = { HOME_ENV },
+    skills = { { id = "agents", who = "pi", dir = ".agents", signs = { ".pi" } } },
     tokens = tokens(),
   },
 

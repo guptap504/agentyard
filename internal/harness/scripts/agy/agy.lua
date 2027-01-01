@@ -921,6 +921,8 @@ harness {
       allow = "Request Review, with the allow list as permissions.allow (agy's ask and deny rules still come first)",
       skip = "--dangerously-skip-permissions: it asks for nothing",
     },
+    -- Gemini CLI, which the user may have too, reads skills there.
+    skills = { { id = "gemini", who = "Gemini CLI", dir = ".gemini", when_named = true } },
     tokens = { "agy", "antigravity", "antigravity-cli", ".gemini", "gemini", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "AGENTYARD_AGY_TOKEN",
       "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_CLI_OSC7501", "AGENTYARD_AGY_LOGIN_FILE", KEY_HOST, "daily-cloudcode-pa.googleapis.com", "aicode.googleapis.com", "oauth2.googleapis.com", TOKEN_FILE, KEY_FILE,
       "antigravity.google/conversation_id", "mcp_agentyard_" },

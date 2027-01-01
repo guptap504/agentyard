@@ -1210,6 +1210,7 @@ harness {
       skip = "--auto: it asks for nothing that isn't explicitly denied",
     },
     home_vars = { CONFIG_DIR, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT" },
+    skills = { { id = "agents", who = "OpenCode", dir = ".agents", signs = { ".config/opencode" } } },
     tokens = tokens(),
   },
 

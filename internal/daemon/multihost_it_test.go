@@ -426,7 +426,7 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 	}
 	td := &testDaemon{log: &syncBuffer{}, ended: make(chan struct{})}
 	ready := make(chan *Daemon, 1)
-	td.agents = &autoAgents{t: t, ctx: ctx, rex: rex, blocks: map[string]string{}, hold: map[string]bool{}, held: map[string][]chan struct{}{}, prompts: map[string][]string{}}
+	td.agents = &autoAgents{t: t, ctx: ctx, rex: rex, blocks: map[string]string{}, hold: map[string]bool{}, held: map[string][]chan struct{}{}, prompts: map[string][]string{}, up: make(chan struct{})}
 	t.Cleanup(func() {
 		td.agents.mu.Lock()
 		td.agents.over = true
@@ -442,7 +442,11 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 			Drivers: &Drivers{VM: fake.NewVM(), Rex: rex, Templates: tpl, Harness: &fake.Harness{}},
 			Link:    lo,
 			Manage:  testManage,
-			Started: func(d *Daemon) { ready <- d },
+			Started: func(d *Daemon) {
+				td.agents.b = d
+				close(td.agents.up)
+				ready <- d
+			},
 		}
 		set(&o)
 		err := Run(dctx, o)
@@ -456,7 +460,6 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 	case <-time.After(20 * time.Second):
 		t.Fatalf("daemon %s didn't start\n%s", home, td.log)
 	}
-	td.agents.b = td.d
 	t.Cleanup(func() {
 		dcancel()
 		select {
@@ -482,7 +485,8 @@ type autoAgents struct {
 	held    map[string][]chan struct{}
 	prompts map[string][]string
 	cancels map[string]int
-	over    bool // the test has ended
+	over    bool          // the test has ended
+	up      chan struct{} // closed once b is set: a task that waited starts its agent before
 }
 
 var envelope = regexp.MustCompile(`^\[a2a(?: (cancel|reply))? · from (\S+) · task (t-\d+)\]`)
@@ -554,7 +558,7 @@ func (g *autoAgents) turn(name, block, text string) {
 			time.Sleep(300 * time.Millisecond)
 		}
 		raw, _ := json.Marshal(map[string]any{"task_id": mm[3], "summary": name + " did it: " + mm[3]})
-		if _, err := g.b.Broker.Call(g.ctx, name, wire.MethodReply, raw, nil); err != nil {
+		if _, err := g.daemon().Broker.Call(g.ctx, name, wire.MethodReply, raw, nil); err != nil {
 			g.logf("%s: a2a_reply %s: %v", name, mm[3], err) // a cancelled task refuses it
 		}
 	} else if mm != nil && mm[1] == "cancel" {
@@ -571,9 +575,14 @@ func (g *autoAgents) turn(name, block, text string) {
 	g.rex.Status(block, "done", "")
 }
 
+func (g *autoAgents) daemon() *Daemon {
+	<-g.up
+	return g.b
+}
+
 func (g *autoAgents) hook(name, event string, input map[string]any) {
 	raw, _ := json.Marshal(input)
-	if _, err := g.b.Broker.Hook(name, wire.HookParams{Event: event, Input: raw}, time.Now()); err != nil {
+	if _, err := g.daemon().Broker.Hook(name, wire.HookParams{Event: event, Input: raw}, time.Now()); err != nil {
 		g.logf("hook %s %s: %v", name, event, err)
 	}
 }

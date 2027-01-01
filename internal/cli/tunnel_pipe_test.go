@@ -388,6 +388,7 @@ func TestPipeChecked(t *testing.T) {
 				t.Errorf("the program got %q", got)
 			}
 			// One that works isn't touched.
+			recheckWait = was // a busy machine may take longer than the 300 ms
 			if err := g.CheckWay(ctxFor(t, 20*time.Second), at); err != nil {
 				t.Error(err)
 			}

@@ -41,6 +41,7 @@ Microsoft doesn't say whether an individual developer account may do steps 4 and
 
 - **The sign-in says no federated identity record matches:** its message has the subject that GitHub sent. Make the credential's subject the same.
 - **A submission is already under way:** the Store takes one at a time. Run the Upload job again once that one is published.
+- **A draft you began in Partner Center is gone:** the upload deletes it and begins from the last published version. Turn `STORE_UPLOAD` off before you change anything there by hand, as the age ratings.
 - **Microsoft refuses it:** Partner Center says which policy. The likeliest are below.
 
 ## Texts for the submission
@@ -58,6 +59,7 @@ The first two paragraphs have to stay first: policy 10.2.4 wants what the app de
 > - A sandbox for each agent, with the folders and the sites it may reach
 > - The logins you already have, with no second sign-in
 > - An editor, git changes and a whiteboard beside each agent
+> - A browser beside each agent, for the pages you're building and any other site (experimental; it's downloaded when you first ask for it)
 > - The agentyard command in your terminal, for all that the app does
 
 ### Why it needs runFullTrust

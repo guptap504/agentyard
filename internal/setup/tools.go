@@ -543,9 +543,9 @@ func said(err error) error {
 }
 
 // versionWord is the version a --version line names: its first word that
-// starts with a digit ("2.1.351 (Claude Code)"), a leading v dropped
-// ("opencode v2.6.6") and trailing punctuation too ("GitHub Copilot CLI
-// 1.0.129."); else its first word.
+// starts with a digit ("2.1.351 (Its Name)"), a leading v dropped
+// ("name v2.6.6") and trailing punctuation too ("Its Name CLI 1.0.129.");
+// else its first word.
 func versionWord(line string) string {
 	f := strings.Fields(line)
 	for _, w := range f {

@@ -1,9 +1,10 @@
-// Command standin is test.ps1's Claude Code: built as claude.exe, it notes in
-// AppData that it runs, as a coding agent keeps files there, and goes on until
-// it's stopped. Once there's a file named open beside that note, it opens a page
-// of its own in agentyard's browser and writes what it reads there to page.
+// Command standin is test.ps1's coding agent: built under the name of a
+// harness's program (store.yml says which), it notes in AppData that it runs, as
+// a coding agent keeps files there, and goes on until it's stopped. Once there's
+// a file named open beside that note, it opens a page of its own in agentyard's
+// browser and writes what it reads there to page.
 //
-// Run as "claude browser", which the test does, it has the daemon install the
+// Run with the argument browser, as the test does, it has the daemon install the
 // browser, as the app's Install button does.
 package main
 
@@ -29,7 +30,7 @@ import (
 
 func main() {
 	if slices.Contains(os.Args[1:], "--version") {
-		fmt.Println("99.0.0 (Claude Code)") // newer than any, so agentyard installs none
+		fmt.Println("99.0.0") // newer than any, so agentyard installs none
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "browser" {

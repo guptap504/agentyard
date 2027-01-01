@@ -187,7 +187,7 @@ func isolationOf(p *spec.Plan) string {
 	return p.Isolation
 }
 
-// labelOf names a in a sentence: "Codex", for Codex CLI.
+// labelOf names a in a sentence: its label, without the CLI at its end.
 func labelOf(a harness.Adapter) string { return strings.TrimSuffix(a.Info().Label, " CLI") }
 
 // needOf is what's wrong with the login src has of a (nil: nothing). probe:

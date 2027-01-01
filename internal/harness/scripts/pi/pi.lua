@@ -890,20 +890,14 @@ end
 
 ---- Context
 
--- tool puts a tool's description in pi's terms: no background tasks of Claude
--- Code's, as pi keeps the call open, however long.
+-- tool puts a tool's description in pi's terms: it keeps the call open, however
+-- long.
 local function tool(name, d, schema)
   if name == "a2a_send_task" then
-    d = text.replace_span(d, "If the peer takes longer than about 2 minutes, Claude Code", "\n\n",
+    d = text.replace_span(d, "However long the peer takes", "\n\n",
       "The call stays open until the peer replies (up to the timeout), however long that takes; pi shows it as a running tool, and Esc ends the wait.")
-    d = text.replace(d, "(Esc, stopping the background task, the timeout)", "(Esc, the timeout)")
   end
-  d = text.replace(d, " Never Claude Code's background task id.", "")
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", "")
-  if name == "a2a_get_task" then
-    d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  end
-  return d, schema and schema ~= "" and text.replace(schema, " Never Claude Code's background task id.", "") or nil
+  return d, schema ~= "" and schema or nil
 end
 
 local function tokens()
@@ -937,6 +931,7 @@ harness {
       skip = "no questions: pi runs every tool",
     },
     home_vars = { HOME_ENV },
+    skills = { { id = "agents", who = "pi", dir = ".agents", signs = { ".pi" } } },
     tokens = tokens(),
   },
 

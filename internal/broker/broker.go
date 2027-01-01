@@ -115,7 +115,7 @@ type Config struct {
 	// sandbox (setup.SandboxNone), "" for smolvm. An agent's own
 	// isolation: can lower it to none. Unisolated agents run on the host
 	// as HostUser, their hooks and MCP server run HostExe, and their
-	// Claude keeps its conversations in UserHome; HostHarness renders
+	// harness keeps its conversations in UserHome; HostHarness renders
 	// their config (nil: host.Harness).
 	Isolation   string
 	HostHarness driver.Harness
@@ -523,7 +523,7 @@ func (b *Broker) tick() {
 }
 
 // kick runs the agent's pump soon, outside the caller's goroutine (a hook
-// must be acked quickly: Claude waits for it).
+// must be acked quickly: the harness waits for it).
 func (b *Broker) kick(a *agent) {
 	b.clk.AfterFunc(0, func() {
 		b.pump(a)

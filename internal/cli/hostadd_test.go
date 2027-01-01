@@ -129,7 +129,7 @@ func TestHostAdd(t *testing.T) {
 	if !f.restarted {
 		t.Error("an older daemon there wasn't restarted")
 	}
-	if res.Manifest.Sandbox != setup.SandboxNone || res.ClaudeLogin || len(f.bin) == 0 {
+	if res.Manifest.Sandbox != setup.SandboxNone || res.HasLogin || len(f.bin) == 0 {
 		t.Errorf("result %+v, copied %d bytes", res, len(f.bin))
 	}
 	var steps []string
@@ -157,7 +157,7 @@ func TestHostAdd(t *testing.T) {
 	f.cmds = nil
 	asked := false
 	req := hostAddRequest{Name: "devbox", Target: "me@devbox", SSHArgs: []string{"-i", "~/.ssh/dev box"},
-		Forward: func(r hostAddResult) bool { asked = !r.ClaudeLogin; return true }}
+		Forward: func(r hostAddResult) bool { asked = !r.HasLogin; return true }}
 	if _, err := addHost(context.Background(), env, req, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -318,7 +318,7 @@ func TestHostAddWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.OS != "windows" || res.Arch != "amd64" || res.Manifest.Sandbox != setup.SandboxSmolvm || res.ClaudeLogin {
+	if res.OS != "windows" || res.Arch != "amd64" || res.Manifest.Sandbox != setup.SandboxSmolvm || res.HasLogin {
 		t.Errorf("result %+v", res)
 	}
 	bin := `C:\Users\Ada Lovelace\.agentyard\bin\agentyard.exe`

@@ -372,7 +372,7 @@ type Machine struct {
 	// an agent's window isn't that agent's alone.
 	SharedLogin map[string]string
 	// Asks is how each harness that runs with no sandbox asks before it
-	// uses a tool there ("pi asks … before each tool that writes or runs").
+	// uses a tool there ("X asks before each tool that writes or runs").
 	Asks map[string]string
 	// ProjectSettings is the default harness's project settings file.
 	ProjectSettings string

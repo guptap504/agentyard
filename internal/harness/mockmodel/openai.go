@@ -37,7 +37,7 @@ func parseResponses(body []byte, prior []any) (*conv, []any, error) {
 			typ = "message"
 		}
 		switch typ {
-		case "additional_tools": // Codex's newer models' tools
+		case "additional_tools": // what newer models have beside the request's own
 			c.declare(list(it, "tools"))
 		case "message":
 			c.add(msg{role: str(it, "role"), text: textOf(it["content"])})

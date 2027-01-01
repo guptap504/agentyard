@@ -12,20 +12,31 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // agentyard mcp is an MCP server on stdio for programs outside agentyard
-// (Claude Desktop, an editor, a script) to manage it. It acts as the user,
+// (a desktop assistant, an editor, a script) to manage it. It acts as the user,
 // as the app and the CLI do, over every agent: it runs the app's own
 // backend, so each tool does what the app's button does. Approving an
 // orchestrator's held request, signing in, and what an agent may do with a
 // connector stay with the user, in the app or the CLI.
 // Destructive tools say so (MCP annotations), so a client asks first.
 
-const mcpUsage = `usage: agentyard mcp
+func mcpUsage() string {
+	out := mcpUsageText
+	for _, a := range harness.All() {
+		if in := a.Info(); in.AddMCP != "" {
+			out += " For " + in.Label + ": " + in.AddMCP + "\n"
+		}
+	}
+	return strings.TrimRight(out, "\n") + "\n"
+}
+
+const mcpUsageText = `usage: agentyard mcp
 
 An MCP server on stdin and stdout, for programs outside agentyard to
 manage it: list, start, stop and restart agents, add them in a folder or
@@ -36,12 +47,11 @@ other machines and the versions of the coding agents. It acts as you, like
 the app.
 
 Add it to an MCP client as the command "agentyard" with the argument
-"mcp". For Claude Code: claude mcp add agentyard -- agentyard mcp
-`
+"mcp".`
 
 func runMCP(ctx context.Context, args []string, env Env) int {
 	if len(args) > 0 {
-		fmt.Fprint(env.Stderr, mcpUsage)
+		fmt.Fprint(env.Stderr, mcpUsage())
 		if args[0] == "-h" || args[0] == "--help" {
 			return exitOK
 		}

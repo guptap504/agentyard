@@ -270,7 +270,7 @@ type Event struct {
 }
 
 // ProgramStatus is one OSC 7501 record. ID "" is the root record, which
-// Claude Code writes itself (App "claude-code"); agentyard's badges use the
+// the harness writes itself (App is Status.OSCApp); agentyard's badges use the
 // child record ID "agentyard".
 type ProgramStatus struct {
 	ID    string

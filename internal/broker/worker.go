@@ -353,7 +353,7 @@ func (b *Broker) gitObjectsOf(a *agent) string {
 // workerWorkspace is a worker's start step between its spec and its
 // template: its git clone --shared of the project on agentyard/<task> at
 // its base (kept from an earlier start), its result dir, its socket, and
-// a copy of the project agent's Claude memory for a new state dir. It
+// a copy of the project agent's harness memory for a new state dir. It
 // returns the plan, made again if the clone borrows from somewhere else
 // than planned. A no-op for other agents.
 func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p *spec.Plan, rep *progress.Reporter) (*spec.Plan, error) {
@@ -430,8 +430,7 @@ func (b *Broker) workerWorkspace(ctx context.Context, a *agent, s *spec.Spec, p 
 }
 
 // copyMemory copies the project agent's harness memory (rel in its
-// config home, Context.Memory: Claude's projects/-workspace/memory/,
-// regular files only, never following a link: the agent's state dir is
+// config home, Context.Memory; regular files only, never following a link: the agent's state dir is
 // guest-writable) into a new worker's config dir, as a snapshot
 // discarded with the worker. It returns the number of files copied.
 func copyMemory(fromCfg, toCfg, rel string) int {

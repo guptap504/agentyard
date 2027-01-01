@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	_ "github.com/guptap504/agentyard/internal/harness/all"
 	"github.com/guptap504/agentyard/internal/harness/mockmodel/front"
 )
 
@@ -51,7 +52,7 @@ func main() {
 	if err := f.Start(); err != nil {
 		log.Fatal(err)
 	}
-	go names(net.ParseIP(*ip).To4(), *upstream)
+	go names(f, net.ParseIP(*ip).To4(), *upstream)
 	ln, err := net.Listen("tcp", ":443")
 	if err != nil {
 		log.Fatal(err)
@@ -61,7 +62,7 @@ func main() {
 
 // names answers DNS on :53 for the hosts played, and passes every other
 // question on.
-func names(ip net.IP, upstream string) {
+func names(f *front.Front, ip net.IP, upstream string) {
 	pc, err := net.ListenPacket("udp", ":53")
 	if err != nil {
 		log.Fatal(err)
@@ -74,7 +75,7 @@ func names(ip net.IP, upstream string) {
 		}
 		go func() {
 			q := buf[:n]
-			if a := answer(q, ip); a != nil {
+			if a := answer(f, q, ip); a != nil {
 				_, _ = pc.WriteTo(a, from)
 				return
 			}
@@ -97,7 +98,7 @@ func names(ip net.IP, upstream string) {
 
 // answer is the reply to q when it asks for a host played here: ip for an
 // A question, nothing for any other. nil: not ours.
-func answer(q []byte, ip net.IP) []byte {
+func answer(f *front.Front, q []byte, ip net.IP) []byte {
 	if len(q) < 17 {
 		return nil
 	}
@@ -111,7 +112,7 @@ func answer(q []byte, ip net.IP) []byte {
 		labels = append(labels, string(q[i+1:i+1+l]))
 		i += 1 + l
 	}
-	if i+5 > len(q) || !front.Played(strings.Join(labels, ".")) {
+	if i+5 > len(q) || !f.Played(strings.Join(labels, ".")) {
 		return nil
 	}
 	a := slices.Clone(q[:i+5])

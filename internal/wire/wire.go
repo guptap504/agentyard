@@ -213,7 +213,7 @@ type HelloResult struct {
 	Proto int    `json:"proto"`
 }
 
-// HookParams carries one Claude Code hook. Input is the hook's stdin JSON
+// HookParams carries one hook of a harness. Input is the hook's stdin JSON
 // (or a JSON string when stdin wasn't JSON).
 type HookParams struct {
 	AgentHint string `json:"agent_hint,omitempty"` // diagnostic only, never trusted
@@ -222,8 +222,8 @@ type HookParams struct {
 	SentNs int64  `json:"sent_ns,omitempty"` // guest clock, display only
 	// Events are what the hook means, translated in the guest by the
 	// harness's adapter. With none (a guest from before them), Event and
-	// Input are the old dialect: Claude Code's event names and hook stdin
-	// (harness.OldDialect).
+	// Input are the old dialect: one harness's event names and hook stdin,
+	// for all of them (harness.OldDialect).
 	Events []harness.Event `json:"events,omitempty"`
 	// Input is the hook's own JSON input, for the old dialect.
 	Input    json.RawMessage `json:"input,omitempty"`
@@ -243,8 +243,8 @@ type HookParams struct {
 type HookResult struct {
 	Stdout string `json:"stdout,omitempty"`
 	// Instructions are the spec's instructions, for harnesses that take
-	// them through the SessionStart hook rather than a file (agy's
-	// injectSteps; Context.InstructionsByHook). Empty for the others.
+	// them through the SessionStart hook rather than a file
+	// (Context.InstructionsByHook). Empty for the others.
 	Instructions string `json:"instructions,omitempty"`
 }
 

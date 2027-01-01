@@ -8,18 +8,18 @@ import (
 )
 
 // SettleWindow is how long a disagreement between the hook state and
-// Claude's OSC status is treated as a turn-boundary race rather than a real
+// the harness's own OSC status is treated as a turn-boundary race rather than a real
 // disagreement (PLAN §3: the two disagree for 5–20 ms at every boundary).
 const SettleWindow = 250 * time.Millisecond
 
 // StableIdleFor is how long an agent must have been idle before delivery may
-// type into it (PLAN §3 guard 2). Not tunable to zero: Claude has been seen
-// starting its own turn 26 ms after a Stop that listed no background tasks.
+// type into it (PLAN §3 guard 2). Not tunable to zero: a harness has been
+// seen starting its own turn 26 ms after a Stop that listed no background tasks.
 const StableIdleFor = 2 * time.Second
 
 // ErrorFor is how long an agent stays in error after a failed turn: then it's
-// idle at its prompt, and what waits for it is typed in. As Claude has it
-// (its idle_prompt), for every harness.
+// idle at its prompt, and what waits for it is typed in. One harness says so
+// itself after that long; the others say nothing, and are taken the same way.
 const ErrorFor = time.Minute
 
 // Start timers (PLAN.md §8 "Start timers are the broker's"): from Spawned,
@@ -42,7 +42,7 @@ type Reason string
 const (
 	ReasonNone            Reason = ""
 	ReasonBrokerRestart   Reason = "broker_restart"   // unknown: no hook since the broker (re)started
-	ReasonSignalsDisagree Reason = "signals_disagree" // unknown: hooks and Claude's status disagree past the settle window
+	ReasonSignalsDisagree Reason = "signals_disagree" // unknown: hooks and the harness's status disagree past the settle window
 	ReasonStartTimeout    Reason = "start_timeout"    // error: no SessionStart within StartGiveUp times the start timeout of the spawn
 	// error, with nothing running: the last start failed in a way that
 	// retrying won't fix, so it isn't retried until something changes
@@ -88,23 +88,23 @@ type Event struct {
 	At time.Time
 }
 
-// Hook is one hook in the wire's old dialect (Claude Code's event names
-// and hook stdin JSON, harness.OldDialect), as an older guest sends it.
+// Hook is one hook in the wire's old dialect (one harness's event names
+// and hook stdin JSON for all, harness.OldDialect), as an older guest sends it.
 type Hook struct {
 	Event string
 	Input json.RawMessage
 	At    time.Time
 }
 
-// OSC is Claude's own root program-status record (OSC 7501, app=claude-code,
-// no id), as Rex reports it. State is working, blocked, idle, done, error or
+// OSC is the harness's own root program-status record (OSC 7501, with its
+// app's name and no id), as Rex reports it. State is working, blocked, idle, done, error or
 // clear.
 type OSC struct {
 	State string
 	Kind  string // permission | question | auth, for blocked
 	Msg   string
 	At    time.Time
-	// BlocksAlone: the harness has no blocking hook (agy, P9), so its
+	// BlocksAlone: the harness has no blocking hook (P9), so its
 	// OSC blocked is the only source of blocked and wins over a working,
 	// waiting or idle hook state.
 	BlocksAlone bool
@@ -115,10 +115,10 @@ type OSC struct {
 type ChildExited struct{ At time.Time }
 
 // Answered is you typing in the agent's window while its hooks say a
-// prompt is up that its own status doesn't show yet (Claude's says blocked
-// about 6 s after the PermissionRequest hook): your keys answered it, as
-// far as anything says. Claude fires no hook when you approve, only when
-// the tool ends, so without this a prompt approved at once would read
+// prompt is up that its own status doesn't show yet (some say blocked only
+// about 6 s after the hook for it): your keys answered it, as far as anything
+// says. Some harnesses fire no hook when you approve, only when the tool
+// ends, so without this a prompt approved at once would read
 // blocked for the whole command. If the keys didn't answer it, the
 // status's own blocked follows within seconds.
 type Answered struct{ At time.Time }
@@ -274,8 +274,8 @@ func (m *Machine) applyDetached(e harness.Event) {
 
 func (m *Machine) clearOSC() { m.osc, m.oscSince, m.oscMsg, m.oscKind = "", time.Time{}, "", "" }
 
-// applyEvent is the P3 event → state map (for Claude Code 2.1.351, spike
-// P3 "Event → state"), in neutral events.
+// applyEvent is the event → state map (spike P3 "Event → state"), in neutral
+// events.
 func (m *Machine) applyEvent(e harness.Event, at time.Time) {
 	// Rule 0: a subagent's events don't change the main state.
 	if e.Subagent {
@@ -359,7 +359,7 @@ func (m *Machine) applyEvent(e harness.Event, at time.Time) {
 	}
 }
 
-// applyOSC maps Claude's status: working, blocked, error as named; idle and
+// applyOSC maps the harness's status: working, blocked, error as named; idle and
 // done are both idle; clear removes the record. A record that repeats the
 // same class (working with a new msg) doesn't restart the settle or
 // stable-idle clocks.
@@ -387,7 +387,7 @@ func (m *Machine) applyOSC(o OSC) {
 }
 
 // Starting reports whether the broker spawned the harness and no hook has
-// come from it since (agy fires none until a prompt arrives).
+// come from it since (some fire none until a prompt arrives).
 func (m *Machine) Starting() bool { return m.phase == Starting && !m.exited }
 
 // StartWithin is the last spawn's start timeout: past it the start is
@@ -424,9 +424,9 @@ func (m *Machine) StartLate(now time.Time) bool {
 //  4. A SessionEnd → stopped.
 //  5. No OSC record → the hook state alone.
 //  6. Hook and OSC agree → that state. Agreeing pairs: equal states;
-//     waiting with OSC idle or working (Claude shows "N tasks still
-//     running" as working while it waits); error with OSC idle or error.
-//     OSC blocked for want of a login goes with error (Claude after a 401),
+//     waiting with OSC idle or working (a harness may show "N tasks
+//     still running" as working while it waits); error with OSC idle or error.
+//     OSC blocked for want of a login goes with error (after a 401, say),
 //     and past the window makes idle hooks blocked.
 //  7. They disagree, but the newer of the two changed less than
 //     SettleWindow ago → the newer signal's state (turn-boundary race).
@@ -435,17 +435,17 @@ func (m *Machine) StartLate(now time.Time) bool {
 //     dialog fires no hook); or the hook says blocked and OSC says working →
 //     working (after an approval no hook fires until the tool finishes);
 //     or the hooks say blocked while the status still says working, as
-//     Claude's does for about 6 s after a prompt opens → blocked; or the
-//     status says error, the newest word there is → error (Copilot's turn
-//     that its service refused fires no hook that ends it;
+//     some do for about 6 s after a prompt opens → blocked; or the
+//     status says error, the newest word there is → error (a turn that
+//     its service refused may fire no hook that ends it);
 //     or the hooks say idle and the status says blocked → blocked (a question
 //     the harness asks of its own accord, after its SessionStart too).
 //     Also → error: the turn's last word is a failed model request and
-//     the status went idle (Codex fires no hook when it gives a turn up).
+//     the status went idle (some fire no hook when they give a turn up).
 //     The other way round, idle hooks after a status that says error: the
 //     last turn's failure, still shown → idle.
 //     Any error with nothing new for ErrorFor → idle: the harness is at its
-//     prompt (Claude says so with a hook then, the others with nothing).
+//     prompt (one says so with a hook then, the others with nothing).
 //  9. Any other disagreement → unknown (hold).
 func (m *Machine) State(now time.Time) State {
 	s, _ := m.eval(now)
@@ -497,7 +497,7 @@ func (m *Machine) combine(now time.Time) State {
 		return s
 	}
 	if o == Blocked && m.oscKind == "auth" {
-		// The service refused its login (Claude after a 401): its turn is
+		// The service refused its login (a 401): its turn is
 		// over, and a minute on, as its hooks take it for idle, it still
 		// waits for you.
 		switch {
@@ -528,18 +528,18 @@ func (m *Machine) combine(now time.Time) State {
 		case h == Idle && o == Working:
 			return Working // no hook tells of it: a shell command typed at its prompt, a compaction
 		case h == Idle && o == Blocked:
-			return Blocked // nor of this: a question of its own at its prompt, as Claude's "Make auto mode your default permission mode?" at its first start
+			return Blocked // nor of this: a question of its own at its prompt, such as which permission mode to start with from now on
 		}
 	}
 	if h == Idle && o == Error && !oscNewer {
-		return Idle // Claude's status keeps its last turn's failure, and it's at its prompt again
+		return Idle // a status may keep the last turn's failure, and it's at its prompt again
 	}
 	if m.oscBlocks && o == Blocked && (h == Working || h == Waiting || h == Idle) && !m.hookSince.After(m.oscSince) {
-		return Blocked // agy: a dialog fires no hook, so its status is the only word
+		return Blocked // a dialog fires no hook, so its status is the only word
 	}
 	if h == Blocked && o == Working && !oscNewer {
-		// Claude's own status says blocked only about 6 s after the
-		// PermissionRequest hook: the hook is the prompt. Answering it
+		// Some harnesses' status says blocked only about 6 s after the
+		// hook for a prompt: the hook is the prompt. Answering it
 		// fires the next hook (the tool's start, or a denial's stop).
 		return Blocked
 	}
@@ -550,7 +550,7 @@ func (m *Machine) combine(now time.Time) State {
 // since. The next task may work, or fails with its own reason; held until
 // somebody types in the window, it would wait for good.
 func (m *Machine) overIt(now time.Time) bool {
-	failed := m.hook == Error || m.hook == Working && (!m.failedAt.IsZero() || m.osc == Error && m.oscSince.After(m.hookSince)) // Copilot: only its status says so
+	failed := m.hook == Error || m.hook == Working && (!m.failedAt.IsZero() || m.osc == Error && m.oscSince.After(m.hookSince)) // with some only the status says so
 	return failed && (m.osc == "" || m.osc == Idle || m.osc == Error) && now.Sub(m.lastChange()) >= ErrorFor
 }
 
@@ -579,8 +579,8 @@ func (m *Machine) lastChange() time.Time {
 
 // StableIdle reports whether delivery may type now (PLAN §3 guard 2): the
 // combined state is idle (not waiting), the hook state is idle with no
-// background tasks, Claude's own status (if any) is idle, both have been so
-// for at least StableIdleFor. With no hook since a broker restart, Claude's
+// background tasks, the harness's own status (if any) is idle, both have been so
+// for at least StableIdleFor. With no hook since a broker restart, that
 // status stands for the hooks (it shows working while background tasks
 // run). Whether you're typing in the pane is the caller's to check.
 func (m *Machine) StableIdle(now time.Time) bool {
@@ -622,11 +622,11 @@ func (m *Machine) SessionID() string { return m.sessionID }
 // LastEvent is the name of the last main-session hook.
 func (m *Machine) LastEvent() string { return m.lastEvent }
 
-// Msg is Claude's own status message (e.g. "Writing main.go", or the
+// Msg is the harness's own status message (e.g. "Writing main.go", or the
 // question it's blocked on), for display and progress updates.
 func (m *Machine) Msg() string { return m.oscMsg }
 
-// OSCKind is the kind of Claude's last blocked status (permission,
+// OSCKind is the kind of the harness's last blocked status (permission,
 // question, auth), or "".
 func (m *Machine) OSCKind() string { return m.oscKind }
 

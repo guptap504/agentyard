@@ -107,5 +107,5 @@ with the app closed too.
 kind of agent, `agentyard_inspect` to see how one is doing,
 `agentyard_add_subagent` (one more agent in an agent's folder and sandbox),
 `agentyard_set_settings`, an agent's tabs and ports, what
-agents published, and machines and versions. For Claude Code:
-`claude mcp add agentyard -- agentyard mcp`.
+agents published, and machines and versions. `agentyard mcp --help` says
+how a coding agent gets it.

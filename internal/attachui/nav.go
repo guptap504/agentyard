@@ -44,7 +44,7 @@ type AttachKey struct {
 // AttachKeys is the attach key map, after the prefix (ctrl-] by
 // default). Windows go across (n/p, h/l, ←/→) as tabs do; agents go down
 // the list (j/k, ↓/↑). Bare keys are never taken:
-// Claude Code, shells and editors keep every key but the prefix and the
+// harnesses, shells and editors keep every key but the prefix and the
 // detach key.
 var AttachKeys = []AttachKey{
 	{[]string{"n", "l", "right"}, ActNextWindow, "next window of this agent"},

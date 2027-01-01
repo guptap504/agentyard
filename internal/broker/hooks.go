@@ -62,7 +62,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 	for _, e := range evs {
 		// The end of a session isn't the agent's end while its own window
 		// runs: that one's exit says so, right after. Else it was another
-		// session's that has the agent's hooks too: one that Claude Code
+		// session's that has the agent's hooks too: one that the harness
 		// keeps in the background, or in another tab.
 		if e.Kind != hn.SessionEnd || a.block.ID == "" {
 			a.m.Apply(state.Event{Event: e, At: at})
@@ -105,7 +105,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			a.turn = nil
 			// /exit: a child_exited 0 follows, and it's a stop, not a crash.
 			// Only from the window the agent has: a restart's close of the
-			// old one has the harness say so too (Copilot), and that
+			// old one may have the harness say so too, and that
 			// window is gone already; its exit would hold every start.
 			a.exiting = e.UserExit && !e.Detached && a.block.ID != ""
 			if blk := a.block.ID; a.exiting {
@@ -125,7 +125,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			res.Stdout = b.harnessBrief(a)
 			a.briefed = b.brief(a)
 			if contextOf(a.spec).InstructionsByHook {
-				// agy takes them as injectSteps, not from a file (P9).
+				// It takes them in the hook's answer, not from a file (P9).
 				res.Instructions = a.spec.Instructions
 			}
 			if p.Replayed && !a.briefQueued() {
@@ -194,12 +194,12 @@ func ownStatus(s *spec.Spec, st driver.ProgramStatus) bool {
 	return app != "" && st.ID == "" && st.App == app
 }
 
-// applyOSC applies the harness's own status record. agy fires no hook at
-// launch (its SessionStart comes with the first prompt of a new
-// conversation, never on --continue), so its first status after a spawn
-// stands in for SessionStart: it ends the starting phase, and blocked at
-// that point is a sign-in or first-run screen. agy has no blocking hook
-// either, so its blocked always counts (P9). Callers hold mu.
+// applyOSC applies the harness's own status record. Some fire no hook at
+// launch (Status.ReadyByStatus: one's SessionStart comes with the first prompt
+// of a new conversation, never with a continued one), so the first status after
+// a spawn stands in for SessionStart: it ends the starting phase, and blocked
+// at that point is a sign-in or first-run screen. One may have no blocking hook
+// either, so that its blocked always counts (BlocksAlone, P9). Callers hold mu.
 func (b *Broker) applyOSC(a *agent, st driver.ProgramStatus, now time.Time) {
 	hs := statusOf(a.spec)
 	a.heldOSC = nil
@@ -258,8 +258,8 @@ func (b *Broker) applyStatus(a *agent, hs hn.Status, st driver.ProgramStatus, no
 }
 
 // upByStatus reports whether a start that's late may go by the harness's
-// own status: its hook at launch got lost (pi's extension ends one that a
-// busy machine is slow with), and a status that says when a dialog is up
+// own status: its hook at launch got lost (one's plugin ends a
+// hook that a busy machine is slow with), and a status that says when a dialog is up
 // tells an input box from a first-run screen. Callers hold mu.
 func (b *Broker) upByStatus(a *agent, hs hn.Status, now time.Time) bool {
 	return hs.BlocksAlone && a.m.Starting() && (a.m.StartLate(now) || a.m.Reason(now) == state.ReasonStartTimeout)
@@ -275,9 +275,8 @@ func (b *Broker) startedByStatus(a *agent, st, kind string, since, now time.Time
 	b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st, "kind": kind}})
 }
 
-// harnessBrief is brief in the harness's terms (its adapter's Brief: agy
-// names eager MCP tools mcp_agentyard_<tool>, and returns a wait=true call
-// at about 2 minutes, after which the reply is typed in). Callers hold mu.
+// harnessBrief is brief in the harness's terms (its adapter's Brief: it may
+// show tools under other names, or go on by itself while a call waits). Callers hold mu.
 func (b *Broker) harnessBrief(a *agent) string {
 	t := b.brief(a)
 	if f := contextOf(a.spec).Brief; f != nil {
@@ -378,8 +377,8 @@ func (b *Broker) ownSandbox(a *agent) string {
 }
 
 // about is the brief of SessionStart (§4.1): who the agent is, its peers,
-// and the a2a tools by their exact names (Claude defers MCP tools behind
-// ToolSearch, so the names must be in context). It replaces any earlier
+// and the a2a tools by their exact names (a harness may keep MCP
+// tools behind a search, so the names must be in context). It replaces any earlier
 // brief and holds no volatile state such as peer status. Callers hold mu.
 func (b *Broker) about(a *agent) string {
 	if a.worker != nil {

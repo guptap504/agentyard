@@ -16,7 +16,7 @@ type SendTaskParams struct {
 	Wait *bool `json:"wait,omitempty"`
 	// Timeout caps the wait, in seconds (default 1800, at most 3600).
 	Timeout   int    `json:"timeout,omitempty"`
-	ToolUseID string `json:"tool_use_id,omitempty"` // Claude's claudecode/toolUseId, for the audit trail
+	ToolUseID string `json:"tool_use_id,omitempty"` // the harness's (Context.ToolUseMeta), for the audit trail
 }
 
 // TaskIDParams names a task (a2a_get_task, a2a_cancel_task).

@@ -1137,20 +1137,14 @@ local function brief(t)
 end
 
 -- tool puts a tool's description in OpenCode's terms: its calls simply wait, up
--- to 12 hours, with no background tasks of Claude Code's to mention.
+-- to 12 hours.
 local function tool(name, d, schema)
   if name == "a2a_send_task" then
     d = text.replace_span(d, "wait=true (the default)", "\n\n",
       "wait=true (the default): the call waits for the reply and returns it as its result, however long the peer takes (up to its timeout). "
       .. "Use it when your next step depends on the reply. Don't poll and don't send the task again.")
-    d = text.replace(d, "Ending a wait (Esc, stopping the background task, the timeout)", "Ending a wait (Esc, the timeout)")
   end
-  d = text.replace(d, " Never Claude Code's background task id.", "")
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", "")
-  if name == "a2a_get_task" then
-    d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  end
-  return d, schema and schema ~= "" and text.replace(schema, " Never Claude Code's background task id.", "") or nil
+  return d, schema ~= "" and schema or nil
 end
 
 -- project_servers reads the project's own config, which OpenCode reads too.
@@ -1217,6 +1211,7 @@ harness {
       skip = "--auto: it asks for nothing that isn't explicitly denied",
     },
     home_vars = { CONFIG_DIR, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT" },
+    skills = { { id = "agents", who = "OpenCode", dir = ".agents", signs = { ".config/opencode" } } },
     tokens = tokens(),
   },
 

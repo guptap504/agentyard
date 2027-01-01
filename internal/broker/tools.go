@@ -117,8 +117,8 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 
 	b.mu.Lock()
 	from := b.agents[caller]
-	// A harness may cap a caller's wait=true (agy cancels any MCP call at
-	// 3 minutes, progress or not, and has no background hand-off, P9): the
+	// A harness may cap a caller's wait=true (one cancelled any MCP call
+	// at 3 minutes, progress or not, with no background to hand it to, P9): the
 	// call returns first, with the task id, and the reply is typed in
 	// (§4.2).
 	if c := contextOf(from.spec).WaitCap; wait && c > 0 && timeout > c {
@@ -419,7 +419,7 @@ func (b *Broker) failTask(t *Task, why string) {
 }
 
 // getTask is a2a_get_task. No id, or one the caller can't see (often
-// Claude's own background task id), lists the caller's open tasks.
+// one of its harness's own background tasks), lists the caller's open tasks.
 func (b *Broker) getTask(caller, id string) any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -427,7 +427,13 @@ func (b *Broker) getTask(caller, id string) any {
 	if t == nil || (t.From != caller && t.To != caller) {
 		note := "Your open agentyard tasks."
 		if id != "" {
-			note = fmt.Sprintf("No task %q is visible to you. agentyard task ids look like t-N (not Claude's background task id). Your open tasks:", id)
+			not := ""
+			if a := b.agents[caller]; a != nil {
+				if own := contextOf(a.spec).OwnTaskID; own != "" {
+					not = " (not " + own + ")"
+				}
+			}
+			note = fmt.Sprintf("No task %q is visible to you. agentyard task ids look like t-N%s. Your open tasks:", id, not)
 		}
 		return wire.OpenTasks{Note: note, Tasks: b.openTasks(caller)}
 	}

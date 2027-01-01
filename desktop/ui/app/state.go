@@ -961,7 +961,7 @@ func Groups(s core.Snapshot) []Group {
 	return out
 }
 
-// harnessNames are the harnesses' own names ("Claude Code") by the name in
+// harnessNames are the harnesses' own names (their labels) by the name in
 // mesh.yaml.
 var harnessNames = sync.OnceValue(func() map[string]string {
 	out := map[string]string{}

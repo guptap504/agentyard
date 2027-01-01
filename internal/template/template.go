@@ -241,7 +241,7 @@ func (b *Builder) buildImage(ctx context.Context, t spec.TemplatePlan) error {
 }
 
 // DefaultSize is what a template is expected to take when there's none
-// to compare with: Debian, git and Claude Code pack to about 0.3 GB.
+// to compare with: Debian, git and a harness pack to about 0.3 GB.
 const DefaultSize = 300_000_000
 
 // ExpectedSize is how big a new template in dir is likely to be: the

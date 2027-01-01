@@ -14,7 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/screen"
 )
 
-// Rex is a fake Rex server. Each block shows a Claude-like screen: an input
+// Rex is a fake Rex server. Each block shows a screen as a harness draws it: an input
 // box holding some text, or a dialog with no box. Watchers are called in
 // the goroutine that caused the event, with no lock held.
 type Rex struct {
@@ -263,7 +263,7 @@ func (r *Rex) Write(_ context.Context, block, data string) error {
 
 const rule = "────────────────────────────────────────────────────────────"
 
-// Capture renders the block's screen like Claude Code's: output, then the
+// Capture renders the block's screen as one harness draws it: output, then the
 // box between two rules with the cursor after its text, then the footer. A
 // dialog replaces the box.
 func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
@@ -513,14 +513,14 @@ func (r *Rex) lastInWindow(block string) bool {
 
 // --- test controls ---
 
-// Status writes the default harness's (Claude's) root OSC 7501 record
+// Status writes the default harness's root OSC 7501 record
 // for the block.
 func (r *Rex) Status(block, state, msg string) {
 	r.StatusOf(block, harness.Default().Status().OSCApp, state, "", msg)
 }
 
-// StatusOf writes another harness's root OSC 7501 record (agy's app is
-// "antigravity"; kind is permission, question or auth for blocked).
+// StatusOf writes another harness's root OSC 7501 record (app is its
+// Status.OSCApp; kind is permission, question or auth for blocked).
 func (r *Rex) StatusOf(block, app, state, kind, msg string) {
 	st := driver.ProgramStatus{App: app, State: state, Kind: kind, Msg: msg}
 	r.keepStatus(block, st)

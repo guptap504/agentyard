@@ -75,7 +75,7 @@ $d = Join-Path $env:USERPROFILE '%s'
 // layer of its own, so another version costs its download, not another
 // template or another sandbox.
 type Linux struct {
-	Title    string // "OpenCode"
+	Title    string // its label
 	Binary   string // what agents run
 	Artifact func(version, platform string) (Artifact, bool)
 	// Program is the build's program, under the layer's app folder, where

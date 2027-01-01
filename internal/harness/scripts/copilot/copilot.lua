@@ -778,7 +778,7 @@ end
 local function merge_config(home, f)
   local ours, cur = planned(f), current(home, CONFIG)
   local trusted = is_list(cur.trustedFolders) and cur.trustedFolders or nil
-  for _, w in ipairs(ours.trustedFolders) do
+  for _, w in ipairs(is_list(ours.trustedFolders) and ours.trustedFolders or {}) do
     trusted = trusted or json.list {}
     if not has(trusted, w) then table.insert(trusted, w) end
   end

@@ -159,7 +159,7 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st := Status{Expires: cur.Expires(), LoginEnds: cur.LoginEnds(), Via: cur.Via, Kind: cur.Kind, From: cur.From, item: cur.Item != ""}
+	st := statusOf(cur)
 	due := !ok || cur.ExpiresAt == 0 || cur.Expires().Sub(now) < r.margin()
 	again := ok && signedInAgain(ctx, r.store(), cur)
 	if due || again || r.Reread {
@@ -168,6 +168,11 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 			return st, nil // half written: the next look reads it
 		}
 		if err != nil && (due || again) {
+			if !ok { // one may have landed while this asked, as at an agent's start
+				if cur, ok, _ := ReadMetaAt(r.store()); ok {
+					st = statusOf(cur)
+				}
+			}
 			return st, err
 		}
 		replaced := err == nil && !due && l.Expires().Sub(now) >= r.margin() && !r.projected(l)
@@ -179,7 +184,8 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 			if err != nil {
 				return st, err
 			}
-			st = Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Refreshed: true, Via: m.Via, Kind: m.Kind, From: m.From, item: m.Item != ""}
+			st = statusOf(m)
+			st.Refreshed = true
 		}
 		st.Stale = !st.Expires.IsZero() && st.Expires.Sub(now) < r.margin()
 	}
@@ -192,6 +198,11 @@ func (r *Refresher) Check(ctx context.Context) (Status, error) {
 		r.Notify(st)
 	}
 	return st, nil
+}
+
+// statusOf is what a projected login's meta says of it.
+func statusOf(m Meta) Status {
+	return Status{Expires: m.Expires(), LoginEnds: m.LoginEnds(), Via: m.Via, Kind: m.Kind, From: m.From, item: m.Item != ""}
 }
 
 // sameFields reports whether two logins have the same fields of their

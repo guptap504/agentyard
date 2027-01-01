@@ -190,7 +190,7 @@ func TestStuckDaemon(t *testing.T) {
 					return
 				}
 				if m.Method != MethodStatus {
-					time.Sleep(400 * time.Millisecond)
+					time.Sleep(time.Second)
 				}
 				r, _ := wire.NewResult(m.ID, struct{}{})
 				wire.NewWriter(conn).Send(r)
@@ -201,7 +201,7 @@ func TestStuckDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.answerIn, c.probeEvery = 100*time.Millisecond, 20*time.Millisecond
+	c.answerIn, c.probeEvery = 400*time.Millisecond, 50*time.Millisecond
 	if _, err := c.Status(context.Background()); !errors.Is(err, ErrStuck) {
 		t.Errorf("status: %v", err)
 	}

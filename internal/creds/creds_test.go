@@ -385,3 +385,19 @@ func TestRefresherSeesANewSignIn(t *testing.T) {
 type sourceFunc func(context.Context) (Login, error)
 
 func (f sourceFunc) Login(ctx context.Context) (Login, error) { return f(ctx) }
+
+// Another computer's login that lands while a look for it finds none: what's
+// told is whose it is, as that one is who has to sign in.
+func TestRefresherLoginLandsAsItLooks(t *testing.T) {
+	r := &Refresher{Home: t.TempDir()}
+	ends := time.Now().Add(time.Minute)
+	r.Source = sourceFunc(func(ctx context.Context) (Login, error) {
+		if _, err := ProjectTo(ctx, staticSource{Login{AccessToken: "sk-ant-oat01-fake", Meta: Meta{ExpiresAt: ends.UnixMilli(), Via: "laptop"}}}, r.store()); err != nil {
+			t.Error(err)
+		}
+		return Login{}, ErrNoLogin
+	})
+	if st, err := r.Check(t.Context()); !errors.Is(err, ErrNoLogin) || st.Via != "laptop" || st.Expires.UnixMilli() != ends.UnixMilli() {
+		t.Errorf("%+v %v", st, err)
+	}
+}

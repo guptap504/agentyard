@@ -404,6 +404,12 @@ func TestForwardedLoginSignedOut(t *testing.T) {
 		defer l.b.d.mu.Unlock()
 		return l.b.d.notices["codex"], l.b.d.lastErr
 	}
+	defer func() {
+		if t.Failed() {
+			notice, bad := said()
+			t.Logf("b says %q, and its error is %q", notice, bad)
+		}
+	}()
 	waitUntil(t, "b to say so", 30*time.Second, func() bool {
 		notice, bad := said()
 		return strings.Contains(notice, "forwarded by a") && bad == ""

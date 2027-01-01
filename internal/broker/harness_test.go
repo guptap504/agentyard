@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
@@ -199,17 +201,43 @@ func parseMesh(t *testing.T, root, yaml string) *config.Mesh {
 	return m
 }
 
+// gitRepo makes a repo with one commit in dir: a copy of one that git made
+// once, for git takes far longer to start than most tests here run.
 func gitRepo(t *testing.T, dir string) {
 	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	baseRepo.Lock()
+	defer baseRepo.Unlock()
+	if baseRepo.files == nil {
+		from := t.TempDir()
+		if err := os.WriteFile(filepath.Join(from, "main.go"), []byte("package main\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{{"init", "-q", "-b", "main", "--template="}, {"add", "."}, {"commit", "-qm", "base"}} {
+			testkit.Git(t, from, args...)
+		}
+		files := fstest.MapFS{}
+		if err := fs.WalkDir(os.DirFS(from), ".", func(at string, e fs.DirEntry, err error) error {
+			if err != nil || e.IsDir() {
+				files[at] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+				return err
+			}
+			b, err := os.ReadFile(filepath.Join(from, at))
+			files[at] = &fstest.MapFile{Data: b, Mode: 0o644}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		baseRepo.files = files
+	}
+	if err := os.CopyFS(dir, baseRepo.files); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "."}, {"commit", "-qm", "base"}} {
-		testkit.Git(t, dir, args...)
-	}
+}
+
+// baseRepo is the repo that gitRepo copies, once it's made.
+var baseRepo struct {
+	sync.Mutex
+	files fs.FS
 }
 
 // claude returns the fake Claude for an agent, making it on first use.

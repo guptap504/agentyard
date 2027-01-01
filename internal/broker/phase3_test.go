@@ -754,6 +754,9 @@ func TestRecreateGuard(t *testing.T) {
 		if got := h.vm.Calls()[2:5]; !slices.Equal(got, []string{"delete backend-agent", "create backend-agent", "start backend-agent"}) {
 			t.Errorf("calls = %v", got)
 		}
+		if got := h.hn.Renders(); got[len(got)-1] != "backend (created)" {
+			t.Errorf("renders = %v", got)
+		}
 	})
 	t.Run("this home's labelled VM is recreated", func(t *testing.T) {
 		h := newHarness(t)

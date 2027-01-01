@@ -288,21 +288,6 @@ func TestDown(t *testing.T) {
 	}
 }
 
-// A Rex restart: the stale shell blocks are closed before the relaunch.
-func TestRexRestartClosesStaleBlocks(t *testing.T) {
-	h := newHarness(t)
-	fe := h.up("frontend")
-	old := fe.block
-	h.rex.RestartServer()
-	h.advance(3 * time.Second)
-	if !slices.Equal(h.rex.Closes(), []string{old}) {
-		t.Errorf("closes = %v", h.rex.Closes())
-	}
-	if h.claude("frontend").block == old || h.state("frontend") != state.Idle {
-		t.Errorf("not relaunched: %s", h.state("frontend"))
-	}
-}
-
 // Badges go to the pty the SessionStart hook reported; before one is
 // known, the pgrep form.
 func TestBadgeTTY(t *testing.T) {

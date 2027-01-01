@@ -14,7 +14,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -481,22 +480,6 @@ func TestSpawnBuildsTemplate(t *testing.T) {
 	}
 }
 
-// Spawn: an instance whose labels don't match the plan is recreated; one
-// that matches is only started.
-func TestSpawnRecreatesOnLabelMismatch(t *testing.T) {
-	h := newHarness(t)
-	h.up("frontend")
-	h.vm.Put(driver.Machine{Name: "backend-agent", Exists: true, Labels: map[string]string{spec.LabelAgent: "backend", spec.LabelTemplate: "0ld"}})
-	sendNoWait(h, "frontend", "backend", "do it")
-	h.advance(2 * time.Second)
-	if got := h.vm.Calls()[2:]; !slices.Equal(got, []string{"delete backend-agent", "create backend-agent", "start backend-agent"}) {
-		t.Errorf("calls = %v", got)
-	}
-	if got := h.hn.Renders(); got[len(got)-1] != "backend (created)" {
-		t.Errorf("renders = %v", got)
-	}
-}
-
 // Start timers: no SessionStart within 15 s is a late start (a warning;
 // still starting), and within 60 s an error; a SessionStart without an
 // empty input box within 5 s is blocked.
@@ -588,11 +571,10 @@ func TestSpawnFailureRetries(t *testing.T) {
 
 // A Rex restart kills every harness (the VMs keep running): each is
 // relaunched with claude --continue and no prompt, and the in-flight task
-// is typed again once it's idle.
+// is typed again once it's idle. The blocks the restart left are closed.
 func TestRexRestart(t *testing.T) {
 	h := newHarness(t)
-	h.up("frontend")
-	h.up("backend")
+	stale := []string{h.up("frontend").block, h.up("backend").block}
 	sendNoWait(h, "frontend", "backend", "do it")
 	h.advance(3 * time.Second)
 	calls := len(h.vm.Calls())
@@ -601,6 +583,10 @@ func TestRexRestart(t *testing.T) {
 	h.advance(5 * time.Second)
 	if got := h.vm.Calls()[calls:]; len(got) != 0 {
 		t.Errorf("the VMs were still running: %v", got)
+	}
+	slices.Sort(stale)
+	if got := slices.Sorted(slices.Values(h.rex.Closes())); !slices.Equal(got, stale) {
+		t.Errorf("closed %v, want %v", got, stale)
 	}
 	// frontend comes back as it was; backend comes back with the message
 	// of the turn that was cut off as its first prompt.

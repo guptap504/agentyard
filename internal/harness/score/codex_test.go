@@ -90,7 +90,7 @@ func codexInputs() fixture {
 		key, `{"OPENAI_API_KEY":"","tokens":{"access_token":"smph"}}`, `{"OPENAI_API_KEY":"sk-smph","tokens":5}`, `{"OPENAI_API_KEY":"sk-smph","last_refresh":5}`, `{"auth_mode":"apikey","tokens":{"access_token":"smph"}}`, " \n", `{"auth_mode":5,"OPENAI_API_KEY":"sk-smph"}`, `{"tokens":null}`,
 	}
 	states := []map[string]string{
-		{"codex/auth.json/": ""}, {"codex/auth.json": "->/etc/hosts"}, {"codex/auth.json": strings.Repeat("x", 1<<20+1)}, {"codex/auth.json": strings.Repeat(" ", 1<<20)},
+		{"codex/auth.json/": ""}, {"codex/auth.json": "->/etc/hosts"}, {"codex/auth.json": strings.Repeat("x", 1<<20+1)}, {"codex/auth.json": strings.Repeat(" ", 1<<20)}, {"codex/auth.json": strings.Repeat("x", 1<<20)},
 		{"codex/sessions/2026/12/18/rollout-1.jsonl": "{}"}, {"codex/sessions/2026/12/18/rollout-1.jsonl": "{}", "codex/auth.json": theirs}, {"codex/sessions/2026/12/18/rollout-1.json": "{}"}, {"codex/sessions/2026/12/rollout-1.jsonl": "{}"}, {"codex/sessions/a/b/c/rollout-.jsonl/": ""}, {"codex/sessions": "x"},
 		{"real/sessions/2026/12/18/rollout-1.jsonl": "{}", "codex": "->real"}, {"codex": "->nowhere"},
 	}

@@ -71,7 +71,9 @@ or with the MCP tools below. In `mesh.yaml`
 
 An agent can have subagents, which work in its folder and sandbox with
 conversations of their own. Their address is `web/review`, in every command:
-`agentyard send web/review "Look at the last commit"`.
+`agentyard send web/review "Look at the last commit"`. One stops after 5
+minutes with nothing to do and starts at its next message, and 3 of an agent's
+run at once: `subagent_idle_timeout` and `max_running_subagents` in its entry.
 
 ## Be careful
 

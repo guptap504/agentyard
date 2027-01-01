@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
 )
@@ -14,6 +15,11 @@ import (
 // agentyard started for a message (not by up, open or restart) that nobody
 // has focused or typed into since. A touch lasts until the agent stops;
 // resident agents are never idle-stopped.
+//
+// A subagent's is its main agent's subagent_idle_timeout, on by default, and
+// it's stopped however it was started, since its next message brings it back
+// with its conversation: not while its window is on screen, or has text you
+// haven't sent.
 
 // lookEvery is how often an idle_timeout candidate's focus is sampled.
 const lookEvery = time.Second
@@ -31,7 +37,7 @@ func (b *Broker) touch(a *agent, how string) {
 	}
 	a.touched = true
 	b.audit(audit.Entry{Kind: "touched", Agent: a.addr, Detail: map[string]any{"how": how}})
-	if a.forMessage && a.policy().IdleTimeout > 0 {
+	if a.forMessage && a.policy().IdleTimeout > 0 && !isSub(a) {
 		b.sink().Emit(progress.Event{Time: now, Agent: a.addr, Op: progress.OpState, Step: progress.StepIdle, Status: progress.Info,
 			Msg:    fmt.Sprintf("you %s it, so idle_timeout (%s) no longer stops it; it runs until you stop it", touchWords[how], idleText(time.Duration(a.policy().IdleTimeout))),
 			Detail: map[string]any{"how": how, "touched": true}})
@@ -79,16 +85,24 @@ func (b *Broker) Touch(addr, how string) {
 func (b *Broker) idleCandidate(a *agent) (time.Duration, bool) {
 	p := a.policy()
 	timeout := time.Duration(p.IdleTimeout)
-	ok := timeout > 0 && a.forMessage && !a.touched && p.Lifecycle != "resident" &&
-		a.block.ID != "" && !a.spawning && a.ready == nil
+	ok := timeout > 0 && a.block.ID != "" && !a.spawning && a.ready == nil &&
+		(isSub(a) || a.forMessage && !a.touched && p.Lifecycle != "resident")
 	return timeout, ok
 }
+
+func isSub(a *agent) bool { return a.worker == nil && config.SubOf(a.addr) != "" }
 
 // busy reports whether the agent has anything to do: it isn't idle, or
 // something waits to be typed into it, or a task it has or sent is open.
 // Callers hold mu.
 func (b *Broker) busy(a *agent, now time.Time) bool {
-	if a.m.State(now) != state.Idle || len(a.queue) > 0 || a.inflight != nil || a.current != "" || b.checking(a) {
+	return a.m.State(now) != state.Idle || b.hasWork(a) || isSub(a) && b.unsentIn(a, now)
+}
+
+// hasWork reports whether something waits to be typed into the agent, or a
+// task it has or sent is open. Callers hold mu.
+func (b *Broker) hasWork(a *agent) bool {
+	if len(a.queue) > 0 || a.inflight != nil || a.current != "" || b.checking(a) {
 		return true
 	}
 	for _, t := range b.tasks {
@@ -110,6 +124,9 @@ func (b *Broker) idleCheck(a *agent) {
 		a.killed = "" // the killed turn is over
 	}
 	timeout, ok := b.idleCandidate(a)
+	if isSub(a) && a.block.ID != "" && !a.spawning && a.ready == nil {
+		ok = true // with no timeout too: it may be stopped for another (subroom.go)
+	}
 	if !ok {
 		a.idleSince = time.Time{}
 		b.mu.Unlock()
@@ -119,7 +136,7 @@ func (b *Broker) idleCheck(a *agent) {
 	if busy || a.idleSince.IsZero() {
 		a.idleSince = now
 	}
-	due := !busy && now.Sub(a.idleSince) >= timeout
+	due := !busy && timeout > 0 && now.Sub(a.idleSince) >= timeout
 	if !due && now.Sub(a.lookedAt) < lookEvery {
 		b.mu.Unlock()
 		return
@@ -137,6 +154,9 @@ func (b *Broker) idleCheck(a *agent) {
 	}
 	if err == nil && v.Watched(blk.ID) {
 		b.touch(a, "focused")
+		if isSub(a) {
+			a.idleSince = b.clk.Now() // from when you leave it
+		}
 		b.mu.Unlock()
 		return
 	}
@@ -152,7 +172,7 @@ func (b *Broker) idleStop(addr, block string) {
 	err := b.stopIf(addr, idleStopWhy, func(a *agent) bool {
 		timeout, ok := b.idleCandidate(a)
 		now := b.clk.Now()
-		if !ok || a.block.ID != block || b.busy(a, now) || now.Sub(a.idleSince) < timeout {
+		if !ok || a.block.ID != block || b.busy(a, now) || a.idleSince.IsZero() || now.Sub(a.idleSince) < timeout {
 			return false
 		}
 		a.idleFor = timeout

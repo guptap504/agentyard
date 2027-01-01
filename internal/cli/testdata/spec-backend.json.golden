@@ -75,6 +75,8 @@
     "tabs": "vm",
     "lifecycle": "resident",
     "idle_timeout": "off",
+    "subagent_idle_timeout": "5m0s",
+    "max_running_subagents": 3,
     "inbound": "auto",
     "approval_required": false,
     "auth": {
@@ -105,6 +107,7 @@
       "instructions": "repo",
       "land": "repo",
       "lifecycle": "mesh",
+      "max_running_subagents": "built-in",
       "mcp": "repo",
       "mcp_packages": "repo",
       "memory": "repo",
@@ -113,6 +116,7 @@
       "ports": "repo",
       "rex": "built-in",
       "session": "repo",
+      "subagent_idle_timeout": "built-in",
       "tabs": "built-in",
       "windows": "repo"
     },

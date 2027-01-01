@@ -294,8 +294,15 @@ func Took(d time.Duration) string {
 // The problems below say
 // what's wrong with a text typed, or "".
 func durationProblem(t string) string {
-	if d, err := time.ParseDuration(t); t != "" && (err != nil || d <= 0) {
+	if d, err := time.ParseDuration(t); t != "" && t != "off" && (err != nil || d <= 0) {
 		return "A duration such as 45m or 2h."
+	}
+	return ""
+}
+
+func countProblem(t string) string {
+	if n, err := strconv.Atoi(t); t != "" && (err != nil || n < 1) {
+		return "A whole number, such as 3."
 	}
 	return ""
 }

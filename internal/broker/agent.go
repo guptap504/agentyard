@@ -143,6 +143,7 @@ type agent struct {
 	// idleSince is when it last had anything to do; lookedAt, when its
 	// focus was last sampled; idleFor, the timeout it was stopped after.
 	forMessage bool
+	roomSince  time.Time // a subagent: since when its first message waits for others to be done (subroom.go)
 	touched    bool
 	idleSince  time.Time
 	lookedAt   time.Time

@@ -99,7 +99,12 @@ type Spec struct {
 	// Task is the task a worker spec was made for (ForTask); "" otherwise.
 	Task        string   `json:"task,omitempty"`
 	IdleTimeout Duration `json:"idle_timeout"`
-	Check       string   `json:"check,omitempty"` // the command that says if the project works
+	// SubIdle is how long a subagent of it is idle before it's stopped (its
+	// own IdleTimeout), and SubsUp how many of them messages have running at
+	// once.
+	SubIdle Duration `json:"subagent_idle_timeout"`
+	SubsUp  int      `json:"max_running_subagents"`
+	Check   string   `json:"check,omitempty"` // the command that says if the project works
 	// ShellStart are the commands its shells, and the one its harness's
 	// environment comes from, run first, as the user wrote them.
 	ShellStart  string            `json:"shell_start,omitempty"`
@@ -296,18 +301,20 @@ func HarnessVersion(name string) (string, bool) {
 func Builtin() config.Layer {
 	set := func(s string) config.Opt[string] { return config.Opt[string]{V: s, Set: true} }
 	return config.Layer{
-		Harness:          set(harness.DefaultName()),
-		Permissions:      config.Opt[config.Permissions]{V: config.Permissions{Mode: config.PermSkip}, Set: true},
-		Session:          set("resume"),
-		Land:             set("current"),
-		Image:            set("debian:trixie-slim"), // P5; the ghcr agent-base image isn't published yet
-		Lifecycle:        set("on-demand"),
-		IdleTimeout:      config.Opt[time.Duration]{Set: true},
-		Inbound:          set("auto"),
-		ApprovalRequired: config.Opt[bool]{Set: true},
-		Auth:             config.Opt[config.Auth]{V: config.Auth{}, Set: true},
-		Rex:              set(config.RexHost), // rex: vm becomes the default once Rex.app attaches to a VM's server
-		Tabs:             set(config.TabsVM),
+		Harness:             set(harness.DefaultName()),
+		Permissions:         config.Opt[config.Permissions]{V: config.Permissions{Mode: config.PermSkip}, Set: true},
+		Session:             set("resume"),
+		Land:                set("current"),
+		Image:               set("debian:trixie-slim"), // P5; the ghcr agent-base image isn't published yet
+		Lifecycle:           set("on-demand"),
+		IdleTimeout:         config.Opt[time.Duration]{Set: true},
+		SubagentIdleTimeout: config.Opt[time.Duration]{V: SubIdle, Set: true},
+		MaxRunningSubagents: config.Opt[int]{V: SubsUp, Set: true},
+		Inbound:             set("auto"),
+		ApprovalRequired:    config.Opt[bool]{Set: true},
+		Auth:                config.Opt[config.Auth]{V: config.Auth{}, Set: true},
+		Rex:                 set(config.RexHost), // rex: vm becomes the default once Rex.app attaches to a VM's server
+		Tabs:                set(config.TabsVM),
 	}
 }
 
@@ -564,6 +571,8 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		}
 	}
 	s.IdleTimeout = Duration(get(s, layers, "idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.IdleTimeout }))
+	s.SubIdle = Duration(get(s, layers, "subagent_idle_timeout", func(l *config.Layer) config.Opt[time.Duration] { return l.SubagentIdleTimeout }))
+	s.SubsUp = get(s, layers, "max_running_subagents", func(l *config.Layer) config.Opt[int] { return l.MaxRunningSubagents })
 	s.Check = get(s, layers, "check", func(l *config.Layer) config.Opt[string] { return l.Check })
 	s.ShellStart = get(s, layers, "shell_start", func(l *config.Layer) config.Opt[string] { return l.ShellStart })
 	s.Inbound = get(s, layers, "inbound", func(l *config.Layer) config.Opt[string] { return l.Inbound })

@@ -72,13 +72,17 @@ type Layer struct {
 	Tabs Opt[string] // TabsVM or TabsHost
 
 	// personal policy: mesh.yaml only
-	Lifecycle        Opt[string]
-	Isolation        Opt[string]        // Isolations; unset: the best the machine has
-	Ephemeral        Opt[Ephemeral]     // lifecycle: ephemeral's workers (P10)
-	IdleTimeout      Opt[time.Duration] // 0 = off
-	Inbound          Opt[string]
-	ApprovalRequired Opt[bool]
-	Auth             Opt[Auth]
+	Lifecycle   Opt[string]
+	Isolation   Opt[string]        // Isolations; unset: the best the machine has
+	Ephemeral   Opt[Ephemeral]     // lifecycle: ephemeral's workers (P10)
+	IdleTimeout Opt[time.Duration] // 0 = off
+	// Its subagents: how long one is idle before it's stopped (0 = off), and
+	// how many of them messages have running at once.
+	SubagentIdleTimeout Opt[time.Duration]
+	MaxRunningSubagents Opt[int]
+	Inbound             Opt[string]
+	ApprovalRequired    Opt[bool]
+	Auth                Opt[Auth]
 }
 
 // Ephemeral configures lifecycle: ephemeral, a fresh worker VM per task
@@ -342,7 +346,9 @@ var fields = []field{
 	}},
 	{"ephemeral", meshOnly, parseEphemeral},
 	{"isolation", meshOnly, enumField(Isolations, func(l *Layer) *Opt[string] { return &l.Isolation })},
-	{"idle_timeout", meshOnly, parseIdleTimeout},
+	{"idle_timeout", meshOnly, idleField(func(l *Layer) *Opt[time.Duration] { return &l.IdleTimeout })},
+	{"subagent_idle_timeout", meshOnly, idleField(func(l *Layer) *Opt[time.Duration] { return &l.SubagentIdleTimeout })},
+	{"max_running_subagents", meshOnly, intField(1, func(l *Layer) *Opt[int] { return &l.MaxRunningSubagents })},
 	{"inbound", meshOnly, enumField(inbounds, func(l *Layer) *Opt[string] { return &l.Inbound })},
 	{"approval_required", meshOnly, func(d *decoder, n *yaml.Node, w string, l *Layer) {
 		if v, ok := d.bool(n, w); ok {
@@ -774,22 +780,24 @@ func parseEphemeral(d *decoder, n *yaml.Node, w string, l *Layer) {
 	}
 }
 
-// idle_timeout: off | <duration> (e.g. 30m)
-func parseIdleTimeout(d *decoder, n *yaml.Node, w string, l *Layer) {
-	s, ok := d.str(n, w)
-	if !ok {
-		return
+// idleField is off | <duration> (e.g. 30m)
+func idleField(get func(*Layer) *Opt[time.Duration]) func(*decoder, *yaml.Node, string, *Layer) {
+	return func(d *decoder, n *yaml.Node, w string, l *Layer) {
+		s, ok := d.str(n, w)
+		if !ok {
+			return
+		}
+		if s == "off" || s == "false" {
+			*get(l) = some(time.Duration(0))
+			return
+		}
+		dur, err := time.ParseDuration(s)
+		if err != nil || dur <= 0 {
+			d.errorf(n, "%s: %q is not off or a positive duration like 30m", w, s)
+			return
+		}
+		*get(l) = some(dur)
 	}
-	if s == "off" || s == "false" {
-		l.IdleTimeout = some(time.Duration(0))
-		return
-	}
-	dur, err := time.ParseDuration(s)
-	if err != nil || dur <= 0 {
-		d.errorf(n, "%s: %q is not off or a positive duration like 30m", w, s)
-		return
-	}
-	l.IdleTimeout = some(dur)
 }
 
 // auth: {} (each harness's default) | { <harness>: { api_key: <scheme>:<name> } | { mode: reuse|login } }

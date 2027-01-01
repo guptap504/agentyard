@@ -29,8 +29,11 @@ type ProjectUpdate struct {
 	Auth        map[string]HarnessAuth
 	Inbound     *string // inbound: auto | ask | queue
 	IdleTimeout *string // idle_timeout: off or a duration as written, e.g. "30m"
-	Check       *string // check: the command that says if the project works
-	ShellStart  *string // shell_start: commands its shells and harness start with, a line each
+	// Its subagents'.
+	SubagentIdleTimeout *string // subagent_idle_timeout: as idle_timeout
+	MaxRunningSubagents *int    // max_running_subagents: (at least 1)
+	Check               *string // check: the command that says if the project works
+	ShellStart          *string // shell_start: commands its shells and harness start with, a line each
 
 	ApprovalRequired *bool // approval_required: true | false
 	// ClearApprovalRequired removes approval_required:. It can't be
@@ -69,6 +72,8 @@ type ProjectFields struct {
 	Isolation                                       string
 	Auth                                            Auth
 	IdleTimeout                                     string // as written: "off", "30m"
+	SubagentIdleTimeout                             string // likewise
+	MaxRunningSubagents                             int
 	Check, ShellStart                               string
 	ApprovalRequired                                *bool
 	CPUs, Memory                                    int
@@ -93,7 +98,7 @@ type ProjectFields struct {
 const entryWidth = 80
 
 // updateKeys are the entry keys ProjectUpdate edits.
-var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "check", "shell_start", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
+var updateKeys = []string{"harness", "model", "description", "lifecycle", "inbound", "idle_timeout", "subagent_idle_timeout", "max_running_subagents", "check", "shell_start", "approval_required", "cpus", "memory", "egress", "init", "layers", "reads", "mounts", "ssh", "ports", "instructions", "permissions", "mcp"}
 
 // UpdateProject applies u to the mesh.yaml entry of the local project name
 // (name or name@local), or of an orchestrator. It refuses an unknown name and a
@@ -241,26 +246,30 @@ func ProjectEntry(path, home, name string) (ProjectFields, error) {
 	entry := resolve(mapValue(resolve(mapValue(doc.Content[0], e.section)), e.key))
 	o := e.overrides
 	f := ProjectFields{
-		Host:        e.host,
-		Coordinates: e.coordinates,
-		Scratch:     e.section == "scratch",
-		Harness:     o.Harness.V,
-		Model:       o.Model.V,
-		Description: o.Description.V,
-		Lifecycle:   o.Lifecycle.V,
-		Isolation:   o.Isolation.V,
-		Auth:        o.Auth.V,
-		Inbound:     o.Inbound.V,
-		Check:       o.Check.V,
-		ShellStart:  o.ShellStart.V,
-		CPUs:        o.CPUs.V,
-		Memory:      o.Memory.V,
+		Host:                e.host,
+		Coordinates:         e.coordinates,
+		Scratch:             e.section == "scratch",
+		Harness:             o.Harness.V,
+		Model:               o.Model.V,
+		Description:         o.Description.V,
+		Lifecycle:           o.Lifecycle.V,
+		Isolation:           o.Isolation.V,
+		Auth:                o.Auth.V,
+		Inbound:             o.Inbound.V,
+		Check:               o.Check.V,
+		ShellStart:          o.ShellStart.V,
+		CPUs:                o.CPUs.V,
+		MaxRunningSubagents: o.MaxRunningSubagents.V,
+		Memory:              o.Memory.V,
 	}
 	if v := resolve(mapValue(entry, "path")); v != nil {
 		f.Path = v.Value
 	}
 	if v := resolve(mapValue(entry, "idle_timeout")); v != nil {
 		f.IdleTimeout = v.Value
+	}
+	if v := resolve(mapValue(entry, "subagent_idle_timeout")); v != nil {
+		f.SubagentIdleTimeout = v.Value
 	}
 	if o.ApprovalRequired.Set {
 		b := o.ApprovalRequired.V
@@ -395,6 +404,8 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 	}
 	str("inbound", u.Inbound)
 	str("idle_timeout", u.IdleTimeout)
+	str("subagent_idle_timeout", u.SubagentIdleTimeout)
+	num("max_running_subagents", u.MaxRunningSubagents)
 	str("check", u.Check)
 	str("shell_start", u.ShellStart)
 	if u.ApprovalRequired != nil {

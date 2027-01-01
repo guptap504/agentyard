@@ -21,9 +21,13 @@ import (
 // that its sandbox has them with no mount of their own.
 const SubsDir = "subs"
 
-// SubIdle is a subagent's idle_timeout where nothing sets one: it's there for
-// what it's sent, and continues its conversation at the next message.
-const SubIdle = 30 * time.Minute
+// A subagent is there for what it's sent, and continues its conversation at
+// the next message, so it needn't take memory meanwhile: these are
+// subagent_idle_timeout and max_running_subagents where nothing sets them.
+const (
+	SubIdle = 5 * time.Minute
+	SubsUp  = 3
+)
 
 // ForSub is the spec of s's subagent c.
 func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
@@ -57,9 +61,7 @@ func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
 		x.Auth = s.authFor(h.V)
 	}
 	own("model", c.Overrides.Model, &x.Model)
-	if s.Sources["idle_timeout"] == FromBuiltin {
-		x.IdleTimeout = Duration(SubIdle)
-	}
+	x.IdleTimeout, x.Sources["idle_timeout"] = s.SubIdle, s.Sources["subagent_idle_timeout"]
 	x.Peers = orEmpty(m.PeersOf(x.Address()))
 	return &x
 }

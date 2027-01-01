@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/testkit"
@@ -137,6 +138,30 @@ func TestSubagentNames(t *testing.T) {
 		_, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  web:\n    path: /w\n    subagents:\n      '"+n+"': {}\n"), testkit.Abs("/home/me"))
 		if err == nil {
 			t.Errorf("%q is taken as a name", n)
+		}
+	}
+}
+
+// Its main agent says how long a subagent stays, for its own idle_timeout is
+// another thing; an entry goes before the defaults.
+func TestSubagentLimits(t *testing.T) {
+	for _, c := range []struct {
+		defaults, entry string
+		idle            time.Duration
+		up              int
+	}{
+		{"", "", SubIdle, SubsUp},
+		{"", "    idle_timeout: 1h\n", SubIdle, SubsUp},
+		{"defaults: { subagent_idle_timeout: off, max_running_subagents: 8 }\n", "", 0, 8},
+		{"defaults: { subagent_idle_timeout: off, max_running_subagents: 8 }\n", "    subagent_idle_timeout: 20m\n    max_running_subagents: 1\n", 20 * time.Minute, 1},
+	} {
+		m, _ := setup(t, c.defaults+crewMesh(c.entry+"    subagents: { review: {} }\n"), map[string]string{"web": ""})
+		s, main := mustResolve(t, m, "web/review"), mustResolve(t, m, "web")
+		if time.Duration(s.IdleTimeout) != c.idle || s.SubsUp != c.up {
+			t.Errorf("%q %q: %v, %d", c.defaults, c.entry, s.IdleTimeout, s.SubsUp)
+		}
+		if strings.Contains(c.entry, "idle_timeout: 1h") != (time.Duration(main.IdleTimeout) == time.Hour) {
+			t.Errorf("the main agent's is %v", main.IdleTimeout)
 		}
 	}
 }

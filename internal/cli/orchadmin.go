@@ -128,6 +128,7 @@ const (
 var settingKeys = map[string]settingKey{
 	"description": {"Description", byAgents}, "harness": {"Harness", byAgents}, "model": {"Model", byAgents},
 	"lifecycle": {"Lifecycle", byAgents}, "inbound": {"Inbound", byAgents}, "idle_timeout": {"IdleTimeout", byAgents},
+	"subagent_idle_timeout": {"SubagentIdle", byAgents}, "max_running_subagents": {"SubagentsUp", byAgents},
 	"approval_required": {"Approval", byAgents}, "cpus": {"CPUs", byAgents}, "memory": {"Memory", byAgents},
 	"egress": {"Egress", byAgents}, "init": {"Init", byAgents}, "reads": {"Reads", byAgents}, "ports": {"Ports", byAgents},
 	"instructions": {"Instructions", byAgents}, "permissions": {"Permissions", byAgents}, "allow": {"Allow", byAgents},
@@ -245,6 +246,9 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 			if on != nil {
 				v = mustJSON(fmt.Sprint(*on))
 			}
+		}
+		if n := json.Number(""); json.Unmarshal(v, &n) == nil && n != "" && v[0] != '"' {
+			v = mustJSON(n.String()) // cpus, memory and the like are texts here
 		}
 		if k == "coordinates" {
 			if s.Coordinates == nil && !s.Scratch {

@@ -300,3 +300,50 @@ func TestClosingATabBeforeTheOneShown(t *testing.T) {
 		r.Tester.Close()
 	}
 }
+
+// How long an agent's subagents stay, and how many run at once, are among its
+// own settings.
+func TestSubagentSettings(t *testing.T) {
+	r := withSubs(t, Options{Width: 1320, Height: 1000})
+	open := func() {
+		r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+		r.Settle()
+		r.ScrollTo("Running at once")
+	}
+	open()
+	r.Has("Its subagents")
+	r.Shots("subagents-settings")
+	r.Fill("Stop after", "soon")
+	r.Settle()
+	r.Has("A duration such as 45m or 2h.")
+	r.Fill("Stop after", "off")
+	r.Fill("Running at once", "0")
+	r.Settle()
+	r.Has("A whole number, such as 3.")
+	r.Fill("Running at once", "5")
+	r.Click("Save")
+	r.Called("SaveSettings web")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if st := m.Settings["web"]; st.SubagentIdle == nil || *st.SubagentIdle != "off" || *st.SubagentsUp != "5" {
+			t.Errorf("saved %+v", st)
+		}
+	})
+	// A machine whose agentyard is from before them.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["web"]
+		st.SubagentIdle, st.SubagentsUp, st.ShellStart = nil, nil, nil
+		m.Settings["web"], m.NoShellStart = st, true
+	})
+	open()
+	r.Has("to set this.")
+	r.Click("Cancel")
+	// Not where each task gets a fresh VM: such an agent has none.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["web"]
+		st.Lifecycle = "ephemeral"
+		m.Settings["web"] = st
+	})
+	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
+	r.Settle()
+	r.Hasnt("Its subagents")
+}

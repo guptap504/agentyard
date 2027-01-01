@@ -451,6 +451,8 @@ func TestLogSentencesPhase3(t *testing.T) {
 		{audit.Entry{Kind: "task_canceled", Detail: map[string]any{"killed": true, "delivered": true}}, "killed the task (agentyard kill) (after it was delivered)"},
 		{audit.Entry{Kind: "deferred"}, "deferred (agentyard defer): typed in once nobody is at the pane"},
 		{audit.Entry{Kind: "touched", Detail: map[string]any{"how": "focused"}}, "a person focused it: idle_timeout no longer applies"},
+		{audit.Entry{Kind: "touched", Agent: "web/review", Detail: map[string]any{"how": "focused"}}, "a person focused it"},
+		{audit.Entry{Kind: "room_made", Agent: "web/review", Detail: map[string]any{"for": "web/docs"}}, "stopping it, with nothing to do, to make room for web/docs"},
 		{audit.Entry{Kind: "idle_stopped", Detail: map[string]any{"idle_s": 1800, "idle_timeout_s": 1800}}, "idle_timeout: stopping it after 30 min idle"},
 		{audit.Entry{Kind: "guardrail", Detail: map[string]any{"limit": "killed", "to": "frontend"}}, "send refused: you killed this trace (agentyard kill) (sending to frontend)"},
 		{audit.Entry{Kind: "orchestrator_action", Detail: map[string]any{"did": "stopped backend", "reason": "free memory"}}, "stopped backend (free memory)"},

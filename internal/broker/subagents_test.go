@@ -365,7 +365,7 @@ func TestSubagentIdles(t *testing.T) {
 		h.stop("backend/review", 0)
 	}
 	send()
-	h.advance(29 * time.Minute)
+	h.advance(4 * time.Minute)
 	if h.state("backend/review") != state.Idle {
 		t.Fatalf("stopped early: %s", h.state("backend/review"))
 	}

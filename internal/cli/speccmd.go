@@ -155,6 +155,10 @@ func writeSpecText(w io.Writer, o specOutput, home string) {
 	kv.entries("mcp", mcp, "; ")
 	kv.line("lifecycle", s.Lifecycle)
 	kv.line("idle_timeout", s.IdleTimeout.String())
+	if len(s.Subs) > 0 {
+		kv.line("subagent_idle_timeout", s.SubIdle.String())
+		kv.line("max_running_subagents", fmt.Sprint(s.SubsUp))
+	}
 	if s.Check != "" {
 		kv.line("check", s.Check)
 	}

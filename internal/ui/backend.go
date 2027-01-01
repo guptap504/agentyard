@@ -537,9 +537,13 @@ type Settings struct {
 	Check                       string // the command that says if the project works, e.g. npm test
 	// ShellStart are commands its shells and its harness start with, a line
 	// each. nil: the agentyard on its machine is from before them.
-	ShellStart   *string `json:",omitempty"`
-	Approval     string  // "", "true", "false"
-	CPUs, Memory string  // as written
+	ShellStart *string `json:",omitempty"`
+	// SubagentIdle is how long its subagents are idle before they're stopped
+	// (off, 15m), and SubagentsUp how many run at once. nil, as for ShellStart.
+	SubagentIdle, SubagentsUp *string `json:",omitempty"`
+
+	Approval     string // "", "true", "false"
+	CPUs, Memory string // as written
 	Egress, Init []string
 	Remote       bool   // on another host, which can't be reached to set it
 	Host         string // the machine it's on and configured on ("" = this one)

@@ -701,6 +701,10 @@ func (b *uiBackend) Settings(agent string) (ui.Settings, error) {
 		Harness: f.Harness, Model: f.Model, Description: f.Description, Lifecycle: f.Lifecycle,
 		Inbound: f.Inbound, IdleTimeout: f.IdleTimeout, Check: f.Check, Egress: f.Egress, Init: f.Init, Remote: f.Host != "",
 		Coordinates: f.Coordinates, Scratch: f.Scratch, ShellStart: &f.ShellStart,
+		SubagentIdle: &f.SubagentIdleTimeout, SubagentsUp: new(string),
+	}
+	if f.MaxRunningSubagents > 0 {
+		*s.SubagentsUp = strconv.Itoa(f.MaxRunningSubagents)
 	}
 	if f.ApprovalRequired != nil {
 		s.Approval = strconv.FormatBool(*f.ApprovalRequired)
@@ -884,7 +888,12 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	reads, ports, instr := s.Reads, s.Ports, s.Instructions
 	u.Reads, u.Ports, u.Instructions = &reads, &ports, &instr
-	u.ShellStart = s.ShellStart
+	u.ShellStart, u.SubagentIdleTimeout = s.ShellStart, s.SubagentIdle
+	if s.SubagentsUp != nil {
+		if u.MaxRunningSubagents, err = num("Subagents running at once", *s.SubagentsUp); err != nil {
+			return err
+		}
+	}
 	if s.Coordinates != nil {
 		of := s.Coordinates
 		u.Coordinates, u.Reads, u.Scratch = &of, nil, new(bool)
@@ -1000,6 +1009,12 @@ func leaveAlone(u *config.ProjectUpdate, s, was ui.Settings) {
 	str(&u.Instructions, s.Instructions, was.Instructions)
 	if s.ShellStart != nil && was.ShellStart != nil {
 		str(&u.ShellStart, *s.ShellStart, *was.ShellStart)
+	}
+	if s.SubagentIdle != nil && was.SubagentIdle != nil {
+		str(&u.SubagentIdleTimeout, *s.SubagentIdle, *was.SubagentIdle)
+	}
+	if s.SubagentsUp != nil && was.SubagentsUp != nil && *s.SubagentsUp == *was.SubagentsUp {
+		u.MaxRunningSubagents = nil
 	}
 	str(&u.Isolation, s.Isolation, was.Isolation)
 	list(&u.Egress, s.Egress, was.Egress)

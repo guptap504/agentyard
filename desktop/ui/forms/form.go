@@ -38,6 +38,7 @@ type Form struct {
 	Harness, Model, Description, Instructions *ui.Signal[string]
 	Lifecycle, Inbound, IdleTimeout, Approval *ui.Signal[string]
 	Check, ShellStart                         *ui.Signal[string]
+	SubagentIdle, SubagentsUp                 *ui.Signal[string] // of its subagents
 	CPUs, Memory, Permissions, Isolation      *ui.Signal[string]
 	Auth, APIKey, KeyAt, Python, Init         *ui.Signal[string]
 	Egress, Reads, SSHKeys, SSHHosts, Ports   *ui.Signal[[]string]
@@ -72,6 +73,7 @@ func New(a *app.App) *Form {
 		a: a, spots: map[any]ui.Element{}, Machine: NewMachine(a), Tab: ui.NewSignal(0),
 		Harness: text(), Model: text(), Description: text(), Instructions: text(),
 		Lifecycle: text(), Inbound: text(), IdleTimeout: text(), Approval: text(), Check: text(), ShellStart: text(),
+		SubagentIdle: text(), SubagentsUp: text(),
 		CPUs: text(), Memory: text(), Permissions: text(), Isolation: text(),
 		Auth: text(), APIKey: text(), KeyAt: ui.NewSignal(keyThere), Python: text(), Init: text(),
 		Egress: list(), Reads: list(), SSHKeys: list(), SSHHosts: list(), Ports: list(),
@@ -110,6 +112,12 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.ShellStart.Set("")
 	if v.ShellStart != nil {
 		f.ShellStart.Set(*v.ShellStart)
+	}
+	f.SubagentIdle.Set("")
+	f.SubagentsUp.Set("")
+	if v.SubagentIdle != nil && v.SubagentsUp != nil {
+		f.SubagentIdle.Set(*v.SubagentIdle)
+		f.SubagentsUp.Set(*v.SubagentsUp)
 	}
 	f.Approval.Set(v.Approval)
 	f.CPUs.Set(v.CPUs)
@@ -227,6 +235,10 @@ func (f *Form) Settings() core.Settings {
 	if c := trim(f.ShellStart); c != "" || v.ShellStart != nil {
 		v.ShellStart = &c
 	}
+	if v.SubagentIdle != nil && v.SubagentsUp != nil {
+		idle, up := trim(f.SubagentIdle), trim(f.SubagentsUp)
+		v.SubagentIdle, v.SubagentsUp = &idle, &up
+	}
 	v.CPUs, v.Memory = trim(f.CPUs), trim(f.Memory)
 	v.Permissions, v.Isolation = f.Permissions.Peek(), f.Isolation.Peek()
 	v.Auth, v.APIKey, v.KeyHere, v.Python = f.Auth.Peek(), "", false, f.Python.Peek()
@@ -338,6 +350,10 @@ func (f *Form) problem() (tab int, at any, why string) {
 		return TabAgent, f.Model, "Its model ID has a space in it."
 	case f.Lifecycle.Get() != "resident" && durationProblem(trim(f.IdleTimeout)) != "":
 		return TabAgent, f.IdleTimeout, "Its idle timeout isn't a duration such as 45m."
+	case durationProblem(trim(f.SubagentIdle)) != "":
+		return TabAgent, f.SubagentIdle, "When its subagents stop isn't a duration such as 15m."
+	case countProblem(trim(f.SubagentsUp)) != "":
+		return TabAgent, f.SubagentsUp, "How many of its subagents run at once isn't a number."
 	}
 	if f.iso() != "none" { // unused without a sandbox, and kept
 		for i, x := range f.mounts.Get() {
@@ -732,6 +748,27 @@ func (f *Form) agentTab(o Options) {
 				})
 			})
 		}
+	})
+	ui.DynamicOn(func() bool { return f.agent.Get() != "" && f.Lifecycle.Get() != "ephemeral" }, func(has bool) {
+		if has {
+			f.subagents()
+		}
+	})
+}
+
+// subagents is how long its subagents stay, and how many.
+func (f *Form) subagents() {
+	old := func() string {
+		if f.from.SubagentIdle == nil {
+			return "Update agentyard on " + Where(f.Machine.Host()) + " to set this."
+		}
+		return ""
+	}
+	kit.Section(icon.Subagent, "Its subagents", "", func() {
+		f.typed(f.SubagentIdle, "Stop after", icon.Timer, "Default: 5 minutes, unless your defaults say otherwise", "One with nothing to do for this long stops, and takes no memory. Its next message starts it again, in the same conversation. One that's on screen stays. Type another, e.g. 90m.", durationProblem, old,
+			kit.Option{Value: "5m", Label: "5 minutes"}, kit.Option{Value: "15m", Label: "15 minutes"}, kit.Option{Value: "30m", Label: "30 minutes"}, kit.Option{Value: "1h", Label: "1 hour"}, kit.Option{Value: "off", Label: "Never"})
+		f.typed(f.SubagentsUp, "Running at once", icon.Subagent, "Default: 3, unless your defaults say otherwise", "When that many have work, a message for another waits for one to be done. Those you start yourself don't wait. Type another number.", countProblem, old,
+			kit.Option{Value: "1", Label: "1"}, kit.Option{Value: "2", Label: "2"}, kit.Option{Value: "3", Label: "3"}, kit.Option{Value: "5", Label: "5"}, kit.Option{Value: "10", Label: "10"})
 	})
 }
 

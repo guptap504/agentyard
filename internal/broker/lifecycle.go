@@ -117,6 +117,7 @@ var stopWords = map[string]string{
 	"removed":        "it was removed from mesh.yaml",
 	"idle_exit":      "its harness exited with nothing in flight",
 	idleStopWhy:      "idle_timeout",
+	roomStopWhy:      "to make room for another subagent",
 	"sweep":          "found running with no agent in it when the daemon started",
 }
 
@@ -543,7 +544,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 		}
 	}
 	b.audit(audit.Entry{Kind: "stopped", Agent: a.addr, Detail: map[string]any{"by": how, "failed": failed}})
-	if how != "user" && how != "down" && how != "removed" && how != idleStopWhy {
+	if how != "user" && how != "down" && how != "removed" && how != idleStopWhy && how != roomStopWhy {
 		// The window or session is gone, or Claude exited, but the VM is
 		// still up (Stop and Down put it down themselves).
 		vm, addr := vmName(a.spec), a.addr

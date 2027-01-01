@@ -1469,6 +1469,9 @@ func (f *Fake) Settings(agent string) (ui.Settings, error) {
 	if s.ShellStart == nil && !f.Mesh.NoShellStart { // as every daemon that knows them says
 		s.ShellStart = new("")
 	}
+	if s.SubagentIdle == nil && !f.Mesh.NoShellStart {
+		s.SubagentIdle, s.SubagentsUp = new(""), new("")
+	}
 	return s, nil
 }
 

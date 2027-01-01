@@ -315,6 +315,11 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Unsent:           b.unsentIn(a, now),
 	})
 	d.asked = act == actAsk
+	if act == actSpawn && b.waitsForRoom(a, d, now) {
+		b.mu.Unlock()
+		return false
+	}
+	a.roomSince = time.Time{}
 	if act == actHold || act == actAsk {
 		b.noteHold(a, d, act, reason, st, now)
 	}

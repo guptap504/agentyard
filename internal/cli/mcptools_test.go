@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -129,6 +130,13 @@ func TestHostMCPAddsAndSets(t *testing.T) {
 	// Settings an orchestrator may not change, and what an agent is.
 	ok("agentyard_set_settings", `{"agent":"backend","settings":{"check":"make test","shell_start":"echo hi","mounts":[{"path":`+string(path)+`,"at":"/docs"}]}}`)
 	ok("agentyard_get_settings", `{"agent":"backend"}`, `"check":"make test"`, `"shell_start":"echo hi"`, `"at":"/docs"`, `"coordinates":null`, `"read_only":["auth","host","layers","scratch","warnings"]`)
+	ok("agentyard_set_settings", `{"agent":"backend","settings":{"subagent_idle_timeout":"15m","max_running_subagents":"5"}}`)
+	ok("agentyard_get_settings", `{"agent":"backend"}`, `"subagent_idle_timeout":"15m"`, `"max_running_subagents":"5"`, `"check":"make test"`)
+	ok("agentyard_set_settings", `{"agent":"backend","settings":{"max_running_subagents":2,"cpus":3}}`)
+	no("agentyard_set_settings", `{"agent":"backend","settings":{"max_running_subagents":"many"}}`, "isn't a whole number")
+	if p := mesh().Project("backend").Overrides; p.MaxRunningSubagents.V != 2 || p.CPUs.V != 3 || p.SubagentIdleTimeout.V != 15*time.Minute {
+		t.Errorf("backend's subagents: %+v %+v", p.SubagentIdleTimeout, p.MaxRunningSubagents)
+	}
 	ok("agentyard_set_settings", `{"agent":"boss","settings":{"coordinates":["frontend"],"description":"Leads"}}`)
 	ok("agentyard_set_settings", `{"agent":"notes","settings":{"coordinates":["docs"]}}`)
 	if m = mesh(); fmt.Sprint(m.Orchestrator("boss").Coordinates) != "[frontend]" || m.WithoutFolder("notes").Scratch || fmt.Sprint(m.WithoutFolder("notes").Coordinates) != "[docs]" {

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/gitguard"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -194,7 +195,13 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		}
 		return "killed " + what + " (agentyard kill)" + listDetail(d, "tasks", "cancelled: "), "31"
 	case "touched":
-		return "a person " + map[string]string{"focused": "focused it", "typed": "typed into it", "open": "opened it"}[detailStr(d, "how")] + ": idle_timeout no longer applies", "2"
+		s := "a person " + map[string]string{"focused": "focused it", "typed": "typed into it", "open": "opened it"}[detailStr(d, "how")]
+		if config.SubOf(e.Agent) == "" {
+			s += ": idle_timeout no longer applies"
+		}
+		return s, "2"
+	case "room_made":
+		return "stopping it, with nothing to do, to make room for " + or(detailStr(d, "for"), "another subagent"), "33"
 	case "idle_stopped":
 		s := "idle_timeout: stopping it"
 		if n, ok := detailNum(d, "idle_timeout_s"); ok {

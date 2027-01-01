@@ -209,5 +209,5 @@ func VersionArgs() map[string]any {
 
 // SettingsAbout names the settings, for agentyard_get_settings.
 const SettingsAbout = "An agent's settings, as the app's settings show them: description, harness, model, isolation, lifecycle, inbound, approval_required, " +
-	"check (the command that says whether its project works), shell_start (commands its shells start with), toolchains, egress, reads, ports, mounts, mcp and the rest. " +
+	"check (the command that says whether its project works), shell_start (commands its shells start with), subagent_idle_timeout (how long its subagents are idle before they stop: 5m if not set, or off), max_running_subagents (how many of them messages have running at once: 3 if not set), toolchains, egress, reads, ports, mounts, mcp and the rest. " +
 	"read_only names those that agentyard_set_settings doesn't take from you. Null or empty: not set, so the default applies."

@@ -3,7 +3,8 @@
 // harness.Adapter. So what a harness changes is put right by a new script, and
 // takes no new agentyard. It's the format of agentyard's other plugins
 // (internal/connectors) with kind = "harness", run by the same interpreter
-// (internal/luavm); docs/harness-lua.md is how to write one.
+// (internal/luavm); HARNESSES.md in agentyard-harnesses is how to
+// write one, and docs/harness-lua.md how they're run.
 //
 // A script says what a harness is and does, as plain values and functions.
 // Everything that touches the computer is here, and is for any harness:

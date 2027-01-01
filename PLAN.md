@@ -125,9 +125,9 @@ Rules:
 
 ### 2.2 Harness adapters
 
-Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an **adapter** behind one interface, `internal/harness`. Nothing outside an adapter names a harness: the broker, spec, credentials, state machine, screen reader, CLI and app ask the registry. A test fails the build if a harness's name, binary, env var or API host appears outside its adapter package. Adding a harness is a new package and one registry line.
+Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an **adapter** behind one interface, `internal/harness`. Nothing outside an adapter names a harness: the broker, spec, credentials, state machine, screen reader, CLI and app ask the registry. A test fails the build if a harness's name, binary, env var or API host appears outside its plugin. **Each is a plugin in Lua (2027-01-01)**, made and tested in the repository agentyard-harnesses, so that a fix needs no new agentyard; `internal/harness/scripts` is a copy ([docs/harness-lua.md](docs/harness-lua.md)). Adding a harness is a folder there.
 
-**Shape.** `internal/harness` holds the interface, the registry and neutral types, and imports none of agentyard's packages that use it (so `spec` and `broker` can import it). Adapters live in `internal/harness/<name>` and register themselves; `cmd/agentyard` imports them all. An adapter gets a neutral `Input` (model, permission policy, MCP servers, instructions, workdir, isolation, state paths, the hook command, the OS) and returns plain data, so it never sees `spec.Spec`.
+**Shape.** `internal/harness` holds the interface, the registry and neutral types, and imports none of agentyard's packages that use it (so `spec` and `broker` can import it). `internal/harness/luaharness` makes an adapter of each script, and `internal/harness/all` registers them. An adapter gets a neutral `Input` (model, permission policy, MCP servers, instructions, workdir, isolation, state paths, the hook command, the OS) and returns plain data, so it never sees `spec.Spec`.
 
 | Part | What the adapter says | Replaces |
 |---|---|---|
@@ -458,7 +458,7 @@ Rules:
   - Gap: open decision 6. Placeholders change on every recreate, so re-render them at create.
   - A 401 ends only that turn, with no retry, so the broker re-delivers the message once the token is fixed.
 - **OpenCode, decided:** an agent reuses every login the host's OpenCode has that agentyard can swap, the active one of each provider, an API key or a sign-in, as its user's own OpenCode would: the model may be picked in the window. Only the one its model needs must be there (a model naming none: the first usable one); another that's missing, ended or can't be reused is named and holds nothing up (`Credential.Extra`). They're read from 2.x's `opencode.db` (read-only, WAL-aware, busy timeout; a lock says "busy", not "no login") or 1.x's `auth.json`.
-  - Providers are data (`internal/harness/opencode/providers.go`): each one's key hosts and shape, and its sign-ins' methods, hosts (and paths), kept metadata. Sign-ins: ChatGPT (token sharing; the Codex-style ones), GitHub Copilot, OpenCode Zen, xAI, a Google AI plan. Keys: Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, Together, Fireworks, Cerebras, Moonshot, Cohere, DeepInfra, xAI, Zen.
+  - Providers are data (in OpenCode's script): each one's key hosts and shape, and its sign-ins' methods, hosts (and paths), kept metadata. Sign-ins: ChatGPT (token sharing; the Codex-style ones), GitHub Copilot, OpenCode Zen, xAI, a Google AI plan. Keys: Anthropic, OpenAI, Google, OpenRouter, Groq, Mistral, DeepSeek, Together, Fireworks, Cerebras, Moonshot, Cohere, DeepInfra, xAI, Zen.
   - Each provider's login is its own projected account (`secrets/opencode-access-token.<provider>`: the access token or key only), kept fresh by re-reading the host's store, and deleted once it's gone there; agentyard never refreshes a sign-in. Renewal is the host's OpenCode using it. That one ends is told only when an agent's model needs it.
   - Two things in its log are no fault: one `SignedOut` at a start (it asks its Console with the login from before, until the plugin has stored the new one) and a 403 on `/zen/go/v1/usage` (the workspace has no Go plan, so there's no allowance to show; OpenCode takes it as none).
   - Each has a placeholder of its own that goes to its provider's hosts and paths alone: a credential binding each in a VM (`AGENTYARD_OPENCODE_TOKEN`, then `AGENTYARD_OPENCODE_TOKEN_<PROVIDER>`), a swap proxy binding each elsewhere. A placeholder stands for its account's login of now, whatever kind that is: when the host's API key becomes a sign-in, agents that run keep the placeholder they have (`swapproxy.Binding.Earlier`).
@@ -1241,7 +1241,7 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 - [x] `on-demand` start and stop (verified for real: 0.6 s to a delivered first prompt), `wait=true`, `inbound: ask` with `accept` and `defer`, `queue`, `idle_timeout`.
 - [x] Orchestrator (`lead`) with read-only project mounts, `reads:` peeks, and decision 4. Tested with fakes; a lead delegating to two projects in parallel keeps its guardrails.
 - [x] Approvals (`task.approval` events, held tasks first in `status`), the rollback preview and undo ref, `pause`/`resume`/`kill`, and the guard against another home's VM.
-- [x] `agy` harness adapter (`internal/harness/agy`).
+- [x] `agy` harness adapter.
   - **Tested end to end** in a real VM against a fake Gemini server: spawn with `-i`, hooks, `a2a_reply`, typed second task.
   - **`reuse` with the real login** is the open check: the token-file shape is inferred from the Keychain item.
 

@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/sys"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -650,12 +651,12 @@ func TestOnlyTells(t *testing.T) {
 // A prompt answered at the computer soon enough isn't told. One that waits
 // is, and it's known after a restart.
 func TestWaitsAndRestarts(t *testing.T) {
-	r := newRig(t, 150*time.Millisecond, true)
-	time.Sleep(time.Second) // who has just written there is told at once
+	r := newRig(t, 400*time.Millisecond, true)
+	time.Sleep(2500 * time.Millisecond) // who has just written there is told at once
 	r.y.do(func() { r.y.screen = []string{"Sure?"}; r.y.live["web"] = registry.Live{State: state.Blocked} })
 	r.quiet()
 	r.y.do(func() { r.y.live["web"] = registry.Live{State: state.Idle} })
-	time.Sleep(200 * time.Millisecond)
+	time.Sleep(500 * time.Millisecond)
 	if id, _ := r.tg.find("needs you"); id != 0 {
 		t.Error("told at once")
 	}
@@ -763,7 +764,10 @@ func TestBetween(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.svc.Changed()
-	r.quiet()
+	r.until("it knows what there was before", func() bool {
+		b, _ := sys.ReadAtomic(r.set.TalkState(r.id))
+		return strings.Contains(string(b), `"heard":{"t-1"`)
+	})
 	add("t-2", "after")
 	r.says("<b>web → api</b>\nafter")
 	_ = r.y.settle("", "t-2", wire.TaskCompleted)

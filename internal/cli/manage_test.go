@@ -13,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
@@ -264,5 +265,57 @@ func TestAllowLinksThere(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(config.MeshFile(rhome)); string(after) != string(before) {
 		t.Errorf("a refused link changed\n%s\nto\n%s", before, after)
+	}
+}
+
+// What a machine's agents run in by default is chosen here, for this machine
+// and for one it dials, and kept in that machine's own mesh.yaml.
+func TestDefaultIsolation(t *testing.T) {
+	env := func(dial func(context.Context, string) (registry.Source, error)) (Env, string) {
+		home := t.TempDir()
+		os.MkdirAll(filepath.Join(home, "runtime"), 0o755)
+		exe, _ := os.Executable()
+		tool := map[string]any{"path": exe}
+		man, _ := json.Marshal(map[string]any{"pins": "smolvm " + setup.SmolvmVersion + ", rex " + setup.RexVersion + ", gvisor " + setup.GVisorVersion,
+			"sandbox": setup.SandboxSmolvm, "smolvm": tool, "rex": tool, "container": map[string]any{}, "gvisor": map[string]any{}})
+		os.WriteFile(filepath.Join(home, "runtime", "manifest.json"), man, 0o600)
+		os.WriteFile(config.MeshFile(home), []byte("version: 1\nhosts:\n  devbox: { url: ssh://devbox }\n"), 0o600)
+		return testEnv(t, home, t.TempDir(), dial), config.MeshFile(home)
+	}
+	far, farMesh := env(func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon })
+	near, nearMesh := env(func(context.Context, string) (registry.Source, error) {
+		return managedDaemon{host: "devbox", m: newManager(far)}, nil
+	})
+	b, ctx := newUIBackend(near), context.Background()
+	has := func(path string) string {
+		m, err := config.LoadMesh(path, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Defaults.Isolation.V
+	}
+	if err := b.DefaultIsolation(ctx, "devbox", "none"); err != nil || has(farMesh) != "none" || has(nearMesh) != "" {
+		t.Errorf("devbox's: %v, %q there and %q here", err, has(farMesh), has(nearMesh))
+	}
+	if err := b.DefaultIsolation(ctx, "devbox", "gvisor"); err == nil || !strings.Contains(err.Error(), "isn't usable here") || has(farMesh) != "none" {
+		t.Errorf("what it can't run: %v", err)
+	}
+	if err := b.DefaultIsolation(ctx, "", "none"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := b.Machine(ctx, ""); err != nil || m.Chose != "none" || m.Default != "none" || m.Best == "" || !m.CanChoose {
+		t.Errorf("here: %+v %v", m, err)
+	}
+	if err := b.DefaultIsolation(ctx, "", ""); err != nil || has(nearMesh) != "" {
+		t.Errorf("back to automatic: %v, %q", err, has(nearMesh))
+	}
+
+	m := ui.Machine{Best: "vm", Default: "vm"}
+	if chosen(&m, nil); m.CanChoose || m.Default != "vm" { // an older agentyard's
+		t.Errorf("one that can't be told: %+v", m)
+	}
+	gv := "gvisor"
+	if chosen(&m, &gv); m.Default != gv || m.Best != "vm" {
+		t.Errorf("gvisor chosen: %+v", m)
 	}
 }

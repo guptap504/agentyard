@@ -949,7 +949,8 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx)
 		return mi, nil
 	}
-	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus(), Available: d.available()}
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus(), Available: d.available(),
+		Isolation: new(d.Broker.Mesh().Defaults.Isolation.V)}
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := d.macPerms(ctx)
 		mi.MacPerms = &st

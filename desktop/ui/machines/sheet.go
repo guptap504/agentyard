@@ -197,7 +197,8 @@ func (f *feature) machine(m *forms.Machine) {
 	ui.Column().Style(kit.Wide, s.Gap(24)).Children(func() {
 		m.Stale()
 		ui.Dynamic(func() { f.space(m.Get()) })
-		kit.Section(icon.Isolation, "Isolation", "What an agent can run in, the strongest first. Each agent's settings choose one; Automatic takes the best there is.", func() {
+		kit.Section(icon.Isolation, "Isolation", "What an agent can run in, the strongest first. Each agent's settings choose one; Automatic is the machine's default.", func() {
+			f.isolation(m)
 			ui.Dynamic(func() {
 				v := m.Get()
 				ui.Column().Role(ui.RoleList).Label("Isolation").Style(kit.Wide, s.Gap(6)).Children(func() {
@@ -334,6 +335,52 @@ func sandbox(b core.Sandbox, best bool) {
 			}
 		})
 	})
+}
+
+// isolation chooses what agents on the machine run in that are set to Automatic.
+func (f *feature) isolation(m *forms.Machine) {
+	a := f.a
+	now := func() string { return m.Get().Chose }
+	choice, call := ui.NewSignal(ui.Untrack(now)), a.NewCall()
+	ui.Watch(now, func(v, _ string) { choice.Set(v) })
+	ui.Watch(choice.Get, func(v, _ string) {
+		if v == ui.Untrack(now) {
+			return
+		}
+		call.Run(func() error { return a.Core.DefaultIsolation(ui.Untrack(m.Host), v) }, func() {
+			m.Reload()
+			f.hosts.Reload()
+		})
+	})
+	ui.Watch(call.Err.Get, func(e, _ string) {
+		if e != "" {
+			choice.Set(ui.Untrack(now))
+		}
+	})
+	ui.Show(func() bool { return m.Get().CanChoose }, func() {
+		kit.Field{Label: "Default", HintOf: func() string {
+			if now() == "none" {
+				return "Agents set to Automatic run as you from their next start: they can read and change everything your account can."
+			}
+			return "For agents set to Automatic, from their next start."
+		}}.Show(func() {
+			kit.Select(choice, "Default isolation", func() []kit.Option {
+				v := m.Get()
+				out := []kit.Option{{Label: "Automatic", Detail: "the strongest it has: " + forms.IsolationName(v, v.Best), Icon: icon.Wand2}}
+				for _, b := range v.Sandboxes {
+					if b.Available || b.ID == v.Chose {
+						out = append(out, kit.Option{Value: b.ID, Label: b.Label, Detail: b.Detail, Icon: forms.IsolationIcon(b.ID)})
+					}
+				}
+				return out
+			}).Disabled(call.Busy.Get)
+		})
+	}, func() {
+		ui.Show(func() bool { return m.Loaded() && m.Host() != "" }, func() {
+			ui.Text("Its agentyard is too old to have its default chosen here: update it first.").Style(kit.Small)
+		})
+	})
+	kit.ErrorBox(call.Err.Get)
 }
 
 // logins are the machine's own, by harness, and whether agents there use this

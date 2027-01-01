@@ -100,6 +100,7 @@ func (f *Form) Open(agent, host string, v core.Settings) {
 	f.ownBrowser.Set(f.hadBrowser)
 	f.from = v
 	f.folderless = v.Coordinates != nil || v.Scratch
+	f.Machine.boxed = f.folderless
 	f.leads.Set(v.Coordinates != nil)
 	f.Coordinates.Set(slices.Clone(v.Coordinates))
 	f.Harness.Set(v.Harness)

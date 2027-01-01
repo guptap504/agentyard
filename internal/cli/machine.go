@@ -102,7 +102,39 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 		}
 	}
 	m.Logins = offered(m.Logins)
+	if mesh, err := config.LoadMesh(b.meshFile(), b.env.UserHome); err == nil {
+		chosen(&m, &mesh.Defaults.Isolation.V)
+	}
 	return m, nil
+}
+
+// chosen has the user's choice of an isolation for a machine in it; nil is a
+// machine that can't be told one.
+func chosen(m *ui.Machine, isolation *string) {
+	if isolation == nil {
+		return
+	}
+	m.Chose, m.CanChoose = *isolation, true
+	m.Default = cmp.Or(m.Chose, m.Best)
+}
+
+// DefaultIsolation writes it into the machine's own mesh.yaml, which its daemon
+// follows.
+func (b *uiBackend) DefaultIsolation(ctx context.Context, host, isolation string) error {
+	if host != "" {
+		return b.manage(ctx, host, manageIsolation, isolationParams{Isolation: isolation}, nil)
+	}
+	if isolation != "" {
+		m, err := b.Machine(ctx, "")
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(m.Sandboxes, func(s ui.Sandbox) bool { return s.ID == isolation })
+		if i >= 0 && !m.Sandboxes[i].Available {
+			return fmt.Errorf("%s isn't usable here: %s", m.Sandboxes[i].Label, m.Sandboxes[i].Why)
+		}
+	}
+	return config.SetDefaultIsolation(b.meshFile(), b.env.UserHome, isolation)
 }
 
 // offered leaves out the logins of coding agents that the user doesn't have.
@@ -299,6 +331,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	}
 	m.Logins, m.Versions = append(m.Logins, otherLogins(mi.Logins)...), mi.Versions
 	m.Available = mi.Available
+	chosen(&m, mi.Isolation)
 	if mi.Space != nil {
 		for i := range m.Logins {
 			m.Logins[i].Theirs, m.Logins[i].Here = m.Logins[i].Here, false
@@ -428,6 +461,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	case gv.Available:
 		m.Default = config.IsolationGVisor
 	}
+	m.Best = m.Default
 	m.Logins = []ui.Login{login}
 	harnessesOf(&m, m.Sandboxes)
 	return m

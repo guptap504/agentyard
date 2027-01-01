@@ -495,6 +495,10 @@ type MachineInfo struct {
 	// SSH is the machine's SSH agent and keys, asked for with
 	// MachineParams.SSH.
 	SSH *sshagent.Status `json:"ssh,omitempty"`
+	// Isolation is what the user chose for its agents whose settings don't
+	// say (defaults.isolation), "" for its best; nil from a daemon that
+	// can't be told over a link.
+	Isolation *string `json:"isolation,omitempty"`
 	// Space is set for a machine whose agentyard is a space (config.Space).
 	Space *SpaceInfo `json:"space,omitempty"`
 	// Versions are the harnesses' that its agents have (nil from a daemon

@@ -240,6 +240,9 @@ type Backend interface {
 	// ForwardLogin turns forwarding this machine's logins to a host
 	// on or off (hosts.<host>.forward_login).
 	ForwardLogin(host string, on bool) error
+	// DefaultIsolation chooses what agents on a machine ("" this one) run in
+	// whose own settings don't say, from their next start: "" is its best.
+	DefaultIsolation(ctx context.Context, host, isolation string) error
 	// UseLogins has agents on a host use this machine's logins from now on,
 	// where it had lent another computer's (Login.LentBy).
 	UseLogins(ctx context.Context, host string) error
@@ -354,9 +357,14 @@ type Machine struct {
 	Platform string // e.g. "macOS on arm64"
 	OS       string // its GOOS: darwin, linux or windows
 	// Sandboxes are the isolation levels, best first; Default is the ID an
-	// agent with no isolation set gets.
+	// agent with no isolation set gets: the one the user Chose for the
+	// machine ("" none), else its Best. CanChoose: its agentyard takes that
+	// choice.
 	Sandboxes []Sandbox
 	Default   string
+	Chose     string
+	Best      string
+	CanChoose bool
 	// Logins: per harness, whether this machine has a login agents can
 	// reuse, and whether the one of the computer you work on can stand in.
 	Logins []Login

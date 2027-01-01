@@ -74,6 +74,7 @@ func TestForwardLogin(t *testing.T) {
 	r.App.HostSheet.Set("devbox")
 	r.Settle()
 	forward := "Use " + here(r) + "'s logins"
+	r.ScrollTo(forward)
 	free := r.Daemon.Hold("ForwardLogin")
 	if err := r.Tester.Click(forward); err != nil {
 		t.Fatal(err)

@@ -572,6 +572,9 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	s.Tabs = get(s, layers, "tabs", func(l *config.Layer) config.Opt[string] { return l.Tabs })
 	s.Lifecycle = get(s, layers, "lifecycle", func(l *config.Layer) config.Opt[string] { return l.Lifecycle })
 	s.Isolation = get(s, layers, "isolation", func(l *config.Layer) config.Opt[string] { return l.Isolation })
+	if s.Isolation == config.IsolationNone && s.Sources["isolation"] == FromDefaults && (s.Kind == KindOrchestrator || s.Kind == KindScratch) {
+		s.Isolation = "" // the machine's default is for those that can: these always have a sandbox
+	}
 	if s.Lifecycle == "ephemeral" {
 		s.resolveEphemeral(layers)
 	}

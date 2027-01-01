@@ -429,3 +429,24 @@ func TestForwardPorts(t *testing.T) {
 		t.Fatal("a bad mode was written")
 	}
 }
+
+// defaults.isolation is written and taken out again, and the rest stays.
+func TestSetDefaultIsolation(t *testing.T) {
+	for _, text := range []string{"version: 1\n", "version: 1\n# mine\ndefaults:\n  max_workers: 2 # two\n  isolation: vm\n"} {
+		path := filepath.Join(t.TempDir(), "mesh.yaml")
+		os.WriteFile(path, []byte(text), 0o600)
+		for _, want := range []string{"", IsolationNone, IsolationGVisor, ""} {
+			if err := SetDefaultIsolation(path, "/home/me", want); err != nil {
+				t.Fatal(err)
+			}
+			b, _ := os.ReadFile(path)
+			m, err := ParseMesh("mesh.yaml", b, "/home/me")
+			if err != nil || m.Defaults.Isolation.V != want || strings.Contains(text, "two") && !strings.Contains(string(b), "max_workers: 2 # two") {
+				t.Fatalf("after %q:\n%s\n%v", want, b, err)
+			}
+		}
+		if err := SetDefaultIsolation(path, "/home/me", "jail"); err == nil {
+			t.Fatal("a bad isolation was written")
+		}
+	}
+}

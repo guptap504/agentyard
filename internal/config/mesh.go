@@ -931,6 +931,21 @@ func SetForwardPorts(path, home, mode string) error {
 	if mode != ForwardAuto && mode != ForwardAsk {
 		return fmt.Errorf("forward_ports: %q is not one of %s, %s", mode, ForwardAuto, ForwardAsk)
 	}
+	return setDefault(path, home, "forward_ports", mode)
+}
+
+// SetDefaultIsolation writes defaults.isolation, what this machine's agents run
+// in whose own settings don't say: "" leaves it to the machine (its best).
+func SetDefaultIsolation(path, home, isolation string) error {
+	switch isolation {
+	case "", IsolationVM, IsolationGVisor, IsolationContainer, IsolationNone:
+		return setDefault(path, home, "isolation", isolation)
+	}
+	return fmt.Errorf("isolation: %q is none of vm, gvisor, devcontainer and none", isolation)
+}
+
+// setDefault writes a key of defaults: into the mesh file; "" takes it out.
+func setDefault(path, home, key, value string) error {
 	return editMesh(path, home, func(_ *Mesh, root *yaml.Node) error {
 		var defs *yaml.Node
 		for i := 0; i+1 < len(root.Content); i += 2 {
@@ -939,10 +954,17 @@ func SetForwardPorts(path, home, mode string) error {
 			}
 		}
 		if defs == nil || defs.Kind != yaml.MappingNode {
+			if value == "" {
+				return nil
+			}
 			defs = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 			setMapValue(root, "defaults", defs)
 		}
-		setMapValue(defs, "forward_ports", scalar(mode))
+		if value == "" {
+			deleteMapKey(defs, key)
+			return nil
+		}
+		setMapValue(defs, key, scalar(value))
 		return nil
 	})
 }

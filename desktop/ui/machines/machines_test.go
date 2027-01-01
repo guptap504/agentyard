@@ -339,6 +339,39 @@ func TestSheet(t *testing.T) {
 	r.Has("its default")
 }
 
+// What a machine's agents run in by default is chosen in its details, and told
+// wherever it shows.
+func TestDefaultIsolation(t *testing.T) {
+	r := rig(t)
+	for _, host := range []string{"", "devbox"} {
+		details(r, host)
+		r.Click("Default isolation")
+		r.Shots("machine-default-choices")
+		r.Click("No isolation")
+		r.Called("DefaultIsolation " + host + " none")
+		r.Has("run as you from their next start")
+		r.Shots("machine-default-none")
+		r.Daemon.Fail("DefaultIsolation", errors.New("mesh.yaml is read-only"))
+		r.Click("Default isolation")
+		r.Click("Automatic")
+		r.Has("mesh.yaml is read-only", "run as you from their next start") // as it was
+		r.Daemon.Fail("DefaultIsolation", nil)
+		r.Click("Default isolation")
+		r.Click("Automatic")
+		r.Hasnt("mesh.yaml is read-only", "run as you from their next start")
+		r.Key(0, ui.KeyEscape)
+		r.Settle()
+	}
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		v := m.Machines["devbox"]
+		v.CanChoose = false
+		m.Machines["devbox"] = v
+	})
+	r.App.HostSheet.Set("devbox")
+	r.Settle()
+	r.Has("too old to have its default chosen here")
+}
+
 // The guide to a permission starts on the user's click, and only then.
 func TestMacPermissions(t *testing.T) {
 	guided := 0

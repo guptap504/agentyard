@@ -110,6 +110,7 @@ func Sample() *Mesh {
 			m.Sandboxes = append(m.Sandboxes[:1:1], append([]ui.Sandbox{{ID: "gvisor", Label: "gVisor", Detail: "A kernel in user space.", Available: true, Isolated: true}}, m.Sandboxes[1:]...)...)
 			m.Default = "gvisor"
 		}
+		m.Best, m.CanChoose = m.Default, true
 		m.Logins = nil
 		detail := "signed in"
 		if host != "" {

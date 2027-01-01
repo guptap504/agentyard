@@ -45,7 +45,7 @@ func (f *Form) isolation(folder string, contained bool) {
 			}
 			ui.RadioGroup(func() {
 				card{icon: icon.Wand2, label: "Automatic", badge: IsolationName(v, v.Default),
-					detail: "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". Your own defaults can choose another; a repo's .agentyard.yaml can't."}.show(f.Isolation)
+					detail: automatic(v, last)}.show(f.Isolation)
 				for _, b := range v.Sandboxes {
 					if contained && !b.Isolated {
 						continue
@@ -71,6 +71,15 @@ func (f *Form) isolation(folder string, contained bool) {
 		})
 		AdminSteps(f.a, m, false)
 	}, func() { f.waiting() })
+}
+
+// automatic says what an agent gets whose settings don't say. last is what's
+// left with no sandbox there.
+func automatic(v core.Machine, last string) string {
+	if v.Chose != "" {
+		return "The default you chose for " + Where(v.Host) + ", in Settings › Machines."
+	}
+	return "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". You can choose another default in Settings › Machines."
 }
 
 // waiting is a machine that hasn't answered, or couldn't.
@@ -112,7 +121,7 @@ func NoIsolation(m core.Machine, harness string, automatic bool) {
 		func() {
 			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "It works without asking, and stops at what looks risky"), ".")
 			ui.Text(asks + ". You can change that in its settings, under Tools.").Style(s.Opacity(0.9))
-			if automatic && len(Upgrades(m, false)) > 0 {
+			if automatic && m.Chose == "" && len(Upgrades(m, false)) > 0 {
 				ui.Text("An administrator's command below would isolate it.").Style(s.FontWeight(s.Medium))
 			}
 		})

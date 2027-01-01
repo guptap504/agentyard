@@ -67,7 +67,9 @@ func view(a *app.App) {
 					return next[:min(len(next), 3)]
 				}, minutes)
 				ui.Show(func() bool { return !empty() && a.Loaded.Get() }, func() { links(a) })
-				ui.Show(func() bool { return !empty() && machine.Loaded() && machine.Get().Default == "none" }, func() { forms.Containment(a, machine) })
+				ui.Show(func() bool {
+					return !empty() && machine.Loaded() && machine.Get().Default == "none" && machine.Get().Chose == ""
+				}, func() { forms.Containment(a, machine) })
 				hints(a)
 			})
 		})

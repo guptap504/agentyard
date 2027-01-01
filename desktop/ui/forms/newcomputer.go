@@ -127,7 +127,10 @@ func Logins(a *app.App, at *Machine, m core.Machine) {
 func Containment(a *app.App, m *Machine) {
 	ui.Dynamic(func() {
 		v := m.Get()
-		if v.Default == "none" {
+		if v.Chose == "none" {
+			kit.Note(kit.Warn, icon.Unisolated, "Agents on "+Where(v.Host)+" run with no isolation",
+				"You chose that as its default. An agent runs as you: it can read and change everything your account can.")
+		} else if v.Default == "none" {
 			kit.Note(kit.Warn, icon.Unisolated, "Agents on "+Where(v.Host)+" run with no isolation",
 				"Nothing here can contain them yet, so an agent runs as you: it can read and change everything your account can.")
 		} else if v.Default != "" {

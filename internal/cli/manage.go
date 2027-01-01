@@ -38,7 +38,13 @@ const (
 	manageSubagent     = "subagent"      // agentParams → config.SubagentFields
 	manageSaveSubagent = "save_subagent" // saveSubParams → {}
 	manageAllow        = "allow_links"   // allowParams → {}
+	manageIsolation    = "isolation"     // isolationParams → {}
 )
+
+// isolationParams is the machine's default: "" for its best.
+type isolationParams struct {
+	Isolation string `json:"isolation"`
+}
 
 type saveParams struct {
 	Agent    string      `json:"agent"`
@@ -217,6 +223,12 @@ func (m *manager) handle(ctx context.Context, method string, params json.RawMess
 			return nil, err
 		}
 		return struct{}{}, m.allow(p.Links)
+	case manageIsolation:
+		var p isolationParams
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return struct{}{}, m.b.DefaultIsolation(ctx, "", p.Isolation)
 	}
 	return nil, fmt.Errorf("unknown request %q (this machine's agentyard may be older: update it in Machines)", method)
 }

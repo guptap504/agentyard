@@ -45,11 +45,14 @@ type Machine struct {
 	a    *app.App
 	host *ui.Signal[string]
 	load *app.Load[core.Machine]
+	// boxed: it's asked for an agent that always has a sandbox, which a
+	// default of none isn't for.
+	boxed bool
 }
 
 // NewMachine reads nothing until At.
 func NewMachine(a *app.App) *Machine {
-	return &Machine{a, ui.NewSignal(""), app.NewLoad(a, func() (core.Machine, error) { return a.Core.Machine("") })}
+	return &Machine{a, ui.NewSignal(""), app.NewLoad(a, func() (core.Machine, error) { return a.Core.Machine("") }), false}
 }
 
 // At reads what the machine host ("" this one) offers.
@@ -79,6 +82,9 @@ func (m *Machine) Get() core.Machine {
 	}
 	v := m.load.Value.Get()
 	v.Host = m.host.Get()
+	if m.boxed && v.Chose == "none" {
+		v.Chose, v.Default = "", v.Best
+	}
 	return v
 }
 
@@ -161,7 +167,7 @@ func LoginOf(m core.Machine, harness string) *core.Login {
 }
 
 // IsolationOf is the isolation an agent gets: its own, else the machine's
-// best.
+// default.
 func IsolationOf(m core.Machine, isolation string) string {
 	if isolation == "" {
 		return m.Default

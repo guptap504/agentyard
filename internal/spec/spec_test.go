@@ -840,3 +840,17 @@ peers:
 		t.Errorf("every agent: %v", got)
 	}
 }
+
+// A machine's default of no isolation is for its projects: an agent without a
+// folder keeps its sandbox, unless its own settings say what can't be.
+func TestDefaultIsolation(t *testing.T) {
+	m, err := config.ParseMesh("mesh.yaml", []byte("defaults: { isolation: none }\nprojects:\n  api: { path: ~/api }\n  web: { path: ~/web, isolation: vm }\norchestrator:\n  lead: { coordinates: [api] }\nscratch:\n  try: {}\n  bad: { isolation: none }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"api": IsolationNone, "web": IsolationVM, "lead": "", "try": "", "bad": IsolationNone} {
+		if s, err := Resolve(m, name); err != nil || s.Isolation != want {
+			t.Errorf("%s: %+v %v, want %q", name, s, err, want)
+		}
+	}
+}

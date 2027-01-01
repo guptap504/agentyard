@@ -1969,6 +1969,15 @@ func (f *Fake) ForwardLogin(host string, on bool) error {
 	})
 }
 
+func (f *Fake) DefaultIsolation(ctx context.Context, host, isolation string) error {
+	return f.do(ctx, "DefaultIsolation", host+" "+isolation, func(m *Mesh) error {
+		v := m.Machines[host]
+		v.Chose, v.Default = isolation, cmp.Or(isolation, v.Best)
+		m.Machines[host] = v
+		return nil
+	})
+}
+
 func (f *Fake) UseLogins(ctx context.Context, host string) error {
 	return f.do(ctx, "UseLogins", host, func(m *Mesh) error {
 		v := m.Machines[host]

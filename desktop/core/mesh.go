@@ -272,6 +272,14 @@ func HarnessChoices() []Choice { return cli.FallbackMachine().Harnesses }
 // none of its own, or stops it.
 func (c *Core) ForwardLogin(host string, on bool) error { return c.b.ForwardLogin(host, on) }
 
+// DefaultIsolation chooses what agents on a machine ("" this one) run in whose
+// own settings don't say, from their next start: "" is its best.
+func (c *Core) DefaultIsolation(host, isolation string) error {
+	ctx, cancel := c.call(30 * time.Second)
+	defer cancel()
+	return c.b.DefaultIsolation(ctx, host, isolation)
+}
+
 // UseLogins has agents on a host use this machine's logins, not those of the
 // other computer that lends it its own (Login.LentBy).
 func (c *Core) UseLogins(host string) error {

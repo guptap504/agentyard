@@ -32,8 +32,10 @@ You drive it from a native desktop app for macOS, Linux and Windows, or from a c
 
 ## Docs and downloads
 
-- **Download** the app for macOS, Linux or Windows from the [latest release](https://github.com/guptap504/agentyard/releases/latest). It sets the machine up on first run and updates itself from then on. It needs macOS 13 or later, GTK 4.14 or later on Linux, or Windows on x86-64 (tested on Windows 11). Coming from 0.8.5 or earlier, [install it once by hand](https://github.com/guptap504/agentyard/wiki/Install#from-085-or-earlier).
-- **On Windows,** Edge and Windows warn about the download, since the app isn't signed yet ([what they say, and what to choose](https://github.com/guptap504/agentyard/wiki/Install#windows-warns-about-the-download)). PowerShell installs it without a browser:
+- **Windows:** get it from the [Microsoft Store](https://apps.microsoft.com/detail/9N9G9ZMQ966D), which also updates it.
+- **macOS and Linux:** download it from the [latest release](https://github.com/guptap504/agentyard/releases/latest). It updates itself from then on.
+- **It sets the machine up** on first run. It needs macOS 13 or later, GTK 4.14 or later on Linux, or Windows on x86-64 (tested on Windows 11). Coming from 0.8.5 or earlier, [install it once by hand](https://github.com/guptap504/agentyard/wiki/Install#from-085-or-earlier).
+- **Windows without the Store:** the latest release has a setup too, which gets new versions first and updates itself. Edge and Windows warn about it, since it isn't signed ([what they say, and what to choose](https://github.com/guptap504/agentyard/wiki/Install#windows-without-the-store)). PowerShell installs it without a browser:
 
   ```powershell
   curl.exe -L -o "$env:TEMP\agentyard-setup.exe" https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64-setup.exe

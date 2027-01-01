@@ -195,27 +195,26 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 			return err
 		}
 	}
-	if r.Home != "" {
-		if err := r.started(a, s, p); err != nil {
-			return err
-		}
-	}
 	return a.Render(Dir{root}, files, r.input(a, s, p, placeholder))
 }
 
-// started has the agent's hooks and its MCP server use the plugin that it's
-// started with (plugins.Started).
-func (r *Renderer) started(a harness.Adapter, s *spec.Spec, p *spec.Plan) error {
-	state, err := OpenState(s.StateDir(r.Home))
+// Started has the hooks and the MCP server of an agent of home use the plugin
+// that it's started with (plugins.Started), wherever it runs.
+func Started(home string, s *spec.Spec, p *spec.Plan) error {
+	a, err := s.Adapter()
+	if err != nil {
+		return err
+	}
+	state, err := OpenState(s.StateDir(home))
 	if err != nil {
 		return err
 	}
 	defer state.Close()
 	guest := ""
 	if p.Isolation != spec.IsolationNone {
-		guest = filepath.Join(r.Home, "guest")
+		guest = filepath.Join(home, "guest")
 	}
-	return plugins.Started(state, r.Home, guest, spec.GuestMount, a)
+	return plugins.Started(state, home, guest, spec.GuestMount, a)
 }
 
 // OpenHome makes a config home (0700, in a 0700 state dir) and opens it

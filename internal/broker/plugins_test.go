@@ -1,35 +1,52 @@
 package broker
 
 import (
+	"bytes"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	hn "github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
-// scripted is a harness as one of its plugins has it.
-type scripted struct {
-	hn.Adapter
-	script string
-}
+// plugin1 and plugin2 are the default harness's own plugin, and a newer one.
+var plugin1, plugin2 string
 
-func (s scripted) Script() string { return s.script }
-
-const plugin1, plugin2 = "1-aaaaaaaaaaaa", "2-bbbbbbbbbbbb"
-
-// withPlugins has the default harness be a plugin, and gives what puts another
-// one into use.
+// withPlugins gives what puts another one of the two into use.
 func withPlugins(t *testing.T) (name string, use func(script string)) {
-	a := hn.Default()
-	name = a.Info().Name
-	use = func(script string) { hn.Put(name, scripted{a, script}) }
-	hn.SetPast(func(n, script string) (hn.Adapter, bool) { return scripted{a, script}, n == name })
-	t.Cleanup(func() { hn.Put(name, a); hn.SetPast(nil) })
+	was := hn.Default()
+	name = was.Info().Name
+	files, err := plugins.Own(name).Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[name+".lua"] = bytes.Replace(files[name+".lua"], []byte("version = 1,"), []byte("version = 2,"), 1)
+	newer := luaharness.New(name, luaharness.MemFS(files))
+	plugin1, plugin2 = plugins.Own(name).Script(), newer.Script()
+	all := map[string]hn.Adapter{plugin1: plugins.Own(name), plugin2: newer}
+	use = func(script string) { hn.Put(name, all[script]) }
+	hn.SetPast(func(n, script string) (hn.Adapter, bool) { return all[script], n == name && all[script] != nil })
+	t.Cleanup(func() { hn.Put(name, was); hn.SetPast(nil) })
 	use(plugin1)
 	return name, use
+}
+
+// hooksOf is the plugin that the agent's hooks are told to use, and where.
+func (h *harness) hooksOf(addr string) (script, at string) {
+	b, err := os.ReadFile(filepath.Join(h.cfg.Dir, "state", addr, "agentyard-plugin"))
+	if err != nil {
+		h.t.Error(err)
+		return "", ""
+	}
+	f := strings.Split(string(b), "\n")
+	return f[1], f[2]
 }
 
 func (h *harness) runs(addr string) string {
@@ -45,9 +62,22 @@ func (h *harness) runs(addr string) string {
 // An agent that runs goes on with the plugin it was started with, through a
 // restart of the daemon too. What starts after has the new one.
 func TestPluginWhileAnAgentRuns(t *testing.T) {
+	t.Run("in a sandbox", func(t *testing.T) { pluginWhileAnAgentRuns(t, true) })
+	t.Run("with none", func(t *testing.T) { pluginWhileAnAgentRuns(t, false) })
+}
+
+func pluginWhileAnAgentRuns(t *testing.T, sandbox bool) {
 	name, use := withPlugins(t)
 	f := &fakeVersions{plugins: true}
-	h := newHarness(t, withStore(), withVersions(t, f))
+	opts := []option{withStore(), withVersions(t, f)}
+	if !sandbox {
+		opts = append(opts, withHost())
+	}
+	h := newHarness(t, opts...)
+	see, kept := spec.GuestMount, filepath.Join(h.cfg.Dir, "guest")
+	if !sandbox {
+		see, kept = h.cfg.Dir, h.cfg.Dir
+	}
 	h.up("backend")
 	use(plugin2)
 	h.b.Refresh()
@@ -60,6 +90,14 @@ func TestPluginWhileAnAgentRuns(t *testing.T) {
 		t.Errorf("after a restart of the daemon it runs with %s", got)
 	}
 	h.up("frontend")
+	for addr, want := range map[string]string{"backend": plugin1, "frontend": plugin2} {
+		if got, at := h.hooksOf(addr); got != want || at != see {
+			t.Errorf("%s's hooks use %s in %s, want %s in %s", addr, got, at, want, see)
+		}
+		if _, err := plugins.Open(kept, name, want); err != nil {
+			t.Errorf("%s's hooks can't have it: %v", addr, err)
+		}
+	}
 	if got := h.runs("frontend"); got != plugin2 {
 		t.Errorf("one that starts now has %s", got)
 	}

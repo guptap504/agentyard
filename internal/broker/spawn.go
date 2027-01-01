@@ -533,6 +533,9 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	// 4. Render the harness config from the host, before the harness
 	// starts (that step also reports the credentials, where it writes a login).
 	rep.Begin(progress.StepRender)
+	if err = render.Started(b.cfg.Dir, s, p); err != nil {
+		return
+	}
 	if err = b.harnessOf(p).Render(ctx, s, p, created); err != nil {
 		return
 	}

@@ -79,8 +79,15 @@ type AddSubagentParams struct {
 }
 
 // AddSubagentAbout is what agentyard_add_subagent's description starts with.
-const AddSubagentAbout = "Add a subagent: one more agent that works in the same folder and sandbox, with the same access, and has a name, a purpose and a conversation of its own that it keeps from one message to the next. " +
+const AddSubagentAbout = "Add a subagent: one more agent that works in the same folder and with the same isolation (the same sandbox, or none if its agent has none) and access, and has a name, a purpose and a conversation of its own that it keeps from one message to the next. " +
 	"It may run another coding agent or model. It's messaged by its address, the agent's name, a slash and its own (web/review), and starts with its first message. "
+
+// SubagentsUse is what an agent is told of when to use agentyard's subagents,
+// and not its harness's own, and of taking away what it added for one job.
+const SubagentsUse = "When you'd give work to a subagent, use these and not the subagents your own coding agent can start: the user sees these at work and can write to them, and they go on after your turn. " +
+	"Your coding agent's own are only for a quick search whose answer you need right away. " +
+	"If you added one for a single short job, remove it with agentyard_remove_agent as soon as you have its result, have checked that its work is saved and need nothing more of it: it takes memory until then. " +
+	"Keep the ones the user added or wants to keep, and those for work that comes back."
 
 // RemoveAgentParams is agentyard_remove_agent. Purge also deletes its
 // VM, logins and history, and waits for the user's approval.

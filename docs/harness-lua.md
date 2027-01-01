@@ -23,9 +23,9 @@ The adapters' own tests can be run with the script in the adapter's place. They 
 SCORE_TESTS=on go test ./internal/harness/score -run TestAdapterTests -v
 ```
 
-Of agy's 15 and of Claude's 19 pass all; the live ones (2 and 3) skip themselves, as with the adapters in Go.
+All pass: agy's 15, Claude's 19 and OpenCode's 26. The live ones (2, 3 and 7) skip themselves, as with the adapters in Go.
 
-Both scripts have also run for real, without isolation and with the login this computer has: agentyard installed the harness, started it, and it answered one message with agentyard's own tool. For Claude, its question about auto mode was turned off by hand for that test; agentyard leaves that one to the user.
+The three scripts have also run for real, without isolation and with the login this computer has: agentyard started the harness, and it answered one message with agentyard's own tool. For Claude, its question about auto mode was turned off by hand for that test; agentyard leaves that one to the user.
 
 ## Log
 
@@ -36,6 +36,8 @@ Both scripts have also run for real, without isolation and with the login this c
 | 3 | 8641 / 8724 | 37221 / 37311 | | Claude's script. A sealed text can be put behind a text (`with_prefix`), and read as a whole number (`integer`). The score takes turns with the inputs of functions that come from many starts |
 | 4 | 8641 / 8724 | 37220 / 37311 | | Tests that a script can't give a login away, and the ways out they found closed. One case less: an error no longer shows the text that stands where a number belongs |
 | 5 | 8641 / 8724 | 37220 / 37311 | | A hook compiles one script, not all |
+| 6 | | | 9416 / 10583 | OpenCode's script, beside Claude's. No new function was needed |
+| 7 | 8641 / 8724 | 37220 / 37311 | 10389 / 10583 | `install.github` gives the release along with what's wrong with it, as Go does, and raises nothing. A nil in a list or a map that a script is given is JSON's null there: a login's metadata came back without it |
 
 Tried and dropped:
 
@@ -43,9 +45,13 @@ Tried and dropped:
 - **Checking a script against the other harnesses when it's loaded.** Each hook would then compile every script. It's checked once, before a script first reads something of the user's.
 - **Less garbage collection while a script compiles.** It saves about 1 ms of 7 in a hook.
 
+## Found in the interpreter
+
+**golua 0.4.3 has a bug.** `local x = a and b or c`, where a function made later uses `x`, fails with "register does not hold a box" when `a` is false. `local x; x = a and b or c` works, and so does an `if`. Scripts are written around it: the error doesn't say why.
+
 ## What still differs from Go
 
-1. An error that names a struct of Go's ("of type struct { AccessToken string …") says "an object". Nobody can act on the Go name.
+1. An error that names a struct of Go's ("of type struct { AccessToken string …") says "an object". Nobody can act on the Go name. All of OpenCode's 194 are this, for a project's `opencode.json` with a wrong type in it.
 2. A file with a login that has text where a number belongs: the error says so, and doesn't show the text.
 3. A text that looks like a token in a field that's shown, such as an e-mail address, is left out.
 
@@ -53,7 +59,7 @@ They count as unequal in the score, each with its reason. A difference for any o
 
 A script's function that can't return an error, such as a status, gives nothing when it fails; the daemon's log says why ("the plugin of … failed").
 
-Two parts of the interface can't be in a script yet, as neither harness here has them: `Answer.Serve` and `HostLogin.Lookup`. A script that gives one is refused with "a script can't be asked that yet".
+Two parts of the interface can't be in a script yet, as none of the three has them: `Answer.Serve` and `HostLogin.Lookup`. A script that gives one is refused with "a script can't be asked that yet".
 
 ## Speed
 
@@ -92,7 +98,7 @@ harness {
 
 The fields are those of `internal/harness` with small letters and underscores: `HasConversation` is `has_conversation`, `OSCApp` is `osc_app`. A name that isn't one is an error, and says which there are. A duration is in seconds, a time in milliseconds since 1970. An error is the last thing a function returns, or is raised with `error(err.new("…"))`. A function that agentyard calls later, such as `launch.reopen`, is given as `later("reopen", exe, folder)`: by name, and with what it gets first, as another interpreter may be the one that runs it.
 
-`scripts/agy/agy.lua` and `scripts/claude/claude.lua` are examples of all of it.
+`scripts/agy/agy.lua`, `scripts/claude/claude.lua` and `scripts/opencode/opencode.lua` are examples of all of it; the last also brings a file (`plugin.js`), which is the same as the Go adapter's while both are there.
 
 ### Logins
 

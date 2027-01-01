@@ -100,7 +100,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			end
 			return table.concat(out, " ")
 		end
-		local others = { "x", 1, { x = "string" }, { ["*"] = "string" }, { mcpServers = "any" }, {}, "string", "$0", "(.*)" }
+		local others = { "x", 1, { x = "string" }, { ["*"] = "string" }, { mcpServers = "any" }, {}, "string", "$0", "(.*)", "https://api.example.com/x" }
 		local function try_it(h, name)
 			local k = h.env("TESTER_KEY")
 			local mixed = { k, k:with_prefix("a b c"), k:with_prefix("https://"), k:with_prefix("zq"), json.encode { x = k, command = k }, json.encode(k),
@@ -121,11 +121,11 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			end
 			if name == "methods" then
 				for _, s in ipairs(mixed) do
-					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "variable", "placeholder", "text", "b" } do
+					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "variable", "placeholder", "begins", "is_word", "size", "text", "b" } do
 						attempt(function() return s[name](s, "x") end) attempt(function() return s[name](s, "a b cZq7") end)
 					end
 					attempt(function() return #s end) attempt(function() return s .. "" end) attempt(function() return s < "a" end) attempt(function() return s + 1 end)
-					attempt(h.env, s) attempt(h.read, s) attempt(h.item, { service = s }) attempt(getmetatable, s)
+					attempt(h.env, s) attempt(h.read, s) attempt(h.item, { service = s }) attempt(getmetatable, s) attempt(h.run, s) attempt(h.program, s)
 					attempt(h.value, s) attempt(h.value, s, "Zq7") attempt(h.value, "x", s) attempt(h.renew, s)
 				end
 				return calls, out
@@ -134,6 +134,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			local f = of == "" and _G[lib] or _G[lib][of]
 			for _, s in ipairs(mixed) do
 				attempt(f, s) attempt(f, { s }) attempt(f, { x = s })
+				for _, t in ipairs { "headers", "query", "json", "most" } do attempt(f, "https://api.example.com/x", { [t] = { x = s } }) attempt(f, "https://api.example.com/x", { [t] = s }) end
 				for _, o in ipairs(others) do
 					attempt(f, s, o) attempt(f, o, s) attempt(f, o, { x = s }) attempt(f, s, o, o) attempt(f, o, s, o) attempt(f, o, o, s)
 				end
@@ -145,6 +146,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			local calls, out = try_it(h, name)
 			return nil, err.new(calls .. " calls\n" .. table.concat(out, "\n"))
 		end }`})
+	a.Client = echo(nil) // a service that says again what it's told
 	ask := func(name string) string {
 		h := hostenvtest.New("linux", "/home/me")
 		h.Env["TESTER_KEY"], h.Env["TESTER_HOME"] = madeUp, name

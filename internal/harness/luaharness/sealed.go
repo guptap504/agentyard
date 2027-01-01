@@ -37,7 +37,8 @@ var (
 )
 
 // minAsked is how long a text has to be to ask whether a sealed one has it, and
-// maxAsked how often a call may: shorter ones would spell a login out.
+// maxAsked for how many a call may: shorter ones would spell a login out. The
+// same one counts once, as a file can have any number of logins to look at.
 const (
 	minAsked = 8
 	maxAsked = 64
@@ -78,7 +79,14 @@ func (c *call) ask(s *sealed, what string) error {
 	if len(what) < minAsked {
 		return errors.New("a sealed text is only searched for 8 characters or more")
 	}
-	if c.asked++; c.asked > maxAsked {
+	return c.count(what)
+}
+
+func (c *call) count(what string) error {
+	if c.asked == nil {
+		c.asked = map[string]bool{}
+	}
+	if c.asked[what] = true; len(c.asked) > maxAsked {
 		return errors.New("that's too many questions about a sealed text in one call")
 	}
 	return nil
@@ -172,6 +180,7 @@ func (x *instance) sealedOps() *rt.Table {
 		}
 		return []rt.Value{rt.IntValue(n)}, nil
 	})
+	x.kindOps(op)
 	return t
 }
 

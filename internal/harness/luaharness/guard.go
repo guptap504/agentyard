@@ -25,6 +25,8 @@ type Reads struct {
 	// Env are variables it reads as they are; Keys those that hold a login,
 	// which it gets sealed.
 	Env, Keys []string
+	// Commands are command lines it runs to ask another program for a login.
+	Commands []string
 }
 
 var (
@@ -63,12 +65,16 @@ func (d *Declared) check(name string) error {
 			return fmt.Errorf("reads.env: %s may be a login, so it goes in reads.keys", k)
 		}
 	}
-	return nil
+	return d.Reads.commands(name, nil)
 }
 
 // apart is an error when d, of the harness name, reads what's another's.
 func (d *Declared) apart(name string, others map[string]harness.Adapter) error {
-	for _, n := range slices.Sorted(maps.Keys(others)) {
+	names := slices.Sorted(maps.Keys(others))
+	if err := d.Reads.commands(name, names); err != nil {
+		return err
+	}
+	for _, n := range names {
 		if n == name {
 			continue
 		}

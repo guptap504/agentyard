@@ -23,6 +23,8 @@ import (
 //	"string", "integer", "number", "boolean"
 //	"time"    an RFC 3339 time, in milliseconds since 1970
 //	"secret"  a text that comes sealed
+//	"name"    what its user is called, such as an account: a text also when
+//	          it's as long as a key, up to 64 characters
 //	"any"     whatever it is
 //	"raw"     its JSON
 //	{ name = … }, { ["*"] = … }, { … }   an object, one with any names, a list
@@ -41,7 +43,7 @@ type shapeField struct {
 }
 
 var shapeTypes = map[string]reflect.Type{
-	"string": reflect.TypeFor[*string](), "secret": reflect.TypeFor[*string](),
+	"string": reflect.TypeFor[*string](), "secret": reflect.TypeFor[*string](), "name": reflect.TypeFor[*string](),
 	"integer": reflect.TypeFor[*int64](), "number": reflect.TypeFor[*float64](),
 	"boolean": reflect.TypeFor[*bool](), "time": reflect.TypeFor[*time.Time](),
 	"any": reflect.TypeFor[any](), "raw": reflect.TypeFor[json.RawMessage](),
@@ -102,7 +104,7 @@ func plainType(s *shape) reflect.Type {
 // guard refuses a shape that would have a secret come as text.
 func (s *shape) guard() error {
 	for _, f := range s.fields {
-		if (f.of.kind == "string" || f.of.kind == "any") && secretName(f.name) {
+		if (f.of.kind == "string" || f.of.kind == "name" || f.of.kind == "any") && secretName(f.name) {
 			return fmt.Errorf("%s may be a login: its kind is \"secret\"", f.name)
 		}
 		if err := f.of.guard(); err != nil {
@@ -118,9 +120,13 @@ func (s *shape) guard() error {
 // read reads b, that of the sealed text in (nil: it wasn't), as s: what there
 // is of it also with an error.
 func (x *instance) read(s *shape, b []byte, in *sealed) (rt.Value, error) {
+	return x.readBy(s, b, in, json.Unmarshal)
+}
+
+func (x *instance) readBy(s *shape, b []byte, in *sealed, unmarshal func([]byte, any) error) (rt.Value, error) {
 	x.vm.R.RequireCPU(uint64(len(b)))
 	p := reflect.New(s.typ)
-	err := json.Unmarshal(b, p.Interface())
+	err := unmarshal(b, p.Interface())
 	var wrong *json.UnmarshalTypeError
 	if errors.As(err, &wrong) && strings.Contains(wrong.Type.String(), "struct {") { // ours, and nothing to show
 		at := "an object"
@@ -154,8 +160,8 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 			from = in.from
 		}
 		return x.hold(x.call.seal([]byte(v.String()), from))
-	case "string":
-		if in != nil && (in.hide || looksSecret(v.String())) {
+	case "string", "name":
+		if t := v.String(); in != nil && (in.hide || looksSecret(t) && (s.kind != "name" || len(t) > 64 || known.MatchString(t))) {
 			return x.hold(in.part([]byte(v.String())))
 		}
 		x.vm.R.RequireBytes(v.Len())

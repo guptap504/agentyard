@@ -105,8 +105,8 @@ func piInputs() fixture {
 	files := []string{ours, held, both, "{}", "null", "[]", "not JSON", `{"a":5}`, `{"a":null}`, `{"a":{}}`, `{"a":{"type":"api_key"}}`, `{"a":{"type":"api_key","key":5}}`, `{"a":{"type":5},"b":{"type":"api_key","key":"${XAI_API_KEY}"}}`,
 		`{"openai":{"type":"api_key","key":"${OPENAI_API_KEY}"}}`, `{"openai":{"type":"api_key","key":"$OPENAI_API_KEY"}}`, `{"openai":{"type":"api_key","key":"x${OPENAI_API_KEY}"}}`, `{"openai":{"type":"api_key","key":"${MY_KEY}"}}`, `{"x":{"type":"oauth","key":"${XAI_API_KEY}"}}`,
 		`{"x":{"type":"api_key","key":"a ${AGENTYARD_PI_TOKEN} b"}}`, `{"x":{"TYPE":"api_key","KEY":"${HF_TOKEN}"}}`, `{"openai":{"type":"api_key","key":"${OPENAI_API_KEY}"},"groq":{"type":"other"}}`}
-	many := m{} // more than there are providers
-	for i := range 60 {
+	many := m{} // more than there are providers, and than a script may ask different questions
+	for i := range 80 {
 		many[fmt.Sprint("p", i)] = key(fmt.Sprint("k", i))
 	}
 	files = append(files, js(many))
@@ -114,6 +114,7 @@ func piInputs() fixture {
 	for _, f := range append(files, "", strings.Repeat(" ", 1<<20)+"{}", strings.Repeat(" ", 1<<20-len(held))+held) {
 		states = append(states, map[string]string{"pi/auth.json": f})
 	}
+	stored(many)
 	states = append(states, map[string]string{"pi/auth.json/": ""}, map[string]string{"pi/auth.json": "->nowhere"}, map[string]string{"pi/auth.json": "->real.json", "pi/real.json": held})
 	for _, dir := range []string{"--workspace--", "--work-a--", "--work-a_b.c d--", "--C--Users-me-a--", "--home-agent--", "--é--", "----"} {
 		states = append(states, map[string]string{"pi/sessions/" + dir + "/2026-12-21T10-00-00_x.jsonl": "{}\n"}, map[string]string{"pi/sessions/" + dir + "/": ""}, map[string]string{"pi/sessions/" + dir + "/x.json": ""}, map[string]string{"pi/sessions/" + dir + "/x.jsonl/": ""})

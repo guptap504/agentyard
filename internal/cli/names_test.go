@@ -60,7 +60,7 @@ func threeMachines(t *testing.T) (f *fixture, d *machines, homes map[string][2]s
 	t.Helper()
 	noDaemon := func(context.Context, string) (registry.Source, error) { return nil, registry.ErrNoDaemon }
 	d = &machines{far: map[string]*manager{}, old: map[string]bool{},
-		closingDaemon: &closingDaemon{&lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{"web": {State: state.Stopped, Inbox: &registry.Inbox{}}}}}, wire.Terminals{}}}
+		closingDaemon: &closingDaemon{&lifeDaemon{fakeDaemon: fakeDaemon{"web": {State: state.Stopped, Inbox: &registry.Inbox{}}}}, wire.Terminals{}}}
 	homes = map[string][2]string{}
 	for _, host := range []string{"devbox", "orb"} {
 		home, user := t.TempDir(), t.TempDir()

@@ -52,7 +52,7 @@ var scpRun = func(ctx context.Context, args []string, src, dst string) error {
 // scpArgs are ssh's arguments as scp takes them: no -T, and a port is -P.
 func scpArgs(ssh []string) []string {
 	var out []string
-	for i := 0; i < len(ssh); i++ {
+	for i := range ssh {
 		switch ssh[i] {
 		case "-T":
 		case "-p":
@@ -546,10 +546,9 @@ func (f *far) copyAgentyard(env Env, name string, rep *progress.Reporter) error 
 	}
 	var copies [][2]string
 	bin, err := binaryFor(env.Exe, f.goos, f.arch)
-	var none noBuild
 	if err == nil {
 		copies = append(copies, [2]string{bin, f.rem.bin()})
-	} else if errors.As(err, &none) {
+	} else if _, ok := errors.AsType[noBuild](err); ok {
 		// Unless the user put this version there, as the error says to.
 		if v, _ := f.out(f.rem.agentyard("version")); !lineIs(v, "agentyard "+Version) {
 			return fail(fmt.Errorf("%w: put agentyard %s for it at %s on that machine, then add it again", err, Version, f.rem.bin()))

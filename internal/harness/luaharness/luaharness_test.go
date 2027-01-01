@@ -171,7 +171,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			said := ask(name)
 			if gives(said) {
 				i := 0
-				for _, line := range strings.Split(said, "\n") {
+				for line := range strings.SplitSeq(said, "\n") {
 					if gives(line) && i < 3 {
 						i++
 						t.Errorf("%s gave it away: %.300q", name, line)

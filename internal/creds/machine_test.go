@@ -29,7 +29,7 @@ func TestSpaceSourcesAreApart(t *testing.T) {
 		}
 		own := map[string]Source{name: SourceFunc(func(context.Context) (Login, error) {
 			owners++
-			return Login{AccessToken: "fake-owners-key-0123", Meta: Meta{Kind: harness.KindAPIKey}}, nil
+			return Login{AccessToken: "fake-owners-key-0123", Kind: harness.KindAPIKey}, nil
 		})}
 		sent := errors.New("nothing forwarded")
 		srcs := SourcesIn(space, own, func(harness.Adapter) Source {

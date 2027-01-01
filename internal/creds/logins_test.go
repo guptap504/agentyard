@@ -242,7 +242,7 @@ func TestForwardedPerProvider(t *testing.T) {
 		if !slices.Contains(theirs, account) {
 			return Login{}, nil, errors.New("no login of it here")
 		}
-		return Login{AccessToken: "FAKE-THEIRS-" + account, Meta: Meta{AuthMethod: account, TokenType: "key", Via: "studio"}}, nil, nil
+		return Login{AccessToken: "FAKE-THEIRS-" + account, AuthMethod: account, TokenType: "key", Via: "studio"}, nil, nil
 	}}
 	own := m.srcs["opencode"]
 	m.srcs["opencode"] = Fallback{own, fw}

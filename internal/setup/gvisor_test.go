@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -146,9 +147,7 @@ func appArmorFixture(t *testing.T, files map[string]string) string {
 		"usr.local.bin.runsc":    "profile runsc /usr/local/bin/runsc {\n  userns,\n}\n",
 		"unprivileged_userns":    "profile unprivileged_userns {\n  audit deny capability,\n}\n",
 	}
-	for k, v := range files {
-		base[k] = v
-	}
+	maps.Copy(base, files)
 	for name, body := range base {
 		p := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {

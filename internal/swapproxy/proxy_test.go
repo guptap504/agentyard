@@ -498,7 +498,7 @@ func TestLogsOutcome(t *testing.T) {
 	}
 	ws.CloseNow()
 	has := func(parts ...string) bool {
-		for _, l := range strings.Split(logs.String(), "\n") {
+		for l := range strings.SplitSeq(logs.String(), "\n") {
 			ok := strings.Contains(l, "swap proxy: request")
 			for _, p := range parts {
 				ok = ok && strings.Contains(l, p)

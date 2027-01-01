@@ -89,8 +89,7 @@ func runProgram(name, dir string, argv []string, env Env) int {
 	// inherits nothing: it gets both keys as if started directly.
 	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 	if err := cmd.Run(); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return ee.ExitCode()
 		}
 		fmt.Fprintf(env.Stderr, "agentyard guest %s: %v\n", name, err)

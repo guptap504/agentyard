@@ -271,7 +271,7 @@ func Older(v, min string) bool {
 	num := func(s string) []int {
 		s, _, _ = strings.Cut(s, "-")
 		var out []int
-		for _, p := range strings.Split(s, ".") {
+		for p := range strings.SplitSeq(s, ".") {
 			n, err := strconv.Atoi(p)
 			if err != nil {
 				return nil

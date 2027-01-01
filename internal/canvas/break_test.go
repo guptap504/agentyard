@@ -1,6 +1,7 @@
 package canvas
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,9 +14,7 @@ import (
 func save(dir string, els []Element, files map[string]any) (*Scene, error) {
 	return Update(dir, func(sc *Scene) error {
 		sc.Elements = Merge(sc.Elements, els)
-		for id, f := range files {
-			sc.Files[id] = f
-		}
+		maps.Copy(sc.Files, files)
 		return nil
 	})
 }

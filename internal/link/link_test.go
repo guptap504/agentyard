@@ -520,8 +520,8 @@ func TestChaos(t *testing.T) {
 			}
 			close(stop)
 			wg.Wait()
-			ran, replies := p.lb.snapshot()
-			_, replies = p.la.snapshot()
+			ran, _ := p.lb.snapshot()
+			_, replies := p.la.snapshot()
 			for i := 1; i <= n; i++ {
 				id := fmt.Sprintf("t-%d", i)
 				if ran["task:"+id] != 1 {

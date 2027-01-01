@@ -27,13 +27,14 @@ import (
 // Destructive tools say so (MCP annotations), so a client asks first.
 
 func mcpUsage() string {
-	out := mcpUsageText
+	var out strings.Builder
+	out.WriteString(mcpUsageText)
 	for _, a := range harness.All() {
 		if in := a.Info(); in.AddMCP != "" {
-			out += " For " + in.Label + ": " + in.AddMCP + "\n"
+			out.WriteString(" For " + in.Label + ": " + in.AddMCP + "\n")
 		}
 	}
-	return strings.TrimRight(out, "\n") + "\n"
+	return strings.TrimRight(out.String(), "\n") + "\n"
 }
 
 const mcpUsageText = `usage: agentyard mcp

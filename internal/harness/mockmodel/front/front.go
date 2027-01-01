@@ -317,14 +317,14 @@ func (f *Front) asked(name string, mm *mockmodel.Server, dir string) {
 			if q.Turn == mockmodel.TurnNone {
 				continue
 			}
-			results := ""
+			var results strings.Builder
 			for _, t := range q.ToolResults {
-				results += fmt.Sprintf(" result=%q", tail(t.Content, 900))
+				results.WriteString(fmt.Sprintf(" result=%q", tail(t.Content, 900)))
 			}
 			if q.ToolCalled != "" && !slices.ContainsFunc(q.Tools, func(t string) bool { return strings.HasSuffix(t, q.ToolCalled) }) {
-				results += " not among its tools: " + strings.Join(q.Tools, " ")
+				results.WriteString(" not among its tools: " + strings.Join(q.Tools, " "))
 			}
-			f.line(q.Time, "MODEL key=%s api=%s model=%s turn=%d tools=%d called=%s asked=%q%s", name, q.API, q.Model, q.Turn, len(q.Tools), q.ToolCalled, tail(q.UserText, 90), results)
+			f.line(q.Time, "MODEL key=%s api=%s model=%s turn=%d tools=%d called=%s asked=%q%s", name, q.API, q.Model, q.Turn, len(q.Tools), q.ToolCalled, tail(q.UserText, 90), results.String())
 			_ = os.WriteFile(filepath.Join(dir, "body."+name), q.Body, 0o600)
 		}
 	}

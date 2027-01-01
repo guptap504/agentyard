@@ -150,9 +150,7 @@ func (b *bridge) watch(next mcp.MethodHandler) mcp.MethodHandler {
 		default:
 			return res, err
 		}
-		b.inflight.Add(1)
-		go func() {
-			defer b.inflight.Done()
+		b.inflight.Go(func() {
 			c, _, err := b.get(context.WithoutCancel(ctx))
 			if err != nil {
 				return
@@ -160,7 +158,7 @@ func (b *bridge) watch(next mcp.MethodHandler) mcp.MethodHandler {
 			if n, err := wire.NewNotification(wire.MethodToolFailed, p); err == nil {
 				_ = c.w.Send(n)
 			}
-		}()
+		})
 		return res, err
 	}
 }

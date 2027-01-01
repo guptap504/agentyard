@@ -321,7 +321,7 @@ edge.txt
 latin1.txt:1:5 caf` + "\ufffd" + ` [needle] ` + "\ufffd\ufffd" + `
 latin1.txt:2:6 na` + "\ufffd" + `ve [needle]`
 	var lines []string
-	for _, l := range strings.Split(at(got), "\n") {
+	for l := range strings.SplitSeq(at(got), "\n") {
 		if strings.HasPrefix(l, "edge.txt:1:") {
 			l = "edge.txt"
 		}

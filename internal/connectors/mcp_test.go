@@ -157,7 +157,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 			if !mute {
 				w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+s.URL+`/.well-known/oauth-protected-resource/mcp"`)
 			}
-			http.Error(w, "no", 401)
+			http.Error(w, "no", http.StatusUnauthorized)
 			return
 		}
 		r.Body = io.NopCloser(strings.NewReader(string(b)))
@@ -563,7 +563,7 @@ func TestHostileServer(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			fmt.Fprint(w, `{"jsonrpc":"2.0","id":1,"result":[[[`)
 		case "down":
-			http.Error(w, big, 503)
+			http.Error(w, big, http.StatusServiceUnavailable)
 		default:
 			real.ServeHTTP(w, r)
 		}

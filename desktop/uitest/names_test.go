@@ -249,7 +249,7 @@ func TestNamesakesNeedYou(t *testing.T) {
 	m := twoWebs()
 	for i := range m.Snap.Cards {
 		if c := &m.Snap.Cards[i]; c.Name == "web" {
-			c.State, c.StateReason = state.Blocked, ptr("permission prompt")
+			c.State, c.StateReason = state.Blocked, new("permission prompt")
 		}
 	}
 	r := New(t, Options{Mesh: m})
@@ -269,8 +269,6 @@ func TestNamesakesNeedYou(t *testing.T) {
 		t.Errorf("it showed %+v", v)
 	}
 }
-
-func ptr[T any](v T) *T { return &v }
 
 // Links both ways between namesakes, and the tasks between them.
 func TestNamesakesLinksAndMessages(t *testing.T) {

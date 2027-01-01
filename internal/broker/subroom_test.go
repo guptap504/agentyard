@@ -32,7 +32,7 @@ peers:
 
 func (h *harness) states(names string) string {
 	var out []string
-	for _, n := range strings.Fields(names) {
+	for n := range strings.FieldsSeq(names) {
 		out = append(out, string(h.state("backend/"+n)))
 	}
 	return strings.Join(out, " ")

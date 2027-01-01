@@ -271,7 +271,7 @@ func TestFarStartSaysWhyItFailed(t *testing.T) {
 			if _, err := f.a.d.Shell(f.ctx, control.ShellParams{Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("%s: a shell says %v", c.name, err)
 			}
-			if _, err := f.a.d.Tabs(f.ctx, control.TabsParams{Action: control.TabOpen, TabParams: wire.TabParams{Agent: "y@b"}}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
+			if _, err := f.a.d.Tabs(f.ctx, control.TabsParams{Action: control.TabOpen, Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
 				t.Errorf("%s: a tab says %v", c.name, err)
 			}
 		}

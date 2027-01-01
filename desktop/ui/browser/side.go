@@ -110,10 +110,7 @@ func (t *tabs) searchField(rows func() []row) {
 		if len(all) == 0 {
 			return
 		}
-		i := slices.IndexFunc(all, func(r row) bool { return r.key() == t.at.Peek() }) + by
-		if i < 0 {
-			i = 0
-		}
+		i := max(slices.IndexFunc(all, func(r row) bool { return r.key() == t.at.Peek() })+by, 0)
 		t.at.Set(all[min(i, len(all)-1)].key())
 	}
 	var in *ui.TextInputElement

@@ -273,7 +273,7 @@ func (b *Broker) upByStatus(a *agent, hs hn.Status, now time.Time) bool {
 func (b *Broker) startedByStatus(a *agent, st, kind string, since, now time.Time) {
 	// Just before the status, so the status is the newer word (a sign-in
 	// screen is blocked, not idle).
-	a.m.Apply(state.Event{Event: hn.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "osc"}, At: since.Add(-time.Nanosecond)})
+	a.m.Apply(state.Event{Kind: hn.SessionStart, Name: "SessionStart", Source: "osc", At: since.Add(-time.Nanosecond)})
 	b.sessionStarted(a, "osc", "", now)
 	b.audit(audit.Entry{At: now, Kind: "hook", Agent: a.addr, Detail: map[string]any{"event": "SessionStart", "source": "osc", "osc": st, "kind": kind}})
 }

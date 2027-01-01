@@ -249,7 +249,7 @@ func TestNoRepoAndErrors(t *testing.T) {
 func TestAgentElsewhere(t *testing.T) {
 	r := uitest.New(t, uitest.Options{Before: func(r *uitest.Rig) {
 		r.Daemon.Update(func(m *coretest.Mesh) {
-			m.Git["infra@devbox"] = control.GitStatus{Status: vcs.Status{Repo: true, Branch: "main", Head: "abc", Remote: "origin", PushURL: "git@example.com:a/b"}}
+			m.Git["infra@devbox"] = control.GitStatus{Repo: true, Branch: "main", Head: "abc", Remote: "origin", PushURL: "git@example.com:a/b"}
 			m.Files["infra@devbox"] = map[string]string{"main.tf": "x"}
 		})
 	}})

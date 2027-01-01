@@ -56,7 +56,8 @@ func (l lookup) query() (string, []any, error) {
 	if what == "" {
 		what = "1"
 	}
-	q := "SELECT " + what + " FROM " + l.From
+	var q strings.Builder
+	q.WriteString("SELECT " + what + " FROM " + l.From)
 	var where []string
 	var args []any
 	for _, n := range l.Filled {
@@ -69,7 +70,7 @@ func (l lookup) query() (string, []any, error) {
 		where, args = append(where, "COALESCE("+n+", '') != ?"), append(args, v)
 	}
 	if len(where) > 0 {
-		q += " WHERE " + strings.Join(where, " AND ")
+		q.WriteString(" WHERE " + strings.Join(where, " AND "))
 	}
 	for i, o := range l.Order {
 		if !columnRE.MatchString(o.By) {
@@ -82,12 +83,12 @@ func (l lookup) query() (string, []any, error) {
 		if o.Down {
 			by += " DESC"
 		}
-		q += map[bool]string{true: " ORDER BY ", false: ", "}[i == 0] + by
+		q.WriteString(map[bool]string{true: " ORDER BY ", false: ", "}[i == 0] + by)
 	}
 	if l.Limit > 0 {
-		q += fmt.Sprintf(" LIMIT %d", l.Limit)
+		q.WriteString(fmt.Sprintf(" LIMIT %d", l.Limit))
 	}
-	return q, args, nil
+	return q.String(), args, nil
 }
 
 // rows runs l on the database at path, which it never makes or changes. Each

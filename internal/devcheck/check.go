@@ -494,8 +494,7 @@ func (t *try) all() error {
 		// And back.
 		t.use("working", t.Working), func() error {
 			err := steps(t.takeOver, t.kept, t.look, t.stop)
-			var c *check
-			if errors.As(err, &c) {
+			if c, ok := errors.AsType[*check](err); ok {
 				return &check{"the one before it can take over again", c.what + ": " + c.why}
 			}
 			return err

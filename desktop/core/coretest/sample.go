@@ -23,8 +23,6 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 // Sample is a mesh with agents in every state, on this machine and another,
 // and a bit of everything they do.
 //
@@ -40,7 +38,7 @@ func Sample() *Mesh {
 	harness := cli.FallbackMachine().DefaultHarness
 	card := func(name, host string, s state.State, desc string) registry.Card {
 		c := registry.Card{Address: name, Name: name, Kind: "project", State: s, Harness: harness, Lifecycle: "resident",
-			Inbound: "auto", RexSession: name, Path: ptr("~/code/" + name), Inbox: &registry.Inbox{}}
+			Inbound: "auto", RexSession: name, Path: new("~/code/" + name), Inbox: &registry.Inbox{}}
 		if desc != "" {
 			c.Description = &desc
 		}
@@ -52,14 +50,14 @@ func Sample() *Mesh {
 	lead := card("lead", "", state.Idle, "Plans the release and hands out the work")
 	lead.Kind, lead.Path = "orchestrator", nil
 	web := card("web", "", state.Working, "Vite and React front end")
-	web.Model, web.Task, web.Trace = ptr("opus"), ptr("t-12"), ptr("tr-4")
+	web.Model, web.Task, web.Trace = new("opus"), new("t-12"), new("tr-4")
 	api := card("api", "", state.Blocked, "HTTP API in Go")
-	api.StateReason = ptr("permission prompt")
+	api.StateReason = new("permission prompt")
 	docs := card("docs", "", state.Idle, "User guide")
 	docs.Inbound, docs.Inbox = "ask", &registry.Inbox{AwaitingAccept: 1}
 	billing := card("billing", "", state.Stopped, "")
 	mobile := card("mobile", "", state.Error, "iOS and Android app")
-	mobile.StateReason, mobile.StartError = ptr("start_failed"), "the folder ~/code/mobile isn't there"
+	mobile.StateReason, mobile.StartError = new("start_failed"), "the folder ~/code/mobile isn't there"
 	infra := card("infra", "devbox", state.Idle, "Terraform and deploys")
 	infra.Allows = &registry.Allows{From: []string{}, To: []string{"api"}, All: true}
 	infra.ApprovalRequired, infra.Inbox = true, &registry.Inbox{AwaitingApproval: 1}

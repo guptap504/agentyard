@@ -120,7 +120,7 @@ func list(ctx context.Context, dir string, from ...string) ([]entry, error) {
 		if first < 0 {
 			continue
 		}
-		e := entry{Key: Key{Section: strings.ToLower(k[:first]), Name: strings.ToLower(k[last+1:]), Full: k}, scope: f[i], value: v, bare: !ok}
+		e := entry{Section: strings.ToLower(k[:first]), Name: strings.ToLower(k[last+1:]), Full: k, scope: f[i], value: v, bare: !ok}
 		if last > first {
 			e.Sub = k[first+1 : last]
 		}

@@ -10,6 +10,7 @@ package messages
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -327,9 +328,7 @@ func (v *view) isOpen(id string) bool {
 
 func (v *view) set(id string, on bool) {
 	m := map[string]bool{}
-	for k, x := range v.open.Peek() {
-		m[k] = x
-	}
+	maps.Copy(m, v.open.Peek())
 	m[id] = on
 	if !on {
 		delete(v.full, id)

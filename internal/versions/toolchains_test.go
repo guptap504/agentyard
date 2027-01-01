@@ -3,6 +3,7 @@ package versions
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,9 +48,7 @@ func TestLookToolchains(t *testing.T) {
 	if err == nil || r.Rust != detect.RustDefault || r.UV != detect.UVVersion || !r.Looked.IsZero() {
 		t.Fatalf("offline: %+v %v", r, err)
 	}
-	for url, s := range good {
-		pages[url] = s
-	}
+	maps.Copy(pages, good)
 	pages[gh+"astral-sh/uv/releases/latest"] = `{"tag_name":"0.999.0","assets":[]}` // its files aren't up yet
 	if r, err = look(); err == nil || r.UV != detect.UVVersion || r.Rust != "1.999.0" || !r.Looked.IsZero() {
 		t.Fatalf("one without files: %+v %v", r, err)

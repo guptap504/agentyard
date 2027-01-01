@@ -64,7 +64,7 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 		if r, err := a.FileRead(ctx, control.FileParams{Host: "b", Agent: "y", Path: path}); err == nil {
 			t.Errorf("read %s on b: %+v", path, r)
 		}
-		if _, err := a.FileWrite(ctx, control.FileWriteParams{FileParams: control.FileParams{Host: "b", Agent: "y", Path: path}, Content: "pwned"}); err == nil {
+		if _, err := a.FileWrite(ctx, control.FileWriteParams{Host: "b", Agent: "y", Path: path, Content: "pwned"}); err == nil {
 			t.Errorf("wrote %s on b", path)
 		}
 	}
@@ -136,8 +136,7 @@ func TestFilesThroughTheControlSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go control.Serve(ctx, ln, d)
 	c, err := control.Dial(ctx, sock)
 	if err != nil {

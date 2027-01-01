@@ -2,6 +2,7 @@ package agent
 
 import (
 	"strconv"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -70,11 +71,11 @@ func askBody(q *app.RepoAsk) {
 }
 
 func ids(r core.RepoReview) string {
-	out := ""
+	var out strings.Builder
 	for _, c := range r.Changes {
-		out += c.ID()
+		out.WriteString(c.ID())
 	}
-	return out
+	return out.String()
 }
 
 func askPinned(q *app.RepoAsk) {

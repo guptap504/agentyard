@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -262,9 +263,7 @@ func Merge(base []string, le *LoginEnv, keep []string) (env []string, changed in
 		}
 	}
 	m := make(map[string]string, len(le.Env))
-	for k, v := range le.Env {
-		m[k] = v
-	}
+	maps.Copy(m, le.Env)
 	kept := func(k string) bool {
 		return strings.HasPrefix(k, "AGENTYARD_") || strings.HasPrefix(k, "REX_")
 	}

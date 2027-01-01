@@ -524,8 +524,8 @@ func (x *instance) takeFunc(v rt.Value, t reflect.Type, at string, path []string
 	case tLookup:
 		return reflect.ValueOf(x.a.lookup(path, l)), nil
 	}
-	for i := range t.NumIn() {
-		if k := t.In(i); k.Kind() == reflect.Interface && k != tContext && k != tHostEnv && k != tDir {
+	for k := range t.Ins() {
+		if k.Kind() == reflect.Interface && k != tContext && k != tHostEnv && k != tDir {
 			return reflect.Value{}, fmt.Errorf("%s: a script can't be asked that yet", at)
 		}
 	}

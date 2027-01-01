@@ -637,10 +637,10 @@ func (ed *editor) update(sh Shape) error {
 			if sh.Points != nil {
 				sh.From, sh.To = nil, nil
 				if sh.X == nil {
-					sh.X = ptr(e.num("x"))
+					sh.X = new(e.num("x"))
 				}
 				if sh.Y == nil {
-					sh.Y = ptr(e.num("y"))
+					sh.Y = new(e.num("y"))
 				}
 			}
 			if err := ed.route(e, sh); err != nil {
@@ -871,8 +871,6 @@ func val[T any](p *T, def T) T {
 	}
 	return *p
 }
-
-func ptr[T any](v T) *T { return &v }
 
 func or(a, b string) string {
 	if a != "" {

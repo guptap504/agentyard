@@ -3,6 +3,7 @@ package canvas
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,16 +14,13 @@ import (
 
 var now = time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 
-func f(v float64) *float64 { return &v }
-func s(v string) *string   { return &v }
-
 func diagram(t *testing.T) *Scene {
 	t.Helper()
 	sc := New()
 	_, err := sc.Apply(Ops{Add: []Shape{
-		{ID: "api", Type: "rectangle", X: f(100), Y: f(80), Text: s("API server"), Fill: s("#a5d8ff")},
-		{ID: "db", Type: "ellipse", X: f(500), Y: f(80), Text: s("Postgres")},
-		{ID: "a1", Type: "arrow", From: s("api"), To: s("db"), Text: s("SQL")},
+		{ID: "api", Type: "rectangle", X: new(float64(100)), Y: new(float64(80)), Text: new("API server"), Fill: new("#a5d8ff")},
+		{ID: "db", Type: "ellipse", X: new(float64(500)), Y: new(float64(80)), Text: new("Postgres")},
+		{ID: "a1", Type: "arrow", From: new("api"), To: new("db"), Text: new("SQL")},
 	}}, now)
 	if err != nil {
 		t.Fatal(err)
@@ -60,7 +58,7 @@ func TestUpdateMovesWhatHangsOnIt(t *testing.T) {
 	before := sc.SceneVersion()
 	a1, _ := sc.Get("a1")
 	x0 := a1.num("x")
-	if _, err := sc.Apply(Ops{Update: []Shape{{ID: "api", X: f(0), Text: s("API v2")}}}, now); err != nil {
+	if _, err := sc.Apply(Ops{Update: []Shape{{ID: "api", X: new(float64(0)), Text: new("API v2")}}}, now); err != nil {
 		t.Fatal(err)
 	}
 	a1, _ = sc.Get("a1")
@@ -96,10 +94,8 @@ func TestDeleteTakesLabelAndBindings(t *testing.T) {
 	// The id may be used again: the new element wins over the tombstone
 	// in a merge, whichever side holds which.
 	old := Element{}
-	for k, v := range tomb {
-		old[k] = v
-	}
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "db", Type: "rectangle", Text: s("DB again")}}}, now); err != nil {
+	maps.Copy(old, tomb)
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "db", Type: "rectangle", Text: new("DB again")}}}, now); err != nil {
 		t.Fatal(err)
 	}
 	for _, m := range [][]Element{Merge(sc.Elements, []Element{old}), Merge([]Element{old}, sc.Elements)} {
@@ -153,17 +149,15 @@ func TestUpdateUnderLockLosesNothing(t *testing.T) {
 	dir := t.TempDir()
 	var wg sync.WaitGroup
 	for i := range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, err := Update(dir, func(sc *Scene) error {
-				_, err := sc.Apply(Ops{Add: []Shape{{ID: fmt.Sprintf("n%d", i), Type: "rectangle", X: f(float64(i) * 200), Y: f(0)}}}, now)
+				_, err := sc.Apply(Ops{Add: []Shape{{ID: fmt.Sprintf("n%d", i), Type: "rectangle", X: new(float64(i) * 200), Y: new(float64(0))}}}, now)
 				return err
 			})
 			if err != nil {
 				t.Error(err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	sc, err := Load(dir)
@@ -188,7 +182,7 @@ func TestSymlinkIsNeverFollowed(t *testing.T) {
 		t.Skip(err)
 	}
 	if _, err := Update(dir, func(sc *Scene) error {
-		_, err := sc.Apply(Ops{Add: []Shape{{ID: "x", Type: "text", Text: s("hi")}}}, now)
+		_, err := sc.Apply(Ops{Add: []Shape{{ID: "x", Type: "text", Text: new("hi")}}}, now)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -229,7 +223,7 @@ func TestSanitize(t *testing.T) {
 	if l["link"] != nil || ok["link"] != "https://example.com/x" || e.Type() != "rectangle" || sc.Files["f1"] != nil || sc.Files["f2"] == nil {
 		t.Fatalf("after: %v", sc.Elements)
 	}
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "z", Type: "text", Text: s("x"), Link: s("file:///etc/passwd")}}}, now); err == nil {
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "z", Type: "text", Text: new("x"), Link: new("file:///etc/passwd")}}}, now); err == nil {
 		t.Fatal("a file: link was written")
 	}
 }
@@ -257,8 +251,8 @@ func TestAgentUpdateKeepsUsersEdit(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := Update(dir, func(sc *Scene) error {
 		_, err := sc.Apply(Ops{Add: []Shape{
-			{ID: "api", Type: "rectangle", X: f(0), Y: f(0), Text: s("API")},
-			{ID: "note", Type: "rectangle", X: f(0), Y: f(300), Text: s("a note")},
+			{ID: "api", Type: "rectangle", X: new(float64(0)), Y: new(float64(0)), Text: new("API")},
+			{ID: "note", Type: "rectangle", X: new(float64(0)), Y: new(float64(300)), Text: new("a note")},
 		}}, now)
 		return err
 	}); err != nil {
@@ -271,7 +265,7 @@ func TestAgentUpdateKeepsUsersEdit(t *testing.T) {
 	}
 	// The agent renames api.
 	if _, err := Update(dir, func(sc *Scene) error {
-		_, err := sc.Apply(Ops{Update: []Shape{{ID: "api", Text: s("API v2")}}}, now)
+		_, err := sc.Apply(Ops{Update: []Shape{{ID: "api", Text: new("API v2")}}}, now)
 		return err
 	}); err != nil {
 		t.Fatal(err)

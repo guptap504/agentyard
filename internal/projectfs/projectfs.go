@@ -161,7 +161,7 @@ func clean(rel string) ([]string, error) {
 		return nil, fmt.Errorf("%s: paths use forward slashes, and no colons", rel)
 	}
 	var parts []string
-	for _, p := range strings.Split(rel, "/") {
+	for p := range strings.SplitSeq(rel, "/") {
 		switch p {
 		case "", ".":
 		case "..":
@@ -269,12 +269,10 @@ func unwrapPath(err error) error {
 	if errors.Is(err, sys.ErrInUse) {
 		return sys.ErrInUse
 	}
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
 		return pe.Err
 	}
-	var le *os.LinkError
-	if errors.As(err, &le) {
+	if le, ok := errors.AsType[*os.LinkError](err); ok {
 		return le.Err
 	}
 	return err

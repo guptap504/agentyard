@@ -178,8 +178,7 @@ func (q Query) compile() (m *matcher, bad string) {
 }
 
 func regexpError(err error) string {
-	var se *syntax.Error
-	if errors.As(err, &se) {
+	if se, ok := errors.AsType[*syntax.Error](err); ok {
 		if se.Expr == "" {
 			return string(se.Code)
 		}

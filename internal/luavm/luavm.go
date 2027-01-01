@@ -73,8 +73,7 @@ func (v *VM) Func(name string, fn func([]rt.Value) ([]rt.Value, error)) rt.Value
 		th.RequireCPU(100)
 		out, err := fn(c.Etc())
 		if err != nil {
-			var le *rt.Error
-			if errors.As(err, &le) {
+			if le, ok := errors.AsType[*rt.Error](err); ok {
 				return nil, le
 			}
 			return nil, rt.NewError(rt.StringValue(err.Error()))
@@ -138,8 +137,7 @@ func (b broke) Is(err error) bool { return err == ErrStopped }
 
 // Text is what a script's error says, of an error Limited gave.
 func Text(err error) error {
-	var le *rt.Error
-	if errors.As(err, &le) {
+	if le, ok := errors.AsType[*rt.Error](err); ok {
 		if s, ok := le.Value().ToString(); ok {
 			return errors.New(s)
 		}

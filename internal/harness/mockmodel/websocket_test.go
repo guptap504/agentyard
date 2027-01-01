@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -125,9 +126,7 @@ func wsCreate(input []any, extra map[string]any) map[string]any {
 	m := codexRequest(input...)
 	delete(m, "stream")
 	m["type"] = "response.create"
-	for k, v := range extra {
-		m[k] = v
-	}
+	maps.Copy(m, extra)
 	return m
 }
 

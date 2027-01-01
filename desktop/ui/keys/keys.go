@@ -444,7 +444,7 @@ func Search(sheet []Group, q string) []Group {
 // words are those of a search: "cmd+left" is two, "⌘+" one, and so is "+".
 func words(q string) []string {
 	var out []string
-	for _, f := range strings.Fields(strings.ToLower(q)) {
+	for f := range strings.FieldsSeq(strings.ToLower(q)) {
 		for {
 			i := strings.Index(f, "+")
 			if i <= 0 || f[i-1] < 'a' || f[i-1] > 'z' {

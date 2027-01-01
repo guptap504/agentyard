@@ -2,6 +2,7 @@ package browser
 
 import (
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -27,19 +28,17 @@ func keyOf(code uint16, typed string) ui.Key {
 	if k, ok := codes[code]; ok {
 		return k
 	}
-	for _, r := range typed {
-		r = unicode.ToLower(r)
-		switch {
-		case r >= 'a' && r <= 'z':
-			return ui.KeyA + ui.Key(r-'a')
-		case r == '0':
-			return ui.Key0
-		case r >= '1' && r <= '9':
-			return ui.Key1 + ui.Key(r-'1')
-		}
-		return signs[r]
+	first, _ := utf8.DecodeRuneInString(typed)
+	switch r := unicode.ToLower(first); {
+	case r >= 'a' && r <= 'z':
+		return ui.KeyA + ui.Key(r-'a')
+	case r == '0':
+		return ui.Key0
+	case r >= '1' && r <= '9':
+		return ui.Key1 + ui.Key(r-'1')
+	default:
+		return signs[r] // KeyUnknown if it's none
 	}
-	return ui.KeyUnknown
 }
 
 // NSEvent's modifier flags.

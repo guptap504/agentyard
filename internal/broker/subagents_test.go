@@ -48,7 +48,7 @@ func (h *harness) vmCalls(kind string) (n int) {
 func TestSubagentSharesTheSandbox(t *testing.T) {
 	var log eventLog
 	h := newHarness(t, withMesh(subMesh), withEvents(&log))
-	res := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "look at the diff", Wait: ptr(false)})
+	res := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "look at the diff", Wait: new(false)})
 	h.advance(3 * time.Second)
 	c := h.claude("backend/review")
 	if len(c.prompts) != 1 || !strings.Contains(c.prompts[0], "look at the diff") {
@@ -107,8 +107,6 @@ func TestSubagentSharesTheSandbox(t *testing.T) {
 	}
 }
 
-func ptr[T any](v T) *T { return &v }
-
 // Stopping the main agent stops its subagents; stopping all of them leaves no
 // sandbox, whatever the order.
 func TestStoppingTheMainAgentStopsAll(t *testing.T) {
@@ -116,7 +114,7 @@ func TestStoppingTheMainAgentStopsAll(t *testing.T) {
 	for _, a := range []string{"backend", "backend/review", "backend/tests"} {
 		h.up(a)
 	}
-	id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: ptr(false)})["task_id"].(string)
+	id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: new(false)})["task_id"].(string)
 	h.advance(time.Second)
 	if err := h.b.Stop("backend"); err != nil {
 		t.Fatal(err)
@@ -196,7 +194,7 @@ func TestRestartWithSubagents(t *testing.T) {
 	if h.state("backend/review") != state.Idle || h.claude("backend/review").launches != 2 {
 		t.Errorf("the refused restart touched it: %s", h.state("backend/review"))
 	}
-	id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "mid turn", Wait: ptr(false)})["task_id"].(string)
+	id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "mid turn", Wait: new(false)})["task_id"].(string)
 	h.advance(2 * time.Second)
 	if err := h.b.Restart("backend"); err != nil {
 		t.Fatal(err)
@@ -227,7 +225,7 @@ func TestSubagentOfAnotherHarness(t *testing.T) {
 		t.Error("the main agent doesn't say that a restart brings something")
 	}
 	h.tpl.Build(context.Background(), spec.TemplatePlan{Hash: func() string { s, _ := h.b.Spec("backend"); return s.TemplateHash() }()})
-	h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/codex", Message: "hello", Wait: ptr(false)})
+	h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/codex", Message: "hello", Wait: new(false)})
 	h.advance(3 * time.Second)
 	live, _ := h.b.Live(context.Background())
 	if l := live["backend/codex"]; l.State != state.Error || !strings.Contains(l.StartError, "restart backend") {
@@ -313,7 +311,7 @@ func TestSubagentSaysWhoItIs(t *testing.T) {
 func TestSubagentPeers(t *testing.T) {
 	h := newHarness(t, withMesh(strings.Replace(subMesh, "path: $ROOT/backend\n", "path: $ROOT/backend\n    approval_required: true\n", 1)))
 	for from, to := range map[string]string{"backend/review": "backend", "backend": "backend/tests", "backend/tests": "backend/review", "frontend": "backend/tests"} {
-		res := h.mustCall(from, wire.MethodSendTask, wire.SendTaskParams{Peer: to, Message: "hi", Wait: ptr(false)})
+		res := h.mustCall(from, wire.MethodSendTask, wire.SendTaskParams{Peer: to, Message: "hi", Wait: new(false)})
 		want := wire.TaskSubmitted
 		if from == "frontend" {
 			want = wire.TaskAwaitingApproval // the main agent's rule is theirs too
@@ -323,7 +321,7 @@ func TestSubagentPeers(t *testing.T) {
 		}
 	}
 	for from, to := range map[string]string{"backend/review": "infra", "infra": "backend/review", "backend/tests": "backend/tests", "frontend": "backend/none"} {
-		if _, err := h.call(from, wire.MethodSendTask, wire.SendTaskParams{Peer: to, Message: "hi", Wait: ptr(false)}); err == nil {
+		if _, err := h.call(from, wire.MethodSendTask, wire.SendTaskParams{Peer: to, Message: "hi", Wait: new(false)}); err == nil {
 			t.Errorf("%s may message %s", from, to)
 		}
 	}
@@ -359,7 +357,7 @@ func TestSubagentIdles(t *testing.T) {
 	h := newHarness(t, withMesh(subMesh))
 	h.up("backend")
 	send := func() {
-		id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: ptr(false)})["task_id"].(string)
+		id := h.mustCall("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: new(false)})["task_id"].(string)
 		h.advance(3 * time.Second)
 		h.mustCall("backend/review", wire.MethodReply, wire.ReplyParams{TaskID: id, Summary: "ok"})
 		h.stop("backend/review", 0)
@@ -392,7 +390,7 @@ func TestSubagentRemoved(t *testing.T) {
 	h.cfg.Mesh = parseMesh(t, h.root, strings.Replace(subMesh, `      review: { description: "Reviews changes." }
 `, "", 1))
 	h.b.SetMesh(h.cfg.Mesh)
-	if _, err := h.call("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: ptr(false)}); err == nil {
+	if _, err := h.call("frontend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/review", Message: "x", Wait: new(false)}); err == nil {
 		t.Error("it takes messages")
 	}
 	h.restartBroker()
@@ -519,7 +517,7 @@ func TestSubagentsOfAnotherMachine(t *testing.T) {
 	h, r := newRemoteHarness(t)
 	h.b.SetMesh(parseMesh(t, h.root, strings.Replace(remoteMesh, "$ROOT/backend", "$ROOT/backend, subagents: { review: {} }", 1)))
 	h.b.RemoteLinkChanged("devbox", true)
-	if _, err := h.call("backend", wire.MethodSendTask, wire.SendTaskParams{Peer: "trainer/eval@devbox", Message: "x", Wait: ptr(false)}); err == nil {
+	if _, err := h.call("backend", wire.MethodSendTask, wire.SendTaskParams{Peer: "trainer/eval@devbox", Message: "x", Wait: new(false)}); err == nil {
 		t.Error("one that nobody told of can be messaged")
 	}
 	h.b.RemoteCards("devbox", []RemoteCard{{Name: "trainer", Kind: "project", Harness: "claude", State: state.Idle}, {Name: "trainer/eval", Kind: "project", Harness: "codex", Description: "Runs evals.", State: state.Working}})
@@ -530,7 +528,7 @@ func TestSubagentsOfAnotherMachine(t *testing.T) {
 	if l := h.rlive("trainer/eval@devbox"); l.State != state.Working || l.Remote.Harness != "codex" {
 		t.Errorf("it is %+v", l)
 	}
-	h.mustCall("backend/review", wire.MethodSendTask, wire.SendTaskParams{Peer: "trainer/eval@devbox", Message: "x", Wait: ptr(false)})
+	h.mustCall("backend/review", wire.MethodSendTask, wire.SendTaskParams{Peer: "trainer/eval@devbox", Message: "x", Wait: new(false)})
 	if ts := r.snapshot().tasks; len(ts) != 1 || ts[0].From != "backend/review" || ts[0].To != "trainer/eval" {
 		t.Errorf("sent %+v", ts)
 	}
@@ -576,7 +574,7 @@ func TestSubagentsAndTheTools(t *testing.T) {
 	if !slices.Contains(f.calls(), "subagent backend docs ") {
 		t.Fatalf("calls: %v", f.calls())
 	}
-	h.mustCall("backend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/docs", Message: "hello", Wait: ptr(false)})
+	h.mustCall("backend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/docs", Message: "hello", Wait: new(false)})
 	h.b.SetMesh(parseMesh(t, h.root, mesh))
 	// One of another coding agent waits for what the sandbox lacks: it's told.
 	res = h.mustCall("backend", wire.MethodAddSubagent, map[string]any{"name": "codex", "description": "Reviews", "harness": "codex", "reason": "r"})

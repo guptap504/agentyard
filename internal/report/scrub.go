@@ -41,7 +41,7 @@ type Scrubber struct {
 var plain = map[string]bool{}
 
 func init() {
-	for _, w := range strings.Fields(`account admin agent agents agentyard api app auth backend bash browser build canvas check cli client
+	for w := range strings.FieldsSeq(`account admin agent agents agentyard api app auth backend bash browser build canvas check cli client
 		code command computer config container core create daemon data db debug default demo desktop dev directory docker docs down
 		editor env error event failed file files folder frontend git github go gvisor harness helper home host http image infra input install internal
 		is it launch layer lead lib link linux local localhost log login machine main mcp mesh message messages mobile model mysql native network new node

@@ -191,7 +191,6 @@ func TestRemoteVM(t *testing.T) {
 
 // addMachine is "Add a machine", from the click on it to "Done".
 func (w *world) addMachine(name, target string) error {
-	const add = "Add a machine"
 	w.pass.Store(true) // it fetches Rex there
 	defer w.pass.Store(false)
 	if err := w.palettePick("Add a machine…"); err != nil {

@@ -645,7 +645,7 @@ func TestTranslateTabState(t *testing.T) {
 	d := New(WithRunner(newScript()))
 	tr := &sessionTrack{exited: map[string]bool{}}
 	var got []driver.Event
-	for _, l := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+	for l := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
 		evs, _ := d.translate([]byte(l), tr)
 		got = append(got, evs...)
 	}

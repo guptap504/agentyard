@@ -148,7 +148,7 @@ func TestWhichFileShowsAndHow(t *testing.T) {
 		{"", "README.md,x.png", "README.md", Markdown},
 	} {
 		var files []string
-		for _, n := range strings.Split(c.files, ",") {
+		for n := range strings.SplitSeq(c.files, ",") {
 			files = append(files, n, "text")
 		}
 		r, err := put(s, "web", Meta{Title: "x", Main: c.main}, files...)
@@ -177,6 +177,9 @@ func TestLimits(t *testing.T) {
 		t.Error("took a part that's too long")
 	}
 	up, err := s.Add("web", "", "a.bin", big)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 1; i < MaxBytes/MaxPart; i++ {
 		if up, err = s.Add("web", up, "a.bin", big); err != nil {
 			t.Fatal(err)

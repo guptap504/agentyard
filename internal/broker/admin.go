@@ -439,13 +439,14 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			// it (a link from the caller makes the agent one of its own).
 			mine := append(b.mesh().PeersOf(caller), caller) // a link from it to one of its own is one already
 			if !slices.Contains(mine, p.From) || !slices.Contains(mine, p.To) {
-				what := "link: " + linkWords(p, "may send tasks to")
+				var what strings.Builder
+				what.WriteString("link: " + linkWords(p, "may send tasks to"))
 				for _, x := range []string{p.To, p.From} {
 					if (x == p.To && p.From == caller) || (x == p.From && p.To == caller && !p.OneWay) {
-						what += "; " + x + " becomes one of " + caller + "'s projects: it may start, stop and restart it, ask to change its settings, and run commands in its tabs"
+						what.WriteString("; " + x + " becomes one of " + caller + "'s projects: it may start, stop and restart it, ask to change its settings, and run commands in its tabs")
 					}
 				}
-				return b.holdAdmin(caller, method, raw, what, "a link beyond the projects "+caller+" coordinates", p.Reason, nil), nil
+				return b.holdAdmin(caller, method, raw, what.String(), "a link beyond the projects "+caller+" coordinates", p.Reason, nil), nil
 			}
 		}
 		var err error

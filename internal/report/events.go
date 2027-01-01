@@ -133,7 +133,7 @@ func (l *Log) Names() (agents, machines []string) {
 				add(ms, x.fields["self"])
 			}
 			if hosts, ok := strings.CutPrefix(x.Msg, "links: "); ok && !strings.Contains(hosts, " to ") {
-				for _, h := range strings.Split(hosts, ", ") {
+				for h := range strings.SplitSeq(hosts, ", ") {
 					add(ms, h)
 				}
 			}

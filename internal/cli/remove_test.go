@@ -57,7 +57,7 @@ func TestRemoveClosesTerminals(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
-			d := &closingDaemon{&lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{"backend": {State: c.st, Inbox: &registry.Inbox{}}}}}, c.open}
+			d := &closingDaemon{&lifeDaemon{fakeDaemon: fakeDaemon{"backend": {State: c.st, Inbox: &registry.Inbox{}}}}, c.open}
 			f.env.Dial = direct(d)
 			if code := f.run("remove", "backend"); code != 0 {
 				t.Fatalf("exit %d %s", code, f.err)
@@ -163,7 +163,7 @@ func TestPurgeLeavesARunningVM(t *testing.T) {
 func TestRemoveOnAnotherMachine(t *testing.T) {
 	setup := func(t *testing.T) (*fixture, *diskFixture, *closingDaemon, *manager) {
 		far := newDiskFixture(t)
-		d := &closingDaemon{&lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}}}},
+		d := &closingDaemon{&lifeDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}}},
 			wire.Terminals{Open: 2, Programs: []string{"vim"}}}
 		far.env.Dial = direct(d)
 		for i := range far.vms.ms { // the fake daemon's stop
@@ -242,7 +242,7 @@ func TestRemoveStartsADaemonForWhatsLeft(t *testing.T) {
 	t.Cleanup(func() { RexLabels = was })
 	RexLabels = func(context.Context, string) ([]string, error) { return []string{"backend"}, nil }
 	f := newFixture(t)
-	d := &closingDaemon{&lifeDaemon{controlDaemon: controlDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}}}}, wire.Terminals{Open: 1}}
+	d := &closingDaemon{&lifeDaemon{fakeDaemon: fakeDaemon{"backend": {State: state.Idle, Inbox: &registry.Inbox{}}}}, wire.Terminals{Open: 1}}
 	up := false
 	f.env.StartDaemon = func(context.Context, string, string) error { up = true; return nil }
 	f.env.Dial = func(context.Context, string) (registry.Source, error) {

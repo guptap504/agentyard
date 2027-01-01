@@ -263,8 +263,8 @@ type completion struct{ rest, to string }
 // that's a page already doesn't go on.
 func (h *history) complete(typed string) completion {
 	q, scheme := typed, ""
-	if i := strings.Index(typed, "://"); i >= 0 {
-		q, scheme = typed[i+3:], strings.ToLower(typed[:i])
+	if before, after, ok := strings.Cut(typed, "://"); ok {
+		q, scheme = after, strings.ToLower(before)
 	}
 	if q == "" || strings.ContainsFunc(typed, unicode.IsSpace) {
 		return completion{}

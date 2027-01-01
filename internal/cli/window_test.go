@@ -89,8 +89,8 @@ func TestWindowCloses(t *testing.T) {
 	cmd, f, out := startWindow(t, `echo pid $$.; exec sleep 60`)
 	out.wait(t, ".\r\n")
 	var pid int
-	for _, w := range strings.Fields(out.String()) {
-		if n := strings.TrimSuffix(w, "."); n != w {
+	for w := range strings.FieldsSeq(out.String()) {
+		if n, ok := strings.CutSuffix(w, "."); ok {
 			for _, c := range n {
 				pid = pid*10 + int(c-'0')
 			}

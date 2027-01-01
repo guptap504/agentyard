@@ -438,8 +438,7 @@ func TestEventsLeaveNothing(t *testing.T) {
 	dir := testkit.ShortDir(t)
 	f.env.Dial = func(ctx context.Context, _ string) (registry.Source, error) { return control.Dial(ctx, dir) }
 	b := newUIBackend(f.env)
-	ctx, quit := context.WithCancel(context.Background()) // the app's
-	defer quit()
+	ctx := t.Context()
 	before := runtime.NumGoroutine()
 	const daemons = 20
 	for range daemons {

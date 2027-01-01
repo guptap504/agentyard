@@ -106,7 +106,7 @@ func main() {
 
 func camel(s string) string {
 	var b strings.Builder
-	for _, p := range strings.Split(s, "_") {
+	for p := range strings.SplitSeq(s, "_") {
 		if p != "" {
 			b.WriteString(strings.ToUpper(p[:1]) + p[1:])
 		}

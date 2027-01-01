@@ -446,8 +446,7 @@ func (a *Adapter) run(path []string, l *later, in []reflect.Value, t reflect.Typ
 		return outs, err // and with it the interpreter
 	}
 	a.put(x)
-	var le *rt.Error
-	if errors.As(err, &le) {
+	if le, ok := errors.AsType[*rt.Error](err); ok {
 		err = asError(le.Value())
 	}
 	return outs, err

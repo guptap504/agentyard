@@ -26,7 +26,7 @@ func TestCanvasTools(t *testing.T) {
 	dir := filepath.Join(h.dir, "state", "backend")
 	// The app changes it meanwhile (it writes the file under the same lock).
 	if _, err := canvas.Update(dir, func(s *canvas.Scene) error {
-		_, err := s.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "note", Type: "text", Text: ptrTo("from the user")}}}, h.clk.Now())
+		_, err := s.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "note", Type: "text", Text: new("from the user")}}}, h.clk.Now())
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -73,8 +73,6 @@ func TestCanvasTools(t *testing.T) {
 	}
 }
 
-func ptrTo[T any](v T) *T { return &v }
-
 // Activity says what an agent's write did, in a sentence.
 func TestCanvasDid(t *testing.T) {
 	sc := canvas.New()
@@ -85,14 +83,14 @@ func TestCanvasDid(t *testing.T) {
 	if got := canvasDid(false, res, sc); got != "drew 2 shapes and 1 arrow on its canvas" {
 		t.Errorf("drew: %q", got)
 	}
-	res, err = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "c"}}, Update: []canvas.Shape{{ID: "a", Fill: ptrTo("#a5d8ff")}}}, time.Unix(2, 0))
+	res, err = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "c"}}, Update: []canvas.Shape{{ID: "a", Fill: new("#a5d8ff")}}}, time.Unix(2, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := canvasDid(false, res, sc); got != "drew 1 shape and changed 1 shape on its canvas" {
 		t.Errorf("drew and changed: %q", got)
 	}
-	res, _ = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "d"}, {ID: "cd", From: ptrTo("c"), To: ptrTo("d")}}, Delete: []string{"b"}}, time.Unix(3, 0))
+	res, _ = sc.Apply(canvas.Ops{Add: []canvas.Shape{{ID: "d"}, {ID: "cd", From: new("c"), To: new("d")}}, Delete: []string{"b"}}, time.Unix(3, 0))
 	if got := canvasDid(false, res, sc); got != "drew 1 shape and 1 arrow, and erased 1 shape on its canvas" {
 		t.Errorf("three parts: %q", got)
 	}

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -153,10 +154,8 @@ func languages() string {
 		if l = strings.ReplaceAll(l, "_", "-"); l == "" || l == "C" || l == "POSIX" {
 			return
 		}
-		for _, x := range out {
-			if x == l {
-				return
-			}
+		if slices.Contains(out, l) {
+			return
 		}
 		out = append(out, l)
 	}

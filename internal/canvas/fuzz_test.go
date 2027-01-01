@@ -68,7 +68,7 @@ func FuzzMermaid(f *testing.F) {
 // whatever the agent asks it to draw.
 func TestSlowDrawings(t *testing.T) {
 	arrow := func(from, to int) Shape {
-		return Shape{Type: "arrow", From: ptr("n" + strconv.Itoa(from)), To: ptr("n" + strconv.Itoa(to))}
+		return Shape{Type: "arrow", From: new("n" + strconv.Itoa(from)), To: new("n" + strconv.Itoa(to))}
 	}
 	for what, link := range map[string]func(i int) (int, int){
 		"a star":     func(i int) (int, int) { return 0, i % 2400 },

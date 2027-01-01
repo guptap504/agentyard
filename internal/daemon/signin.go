@@ -534,8 +534,8 @@ func (d *Daemon) startSignIn(ctx context.Context, a harness.Adapter, p control.S
 	}
 	rctx, cancel := context.WithTimeout(d.ctx, signInLimit)
 	run := &signInRun{block: b, began: time.Now(), seen: time.Now(), stays: si.Stays, before: before, stop: cancel,
-		SignInRun: control.SignInRun{Harness: name, Label: labelOf(a), Command: CommandLine(argv), Then: si.Then, SessionID: b.SessionID, Window: b.Window,
-			Session: rexhome.SignInSession + name, RexServer: d.rexEndpoint(ctx)}}
+		Harness: name, Label: labelOf(a), Command: CommandLine(argv), Then: si.Then, SessionID: b.SessionID, Window: b.Window,
+		Session: rexhome.SignInSession + name, RexServer: d.rexEndpoint(ctx)}
 	d.signins.mu.Lock()
 	if d.signins.run == nil {
 		d.signins.run = map[string]*signInRun{}

@@ -2,6 +2,7 @@ package editor
 
 import (
 	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -297,9 +298,7 @@ func same(a, b dir) bool {
 
 func (x *session) keep(got map[string]dir) {
 	now, changed := map[string]dir{}, false
-	for p, d := range x.dirs.Peek() {
-		now[p] = d
-	}
+	maps.Copy(now, x.dirs.Peek())
 	for p, d := range got {
 		if old, ok := now[p]; !ok || !same(old, d) {
 			now[p], changed = d, true

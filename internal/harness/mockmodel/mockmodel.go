@@ -559,8 +559,8 @@ func (c *conv) add(m msg) {
 // added to it.
 func (c *conv) userText() string {
 	start := 0
-	for i := len(c.msgs) - 1; i >= 0; i-- {
-		if m := c.msgs[i]; m.role == "assistant" && m.calls == 0 {
+	for i, m := range slices.Backward(c.msgs) {
+		if m.role == "assistant" && m.calls == 0 {
 			start = i + 1
 			break
 		}

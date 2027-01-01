@@ -1,5 +1,7 @@
 package guest
 
+import "maps"
+
 import "github.com/guptap504/agentyard/internal/wire"
 
 // canvasInstructions are added to the server instructions.
@@ -37,9 +39,7 @@ func canvasTools() []toolDef {
 	// shapes are add's, described once.
 	bare := func(o map[string]any) map[string]any {
 		out := map[string]any{}
-		for k, v := range o {
-			out[k] = v
-		}
+		maps.Copy(out, o)
 		props := map[string]any{}
 		for k, v := range o["properties"].(map[string]any) {
 			p := map[string]any{}

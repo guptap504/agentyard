@@ -519,8 +519,7 @@ func (t *try) all() error {
 		// And back: the working one gets the folders.
 		func() error {
 			if err := steps(t.start(t.Working, a), t.kept(t.Working, a, "one two"), t.stop(t.Working, a)); err != nil {
-				var c *check
-				if errors.As(err, &c) {
+				if c, ok := errors.AsType[*check](err); ok {
 					return &check{"the gVisor before it can take over again", c.what + ": " + c.why}
 				}
 				return err

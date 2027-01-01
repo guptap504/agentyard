@@ -289,7 +289,7 @@ func (d *Daemon) fileSearch(ctx context.Context, p control.FileSearchParams) (co
 			return none, nil
 		}
 		r := none
-		err := d.control(ctx, host, methodFileSearch, control.FileSearchParams{FileParams: control.FileParams{Agent: name}, Query: p.Query, Session: p.Session, Fresh: p.Fresh}, &r)
+		err := d.control(ctx, host, methodFileSearch, control.FileSearchParams{Agent: name, Query: p.Query, Session: p.Session, Fresh: p.Fresh}, &r)
 		if err != nil && strings.Contains(err.Error(), "unknown control method") {
 			return none, fmt.Errorf("%s's agentyard is older than this one: update %s in Machines to search its files", host, host)
 		}

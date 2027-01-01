@@ -53,24 +53,24 @@ func testSearchOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo
 	// A file made since is found by a search that starts anew, and at the
 	// latest once the list is a few seconds old.
 	write(t, filepath.Join(y, "src", "later.txt"), "needle\n")
-	if got, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Query: control.FileQuery{Text: "needle", Case: true}, Fresh: true}); err != nil || paths(got) != "new file.txt src/later.txt" {
+	if got, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Query: control.FileQuery{Text: "needle", Case: true}, Fresh: true}); err != nil || paths(got) != "new file.txt src/later.txt" {
 		t.Errorf("a file made since: %q %v", paths(got), err)
 	}
 	// What can't be searched for is said, and is no error; too little is
 	// nothing.
-	if got, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Query: control.FileQuery{Text: "need(", Regexp: true}}); err != nil || !strings.Contains(got.Bad, "missing closing )") || got.Matches == nil {
+	if got, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Query: control.FileQuery{Text: "need(", Regexp: true}}); err != nil || !strings.Contains(got.Bad, "missing closing )") || got.Matches == nil {
 		t.Errorf("not a regular expression: %+v %v", got, err)
 	}
 	for _, session := range []string{"", "s"} {
-		if got, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Query: control.FileQuery{Text: "n"}, Session: session}); err != nil || len(got.Matches) != 0 || got.Bad != "" {
+		if got, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Query: control.FileQuery{Text: "n"}, Session: session}); err != nil || len(got.Matches) != 0 || got.Bad != "" {
 			t.Errorf("one letter: %+v %v", got, err)
 		}
 	}
 	// Here, by name: x is A's own, and nothing of it is found from y.
-	if got, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "x"}, Query: control.FileQuery{Text: "x's"}, Fresh: true}); err != nil || paths(got) != "secret" {
+	if got, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "x", Query: control.FileQuery{Text: "x's"}, Fresh: true}); err != nil || paths(got) != "secret" {
 		t.Errorf("x on a: %q %v", paths(got), err)
 	}
-	if got, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Query: control.FileQuery{Text: "x's"}, Fresh: true}); err != nil || len(got.Matches) != 0 {
+	if got, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Query: control.FileQuery{Text: "x's"}, Fresh: true}); err != nil || len(got.Matches) != 0 {
 		t.Errorf("x's secret from y: %+v %v", got, err)
 	}
 	// Not on a host mesh.yaml lacks, nor y's on A; B takes no hop on from
@@ -85,7 +85,7 @@ func testSearchOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo
 			t.Errorf("b took %s: %+v", raw, got)
 		}
 	}
-	if _, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Session: strings.Repeat("s", maxSession+1)}); err == nil {
+	if _, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Session: strings.Repeat("s", maxSession+1)}); err == nil {
 		t.Error("a session with too long a name")
 	}
 	// A machine whose agentyard is from before this (0.9.0) doesn't know
@@ -93,7 +93,7 @@ func testSearchOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo
 	methodFileSearch = "file_search_as_0.9.0_knows_it"
 	defer func() { methodFileSearch = control.MethodFileSearch }()
 	start := time.Now()
-	_, err := a.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "y@b"}, Query: control.FileQuery{Text: "needle"}, Session: "s"})
+	_, err := a.FileSearch(ctx, control.FileSearchParams{Agent: "y@b", Query: control.FileQuery{Text: "needle"}, Session: "s"})
 	if err == nil || err.Error() != "b's agentyard is older than this one: update b in Machines to search its files" || time.Since(start) > 5*time.Second {
 		t.Errorf("an older machine, after %v: %v", time.Since(start), err)
 	}
@@ -139,7 +139,7 @@ func testSearchThroughTheControlSocket(t *testing.T, ctx context.Context, c *con
 	write(t, filepath.Join(folder, "docs", "notes.md"), "# Notes\nthe Package Main is in main.go\n")
 	search := func(q control.FileQuery, session string) control.FileFound {
 		t.Helper()
-		got, err := c.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: "backend"}, Query: q, Session: session, Fresh: true})
+		got, err := c.FileSearch(ctx, control.FileSearchParams{Agent: "backend", Query: q, Session: session, Fresh: true})
 		if err != nil {
 			t.Fatalf("%+v: %v", q, err)
 		}
@@ -158,14 +158,14 @@ func testSearchThroughTheControlSocket(t *testing.T, ctx context.Context, c *con
 		t.Errorf("not a regular expression: %+v", got)
 	}
 	for _, agent := range []string{"lead", "nope", "backend@elsewhere", ""} {
-		if got, err := c.FileSearch(ctx, control.FileSearchParams{FileParams: control.FileParams{Agent: agent}, Query: control.FileQuery{Text: "package"}}); err == nil {
+		if got, err := c.FileSearch(ctx, control.FileSearchParams{Agent: agent, Query: control.FileQuery{Text: "package"}}); err == nil {
 			t.Errorf("searched %q: %+v", agent, got)
 		}
 	}
 	// The app lets go of a search: the call ends.
 	gone, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := c.FileSearch(gone, control.FileSearchParams{FileParams: control.FileParams{Agent: "backend"}, Query: control.FileQuery{Text: "package"}}); !errors.Is(err, context.Canceled) {
+	if _, err := c.FileSearch(gone, control.FileSearchParams{Agent: "backend", Query: control.FileQuery{Text: "package"}}); !errors.Is(err, context.Canceled) {
 		t.Errorf("a search let go of: %v", err)
 	}
 }

@@ -52,12 +52,12 @@ func get(t *testing.T, sc *Scene, id string) Element {
 // architecture is a typical diagram a model would draw: no coordinates,
 // a frame for the backend, a cycle, a fan-out and a lone note.
 func architecture() Ops {
-	sh := func(id, typ, text string) Shape { return Shape{ID: id, Type: typ, Text: s(text)} }
-	in := func(sh Shape, f string) Shape { sh.Frame = s(f); return sh }
+	sh := func(id, typ, text string) Shape { return Shape{ID: id, Type: typ, Text: new(text)} }
+	in := func(sh Shape, f string) Shape { sh.Frame = new(f); return sh }
 	arrow := func(a, b, text string) Shape {
-		sh := Shape{ID: a + "-" + b, Type: "arrow", From: s(a), To: s(b)}
+		sh := Shape{ID: a + "-" + b, Type: "arrow", From: new(a), To: new(b)}
 		if text != "" {
-			sh.Text = s(text)
+			sh.Text = new(text)
 		}
 		return sh
 	}
@@ -165,25 +165,25 @@ func TestLayoutBiggerGraphs(t *testing.T) {
 		"tree": func() Ops {
 			var o Ops
 			for i := 1; i < 31; i++ {
-				o.Add = append(o.Add, Shape{ID: fmt.Sprint("n", i), Type: "rectangle", Text: s(fmt.Sprint("node ", i))})
+				o.Add = append(o.Add, Shape{ID: fmt.Sprint("n", i), Type: "rectangle", Text: new(fmt.Sprint("node ", i))})
 				if i > 1 {
-					o.Add = append(o.Add, Shape{Type: "arrow", From: s(fmt.Sprint("n", i/2)), To: s(fmt.Sprint("n", i))})
+					o.Add = append(o.Add, Shape{Type: "arrow", From: new(fmt.Sprint("n", i/2)), To: new(fmt.Sprint("n", i))})
 				}
 			}
 			return o
 		}(),
 		"fan-in": func() Ops {
-			o := Ops{Add: []Shape{{ID: "hub", Type: "ellipse", Text: s("hub")}}}
+			o := Ops{Add: []Shape{{ID: "hub", Type: "ellipse", Text: new("hub")}}}
 			for i := range 12 {
 				id := fmt.Sprint("svc", i)
-				o.Add = append(o.Add, Shape{ID: id, Type: "rectangle", Text: s("service " + id)}, Shape{Type: "arrow", From: s(id), To: s("hub")})
+				o.Add = append(o.Add, Shape{ID: id, Type: "rectangle", Text: new("service " + id)}, Shape{Type: "arrow", From: new(id), To: new("hub")})
 			}
 			return o
 		}(),
 		"unconnected": func() Ops {
 			var o Ops
 			for i := range 10 {
-				o.Add = append(o.Add, Shape{ID: fmt.Sprint("t", i), Type: "rectangle", Text: s(strings.Repeat("x", i*3+1))})
+				o.Add = append(o.Add, Shape{ID: fmt.Sprint("t", i), Type: "rectangle", Text: new(strings.Repeat("x", i*3+1))})
 			}
 			return o
 		}(),
@@ -202,9 +202,9 @@ func TestLayoutAddsUnderOrBeside(t *testing.T) {
 	sc := diagram(t) // api and db at y=80, placed by the caller
 	// A new connected pair goes under what's there.
 	if _, err := sc.Apply(Ops{Add: []Shape{
-		{ID: "x", Type: "rectangle", Text: s("X")},
-		{ID: "y", Type: "rectangle", Text: s("Y")},
-		{Type: "arrow", From: s("x"), To: s("y")},
+		{ID: "x", Type: "rectangle", Text: new("X")},
+		{ID: "y", Type: "rectangle", Text: new("Y")},
+		{Type: "arrow", From: new("x"), To: new("y")},
 	}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -213,8 +213,8 @@ func TestLayoutAddsUnderOrBeside(t *testing.T) {
 	}
 	// One joined only to a shape that's there goes beside it.
 	if _, err := sc.Apply(Ops{Add: []Shape{
-		{ID: "cache", Type: "rectangle", Text: s("Cache")},
-		{Type: "arrow", From: s("api"), To: s("cache")},
+		{ID: "cache", Type: "rectangle", Text: new("Cache")},
+		{Type: "arrow", From: new("api"), To: new("cache")},
 	}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -226,13 +226,13 @@ func TestLayoutAddsUnderOrBeside(t *testing.T) {
 	}
 	noOverlaps(t, sc, 20)
 	// New shapes for a frame that's there go inside it, which grows.
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "f", Type: "frame", X: f(0), Y: f(600), W: f(200), H: f(100), Text: s("Box")}}}, now); err != nil {
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "f", Type: "frame", X: new(float64(0)), Y: new(float64(600)), W: new(float64(200)), H: new(float64(100)), Text: new("Box")}}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := sc.Apply(Ops{Add: []Shape{
-		{ID: "p", Type: "rectangle", Text: s("P"), Frame: s("f")},
-		{ID: "q", Type: "rectangle", Text: s("Q"), Frame: s("f")},
-		{Type: "arrow", From: s("p"), To: s("q")},
+		{ID: "p", Type: "rectangle", Text: new("P"), Frame: new("f")},
+		{ID: "q", Type: "rectangle", Text: new("Q"), Frame: new("f")},
+		{Type: "arrow", From: new("p"), To: new("q")},
 	}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -247,22 +247,22 @@ func TestWriteChecksShapes(t *testing.T) {
 	for _, sh := range []Shape{
 		{ID: strings.Repeat("x", MaxIDLen+1), Type: "rectangle"},
 		{ID: "a\x00b", Type: "rectangle"},
-		{ID: "c", Type: "rectangle", Fill: s("url(javascript:x)")},
-		{ID: "d", Type: "rectangle", Link: s("javascript:alert(1)")},
-		{ID: "e", Type: "rectangle", W: f(-5)},
-		{ID: "g", Type: "arrow", Head: s("sideways"), Points: [][2]float64{{0, 0}, {1, 1}}},
-		{ID: "h", Type: "text", Text: s(strings.Repeat("y", MaxText+1))},
+		{ID: "c", Type: "rectangle", Fill: new("url(javascript:x)")},
+		{ID: "d", Type: "rectangle", Link: new("javascript:alert(1)")},
+		{ID: "e", Type: "rectangle", W: new(float64(-5))},
+		{ID: "g", Type: "arrow", Head: new("sideways"), Points: [][2]float64{{0, 0}, {1, 1}}},
+		{ID: "h", Type: "text", Text: new(strings.Repeat("y", MaxText+1))},
 	} {
 		if _, err := New().Apply(Ops{Add: []Shape{sh}}, now); err == nil {
 			t.Errorf("%.30q went through", sh.ID)
 		}
 	}
-	if _, err := New().Apply(Ops{Add: []Shape{{ID: "m", Type: "rectangle", Link: s("mailto:me@example.com")}}}, now); err != nil {
+	if _, err := New().Apply(Ops{Add: []Shape{{ID: "m", Type: "rectangle", Link: new("mailto:me@example.com")}}}, now); err != nil {
 		t.Errorf("a mailto link: %v", err)
 	}
 	// Frames don't nest.
 	sc := New()
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "f1", Type: "frame"}, {ID: "f2", Type: "frame", Frame: s("f1")}}}, now); err == nil {
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "f1", Type: "frame"}, {ID: "f2", Type: "frame", Frame: new("f1")}}}, now); err == nil {
 		t.Error("a frame went in a frame")
 	}
 }
@@ -270,10 +270,10 @@ func TestWriteChecksShapes(t *testing.T) {
 func TestHeads(t *testing.T) {
 	sc := New()
 	if _, err := sc.Apply(Ops{Add: []Shape{
-		{ID: "a", Type: "rectangle", X: f(0), Y: f(0)},
-		{ID: "b", Type: "rectangle", X: f(300), Y: f(0)},
-		{ID: "ab", Type: "arrow", From: s("a"), To: s("b"), Head: s("none")},
-		{ID: "ba", Type: "arrow", From: s("b"), To: s("a"), Head: s("both")},
+		{ID: "a", Type: "rectangle", X: new(float64(0)), Y: new(float64(0))},
+		{ID: "b", Type: "rectangle", X: new(float64(300)), Y: new(float64(0))},
+		{ID: "ab", Type: "arrow", From: new("a"), To: new("b"), Head: new("none")},
+		{ID: "ba", Type: "arrow", From: new("b"), To: new("a"), Head: new("both")},
 	}}, now); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestHeads(t *testing.T) {
 // A shape added without a type is a box, or an arrow if it joins two.
 func TestDefaultTypes(t *testing.T) {
 	sc := New()
-	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "a", Text: s("A")}, {ID: "b", Text: s("B")}, {ID: "ab", From: s("a"), To: s("b")}}}, now); err != nil {
+	if _, err := sc.Apply(Ops{Add: []Shape{{ID: "a", Text: new("A")}, {ID: "b", Text: new("B")}, {ID: "ab", From: new("a"), To: new("b")}}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if get(t, sc, "a")["type"] != "rectangle" || get(t, sc, "ab")["type"] != "arrow" {

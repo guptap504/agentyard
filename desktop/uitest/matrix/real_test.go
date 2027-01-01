@@ -56,7 +56,7 @@ func TestRealHello(t *testing.T) {
 	for i, h := range harness.Names() {
 		if len(only) == 0 || slices.Contains(only, h) {
 			c := cell{Name: fmt.Sprintf("h%02d", i+1), Harness: h, Isolation: "none", Login: "forward", Host: farHost}
-			for _, m := range strings.Fields(os.Getenv("AGENTYARD_MATRIX_REAL_MODELS")) {
+			for m := range strings.FieldsSeq(os.Getenv("AGENTYARD_MATRIX_REAL_MODELS")) {
 				if of, model, _ := strings.Cut(m, "="); of == h {
 					c.Model = model
 				}

@@ -81,8 +81,8 @@ func (l *Latest) Of(name string) (harness.Release, error) {
 		return rel, nil
 	}
 	for _, b := range l.broken {
-		if strings.HasPrefix(b, name+": ") {
-			return harness.Release{}, &Held{"the newest can't be used: " + strings.TrimPrefix(b, name+": ")}
+		if after, ok := strings.CutPrefix(b, name+": "); ok {
+			return harness.Release{}, &Held{"the newest can't be used: " + after}
 		}
 	}
 	return harness.Release{}, nil

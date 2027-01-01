@@ -47,7 +47,7 @@ func AccountShell() string {
 func passwdShell() string {
 	uid := strconv.Itoa(os.Getuid())
 	entry := func(b []byte) string {
-		for _, l := range strings.Split(string(b), "\n") {
+		for l := range strings.SplitSeq(string(b), "\n") {
 			if f := strings.Split(l, ":"); len(f) == 7 && f[2] == uid {
 				return f[6]
 			}

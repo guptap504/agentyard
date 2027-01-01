@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -88,10 +89,8 @@ func (w *world) becomes(name string, long time.Duration, states ...string) error
 			return false, err.Error()
 		}
 		l := s.Live[name]
-		for _, x := range states {
-			if string(l.State) == x {
-				return true, ""
-			}
+		if slices.Contains(states, string(l.State)) {
+			return true, ""
 		}
 		return false, fmt.Sprintf("it's %s (%s) %s", l.State, l.StateReason, l.StartError)
 	})

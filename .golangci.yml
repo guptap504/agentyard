@@ -14,6 +14,11 @@ linters:
         - os.Setenv
         - os.Unsetenv
         - (*text/tabwriter.Writer).Flush
+        - syscall.CloseHandle
+        - golang.org/x/sys/windows.CloseHandle
+        - golang.org/x/sys/windows.CertCloseStore
+        - golang.org/x/sys/windows.CertFreeCertificateContext
+        - (*os.Process).Release
         - (*github.com/coder/websocket.Conn).CloseNow
     staticcheck:
       checks:
@@ -36,8 +41,11 @@ linters:
         source: 'case <-|\b(Send|say|Kill|Signal|Wait|wait|Serve|ServeTLS|CloseWrite|Set(Read|Write)?Deadline|Unlock|Restore|WalkDir|Sscanf?|Copy|Discard|Write|write|writeJSON|call|blockCall|Call|Load|Catch|Delete|stop|cancel|run|Remove)\('
       - path: _test\.go
         linters: [errcheck] # what a test sets up shows in what it checks
+      # Asked twice on purpose; a lock that's waited for; what's put back.
+      - path: _test\.go
+        text: '^(SA4000|SA2001|SA9010):'
       - linters: [unused]
-        path: browser/ # used on another system
+        path: (browser/|gitguard/cache|matrix/real_test) # used on another system
     paths:
       - third_party
 run:

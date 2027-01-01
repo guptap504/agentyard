@@ -323,7 +323,7 @@ func thereOf(s sshSettings, home, name, known string) ([]proc, error) {
 		in[pid] = true
 	}
 	had := map[string]bool{}
-	for _, x := range strings.Fields(known) {
+	for x := range strings.FieldsSeq(known) {
 		had[x] = true
 	}
 	state := strings.ToLower(filepath.Join(at, "state", name))

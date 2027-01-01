@@ -396,7 +396,7 @@ func Scope(b *editor.Buffer, line int) []string {
 
 // indentation is how far in a line starts, a tab as 4, and whether it's blank.
 func indentation(text []byte) (w int, blank bool) {
-	for i := 0; i < len(text); i++ {
+	for i := range text {
 		switch text[i] {
 		case ' ':
 			w++

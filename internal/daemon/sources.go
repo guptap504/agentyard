@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"maps"
+
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -35,9 +37,7 @@ func (d *Daemon) login(in map[string]creds.Source, name string) creds.Source {
 	if host := a.Auth().Host; host != nil {
 		own, srcs := d.makeLogins(h, host)
 		d.own[h] = own
-		for n, s := range srcs {
-			d.srcs[n] = s
-		}
+		maps.Copy(d.srcs, srcs)
 	}
 	return in[name]
 }

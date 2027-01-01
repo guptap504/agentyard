@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -133,7 +134,7 @@ func (d *discord) id() string {
 }
 
 func newDiscord(t *testing.T) *discord {
-	d := &discord{place: place{T: t, refuse: map[string]int{}, gone: map[string]bool{}}}
+	d := &discord{T: t, refuse: map[string]int{}, gone: map[string]bool{}}
 	d.roles = []map[string]any{}
 	d.channels = []map[string]any{{"id": dcMain, "type": 0, "name": "general"}, {"id": "1002", "type": 0, "name": "others"}}
 	h := httptest.NewServer(d)
@@ -339,9 +340,7 @@ func (d *discord) write(who int, thread, text string, more ...any) string {
 	}
 	if !d.deaf {
 		live := map[string]any{"guild_id": dcServer}
-		for k, v := range m {
-			live[k] = v
-		}
+		maps.Copy(live, m)
 		d.send(map[string]any{"op": 0, "s": 2, "t": "MESSAGE_CREATE", "d": live})
 	}
 	return thread + "/" + id

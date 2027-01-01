@@ -301,8 +301,7 @@ func (t *Terminal) attach(ctx context.Context) (rexattach.Result, error) {
 			})
 		},
 	})
-	var broke *crash.Error
-	if errors.As(context.Cause(ctx), &broke) {
+	if broke, ok := errors.AsType[*crash.Error](context.Cause(ctx)); ok {
 		return rexattach.Result{}, broke
 	}
 	return res, err

@@ -2,6 +2,7 @@ package chat
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -51,7 +52,7 @@ func (y style) of(text string) string {
 			plain = nil
 		}
 	}
-	for _, l := range strings.Split(text, "\n") {
+	for l := range strings.SplitSeq(text, "\n") {
 		if !strings.HasPrefix(strings.TrimSpace(l), "```") {
 			if in {
 				code = append(code, l)
@@ -98,7 +99,7 @@ func parts(text string, most int) []string {
 			n = units(fence)
 		}
 	}
-	for _, l := range strings.Split(text, "\n") {
+	for l := range strings.SplitSeq(text, "\n") {
 		for _, piece := range pieces(l, most-200) {
 			if n+units(piece)+5 > most {
 				end()
@@ -172,8 +173,8 @@ func unframed(lines []string) []string {
 		out = append(out, l)
 	}
 	// Its end is enough: the rest may have scrolled off.
-	for i := len(out) - 1; i >= 0; i-- {
-		if !strings.HasSuffix(out[i], ".)") {
+	for i, o := range slices.Backward(out) {
+		if !strings.HasSuffix(o, ".)") {
 			continue
 		}
 		before := strings.Join(strings.Fields(strings.Join(out[max(0, i-20):i+1], " ")), " ")

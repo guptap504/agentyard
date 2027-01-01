@@ -63,8 +63,8 @@ var scans = func() map[ui.KeyCode]uint32 {
 var numpad = [...]int{0x67, 0x68, 0x69, 0, 0x64, 0x65, 0x66, 0, 0x61, 0x62, 0x63, 0x60, 0x6e}
 
 // keyOf is a key as the message of Windows has it: its virtual key, by the
-// user's layout, and the message's lParam.
-func keyOf(ev ui.KeyEvent, down bool) (vk, native int) {
+// user's layout, and its scan code, which a page's KeyboardEvent.code is from.
+func keyOf(ev ui.KeyEvent, _ bool) (vk, native int) {
 	scan := scans[ev.Code]
 	full := uintptr(scan & 0xff)
 	if scan&extended != 0 {
@@ -83,16 +83,6 @@ func keyOf(ev ui.KeyEvent, down bool) (vk, native int) {
 		}
 	case vk >= 0xa0 && vk <= 0xa5: // the left and the right of Shift, Ctrl and Alt
 		vk = 0x10 + (vk-0xa0)/2
-	}
-	l := uint32(1) | (scan&0xff)<<16 | (scan&extended)<<16
-	if ev.Mods&ui.Alt != 0 {
-		l |= 1 << 29
-	}
-	if ev.Repeat || !down {
-		l |= 1 << 30
-	}
-	if !down {
-		l |= 1 << 31
 	}
 	return vk, int(full)
 }

@@ -139,7 +139,7 @@ func (h *harness) client() agent.ExtendedAgent {
 	a, b := net.Pipe()
 	go h.server().Serve(a)
 	h.t.Cleanup(func() { b.Close() })
-	return agent.NewClient(b).(agent.ExtendedAgent)
+	return agent.NewClient(b)
 }
 
 func bind(t *testing.T, c agent.ExtendedAgent, host ssh.Signer, session []byte, fwd bool) error {

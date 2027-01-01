@@ -1,6 +1,7 @@
 package connectors_test
 
 import (
+	"maps"
 	"testing"
 	"time"
 
@@ -17,11 +18,9 @@ tool { name = "send_message", about = "Sends a message", run = function() return
 func withBot(r *uitest.Rig) {
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		texts := map[string]string{"telegram": bot}
-		for k, v := range m.ConnectorTexts {
-			texts[k] = v
-		}
+		maps.Copy(texts, m.ConnectorTexts)
 		m.ConnectorTexts = texts
-		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "telegram", Called: "Work bot", Connector: connectors.Connector{Name: "telegram"}})
+		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "telegram", Called: "Work bot", Name: "telegram"})
 	})
 }
 
@@ -93,15 +92,13 @@ func TestTalkByCode(t *testing.T) {
 	withBot(r)
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		texts := map[string]string{}
-		for k, v := range m.ConnectorTexts {
-			texts[k] = v
-		}
+		maps.Copy(texts, m.ConnectorTexts)
 		texts["chatter"] = `connector { api = 5, name = "chatter", title = "Chatter", hosts = { "chat.example.com" }, sign_in = key {} }
 local no = function() end
 chat { second = { title = "App-level token", about = "Starts with xapp-" }, open = no, send = no, edit = no, poll = no }
 tool { name = "x", about = "x", run = no }`
 		m.ConnectorTexts = texts
-		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "chatter", Called: "Day bot", Connector: connectors.Connector{Name: "chatter"}})
+		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "chatter", Called: "Day bot", Name: "chatter"})
 	})
 	r.Show("home")
 	r.Show("connectors")

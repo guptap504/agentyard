@@ -86,7 +86,7 @@ func TestWhatServicesSay(t *testing.T) {
 // A login never goes to a script, nor what may be one.
 func TestAnswerGetsNoLogin(t *testing.T) {
 	var got harness.CheckRequest
-	f := &Front{services: []service{{Check: harness.Check{Answer: func(q harness.CheckRequest) *harness.CheckAnswer { got = q; return nil }}, hosts: []string{"a.example"}}}}
+	f := &Front{services: []service{{Answer: func(q harness.CheckRequest) *harness.CheckAnswer { got = q; return nil }, hosts: []string{"a.example"}}}}
 	r := httptest.NewRequest("GET", "https://a.example/x?key=secret-1", nil)
 	for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Cookie", "X-Auth-Token", "Proxy-Authorization"} {
 		r.Header.Set(h, "secret-1")

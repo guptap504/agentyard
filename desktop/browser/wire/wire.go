@@ -46,7 +46,7 @@ type Command struct {
 	Zoom   float64 `json:",omitempty"` // zoom: 1 is as made. pinch: by how much since the last
 
 	// key: Char and Plain are what it types, with and without modifiers.
-	// Windows says a key as VK and, in Native, what its message has (lParam),
+	// Windows says a key as VK and, in Native, its scan code (0xe0.. for an extended one),
 	// and the text it types comes after it, a UTF-16 unit at a time (type).
 	Native int    `json:",omitempty"`
 	VK     int    `json:",omitempty"`

@@ -257,11 +257,12 @@ func (r *Report) Markdown() string {
 	part("What I expected", r.Expected)
 	part("Steps to reproduce", r.Steps)
 	if r.Error != "" {
-		t := r.Error
+		var t strings.Builder
+		t.WriteString(r.Error)
 		for _, x := range r.Frames {
-			t += "\n  " + cmp.Or(x.At, "-") + "  " + short(x.Func)
+			t.WriteString("\n  " + cmp.Or(x.At, "-") + "  " + short(x.Func))
 		}
-		part("Error", cmp.Or(r.Part, "agentyard")+":\n\n"+fence("text", t))
+		part("Error", cmp.Or(r.Part, "agentyard")+":\n\n"+fence("text", t.String()))
 	}
 	if len(r.Events) > 0 {
 		var t strings.Builder

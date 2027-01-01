@@ -35,7 +35,7 @@ func TestIdleConnections(t *testing.T) {
 	h.b.helloWait = 300 * time.Millisecond
 	go h.b.serveAgent(t.Context(), "frontend", ln)
 	var cs []net.Conn
-	for i := 0; i < maxConns+20; i++ {
+	for range maxConns + 20 {
 		c, err := net.Dial("unix", path)
 		for try := 0; err != nil && try < 100; try++ { // its queue is full
 			time.Sleep(5 * time.Millisecond)

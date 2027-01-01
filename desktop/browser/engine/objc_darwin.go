@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -131,14 +132,14 @@ func (e *engine) notched(*page, int) {}
 // languages are the user's, for pages to choose from.
 func languages() string {
 	l := send(class("NSLocale"), "preferredLanguages")
-	out := ""
+	var out strings.Builder
 	for i := range min(int(send(l, "count")), 5) {
 		if i > 0 {
-			out += ","
+			out.WriteString(",")
 		}
-		out += goText(send(l, "objectAtIndex:", i))
+		out.WriteString(goText(send(l, "objectAtIndex:", i)))
 	}
-	return out
+	return out.String()
 }
 
 // downloads is the user's Downloads folder.

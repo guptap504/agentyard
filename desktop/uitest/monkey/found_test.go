@@ -179,7 +179,7 @@ func TestLongDescription(t *testing.T) {
 	r := rig(t, 900, 840, func(m *coretest.Mesh) {
 		for i := range m.Snap.Cards {
 			if c := &m.Snap.Cards[i]; c.Address == "billing" {
-				c.Description, c.Path = ptr(strings.Repeat(long, 5)), ptr("/"+long)
+				c.Description, c.Path = new(strings.Repeat(long, 5)), new("/"+long)
 			}
 		}
 	})
@@ -651,7 +651,7 @@ func TestEditorSideFitsItsNarrowest(t *testing.T) {
 			folder = long
 			for i := range m.Snap.Cards {
 				if m.Snap.Cards[i].Address == "web" {
-					m.Snap.Cards[i].Path = ptr("/Users/me/code/" + long)
+					m.Snap.Cards[i].Path = new("/Users/me/code/" + long)
 				}
 			}
 		}

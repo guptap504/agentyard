@@ -256,7 +256,7 @@ func init() {
 			h.Send("\x1b_Ga=q,i=31," + q + "\x1b\\")
 			k, m, _ := strings.Cut(h.Reply(), ";")
 			got := map[string]bool{}
-			for _, s := range strings.Split(k, ",") {
+			for s := range strings.SplitSeq(k, ",") {
 				got[s] = true
 			}
 			for _, w := range want {

@@ -340,12 +340,10 @@ func oauthConf(c *Connector, h held) *oauth2.Config {
 
 // oauthSays is what a service said was wrong, without what was sent to it.
 func oauthSays(err error) string {
-	var re *oauth2.RetrieveError
-	if errors.As(err, &re) {
+	if re, ok := errors.AsType[*oauth2.RetrieveError](err); ok {
 		return clip(oneLine(strings.TrimSpace(re.ErrorCode+" "+re.ErrorDescription)+" (HTTP "+re.Response.Status+")"), 300)
 	}
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		return ue.Err.Error()
 	}
 	return clip(oneLine(err.Error()), 300)

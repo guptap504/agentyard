@@ -9,10 +9,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"os/user"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -243,15 +241,6 @@ func mustNotWrite(dirs ...string) error {
 		}
 	}
 	return nil
-}
-
-// ownHome is the account's own home, whatever HOME says.
-func ownHome() (string, error) {
-	u, err := user.LookupId(strconv.Itoa(os.Getuid()))
-	if err != nil {
-		return "", err
-	}
-	return u.HomeDir, nil
 }
 
 func TestWritesAreFound(t *testing.T) {

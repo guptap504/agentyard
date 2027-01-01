@@ -114,7 +114,7 @@ func (ed *editor) layout(add []Shape, dir string) error {
 		nodes, edges := graph(add, ms, d)
 		w, h := arrange(nodes, edges, d)
 		for k, i := range ms {
-			add[i].X, add[i].Y = ptr(nodes[k].x+framePad), ptr(nodes[k].y+framePad)
+			add[i].X, add[i].Y = new(nodes[k].x+framePad), new(nodes[k].y+framePad)
 		}
 		fw, fh := w+2*framePad, h+2*framePad
 		if add[fi].W != nil {
@@ -184,11 +184,11 @@ func (ed *editor) layout(add []Shape, dir string) error {
 	}
 	for k, i := range top {
 		x, y := nodes[k].x+ox, nodes[k].y+oy
-		add[i].X, add[i].Y = ptr(x), ptr(y)
+		add[i].X, add[i].Y = new(x), new(y)
 		if sz, ok := sizes[i]; ok {
-			add[i].W, add[i].H = ptr(sz.w), ptr(sz.h)
+			add[i].W, add[i].H = new(sz.w), new(sz.h)
 			for _, m := range inner[i] {
-				add[m].X, add[m].Y = ptr(*add[m].X+x), ptr(*add[m].Y+y)
+				add[m].X, add[m].Y = new(*add[m].X+x), new(*add[m].Y+y)
 			}
 		}
 	}
@@ -222,7 +222,7 @@ func (ed *editor) layoutInto(add []Shape, ms []int, f, dir string) error {
 		}
 	}
 	for k, i := range ms {
-		add[i].X, add[i].Y = ptr(fx+framePad+nodes[k].x), ptr(y0+nodes[k].y)
+		add[i].X, add[i].Y = new(fx+framePad+nodes[k].x), new(y0+nodes[k].y)
 	}
 	nw, nh := max(fw, w+2*framePad), max(fh, y0-fy+h+framePad)
 	if el != nil {
@@ -233,7 +233,7 @@ func (ed *editor) layoutInto(add []Shape, ms []int, f, dir string) error {
 		return nil
 	}
 	i := idx[f]
-	add[i].W, add[i].H = ptr(nw), ptr(nh)
+	add[i].W, add[i].H = new(nw), new(nh)
 	return nil
 }
 
@@ -424,8 +424,8 @@ func layered(nodes []*lnode, ids []int, edges []ledge) (float64, float64) {
 		}
 	}
 	// A source sits just above the first shape it leads to, not at the top.
-	for k := len(topo) - 1; k >= 0; k-- {
-		v := topo[k]
+	for _, v := range slices.Backward(topo) {
+
 		if len(preds[v]) == 0 && len(succs[v]) > 0 {
 			m := math.MaxInt
 			for _, w := range succs[v] {
@@ -610,7 +610,7 @@ func layered(nodes []*lnode, ids []int, edges []ledge) (float64, float64) {
 		}
 	}
 	both := func(v int) []int { return append(slices.Clone(up[v]), down[v]...) }
-	for it := 0; it < 4; it++ {
+	for range 4 {
 		for li := 1; li < nl; li++ {
 			align(layers[li], func(v int) []int { return up[v] })
 		}

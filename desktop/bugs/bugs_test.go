@@ -118,7 +118,7 @@ func TestRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, x := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for x := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
 		_, what, _ := strings.Cut(x, "  ")
 		got = append(got, strings.Fields(what)[0]+" "+what[strings.LastIndexByte(what, ' ')+1:])
 	}

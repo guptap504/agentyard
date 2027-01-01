@@ -3,6 +3,7 @@ package monkey
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -70,8 +71,8 @@ func (v view) under(i, j int) bool {
 
 // modal is the topmost layer that blocks the others, from 1, or 0.
 func (v view) modal() int {
-	for i := len(v.layers) - 1; i >= 0; i-- {
-		if v.layers[i].Modal {
+	for i, l := range slices.Backward(v.layers) {
+		if l.Modal {
 			return i + 1
 		}
 	}

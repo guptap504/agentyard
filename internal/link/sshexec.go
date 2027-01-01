@@ -102,8 +102,7 @@ func StartSSH(cmd *exec.Cmd) (wait func() error, err error) {
 		closeAfterStart = append(closeAfterStart, child)
 		closeOnFail = append(closeOnFail, ours)
 		outputs = append(outputs, func() {
-			copies.Add(1)
-			go func() { defer copies.Done(); io.Copy(dst, ours); ours.Close() }()
+			copies.Go(func() { ; io.Copy(dst, ours); ours.Close() })
 		})
 	}
 	if shared {

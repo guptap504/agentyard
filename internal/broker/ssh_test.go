@@ -63,7 +63,7 @@ func TestSSHSocket(t *testing.T) {
 		}
 		t.Cleanup(func() { c.Close() })
 		c.SetDeadline(time.Now().Add(10 * time.Second))
-		return sshag.NewClient(c).(sshag.ExtendedAgent)
+		return sshag.NewClient(c)
 	}
 	ks, err := client("backend").List()
 	if err != nil || len(ks) != 1 || ks[0].Comment != "work" {

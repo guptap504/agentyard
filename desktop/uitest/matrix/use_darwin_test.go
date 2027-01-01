@@ -33,7 +33,7 @@ func usesOf(pids []int) (map[int]use, error) {
 		pid, _ := strconv.Atoi(f[0])
 		rss, _ := strconv.ParseFloat(f[1], 64)
 		cpu := 0.0
-		for _, x := range strings.Split(f[2], ":") {
+		for x := range strings.SplitSeq(f[2], ":") {
 			v, _ := strconv.ParseFloat(x, 64)
 			cpu = cpu*60 + v
 		}

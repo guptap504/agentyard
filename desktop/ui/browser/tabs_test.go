@@ -1069,7 +1069,7 @@ func TestQuestions(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 	// No more, but for what matters.
-	a = e.Ask(app.PageQuestion{Kind: "confirm", From: "e.com", Text: "Again?"})
+	e.Ask(app.PageQuestion{Kind: "confirm", From: "e.com", Text: "Again?"})
 	r.Settle()
 	r.Click("No more questions from this page")
 	r.Click("Cancel")

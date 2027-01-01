@@ -25,28 +25,28 @@ func (s *Scene) Shapes() []Shape {
 }
 
 func shapeOf(s *Scene, e Element) Shape {
-	sh := Shape{ID: e.ID(), Type: e.Type(), X: ptr(round(e.num("x"))), Y: ptr(round(e.num("y")))}
+	sh := Shape{ID: e.ID(), Type: e.Type(), X: new(round(e.num("x"))), Y: new(round(e.num("y")))}
 	if e.Type() != "arrow" && e.Type() != "line" {
-		sh.W, sh.H = ptr(round(e.num("width"))), ptr(round(e.num("height")))
+		sh.W, sh.H = new(round(e.num("width"))), new(round(e.num("height")))
 	}
 	switch e.Type() {
 	case "text":
-		sh.Text = ptr(e.str("text"))
+		sh.Text = new(e.str("text"))
 		sh.W, sh.H = nil, nil
 	case "frame", "magicframe":
 		if n := e.str("name"); n != "" {
-			sh.Text = ptr(n)
+			sh.Text = new(n)
 		}
 	default:
 		if l := labelOf(s, e); l != "" {
-			sh.Text = ptr(l)
+			sh.Text = new(l)
 		}
 	}
 	if b, _ := e["startBinding"].(map[string]any); b != nil {
-		sh.From = ptr(fmt.Sprint(b["elementId"]))
+		sh.From = new(fmt.Sprint(b["elementId"]))
 	}
 	if b, _ := e["endBinding"].(map[string]any); b != nil {
-		sh.To = ptr(fmt.Sprint(b["elementId"]))
+		sh.To = new(fmt.Sprint(b["elementId"]))
 	}
 	if (e.Type() == "arrow" || e.Type() == "line") && (sh.From == nil || sh.To == nil) {
 		for _, p := range points(e) {
@@ -54,29 +54,29 @@ func shapeOf(s *Scene, e Element) Shape {
 		}
 	}
 	if c := e.str("backgroundColor"); c != "" && c != "transparent" {
-		sh.Fill = ptr(c)
+		sh.Fill = new(c)
 	}
 	if c := e.str("strokeColor"); c != "" && c != "#1e1e1e" {
-		sh.Stroke = ptr(c)
+		sh.Stroke = new(c)
 	}
 	if st := e.str("strokeStyle"); st != "" && st != "solid" {
-		sh.Style = ptr(st)
+		sh.Style = new(st)
 	}
 	if f := e.str("frameId"); f != "" {
-		sh.Frame = ptr(f)
+		sh.Frame = new(f)
 	}
 	if l := e.str("link"); l != "" {
-		sh.Link = ptr(l)
+		sh.Link = new(l)
 	}
 	if e.Type() == "arrow" {
 		st, en := e.str("startArrowhead") != "", e.str("endArrowhead") != ""
 		switch {
 		case st && en:
-			sh.Head = ptr("both")
+			sh.Head = new("both")
 		case st:
-			sh.Head = ptr("start")
+			sh.Head = new("start")
 		case !en:
-			sh.Head = ptr("none")
+			sh.Head = new("none")
 		}
 	}
 	return sh

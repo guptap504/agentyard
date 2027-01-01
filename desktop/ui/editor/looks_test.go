@@ -2,6 +2,7 @@ package editor_test
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"strconv"
@@ -383,9 +384,7 @@ func TestMinimapHands(t *testing.T) {
 			rnd := rand.New(rand.NewPCG(seed, 11))
 			r := open(t, uitest.Options{StateDir: t.TempDir(), Before: func(r *uitest.Rig) {
 				r.Daemon.Update(func(m *coretest.Mesh) {
-					for n, text := range files {
-						m.Files["web"][n] = text
-					}
+					maps.Copy(m.Files["web"], files)
 				})
 			}}, names...)
 			pick(r, "Minimap")

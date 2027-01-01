@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,8 +197,7 @@ func probeGVisor(ctx context.Context, o Options, g *GVisor) error {
 	}
 	out, err := o.Run(ctx, g.Runsc, "--root", root, "--rootless", "--ignore-cgroups", "--network=none", "do", "true")
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			out = append(append(out, '\n'), ee.Stderr...) // runsc says why on stderr
 		}
 		if msg := runscError(string(out)); msg != "" {
@@ -215,8 +215,8 @@ var glogPrefix = regexp.MustCompile(`^[IWEF]\d{4} [\d:.]+\s+\d+ \S+:\d+\] `)
 // the last that says anything, without its log prefix, kept short.
 func runscError(out string) string {
 	lines := strings.Split(out, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		l := strings.TrimSpace(glogPrefix.ReplaceAllString(strings.TrimSpace(lines[i]), ""))
+	for _, line := range slices.Backward(lines) {
+		l := strings.TrimSpace(glogPrefix.ReplaceAllString(strings.TrimSpace(line), ""))
 		if l == "" || strings.HasPrefix(l, "exit status ") {
 			continue
 		}

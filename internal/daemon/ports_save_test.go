@@ -51,8 +51,7 @@ func TestClosedForwardStaysForgotten(t *testing.T) {
 		m.wanted[k] = 5173
 		m.mu.Unlock()
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() { defer wg.Done(); m.save() }() // the reopened forward's
+		wg.Go(func() { ; m.save() }) // the reopened forward's
 		m.mu.Lock()
 		delete(m.wanted, k)
 		m.mu.Unlock()

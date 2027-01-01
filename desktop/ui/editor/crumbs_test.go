@@ -2,6 +2,7 @@ package editor_test
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 	"testing"
@@ -15,9 +16,7 @@ import (
 func with(files map[string]string) func(*uitest.Rig) {
 	return func(r *uitest.Rig) {
 		r.Daemon.Update(func(m *coretest.Mesh) {
-			for p, text := range files {
-				m.Files["web"][p] = text
-			}
+			maps.Copy(m.Files["web"], files)
 		})
 	}
 }

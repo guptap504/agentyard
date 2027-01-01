@@ -2,7 +2,6 @@ package guest
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -19,8 +18,7 @@ func TestMCPRefusesServerDiscover(t *testing.T) {
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	s := NewMCPServer(&bridge{log: log.New(io.Discard, "", 0), hello: time.Second}, "test")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go s.Run(ctx, &mcp.IOTransport{Reader: inR, Writer: outW})
 	sc := bufio.NewScanner(outR)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)

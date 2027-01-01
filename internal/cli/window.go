@@ -91,18 +91,3 @@ func passFiltered(out io.Writer, src io.Reader) (wrote, drained chan struct{}) {
 	}()
 	return wrote, drained
 }
-
-// untilQuiet waits, once argv ended, for the rest of its output.
-func untilQuiet(wrote, drained <-chan struct{}) {
-	most := time.After(10 * drainQuiet)
-	for quiet := time.NewTimer(drainQuiet); ; quiet.Reset(drainQuiet) {
-		select {
-		case <-wrote:
-			continue
-		case <-drained:
-		case <-quiet.C:
-		case <-most:
-		}
-		return
-	}
-}

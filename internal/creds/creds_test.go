@@ -340,7 +340,7 @@ func TestRefresherSeesANewSignIn(t *testing.T) {
 	r := &Refresher{Source: src, Home: home, Store: &st, Now: func() time.Time { return now }}
 	exp := now.Add(9 * 24 * time.Hour).UnixMilli()
 	set := func(tok, from string, exp int64) {
-		l = Login{AccessToken: tok, Meta: Meta{ExpiresAt: exp, From: from}}
+		l = Login{AccessToken: tok, ExpiresAt: exp, From: from}
 	}
 	check := func(what, tok string, wantReads int) {
 		t.Helper()

@@ -212,7 +212,7 @@ func (p *mparser) subgraph(st string) error {
 		return p.errf("%s is a node and a subgraph", id)
 	}
 	p.frames[id] = len(p.m.Shapes)
-	p.m.Shapes = append(p.m.Shapes, Shape{ID: id, Type: "frame", Text: ptr(title)})
+	p.m.Shapes = append(p.m.Shapes, Shape{ID: id, Type: "frame", Text: new(title)})
 	p.stack = append(p.stack, id)
 	return nil
 }
@@ -228,7 +228,7 @@ func (p *mparser) style(st string) error {
 			return p.errf("style for %s, which isn't drawn yet", m[1])
 		}
 	}
-	for _, kv := range strings.Split(m[2], ",") {
+	for kv := range strings.SplitSeq(m[2], ",") {
 		k, v, _ := strings.Cut(strings.TrimSpace(kv), ":")
 		v = strings.TrimSpace(v)
 		if !safeColour(v) {
@@ -236,9 +236,9 @@ func (p *mparser) style(st string) error {
 		}
 		switch strings.TrimSpace(k) {
 		case "fill":
-			p.m.Shapes[i].Fill = ptr(v)
+			p.m.Shapes[i].Fill = new(v)
 		case "stroke":
-			p.m.Shapes[i].Stroke = ptr(v)
+			p.m.Shapes[i].Stroke = new(v)
 		}
 	}
 	return nil
@@ -417,31 +417,31 @@ func (p *mparser) node(rest *string) (string, error) {
 	if !seen {
 		i = len(p.m.Shapes)
 		p.nodes[id] = i
-		p.m.Shapes = append(p.m.Shapes, Shape{ID: id, Type: "rectangle", Text: ptr(id)})
+		p.m.Shapes = append(p.m.Shapes, Shape{ID: id, Type: "rectangle", Text: new(id)})
 	}
 	sh := &p.m.Shapes[i]
 	if has {
-		sh.Type, sh.Text = typ, ptr(text)
+		sh.Type, sh.Text = typ, new(text)
 	}
 	if sh.Frame == nil && len(p.stack) > 0 {
-		sh.Frame = ptr(p.stack[0])
+		sh.Frame = new(p.stack[0])
 	}
 	return id, nil
 }
 
 func (p *mparser) edge(a, b string, lk mlink) {
-	sh := Shape{ID: a + "->" + b, Type: "arrow", From: ptr(a), To: ptr(b)}
+	sh := Shape{ID: a + "->" + b, Type: "arrow", From: new(a), To: new(b)}
 	for n := 2; p.taken(sh.ID); n++ {
 		sh.ID = fmt.Sprintf("%s->%s-%d", a, b, n)
 	}
 	if lk.label != "" {
-		sh.Text = ptr(lk.label)
+		sh.Text = new(lk.label)
 	}
 	if lk.head != "end" {
-		sh.Head = ptr(lk.head)
+		sh.Head = new(lk.head)
 	}
 	if lk.style != "solid" {
-		sh.Style = ptr(lk.style)
+		sh.Style = new(lk.style)
 	}
 	p.edges = append(p.edges, sh)
 }

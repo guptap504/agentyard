@@ -273,8 +273,7 @@ func (x *instance) webLib(lib addLib, raise func(error) error) {
 				b, err = io.ReadAll(io.LimitReader(res.Body, o.most))
 			}
 			if err != nil {
-				var ue *url.Error
-				if errors.As(err, &ue) { // without the address
+				if ue, ok := errors.AsType[*url.Error](err); ok { // without the address
 					err = ue.Err
 				}
 				return nil, raise(fmt.Errorf("%s: %w", u.Host, err))

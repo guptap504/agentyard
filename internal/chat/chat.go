@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -164,9 +165,7 @@ func (s *Service) rooms() map[string]*room {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := map[string]*room{}
-	for id, r := range s.on {
-		out[id] = r
-	}
+	maps.Copy(out, s.on)
 	return out
 }
 

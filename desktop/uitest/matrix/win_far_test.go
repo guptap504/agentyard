@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -139,9 +140,7 @@ func winFarEnv(s sshSettings) []string {
 	for _, k := range []string{"SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "ProgramFiles", "ProgramFiles(x86)", "ProgramData", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "OS"} {
 		e[k] = os.Getenv(k)
 	}
-	for k, v := range s.Env {
-		e[k] = v
-	}
+	maps.Copy(e, s.Env)
 	if s.There != "" {
 		e["PATH"] = filepath.Join(filepath.Dir(s.There), "off") + ";" + e["PATH"]
 	}

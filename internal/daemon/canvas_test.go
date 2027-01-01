@@ -56,8 +56,7 @@ func TestCanvasThroughTheDaemon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	go control.Serve(ctx, ln, d)
 	c, err := control.Dial(ctx, sock)
 	if err != nil {

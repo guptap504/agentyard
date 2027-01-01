@@ -150,7 +150,7 @@ func TestTabsForgottenOnRemove(t *testing.T) {
 // still there, and a tab that ran a program says what ran.
 func TestTabsReopenedUnisolated(t *testing.T) {
 	h := newHarness(t, withStore(), withHost())
-	be := h.up("backend")
+	h.up("backend")
 	sub := filepath.Join(h.root, "backend", "web")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestTabsReopenedUnisolated(t *testing.T) {
 	h.rex.CloseByUser(sh.Block.ID) // gone with the session, not closed while it ran
 	h.rex.CloseByUser(top.Block.ID)
 	h.advance(time.Second)
-	be = h.up("backend")
+	be := h.up("backend")
 	var ws []driver.Window
 	for range 200 {
 		if ws = windowsOf(t, h, be.session); len(ws) == 3 {

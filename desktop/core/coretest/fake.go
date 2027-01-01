@@ -766,7 +766,7 @@ func (m *Mesh) connectors() []connectors.Info {
 			x.Connector = *c
 			x.Signed = x.Signed || c.Sign.Kind == connectors.SignNone
 			if c.Chat != "" && x.Talk == nil {
-				x.Talk = &connectors.TalkInfo{Talk: connectors.Talk{Act: true, Tell: true, Screen: true, Topics: true}}
+				x.Talk = &connectors.TalkInfo{Act: true, Tell: true, Screen: true, Topics: true}
 			}
 			if c.MCP != "" && x.Signed {
 				x.Tools, x.Looked = m.ServerTools, time.Now()
@@ -834,7 +834,7 @@ func (m *Mesh) makeConnector(plugin, called string) (id string, err error) {
 	for n := 2; slices.ContainsFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == id }); n++ {
 		id = fmt.Sprintf("%s-%d", plugin, n)
 	}
-	m.Connectors = append(slices.Clone(m.Connectors), connectors.Info{ID: id, Called: called, Connector: connectors.Connector{Name: plugin}})
+	m.Connectors = append(slices.Clone(m.Connectors), connectors.Info{ID: id, Called: called, Name: plugin})
 	return id, nil
 }
 
@@ -1038,7 +1038,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		if err != nil || u.Scheme != "https" {
 			return a, errors.New("it has to be an https:// address, or one on this computer")
 		}
-		name := strings.Split(strings.TrimPrefix(u.Hostname(), "mcp."), ".")[0]
+		name, _, _ := strings.Cut(strings.TrimPrefix(u.Hostname(), "mcp."), ".")
 		sign := fmt.Sprintf(`oauth { authorize = "https://%[1]s/authorize", token = "https://%[1]s/token", register = "https://%[1]s/register", scopes = { "read", "write" } }`, u.Host)
 		if p.How != "" {
 			sign = "key {}"

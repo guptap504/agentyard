@@ -461,8 +461,7 @@ func (x *run) request(method string, args []rt.Value) ([]rt.Value, error) {
 		if x.ctx.Err() != nil {
 			err = errors.New("it took too long")
 		}
-		var ue *url.Error
-		if errors.As(err, &ue) {
+		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // without the address, which may have a key in its query
 		}
 		x.note(Request{Method: method, Address: at, Error: err.Error()}, began, nil)

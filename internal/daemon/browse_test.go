@@ -46,8 +46,7 @@ func TestBrowseInTheApp(t *testing.T) {
 	if err := os.WriteFile(config.MeshFile(state), yaml, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 	hub := &progress.Hub{}
 	d := &Daemon{ctx: ctx, hub: hub, o: Options{Dir: state, UserHome: "/home/me"}, quit: func() {}, started: time.Now().Add(-appBack), log: slog.New(slog.DiscardHandler)}
 	d.Broker, err = broker.New(broker.Config{Dir: state, Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: tpl, Harness: &fake.Harness{}, Progress: hub, Browse: d.doBrowse})

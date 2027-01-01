@@ -274,7 +274,7 @@ func mergeKeys(cur, ours map[string]json.RawMessage, deep bool) {
 // harness may write in its JSON).
 func stripLineComments(b []byte) []byte {
 	var out [][]byte
-	for _, l := range bytes.Split(b, []byte("\n")) {
+	for l := range bytes.SplitSeq(b, []byte("\n")) {
 		if !bytes.HasPrefix(bytes.TrimSpace(l), []byte("//")) {
 			out = append(out, l)
 		}

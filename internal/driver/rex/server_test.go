@@ -23,16 +23,15 @@ import (
 // serverRunner is a rex whose server is up or down; `server start` brings
 // it up (or fails, with failStart).
 type serverRunner struct {
-	mu              sync.Mutex
-	up, failStart   bool
-	starts, stops   [][]string
-	pid, sessions   int
-	stopConflict    bool
-	failStop        bool
-	stoppedByServer bool
-	version         string // the server's ("": 1.0.1)
-	stdin           string // the last call's
-	broken          bool   // the program itself doesn't run
+	mu            sync.Mutex
+	up, failStart bool
+	starts, stops [][]string
+	pid, sessions int
+	stopConflict  bool
+	failStop      bool
+	version       string // the server's ("": 1.0.1)
+	stdin         string // the last call's
+	broken        bool   // the program itself doesn't run
 }
 
 func (r *serverRunner) Run(_ context.Context, args []string, stdin []byte) ([]byte, error) {

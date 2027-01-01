@@ -246,8 +246,7 @@ func (x *canvas) handler() http.Handler {
 			Files    map[string]json.RawMessage `json:"files"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&q); err != nil {
-			var big *http.MaxBytesError
-			if errors.As(err, &big) {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				err = errors.New("the drawing is too large to save: take out a picture")
 			}
 			x.answer(w, control.CanvasScene{}, err)

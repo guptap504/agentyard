@@ -36,8 +36,6 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-func ptr[T any](v T) *T { return &v }
-
 // hostile is text from agents, files and people that has broken programs.
 var hostile = []string{
 	"",
@@ -140,9 +138,9 @@ var meshes = map[string]func() *coretest.Mesh{
 		h := func(i int) string { return hostile[i%len(hostile)] }
 		for i := range m.Snap.Cards {
 			c := &m.Snap.Cards[i]
-			c.Description, c.Model, c.StateReason, c.StartError = ptr(h(3+i)), ptr(h(5+i)), ptr(h(7+i)), h(9+i)
+			c.Description, c.Model, c.StateReason, c.StartError = new(h(3+i)), new(h(5+i)), new(h(7+i)), h(9+i)
 			c.Changes, c.NewVM = []string{h(4 + i), h(10 + i)}, h(3)
-			c.Stale = ptr(true)
+			c.Stale = new(true)
 		}
 		for i := range hostile {
 			t := m.Snap.Tasks[i%len(m.Snap.Tasks)]
@@ -189,7 +187,7 @@ var meshes = map[string]func() *coretest.Mesh{
 			c := &m.Snap.Cards[i]
 			m.Needs[c.Address] = need(c.Address, i)
 			if n := i % 5; n < len(reasons) {
-				c.StateReason, c.StartError = ptr(string(reasons[n])), ""
+				c.StateReason, c.StartError = new(string(reasons[n])), ""
 				if c.State = state.Blocked; n < 2 {
 					c.State, c.StartError = state.Error, m.Needs[c.Address].Title()+". Looked in: "+hostile[3+i%3]
 				}
@@ -213,9 +211,7 @@ var meshes = map[string]func() *coretest.Mesh{
 local no = function() end
 chat { open = no, send = no, edit = no, poll = no }
 tool { name = "send", about = "Sends", run = function() return "" end }`}
-		for k, v := range m.ConnectorTexts {
-			texts[k] = v
-		}
+		maps.Copy(texts, m.ConnectorTexts)
 		c, err := connectors.Load(context.Background(), texts["telegram"])
 		if err != nil {
 			panic(err)
@@ -242,7 +238,7 @@ tool { name = "send", about = "Sends", run = function() return "" end }`}
 		m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, "ssh: connect to host devbox.example.com port 22: Operation timed out"
 		for i := range m.Snap.Cards {
 			if c := &m.Snap.Cards[i]; c.Host != nil {
-				c.State, c.StateReason = state.Unknown, ptr("link_down")
+				c.State, c.StateReason = state.Unknown, new("link_down")
 			}
 		}
 		return m
@@ -409,7 +405,7 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		c := card()
 		c.State, c.StateReason, c.StartError = states[r.IntN(len(states))], nil, ""
 		if r.IntN(2) == 0 {
-			c.StateReason, c.StartError = ptr(text()), text()
+			c.StateReason, c.StartError = new(text()), text()
 		}
 	case 4:
 		if n := len(m.Snap.Cards); n > 0 {
@@ -424,10 +420,10 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		}
 	case 6:
 		c := card()
-		c.Description, c.Model = ptr(text()), ptr(text())
+		c.Description, c.Model = new(text()), new(text())
 	case 7:
 		c := card()
-		c.Stale, c.Changes, c.NewVM = ptr(r.IntN(2) == 0), []string{text(), text()}, text()
+		c.Stale, c.Changes, c.NewVM = new(r.IntN(2) == 0), []string{text(), text()}, text()
 	case 8, 9:
 		t := wire.Task{TaskID: fmt.Sprintf("t-%d", 500+r.IntN(500)), Status: []string{"submitted", "working", "completed", "failed", "canceled", "input-required"}[r.IntN(6)],
 			Held: []string{"", "accept", "approval", "deferred", "paused"}[r.IntN(5)], From: "lead", To: card().Address, Message: text(), Summary: text(), Error: text(), Created: time.Now().UTC().Format(time.RFC3339), Trace: "tr-9"}
@@ -518,7 +514,7 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		}
 	case 26:
 		c := card()
-		c.StateReason, c.OwnLogin = ptr(string([]state.Reason{state.ReasonNoLogin, state.ReasonLoginRefused, state.ReasonSignIn}[r.IntN(3)])), r.IntN(2) == 0
+		c.StateReason, c.OwnLogin = new(string([]state.Reason{state.ReasonNoLogin, state.ReasonLoginRefused, state.ReasonSignIn}[r.IntN(3)])), r.IntN(2) == 0
 		c.State = []state.State{state.Error, state.Blocked}[r.IntN(2)]
 	}
 }
@@ -565,8 +561,8 @@ func (p *probe) take() []string {
 	return f
 }
 func (p *probe) end() {
-	for i := len(p.clean) - 1; i >= 0; i-- {
-		p.clean[i]()
+	for _, v := range slices.Backward(p.clean) {
+		v()
 	}
 	p.clean = nil
 }

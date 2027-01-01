@@ -467,9 +467,7 @@ func (w *world) nothingRuns() {
 func (w *world) logins(names ...string) {
 	w.t.Helper()
 	vars := map[string]string{}
-	for k, v := range w.trust() {
-		vars[k] = v
-	}
+	maps.Copy(vars, w.trust())
 	for _, h := range harness.Names() {
 		there := slices.Contains(names, h)
 		if err := putLogin(w.in("h"), h, w.about[h].Key, there); err != nil {

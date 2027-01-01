@@ -489,8 +489,7 @@ func (t *try) all() error {
 		func() error {
 			if err := steps(t.with(t.Working), t.kept(b, "one"), t.stop(b), t.start(b), t.kept(b, "one"), t.use(b), t.stop(b),
 				t.start(a), t.kept(a, "one two three"), t.stop(a)); err != nil {
-				var c *check
-				if errors.As(err, &c) {
+				if c, ok := errors.AsType[*check](err); ok {
 					return &check{"the smolvm before it can take over again", c.what + ": " + c.why}
 				}
 				return err

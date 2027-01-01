@@ -24,7 +24,7 @@ func put(j windows.Handle, cmd *exec.Cmd) {
 		return
 	}
 	if h, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid)); err == nil {
-		windows.AssignProcessToJobObject(j, h)
+		_ = windows.AssignProcessToJobObject(j, h) // as without jobs: it may outlive us
 		windows.CloseHandle(h)
 	}
 }

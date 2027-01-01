@@ -247,24 +247,6 @@ func (w *world) clear() {
 	}
 }
 
-// answer has the next native question answered with its button n.
-func (w *world) answer(n int) error {
-	at := w.in("t", "answer")
-	if err := os.WriteFile(at, fmt.Append(nil, n), 0o600); err != nil {
-		return err
-	}
-	return w.until(5*time.Second, "the answer being read", func() (bool, string) {
-		_, err := os.Stat(at)
-		return os.IsNotExist(err), "the app doesn't take it"
-	})
-}
-
-// asked is every native question so far.
-func (w *world) asked() string {
-	b, _ := os.ReadFile(w.in("t", "answer.log"))
-	return string(b)
-}
-
 var isWindows = runtime.GOOS == "windows"
 
 // near is the first text that starts with start inside n or just after it.

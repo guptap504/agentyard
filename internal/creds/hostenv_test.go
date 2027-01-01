@@ -133,7 +133,7 @@ func TestOwnOnUsesFindUnlessEnvFile(t *testing.T) {
 	var saw harness.HostEnv
 	h := findHost(func(_ context.Context, he harness.HostEnv) (harness.Login, error) {
 		saw = he
-		return harness.Login{AccessToken: "sk-fake-key-0123456789", LoginMeta: harness.LoginMeta{Kind: harness.KindAPIKey, From: "FAKE_API_KEY in your login shell", Env: "FAKE_API_KEY"}}, nil
+		return harness.Login{AccessToken: "sk-fake-key-0123456789", Kind: harness.KindAPIKey, From: "FAKE_API_KEY in your login shell", Env: "FAKE_API_KEY"}, nil
 	})
 	host := &Host{OS: "linux", HomeDir: t.TempDir()}
 	l, err := OwnOn(h, func(string) string { return "" }, nil, host).Login(context.Background())
@@ -163,7 +163,7 @@ func TestStaticKeyReReadAndActivitySaysWhere(t *testing.T) {
 	key := "sk-fake-key-AAAAAAAAAAAA"
 	from := "FAKE_API_KEY in your login shell"
 	src := SourceFunc(func(context.Context) (Login, error) {
-		return Login{AccessToken: key, Meta: Meta{Kind: harness.KindAPIKey, From: from, Env: "FAKE_API_KEY"}}, nil
+		return Login{AccessToken: key, Kind: harness.KindAPIKey, From: from, Env: "FAKE_API_KEY"}, nil
 	})
 	st := Store{Harness: "fake", Token: filepath.Join(home, "secrets", "fake-token"), Meta: filepath.Join(home, "secrets", "fake-token.meta.json")}
 	r := &Refresher{Source: src, Store: &st}
@@ -182,7 +182,7 @@ func TestStaticKeyReReadAndActivitySaysWhere(t *testing.T) {
 	}
 	// A sign-in made since replaces it, and the kind follows.
 	src2 := SourceFunc(func(context.Context) (Login, error) {
-		return Login{AccessToken: "fake-oauth-access-0123", Meta: Meta{ExpiresAt: time.Now().Add(8 * time.Hour).UnixMilli(), From: "the Keychain"}}, nil
+		return Login{AccessToken: "fake-oauth-access-0123", ExpiresAt: time.Now().Add(8 * time.Hour).UnixMilli(), From: "the Keychain"}, nil
 	})
 	r.Source = src2
 	s, _ = r.Check(context.Background())
@@ -204,7 +204,7 @@ func TestStartTakesTheLoginTheHostHasNow(t *testing.T) {
 	tok, exp := "fake-oauth-old-0123", time.Now().Add(8*time.Hour)
 	var fail error
 	src := SourceFunc(func(context.Context) (Login, error) {
-		return Login{AccessToken: tok, Meta: Meta{ExpiresAt: exp.UnixMilli(), From: "a file"}}, fail
+		return Login{AccessToken: tok, ExpiresAt: exp.UnixMilli(), From: "a file"}, fail
 	})
 	st := Store{Harness: "fake", Token: filepath.Join(home, "secrets", "fake-token"), Meta: filepath.Join(home, "secrets", "fake-token.meta.json")}
 	check := func(reread bool, want string) {
@@ -235,7 +235,7 @@ func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 	ctx := progress.With(context.Background(), rep)
 	home := t.TempDir()
 	pr := &Projector{Home: home, Sources: map[string]Source{"claude": SourceFunc(func(context.Context) (Login, error) {
-		return Login{AccessToken: "sk-ant-api03-FAKEKEY-0123456789", Meta: Meta{Kind: harness.KindAPIKey, From: "ANTHROPIC_API_KEY in your login shell"}}, nil
+		return Login{AccessToken: "sk-ant-api03-FAKEKEY-0123456789", Kind: harness.KindAPIKey, From: "ANTHROPIC_API_KEY in your login shell"}, nil
 	})}}
 	l, err := pr.reuse(ctx, "claude", spec.Credential{File: StoreOf(home, script("claude")).Token, Hosts: []string{"api.anthropic.com"}})
 	if err != nil {

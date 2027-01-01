@@ -2,6 +2,7 @@ package shell
 
 import (
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -85,17 +86,17 @@ func (h *Host) Ready(a *app.App, sh *Shell) {
 		dock()
 		last := ""
 		app.On(a, func(e core.SnapshotChanged) {
-			key := ""
+			var key strings.Builder
 			for _, x := range app.NeedYou(e.Snapshot) {
-				key += x.Address + "\x00" + x.Attention + "\x00"
+				key.WriteString(x.Address + "\x00" + x.Attention + "\x00")
 			}
 			for _, x := range app.Listed(e.Snapshot) {
 				if x.Running {
-					key += x.Address + "\x00"
+					key.WriteString(x.Address + "\x00")
 				}
 			}
-			if key != last {
-				last = key
+			if key.String() != last {
+				last = key.String()
 				dock()
 			}
 		})

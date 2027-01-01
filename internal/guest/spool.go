@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,8 +74,8 @@ func spoolLate(path string, line []byte) error {
 // one tick would otherwise be ordered by the random part of their names.
 func lateStamp(dir string, now int64) int64 {
 	ents, _ := os.ReadDir(dir) // by name: the newest last
-	for i := len(ents) - 1; i >= 0; i-- {
-		name := ents[i].Name()
+	for _, ent := range slices.Backward(ents) {
+		name := ent.Name()
 		if !strings.HasSuffix(name, ".jsonl") || len(name) < 20 {
 			continue
 		}

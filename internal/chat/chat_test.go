@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -248,9 +249,7 @@ func (y *yard) Live(context.Context) (map[string]registry.Live, error) {
 	y.mu.Lock()
 	defer y.mu.Unlock()
 	out := map[string]registry.Live{}
-	for a, l := range y.live {
-		out[a] = l
-	}
+	maps.Copy(out, y.live)
 	return out, nil
 }
 

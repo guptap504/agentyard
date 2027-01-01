@@ -24,7 +24,7 @@ func TestVarsMatchGit(t *testing.T) {
 	if err != nil {
 		t.Skip("no git:", err)
 	}
-	for _, v := range strings.Fields(string(out)) {
+	for v := range strings.FieldsSeq(string(out)) {
 		if !localVar(v) {
 			t.Errorf("git %s points at a repository and isn't in Vars", v)
 		}

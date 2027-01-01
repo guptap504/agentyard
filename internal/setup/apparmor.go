@@ -172,7 +172,7 @@ func appArmorVars(dir string) map[string][]string {
 		if err != nil {
 			return nil
 		}
-		for _, line := range strings.Split(string(b), "\n") {
+		for line := range strings.SplitSeq(string(b), "\n") {
 			m := varDefRe.FindStringSubmatch(strings.TrimSpace(line))
 			if m == nil {
 				continue

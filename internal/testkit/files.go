@@ -3,6 +3,7 @@ package testkit
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,6 +13,21 @@ import (
 
 	"github.com/guptap504/agentyard/internal/sys"
 )
+
+// ReadJSON reads the JSON object in the file at path. (The plugins' tests, in
+// agentyard-harnesses, use it.)
+func ReadJSON(t testing.TB, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v map[string]any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatalf("%s: %v", path, err)
+	}
+	return v
+}
 
 // CopyProgram copies the file at from to to, which can then be run.
 func CopyProgram(t testing.TB, from, to string) {
@@ -40,10 +56,11 @@ func FileSHA256(path string) (string, error) {
 }
 
 // Git runs git in dir as the committer "t" and returns what it printed,
-// trimmed. A git that fails fails the test.
+// trimmed. A git that fails fails the test. It tidies nothing up: git does
+// that in the background, in a folder that's being copied or deleted by then.
 func Git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
-	cmd := sys.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := sys.Command("git", append([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
 	var errb strings.Builder
 	cmd.Stderr = &errb // apart: an older git's hints aren't what it answers

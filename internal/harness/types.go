@@ -121,6 +121,32 @@ type Check struct {
 	// home, by path, once they trust the folder project: what it asks once
 	// of a new user isn't a fault.
 	Seed func(project string) map[string]string
+	// The stand-in (mockmodel/front) plays the harness's Auth.SwapHosts, and
+	// Hosts: what else it asks, where one that starts with a dot is every
+	// name under it. Models are those it offers there.
+	Hosts, Models []string
+	// Args go with every tool call the stand-in's model makes, for a harness
+	// whose models always give them.
+	Args map[string]string
+	// Answer is what its service says to a request on one of those hosts that
+	// isn't a question to a model (nil: nothing of its own).
+	Answer func(q CheckRequest) *CheckAnswer
+}
+
+// CheckRequest is a request to the stand-in, with no login in it: Signed says
+// whether it came with one that's good there. Headers are by their names in
+// small letters.
+type CheckRequest struct {
+	Method, Host, Path string
+	Signed             bool
+	Headers            map[string]string
+}
+
+// CheckAnswer is an answer of the stand-in's, JSON unless Headers say another.
+type CheckAnswer struct {
+	Status  int // 0: 200
+	Body    string
+	Headers map[string]string
 }
 
 // PermissionText is what each permission mode means for one harness, a

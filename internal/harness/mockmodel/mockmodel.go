@@ -5,17 +5,12 @@
 //
 // It speaks, streaming where the harness streams:
 //   - Anthropic Messages: POST …/v1/messages (SSE or JSON), …/v1/messages/count_tokens.
-//     Claude Code: ANTHROPIC_BASE_URL=URL(). opencode: providers.anthropic.settings.baseURL=URL()+"/v1".
-//     pi: models.json providers.anthropic.baseUrl=URL().
 //   - OpenAI Responses: POST …/v1/responses (SSE or JSON). A WebSocket upgrade on
-//     the same path gets 426 Upgrade Required, which makes Codex switch to HTTPS at
-//     once, unless Script.WebSocket is set, in which case the socket is served.
-//     Codex: a [model_providers.x] entry with base_url=URL()+"/v1" and env_key.
+//     the same path gets 426 Upgrade Required, which makes its client switch to HTTPS
+//     at once, unless Script.WebSocket is set, in which case the socket is served.
 //   - OpenAI Chat Completions: POST …/v1/chat/completions (SSE or JSON).
-//     Copilot: COPILOT_PROVIDER_BASE_URL=URL()+"/v1". opencode and pi: an
-//     OpenAI-compatible provider with that base URL.
 //   - Gemini: POST …/v1beta/models/{m}:generateContent, :streamGenerateContent
-//     (with or without alt=sse) and :countTokens. agy: GOOGLE_GEMINI_BASE_URL=URL().
+//     (with or without alt=sse) and :countTokens.
 //   - GET …/models and …/models/{id}, in the OpenAI/Anthropic shape, or the
 //     Gemini shape under /v1beta or with a Gemini key.
 //
@@ -29,10 +24,10 @@
 // calls don't put the script out of step. A tool call names a tool loosely: it
 // resolves to the declared tool with that exact name, else the first whose name
 // ends with it, else the first that contains it, so "a2a_send_task" finds
-// mcp__agentyard__a2a_send_task (Claude), agentyard_a2a_send_task (opencode) or
-// slow_echo in Codex's mcp__agentyard namespace. A tool that isn't declared,
-// in a request that has Claude Code's ToolSearch, is searched for first; in
-// one that has Codex's exec, a script calls it.
+// mcp__agentyard__a2a_send_task, agentyard_a2a_send_task, or a2a_send_task in a
+// namespace mcp__agentyard. A tool that isn't declared, in a request that has a
+// tool to search for them (ToolSearch, tool_search), is searched for first; in
+// one that has an exec that runs JavaScript, a script calls it.
 //
 // Every request is logged (Requests, Wait) with its credential redacted to its
 // first 8 characters; Auth.Is checks the full value without storing it.
@@ -205,7 +200,7 @@ type Server struct {
 	done   chan struct{}
 	once   sync.Once
 	seq    atomic.Int64
-	run    string // in its ids: Claude drops a call whose id its continued conversation has already
+	run    string // in its ids: a harness may drop a call whose id its continued conversation has already
 
 	mu      sync.Mutex
 	used    []bool
@@ -630,7 +625,7 @@ func (c *conv) find(name string) *tool {
 	return nil
 }
 
-// inScript is the script with which a model that has Codex's exec (it runs
+// inScript is the script with which a model that has an exec (it runs
 // JavaScript) calls the tool whose name ends with name: MCP servers' tools
 // are declared to it only there. As a JSON string.
 func inScript(name, args string) string {
@@ -704,7 +699,7 @@ func (s *Server) pick(c *conv, rec *Request) plan {
 					s.mu.Unlock()
 				}
 			} else if find := c.find("tool_search"); find != nil && find.kind == "tool_search" && !slices.ContainsFunc(c.toolResults(), func(r ToolResult) bool { return r.Name == "tool_search" }) {
-				tl, t.Args = *find, `{"query":"`+t.Tool+`","limit":4}` // Codex's
+				tl, t.Args = *find, `{"query":"`+t.Tool+`","limit":4}`
 				if idx >= 0 {
 					s.mu.Lock()
 					s.used[idx] = false

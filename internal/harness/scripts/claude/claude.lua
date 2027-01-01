@@ -1039,7 +1039,12 @@ harness {
     model_hint = "sonnet",
     newest = newest,
     check = {
-      key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "claude-sonnet-5-5",
+      key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "claude-sonnet-5-5", models = { "claude-sonnet-4-5" },
+      hosts = { "platform.claude.com", "console.anthropic.com", "claude.ai" }, -- where a refused sign-in is renewed
+      answer = function(q)
+        if text.ends(q.path, "/hello") then return { body = [[{"message":"hello"}]] } end -- its look at the network
+        if q.signed and text.contains(q.path, "/event_logging/") then return { body = "{}" } end
+      end,
       -- The ~/.claude.json of somebody who has used it before and trusts the
       -- project (which it names with / on Windows too).
       seed = function(project)

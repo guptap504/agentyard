@@ -913,7 +913,11 @@ harness {
       end,
     },
     newest = newest,
-    check = { key = "AIzaMadeUpForTheCheck000000000000000000" },
+    check = {
+      key = "AIzaMadeUpForTheCheck000000000000000000", models = { "gemini-3-pro" },
+      hosts = { "oauth2.googleapis.com" }, -- renews a refused sign-in
+      args = { toolSummary = "mock" }, -- agy has its models give this with every call, and wants it
+    },
     isolations = { "vm", "gvisor", "devcontainer", "none" },
     host_os = { "darwin", "linux", "windows" },
     permissions = {

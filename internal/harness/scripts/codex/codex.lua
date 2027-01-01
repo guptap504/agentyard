@@ -934,7 +934,18 @@ harness {
     models = { { id = "", label = "Default", detail = "the Codex CLI's own default for your plan" } },
     list_models = { args = { "debug", "models" }, parse = parse_models },
     newest = newest,
-    check = { key = "sk-proj-made-up-for-the-check-0000000000000000000000", model = "gpt-5.5" },
+    check = {
+      key = "sk-proj-made-up-for-the-check-0000000000000000000000", model = "gpt-5.5", models = { "gpt-5.5" },
+      hosts = { SIGN_IN }, -- renews a refused sign-in
+      answer = function(q)
+        if not q.signed or not text.ends(q.path, "/wham/accounts/check") then return nil end
+        local id = first(q.headers["chatgpt-account-id"], "11111111-2222-3333-4444-555555555555")
+        return { body = json.encode {
+          accounts = { { id = id, plan_type = "plus", structure = "personal", workspace_backend_origin = "NO_CONSTRAINT", account_routing_override = "NO_CONSTRAINT" } },
+          account_ordering = { id }, default_account_id = id,
+        } }
+      end,
+    },
     isolations = { "vm", "gvisor", "devcontainer", "none" },
     host_os = { "darwin", "linux", "windows" },
     permissions = {

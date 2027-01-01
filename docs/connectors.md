@@ -106,11 +106,12 @@ It comes first, once.
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
 | `mcp` | The address of an MCP server, whose tools it then has ([above](#an-mcp-server-instead)). It needs `api = 2`. |
-| `api` | What it needs of agentyard. `2` for `mcp` and `register`; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
+| `api` | What it needs of agentyard. `2` for `mcp` and `register`, `3` for `path` in `key`; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
 
 | Sign-in | |
 |---|---|
 | `key { header, prefix }` | The user pastes a key. It's sent as `Authorization: Bearer …`, or in `header`, after `prefix`. |
+| `key { path }` | For a service that wants the key in the address, such as Telegram: `key { path = "/bot{key}" }`. agentyard puts it before the path of each request, so the script calls `https://api.telegram.org/sendMessage`, without the key. It needs `api = 3`. |
 | `oauth { authorize, token, scopes, params, register }` | The user signs in in the browser, with a client ID and secret of their own app at the service, whose redirect address is `http://127.0.0.1` with any port. PKCE is always used. `params` are added to the sign-in address. agentyard renews the sign-in. With `register`, an address where apps register themselves (RFC 7591), the user needs no app of their own. |
 | `google { "scope", … }` | OAuth, set up for Google |
 
@@ -145,7 +146,7 @@ Input is checked before `run`: what's required is there, each value has its type
 
 The options are `query`, `headers`, and one of `json`, `form` and `body`. Always give values in `query`, or through `url.escape`, never by joining them into an address: they're an agent's.
 
-Lua's own `string`, `table`, `math` and `utf8` are there, and `error("…")`, whose text the agent reads. There are no files, no programs, no other modules, and no `load`. A script never sees the sign-in: a header for it is refused, and if the service repeats it, it's replaced.
+Lua's own `string`, `table`, `math` and `utf8` are there, and `error("…")`, whose text the agent reads. There are no files, no programs, no other modules, and no `load`. A script never sees the sign-in: a header for it is refused, and if the service repeats it, it's replaced by `[hidden]`.
 
 ## Limits
 

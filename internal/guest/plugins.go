@@ -65,7 +65,7 @@ func pluginTools() []toolDef {
 	}
 	answer := obj(map[string]any{
 		"method":  str("GET, POST… Left out: any."),
-		"address": str("The whole address, such as https://api.example.com/items. A query in it has to be in the request too; without one, any query fits. Left out: any address."),
+		"address": str("The whole address, such as https://api.example.com/items. A query in it has to be in the request too; without one, any query fits. Leave the key out of it, also where it goes in the path. Left out: any address."),
 		"status":  map[string]any{"type": "integer", "description": "200 if left out."},
 		"headers": map[string]any{"type": "object", "description": "Such as Location for a redirect.", "additionalProperties": map[string]any{"type": "string"}},
 		"body":    str("What it answers with. JSON is written as text."),

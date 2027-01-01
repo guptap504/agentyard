@@ -207,12 +207,12 @@ func Rehearse(ctx context.Context, path, tool string, input json.RawMessage, ans
 	if err != nil {
 		return fail(err)
 	}
-	st := &stage{answers: answers, used: make([]bool, len(answers)), header: "Authorization", out: out}
+	st := &stage{answers: answers, used: make([]bool, len(answers)), header: "Authorization", sign: c.Sign, out: out}
 	var auth func(*http.Request) error
 	switch c.Sign.Kind {
 	case SignKey:
 		st.header = c.Sign.Header
-		auth = func(r *http.Request) error { r.Header.Set(c.Sign.Header, c.Sign.Prefix+standIn); return nil }
+		auth = func(r *http.Request) error { c.Sign.put(r, standIn); return nil }
 	case SignOAuth:
 		auth = func(r *http.Request) error { r.Header.Set("Authorization", "Bearer "+standIn); return nil }
 	}
@@ -240,11 +240,23 @@ type stage struct {
 	answers []Answer
 	used    []bool
 	header  string // of the sign-in
+	sign    Sign
 	out     *Rehearsal
 }
 
 func (s *stage) RoundTrip(r *http.Request) (*http.Response, error) {
-	sent := Sent{Method: r.Method, Address: clip(r.URL.String(), maxPrint), SignIn: strings.Contains(r.Header.Get(s.header), standIn), Headers: map[string]string{}}
+	sent := Sent{Method: r.Method, Address: clip(strings.ReplaceAll(r.URL.String(), standIn, hidden), maxPrint), Headers: map[string]string{}}
+	// An answer's address is the one the script gives, or the one shown.
+	asked, shown := *r, *r
+	if before := strings.Replace(s.sign.Path, keyMark, standIn, 1); before != "" && strings.HasPrefix(r.URL.Path, before) {
+		sent.SignIn = true
+		u, v := *r.URL, *r.URL
+		u.Path, u.RawPath = strings.TrimPrefix(u.Path, before), strings.TrimPrefix(u.EscapedPath(), before)
+		v.Path, v.RawPath = strings.Replace(v.Path, standIn, hidden, 1), strings.Replace(v.EscapedPath(), standIn, url.PathEscape(hidden), 1)
+		asked.URL, shown.URL = &u, &v
+	} else {
+		sent.SignIn = s.header != "" && strings.Contains(r.Header.Get(s.header), standIn)
+	}
 	for k := range r.Header {
 		if k != "User-Agent" && k != "Referer" && !strings.EqualFold(k, s.header) && (k != "Accept" || r.Header.Get(k) != "application/json") {
 			sent.Headers[k] = r.Header.Get(k)
@@ -262,7 +274,7 @@ func (s *stage) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	at := -1 // the first that wasn't used, else the last that was
 	for i, a := range s.answers {
-		if a.fits(r) {
+		if a.fits(&asked) || a.fits(&shown) {
 			if at = i; !s.used[i] {
 				break
 			}

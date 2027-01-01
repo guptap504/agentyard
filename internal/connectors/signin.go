@@ -50,7 +50,11 @@ func (h held) in() bool { return h.Key != "" || h.Tok != nil }
 
 // signedFor names where a connector's sign-in goes.
 func signedFor(c *Connector) string {
-	b, _ := json.Marshal([]any{c.Hosts, c.Sign.Kind, c.Sign.Header, c.Sign.Authorize, c.Sign.Token, c.Sign.Scopes})
+	to := []any{c.Hosts, c.Sign.Kind, c.Sign.Header, c.Sign.Authorize, c.Sign.Token, c.Sign.Scopes}
+	if c.Sign.Path != "" {
+		to = append(to, c.Sign.Path)
+	}
+	b, _ := json.Marshal(to)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
@@ -386,7 +390,7 @@ func (s *Set) sign(ctx context.Context, id, who string, c *Connector) (func(*htt
 	case !h.in():
 		return nil, nil, fmt.Errorf("the user isn't signed in to %s: they can, in agentyard, Connectors", who)
 	case h.Key != "":
-		return func(r *http.Request) error { r.Header.Set(c.Sign.Header, c.Sign.Prefix+h.Key); return nil }, []string{h.Key}, nil
+		return func(r *http.Request) error { c.Sign.put(r, h.Key); return nil }, []string{h.Key}, nil
 	}
 	if !h.Tok.Valid() {
 		client := s.client

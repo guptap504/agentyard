@@ -31,7 +31,8 @@ const (
 	// API is what a script of today can count on. It goes up when scripts can
 	// do something new, and a script that does it says so: api = 2.
 	// 2: mcp, and register in oauth { … }.
-	API = 2
+	// 3: path in key { … }.
+	API = 3
 
 	indexFormat = 1
 	indexFile   = "index.json"

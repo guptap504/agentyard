@@ -20,6 +20,7 @@ import (
 	"maps"
 	"math"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -53,9 +54,11 @@ type Connector struct {
 type Sign struct {
 	Kind string `json:"kind"` // SignNone, SignKey or SignOAuth
 
-	// A key goes in this header, after Prefix.
+	// A key goes in this header, after Prefix; or, of a service that wants it
+	// in the address, in Path, which comes before the path of each request.
 	Header string `json:"header,omitempty"`
 	Prefix string `json:"prefix,omitempty"`
+	Path   string `json:"path,omitempty"` // such as /bot{key}
 
 	// OAuth: the user's own app at the service, and what it asks for.
 	Authorize string            `json:"authorize,omitempty"`
@@ -69,6 +72,20 @@ type Sign struct {
 	// what the user left unticked is known.
 	Google bool `json:"google,omitempty"`
 }
+
+// put puts the user's key on a request.
+func (s Sign) put(r *http.Request, key string) {
+	if s.Path == "" {
+		r.Header.Set(s.Header, s.Prefix+key)
+		return
+	}
+	path, raw := r.URL.Path, r.URL.EscapedPath()
+	r.URL.Path = strings.Replace(s.Path, keyMark, key, 1) + path
+	r.URL.RawPath = strings.Replace(s.Path, keyMark, url.PathEscape(key), 1) + raw
+}
+
+// keyMark is where the key goes in Sign.Path.
+const keyMark = "{key}"
 
 // The kinds of sign-in.
 const (
@@ -109,6 +126,7 @@ const (
 var (
 	nameRE   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,30}$`)
 	headerRE = regexp.MustCompile(`^[A-Za-z0-9-]{1,60}$`)
+	pathRE   = regexp.MustCompile(`^/[A-Za-z0-9/._~-]{0,60}\{key\}([A-Za-z0-9/._~-]{0,60}[A-Za-z0-9._~-])?$`)
 	hostRE   = regexp.MustCompile(`^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*(:[0-9]{1,5})?$`)
 	types    = []string{"string", "integer", "number", "boolean", "list"}
 )
@@ -173,6 +191,19 @@ func (c *Connector) check() error {
 	switch s := c.Sign; s.Kind {
 	case SignNone:
 	case SignKey:
+		if s.Path != "" {
+			switch {
+			case c.API < 3:
+				return errors.New("sign_in: path needs api = 3")
+			case s.Header != "" || s.Prefix != "":
+				return errors.New("sign_in: a key goes in the path or in a header: leave out header and prefix")
+			case c.MCP != "":
+				return errors.New("sign_in: an MCP server takes its key in a header, not in the path")
+			case !pathRE.MatchString(s.Path):
+				return fmt.Errorf("sign_in: %q is no path: it starts with /, has {key} once and doesn't end with /, such as /bot{key}", s.Path)
+			}
+			break
+		}
 		if !headerRE.MatchString(s.Header) {
 			return fmt.Errorf("sign_in: %q is no header", s.Header)
 		}

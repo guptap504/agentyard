@@ -551,6 +551,12 @@ func (x *instance) hooks(open func(*sealed) (any, error)) *luavm.Hooks {
 			return v, nil
 		case *sealed:
 			return open(v)
+		case *rawJSON:
+			s, err := open(v.s)
+			if t, ok := s.(string); ok && err == nil {
+				return json.RawMessage(t), nil
+			}
+			return nil, err
 		}
 		return nil, errors.New("that can't leave the script")
 	}}

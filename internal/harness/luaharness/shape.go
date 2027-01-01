@@ -261,6 +261,9 @@ func both(a, b string) string {
 	case a == "" || a == fromInput && strings.HasPrefix(b, fromHome):
 		return b
 	}
+	if to, ok := beside(a, b); ok {
+		return to
+	}
 	return fromMixed
 }
 

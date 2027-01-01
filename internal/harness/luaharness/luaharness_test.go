@@ -121,11 +121,12 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			end
 			if name == "methods" then
 				for _, s in ipairs(mixed) do
-					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "text", "b" } do
+					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "variable", "text", "b" } do
 						attempt(function() return s[name](s, "x") end) attempt(function() return s[name](s, "a b cZq7") end)
 					end
 					attempt(function() return #s end) attempt(function() return s .. "" end) attempt(function() return s < "a" end) attempt(function() return s + 1 end)
 					attempt(h.env, s) attempt(h.read, s) attempt(h.item, { service = s }) attempt(getmetatable, s)
+					attempt(h.value, s) attempt(h.value, s, "Zq7") attempt(h.value, "x", s) attempt(h.renew, s)
 				end
 				return calls, out
 			end
@@ -138,7 +139,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 				end
 			end
 			return calls, out
-		end`, auth: `host = { find = function(h)
+		end`, auth: `host = { renew = { "renew-it" }, find = function(h)
 			local name = h.env("TESTER_HOME")
 			if name == "" then return nil, err.new(names()) end
 			local calls, out = try_it(h, name)
@@ -147,6 +148,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 	ask := func(name string) string {
 		h := hostenvtest.New("linux", "/home/me")
 		h.Env["TESTER_KEY"], h.Env["TESTER_HOME"] = madeUp, name
+		h.Helpers["renew-it"] = madeUp
 		h.Put(".tester/auth.json", `{"login":{"jwt":"`+madeUp+`"}}`)
 		_, err := a.Auth().Host.Find(context.Background(), h)
 		if err == nil {

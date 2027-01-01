@@ -437,6 +437,7 @@ func (x *instance) libs() {
 	x.fileLib(lib, raise)
 	x.homeLib(raise)
 	x.hostLib(raise)
+	x.settingsLib(lib, raise)
 	x.installLib(lib, str, raise)
 	if err := x.prelude(); err != nil {
 		panic("luaharness: " + err.Error())
@@ -952,7 +953,10 @@ func (x *instance) homeLib(raise func(error) error) {
 	}
 	// fits says what may be written to rel again.
 	fits := func(rel string) func(string) bool {
-		return func(from string) bool { return from == "" || from == fromInput || from == fromHome+rel }
+		return func(from string) bool {
+			to, ok := beside(from, fromHome+rel)
+			return from == "" || from == fromInput || from == fromHome+rel || ok && to == fromHome+rel
+		}
 	}
 	def("read", func(d harness.Dir, rel string, _ []rt.Value) ([]rt.Value, error) { // sealed, or nil
 		b, ok, err := d.Read(rel)

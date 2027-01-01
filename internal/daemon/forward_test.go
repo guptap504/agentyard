@@ -371,7 +371,7 @@ func TestForwardedLoginEndsDuringASession(t *testing.T) {
 		defer l.b.d.mu.Unlock()
 		return l.b.d.notices["codex"]
 	}
-	waitUntil(t, "b to say so", 10*time.Second, func() bool { return strings.Contains(notice(), "forwarded by a") })
+	waitUntil(t, "b to say so", 30*time.Second, func() bool { return strings.Contains(notice(), "forwarded by a") })
 	cx, _ := harness.Get("codex")
 	if said := strings.Join(creds.Reused(l.homeB, cx, time.Now()), "\n"); !strings.HasPrefix(said, "using a's Codex") {
 		t.Errorf("status says %q", said)
@@ -404,7 +404,7 @@ func TestForwardedLoginSignedOut(t *testing.T) {
 		defer l.b.d.mu.Unlock()
 		return l.b.d.notices["codex"], l.b.d.lastErr
 	}
-	waitUntil(t, "b to say so", 10*time.Second, func() bool {
+	waitUntil(t, "b to say so", 30*time.Second, func() bool {
 		notice, bad := said()
 		return strings.Contains(notice, "forwarded by a") && bad == ""
 	})

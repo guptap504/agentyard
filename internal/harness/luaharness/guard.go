@@ -48,7 +48,8 @@ func (d *Declared) check(name string) error {
 		}
 	}
 	for _, f := range d.Reads.Files {
-		if !strings.HasPrefix(f, "~/") && !strings.HasPrefix(f, "$") && !filepath.IsAbs(f) && !strings.Contains(f, `:\`) {
+		// A script says all systems' paths, so it's not for this one to say which are.
+		if !strings.HasPrefix(f, "~/") && !strings.HasPrefix(f, "$") && !strings.HasPrefix(f, "/") && !strings.Contains(f, `:\`) {
 			return fmt.Errorf("reads.files: %q starts with ~/, / or $", f)
 		}
 		if p := strings.Trim(strings.TrimPrefix(f, "~"), "/."); p == "" || slices.Contains(strings.Split(f, "/"), "..") {

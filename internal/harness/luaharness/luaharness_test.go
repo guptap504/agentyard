@@ -292,6 +292,13 @@ func TestAHarnessHasOnlyItsOwnLogin(t *testing.T) {
 	}
 }
 
+// A script names every system's files, and loads on each of them.
+func TestReadsOfEverySystem(t *testing.T) {
+	if err := made(t, parts{reads: `files = { "~/.tester", "/Library/Tester/all.json", "$ProgramData/Tester/all.json", "C:\\Tester\\all.json" }`}).Load(); err != nil {
+		t.Error(err)
+	}
+}
+
 // A script reads the folders it's given, and what it says it reads.
 func TestFilesItMayRead(t *testing.T) {
 	dir := t.TempDir()

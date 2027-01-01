@@ -32,6 +32,21 @@ func (v *view) near() []core.Agent {
 // may is an access as it's said after an agent's name.
 var may = map[lua.Access]string{lua.Read: "read only", lua.Ask: "asks you to change", lua.Write: "everything"}
 
+// who are the agents that may use the connector id, at most n by name.
+func (v *view) who(id string, n int) string {
+	has := v.got(id).Access
+	var who []string
+	for _, x := range v.near() {
+		if a := has[x.Address]; a != lua.None {
+			who = append(who, x.Address+" ("+may[a]+")")
+		}
+	}
+	if more := len(who) - n + 1; more > 1 {
+		who = append(who[:n-1:n-1], fmt.Sprintf("%d others", more))
+	}
+	return names(who)
+}
+
 // agents says who may use it, and has the button that changes that.
 func (v *view) agents(x core.Connector) {
 	id, title := x.ID, "Agents"
@@ -41,20 +56,10 @@ func (v *view) agents(x core.Connector) {
 	kit.Section(nil, title, "", func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Text(func() string {
-				has := v.got(id).Access
-				var who []string
-				for _, x := range v.near() {
-					if a := has[x.Address]; a != lua.None {
-						who = append(who, x.Address+" ("+may[a]+")")
-					}
+				if who := v.who(id, 4); who != "" {
+					return who
 				}
-				switch n := len(who); {
-				case n == 0:
-					return "No agent can use it yet."
-				case n > 4:
-					who = append(who[:3:3], fmt.Sprintf("%d others", n-3))
-				}
-				return names(who)
+				return "No agent can use it yet."
 			}).Style(kit.Small, kit.Grow)
 			kit.Button(kit.Outline, kit.SM, icon.Agent, "Choose agents…", func() {
 				has := map[string]lua.Access{}

@@ -819,7 +819,7 @@ func (m *Mesh) setScript(name, text string) {
 func (m *Mesh) nameTaken(id, called string) error {
 	for _, x := range m.Connectors {
 		if x.ID != id && strings.EqualFold(x.Called, called) {
-			return fmt.Errorf("you have a connector named %s already: give this one another name", x.Called)
+			return fmt.Errorf("you have an account named %s already: give this one another name", x.Called)
 		}
 	}
 	return nil
@@ -845,7 +845,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			m.Connectors = slices.Clone(m.Connectors)
 			i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == p.ID })
 			if i < 0 {
-				return errors.New("that connector isn't there any more")
+				return errors.New("that account isn't there any more")
 			}
 			fn(&m.Connectors[i])
 			return nil
@@ -959,7 +959,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 	case control.ConnectorsNew:
 		return a, f.do(ctx, "NewPlugin", p.Name, func(m *Mesh) error {
 			if _, ok := m.ConnectorTexts[p.Name]; ok {
-				return fmt.Errorf("there's a plugin named %s already", p.Name)
+				return fmt.Errorf("there's a connector named %s already", p.Name)
 			}
 			dir, err := os.MkdirTemp("", "connectors")
 			if err != nil {
@@ -1090,7 +1090,7 @@ func summaries(l []connectors.Tool) (out []connectors.ToolSummary) {
 func (m *Mesh) connectorText(name string) (a control.ConnectorsAnswer, err error) {
 	src, ok := m.ConnectorTexts[name]
 	if !ok {
-		return a, fmt.Errorf("there's no plugin %q", name)
+		return a, fmt.Errorf("there's no connector %q", name)
 	}
 	a.Text = &connectors.Script{Source: src, Path: "/home/me/.agentyard/connectors/" + name + ".lua", Origin: m.origin(name)}
 	return a, nil

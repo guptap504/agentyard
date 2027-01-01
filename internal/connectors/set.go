@@ -50,7 +50,7 @@ func Open(home string) *Set {
 
 func (s *Set) dir() string { return filepath.Join(s.home, "connectors") }
 
-func errNone(name string) error { return fmt.Errorf("there's no plugin %q", name) }
+func errNone(name string) error { return fmt.Errorf("there's no connector %q", name) }
 
 // parse is Load, once for each script.
 func (s *Set) parse(source string) (*Connector, error) {
@@ -92,10 +92,10 @@ func (s *Set) get(name string) (*Connector, error) {
 	}
 	c, err := s.parse(src)
 	if err != nil {
-		return nil, fmt.Errorf("the plugin %s can't be used: %v", name, err)
+		return nil, fmt.Errorf("the connector %s can't be used: %v", name, err)
 	}
 	if c.Name != name {
-		return nil, fmt.Errorf("the plugin in %s.lua calls itself %s", name, c.Name)
+		return nil, fmt.Errorf("the connector in %s.lua calls itself %s", name, c.Name)
 	}
 	return c, nil
 }

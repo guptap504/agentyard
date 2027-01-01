@@ -159,7 +159,7 @@ func TestProblemsOfTheFeatures(t *testing.T) {
 	if v := r.App.View.Peek(); v.Kind != app.Connectors {
 		t.Errorf("went to %+v", v)
 	}
-	if _, ok := r.AccessByRole(ui.RoleDialog, "Connector"); !ok {
+	if _, ok := r.AccessByRole(ui.RoleDialog, "Account"); !ok {
 		t.Error("it isn't open")
 	}
 }

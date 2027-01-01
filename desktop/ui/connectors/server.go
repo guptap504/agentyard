@@ -118,7 +118,7 @@ func (v *view) does(x core.Connector) {
 				for _, t := range l {
 					ui.Text(kit.Visible(t)).Style(kit.Mono, s.FontSize(12), kit.Muted)
 				}
-				ui.Text("To ask for less, edit the plugin once it's added, before you sign in.").Style(kit.Small)
+				ui.Text("To ask for less, edit the connector once it's added, before you sign in.").Style(kit.Small)
 			})
 		}
 		if x.Chat != "" {

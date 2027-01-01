@@ -110,10 +110,10 @@ func readIndex(b []byte) (list []Plugin, broken []string, err error) {
 		Plugins []json.RawMessage `json:"plugins"`
 	}
 	if err := json.Unmarshal(b, &x); err != nil || x.Format < 1 {
-		return nil, nil, errors.New("what's there is no list of plugins")
+		return nil, nil, errors.New("what's there is no list of connectors")
 	}
 	if x.Format > indexFormat {
-		return nil, nil, errors.New("the list of plugins needs a newer agentyard")
+		return nil, nil, errors.New("the list of connectors needs a newer agentyard")
 	}
 	seen := map[string]bool{}
 	for _, raw := range x.Plugins {

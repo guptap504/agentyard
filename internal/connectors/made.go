@@ -68,11 +68,11 @@ func (s *Set) made() ([]made, error) {
 		err = json.Unmarshal(b, &all)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("reading your connectors: %v", err)
+		return nil, fmt.Errorf("reading your accounts: %v", err)
 	}
 	for _, m := range all {
 		if !idRE.MatchString(m.ID) || !nameRE.MatchString(m.Plugin) {
-			return nil, fmt.Errorf("reading your connectors: %s has one that isn't right: %q", s.madeFile(), m.ID)
+			return nil, fmt.Errorf("reading your accounts: %s has one that isn't right: %q", s.madeFile(), m.ID)
 		}
 	}
 	return all, nil
@@ -105,7 +105,7 @@ func (s *Set) changeMade(fn func([]made) ([]made, error)) error {
 	return sys.WriteAtomic(s.madeFile(), append(b, '\n'), 0o600)
 }
 
-var errGone = errors.New("that connector isn't there any more")
+var errGone = errors.New("that account isn't there any more")
 
 func (s *Set) find(id string) (made, error) {
 	all, err := s.made()
@@ -124,15 +124,15 @@ func freeName(all []made, id, name string) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	switch {
 	case name == "":
-		return "", errors.New("give the connector a name")
+		return "", errors.New("give the account a name")
 	case utf8.RuneCountInString(name) > maxName:
-		return "", fmt.Errorf("a connector's name is at most %d characters", maxName)
+		return "", fmt.Errorf("an account's name is at most %d characters", maxName)
 	case !utf8.ValidString(name) || plaintext.Visible(name) != name:
-		return "", errors.New("a connector's name can't have characters that don't show")
+		return "", errors.New("an account's name can't have characters that don't show")
 	}
 	for _, m := range all {
 		if m.ID != id && strings.EqualFold(m.Name, name) {
-			return "", fmt.Errorf("you have a connector named %s already: give this one another name", m.Name)
+			return "", fmt.Errorf("you have an account named %s already: give this one another name", m.Name)
 		}
 	}
 	return name, nil

@@ -32,8 +32,6 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter is Claude Code's.
 type Adapter struct{}
 

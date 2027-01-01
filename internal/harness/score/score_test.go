@@ -24,10 +24,22 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/all"
+	"github.com/guptap504/agentyard/internal/harness/agy"
+	_ "github.com/guptap504/agentyard/internal/harness/all"
+	"github.com/guptap504/agentyard/internal/harness/claude"
+	"github.com/guptap504/agentyard/internal/harness/codex"
+	"github.com/guptap504/agentyard/internal/harness/copilot"
 	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	"github.com/guptap504/agentyard/internal/harness/opencode"
+	"github.com/guptap504/agentyard/internal/harness/pi"
 	"github.com/guptap504/agentyard/internal/harness/scripts"
 )
+
+// inGo are the adapters the scripts are compared with; nothing else runs them.
+var inGo = map[string]harness.Adapter{
+	"agy": agy.Adapter{}, "claude": claude.Adapter{}, "codex": codex.Adapter{},
+	"copilot": copilot.Adapter{}, "opencode": opencode.Adapter{}, "pi": pi.Adapter{},
+}
 
 func setting(name string, or int) int {
 	if n, err := strconv.Atoi(os.Getenv(name)); err == nil {
@@ -328,9 +340,6 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 }
 
 func TestScore(t *testing.T) {
-	if all.Scripts != "" {
-		t.Skip("the harnesses in Go aren't registered")
-	}
 	scores := map[string]*score{}
 	luaharness.SetReport(func(h, fn string, err error) { // each runs its functions one by one
 		if s := scores[h]; s != nil {
@@ -343,7 +352,7 @@ func TestScore(t *testing.T) {
 		if only := os.Getenv("SCORE_ONLY"); only != "" && only != l.Name() {
 			continue
 		}
-		g, ok := harness.Get(l.Name())
+		g, ok := inGo[l.Name()]
 		if !ok {
 			t.Fatalf("there's no %s in Go", l.Name())
 		}

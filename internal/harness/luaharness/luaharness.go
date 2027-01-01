@@ -109,6 +109,9 @@ type Adapter struct {
 	which  sync.Once
 	script string
 
+	placing sync.Once
+	rank    int
+
 	mu   sync.Mutex
 	idle []*instance
 }
@@ -205,12 +208,15 @@ func (a *Adapter) said(re *regexp.Regexp) int {
 	return -1
 }
 
-// Place is its rank and name.
+// Place is its rank and name. It's asked at each look at all harnesses, for each
+// of them several times, so the script is searched once.
 func (a *Adapter) Place() (int, string) {
-	if n := a.said(rankRE); n >= 0 {
-		return n, a.name
-	}
-	return a.Info().Rank, a.name
+	a.placing.Do(func() {
+		if a.rank = a.said(rankRE); a.rank < 0 {
+			a.rank = a.Info().Rank
+		}
+	})
+	return a.rank, a.name
 }
 
 func (a *Adapter) readScript() error {

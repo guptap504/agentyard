@@ -55,8 +55,6 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter is the Copilot CLI's.
 type Adapter struct{}
 

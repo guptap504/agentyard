@@ -1,16 +1,15 @@
-// Package harness is the one interface every coding-agent harness
-// (Claude Code, agy, and later Codex, opencode, Copilot CLI, pi) sits
+// Package harness is the one interface every coding-agent harness sits
 // behind (PLAN.md §2.2), the neutral types it speaks, and the registry.
 //
-// Nothing outside an adapter package (internal/harness/<name>) names a
+// Nothing outside a harness's script (internal/harness/scripts) names a
 // harness: spec, creds, the broker, the state machine, the screen reader,
 // the CLI and the app ask the registry. An adapter gets neutral inputs and
 // returns plain data, so it never sees agentyard's spec, plan or drivers;
 // this package imports only the standard library, so every package that
 // uses it can.
 //
-// Adapters register themselves in init(); internal/harness/all imports
-// them all, and whoever needs the registry populated imports that.
+// internal/harness/all registers them, and whoever needs the registry
+// populated imports that.
 package harness
 
 import (
@@ -53,12 +52,12 @@ var (
 	adapters = map[string]Adapter{}
 )
 
-// Register adds an adapter (from its package's init). A second adapter
-// with the same name panics.
+// Register adds an adapter. A second adapter with the same name panics. One
+// that's a plugin isn't read for it (placed).
 func Register(a Adapter) {
+	_, n := place(a)
 	mu.Lock()
 	defer mu.Unlock()
-	n := a.Info().Name
 	if _, dup := adapters[n]; dup {
 		panic("harness: two adapters named " + n)
 	}

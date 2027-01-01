@@ -59,17 +59,3 @@ func TestHookAgy(t *testing.T) {
 		t.Errorf("spool %+v", sp)
 	}
 }
-
-func TestAgyToolDescriptions(t *testing.T) {
-	a, _ := harness.Get("agy")
-	for _, td := range adaptTools(a.Context().Tools, tools()) {
-		schema, _ := json.Marshal(td.tool.InputSchema)
-		d := td.tool.Description + string(schema)
-		if strings.Contains(d, "Claude Code") {
-			t.Errorf("%s mentions Claude Code: %s", td.tool.Name, d)
-		}
-		if td.tool.Name == wire.MethodSendTask && !strings.Contains(d, "as an agy background task until the peer replies") {
-			t.Errorf("send_task: %s", d)
-		}
-	}
-}

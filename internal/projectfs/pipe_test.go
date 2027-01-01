@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -39,8 +40,8 @@ func TestPipes(t *testing.T) {
 	}
 	for _, p := range []string{"pipe", "link"} {
 		soon(t, "Read "+p, func() {
-			if _, err := f.Read(p); err == nil {
-				t.Errorf("read %s", p)
+			if _, err := f.Read(p); err == nil || !strings.Contains(err.Error(), "isn't a regular file") {
+				t.Errorf("read %s: %v", p, err)
 			}
 		})
 		soon(t, "List "+p, func() {

@@ -42,6 +42,9 @@ func TestToolsNameNoOtherHarness(t *testing.T) {
 	if !strings.Contains(texts["claude"], "Claude Code moves the call to the background") || !strings.Contains(texts["claude"], "Never Claude Code's background task id.") {
 		t.Errorf("Claude's tools don't say what it does with a long call")
 	}
+	if !strings.Contains(texts["agy"], "as an agy background task until the peer replies") {
+		t.Errorf("agy's tools don't say what it does with a long call")
+	}
 }
 
 // An agent whose environment names no harness has the default one.

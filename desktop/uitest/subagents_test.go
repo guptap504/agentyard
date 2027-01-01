@@ -288,7 +288,7 @@ func TestSubagentsAreLeftOut(t *testing.T) {
 // or the user keeps it: the tabs' control takes it for gone at once.
 func TestClosingATabBeforeTheOneShown(t *testing.T) {
 	for _, what := range []string{"Close tests", "Close review", "Close npm run dev"} {
-		r := withSubs(t)
+		r := withSubs(t, Options{Width: 1900, Height: 840}) // every tab shows, in any font
 		r.Sys.Answer = func(q native.Question) int { return 1 }
 		r.App.ShowPane("web", app.Browser)
 		r.Settle()

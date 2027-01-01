@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"slices"
 	"sync"
 )
@@ -62,6 +63,24 @@ func Register(a Adapter) {
 		panic("harness: two adapters named " + n)
 	}
 	adapters[n] = a
+}
+
+// Replace puts a in the place of the adapter named name, which it doesn't ask
+// anything: one that's a plugin is read when it's first used.
+func Replace(name string, a Adapter) {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := adapters[name]; !ok {
+		panic("harness: no adapter named " + name + " to replace")
+	}
+	adapters[name] = a
+}
+
+// ByName are the adapters, by name, none of them asked anything.
+func ByName() map[string]Adapter {
+	mu.RLock()
+	defer mu.RUnlock()
+	return maps.Clone(adapters)
 }
 
 // Registered is how many adapters there are: what's worked out from all of

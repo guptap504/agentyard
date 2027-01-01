@@ -95,9 +95,34 @@ func ToGoSized(v rt.Value) (any, int, error) {
 	return got, w.size, err
 }
 
+// Hooks are how values that Lua has none of cross, for a kind of plugin that
+// has such.
+type Hooks struct {
+	// Out gives Lua a nil, a number, a text or what isn't a plain value its
+	// own way (ok false: the usual one).
+	Out func(x any) (v rt.Value, ok bool)
+	// In takes a Go value that the script holds.
+	In func(held any) (any, error)
+}
+
+// ToGoWith is ToGoSized with h.
+func ToGoWith(v rt.Value, h *Hooks) (any, int, error) {
+	w := walk{hooks: h}
+	got, err := w.value(v, 0)
+	return got, w.size, err
+}
+
+// ToLuaWith is ToLua with h. Each list stays one when it's emptied.
+func (v *VM) ToLuaWith(x any, h *Hooks) rt.Value {
+	return (&giver{r: v.R, lists: v.lists, hooks: h}).value(x)
+}
+
 // walk is one value read. A few tables that hold each other twice are, read
 // out, more than there's memory for, so what's read is counted.
-type walk struct{ size int }
+type walk struct {
+	size  int
+	hooks *Hooks
+}
 
 func (w *walk) value(v rt.Value, depth int) (any, error) {
 	if depth > maxDepth {
@@ -126,6 +151,9 @@ func (w *walk) value(v rt.Value, depth int) (any, error) {
 			return nil, errors.New("that's too much at once")
 		}
 		return s, nil
+	}
+	if u, ok := v.TryUserData(); ok && w.hooks != nil {
+		return w.hooks.In(u.Value())
 	}
 	t, ok := v.TryTable()
 	if !ok {
@@ -161,10 +189,16 @@ func (w *walk) value(v rt.Value, depth int) (any, error) {
 }
 
 // ToLua gives the script a value, out of its memory.
-func (v *VM) ToLua(x any) rt.Value { return luaOf(x, v.R, v.lists) }
+func (v *VM) ToLua(x any) rt.Value { return (&giver{r: v.R, lists: v.lists}).value(x) }
 
 // PlainLua is ToLua for a value made before there's a script to charge.
-func PlainLua(x any) rt.Value { return luaOf(x, nil, listMeta()) }
+func PlainLua(x any) rt.Value { return (&giver{lists: listMeta()}).value(x) }
+
+// List makes t a list, also when it's empty.
+func (v *VM) List(t *rt.Table) { t.SetMetatable(v.lists) }
+
+// IsList reports whether t is a list that's empty, and not just an empty table.
+func IsList(t *rt.Table) bool { m := t.Metatable(); return m != nil && !m.Get(listKey).IsNil() }
 
 func listMeta() *rt.Table {
 	m := rt.NewTable()
@@ -172,11 +206,29 @@ func listMeta() *rt.Table {
 	return m
 }
 
-func luaOf(v any, r *rt.Runtime, lists *rt.Table) rt.Value {
-	take := func(n int) {
-		if r != nil {
-			r.RequireCPU(1)
-			r.RequireBytes(n)
+// giver gives a script one value.
+type giver struct {
+	r     *rt.Runtime // whose memory it takes (nil: nobody's)
+	lists *rt.Table
+	hooks *Hooks
+}
+
+func (g *giver) take(n int) {
+	if g.r != nil {
+		g.r.RequireCPU(1)
+		g.r.RequireBytes(n)
+	}
+}
+
+func (g *giver) value(v any) rt.Value {
+	if g.hooks != nil {
+		switch v.(type) {
+		case bool, int64, float64, []any, map[string]any:
+		default:
+			if x, ok := g.hooks.Out(v); ok {
+				g.take(64)
+				return x
+			}
 		}
 	}
 	switch v := v.(type) {
@@ -195,30 +247,31 @@ func luaOf(v any, r *rt.Runtime, lists *rt.Table) rt.Value {
 		f, _ := v.Float64()
 		return rt.FloatValue(f)
 	case string:
-		take(len(v))
+		g.take(len(v))
 		return rt.StringValue(v)
 	case []any:
-		take(64 + 32*len(v))
+		g.take(64 + 32*len(v))
 		t := rt.NewTable()
 		n := int64(0)
 		for _, y := range v {
-			if y == nil {
+			x := g.value(y)
+			if x.IsNil() {
 				continue // a hole would end the list
 			}
 			n++
-			t.Set(rt.IntValue(n), luaOf(y, r, lists))
+			t.Set(rt.IntValue(n), x)
 		}
-		if n == 0 {
-			t.SetMetatable(lists)
+		if n == 0 || g.hooks != nil {
+			t.SetMetatable(g.lists)
 		}
 		return rt.TableValue(t)
 	case map[string]any:
-		take(64 + 64*len(v))
+		g.take(64 + 64*len(v))
 		t := rt.NewTable()
 		for k, y := range v {
-			if y != nil {
-				take(len(k))
-				t.Set(rt.StringValue(k), luaOf(y, r, lists))
+			if x := g.value(y); !x.IsNil() {
+				g.take(len(k))
+				t.Set(rt.StringValue(k), x)
 			}
 		}
 		return rt.TableValue(t)

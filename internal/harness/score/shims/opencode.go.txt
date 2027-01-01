@@ -1,0 +1,329 @@
+package opencode
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing/fstest"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	"github.com/guptap504/agentyard/internal/harness/scripts"
+)
+
+var lua = func() *luaharness.Adapter {
+	all := scripts.All()
+	a := all[slices.IndexFunc(all, func(a *luaharness.Adapter) bool { return a.Name() == Name })]
+	a.Others = harness.ByName
+	return a
+}()
+
+func init() { harness.Register(Adapter{}) }
+
+// Adapter asks the script.
+type Adapter struct{}
+
+func (Adapter) Info() harness.Info                                       { return lua.Info() }
+func (Adapter) Install(in harness.InstallInput) (harness.Install, error) { return lua.Install(in) }
+func (Adapter) Configure(in harness.Input) (harness.Config, error)       { return lua.Configure(in) }
+func (Adapter) Render(d harness.Dir, f []harness.File, in harness.RenderInput) error {
+	return lua.Render(d, f, in)
+}
+func (Adapter) HasConversation(state, workdir string) bool {
+	return lua.HasConversation(state, workdir)
+}
+func (Adapter) Auth() harness.Auth       { return lua.Auth() }
+func (Adapter) Events() harness.Events   { return lua.Events() }
+func (Adapter) Status() harness.Status   { return lua.Status() }
+func (Adapter) Context() harness.Context { return lua.Context() }
+func (Adapter) UI() harness.UI           { return lua.UI() }
+
+// What the tests call things.
+const (
+	Name             = "opencode"
+	GuestHome        = "/state/opencode"
+	ConfigDirEnv     = "OPENCODE_CONFIG_DIR"
+	ConfigFile       = "config/opencode.json"
+	PluginFile       = "config/plugins/agentyard.js"
+	InstructionsFile = "config/AGENTS.md"
+	LoginsRel        = "config/agentyard-logins.json"
+	oldLoginRel      = "config/agentyard-login.json"
+	TokenFile        = "opencode-access-token"
+	KeyFile          = ".opencode-api-key"
+	tokenEnv         = "AGENTYARD_OPENCODE_TOKEN"
+	LoginFile        = ".local/share/opencode"
+	EnvLoginFile     = "AGENTYARD_OPENCODE_LOGIN_FILE"
+	LoginLabel       = "agentyard"
+	dbName           = "opencode.db"
+	legacyName       = "auth.json"
+	Refused          = "the provider refused the host login this agent reuses; agentyard never refreshes it here: use opencode on the host (it renews its own sign-in), or sign in there again"
+)
+
+var (
+	Version      = lua.Info().Version
+	PluginEvents = lua.Events().Hooks
+)
+
+func DB(stateDir string) string {
+	return filepath.Join(stateDir, "opencode", "data", "opencode", "opencode.db")
+}
+
+// The functions of the adapter the tests call themselves, by the way the rest
+// of agentyard reaches them.
+
+func Build(version, platform string) (harness.Artifact, bool) {
+	a, ok := lua.Info().Artifacts[version][platform]
+	return a, ok
+}
+
+func Accounts(path string) ([]harness.LoginMeta, error) { return lua.Auth().Host.Accounts(path) }
+
+func ReadAccount(path, account string) (harness.Login, error) {
+	return lua.Auth().Host.ReadAccount(path, account)
+}
+
+func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
+	return lua.Events().Translate(event, raw)
+}
+
+func Reply(event, brief, instructions string) string {
+	return lua.Events().Reply(event, brief, instructions)
+}
+
+func Brief(t string) string { return lua.Context().Brief(t) }
+
+func Tool(name, d string, schema []byte) (string, []byte) { return lua.Context().Tools(name, d, schema) }
+
+func parseProjectMCP(b []byte) ([]harness.MCPServer, error) {
+	return lua.Context().ProjectMCP[0].Parse(b)
+}
+
+func parseModels(out []byte) ([]harness.Model, error) { return lua.Info().ListModels.Parse(out) }
+
+func allHosts() []string { return lua.Auth().SwapHosts }
+
+// plan is the plan of a sandboxed agent.
+func plan(change func(*harness.Input)) harness.Config {
+	in := harness.Input{Name: "x", Home: "/ay", StateDir: "/ay/state/x", GuestState: "/state", Isolation: harness.IsolationContainer, HookExe: "agentyard",
+		Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"agentyard"}}, Auth: harness.AuthInput{Mode: harness.AuthReuse}}
+	change(&in)
+	c, err := lua.Configure(in)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
+func contentOf(c harness.Config, rel string) string {
+	return c.Files[slices.IndexFunc(c.Files, func(f harness.File) bool { return f.Rel == rel })].Content
+}
+
+func ModelID(model string) string {
+	var cfg struct{ Model string }
+	if err := json.Unmarshal([]byte(contentOf(plan(func(in *harness.Input) { in.Model = model }), ConfigFile)), &cfg); err != nil {
+		panic(err)
+	}
+	return cfg.Model
+}
+
+// PluginInput: the paths are the plan's.
+type PluginInput struct{ Exe, Logins, ModelFile, DB, Model, Unopened string }
+
+func Plugin(p PluginInput) (string, error) {
+	return contentOf(plan(func(in *harness.Input) { in.HookExe, in.Model, in.UnopenedProxy = p.Exe, p.Model, p.Unopened }), PluginFile), nil
+}
+
+// given are the logins of logins that an agent with no model is given, and the
+// one it must have.
+func given(logins []harness.LoginMeta) (all []harness.LoginMeta, must harness.LoginMeta, ok bool) {
+	c := plan(func(in *harness.Input) {
+		in.Auth.HostLogins = func() ([]harness.LoginMeta, error) { return logins, nil }
+	})
+	for _, cr := range c.Credentials {
+		for _, m := range logins {
+			rev, _ := json.Marshal([]any{m.TokenType, m.Via, m.ExpiresAt, m.Fields["id"], m.Fields["method"], m.Fields["metadata"]})
+			if m.AuthMethod == cr.Account && string(rev) == cr.Rev {
+				all = append(all, m)
+				if !cr.Extra {
+					must, ok = m, true
+				}
+				break
+			}
+		}
+	}
+	return all, must, ok
+}
+
+func reusable(logins []harness.LoginMeta) []harness.LoginMeta { all, _, _ := given(logins); return all }
+
+func first(logins []harness.LoginMeta, _ time.Time) (harness.LoginMeta, bool) {
+	_, m, ok := given(logins)
+	return m, ok
+}
+
+func loginOf(logins []harness.LoginMeta, id string) (harness.LoginMeta, bool) {
+	all := reusable(logins)
+	if i := slices.IndexFunc(all, func(m harness.LoginMeta) bool { return m.AuthMethod == id }); i >= 0 {
+		return all[i], true
+	}
+	return harness.LoginMeta{}, false
+}
+
+// ownDirs asks the script with its home the state dir itself: the real one
+// never is a folder that could be the user's.
+func ownDirs(in harness.Input, home string) error {
+	files, err := fs.Sub(os.DirFS(filepath.Join("..", "scripts")), Name)
+	if err != nil {
+		return err
+	}
+	src, err := fs.ReadFile(files, Name+".lua")
+	js, err2 := fs.ReadFile(files, "plugin.js")
+	const was, now = `local function home_of(state) return path.join(state, "opencode") end`, `local function home_of(state) return state end`
+	if err != nil || err2 != nil || strings.Count(string(src), was) != 1 {
+		panic("the script has no home_of")
+	}
+	a := luaharness.New(Name, fstest.MapFS{Name + ".lua": {Data: []byte(strings.Replace(string(src), was, now, 1))}, "plugin.js": {Data: js}})
+	in.StateDir = home
+	_, err = a.Configure(in)
+	return err
+}
+
+// ---- the agent's copy of a login
+
+type agentLogins struct {
+	Logins []agentLogin `json:"logins"`
+}
+
+type agentLogin struct {
+	IntegrationID string         `json:"integrationID"`
+	Type          string         `json:"type"`
+	Key           string         `json:"key,omitempty"`
+	MethodID      string         `json:"methodID,omitempty"`
+	Access        string         `json:"access,omitempty"`
+	Refresh       *string        `json:"refresh,omitempty"`
+	Expires       *int64         `json:"expires,omitempty"`
+	Metadata      map[string]any `json:"metadata,omitempty"`
+}
+
+func farFuture(now time.Time) int64 { return now.Add(10 * 365 * 24 * time.Hour).UnixMilli() }
+
+func loginFor(m harness.LoginMeta, ph string, now time.Time) (agentLogin, error) {
+	d := oneFile{}
+	err := lua.Auth().Host.Relogin(d, harness.RenderInput{Now: now, Logins: func() ([]harness.ReusedLogin, error) {
+		return []harness.ReusedLogin{{Account: m.AuthMethod, Placeholder: ph, Meta: m}}, nil
+	}})
+	if err != nil {
+		return agentLogin{}, err
+	}
+	var f agentLogins
+	if err := json.Unmarshal(d[LoginsRel], &f); err != nil {
+		return agentLogin{}, err
+	}
+	return f.Logins[0], nil
+}
+
+type oneFile map[string][]byte
+
+func (d oneFile) Read(rel string) ([]byte, bool, error) { b, ok := d[rel]; return b, ok, nil }
+func (d oneFile) Write(rel string, b []byte) error      { d[rel] = b; return nil }
+func (d oneFile) Remove(rel string) error               { delete(d, rel); return nil }
+func (d oneFile) Rename(string, string) error           { return errors.New("no") }
+func (d oneFile) MkdirAll(string) error                 { return nil }
+
+// ---- the providers' sign-ins, and where a plan sends each
+
+type Provider struct {
+	ID      string
+	SignIns []SignIn
+}
+
+type SignIn struct {
+	Method, Refresh string
+	Hosts           []string
+	Paths           map[string][]string
+}
+
+// Providers: where each sign-in's token endpoint is, which the script has no
+// use for, and its routes, as the script plans them.
+var Providers = func() []Provider {
+	out := []Provider{
+		{"openai", []SignIn{{Method: "chatgpt-token-sharing", Refresh: "https://auth.openai.com/api/accounts/oauth/token"}, {Method: "chatgpt-browser", Refresh: "https://auth.openai.com/oauth/token"}, {Method: "chatgpt-headless", Refresh: "https://auth.openai.com/oauth/token"}}},
+		{"github-copilot", []SignIn{{Method: "device"}}},
+		{"opencode", []SignIn{{Method: "device", Refresh: "https://opencode.ai/console/auth/device/token"}}},
+		{"xai", []SignIn{{Method: "device", Refresh: "https://auth.x.ai/oauth2/token"}, {Method: "browser", Refresh: "https://auth.x.ai/oauth2/token"}}},
+		{"google-ai-plan", []SignIn{{Method: "google", Refresh: "https://oauth2.googleapis.com/token"}}},
+	}
+	for _, p := range out {
+		for i := range p.SignIns {
+			s := &p.SignIns[i]
+			c := plan(func(in *harness.Input) {
+				in.Auth.HostLogins = func() ([]harness.LoginMeta, error) {
+					return []harness.LoginMeta{{AuthMethod: p.ID, TokenType: "oauth", Fields: map[string]any{"method": s.Method}}}, nil
+				}
+			})
+			s.Hosts, s.Paths = c.Credentials[0].Hosts, c.Credentials[0].Paths
+		}
+	}
+	return out
+}()
+
+// ---- SQLite, as a script has it: a lookup, for each of the tests' queries
+
+type sqliteOptions struct {
+	Immutable   bool
+	BusyTimeout time.Duration // a script's is always 2 s
+}
+
+var errSQLiteBusy = errors.New("the database is locked by another program")
+
+var lookups = luaharness.New("lookups", fstest.MapFS{"lookups.lua": {Data: []byte(`
+connector { api = 6, kind = "harness", name = "lookups", title = "Lookups", hosts = { "example.com" } }
+local asks = {
+  ["SELECT k, v FROM t ORDER BY k"] = { from = "t", columns = { "k", "v" }, order = { { by = "k" } } },
+  ["SELECT k FROM t"] = { from = "t", columns = { "k" } },
+  ["SELECT v FROM t"] = { from = "t", columns = { "v" } },
+  ["SELECT 1"] = { from = "t" },
+}
+harness {
+  install = function() end, configure = function() end, render = function() end, has_conversation = function() end,
+  auth = { host = { read_account = function(at, query)
+    local immutable
+    query, immutable = text.cut(query, "; immutable"), text.ends(query, "; immutable")
+    local ask = asks[query]
+    if not ask then return nil, err.new("a lookup can't say that") end
+    ask.immutable = immutable
+    local rows, e = try(sqlite.rows, at, ask)
+    if e then return nil, err.is(e, "busy") and err.new("busy: " .. err.text(e)) or e end
+    return { from = json.encode(rows) }
+  end } },
+}
+`)}})
+
+func sqliteQuery(path string, o sqliteOptions, query string, _ ...any) ([][]string, error) {
+	if o.Immutable {
+		query += "; immutable"
+	}
+	l, err := lookups.Auth().Host.ReadAccount(path, query)
+	if err != nil {
+		if strings.HasPrefix(err.Error(), "busy: ") {
+			err = errSQLiteBusy
+		}
+		return nil, err
+	}
+	var rows [][]string
+	return rows, json.Unmarshal([]byte(l.From), &rows)
+}
+
+// sqliteEscape is for the tests' own databases.
+func sqliteEscape(p string) string {
+	if filepath.VolumeName(p) != "" {
+		p = "/" + filepath.ToSlash(p)
+	}
+	return strings.NewReplacer("%", "%25", "?", "%3f", "#", "%23").Replace(p)
+}
+

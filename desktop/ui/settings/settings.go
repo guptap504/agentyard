@@ -122,7 +122,7 @@ func body(a *app.App) {
 			kit.Button(kit.Outline, kit.SM, nil, "Add agentyard to PATH", func() { addCommand(a) })
 		})
 	})
-	section(a, icon.Save, "Backup", "Your agents, machines, links and the choices here in one file, for when this computer is erased or you get another. Not in it: "+core.NotInBackup+".", func() {
+	section(a, icon.Save, "Backup", "Your agents, machines, links, scheduled tasks and the choices here in one file, for when this computer is erased or you get another. Not in it: "+core.NotInBackup+".", func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(8)).Children(func() {
 			kit.Button(kit.Outline, kit.SM, icon.Save, "Back up settings…", func() { back(a) })
 			kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "Import settings…", a.PickBackup)

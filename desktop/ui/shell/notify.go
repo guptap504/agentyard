@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -66,6 +67,12 @@ func (n *notifier) start(a *app.App) {
 			}
 		}
 		n.tell("task:"+e.Task, e.Agent, ui.Toast{Type: "error", Title: "The checks of " + e.Agent + "'s work still fail", Description: cut(why), Timeout: -1})
+	})
+	app.On(a, func(e core.Progress) {
+		if e.Step != progress.StepScheduleOff {
+			return
+		}
+		n.tell("schedule:"+e.Agent, e.Agent, ui.Toast{Type: "error", Title: "A scheduled task of " + e.Agent + " was paused", Description: cut(e.Msg), Timeout: -1})
 	})
 	// Looking at the agent is what the toast asks for.
 	ui.Watch(a.View.Get, func(v, _ app.View) {
@@ -250,6 +257,8 @@ func TargetOf(id string) app.Target {
 		return app.Target{Task: what}
 	case "agent":
 		return app.Target{Agent: what}
+	case "schedule":
+		return app.Target{Scheduled: true}
 	}
 	return app.Target{}
 }

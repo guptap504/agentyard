@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/a2a"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -219,6 +220,9 @@ func (b *Backup) Import(home, userHome string, takeID bool, app []byte, now time
 	for name := range tidy {
 		next[name] = b.files[name]
 	}
+	if raw := b.files[schedule.File]; raw != nil { // without any, those here stay
+		next[schedule.File] = raw
+	}
 	if takeID {
 		next[idFile] = []byte(b.ID() + "\n")
 	}
@@ -304,6 +308,8 @@ func keep(home string, mesh, app []byte, next map[string][]byte, now time.Time) 
 			if b, err = tidied(b); err != nil { // none is an empty one
 				b, _ = tidied([]byte("null"))
 			}
+		} else if name == schedule.File {
+			b, _ = schedule.Carry(b)
 		}
 		done.Restart = done.Restart || string(b) != string(data)
 	}

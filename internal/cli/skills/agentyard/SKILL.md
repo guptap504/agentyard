@@ -80,6 +80,14 @@ tasks at once, each in a new conversation: send them all to `web/review`, and
 An agent adds, changes and removes its own with its `agentyard_*` tools, with
 no approval: a subagent never reaches more than its agent does.
 
+An agent can be given a task again and again: every day at a time, on some
+days, monthly, or every so many minutes. The user makes one in the app
+(⌘K, "Schedule a task…"), or you do with `agentyard_schedule`;
+`agentyard_schedules` lists them with how their last runs went, and
+`agentyard_unschedule` deletes one. For a job of its own, have a subagent do
+it: it remembers its earlier runs. The agent's own machine keeps and runs it,
+with the app closed too.
+
 ## Be careful
 
 - Ask the user before `remove --purge` (deletes the agent's VM, logins and

@@ -116,6 +116,7 @@ func TestNewsThenQuiet(t *testing.T) {
 	for i := range m.Results {
 		m.Results[i].Seen = m.Results[i].Last().N
 	}
+	m.Schedules = nil
 	r := uitest.New(t, uitest.Options{Mesh: m, Width: 1320, Height: 1200})
 	r.Settle()
 	r.Until("all is quiet", func() bool { return r.HasText("All quiet") })

@@ -448,6 +448,9 @@ func (v *view) compose() {
 					chord = "⌘↵"
 				}
 				ui.Text(chord+" sends. It waits for the agent's turn to end, as a peer's task does.").Style(kit.Grow, kit.Small)
+				kit.Button(kit.Ghost, kit.SM, icon.Repeat, "Repeat…", func() {
+					a.Schedule.Set(&app.Schedule{Agent: v.to.Peek(), Message: strings.TrimSpace(v.draft.Peek())})
+				}).Tooltip("Have it done again and again")
 				kit.BusyButton(kit.Default, kit.SM, icon.Send, "Send", v.send.Busy, send).Disabled(func() bool { return !can() })
 			})
 		})

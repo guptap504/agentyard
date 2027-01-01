@@ -44,7 +44,7 @@ const (
 var AdminMethods = []string{
 	MethodStatus, MethodInspect, MethodTasks, MethodActivity, MethodStart, MethodStop, MethodRestart, MethodAddAgent, MethodAddSubagent, MethodRemoveAgent,
 	MethodGetSettings, MethodSetSettings, MethodLink, MethodUnlink, MethodPause, MethodResume,
-	MethodMachine, MethodSetVersion, MethodReadTab, MethodOpenTab, MethodCloseTab,
+	MethodSchedules, MethodSchedule, MethodUnschedule, MethodMachine, MethodSetVersion, MethodReadTab, MethodOpenTab, MethodCloseTab,
 }
 
 // SelfMethods are the agentyard_* tools every agent gets, for itself.
@@ -54,7 +54,7 @@ var SelfMethods = []string{MethodStop, MethodRestart, MethodReadTab, MethodOpenT
 // subagent has none of its own.
 var MainMethods = []string{
 	MethodAddSubagent, MethodRemoveAgent, MethodStart, MethodGetSettings, MethodSetSettings,
-	MethodInspect, MethodTasks, MethodActivity, MethodMachine,
+	MethodInspect, MethodTasks, MethodActivity, MethodMachine, MethodSchedules, MethodSchedule, MethodUnschedule,
 }
 
 // AgentParams names an agent, with why (agentyard_start, _stop, _restart,

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -463,9 +464,54 @@ func TestDamagedAndHostile(t *testing.T) {
 }
 
 func TestNewerFormat(t *testing.T) {
-	_, err := Open(made(t, entry{"manifest.json", `{"format":2,"agentyard":"1.4.0 \u001b[31m","files":{"other":"kind"}}`, 0}, entry{"new/thing", "x", 0}))
+	_, err := Open(made(t, entry{"manifest.json", `{"format":3,"agentyard":"1.4.0 \u001b[31m","files":{"other":"kind"}}`, 0}, entry{"new/thing", "x", 0}))
 	if err == nil || !strings.Contains(err.Error(), "a newer agentyard made it (1.4.0): update agentyard") {
 		t.Errorf("got %v", err)
+	}
+}
+
+// Scheduled tasks go along, without what they did, and are counted anew. A
+// backup without any is one older agentyards read, and leaves those here.
+func TestSchedules(t *testing.T) {
+	tasks := `{"last":7,"schedules":[{"id":"s-7","agent":"web","name":"Nightly","message":"Run the tests","when":{"at":"02:00"},"next":"2020-01-01T02:00:00Z","failed":2,"runs":[{"at":"2020-01-01T02:00:00Z","task":"t-9","how":"done","note":"S3CR3T"}]}]}`
+	old := newComputer(t, map[string]string{"mesh.yaml": oldMesh, "schedules.json": tasks})
+	c := newComputer(t, nil)
+	b, _ := c.open(old.save())
+	if b.Format != 2 || strings.Contains(string(b.files["schedules.json"]), "S3CR3T") {
+		t.Errorf("format %d:\n%s", b.Format, b.files["schedules.json"])
+	}
+	done, err := b.Import(c.home, c.users, true, nil, at)
+	if err != nil || !done.Restart {
+		t.Fatalf("%+v, %v", done, err)
+	}
+	l, err := schedule.Open(c.home, func() time.Time { return at }).List()
+	if err != nil || len(l) != 1 || l[0].Name != "Nightly" || len(l[0].Runs) != 0 || !l[0].Next.After(at) || l[0].Next.After(at.Add(25*time.Hour)) {
+		t.Errorf("%+v, %v", l, err)
+	}
+	// Again: nothing is new, so nothing has to begin anew for them.
+	b, _ = c.open(c.save())
+	if done, err := b.Import(c.home, c.users, true, nil, at); err != nil || done.Restart {
+		t.Errorf("the same again: %+v, %v", done, err)
+	}
+
+	b, _ = c.open(newComputer(t, map[string]string{"mesh.yaml": oldMesh, "schedules.json": `{"last":3,"schedules":[]}`}).save())
+	if b.Format != 1 || b.files["schedules.json"] != nil {
+		t.Errorf("without any: format %d, %s", b.Format, b.files["schedules.json"])
+	}
+	was := c.read("schedules.json")
+	if _, err := b.Import(c.home, c.users, true, nil, at); err != nil || c.read("schedules.json") != was {
+		t.Errorf("those here are %s (%v)", c.read("schedules.json"), err)
+	}
+	// A damaged file doesn't keep the rest from being backed up, and one in a
+	// backup isn't imported.
+	if b, err := Open(newComputer(t, map[string]string{"schedules.json": "{"}).save()); err != nil || b.files["schedules.json"] != nil {
+		t.Errorf("damaged: %v", err)
+	}
+	for _, bad := range []string{"{", `{"schedules":[{"id":"../x","agent":"a","message":"m","when":{"at":"02:00"}}]}`, `{"schedules":[{"id":"s-1","agent":"a","message":"m","when":{"at":"99:00"}}]}`,
+		strings.Replace(tasks, `"schedules":[`, `"schedules":[{"id":"s-7","agent":"a","message":"m","when":{"at":"02:00"}},`, 1)} {
+		if _, err := Open(made(t, good(entry{"schedules.json", bad, 0})...)); err == nil || !strings.Contains(err.Error(), "schedules.json") {
+			t.Errorf("%s: %v", bad, err)
+		}
 	}
 }
 

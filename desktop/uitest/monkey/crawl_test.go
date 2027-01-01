@@ -147,9 +147,10 @@ func (w *world) shows() string {
 }
 
 // polled are the calls the app makes by itself. The list of results is read as
-// it starts, for the count of new ones; its view says why it couldn't be.
+// it starts, for the count of new ones; its view says why it couldn't be. So
+// is that of scheduled tasks, for Home.
 // One that couldn't be noted as seen keeps its dot.
-var polled = map[string]bool{"ConnectorText": true, "Results": true, "SeeResult": true, "Snapshot": true, "Events": true, "Log": true, "Windows": true, "TabState": true, "FileStat": true, "GitStatus": true, "EnsureDaemon": true, "FileList": true}
+var polled = map[string]bool{"ConnectorText": true, "Results": true, "Schedules": true, "SeeResult": true, "Snapshot": true, "Events": true, "Log": true, "Windows": true, "TabState": true, "FileStat": true, "GitStatus": true, "EnsureDaemon": true, "FileList": true}
 
 // at starts the app and takes it along a path. The caller ends it.
 func (c *crawl) at(path []Step) (*world, error) {

@@ -148,7 +148,7 @@ type AppView struct {
 }
 
 // AppViews are they.
-var AppViews = []AppView{{Home, "Home", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Activity, "Activity", ""},
+var AppViews = []AppView{{Home, "Home", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Scheduled, "Scheduled", ""}, {Activity, "Activity", ""},
 	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {Connectors, "Connectors", ""}}
 
 // MenuItem is a menu's item of an app shortcut, which it shows.

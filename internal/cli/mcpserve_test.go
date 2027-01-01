@@ -44,7 +44,7 @@ func TestHostMCP(t *testing.T) {
 	}
 	for n, tl := range byName {
 		destructive := tl.Annotations.DestructiveHint != nil && *tl.Annotations.DestructiveHint
-		if want := slices.Contains([]string{"agentyard_stop", "agentyard_restart", "agentyard_remove_agent", "agentyard_close_tab", "agentyard_remove_machine", "agentyard_cancel_tasks"}, n); destructive != want {
+		if want := slices.Contains([]string{"agentyard_stop", "agentyard_restart", "agentyard_remove_agent", "agentyard_close_tab", "agentyard_remove_machine", "agentyard_cancel_tasks", "agentyard_unschedule"}, n); destructive != want {
 			t.Errorf("%s destructive = %v", n, destructive)
 		}
 	}

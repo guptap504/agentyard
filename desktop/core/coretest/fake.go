@@ -31,6 +31,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/report"
 	"github.com/guptap504/agentyard/internal/results"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
@@ -73,6 +74,7 @@ type Mesh struct {
 	GitDid     []control.GitDoParams // the writes asked for
 	Canvas     map[string]control.CanvasScene
 	Results    []results.Result
+	Schedules  []schedule.Schedule
 	Connectors []connectors.Info // of these, only what the script doesn't say
 	// ConnectorTexts are the scripts here, and Plugins those of the plugins
 	// repository, by name; PluginsError is why that couldn't be looked at.
@@ -88,6 +90,7 @@ type Mesh struct {
 	Tried          *connectors.Tried
 	ResultFiles    map[string][]byte // by "id/version/file"
 	NoResults      map[string]string // why a machine's can't be read
+	NoSchedules    map[string]string // the same
 	Settings       map[string]ui.Settings
 	Subs           map[string]config.SubagentFields // each subagent's own settings
 	NoShellStart   bool                             // the daemon is from before start commands
@@ -651,6 +654,52 @@ func (f *Fake) CanvasSave(ctx context.Context, agent, elements, files string) (c
 		return nil
 	})
 	return sc, err
+}
+
+func (f *Fake) Schedules(ctx context.Context, p control.SchedulesParams) (a control.SchedulesAnswer, err error) {
+	if p.Action == control.SchedulesList {
+		if err := f.begin(ctx, "Schedules"); err != nil {
+			return a, err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		a.Schedules, a.Missing = slices.Clone(f.Mesh.Schedules), maps.Clone(f.NoSchedules)
+		schedule.Sort(a.Schedules)
+		return a, nil
+	}
+	what := p.ID
+	if p.Schedule != nil {
+		what = strings.TrimSpace(fmt.Sprint(p.ID, " ", p.Schedule.Agent, " ", p.Schedule.When, ": ", p.Schedule.Message))
+	}
+	return a, f.do(ctx, "Schedule "+p.Action, what, func(m *Mesh) error {
+		m.Schedules = slices.Clone(m.Schedules)
+		i := slices.IndexFunc(m.Schedules, func(x schedule.Schedule) bool { return x.ID == p.ID })
+		if i < 0 && p.ID != "" {
+			return schedule.ErrNone
+		}
+		switch p.Action {
+		case control.SchedulesSave:
+			x, err := p.Schedule.Check()
+			if err != nil {
+				return err
+			}
+			if x.Next = x.When.Next(time.Now()); i >= 0 {
+				m.Schedules[i] = x
+			} else {
+				x.ID = fmt.Sprint("s-", 90+len(m.Schedules))
+				m.Schedules = append(m.Schedules, x)
+			}
+			a.One = &x
+		case control.SchedulesPause, control.SchedulesResume:
+			m.Schedules[i].Paused, m.Schedules[i].Why = p.Action == control.SchedulesPause, ""
+		case control.SchedulesDelete:
+			m.Schedules = slices.Delete(m.Schedules, i, i+1)
+		case control.SchedulesRun:
+			a.Task = "t-98"
+			m.Schedules[i].Add(schedule.Run{At: time.Now(), Task: a.Task, How: schedule.Running})
+		}
+		return nil
+	})
 }
 
 func (f *Fake) Results(ctx context.Context, p control.ResultsParams) (a control.ResultsAnswer, err error) {

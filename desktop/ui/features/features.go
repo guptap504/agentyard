@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/peers"
 	"github.com/guptap504/agentyard/desktop/ui/problem"
 	"github.com/guptap504/agentyard/desktop/ui/results"
+	"github.com/guptap504/agentyard/desktop/ui/scheduled"
 	"github.com/guptap504/agentyard/desktop/ui/settings"
 	"github.com/guptap504/agentyard/desktop/ui/system"
 )
@@ -36,6 +37,7 @@ func All(a *app.App) []app.Feature {
 		peers.New(a),
 		results.New(a),
 		messages.New(a),
+		scheduled.New(a),
 		activity.New(a),
 		home.New(a),
 		system.New(a),

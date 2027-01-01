@@ -14,6 +14,7 @@
 //	forwards.json  the ports that were forwarded
 //	lenders.json   which computer's logins agents here use, of those that
 //	               lend theirs
+//	schedules.json the tasks agents get again and again, if there are any
 //	app.json       the desktop app's own choices, if the app made the file
 //
 // Everything else under the agentyard home stays: logins and tokens
@@ -42,13 +43,15 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // Format is the number of what this agentyard writes, and the highest it
 // reads. A file with anything in it that this one's readers don't know needs
-// the next number.
-const Format = 1
+// the next number. A backup without scheduled tasks, which are the news of 2,
+// is a 1 still: older ones read it.
+const Format = 2
 
 // NotIn is what a backup doesn't have, for people.
 const NotIn = "sign-ins, API keys and tokens, SSH keys, project folders, the agents' conversations, canvases and results, and their sandboxes"
@@ -62,7 +65,7 @@ const (
 )
 
 // limits are the most that's read of each file.
-var limits = map[string]int64{manifestFile: 1 << 20, meshFile: 16 << 20, idFile: 64, config.ListedFile: 4 << 20, config.ForwardsFile: 1 << 20, config.LendersFile: 1 << 20, appFile: 1 << 20}
+var limits = map[string]int64{manifestFile: 1 << 20, meshFile: 16 << 20, idFile: 64, config.ListedFile: 4 << 20, config.ForwardsFile: 1 << 20, config.LendersFile: 1 << 20, schedule.File: 32 << 20, appFile: 1 << 20}
 
 const maxFile = 32 << 20 // the backup itself
 
@@ -116,12 +119,17 @@ func Make(s Source, now time.Time) (*Backup, error) {
 	if err != nil {
 		return nil, fmt.Errorf("this computer's id: %w", err)
 	}
-	b := &Backup{Manifest{Format: Format, Agentyard: s.Version, Made: now.UTC().Truncate(time.Second), Computer: config.CleanName(s.Computer), OS: s.OS, LeftOut: left},
+	b := &Backup{Manifest{Format: 1, Agentyard: s.Version, Made: now.UTC().Truncate(time.Second), Computer: config.CleanName(s.Computer), OS: s.OS, LeftOut: left},
 		map[string][]byte{meshFile: text, idFile: []byte(id + "\n")}}
 	for name := range tidy {
 		raw, _ := os.ReadFile(filepath.Join(s.Home, name))
 		if b.files[name], err = tidy[name](raw); err != nil { // none, or damaged: the daemon begins anew too
 			b.files[name], _ = tidy[name]([]byte("null"))
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(s.Home, schedule.File)); err == nil {
+		if raw, err = schedule.Carry(raw); err == nil && raw != nil { // a damaged one the app tells of
+			b.files[schedule.File], b.Format = raw, 2
 		}
 	}
 	if s.App != nil {
@@ -317,6 +325,11 @@ func open(path string) (*Backup, error) {
 	for name, check := range tidy {
 		if b.files[name], err = check(b.files[name]); err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", errNone, name, err)
+		}
+	}
+	if raw := b.files[schedule.File]; raw != nil {
+		if b.files[schedule.File], err = schedule.Carry(raw); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", errNone, schedule.File, err)
 		}
 	}
 	if a := b.App(); a != nil && json.Unmarshal(a, &map[string]json.RawMessage{}) != nil {

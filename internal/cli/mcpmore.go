@@ -24,7 +24,7 @@ const maxResultText = 60_000
 // starting, settings or links: machines, versions, ports, results, tasks
 // in hand and the daemon.
 func hostMoreTools(b *uiBackend, admin orchAdmin, def defTool) []hostTool {
-	return []hostTool{
+	return append(scheduleTools(b, def), []hostTool{
 		def(wire.MethodMachine, "What a machine offers", wire.MachineAbout, obj(wire.MachineArgs()), "read",
 			func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p wire.MachineParams
@@ -252,7 +252,7 @@ func hostMoreTools(b *uiBackend, admin orchAdmin, def defTool) []hostTool {
 		def("agentyard_restart_daemon", "Restart agentyard's daemon",
 			"Restart the program behind agentyard, for example after an update. Agents keep running, and the new one takes them over.",
 			obj(map[string]any{}), "change", func(ctx context.Context, _ json.RawMessage) (any, error) { return b.RestartDaemon(ctx) }),
-	}
+	}...)
 }
 
 // watched are the arguments of a tool that watches agents, and which:

@@ -21,13 +21,14 @@ import (
 type Kind string
 
 const (
-	Home     Kind = "home"
-	Agent    Kind = "agent"
-	Results  Kind = "results"
-	Messages Kind = "messages"
-	Activity Kind = "activity"
-	Peers    Kind = "peers"
-	Machines Kind = "machines"
+	Home      Kind = "home"
+	Agent     Kind = "agent"
+	Results   Kind = "results"
+	Messages  Kind = "messages"
+	Scheduled Kind = "scheduled"
+	Activity  Kind = "activity"
+	Peers     Kind = "peers"
+	Machines  Kind = "machines"
 	// Connectors are the services agents use, and their editor.
 	Connectors Kind = "connectors"
 )
@@ -351,6 +352,8 @@ type Target struct {
 	Task   string // a held task, in Messages
 	// Messages is all of them.
 	Messages bool
+	// Scheduled is the page of that name.
+	Scheduled bool
 }
 
 // Go goes to a target, with the main window in front, made again if it was
@@ -360,6 +363,8 @@ func (a *App) Go(t Target) {
 	case t.Task != "":
 		a.Task.Set(t.Task)
 		a.Show(View{Kind: Messages})
+	case t.Scheduled:
+		a.Show(View{Kind: Scheduled})
 	case t.Messages:
 		a.Show(View{Kind: Messages})
 	case t.Window != "":

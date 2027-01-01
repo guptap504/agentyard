@@ -34,6 +34,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/results"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/signin"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
@@ -238,7 +239,8 @@ type Broker struct {
 	beforeAfterCancel func()
 	cur               atomic.Pointer[config.Mesh] // the current mesh (SetMesh)
 
-	results *results.Store // what agents published; it has its own lock
+	schedules *schedule.Store // what agents are given again and again; its own lock
+	results   *results.Store  // what agents published; it has its own lock
 	// connectors are the services the user connected; they have their own.
 	connectors *connectors.Set
 
@@ -321,7 +323,8 @@ func New(cfg Config) (*Broker, error) {
 		saved: map[string]string{}, savedTasks: map[string]taskRecord{}, specErrs: map[string]string{}, pausedTraces: map[string]bool{},
 		asks: map[string]int{}, preOK: map[string][]string{},
 		checks: map[string]*checkRun{}, farChecks: map[string]*tabCheck{},
-		results: results.Open(cfg.Dir, cfg.Clock.Now), connectors: connectors.Open(cfg.Dir),
+		schedules: schedule.Open(cfg.Dir, cfg.Clock.Now),
+		results:   results.Open(cfg.Dir, cfg.Clock.Now), connectors: connectors.Open(cfg.Dir),
 	}
 	if b.cfg.Resolve == nil {
 		b.cfg.Resolve = func(addr string) (*spec.Spec, error) { return spec.Resolve(b.mesh(), addr) }
@@ -510,6 +513,7 @@ func (b *Broker) tick() {
 	}
 	b.workerTick()
 	b.checkTick()
+	b.scheduleTick()
 	b.mu.Lock()
 	b.persistLocked()
 	b.remoteNudgeLocked()

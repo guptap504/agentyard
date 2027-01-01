@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/results"
+	"github.com/guptap504/agentyard/internal/schedule"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -162,6 +163,14 @@ func Sample() *Mesh {
 			Remote: "origin", PushURL: "https://example.com/acme/web.git", Branches: []string{"login-form", "main"},
 			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
 		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
+		Schedules: []schedule.Schedule{
+			{ID: "s-1", Agent: "web", Name: "Nightly tests", Message: "Run all the tests, and fix what you can.", When: schedule.When{At: "02:00", Days: []time.Weekday{1, 2, 3, 4, 5}}, Created: now.Add(-90 * time.Hour), Next: now.Add(3 * time.Hour),
+				Runs: []schedule.Run{{At: now.Add(-21 * time.Hour), Task: "t-12", How: schedule.Done}, {At: now.Add(-45 * time.Hour), Task: "t-4", How: schedule.Failed, Note: "web was stopped"}}},
+			{ID: "s-2@devbox", Agent: "infra@devbox", Name: "Watch the disks", Message: "Say which disks are nearly full.", When: schedule.When{Every: 60}, By: "infra@devbox", Created: now.Add(-9 * time.Hour), Next: now.Add(20 * time.Minute),
+				Runs: []schedule.Run{{At: now.Add(-40 * time.Minute), Task: "t-7@devbox", How: schedule.Running}}},
+			{ID: "s-3", Agent: "docs", Name: "Broken links", Message: "Find links that lead nowhere.", When: schedule.When{At: "09:00", MonthDay: 1}, Created: now.Add(-900 * time.Hour), Paused: true, Why: "it failed 3 times in a row", Failed: 3,
+				Runs: []schedule.Run{{At: now.Add(-70 * time.Hour), How: schedule.Failed, Note: "no network"}}},
+		},
 		Results: []results.Result{
 			{ID: "r-4", Agent: "web", Title: "Login form: three layouts compared", Seen: 1, Versions: []results.Version{
 				{N: 1, At: now.Add(-50 * time.Minute), Kind: results.Markdown, Files: []results.File{{Name: "index.md", Size: 40}}},

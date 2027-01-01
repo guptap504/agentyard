@@ -949,6 +949,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 			return nil, err
 		}
 		return cl.Terminals(ctx, p)
+	case MethodSchedules:
+		return handleSchedules(ctx, d, m.DecodeParams)
 	case MethodResults:
 		return handleResults(ctx, d, m.DecodeParams)
 	case MethodConnectors:

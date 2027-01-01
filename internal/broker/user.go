@@ -19,6 +19,11 @@ const UserSender = "the user"
 // task is (when its inbound policy lets it in), with a reply the user
 // reads in Messages. It returns at once.
 func (b *Broker) SendFromUser(to, message string) (wire.Task, error) {
+	return b.sendUser(to, message, "user")
+}
+
+// sendUser is SendFromUser; via is how the user sent it, for the history.
+func (b *Broker) sendUser(to, message, via string) (wire.Task, error) {
 	if strings.TrimSpace(message) == "" {
 		return wire.Task{}, fmt.Errorf("the message is empty: say what %s should do", to)
 	}
@@ -32,7 +37,7 @@ func (b *Broker) SendFromUser(to, message string) (wire.Task, error) {
 		b.mu.Unlock()
 		return wire.Task{}, fmt.Errorf("%s was removed from the mesh and takes no new tasks", to)
 	}
-	t := b.newTask(UserSender, to, message)
+	t := b.newTaskVia(UserSender, to, message, via)
 	b.enqueue(target, b.taskDelivery(t, target.policy().Land), false)
 	v := b.listView(t)
 	b.persistLocked()
@@ -45,6 +50,10 @@ func (b *Broker) SendFromUser(to, message string) (wire.Task, error) {
 // newTask makes a task from no agent: the user, or agentyard's own check. It
 // needs no approval: the user is who would give it. Callers hold mu.
 func (b *Broker) newTask(from, to, message string) *Task {
+	return b.newTaskVia(from, to, message, "user")
+}
+
+func (b *Broker) newTaskVia(from, to, message, via string) *Task {
 	b.nTrace++
 	trace := fmt.Sprintf("tr-%d", b.nTrace)
 	b.nTask++
@@ -56,7 +65,10 @@ func (b *Broker) newTask(from, to, message string) *Task {
 	}
 	b.tasks[t.ID] = t
 	b.traces[trace]++
-	via, who := "user", "you"
+	who := "you"
+	if via == "schedule" {
+		who = "your schedule"
+	}
 	if from == CheckSender {
 		via, who = "check", from
 	}

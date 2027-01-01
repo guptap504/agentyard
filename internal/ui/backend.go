@@ -89,6 +89,8 @@ type Backend interface {
 	// one's file, notes that it was seen, or deletes it. A change comes as a
 	// progress event, op result.
 	Results(ctx context.Context, p control.ResultsParams) (control.ResultsAnswer, error)
+	// Schedules lists and changes the tasks agents are given again and again.
+	Schedules(ctx context.Context, p control.SchedulesParams) (control.SchedulesAnswer, error)
 	// Connectors sets up the services agents use, on this machine: the
 	// sign-ins, which agent may do what, and the user's own scripts.
 	Connectors(ctx context.Context, p control.ConnectorsParams) (control.ConnectorsAnswer, error)

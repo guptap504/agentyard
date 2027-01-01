@@ -62,6 +62,10 @@ func view(a *app.App) {
 				}, func() {
 					kit.Note(kit.Good, icon.CheckCircle2, "All quiet", "Nobody needs you, nothing is wrong, and nothing new happened since you last looked.")
 				})
+				lines(a, "Next up", kit.Sky, func() []app.Note {
+					next := a.NextUp()
+					return next[:min(len(next), 3)]
+				}, minutes)
 				ui.Show(func() bool { return !empty() && a.Loaded.Get() }, func() { links(a) })
 				ui.Show(func() bool { return !empty() && machine.Loaded() && machine.Get().Default == "none" }, func() { forms.Containment(a, machine) })
 				hints(a)

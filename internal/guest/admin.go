@@ -142,6 +142,9 @@ func adminTools() []toolDef {
 		def(wire.MethodResume, "Resume agentyard delivery",
 			"Deliver again what agentyard_pause held: one trace, or with none all of them.",
 			obj(map[string]any{"trace": str("The trace to resume. Default: all delivery."), "reason": str(reasonDesc)}, "reason"), false, false),
+		def(wire.MethodSchedules, "See scheduled tasks", wire.SchedulesAbout+"Yours and your agents'.", obj(map[string]any{}), true, false),
+		scheduleTool(def, "you (default), or one of yours on this machine, by address."),
+		unschedule(def),
 		def(wire.MethodMachine, "What a machine offers", wire.MachineAbout, obj(wire.MachineArgs()), true, false),
 		def(wire.MethodSetVersion, "Choose a program's version", wire.VersionAbout+"It waits for the user's approval.",
 			obj(with(wire.VersionArgs(), map[string]any{"reason": str(reasonDesc)}), "program", "reason"), false, false),
@@ -203,6 +206,9 @@ func subTools(def adminDefFunc) []toolDef {
 		def(wire.MethodInspect, "See how a subagent is doing", wire.InspectAbout+" Yourself, or a subagent of yours.", obj(wire.InspectArgs("yours, or a subagent's of yours"), "agent"), true, false),
 		def(wire.MethodTasks, "See your and your subagents' tasks", wire.TasksAbout, obj(wire.TasksArgs("yours and your subagents'")), true, false),
 		def(wire.MethodActivity, "See what you and your subagents did lately", wire.ActivityAbout, obj(wire.ActivityArgs("yours and your subagents'")), true, false),
+		def(wire.MethodSchedules, "See scheduled tasks", wire.SchedulesAbout+"Yours and your subagents'.", obj(map[string]any{}), true, false),
+		scheduleTool(def, "you (default), or a subagent of yours, by address."),
+		unschedule(def),
 		def(wire.MethodMachine, "What a subagent can run", "The coding agents a subagent of yours can run here, whether each has a login to reuse, and with models the models of one. "+
 			"The rest of it is what this machine has: isolation levels, and the versions of what's installed.",
 			obj(map[string]any{"models": wire.MachineArgs()["models"]}), true, false),
@@ -219,6 +225,16 @@ func addSubagent(def adminDefFunc, agentDesc string) toolDef {
 		wire.AddSubagentAbout+"Add one when the user asks, or for a job that comes back or is worth its own memory (reviews, tests, docs), not for a single question: use the ones there are first. "+
 			"It's done at once, with no approval, and a2a_send_task then gives it its work. An agent has at most 32. They all work at once if you give them work at once: wait=false, or several calls together. For several pieces of one kind of job, one subagent with instances is enough.",
 		obj(args, "name", "description", "reason"), false, false)
+}
+
+func scheduleTool(def adminDefFunc, whose string) toolDef {
+	return def(wire.MethodSchedule, "Schedule a task", wire.ScheduleAbout+"Only when the user asked for something regular. It waits for their approval, as each run uses their plan. To change one, delete it and schedule it again.",
+		obj(with(wire.ScheduleArgs(whose), map[string]any{"reason": str(reasonDesc)}), "name", "message", "reason"), false, false)
+}
+
+func unschedule(def adminDefFunc) toolDef {
+	return def(wire.MethodUnschedule, "Delete a scheduled task", wire.UnscheduleAbout+"One the user made waits for their approval.",
+		obj(map[string]any{"id": str("Its id, as agentyard_schedules gives it."), "reason": str(reasonDesc)}, "id", "reason"), false, true)
 }
 
 // tabTools are agentyard_read_tab, _open_tab and _close_tab. agentDesc is

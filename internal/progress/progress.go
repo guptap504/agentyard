@@ -41,6 +41,7 @@ const (
 	OpSSH       Op = "ssh"            // a sandboxed agent used (or was refused) one of the user's SSH keys
 	OpCanvas    Op = "canvas"         // the agent drew on its canvas (canvas_write)
 	OpConnector Op = "connector"      // the agent changed something at a service the user connected
+	OpSchedule  Op = "schedule"       // a scheduled task changed, or ran
 	OpResult    Op = "result"         // the agent published a result (result_publish), or one was seen or deleted
 	OpBrowser   Op = "browser"        // the agent opened a page in its browser (browser_open)
 	OpTool      Op = "tool"           // a tool of agentyard's failed for the agent
@@ -145,10 +146,12 @@ const (
 	StepCanvas = "canvas"
 	// Op result: StepResult is a result an agent published, its id in
 	// Detail; StepResults only that the list changed otherwise (verbose).
-	StepConnector = "connector" // op connector
-	StepResult    = "result"
-	StepResults   = "results.changed"
-	StepTool      = "tool" // op tool
+	StepConnector   = "connector" // op connector
+	StepResult      = "result"
+	StepResults     = "results.changed"
+	StepScheduleOff = "schedule.paused"  // op schedule: one failed again and again, and doesn't run any more
+	StepSchedule    = "schedule.changed" // op schedule: one changed, or ran (verbose)
+	StepTool        = "tool"             // op tool
 	// StepBrowser is a page an agent opened: its url in Detail.
 	StepBrowser = "browser"
 )
@@ -249,7 +252,7 @@ func (e Event) Final() bool {
 // building its template), rather than news about tasks, state, a stop,
 // its tabs, its use of SSH keys, its canvas, its results or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpConnector && e.Op != OpBrowser && e.Op != OpTool && e.Op != OpPorts
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpSchedule && e.Op != OpConnector && e.Op != OpBrowser && e.Op != OpTool && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's
@@ -267,7 +270,7 @@ func (e Event) Involves(agent string) bool {
 // Verbose reports whether the event is only shown with -v: build output,
 // and the cues that an agent's tabs, their state or its ports changed.
 func (e Event) Verbose() bool {
-	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged || e.Step == StepResults
+	return e.Step == StepTemplateOutput || e.Step == StepTabsChanged || e.Step == StepTabState || e.Step == StepPortsChanged || e.Step == StepResults || e.Step == StepSchedule
 }
 
 // Tick reports whether the event is a download's progress: an Info a

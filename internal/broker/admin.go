@@ -97,7 +97,7 @@ func (b *Broker) adminCall(ctx context.Context, caller, method string, params js
 			return nil, toolErr("you may %s only yourself (%s) and your subagents (%s): your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller, listOr(b.subsOf(caller), "none yet"))
 		}
 	}
-	local := method == wire.MethodStatus || method == wire.MethodPause || method == wire.MethodResume
+	local := isSchedule(method) || method == wire.MethodStatus || method == wire.MethodPause || method == wire.MethodResume
 	if tab := method == wire.MethodReadTab || method == wire.MethodOpenTab || method == wire.MethodCloseTab; tab {
 		b.mu.Lock()
 		local = b.agents[or(target.Agent, caller)] != nil
@@ -127,6 +127,9 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			return nil, nil // approved: go on
 		}
 		return b.holdAdmin(caller, method, raw, what, why, reason, nil), nil
+	}
+	if isSchedule(method) {
+		return b.scheduleCall(ctx, caller, method, decode, ask, held)
 	}
 	switch method {
 	case wire.MethodConnectorUse:

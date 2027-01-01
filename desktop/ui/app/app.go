@@ -76,7 +76,9 @@ type App struct {
 	// NewResults is how many results the user hasn't looked at; the feature
 	// of that name says.
 	NewResults func() int
-	Recent     *ui.Signal[[]string] // the agents the user was at last, the last first
+	// NextUp is what's scheduled next; the feature of that name says.
+	NextUp func() []Note
+	Recent *ui.Signal[[]string] // the agents the user was at last, the last first
 
 	Dark     *ui.Signal[bool]    // the window is dark
 	Theme    *ui.Signal[string]  // system, light or dark
@@ -103,6 +105,7 @@ type App struct {
 	RemoveMachine  *ui.Signal[string]         // machines: asks before it removes one, by its name
 	AgentSettings  *ui.Signal[*AgentSettings] // agent: also a subagent's, by its address
 	AddSubagent    *ui.Signal[string]         // agent: the agent that a subagent is added to
+	Schedule       *ui.Signal[*Schedule]      // scheduled: a scheduled task, to make or change
 	RepoSpec       *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
 	SignIn         *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
 	OpenFile       *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
@@ -246,7 +249,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), AddSubagent: ui.NewSignal(""), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
+		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}

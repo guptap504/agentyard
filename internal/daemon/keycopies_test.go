@@ -18,6 +18,7 @@ import (
 // daemon's start; at a change of login, once what runs with it has stopped.
 // The user's own files stay.
 func TestKeyCopiesGoWithTheirUse(t *testing.T) {
+	t.Parallel()
 	tmp := testkit.ShortDir(t)
 	home := filepath.Join(tmp, "h")
 	suf := harness.Default().Auth().KeyFile

@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/creds"
@@ -38,6 +40,16 @@ func (s saidSource) Login(context.Context) (creds.Login, error) {
 // Where a login is found is the plugin's to say, so a newer one is asked from
 // the moment it's in use, and a harness that wasn't there has one too.
 func TestLoginsOfANewerPlugin(t *testing.T) {
+	// In a process of its own: the harness it makes up stays in the list, and
+	// the daemons of other tests would look for its login too.
+	if os.Getenv("AGENTYARD_TEST_ALONE") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestLoginsOfANewerPlugin$")
+		cmd.Env = append(os.Environ(), "AGENTYARD_TEST_ALONE=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return
+	}
 	d := &Daemon{own: map[string]creds.Source{}, srcs: map[string]creds.Source{}}
 	made := 0
 	d.makeLogins = func(name string, h *harness.HostLogin) (creds.Source, map[string]creds.Source) {

@@ -18,6 +18,7 @@ import (
 // x here has y on another machine change its project: that machine runs y's
 // check, this one x's, even with the link gone for a while in between.
 func TestCheckOverTheLink(t *testing.T) {
+	t.Parallel()
 	f := newFar(t)
 	rexA := f.rexA
 	for home, name := range map[string]string{"a": "x", "b": "y"} {

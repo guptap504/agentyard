@@ -76,6 +76,7 @@ func (l *lender) ask(name string) string {
 // Two computers forward their logins to one machine: its agents stay with
 // the first one's, whatever comes and goes, until somebody switches.
 func TestTwoComputersForwardTheirLogins(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	for _, h := range []string{"copilot", "codex", "opencode"} {
 		if _, err := l.use(h); err != nil {
@@ -164,6 +165,7 @@ func TestTwoComputersForwardTheirLogins(t *testing.T) {
 
 // A machine from before this was kept stays with the one whose login it has.
 func TestLenderFromBefore(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	if _, err := l.use("copilot"); err != nil {
 		t.Fatal(err)

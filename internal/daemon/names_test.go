@@ -22,6 +22,7 @@ import (
 // web, web@a to B): each is started, stopped, sent tasks and removed by
 // its own address, and none of it reaches the other.
 func TestLinkedNamesakes(t *testing.T) {
+	t.Parallel()
 	tmp := testkit.ShortDir(t)
 	homeA, homeB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")
 	for _, p := range []string{"a-web", "b-web", "a-docs"} {

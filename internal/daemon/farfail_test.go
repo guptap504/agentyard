@@ -287,6 +287,7 @@ func TestFarStartSaysWhyItFailed(t *testing.T) {
 // The link going down while it starts isn't a failed start, and what became
 // of it meanwhile shows once it's back.
 func TestLinkDownIsNoFailedStart(t *testing.T) {
+	t.Parallel()
 	f := newFar(t)
 	hold := make(chan struct{})
 	f.builds.fails(errors.New("step 3 (install): exit status 1"))

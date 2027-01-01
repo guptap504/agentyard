@@ -46,5 +46,23 @@ tool { name = "add", about = "Add <one>", input = { { name = "text" } }, run = f
 	call(wire.ToolPluginTry, map[string]any{"path": ".", "tool": "add", "input": `{"text":"x"}`, "answers": []any{answer}}, false, `"output":"n-2"`)
 	call(wire.ToolPluginTry, map[string]any{"path": ".", "tool": "add", "input": map[string]any{"text": "x"}}, false, "answers has none that fits POST")
 	call(wire.ToolPluginTry, map[string]any{"path": ".", "tool": "add", "answers": []any{map[string]any{"address": "/notes"}}}, true, "answers, number 1", "give all of it")
-	call(wire.ToolPluginTry, map[string]any{"tool": "add"}, true, "path and tool")
+	call(wire.ToolPluginTry, map[string]any{"tool": "add"}, true, "either tool or chat")
+	call(wire.ToolPluginTry, map[string]any{"path": ".", "tool": "add", "chat": "open"}, true, "either tool or chat")
+	call(wire.ToolPluginTry, map[string]any{"path": ".", "chat": "open"}, true, "no chat")
+	talk := filepath.Join(filepath.Dir(dir), "talk")
+	if err := os.MkdirAll(talk, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src = `connector { api = 5, name = "talk", about = "Talk", hosts = { "api.talk.example" }, sign_in = key {} }
+chat { open = function() return { id = "b" } end, poll = function(at, from) return { messages = json.list({}), next = from .. at.chat } end,
+  send = function(at, m) return m.text end, edit = function() end, busy = function(at, thread) return thread end }
+tool { name = "me", about = "Me", run = function() return "me" end }`
+	if err := os.WriteFile(filepath.Join(talk, "talk.lua"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := map[string]any{"chat": "c1"}
+	call(wire.ToolPluginTry, map[string]any{"path": talk, "chat": "poll", "at": at, "args": `["5", 30]`}, false, `"next":"5c1"`, `"messages":[]`)
+	call(wire.ToolPluginTry, map[string]any{"path": talk, "chat": "send", "at": at, "args": []any{map[string]any{"text": "hi"}}}, false, `"gave":"hi"`)
+	call(wire.ToolPluginTry, map[string]any{"path": talk, "chat": "send", "args": `[{"text":`}, true, "args is a JSON list")
+	call(wire.ToolPluginTry, map[string]any{"path": talk, "chat": "busy", "args": "t1"}, false, `"gave":"t1"`)
 }

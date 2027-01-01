@@ -281,6 +281,9 @@ func (m *portsMgr) refreshOnce(agent string) {
 			msg += fmt.Sprintf("; its forward to localhost:%d ended", flocal)
 			changed = true
 		}
+		if before[port].Other && f == nil {
+			continue // another agent's news
+		}
 		if had && st.Running {
 			m.news(agent, progress.StepPort, msg, map[string]any{"port": port}, "port_closed")
 		} else if f != nil {
@@ -298,7 +301,7 @@ func (m *portsMgr) refreshOnce(agent string) {
 		m.mu.Unlock()
 		reach, _, _ := reachOf(st, p)
 		isNew := had && before[p.Port] == nil
-		byItself := auto && reach == "forward" && st.Host != "" && (!p.Sandbox || p.Published > 0) && !dismissed
+		byItself := auto && !p.Other && reach == "forward" && st.Host != "" && (!p.Sandbox || p.Published > 0) && !dismissed
 		var opened *forward
 		if f == nil && reach == "forward" && (want || byItself) {
 			if local == 0 {
@@ -310,8 +313,8 @@ func (m *portsMgr) refreshOnce(agent string) {
 			opened = m.open(agent, st, p, local, !want)
 			changed = true
 		}
-		if !isNew && opened == nil {
-			continue // open when first seen: news only of a forward it gets
+		if (!isNew || p.Other) && opened == nil {
+			continue // open when first seen, or another agent's: news only of a forward it gets
 		}
 		msg := fmt.Sprintf("port %d opened", p.Port)
 		if !isNew {

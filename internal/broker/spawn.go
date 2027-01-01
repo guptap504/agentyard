@@ -118,7 +118,8 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	ctx, cancel := context.WithCancel(b.ctx)
 	a.spawnCancel, a.cancelSpawn = cancel, ""
 	a.startPrint = a.wantPrint
-	b.persistLocked() // should this start end the daemon, the next one doesn't try it by itself
+	a.offers = b.toolsOf(a) // before it can say anything
+	b.persistLocked()       // should this start end the daemon, the next one doesn't try it by itself
 	b.mu.Unlock()
 
 	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)

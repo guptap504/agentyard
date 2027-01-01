@@ -118,7 +118,10 @@ const (
 	dcMain   = "1001"
 )
 
-type discord struct{ place }
+type discord struct {
+	place
+	made func(role map[string]any) // before it's answered that it's there
+}
 
 func (d *discord) id() string {
 	d.n++
@@ -126,7 +129,7 @@ func (d *discord) id() string {
 }
 
 func newDiscord(t *testing.T) *discord {
-	d := &discord{place{T: t, refuse: map[string]int{}, gone: map[string]bool{}}}
+	d := &discord{place: place{T: t, refuse: map[string]int{}, gone: map[string]bool{}}}
 	d.roles = []map[string]any{}
 	d.channels = []map[string]any{{"id": dcMain, "type": 0, "name": "general"}, {"id": "1002", "type": 0, "name": "others"}}
 	h := httptest.NewServer(d)
@@ -199,6 +202,11 @@ func (d *discord) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case at(0) == "guilds" && at(2) == "roles" && r.Method == "POST":
 		in["id"] = d.id()
 		d.roles = append(d.roles, in)
+		if d.made != nil {
+			d.mu.Unlock()
+			d.made(in)
+			d.mu.Lock()
+		}
 		js(w, 200, in)
 	case at(0) == "guilds" && at(2) == "roles" && r.Method == "DELETE":
 		d.roles = slices.DeleteFunc(d.roles, func(x map[string]any) bool { return x["id"] == at(3) })
@@ -1040,6 +1048,25 @@ func TestDiscordOwn(t *testing.T) {
 	d.do(func() { d.gone[dcMain] = true })
 	d.write(mine, "", "/status")
 	w.until("it says so", func() bool { return strings.Contains(w.talk().Trouble, "the channel you connected it in is gone") })
+}
+
+// Somebody tags an agent while the roles are still being made.
+func TestDiscordTaggedAtOnce(t *testing.T) {
+	w := newWired(t, "discord")
+	d := w.on.(*discord)
+	w.pair()
+	w.until("roles", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return len(d.roles) >= 3 })
+	time.Sleep(50 * time.Millisecond) // the names are looked up again after that
+	d.do(func() {
+		d.made = func(role map[string]any) {
+			if role["name"] == "secret" {
+				d.write(mine, "", "<@&"+role["id"].(string)+"> hi")
+				time.Sleep(100 * time.Millisecond)
+			}
+		}
+	})
+	w.set1(func(t *connectors.Talk) { t.Agents = append(t.Agents, "secret") })
+	w.sent("secret: hi")
 }
 
 func TestSlackOwn(t *testing.T) {

@@ -180,9 +180,13 @@ func (b *Bot) Call(ctx context.Context, fn string, in ...any) (any, error) {
 }
 
 func (b *Bot) call(ctx context.Context, w *wire, fn string, in ...any) (any, error) {
+	return b.try(ctx, w, nil, fn, in...)
+}
+
+func (b *Bot) try(ctx context.Context, w *wire, tried *Tried, fn string, in ...any) (any, error) {
 	ctx, cancel := context.WithTimeout(ctx, maxTime)
 	defer cancel()
-	x, err := newRun(ctx, &caller{c: b.c, tool: Tool{Name: "chat", Write: true}, secret: []string{b.key, b.second}, auth: func(r *http.Request) error {
+	x, err := newRun(ctx, &caller{c: b.c, tool: Tool{Name: "chat", Write: true}, secret: []string{b.key, b.second}, tried: tried, auth: func(r *http.Request) error {
 		b.c.Sign.put(r, b.key)
 		return nil
 	}})
@@ -224,12 +228,10 @@ func (b *Bot) call(ctx context.Context, w *wire, fn string, in ...any) (any, err
 
 // wire is a connection of a bot's.
 type wire struct {
-	c     *websocket.Conn
-	ctx   context.Context
+	send  func(string) error
 	hear  func(any)
 	ready func()
 	every func(time.Duration)
-	once  bool // it was asked to end
 }
 
 // Connect opens the connection that the script's connect names, and returns
@@ -263,7 +265,12 @@ func (b *Bot) Connect(ctx context.Context, hear func(any), end func(error)) (sto
 	quit := func() { off(); _ = c.CloseNow() }
 	ready, over, beat := make(chan struct{}), make(chan error, 1), make(chan time.Duration, 1)
 	var was sync.Once
-	w := &wire{c: c, ctx: on, hear: hear,
+	w := &wire{hear: hear,
+		send: func(s string) error {
+			ctx, cancel := context.WithTimeout(on, 10*time.Second)
+			defer cancel()
+			return c.Write(ctx, websocket.MessageText, []byte(s))
+		},
 		ready: func() { was.Do(func() { close(ready) }) },
 		every: func(d time.Duration) {
 			select {
@@ -414,9 +421,7 @@ func (x *run) chatLib(env *rt.Table) {
 		if arg(in, 1) == true {
 			s = strings.ReplaceAll(s, keyMark, x.bot.key)
 		}
-		ctx, cancel := context.WithTimeout(x.wire.ctx, 10*time.Second)
-		defer cancel()
-		if err := x.wire.c.Write(ctx, websocket.MessageText, []byte(s)); err != nil {
+		if err := x.wire.send(s); err != nil {
 			return nil, fmt.Errorf("the connection to %s broke", x.bot.Title())
 		}
 		return nil, nil

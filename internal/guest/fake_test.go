@@ -26,6 +26,7 @@ type fakeBroker struct {
 	hooks    []wire.HookParams
 	calls    []recv
 	cancels  []string // request ids
+	failed   []wire.ToolFailedParams
 	conns    []net.Conn
 	handlers map[string]handler
 	helloFn  func() (any, *wire.Error) // nil: answer {agent: "frontend"}
@@ -139,6 +140,14 @@ func (b *fakeBroker) serve(c net.Conn) {
 			m.DecodeParams(&p)
 			b.mu.Lock()
 			b.cancels = append(b.cancels, string(p.ID))
+			b.mu.Unlock()
+			continue
+		}
+		if m.IsNotification() && m.Method == wire.MethodToolFailed {
+			var p wire.ToolFailedParams
+			m.DecodeParams(&p)
+			b.mu.Lock()
+			b.failed = append(b.failed, p)
 			b.mu.Unlock()
 			continue
 		}

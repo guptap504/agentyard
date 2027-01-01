@@ -89,7 +89,7 @@ Share it as any plugin, with an `about` and a `setup`.
 An agent in agentyard can write a plugin and test it by itself, whichever coding agent it is. Clone [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), or use any folder, add an agent there, and ask. There's nothing to install. It has two tools for it:
 
 - **`plugin_check`** checks a script, or every plugin in a folder, by the rules below and those of agentyard-plugins. It gives the line of a mistake.
-- **`plugin_try`** runs a tool of the script as agentyard would, with answers the agent makes up in place of the service. It gets what an agent would, what the script printed, and each request with its body. Where no answer fits, the run stops and shows the request.
+- **`plugin_try`** runs a tool of the script as agentyard would, with answers the agent makes up in place of the service. It gets what an agent would, what the script printed, and each request with its body. Where no answer fits, the run stops and shows the request. It runs the functions of a [`chat`](#chat---) the same way, one at a time: `chat` is the function's name, `args` what it gets after `at`, and `kept` what `keep.get` finds. What the function gave comes back, its `fail`, what it kept, and for `receive` and `beat` what went to the socket and what was heard.
 
 Neither calls the service nor uses a sign-in, so nothing real changes, and the made-up answers are only as right as whoever wrote them. Before you share a plugin, add it with **Add a script…** and use **Try it** on the real service.
 
@@ -106,7 +106,7 @@ It comes first, once.
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
 | `mcp` | The address of an MCP server, whose tools it then has ([above](#an-mcp-server-instead)). It needs `api = 2`. |
-| `api` | What it needs of agentyard. `2` for `mcp` and `register`, `3` for `path` in `key`, `5` for a [chat](#chat--) and what it brings; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
+| `api` | What it needs of agentyard. `2` for `mcp` and `register`, `3` for `path` in `key`, `5` for a [chat](#chat---) and what it brings; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
 
 | Sign-in | |
 |---|---|

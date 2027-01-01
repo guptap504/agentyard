@@ -1110,6 +1110,10 @@ type Context struct {
 	InstructionsByHook bool
 	// Brief rewrites the brief in its terms (nil: as is).
 	Brief func(brief string) string
+	// OwnSandbox says, for a permission mode, what can't work in the sandbox
+	// that the harness itself runs commands in when agentyard has none around
+	// it, and how to go on ("" or nil: it has none).
+	OwnSandbox func(mode string) string
 	// ToolName is the name the model sees for an agentyard tool.
 	ToolName func(tool string) string
 	// Tools patches the agentyard tool descriptions (nil: as written).

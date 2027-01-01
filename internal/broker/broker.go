@@ -152,10 +152,13 @@ type Config struct {
 	// HostLogins lists the non-secret part of every host login of a
 	// harness that keeps one per account (spec.Env.HostLogins); nil: none.
 	HostLogins func(harness string) ([]harnesses.LoginMeta, error)
-	HostExe    string
-	HostUser   string
-	HostWhy    string // why there's no sandbox, for the start's warning
-	UserHome   string
+	// Tools are the names of the tools an agent's MCP server has now (nil:
+	// not known): an older session may lack some.
+	Tools    func(orchestrator, sub bool) []string
+	HostExe  string
+	HostUser string
+	HostWhy  string // why there's no sandbox, for the start's warning
+	UserHome string
 	// SSHAgent is the user's SSH agent, behind sandboxed agents' ssh
 	// sockets (nil: sshagent.Source); SSHKnownHosts are where host keys
 	// are read (nil: sshagent.KnownHostsFiles of UserHome).

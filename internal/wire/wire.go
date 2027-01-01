@@ -46,6 +46,8 @@ const (
 	MethodProgress = "progress" // notification, host → guest, for a pending request
 	MethodCancel   = "cancel"   // notification, guest → host: the caller gave up on a request
 
+	MethodToolFailed = "tool_failed" // notification, guest → host: a tool call of the agent's failed
+
 	// MethodShellStart asks for the agent's own start commands (request,
 	// guest → host): agentyard guest shell and launch run them.
 	MethodShellStart = "shell_start"
@@ -193,6 +195,16 @@ type HelloParams struct {
 	Proto     int    `json:"proto"`
 	Role      string `json:"role,omitempty"`
 	AgentHint string `json:"agent_hint,omitempty"` // which of the agents in the sandbox: the socket's own, or a subagent of its
+	// Tools are the names of those an MCP server offers (none from one of
+	// before this was asked).
+	Tools []string `json:"tools,omitempty"`
+}
+
+// ToolFailedParams say which tool, and what the agent was told.
+type ToolFailedParams struct {
+	Tool     string `json:"tool"`
+	Error    string `json:"error"`
+	Answered bool   `json:"answered,omitempty"` // the error is the broker's own
 }
 
 // HelloResult names the agent the broker attributes this socket to.

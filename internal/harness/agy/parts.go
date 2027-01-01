@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -277,6 +278,16 @@ func Brief(t string) string {
 		"It waits for the reply by default, as an agy background task: you can end your turn, and the reply comes back as its result in a new turn;", 1)
 }
 
+// ownSandbox: seen with 1.6.7 on macOS, where a command that couldn't work was
+// tried twice each time.
+func ownSandbox(mode string) string {
+	if mode == harness.PermSkip || runtime.GOOS == "windows" {
+		return ""
+	}
+	return "Your commands (run_command) start in Antigravity's own sandbox. In it they can't write to .git (commit, branch, checkout), read most other folders, or use the network, 127.0.0.1 included, so tests with a local server fail too. " +
+		"Such a command can only fail there: run it with BypassSandbox from the first try, and the user's settings decide on it. Your file tools read other folders without that; to see what files there are, list the folder instead of guessing names."
+}
+
 // MetaConversation is where agy puts its conversation id in a call's
 // _meta. agy sends no tool-call id, so the audit trail gets this instead,
 // as "antigravity:<conversation id>".
@@ -317,6 +328,7 @@ func (Adapter) Context() harness.Context {
 	return harness.Context{
 		InstructionsByHook: true,
 		Brief:              Brief,
+		OwnSandbox:         ownSandbox,
 		ToolName:           ToolName,
 		Tools:              Tool,
 		MCPInstructions:    Instructions,

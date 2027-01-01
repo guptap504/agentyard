@@ -31,6 +31,9 @@ type agent struct {
 	// running instance was started from ("" if unknown, e.g. adopted from
 	// a daemon that didn't record it). They differ: stale (spec changed).
 	wantPrint  string
+	offers     []string // the agentyard tools the running session has (nil: it's from before this was kept)
+	failedAt   time.Time
+	failedN    int    // failed tool calls logged since failedAt
 	startPrint string // wantPrint as its last start began: what a failed one is compared with
 	spawnPrint string
 	// wantVM: the template and create-args labels of want's plan, to say

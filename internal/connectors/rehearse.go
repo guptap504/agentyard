@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -157,11 +158,44 @@ type Rehearsal struct {
 	Unused  []string `json:"unused_answers,omitempty"`
 }
 
+// ChatRehearsal is how a function of a plugin's chat did.
+type ChatRehearsal struct {
+	Gave any `json:"gave"` // what it returned
+	// Fail is what it said with fail { … }.
+	Fail    *ChatFail      `json:"fail,omitempty"`
+	Problem *Problem       `json:"problem,omitempty"`
+	Kept    map[string]any `json:"kept,omitempty"` // what keep has after it
+	// What it did with the connection.
+	Ready    bool     `json:"socket_ready,omitempty"`
+	Every    float64  `json:"socket_every,omitempty"`
+	SentText []string `json:"socket_sent,omitempty"`
+	Heard    []any    `json:"heard,omitempty"`
+	Printed  []string `json:"printed,omitempty"`
+	Sent     []Sent   `json:"requests"`
+	Unused   []string `json:"unused_answers,omitempty"`
+}
+
+// ChatFail is a fail { … } of a script.
+type ChatFail struct {
+	Kind string  `json:"kind,omitempty"`
+	Text string  `json:"text"`
+	Wait float64 `json:"wait,omitempty"`
+}
+
+// ChatTry is which function of a chat to run, and with what.
+type ChatTry struct {
+	Function string
+	At       ChatAt
+	Input    []any          // what comes after at
+	Kept     map[string]any // what keep has before it
+}
+
 // Sent is a request as the service would have got it.
 type Sent struct {
 	Method  string            `json:"method"`
 	Address string            `json:"address"`
 	SignIn  bool              `json:"with_sign_in"` // the user's is on it
+	Second  bool              `json:"with_second_key,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
 	Body    string            `json:"body,omitempty"`
 	Status  int               `json:"answered,omitempty"` // 0: there was no answer for it
@@ -169,6 +203,7 @@ type Sent struct {
 
 const (
 	standIn    = "stand-in-for-the-sign-in" // what a rehearsal signs in with
+	standIn2   = "stand-in-for-the-second-key"
 	maxAnswers = 200
 )
 
@@ -207,17 +242,9 @@ func Rehearse(ctx context.Context, path, tool string, input json.RawMessage, ans
 	if err != nil {
 		return fail(err)
 	}
-	st := &stage{answers: answers, used: make([]bool, len(answers)), header: "Authorization", sign: c.Sign, out: out}
-	var auth func(*http.Request) error
-	switch c.Sign.Kind {
-	case SignKey:
-		st.header = c.Sign.Header
-		auth = func(r *http.Request) error { c.Sign.put(r, standIn); return nil }
-	case SignOAuth:
-		auth = func(r *http.Request) error { r.Header.Set("Authorization", "Bearer "+standIn); return nil }
-	}
+	st := newStage(c, answers, out)
 	tried := &Tried{}
-	x, err := newRun(ctx, &caller{c: c, tool: t, client: &http.Client{Transport: st}, auth: auth, secret: []string{standIn}, tried: tried})
+	x, err := newRun(ctx, &caller{c: c, tool: t, client: &http.Client{Transport: st}, auth: standInAuth(c), secret: []string{standIn}, tried: tried})
 	if err != nil {
 		return nil, err
 	}
@@ -226,12 +253,145 @@ func Rehearse(ctx context.Context, path, tool string, input json.RawMessage, ans
 	if err != nil {
 		out.Problem = problem(err)
 	}
-	for i, a := range answers {
-		if !st.used[i] {
-			out.Unused = append(out.Unused, strings.TrimSpace(cmp.Or(a.Method, "any")+" "+cmp.Or(a.Address, "address")))
+	out.Unused = st.unused()
+	return out, nil
+}
+
+// standInAuth signs requests in with the stand-in.
+func standInAuth(c *Connector) func(*http.Request) error {
+	switch c.Sign.Kind {
+	case SignKey:
+		return func(r *http.Request) error { c.Sign.put(r, standIn); return nil }
+	case SignOAuth:
+		return func(r *http.Request) error { r.Header.Set("Authorization", "Bearer "+standIn); return nil }
+	}
+	return nil
+}
+
+func newStage(c *Connector, answers []Answer, out *Rehearsal) *stage {
+	st := &stage{answers: answers, used: make([]bool, len(answers)), header: "Authorization", sign: c.Sign, out: out}
+	if c.Sign.Kind == SignKey {
+		st.header = c.Sign.Header
+	}
+	return st
+}
+
+func (s *stage) unused() (out []string) {
+	for i, a := range s.answers {
+		if !s.used[i] {
+			out = append(out, strings.TrimSpace(cmp.Or(a.Method, "any")+" "+cmp.Or(a.Address, "address")))
 		}
 	}
+	return out
+}
+
+// Arguments are what a chat's function gets after at, from JSON: a list, or
+// the one there is. What receive gets is text.
+func (t *ChatTry) Arguments(raw json.RawMessage) error {
+	if raw = bytes.TrimSpace(raw); len(raw) == 0 {
+		return nil
+	}
+	v, err := decodeJSON(raw)
+	if err != nil {
+		return err
+	}
+	l, ok := v.([]any)
+	if !ok {
+		l = []any{v}
+	}
+	if t.Function == "receive" && len(l) > 0 {
+		if _, ok := l[0].(string); !ok {
+			b, err := json.Marshal(l[0])
+			if err != nil {
+				return err
+			}
+			l[0] = string(b)
+		}
+	}
+	t.Input = l
+	return nil
+}
+
+// RehearseChat runs one function of the chat of the script at path, with
+// answers in place of the service, and nothing at the other end of its
+// connection.
+func RehearseChat(ctx context.Context, path string, try ChatTry, answers []Answer) (*ChatRehearsal, error) {
+	src, _, err := scriptAt(path)
+	if errors.Is(err, errNoScript) {
+		err = fmt.Errorf("%s isn't a plugin: give its .lua file, or its folder", shownPath(path))
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(answers) > maxAnswers {
+		return nil, fmt.Errorf("at most %d answers", maxAnswers)
+	}
+	out := &ChatRehearsal{Sent: []Sent{}}
+	c, err := Load(ctx, src)
+	if err != nil {
+		out.Problem = problem(err)
+		return out, nil
+	}
+	if c.Chat != ChatOwn {
+		return nil, fmt.Errorf("%s has no chat { … }", c.Title)
+	}
+	second := ""
+	if c.Second != nil {
+		second = standIn2
+	}
+	b, err := NewBot(ctx, src, standIn, second)
+	if err != nil {
+		return nil, err
+	}
+	if !b.Has(try.Function) {
+		return nil, fmt.Errorf("its chat has no %q: it has %s", try.Function, strings.Join(c.chatHas, ", "))
+	}
+	b.At(try.At)
+	for k, v := range try.Kept {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return nil, err
+		}
+		b.kept[k] = raw
+		b.size += len(k) + len(raw)
+	}
+	var did Rehearsal
+	st := newStage(c, answers, &did)
+	b.client = &http.Client{Transport: st}
+	var w *wire
+	if try.Function == "receive" || try.Function == "beat" {
+		w = &wire{
+			send: func(s string) error {
+				out.SentText = append(out.SentText, clip(hideStandIn(s), maxAnswered))
+				return nil
+			},
+			ready: func() { out.Ready = true },
+			every: func(d time.Duration) { out.Every = d.Seconds() },
+			hear:  func(v any) { out.Heard = append(out.Heard, v) },
+		}
+	}
+	tried := &Tried{}
+	out.Gave, err = b.try(ctx, w, tried, try.Function, try.Input...)
+	out.Printed, out.Unused = tried.Printed, st.unused()
+	if did.Sent != nil {
+		out.Sent = did.Sent
+	}
+	if e, ok := errors.AsType[*ChatError](err); ok {
+		out.Fail = &ChatFail{Kind: e.Kind, Text: e.Text, Wait: e.Wait.Seconds()}
+	} else if err != nil {
+		out.Problem = problem(err)
+	}
+	for k, raw := range b.kept {
+		if out.Kept == nil {
+			out.Kept = map[string]any{}
+		}
+		out.Kept[k] = json.RawMessage(raw)
+	}
 	return out, nil
+}
+
+func hideStandIn(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, standIn2, hidden), standIn, hidden)
 }
 
 // stage answers requests in the service's place. A script makes one at a
@@ -246,6 +406,7 @@ type stage struct {
 
 func (s *stage) RoundTrip(r *http.Request) (*http.Response, error) {
 	sent := Sent{Method: r.Method, Address: clip(strings.ReplaceAll(r.URL.String(), standIn, hidden), maxPrint), Headers: map[string]string{}}
+	sent.Second = strings.HasSuffix(r.Header.Get("Authorization"), standIn2)
 	// An answer's address is the one the script gives, or the one shown.
 	asked, shown := *r, *r
 	if before := strings.Replace(s.sign.Path, keyMark, standIn, 1); before != "" && strings.HasPrefix(r.URL.Path, before) {
@@ -258,7 +419,7 @@ func (s *stage) RoundTrip(r *http.Request) (*http.Response, error) {
 		sent.SignIn = s.header != "" && strings.Contains(r.Header.Get(s.header), standIn)
 	}
 	for k := range r.Header {
-		if k != "User-Agent" && k != "Referer" && !strings.EqualFold(k, s.header) && (k != "Accept" || r.Header.Get(k) != "application/json") {
+		if k != "User-Agent" && k != "Referer" && !strings.EqualFold(k, s.header) && !(sent.Second && k == "Authorization") && (k != "Accept" || r.Header.Get(k) != "application/json") {
 			sent.Headers[k] = r.Header.Get(k)
 		}
 	}

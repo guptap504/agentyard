@@ -71,6 +71,10 @@ type Port struct {
 	// Sandbox says it listens inside the agent's sandbox (its VM or
 	// container), not on its machine.
 	Sandbox bool `json:"sandbox,omitempty"`
+	// Other says that another agent in the same session is the one to have
+	// its news and its forward: a main agent and its subagents see each
+	// other's ports.
+	Other bool `json:"other,omitempty"`
 	// Published is where the agent's own ports setting already publishes
 	// it, on its machine's loopback (a sandbox's only; 0: it doesn't).
 	Published int `json:"published,omitempty"`

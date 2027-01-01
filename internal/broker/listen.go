@@ -179,6 +179,13 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 		return
 	}
 	addr = b.sayer(addr, hello.AgentHint) // which of the sandbox's agents; never one of another's
+	if hello.Role == wire.RoleMCP && len(hello.Tools) > 0 {
+		b.mu.Lock()
+		if a := b.agents[addr]; a != nil {
+			a.offers = hello.Tools
+		}
+		b.mu.Unlock()
+	}
 	reply(w, first.ID, wire.HelloResult{Agent: addr, Proto: wire.Proto})
 
 	var mu sync.Mutex
@@ -205,6 +212,11 @@ func (b *Broker) serveConn(ctx context.Context, addr string, c net.Conn, lines *
 					f()
 				}
 				mu.Unlock()
+			}
+		case m.IsNotification() && m.Method == wire.MethodToolFailed:
+			var p wire.ToolFailedParams
+			if m.DecodeParams(&p) == nil {
+				b.toolFailed(addr, p)
 			}
 		case !m.IsRequest():
 			// stray responses and unknown notifications are ignored

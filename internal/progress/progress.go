@@ -43,6 +43,7 @@ const (
 	OpConnector Op = "connector"      // the agent changed something at a service the user connected
 	OpResult    Op = "result"         // the agent published a result (result_publish), or one was seen or deleted
 	OpBrowser   Op = "browser"        // the agent opened a page in its browser (browser_open)
+	OpTool      Op = "tool"           // a tool of agentyard's failed for the agent
 	OpPorts     Op = "ports"          // a port the agent's programs listen on opened or closed, or a forward to it
 )
 
@@ -146,6 +147,7 @@ const (
 	StepConnector = "connector" // op connector
 	StepResult    = "result"
 	StepResults   = "results.changed"
+	StepTool      = "tool" // op tool
 	// StepBrowser is a page an agent opened: its url in Detail.
 	StepBrowser = "browser"
 )
@@ -246,7 +248,7 @@ func (e Event) Final() bool {
 // building its template), rather than news about tasks, state, a stop,
 // its tabs, its use of SSH keys, its canvas, its results or its ports.
 func (e Event) Spawn() bool {
-	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpConnector && e.Op != OpBrowser && e.Op != OpPorts
+	return e.Op != OpTasks && e.Op != OpState && e.Op != OpStop && e.Op != OpTabs && e.Op != OpSSH && e.Op != OpCanvas && e.Op != OpResult && e.Op != OpConnector && e.Op != OpBrowser && e.Op != OpTool && e.Op != OpPorts
 }
 
 // Involves reports whether the event concerns agent: it's the event's

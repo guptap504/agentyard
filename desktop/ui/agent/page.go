@@ -442,7 +442,7 @@ func changedSpec(all []string) string {
 func recent(all []progress.Event, agent string) []progress.Event {
 	var mine []progress.Event
 	for _, e := range all {
-		if e.Agent != agent || strings.HasPrefix(e.Step, "task.") || e.Step == progress.StepState || e.Verbose() || e.Op == progress.OpCanvas || e.Op == progress.OpResult {
+		if e.Agent != agent || strings.HasPrefix(e.Step, "task.") || e.Step == progress.StepState || e.Verbose() || e.Op == progress.OpCanvas || e.Op == progress.OpResult || e.Op == progress.OpTool {
 			continue
 		}
 		if e.Step == progress.StepSpec {

@@ -37,8 +37,8 @@ const (
 	someone = 88
 )
 
-// script is a plugin in testdata, or in the folder AGENTYARD_PLUGINS, for a
-// service that's on this computer.
+// script is a plugin in testdata, a copy of agentyard-plugins', or in the folder
+// AGENTYARD_PLUGINS, for a service that's on this computer.
 func script(t *testing.T, name, url string, hosts ...string) string {
 	t.Helper()
 	file := filepath.Join("testdata", name+".lua")

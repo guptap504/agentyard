@@ -102,6 +102,12 @@ func (b *Broker) taskDelivery(t *Task, land string) *delivery {
 	if land == "branch" {
 		where = fmt.Sprintf("Do the work in your project. If you change files, commit on a new branch agentyard/%s from the current HEAD (git switch -c agentyard/%s), leave it checked out, and name the branch and SHA in the reply.", t.ID, t.ID)
 	}
+	if main := config.MainOf(t.To); main != t.To { // it shares the folder, and its branch
+		where = "Do the work in the folder you share. If you change files, commit only your own, by name, on the current branch, and put the commit SHA in the reply."
+		if config.MainOf(t.From) == main {
+			where = fmt.Sprintf("Do the work in the folder you share. Don't commit, unless this asks you to: `%s` does that. Name the files you changed in the reply.", main)
+		}
+	}
 	if a := b.agents[t.To]; a != nil && a.spec != nil && a.spec.Kind == spec.KindOrchestrator && a.spec.Sub == "" {
 		where = "Do it through the agents you coordinate."
 	} else if a != nil && a.spec != nil && a.spec.Kind != spec.KindProject {

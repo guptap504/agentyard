@@ -5,21 +5,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
 // pluginInstructions are added to the server instructions.
-const pluginInstructions = ` If you write a plugin for agentyard (a connector, a Lua script such as github/github.lua), check it with plugin_check and run its tools against answers you make up with plugin_try: neither calls the service or needs a sign-in.`
+const pluginInstructions = ` If you write a plugin for agentyard (a connector, a Lua script such as github/github.lua), check it with plugin_check and run its tools, and the functions of its chat, against answers you make up with plugin_try: neither calls the service or needs a sign-in.`
 
 const pluginGuide = "https://github.com/guptap504/agentyard/blob/main/docs/connectors.md"
 
 type pluginTry struct {
-	Path    string          `json:"path"`
-	Tool    string          `json:"tool"`
-	Input   json.RawMessage `json:"input"`
-	Answers []pluginAnswer  `json:"answers"`
+	Path  string          `json:"path"`
+	Tool  string          `json:"tool"`
+	Input json.RawMessage `json:"input"`
+	Chat  string          `json:"chat"`
+	Args  json.RawMessage `json:"args"`
+	At    struct {
+		Chat    string   `json:"chat"`
+		User    string   `json:"user"`
+		Threads []string `json:"threads"`
+	} `json:"at"`
+	Kept    map[string]any `json:"kept"`
+	Answers []pluginAnswer `json:"answers"`
 }
 
 type pluginAnswer struct {
@@ -70,17 +79,26 @@ func pluginTools() []toolDef {
 		"headers": map[string]any{"type": "object", "description": "Such as Location for a redirect.", "additionalProperties": map[string]any{"type": "string"}},
 		"body":    str("What it answers with. JSON is written as text."),
 	})
-	try := def(wire.ToolPluginTry, "Try a tool of an agentyard plugin",
-		"Run a tool of a plugin's script as agentyard would, with answers you give in place of the service: nothing is called, and no sign-in is used. "+
+	try := def(wire.ToolPluginTry, "Try a tool or a chat function of an agentyard plugin",
+		"Run a tool of a plugin's script, or a function of its chat { … }, as agentyard would, with answers you give in place of the service: nothing is called, and no sign-in is used. "+
 			"You get what an agent would, what the script printed, and each request it made, with its body and whether the sign-in was on it. "+
+			"Of a chat's function you get what it gave, its fail { … }, what it kept, and for receive and beat what it sent, heard and said of the socket. "+
 			"Without a fitting answer the run ends there and shows the request, so you can start with none and add them one by one. "+
 			"Try what goes wrong too: an error's status, an empty list, odd input. To try it on the real service, the user adds the file in the app (Connectors, Add a script…).",
 		obj(map[string]any{
-			"path":    str("The plugin's .lua file or folder, relative to your current folder or absolute."),
-			"tool":    str("The tool's name."),
-			"input":   map[string]any{"type": "object", "description": "What the tool takes, by name.", "additionalProperties": true},
+			"path":  str("The plugin's .lua file or folder, relative to your current folder or absolute."),
+			"tool":  str("The tool's name. Give this or chat."),
+			"input": map[string]any{"type": "object", "description": "What the tool takes, by name.", "additionalProperties": true},
+			"chat":  str("The chat's function to run instead of a tool: open, poll, send, edit, receive…"),
+			"args":  str("For chat: what the function gets after at, as a JSON list, such as [{\"text\":\"Hi\",\"plain\":\"Hi\"}] for send. What receive gets may be the JSON itself: [{\"op\":10}]."),
+			"at": obj(map[string]any{
+				"chat":    str("The chat's id. Left out: nobody connected yet."),
+				"user":    str("The user's id."),
+				"threads": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "The threads' ids."},
+			}),
+			"kept":    map[string]any{"type": "object", "description": "For chat: what keep.get finds, by name. Each run starts with only this; what a run kept comes back as kept.", "additionalProperties": true},
 			"answers": map[string]any{"type": "array", "description": "What the service says. A request gets the first that fits it and wasn't used yet, or else the last that fits.", "items": answer},
-		}, "path", "tool"), true, false)
+		}, "path"), true, false)
 	try.params = func(args json.RawMessage, _ string) (any, error) {
 		var p struct {
 			pluginTry
@@ -89,11 +107,11 @@ func pluginTools() []toolDef {
 		if err := decode(args, &p); err != nil {
 			return nil, err
 		}
-		if p.Path == "" || p.Tool == "" {
-			return nil, errors.New("give path and tool")
+		if p.Path == "" || (p.Tool == "") == (p.Chat == "") {
+			return nil, errors.New("give path, and either tool or chat")
 		}
 		out := p.pluginTry
-		out.Input = unquoted(p.Input)
+		out.Input, out.Args = unquoted(p.Input), unquoted(p.Args)
 		if err := decode(unquoted(p.Answers), &out.Answers); err != nil {
 			return nil, fmt.Errorf("answers is a list of { address, status, body }: %v", err)
 		}
@@ -111,6 +129,17 @@ func pluginTools() []toolDef {
 			if err := answers[i].Check(); err != nil {
 				return nil, fmt.Errorf("answers, number %d: %v", i+1, err)
 			}
+		}
+		if p.Chat != "" {
+			try := connectors.ChatTry{Function: p.Chat, At: connectors.ChatAt{Chat: p.At.Chat, User: p.At.User, Threads: p.At.Threads}, Kept: p.Kept}
+			var text string
+			if json.Unmarshal(p.Args, &text) == nil && strings.IndexAny(strings.TrimSpace(text), "[{") == 0 {
+				return nil, errors.New("args is a JSON list, and this one isn't whole")
+			}
+			if err := try.Arguments(p.Args); err != nil {
+				return nil, fmt.Errorf("args is a JSON list: %v", err)
+			}
+			return connectors.RehearseChat(ctx, p.Path, try, answers)
 		}
 		return connectors.Rehearse(ctx, p.Path, p.Tool, p.Input, answers)
 	}

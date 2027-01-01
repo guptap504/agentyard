@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -99,10 +100,69 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 		Capabilities: &mcp.ServerCapabilities{}, // tools only (inferred); no logging
 	})
 	for _, td := range defs {
+		b.tools = append(b.tools, td.tool.Name)
 		s.AddTool(td.tool, b.handler(td))
 	}
+	s.AddReceivingMiddleware(b.watch)
 	return s
 }
+
+// ToolNames are the names of the tools an agent has, for the broker to tell
+// whether a session's are older.
+func ToolNames(orchestrator, sub bool) []string {
+	defs := tools()
+	if orchestrator {
+		defs = append(defs, adminTools()...)
+	} else {
+		defs = append(defs, selfTools(sub)...)
+	}
+	defs = slices.Concat(defs, canvasTools(), resultTools(), browserTools(), connectorTools(), pluginTools())
+	out := make([]string, len(defs))
+	for i, d := range defs {
+		out[i] = d.tool.Name
+	}
+	return out
+}
+
+// watch tells the broker of each call that failed, for the user's log: also
+// one it never got, such as of a tool that doesn't exist.
+func (b *bridge) watch(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		call, ok := req.GetParams().(*mcp.CallToolParamsRaw)
+		if !ok || ctx.Err() != nil {
+			return res, err
+		}
+		p := wire.ToolFailedParams{Tool: call.Name}
+		r, _ := res.(*mcp.CallToolResult)
+		switch {
+		case err != nil:
+			p.Error = err.Error()
+		case r != nil && r.IsError:
+			if e := r.GetError(); e != nil {
+				p.Error = e.Error()
+				_, p.Answered = errors.AsType[*answered](e)
+			}
+		default:
+			return res, err
+		}
+		b.inflight.Add(1)
+		go func() {
+			defer b.inflight.Done()
+			c, _, err := b.get(context.WithoutCancel(ctx))
+			if err != nil {
+				return
+			}
+			if n, err := wire.NewNotification(wire.MethodToolFailed, p); err == nil {
+				_ = c.w.Send(n)
+			}
+		}()
+		return res, err
+	}
+}
+
+// answered is an error the broker answered with.
+type answered struct{ error }
 
 // bridge forwards tool calls to the broker. The connection is a cache, not
 // state: losing it loses nothing but the calls in flight.
@@ -112,6 +172,7 @@ type bridge struct {
 	role       string // --role: "" or RoleOrchestrator
 	hello      time.Duration
 	log        *log.Logger
+	tools      []string // the names of those it offers
 
 	mu       sync.Mutex
 	cur      *conn
@@ -140,7 +201,7 @@ func (b *bridge) get(ctx context.Context) (c *conn, fresh bool, err error) {
 	}
 	dctx, cancel := context.WithTimeout(ctx, b.hello)
 	defer cancel()
-	c, err = dial(dctx, b.sock, wire.RoleMCP, b.hint)
+	c, err = dial(dctx, b.sock, wire.RoleMCP, b.hint, b.tools...)
 	if err != nil {
 		return nil, false, err
 	}
@@ -249,7 +310,9 @@ func (b *bridge) handler(td toolDef) mcp.ToolHandler {
 			return nil, ctx.Err()
 		case errors.As(err, &we):
 			if we.Code == wire.CodeToolError {
-				return toolError("%s", we.Message), nil
+				r := &mcp.CallToolResult{}
+				r.SetError(&answered{errors.New(we.Message)})
+				return r, nil
 			}
 			return toolError("agentyard broker error (%d): %s", we.Code, we.Message), nil
 		case errors.As(err, &ns):

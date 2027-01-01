@@ -41,6 +41,7 @@ import (
 	hostdrv "github.com/guptap504/agentyard/internal/driver/host"
 	"github.com/guptap504/agentyard/internal/driver/rex"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
+	"github.com/guptap504/agentyard/internal/guest"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/listen"
@@ -400,7 +401,7 @@ func Run(ctx context.Context, o Options) error {
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
 		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse,
-		Reload: d.ReloadConfig, LowMemory: lowMemory,
+		Reload: d.ReloadConfig, LowMemory: lowMemory, Tools: guest.ToolNames,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()

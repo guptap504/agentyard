@@ -73,18 +73,18 @@ type pending struct {
 }
 
 // dial connects to the socket at path and says hello. ctx bounds both.
-func dial(ctx context.Context, path, role, hint string) (*conn, error) {
+func dial(ctx context.Context, path, role, hint string, tools ...string) (*conn, error) {
 	var d net.Dialer
 	c, err := d.DialContext(ctx, "unix", path)
 	if err != nil {
 		return nil, err
 	}
-	return handshake(ctx, c, role, hint)
+	return handshake(ctx, c, role, hint, tools...)
 }
 
 // handshake says hello on a fresh connection; ctx bounds the answer. On
 // failure c is closed.
-func handshake(ctx context.Context, c net.Conn, role, hint string) (*conn, error) {
+func handshake(ctx context.Context, c net.Conn, role, hint string, tools ...string) (*conn, error) {
 	bc := &conn{c: c, w: wire.NewWriter(c), pend: map[string]*pending{}, dead: make(chan struct{})}
 	if dl, ok := ctx.Deadline(); ok {
 		c.SetWriteDeadline(dl)
@@ -92,7 +92,7 @@ func handshake(ctx context.Context, c net.Conn, role, hint string) (*conn, error
 	go bc.readLoop()
 	stop := context.AfterFunc(ctx, func() { bc.kill(ctx.Err()) })
 	defer stop()
-	raw, err := bc.call(ctx, wire.MethodHello, wire.HelloParams{Proto: wire.Proto, Role: role, AgentHint: hint}, nil)
+	raw, err := bc.call(ctx, wire.MethodHello, wire.HelloParams{Proto: wire.Proto, Role: role, AgentHint: hint, Tools: tools}, nil)
 	if err != nil {
 		bc.kill(err)
 		if we, ok := errors.AsType[*wire.Error](err); ok {

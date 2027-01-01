@@ -300,6 +300,7 @@ func (b *Broker) TabState(ctx context.Context, addr string) (wire.TabState, erro
 		}
 	}
 	rex := b.rexOf(a)
+	whose, rest := b.beside(a)
 	b.mu.Unlock()
 
 	var wins []driver.Window
@@ -354,8 +355,38 @@ func (b *Broker) TabState(ctx context.Context, addr string) (wire.TabState, erro
 	for _, p := range sandbox {
 		add(p, "", true)
 	}
+	for i := range st.Ports {
+		p := &st.Ports[i]
+		owner := rest
+		for _, w := range wins {
+			for _, blk := range w.Blocks {
+				if w.ID == p.Window && whose[blk] != "" {
+					owner = whose[blk]
+				}
+			}
+		}
+		p.Other = owner != "" && owner != addr
+	}
 	slices.SortFunc(st.Ports, func(x, y wire.Port) int { return x.Port - y.Port })
 	return st, nil
+}
+
+// beside says whose each agent's own tab is, of those that run in a's
+// session, and who has the other tabs: the main agent, or while that's
+// stopped the first of its subagents. Callers hold mu.
+func (b *Broker) beside(a *agent) (whose map[string]string, rest string) {
+	main := config.MainOf(a.addr)
+	whose = map[string]string{}
+	for addr, x := range b.agents {
+		if config.MainOf(addr) != main || x.block.ID == "" {
+			continue
+		}
+		whose[x.block.ID] = addr
+		if rest == "" || addr < rest { // the main agent's is the shortest
+			rest = addr
+		}
+	}
+	return whose, rest
 }
 
 // isolationName is where s runs on this machine, as TabState says it:

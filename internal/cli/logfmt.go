@@ -342,6 +342,8 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return "you answered its prompt from a chat", "2"
 	case "connector_used":
 		return "used " + detailStr(d, "connector") + ": " + detailStr(d, "tool") + reason(d, "error"), "2"
+	case "tool_failed":
+		return "its " + gitguard.Printable(detailStr(d, "tool")) + " failed" + reason(d, "error"), "33"
 	case "canvas_write":
 		return detailStr(d, "did"), "2"
 	case "port_opened", "port_closed", "forward_opened", "forward_closed":

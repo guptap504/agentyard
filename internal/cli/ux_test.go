@@ -458,6 +458,7 @@ func TestLogSentencesPhase3(t *testing.T) {
 		{audit.Entry{Kind: "orchestrator_action", Detail: map[string]any{"did": "stopped backend", "reason": "free memory"}}, "stopped backend (free memory)"},
 		{audit.Entry{Kind: "orchestrator_action", Detail: map[string]any{"did": "added docs", "approved_task": "t-4"}}, "added docs, approved by you as t-4"},
 		{audit.Entry{Kind: "orchestrator_refused", Detail: map[string]any{"action": "remove_project", "target": "infra", "error": "no such project"}}, "couldn't remove project infra: no such project"},
+		{audit.Entry{Kind: "tool_failed", Detail: map[string]any{"tool": "agentyard_add_subagent", "error": "unknown tool"}}, "its agentyard_add_subagent failed: unknown tool"},
 		{audit.Entry{Kind: "peer_added", Detail: map[string]any{"peer": "infra"}}, "may now send tasks to infra"},
 		{audit.Entry{Kind: "settings_changed", Detail: map[string]any{"changes": []any{"model haiku → opus", "inbound auto → queue"}}}, "settings changed: model haiku → opus; inbound auto → queue"},
 	} {

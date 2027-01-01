@@ -285,11 +285,102 @@ func (b *Broker) harnessBrief(a *agent) string {
 	return t
 }
 
-// brief is the SessionStart context (§4.1): who the agent is, its peers,
+// toolsOf is the names of the tools a session of a's gets now. Callers hold mu.
+func (b *Broker) toolsOf(a *agent) []string {
+	s := a.want
+	if s == nil {
+		s = a.spec
+	}
+	if b.cfg.Tools == nil || s == nil {
+		return nil
+	}
+	return b.cfg.Tools(s.Kind == spec.KindOrchestrator && s.Sub == "", s.Sub != "")
+}
+
+// toolFailed logs a tool call that failed, as the agent's MCP server tells:
+// it may never have reached the broker. The log has an entry with the error
+// already for some.
+func (b *Broker) toolFailed(addr string, p wire.ToolFailedParams) {
+	tool, why := oneLine(clean(p.Tool), 60), oneLine(clean(p.Error), 300)
+	if tool == "" {
+		return
+	}
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil {
+		b.mu.Unlock()
+		return
+	}
+	now := b.clk.Now()
+	if now.Sub(a.failedAt) > time.Minute {
+		a.failedAt, a.failedN = now, 0
+	}
+	a.failedN++
+	loops := a.failedN > maxFailed // the first ones say as much
+	detail := map[string]any{"tool": tool, "error": why}
+	if has := p.Answered && (isAdmin(tool) || wire.IsConnector(tool) || wire.IsBrowser(tool)); !has && !loops {
+		b.audit(audit.Entry{At: now, Kind: "tool_failed", Agent: addr, Detail: detail})
+	}
+	b.mu.Unlock()
+	if !loops {
+		b.note(addr, progress.OpTool, progress.StepTool, tool+" failed: "+why, detail)
+	}
+}
+
+// maxFailed is how many failed calls of an agent are logged in a minute.
+const maxFailed = 20
+
+// oldTools says which of the tools named in the brief the session hasn't got:
+// its MCP server is the one of the agentyard it was started by. Callers hold
+// mu.
+func (b *Broker) oldTools(a *agent) string {
+	if b.cfg.Tools == nil || a.block.ID == "" {
+		return ""
+	}
+	const again = "call agentyard_restart for yourself once: you start again with them, and this conversation goes on, with the task you're on"
+	if a.offers == nil {
+		return " agentyard was updated since your session began. If a tool named here is missing, " + again + "."
+	}
+	var not []string
+	for _, t := range b.toolsOf(a) {
+		if !slices.Contains(a.offers, t) {
+			not = append(not, t)
+		}
+	}
+	if len(not) == 0 {
+		return ""
+	}
+	return " agentyard was updated since your session began, so you don't have " + strings.Join(not, ", ") + " yet. When you need one, " + again + "."
+}
+
+// brief is the SessionStart context, and what this session lacks of it.
+// Callers hold mu.
+func (b *Broker) brief(a *agent) string {
+	t := b.about(a)
+	if a.worker != nil {
+		return t
+	}
+	return t + b.ownSandbox(a) + b.oldTools(a)
+}
+
+// ownSandbox is what an agent on the bare machine should know of its
+// harness's own sandbox for commands. Callers hold mu.
+func (b *Broker) ownSandbox(a *agent) string {
+	f := contextOf(a.spec).OwnSandbox
+	if f == nil || !b.unisolated(a.spec) {
+		return ""
+	}
+	if t := f(spec.HostPermissions(a.spec)); t != "" {
+		return " " + t
+	}
+	return ""
+}
+
+// about is the brief of SessionStart (§4.1): who the agent is, its peers,
 // and the a2a tools by their exact names (Claude defers MCP tools behind
 // ToolSearch, so the names must be in context). It replaces any earlier
 // brief and holds no volatile state such as peer status. Callers hold mu.
-func (b *Broker) brief(a *agent) string {
+func (b *Broker) about(a *agent) string {
 	if a.worker != nil {
 		return b.workerBrief(a)
 	}
@@ -414,7 +505,7 @@ func (b *Broker) subBrief(s *spec.Spec, host bool) string {
 	if d := strings.TrimSpace(s.Description); d != "" {
 		out += " What you're for: " + strings.TrimSuffix(oneLine(d, 300), ".") + "."
 	}
-	return out + " Others change the same files meanwhile, so keep to those your work needs, and leave changes that aren't yours as they are, also when you commit."
+	return out + " Others work in the same folder meanwhile, so keep to the files your work needs, and leave changes that aren't yours as they are. Each task says whether to commit; if you do, then only your own files, by name, and never on another branch."
 }
 
 // mountsBrief tells the agent about the user's folders shared with it

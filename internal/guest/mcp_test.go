@@ -453,3 +453,65 @@ func TestTabToolsAgentArg(t *testing.T) {
 		}
 	}
 }
+
+// Every failed call is told to the broker, whoever said no: itself, this server
+// or the SDK. What worked, or was cancelled, isn't.
+func TestMCPTellsWhatFailed(t *testing.T) {
+	e := newMCPEnv(t)
+	e.b.handle(wire.MethodListPeers, func(*fakeCall) (any, *wire.Error) { return []any{}, nil })
+	e.b.handle(wire.MethodGetTask, func(*fakeCall) (any, *wire.Error) {
+		return nil, &wire.Error{Code: wire.CodeToolError, Message: "no task t-9"}
+	})
+	hang := make(chan struct{})
+	e.b.handle(wire.MethodSendTask, func(fc *fakeCall) (any, *wire.Error) {
+		close(hang)
+		<-fc.gone
+		return nil, nil
+	})
+	e.mustCall(wire.MethodListPeers, map[string]any{}, nil, "")
+	if r := e.mustCall(wire.MethodGetTask, map[string]any{"task_id": "t-9"}, nil, ""); text(r) != "no task t-9" {
+		t.Error(text(r))
+	}
+	e.mustCall(wire.MethodReply, map[string]any{"task_id": 7}, nil, "")
+	e.mustCall(wire.ToolPluginTry, map[string]any{}, nil, "")
+	if _, err := e.call(t.Context(), "agentyard_fly", map[string]any{}, nil, ""); err == nil {
+		t.Error("a tool that doesn't exist works")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() { <-hang; cancel() }()
+	_, _ = e.call(ctx, wire.MethodSendTask, map[string]any{"peer": "backend", "message": "x"}, nil, "")
+	waitFor(t, "four failures", func() bool { e.b.mu.Lock(); defer e.b.mu.Unlock(); return len(e.b.failed) >= 4 })
+	time.Sleep(50 * time.Millisecond)
+	e.b.mu.Lock()
+	defer e.b.mu.Unlock()
+	got := map[string]wire.ToolFailedParams{}
+	for _, f := range e.b.failed {
+		got[f.Tool] = f
+	}
+	if len(e.b.failed) != 4 || !got[wire.MethodGetTask].Answered || got[wire.MethodGetTask].Error != "no task t-9" || got[wire.MethodReply].Answered || got[wire.MethodReply].Error == "" ||
+		!strings.Contains(got["agentyard_fly"].Error, "unknown tool") || !strings.Contains(got[wire.ToolPluginTry].Error, "give path") {
+		t.Errorf("%+v", e.b.failed)
+	}
+}
+
+// The names told to the broker are those each kind of agent is given.
+func TestToolNames(t *testing.T) {
+	for _, c := range []struct {
+		role, hint string
+		orch, sub  bool
+	}{{"", "web", false, false}, {"", "web/review", false, true}, {RoleOrchestrator, "lead", true, false}} {
+		b := &bridge{role: c.role, hint: c.hint}
+		NewMCPServer(b, "test")
+		if want := ToolNames(c.orch, c.sub); !slices.Equal(b.tools, want) || len(want) < 15 {
+			t.Errorf("%s: %q, want %q", c.hint, b.tools, want)
+		}
+	}
+	e := newMCPEnv(t)
+	e.b.handle(wire.MethodListPeers, func(*fakeCall) (any, *wire.Error) { return []any{}, nil })
+	e.mustCall(wire.MethodListPeers, map[string]any{}, nil, "")
+	e.b.mu.Lock()
+	defer e.b.mu.Unlock()
+	if !slices.Contains(e.b.hellos[0].Tools, "agentyard_add_subagent") {
+		t.Errorf("the hello: %+v", e.b.hellos[0])
+	}
+}

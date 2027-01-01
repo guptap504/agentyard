@@ -25,7 +25,7 @@ func (b *browser) versions() {
 				}
 				return "Couldn't read which versions there are: " + m.Err()
 			})
-			forms.Facts(96, func() { programs.Show(b.a, "", m, programs.Browses) })
+			forms.Facts(96, func() { programs.Show(b.a, "", m, programs.Browses, true) })
 		})
 	})
 }

@@ -36,11 +36,11 @@ type list struct{ a *app.App }
 
 // Show is the programs that is says of the machine host ("" this one): in a
 // line how they are, which opens to which version each has, whether that's the
-// newest, and a button that looks for newer ones now. A menu stays on one
+// newest, and a button that looks for newer ones now; opened has it so already. A menu stays on one
 // version, or follows the newest. Below them is what else the machine can
 // have, to install before it's needed. Nothing for a machine whose agentyard
 // is too old to say.
-func Show(a *app.App, host string, m *forms.Machine, is func(name string) bool) {
+func Show(a *app.App, host string, m *forms.Machine, is func(name string) bool, opened bool) {
 	f := &list{a}
 	call := f.a.NewCall()
 	all := func() []versions.Status {
@@ -56,7 +56,7 @@ func Show(a *app.App, host string, m *forms.Machine, is func(name string) bool) 
 		})
 	}
 	jobs := installs{f: f, host: host, m: m, of: map[string]*install{}}
-	open := ui.NewSignal(false)
+	open := ui.NewSignal(opened)
 	ui.Show(func() bool { return len(all())+len(more()) > 0 }, func() {
 		forms.Fact("Versions", func() {
 			co := ui.CollapsibleBase(open)

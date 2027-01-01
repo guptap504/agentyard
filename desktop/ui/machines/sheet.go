@@ -93,7 +93,7 @@ func (f *feature) details(h core.Host) {
 					l, _ := f.link(h.Name)
 					return or(l.Version, "older than build stamps")
 				})
-				programs.Show(f.a, h.Name, m, programs.Runs)
+				programs.Show(f.a, h.Name, m, programs.Runs, false)
 			})
 			forms.Fact("Agents", func() {
 				ui.DynamicOn(func() string { return strings.Join(now().Agents, ",") }, func(string) { f.agents(ui.Untrack(now)) })

@@ -76,7 +76,7 @@ Within a version, nothing an app relies on goes away: no method, field or notifi
 | `name`, `machine` | the address's two parts; no machine for this computer's |
 | `parent` | a subagent's: the address of the agent it's one of. It works in that one's folder and sandbox, with a conversation, state, terminal and tasks of its own. After v0.12.3 |
 | `instances`, `instances_working` | a subagent's that works on several tasks at once: how many it can, and how many it does. Each further one that runs is an agent too, `api/review#2`, whose `instance_of` is `api/review`: it has a state and a terminal of its own, and tasks are sent to `api/review`. After v0.12.5 |
-| `awaits` | its turn is over, and it's waiting for this many tasks it gave its subagents: `state` is `waiting`, `reason` is `subagents`. After v0.12.5 |
+| `awaits` | its turn is over, and it's waiting for this many of its subagents: `state` is `waiting`, `reason` is `subagents`. After v0.12.5; up to v0.12.9 it was how many tasks it gave them |
 | `kind` | `project`, `scratch` (no folder, and it manages no others), `orchestrator` or `worker` |
 | `path`, `description` | its folder, and what it's for |
 | `harness`, `model` | the coding agent it runs |

@@ -350,10 +350,13 @@ func (v *view) editHeader(name string) {
 		for _, x := range v.users(name) {
 			l = append(l, x.Called)
 		}
-		if len(l) == 0 {
-			return "no connector uses it"
+		switch len(l) {
+		case 0:
+			return "it has no account"
+		case 1:
+			return "account: " + l[0]
 		}
-		return "used by " + names(l)
+		return "accounts: " + names(l)
 	}).Style(kit.One, kit.Grow, kit.Small).TooltipTruncated()
 	kit.IconButton(kit.SM, icon.MoreHorizontal, "More", "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
 		f := d.file.Peek()
@@ -368,9 +371,9 @@ func (v *view) editHeader(name string) {
 		out = append(out, kit.MenuItem{Text: "Share it: how to", Run: func() { v.a.OpenLink(lua.PluginsRepo + "#readme") }}, kit.MenuItem{})
 		x := v.peekPlugin(name)
 		if x.Changed {
-			out = append(out, kit.MenuItem{Text: "Go back to the plugin's version…", Danger: true, Run: func() { v.goBack(x) }})
+			out = append(out, kit.MenuItem{Text: "Go back to the shared version…", Danger: true, Run: func() { v.goBack(x) }})
 		}
-		return append(out, kit.MenuItem{Text: "Remove the plugin…", Danger: true, Run: func() { v.removePlugin(x) }})
+		return append(out, kit.MenuItem{Text: "Remove the connector…", Danger: true, Run: func() { v.removePlugin(x) }})
 	}))
 	kit.Tip(kit.BusyButton(kit.Default, kit.SM, nil, "Save", d.save.Busy, d.write).Disabled(func() bool { return d.save.Busy.Get() || !d.ready.Get() || !v.unsaved.Has(name) }), "Save: agents use it at once", saveKey(v.a.Keys))
 }
@@ -449,11 +452,11 @@ func (d *draft) textSide() {
 				})
 			case x.plugin && !x.changed:
 				kit.Strip(kit.Info, func() {
-					ui.Text("This is as the plugins have it. Saving a change makes it your version; you can go back at any time.").Style(kit.Grow)
+					ui.Text("This is the shared version. Saving a change makes it your version; you can go back at any time.").Style(kit.Grow)
 				})
 			case x.changed:
 				kit.Strip(kit.Info, func() {
-					ui.Text("This is your version of the plugin. What changes there doesn't reach it.").Style(kit.Grow)
+					ui.Text("This is your version of it. Updates of the shared one don't reach it.").Style(kit.Grow)
 					kit.Button(kit.Outline, kit.XS, nil, "Go back…", func() { v.goBack(v.peekPlugin(d.name)) })
 				})
 			}
@@ -619,7 +622,7 @@ func (d *draft) trySide() {
 					return
 				}
 				if len(c.Tools) == 0 { // an MCP server's
-					ui.Text("Its tools show here once you're signed in and its server gave them: look in the connector.").Style(kit.Small)
+					ui.Text("Its tools show here once you're signed in and its server gave them: look in its account.").Style(kit.Small)
 					return
 				}
 				kit.Select(d.tool, "Tool", func() []kit.Option {
@@ -662,8 +665,8 @@ func (d *draft) trySide() {
 			}, func(x is) {
 				switch {
 				case x.out && x.none:
-					kit.Note(kit.Info, icon.Plug, "", "It needs a sign-in, and no connector uses this plugin yet.", func() {
-						kit.Button(kit.Outline, kit.XS, nil, "Add a connector…", func() { v.another(d.name, d.checked.Peek().Script.Title) })
+					kit.Note(kit.Info, icon.Plug, "", "It needs a sign-in, and has no account yet.", func() {
+						kit.Button(kit.Outline, kit.XS, nil, "Add an account…", func() { v.another(d.name, d.checked.Peek().Script.Title) })
 					})
 				case x.out:
 					kit.Note(kit.Info, icon.Lock, "", "You aren't signed in to it. If you changed its hosts or how it signs in, save it first.", func() {

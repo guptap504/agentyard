@@ -123,7 +123,7 @@ func (s *Set) look(ctx context.Context, from string, now bool) error {
 		_, _, err = readIndex(b)
 	}
 	if err != nil {
-		return fmt.Errorf("the list of plugins couldn't be got: %v", err)
+		return fmt.Errorf("the list of connectors couldn't be got: %v", err)
 	}
 	if b, err = json.Marshal(got{From: from, Checked: time.Now(), Index: b}); err != nil {
 		return err
@@ -180,7 +180,7 @@ func (s *Set) plugin(ctx context.Context, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "", fmt.Errorf("there's no plugin %q", name)
+		return "", fmt.Errorf("there's no connector %q", name)
 	}
 	list, _, err := s.known()
 	if err != nil {
@@ -199,11 +199,11 @@ func (s *Set) plugin(ctx context.Context, name string) (string, error) {
 			err = errors.New("it isn't what the list says. Look for new ones, and try again")
 		}
 		if err != nil {
-			return "", fmt.Errorf("the plugin %s couldn't be got: %v", name, err)
+			return "", fmt.Errorf("the connector %s couldn't be got: %v", name, err)
 		}
 		return string(b), nil
 	}
-	return "", fmt.Errorf("there's no plugin %q", name)
+	return "", fmt.Errorf("there's no connector %q", name)
 }
 
 var errNewer = errors.New("it needs a newer agentyard")
@@ -214,7 +214,7 @@ func (s *Set) ReviewPlugin(ctx context.Context, name string) (c *Connector, sour
 		return nil, "", false, err
 	}
 	if c, replaces, err = s.Review(source); err == nil && c.Name != name {
-		err = fmt.Errorf("the plugin %s calls itself %s", name, c.Name)
+		err = fmt.Errorf("the connector %s calls itself %s", name, c.Name)
 	}
 	if err == nil {
 		s.mu.Lock()

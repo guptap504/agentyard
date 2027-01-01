@@ -45,16 +45,16 @@ tool {
 
 ## Writing it in agentyard
 
-**Connectors › Write a plugin…** asks for a name and opens a small one that works, with a connector to try it. **Edit** opens any other. Saving a change to one that came from the plugins makes it your version, and you can go back.
+In the app, the script is called a connector, and each login in it an account. **Connectors › Write a connector…** asks for a name and opens a small one that works, with an account to try it. **Edit its script**, in the **⋯** menu of any other, opens that. Saving a change to a shared one makes it your version, and you can go back.
 
 - **As you type** it's checked. A mistake is underlined, with what's wrong under the text.
-- **Try it** runs a tool with what you give it. It runs the text as it is in the editor, saved or not, with your sign-in (you choose whose, if several connectors use it), so a tool that changes something changes it for real. You see what an agent would get, what the script printed, and every request with its answer.
+- **Try it** runs a tool with what you give it. It runs the text as it is in the editor, saved or not, with your sign-in (you choose whose, if it has several accounts), so a tool that changes something changes it for real. You see what an agent would get, what the script printed, and every request with its answer.
 - **Setup** shows your `setup` as the user will read it.
 - **Saving** (⌘S, or Ctrl+S) gives it to agents at once. Nothing has to restart.
 
-It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a plugin too: **Add** makes a connector of it.
+It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a connector too: **Add account** lets agents use it.
 
-To give it to somebody else, send them the file: **Add a script…** shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Plugins**.
+To give it to somebody else, send them the file: **From a file…**, under **Available**, shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Available**.
 
 ## An MCP server instead
 
@@ -91,7 +91,7 @@ An agent in agentyard can write a plugin and test it by itself, whichever coding
 - **`plugin_check`** checks a script, or every plugin in a folder, by the rules below and those of agentyard-plugins. It gives the line of a mistake.
 - **`plugin_try`** runs a tool of the script as agentyard would, with answers the agent makes up in place of the service. It gets what an agent would, what the script printed, and each request with its body. Where no answer fits, the run stops and shows the request. It runs the functions of a [`chat`](#chat---) the same way, one at a time: `chat` is the function's name, `args` what it gets after `at`, and `kept` what `keep.get` finds. What the function gave comes back, its `fail`, what it kept, and for `receive` and `beat` what went to the socket and what was heard.
 
-Neither calls the service nor uses a sign-in, so nothing real changes, and the made-up answers are only as right as whoever wrote them. Before you share a plugin, add it with **Add a script…** and use **Try it** on the real service.
+Neither calls the service nor uses a sign-in, so nothing real changes, and the made-up answers are only as right as whoever wrote them. Before you share a plugin, add it with **From a file…** and use **Try it** on the real service.
 
 ## connector { … }
 

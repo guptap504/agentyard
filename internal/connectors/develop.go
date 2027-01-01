@@ -97,7 +97,7 @@ func (s *Set) write(name, source string) error {
 }
 
 func errRenamed(name, now string) error {
-	return fmt.Errorf("a plugin keeps its name, %s: make a new one to have it named %s", name, now)
+	return fmt.Errorf("a connector keeps its name, %s: make a new one to have it named %s", name, now)
 }
 
 // New makes a plugin to start from, and a connector of it.
@@ -106,7 +106,7 @@ func (s *Set) New(name string) error {
 		return errName
 	}
 	if s.exists(name) {
-		return fmt.Errorf("there's a plugin named %s already", name)
+		return fmt.Errorf("there's a connector named %s already", name)
 	}
 	if err := s.changeMade(nil); err != nil {
 		return err
@@ -159,7 +159,7 @@ func (s *Set) of(name, id string) error {
 	}
 	m, err := s.find(id)
 	if err == nil && m.Plugin != name {
-		err = fmt.Errorf("that connector is of %s, not %s", m.Plugin, name)
+		err = fmt.Errorf("that account is of %s, not %s", m.Plugin, name)
 	}
 	return err
 }

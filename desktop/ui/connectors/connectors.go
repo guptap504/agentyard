@@ -23,11 +23,11 @@ import (
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
-const whatTheyDo = "Services your agents can use, such as your mail or issues. You sign in here, once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it. With several logins at one service, make a connector for each."
+const whatTheyDo = "Services your agents can use, such as your mail or issues. You sign in here, once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it. With several accounts at one service, add each of them."
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, at: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
+	v := &view{a: a, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
 		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
@@ -38,9 +38,9 @@ func New(a *app.App) app.Feature {
 		Commands: func() []app.Command {
 			out := []app.Command{{ID: "connectors", Group: "agentyard", Title: "Connectors", Words: "services mail gmail github issues sign in mcp tools integrations", Icon: icon.Plug, Run: v.open},
 				{ID: "connector-server", Group: "agentyard", Title: "Add an MCP server…", Words: "new connector url remote http oauth sign in", Icon: icon.Globe, Run: func() { v.open(); v.serving.Set(true) }},
-				{ID: "connector-new", Group: "agentyard", Title: "Write a plugin…", Words: "new connector lua script develop", Icon: icon.Plug, Run: func() { v.open(); v.naming.Set(true) }}}
+				{ID: "connector-new", Group: "agentyard", Title: "Write a connector…", Words: "new plugin lua script develop", Icon: icon.Plug, Run: func() { v.open(); v.naming.Set(true) }}}
 			for _, x := range v.all.Value.Peek().Plugins {
-				out = append(out, app.Command{ID: "connector-edit:" + x.Name, Group: "agentyard", Title: "Edit the plugin " + kit.Visible(x.Title), Words: x.Name + " connector lua script", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
+				out = append(out, app.Command{ID: "connector-edit:" + x.Name, Group: "agentyard", Title: "Edit the connector " + kit.Visible(x.Title), Words: x.Name + " plugin lua script", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
 			}
 			return out
 		},
@@ -88,7 +88,7 @@ type view struct {
 	call    *app.Call
 	all     *app.Load[core.Connectors]
 	plugins *app.Load[core.Plugins] // what people share
-	goTo    string                  // the ID of one to scroll to
+	goTo    *ui.Signal[string]      // the ID of one to scroll to
 	now     atomic.Bool             // its next look is for newer ones, however old the last is
 	signing map[string]*sign        // by ID
 	letting *app.Call
@@ -158,7 +158,7 @@ func (v *view) header() {
 		ui.Text("Connectors").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true), s.NoShrink(true))
 		ui.Text("services your agents can use").Style(kit.One, kit.Grow, kit.Small)
 		kit.Button(kit.Outline, kit.SM, icon.Globe, "Add an MCP server…", func() { v.serving.Set(true) }).Tooltip("A service that has an MCP server on the web")
-		kit.Button(kit.Outline, kit.SM, icon.Plus, "Write a plugin…", func() { v.naming.Set(true) })
+		kit.Button(kit.Outline, kit.SM, icon.Plus, "Write a connector…", func() { v.naming.Set(true) })
 	})
 }
 
@@ -228,7 +228,7 @@ func (v *view) overlay() {
 			return
 		}
 		if x.Replaces {
-			called = "" // it's the same connectors'
+			called = "" // it's the same accounts'
 		}
 		var id string
 		v.add.Run(func() (err error) { id, err = v.a.Core.AddPlugin(x.Source, called); return err }, func() {
@@ -240,7 +240,7 @@ func (v *view) overlay() {
 			}
 		})
 	}
-	kit.Dialog{Title: "Add this plugin?", Icon: icon.Plug, Width: 620,
+	kit.Dialog{Title: "Add this connector?", Icon: icon.Plug, Width: 620,
 		DescriptionOf: func() string {
 			if x := v.adding.Get(); x != nil && x.MCP != "" {
 				return "It's an MCP server on the web. agentyard calls it with your sign-in: agents get its tools, never the sign-in."
@@ -292,7 +292,7 @@ func (v *view) overlay() {
 			v.edit(name)
 		})
 	}
-	kit.Dialog{Title: "Write a plugin", Icon: icon.Plug, Description: "It starts as a small one that works, for you to change, with a connector to try it.",
+	kit.Dialog{Title: "Write a connector", Icon: icon.Plug, Description: "It starts as a small one that works, for you to change, with an account to try it.",
 		Body: func() {
 			kit.Field{Label: "Name", Hint: "Lower case letters, digits and _. It can't be changed later; what people see can."}.Show(func() {
 				kit.TextField(v.name, "Name", "tracker").OnSubmit(make)
@@ -315,11 +315,11 @@ func (v *view) overlay() {
 	title := func() string {
 		switch x := v.calling.Get(); {
 		case x == nil:
-			return "Connector"
+			return "Account"
 		case x.id != "":
 			return "Rename " + x.was
 		default:
-			return "Add a connector for " + x.title
+			return "Add an account for " + x.title
 		}
 	}
 	done := func() {
@@ -343,11 +343,11 @@ func (v *view) overlay() {
 			}
 		})
 	}
-	kit.Dialog{Title: "Connector", TitleOf: title, Icon: icon.Plug,
+	kit.Dialog{Title: "Account", TitleOf: title, Icon: icon.Plug,
 		Body: func() {
-			hint := "Its login and its agents are its own."
+			hint := "Its sign-in and its agents are its own."
 			if v.calling.Peek() != nil && v.calling.Peek().id != "" {
-				hint = "Its login and its agents stay. Agents see the new name the next time they look."
+				hint = "Its sign-in and its agents stay. Agents see the new name the next time they look."
 			}
 			v.callField(hint, done)
 		},
@@ -367,22 +367,22 @@ func (v *view) overlay() {
 	v.talkDialog()
 }
 
-// callField is where a connector gets its name.
+// callField is where an account gets its name.
 func (v *view) callField(hint string, done func()) {
-	kit.Field{Label: "Name", Hint: "What you and your agents call it. " + hint}.Show(func() {
-		kit.TextField(v.called, "Name", "Work mail").OnSubmit(done)
+	kit.Field{Label: "Account name", Hint: "What you and your agents call it. " + hint}.Show(func() {
+		kit.TextField(v.called, "Account name", "Work mail").OnSubmit(done)
 	})
 }
 
-// show opens a connector, once it's there, and scrolls to its row.
+// show opens an account, once it's there, and scrolls to its row.
 func (v *view) show(id string) {
 	v.tab.Set(tabInstalled)
 	v.find.Set("") // it may not match
 	v.at.Set(id)
-	v.goTo = id
+	v.goTo.Set(id)
 }
 
-// free is what a plugin's connector is named unless the user says: after the
+// free is what a plugin's account is named unless the user says: after the
 // service, but for a second one.
 func (v *view) free(title string) string {
 	if slices.ContainsFunc(v.all.Value.Peek().All, func(x core.Connector) bool { return strings.EqualFold(x.Called, title) }) {
@@ -391,13 +391,13 @@ func (v *view) free(title string) string {
 	return title
 }
 
-// another asks for the name of one more connector of a plugin.
+// another asks for the name of one more account of a plugin.
 func (v *view) another(plugin, title string) {
 	v.called.Set(v.free(title))
 	v.calling.Set(&calling{plugin: plugin, title: title})
 }
 
-// users are the connectors of a plugin.
+// users are the accounts of a plugin.
 func (v *view) users(plugin string) []core.Connector {
 	return slices.DeleteFunc(slices.Clone(v.all.Value.Get().All), func(x core.Connector) bool { return x.Name != plugin })
 }
@@ -414,7 +414,7 @@ func names(l []string) string {
 func (v *view) pick() {
 	var x *core.ConnectorScript
 	v.add.Run(func() error {
-		files, err := v.a.Sys.PickFiles("A plugin, a .lua file", "", false)
+		files, err := v.a.Sys.PickFiles("A connector, a .lua file", "", false)
 		if err != nil || len(files) == 0 {
 			return err
 		}
@@ -437,50 +437,6 @@ func (v *view) look(name string) {
 }
 
 var bordered = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip), s.NoShrink(true))
-
-func (v *view) list() {
-	ui.Text(whatTheyDo).Style(kit.Small)
-	kit.ErrorBox(v.all.Err.Get)
-	ui.Show(func() bool { return !v.all.Ready.Get() && v.all.Err.Get() == "" }, func() { kit.Spinner(18) })
-	ui.Show(func() bool { return v.all.Ready.Get() && len(v.all.Value.Get().All) == 0 }, func() {
-		ui.Row().Style(kit.Row, s.Gap(10)).Children(func() {
-			ui.Text("You have none yet. Add one that's available, or an MCP server.").Style(kit.Muted)
-			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
-		})
-	})
-	all := ui.NewMemoFunc(v.connectors, nil)
-	v.nothing("connector", func() bool { return len(v.all.Value.Get().All) > 0 && len(all.Get()) == 0 })
-	ui.Show(func() bool { return len(all.Get()) > 0 }, func() {
-		ui.Column().Style(kit.Wide, bordered).Children(func() {
-			// Made again when its script is another; what else changes, it follows.
-			type row struct {
-				id, called, broken, script string
-				first                      bool
-			}
-			ui.For(func() (out []row) {
-				for i, x := range all.Get() {
-					b, _ := json.Marshal(x.Connector)
-					out = append(out, row{x.ID, x.Called, x.Broken, string(b), i == 0})
-				}
-				return out
-			}, func(r row) row { return r }, func(r row) { v.one(v.peek(r.id), r.first) })
-		})
-	})
-}
-
-// connectors are those that match what's searched for.
-func (v *view) connectors() (out []core.Connector) {
-	for _, x := range v.all.Value.Get().All {
-		words := []string{x.Called, x.Name, x.Title, x.About}
-		for _, t := range x.Tools {
-			words = append(words, t.Name)
-		}
-		if matches(v.find.Get(), words...) {
-			out = append(out, x)
-		}
-	}
-	return out
-}
 
 // of follows a part of the connector id.
 func of[T comparable](v *view, id string, get func(core.Connector) T) func() T {
@@ -512,58 +468,6 @@ func (v *view) peekPlugin(name string) core.ConnectorPlugin {
 		return all[i]
 	}
 	return core.ConnectorPlugin{}
-}
-
-// one is a connector's row, which opens it in a sheet beside the list.
-func (v *view) one(x core.Connector, first bool) {
-	id := x.ID
-	row := ui.Row().Role(ui.RoleGroup).Label(x.Called).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 12, 0, 0), s.Gap(4), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
-		look := s.Of(s.BorderWidth(0))
-		if !first {
-			look = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
-		}
-		if v.at.Get() == id {
-			look = s.Of(look, s.Background(kit.Accent))
-		}
-		return look
-	})).Children(func() {
-		ui.ButtonBase().Label(x.Called).Expanded(func() bool { return v.at.Get() == id }).OnClick(func() {
-			if v.at.Peek() == id {
-				v.at.Set("")
-			} else {
-				v.at.Set(id)
-			}
-		}).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Gap(12), s.Padding(14, 8, 14, 16)).Children(func() {
-			ui.Column().Style(kit.Grow, s.Gap(2), s.Align(s.Start)).Children(func() {
-				ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
-					ui.Text(kit.Visible(x.Called)).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.One)
-					v.badge(id)
-				})
-				ui.Text(about(x)).Style(kit.Small, s.TextAlign(s.Start))
-			})
-			ui.Icon(icon.ChevronRight).Style(kit.I16, kit.Muted)
-		})
-		kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+x.Called, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
-			return []kit.MenuItem{
-				{Text: "Rename…", Run: func() {
-					v.called.Set(x.Called)
-					v.calling.Set(&calling{id: id, was: x.Called})
-				}},
-				{Text: "Add another " + x.Title + "…", Disabled: x.Broken != "", Run: func() { v.another(x.Name, x.Title) }},
-				{Text: "Edit the plugin", Run: func() { v.edit(x.Name) }},
-				{},
-				{Text: "Remove…", Danger: true, Run: func() { v.remove(x) }},
-			}
-		}))
-	})
-	if v.goTo == id {
-		v.goTo = ""
-		v.a.Post(func() {
-			if row.Valid() {
-				row.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
-			}
-		})
-	}
 }
 
 // badge is how the connector id's sign-in is.
@@ -620,7 +524,7 @@ func (v *view) sheet() {
 			})
 		}
 	}
-	kit.Dialog{Title: "Connector", Width: 560,
+	kit.Dialog{Title: "Account", Width: 560,
 		Heading: of(func(x core.Connector) {
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 				ui.Icon(icon.Plug).Style(kit.I16, kit.Muted)
@@ -633,8 +537,8 @@ func (v *view) sheet() {
 			ui.Column().Style(kit.Wide, s.Gap(20)).Children(func() {
 				kit.ErrorBox(v.letting.Err.Get)
 				if x.Broken != "" {
-					ui.Text("Agents can't use it until its plugin's script is right. Edit shows where the mistake is.").Style(kit.Small)
-					kit.Button(kit.Outline, kit.SM, icon.PencilLine, "Edit the plugin", func() { v.edit(x.Name) }).Style(s.AlignSelf(s.Start))
+					ui.Text("Agents can't use it until the connector's script is right. Edit shows where the mistake is.").Style(kit.Small)
+					kit.Button(kit.Outline, kit.SM, icon.PencilLine, "Edit the connector", func() { v.edit(x.Name) }).Style(s.AlignSelf(s.Start))
 					return
 				}
 				v.steps(x)
@@ -670,7 +574,7 @@ func state(x core.Connector) [2]string {
 }
 
 func (v *view) remove(x core.Connector) {
-	body := "No agent can use it any more. Its plugin, " + x.Title + ", stays."
+	body := "No agent can use it any more. The connector " + x.Title + " stays."
 	if x.Sign.Kind != lua.SignNone && x.Broken == "" {
 		body = "Your sign-in for it is deleted here. " + body
 	}
@@ -693,15 +597,15 @@ func (v *view) removePlugin(x core.ConnectorPlugin) {
 	switch len(x.Used) {
 	case 0:
 	case 1:
-		body = "The connector " + x.Used[0] + " goes with it, and your sign-in for that: no agent can use it any more. " + body
+		body = "Its account " + x.Used[0] + " goes with it, and your sign-in: no agent can use it any more. " + body
 	default:
-		body = "The connectors " + names(x.Used) + " go with it, and your sign-ins for them: no agent can use them any more. " + body
+		body = "Its accounts " + names(x.Used) + " go with it, and your sign-ins for them: no agent can use them any more. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove the plugin " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin(x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Remove the connector " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin(x.Name) }, func() { v.forget(x.Name) })
 }
 
 func (v *view) goBack(x core.ConnectorPlugin) {
-	v.confirm(app.Confirm{Title: "Go back to the plugin's " + x.Title + "?", Body: "Your version of its script is deleted, and the plugin's newest is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin(x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Go back to the shared " + x.Title + "?", Body: "Your version of its script is deleted, and the newest shared one is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin(x.Name) }, func() { v.forget(x.Name) })
 }
 
 func (v *view) confirm(q app.Confirm, do func() error, then func()) {
@@ -884,13 +788,13 @@ func (v *view) review(x *core.ConnectorScript, take func()) {
 	})
 	if x.Replaces {
 		used := v.peekPlugin(x.Name).Used
-		text := "No connector uses it now."
+		text := "It has no account now."
 		if len(used) > 0 {
 			text = "It changes what " + names(used) + " can do. What agents may do with each stays, and so does your sign-in, unless it's for other hosts now."
 		}
-		kit.Note(kit.Warn, icon.AlertTriangle, "It replaces the plugin "+x.Name+" you have", text)
+		kit.Note(kit.Warn, icon.AlertTriangle, "It replaces the connector "+x.Name+" you have", text)
 	} else {
-		v.callField("For another login there, add another one later.", take)
+		v.callField("You can add more accounts later.", take)
 	}
 	v.does(core.Connector{Connector: x.Connector})
 	if x.Setup != "" {

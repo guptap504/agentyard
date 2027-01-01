@@ -190,7 +190,7 @@ func again(ctx context.Context, do func() error) error {
 func newLine(ctx context.Context, c connectors.Chat) *line {
 	l := &line{}
 	if c.Source == "" {
-		l.err = errors.New("this plugin is from before plugins brought their own chat. Update it, in agentyard under Connectors")
+		l.err = errors.New("this connector is too old to have a chat. Update it, in agentyard under Connectors")
 		return l
 	}
 	if l.bot, l.err = connectors.NewBot(ctx, c.Source, c.Key, c.Second); l.err == nil && l.bot.Has("connect") {

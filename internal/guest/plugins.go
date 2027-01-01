@@ -84,7 +84,7 @@ func pluginTools() []toolDef {
 			"You get what an agent would, what the script printed, and each request it made, with its body and whether the sign-in was on it. "+
 			"Of a chat's function you get what it gave, its fail { … }, what it kept, and for receive and beat what it sent, heard and said of the socket. "+
 			"Without a fitting answer the run ends there and shows the request, so you can start with none and add them one by one. "+
-			"Try what goes wrong too: an error's status, an empty list, odd input. To try it on the real service, the user adds the file in the app (Connectors, Add a script…).",
+			"Try what goes wrong too: an error's status, an empty list, odd input. To try it on the real service, the user adds the file in the app (Connectors, Available, From a file…).",
 		obj(map[string]any{
 			"path":  str("The plugin's .lua file or folder, relative to your current folder or absolute."),
 			"tool":  str("The tool's name. Give this or chat."),

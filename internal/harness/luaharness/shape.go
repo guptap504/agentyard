@@ -211,7 +211,7 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 	t := rt.NewTable()
 	for i, f := range s.fields {
 		under := in
-		if f.of.kind != "object" { // whose own names say what each is
+		if f.of.kind != "object" || secretsUnder(f.name) { // an object's own names say what each is
 			under = in.named(f.name)
 		}
 		if y := x.giveShape(f.of, v.Field(i), under); !y.IsNil() {

@@ -19,7 +19,7 @@ type sealed struct {
 	b    []byte
 	from string // where it's from, which is what it may be put in again
 	hide bool   // all that's read of it comes sealed: its name says it's a secret
-	made bool   // the script put it together, so it may ask nothing of it
+	made bool   // the script put it together: nothing can be asked of it, or read from it
 }
 
 // Where a sealed text is from.
@@ -33,6 +33,7 @@ const (
 var (
 	errSealed = errors.New("a sealed text can't go there: it may be a login, which only agentyard reads")
 	errOld    = errors.New("a sealed text is good only for the call it was given in")
+	errMade   = errors.New("nothing can be asked of, read from or run with a sealed text that the script put together")
 )
 
 // minAsked is how long a text has to be to ask whether a sealed one has it, and
@@ -60,15 +61,19 @@ func (c *call) open(s *sealed, may func(from string) bool) (string, error) {
 	return string(s.b), nil
 }
 
-// ask counts a question about a sealed text that says something of it. One that
-// the script made has a part it knows beside what it doesn't: with that, one
-// question for each letter would spell the rest.
+// ask counts a question about a sealed text that says something of it. What's
+// asked for stands in the script as it is: one put together while it runs could
+// go letter by letter until it has all of a login. And a text that the script
+// made has a part it knows beside what it doesn't, which would do the same.
 func (c *call) ask(s *sealed, what string) error {
 	if s.in != c {
 		return errOld
 	}
 	if s.made {
-		return errors.New("nothing can be asked of a sealed text that the script put together")
+		return errMade
+	}
+	if !c.a.says(what) {
+		return errors.New("what's asked of a sealed text has to stand in the script, in one piece")
 	}
 	if len(what) < minAsked {
 		return errors.New("a sealed text is only searched for 8 characters or more")
@@ -78,6 +83,14 @@ func (c *call) ask(s *sealed, what string) error {
 	}
 	return nil
 }
+
+// says reports whether the script has w in it, as it is or as it's written
+// between quotes.
+func (a *Adapter) says(w string) bool {
+	return strings.Contains(a.source, w) || strings.Contains(a.source, quoted.Replace(w))
+}
+
+var quoted = strings.NewReplacer("\\", `\\`, "\n", `\n`, "\t", `\t`, `"`, `\"`)
 
 var asks = map[string]func(s, w []byte) bool{"starts": bytes.HasPrefix, "ends": bytes.HasSuffix, "contains": bytes.Contains}
 
@@ -119,10 +132,10 @@ func (x *instance) sealedOps() *rt.Table {
 	// Whether it's one of these, whole: short words, such as "0" or "off".
 	op("is", func(s *sealed, args []rt.Value) ([]rt.Value, error) {
 		if s.made {
-			return nil, x.call.ask(s, "")
+			return nil, errMade
 		}
 		for _, a := range args {
-			if w, _ := a.TryString(); len(w) <= 16 && w == string(s.b) {
+			if w, _ := a.TryString(); len(w) <= 16 && x.a.says(w) && w == string(s.b) {
 				return []rt.Value{rt.BoolValue(true)}, nil
 			}
 		}
@@ -150,14 +163,11 @@ func (x *instance) sealedOps() *rt.Table {
 		out.made = true
 		return []rt.Value{x.hold(out)}, nil
 	})
-	// integer is the whole number it is, or nil and what's wrong.
+	// integer is the whole number it is, such as a time, or nil and what's wrong.
 	op("integer", func(s *sealed, _ []rt.Value) ([]rt.Value, error) {
 		n, err := strconv.ParseInt(string(s.b), 10, 64)
-		if err != nil {
-			if len(s.b) >= minAsked || s.made {
-				err = errors.New("it isn't a whole number")
-			}
-			return []rt.Value{rt.NilValue, x.hold(&failure{err})}, nil
+		if err != nil || len(s.b) > 16 || s.made { // of its own error, the text is part
+			return []rt.Value{rt.NilValue, x.hold(&failure{errors.New("it isn't a whole number")})}, nil
 		}
 		return []rt.Value{rt.IntValue(n)}, nil
 	})

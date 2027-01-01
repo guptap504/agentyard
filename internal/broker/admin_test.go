@@ -19,10 +19,11 @@ import (
 
 // fakeAdmin records what it's asked to do.
 type fakeAdmin struct {
-	mu   sync.Mutex
-	did  []string
-	fail error
-	open wire.Terminals
+	added func(wire.AddSubagentParams) // what adding one does to the mesh
+	mu    sync.Mutex
+	did   []string
+	fail  error
+	open  wire.Terminals
 }
 
 func (f *fakeAdmin) log(format string, args ...any) error {
@@ -47,6 +48,9 @@ func (f *fakeAdmin) AddAgent(_ context.Context, p wire.AddAgentParams) (string, 
 	return or(p.Name, "docs"), f.log("add %s %s", p.Kind, or(p.Path, strings.Join(p.Coordinates, ",")))
 }
 func (f *fakeAdmin) AddSubagent(_ context.Context, p wire.AddSubagentParams) (string, error) {
+	if f.added != nil {
+		f.added(p)
+	}
 	return p.Agent + "/" + p.Name, f.log("subagent %s %s %s", p.Agent, p.Name, p.Harness)
 }
 func (f *fakeAdmin) Inspect(_ context.Context, a string) (any, error) {
@@ -450,7 +454,7 @@ func TestAdminAddAgent(t *testing.T) {
 			t.Errorf("%s = %v, %q", k, r, td.Message)
 		}
 	}
-	for _, m := range []string{wire.MethodAddAgent, wire.MethodAddProject, wire.MethodMachine, wire.MethodSetVersion} {
+	for _, m := range []string{wire.MethodAddAgent, wire.MethodAddProject, wire.MethodStatus, wire.MethodSetVersion} {
 		if _, err := h.call("frontend", m, map[string]any{"name": "x"}); err == nil || !strings.Contains(err.Error(), "only for orchestrators") {
 			t.Errorf("%s by a project's agent: %v", m, err)
 		}
@@ -475,7 +479,7 @@ func TestAdminWatches(t *testing.T) {
 		if _, err := h.call("lead", m, map[string]any{"agent": "infra"}); err == nil || !strings.Contains(err.Error(), "isn't one of your projects") {
 			t.Errorf("%s of another's: %v", m, err)
 		}
-		if _, err := h.call("frontend", m, map[string]any{"agent": "frontend"}); err == nil || !strings.Contains(err.Error(), "only for orchestrators") {
+		if _, err := h.call("frontend", m, map[string]any{"agent": "backend"}); err == nil || !strings.Contains(err.Error(), "only yourself") {
 			t.Errorf("%s by a project's agent: %v", m, err)
 		}
 	}

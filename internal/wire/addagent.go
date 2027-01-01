@@ -137,6 +137,8 @@ func AddSubagentArgs() map[string]any {
 		"harness":      strArg("The coding agent it runs: " + strings.Join(harness.Names(), ", ") + ". Default: its agent's."),
 		"model":        strArg("Its model, as that coding agent calls it. Default: its agent's, or another coding agent's own."),
 		"instructions": strArg("What it's told at the start of each session, beside the project's own instructions."),
+		"session": map[string]any{"type": "string", "enum": []string{"resume", "fresh"},
+			"description": "resume: each start goes on with its conversation. fresh: each start begins a new one. Default: its agent's, which is resume unless the user changed it."},
 	}
 }
 

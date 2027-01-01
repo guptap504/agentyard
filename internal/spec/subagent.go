@@ -116,8 +116,8 @@ func StateRoot(stateDir string) (root, rel string) {
 	return stateDir, "."
 }
 
-// noSubagents says why the agent can't have any ("" if it can).
-func (s *Spec) noSubagents() string {
+// NoSubagents says why the agent can't have any ("" if it can).
+func (s *Spec) NoSubagents() string {
 	switch {
 	case s.Lifecycle == "ephemeral":
 		return "each task sent to an ephemeral project gets a worker of its own (lifecycle: ephemeral)"
@@ -139,7 +139,7 @@ type needs struct {
 // left out: its own start says why.
 func (s *Spec) subNeeds(env Env, iso, sandbox string, p *Plan) needs {
 	var n needs
-	if s.noSubagents() != "" {
+	if s.NoSubagents() != "" {
 		return n
 	}
 	for _, x := range s.Subs {
@@ -191,7 +191,7 @@ func withTools(tools, more []toollayer.Layer) []toollayer.Layer {
 // planSub is PlanSpawn for a subagent in a sandbox: its main agent's template
 // and instance, with its own harness's config, credentials and window.
 func planSub(s *Spec, env Env, iso string) (*Plan, error) {
-	if why := s.Main.noSubagents(); why != "" {
+	if why := s.Main.NoSubagents(); why != "" {
 		return nil, fmt.Errorf("%s has no subagents to start: %s", s.Main.Address(), why)
 	}
 	a, err := s.Adapter()

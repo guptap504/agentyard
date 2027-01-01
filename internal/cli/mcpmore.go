@@ -225,7 +225,7 @@ func hostMoreTools(b *uiBackend, admin orchAdmin, def defTool) []hostTool {
 				}
 				return "canceled " + strings.Join(ids, ", "), nil
 			}),
-		def(wire.MethodInspect, "See how an agent is doing", wire.InspectAbout, obj(wire.InspectArgs(), "agent"), "read",
+		def(wire.MethodInspect, "See how an agent is doing", wire.InspectAbout, obj(wire.InspectArgs("as agentyard_status gives it"), "agent"), "read",
 			func(ctx context.Context, args json.RawMessage) (any, error) {
 				p, _, err := watched(args)
 				if err != nil {

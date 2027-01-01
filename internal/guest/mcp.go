@@ -80,10 +80,14 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 	}
 	if b.role == RoleOrchestrator {
 		defs = append(defs, adminTools()...)
-		instr += ` As an orchestrator you also manage agentyard with the agentyard_* tools: seeing how your agents are doing (agentyard_status, agentyard_inspect), starting, stopping and restarting yourself and the projects you coordinate, their tabs, adding and removing agents (in a folder or with none), their settings and links, what each machine has, and pausing delivery. Give each a reason.`
+		instr += ` As an orchestrator you also manage agentyard with the agentyard_* tools: seeing how your agents are doing (agentyard_status, agentyard_inspect), starting, stopping and restarting yourself and the projects you coordinate, their tabs, adding and removing agents (in a folder or with none) and subagents, their settings and links, what each machine has, and pausing delivery. Give each a reason.`
 	} else {
-		defs = append(defs, selfTools(strings.Contains(b.hint, "/"))...)
-		instr += ` The agentyard_* tools manage your own agent: restart or stop yourself, ask for a subagent to work beside you, and open, read and close the tabs of your session (a dev server, a watcher, a long build). Give each a reason.`
+		sub := strings.Contains(b.hint, "/")
+		defs = append(defs, selfTools(sub)...)
+		instr += ` The agentyard_* tools manage your own agent: restart or stop yourself, and open, read and close the tabs of your session (a dev server, a watcher, a long build). Give each a reason.`
+		if !sub {
+			instr += ` You may also have subagents, agents of your own that work beside you and keep their conversations: add one yourself (agentyard_add_subagent), give it work with a2a_send_task, and see, change, stop and remove it with the other tools.`
+		}
 	}
 	defs, instr = append(defs, canvasTools()...), instr+canvasInstructions
 	defs, instr = append(defs, resultTools()...), instr+resultInstructions

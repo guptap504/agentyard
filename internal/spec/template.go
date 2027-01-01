@@ -67,7 +67,7 @@ func (s *Spec) initSteps() []string {
 	seen := map[string]bool{}
 	for _, x := range append([]*Spec{s}, s.Subs...) { // its subagents' harnesses run there too
 		a, err := x.Adapter()
-		if err != nil || seen[x.Harness] || x != s && s.noSubagents() != "" {
+		if err != nil || seen[x.Harness] || x != s && s.NoSubagents() != "" {
 			continue
 		}
 		seen[x.Harness] = true

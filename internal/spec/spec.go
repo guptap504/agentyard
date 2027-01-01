@@ -634,7 +634,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 		for _, c := range m.SubagentsOf(a.Name) {
 			s.Subs = append(s.Subs, s.ForSub(m, c))
 		}
-		if why := s.noSubagents(); why != "" && len(s.Subs) > 0 {
+		if why := s.NoSubagents(); why != "" && len(s.Subs) > 0 {
 			s.Warnings = append(s.Warnings, "its subagents can't start: "+why)
 		}
 	}

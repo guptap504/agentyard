@@ -52,8 +52,14 @@ func TestSubagentsBackend(t *testing.T) {
 	if got, err := b.Subagent("frontend/review"); err != nil || got != (config.SubagentFields{Name: "review", Description: "Reviews.", Instructions: "Be kind."}) {
 		t.Errorf("it's %+v, %v", got, err)
 	}
-	if addr, err := o.AddSubagent(ctx, wire.AddSubagentParams{Agent: "frontend", Name: "tests", Description: "Tests."}); err != nil || addr != "frontend/tests" {
+	if addr, err := o.AddSubagent(ctx, wire.AddSubagentParams{Agent: "frontend", Name: "tests", Description: "Tests.", Session: "fresh"}); err != nil || addr != "frontend/tests" {
 		t.Errorf("%s %v", addr, err)
+	}
+	if got, _ := b.Subagent("frontend/tests"); got.Session != "fresh" {
+		t.Errorf("its session is %q", got.Session)
+	}
+	if _, err := o.AddSubagent(ctx, wire.AddSubagentParams{Agent: "frontend", Name: "odd", Description: "Odd.", Session: "sometimes"}); err == nil {
+		t.Error("a session of no kind is taken")
 	}
 	snap := b.Snapshot(ctx)
 	var parents []string

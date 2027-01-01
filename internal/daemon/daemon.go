@@ -398,6 +398,7 @@ func Run(ctx context.Context, o Options) error {
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
 		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse,
+		Reload: d.ReloadConfig,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()

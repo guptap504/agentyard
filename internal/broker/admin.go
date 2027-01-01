@@ -86,13 +86,15 @@ func (b *Broker) adminCall(ctx context.Context, caller, method string, params js
 	b.mu.Unlock()
 	var target struct{ Agent string }
 	_ = json.Unmarshal(params, &target)
-	self := slices.Contains(wire.SelfMethods, method)
 	if !orch {
-		if !self {
+		own := slices.Contains(wire.MainMethods, method)
+		switch {
+		case own && config.SubOf(caller) != "":
+			return nil, toolErr("%s is for agents that have subagents, and you're one yourself: ask %s", method, config.MainOf(caller))
+		case !own && !slices.Contains(wire.SelfMethods, method):
 			return nil, toolErr("%s is only for orchestrators: you can send tasks to your peers with a2a_send_task", method)
-		}
-		if target.Agent != "" && target.Agent != caller && config.MainOf(target.Agent) != caller {
-			return nil, toolErr("you may %s only yourself (%s) and your subagents: your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller)
+		case target.Agent != "" && target.Agent != caller && config.MainOf(target.Agent) != caller:
+			return nil, toolErr("you may %s only yourself (%s) and your subagents (%s): your peers are theirs to manage, or an orchestrator's", strings.ReplaceAll(strings.TrimPrefix(method, "agentyard_"), "_", " "), caller, listOr(b.subsOf(caller), "none yet"))
 		}
 	}
 	local := method == wire.MethodStatus || method == wire.MethodPause || method == wire.MethodResume
@@ -149,7 +151,10 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			return nil, err
 		}
 		// Its own agents and itself: what others do and are sent is theirs.
-		agents := append(b.mesh().PeersOf(caller), caller)
+		agents := append(b.subsOf(caller), caller)
+		if b.isOrchestrator(caller) {
+			agents = append(b.mesh().PeersOf(caller), caller)
+		}
 		if p.Agent != "" || method == wire.MethodInspect {
 			if err := b.mayManage(caller, p.Agent); err != nil {
 				return nil, err
@@ -284,26 +289,30 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if slices.Contains(b.peersNow(p.Agent), addr) {
 			return nil, toolErr("there's a %s already: message it, or choose another name", addr)
 		}
-		what := "add subagent " + addr
-		if p.Harness != "" {
-			what += " (" + strings.TrimSpace(p.Harness+" "+p.Model) + ")"
-		} else if p.Model != "" {
-			what += " (" + p.Model + ")"
+		if err := b.canHaveSub(p.Agent, p.Harness); err != nil {
+			return nil, err
 		}
-		what += ", for: " + strings.TrimSuffix(oneLine(p.Description, 200), ".") + "; it works in " + p.Agent + "'s folder and sandbox, with the same access"
-		if t := strings.TrimSpace(p.Instructions); t != "" {
-			what += ". Its instructions: " + oneLine(t, 400)
-		}
-		if r, err := ask(what, "one more agent, which uses your login", p.Reason); r != nil || err != nil {
-			return r, err
-		}
+		// It needs no approval: it works in its agent's folder and sandbox, and
+		// reaches what that does.
 		addr, err := b.cfg.Admin.AddSubagent(ctx, p)
-		return b.adminDone(caller, "add_subagent", or(addr, p.Name), p.Reason, "added subagent "+addr+": it starts with its first message (a2a_send_task, peer "+addr+")", err, held)
+		if err != nil {
+			return b.adminDone(caller, "add_subagent", or(addr, p.Name), p.Reason, "", err, held)
+		}
+		b.reload()
+		did := "added subagent " + addr
+		if runs := strings.TrimSpace(p.Harness + " " + p.Model); runs != "" {
+			did += " (" + runs + ")"
+		}
+		did += ": it starts with its first message (a2a_send_task, peer " + addr + ")" + b.firstRestart(caller, addr)
+		return b.adminDone(caller, "add_subagent", addr, p.Reason, did, nil, held)
 
 	case wire.MethodMachine:
 		var p wire.MachineParams
 		if err := decode(&p); err != nil {
 			return nil, err
+		}
+		if p.Host != "" && !b.isOrchestrator(caller) {
+			return nil, toolErr("your subagents run on your machine: leave host out")
 		}
 		m, err := b.cfg.Admin.Machine(ctx, p)
 		if err != nil {
@@ -332,12 +341,16 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if err := b.notSelf(caller, p.Agent, "remove"); err != nil {
 			return nil, err
 		}
-		did := "removed " + p.Agent + " from the mesh (its VM and history are kept; add it again any time)"
+		kept, gone := "its VM and history are kept", "its VM, logins and history"
+		if config.SubOf(p.Agent) != "" {
+			kept, gone = "its conversation is kept", "its conversation" // the sandbox is its agent's
+		}
+		did := "removed " + p.Agent + " from the mesh (" + kept + "; add it again any time)"
 		if p.Purge {
-			if r, err := ask("remove "+p.Agent+" and delete its VM, logins and history (purge)", "deleting an agent's VM, logins and history", p.Reason); r != nil || err != nil {
+			if r, err := ask("remove "+p.Agent+" and delete "+gone+" (purge)", "deleting "+strings.Replace(gone, "its", "an agent's", 1), p.Reason); r != nil || err != nil {
 				return r, err
 			}
-			did = "removed " + p.Agent + " and deleted its VM, logins and history"
+			did = "removed " + p.Agent + " and deleted " + gone
 		} else if held == nil {
 			// Its removal closes its terminals, and a person's shell is theirs
 			// to close (CloseTab).
@@ -384,7 +397,7 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 			keys = append(keys, k)
 		}
 		slices.Sort(keys)
-		if held == nil {
+		if sub := config.SubOf(p.Agent) != ""; held == nil && !sub { // a subagent has no setting that widens it
 			// What widens what the agent may reach or do waits for the user:
 			// an agent could otherwise ask its orchestrator to widen it.
 			var cur map[string]json.RawMessage
@@ -401,6 +414,9 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		}
 		err := b.cfg.Admin.SetSettings(ctx, p.Agent, p.Settings)
 		did := "changed " + p.Agent + "'s " + strings.Join(keys, ", ") + ": a running agent uses them from its next restart (agentyard_status says whether it needs one)"
+		if config.SubOf(p.Agent) != "" {
+			did = "changed " + p.Agent + "'s " + strings.Join(keys, ", ") + ": it uses them from its next start (agentyard_restart, if it's running)"
+		}
 		return b.adminDone(caller, "set_settings", p.Agent, p.Reason, did, err, held)
 
 	case wire.MethodLink, wire.MethodUnlink:
@@ -590,6 +606,7 @@ func (b *Broker) adminDone(caller, action, target, reason, did string, err error
 	if reason != "" {
 		msg += " (" + oneLine(reason, 160) + ")"
 	}
+	b.reload() // so that what it changed applies when the answer arrives
 	b.note(caller, progress.OpState, progress.StepState, msg, map[string]any{"change": "orchestrator_action", "action": action, "target": target})
 	return wire.AdminResult{OK: true, Did: did}, nil
 }
@@ -647,14 +664,70 @@ func tabErr(err error) error {
 	return toolErr("%v", err)
 }
 
+// notSelf refuses what an agent may not do to itself. Its subagents are its
+// own to run; the one they're in isn't theirs, nor are the others in it.
 func (b *Broker) notSelf(caller, target, verb string) error {
-	if target == caller {
+	switch {
+	case target == "":
+		return toolErr("name the agent")
+	case target == caller:
 		return toolErr("you can't %s yourself: only the user can", verb)
-	}
-	if config.MainOf(target) == config.MainOf(caller) {
+	case config.SubOf(caller) != "" && config.MainOf(target) == config.MainOf(caller):
 		return toolErr("you can't %s %s: only the user can", verb, target)
 	}
 	return nil
+}
+
+// subsOf are the addresses of agent's subagents.
+func (b *Broker) subsOf(agent string) []string {
+	return slices.DeleteFunc(slices.Clone(b.peersNow(agent)), func(p string) bool { return p == agent || config.MainOf(p) != agent })
+}
+
+// canHaveSub says what keeps agent from having a subagent that runs harness
+// ("": its own), when it's this machine's: its start would only say so later.
+func (b *Broker) canHaveSub(agent, harness string) error {
+	b.mu.Lock()
+	s := b.specOf(agent)
+	b.mu.Unlock()
+	if s == nil {
+		return nil
+	}
+	if why := s.NoSubagents(); why != "" {
+		return toolErr("%s can't have subagents: %s", agent, why)
+	}
+	a, ok := hn.Get(harness)
+	if harness == "" || !ok {
+		return nil
+	}
+	if iso, err := s.IsolationOn(b.planEnv()); err == nil && !hn.Runs(a, iso) {
+		return toolErr("%s doesn't run where %s does (isolation %s): it runs under %s", harness, agent, iso, strings.Join(a.Info().Isolations, ", "))
+	}
+	return nil
+}
+
+// firstRestart is what the caller is told of a subagent just added whose
+// coding agent isn't in the sandbox its agent runs in ("" if it needs
+// nothing).
+func (b *Broker) firstRestart(caller, sub string) string {
+	main := config.MainOf(sub)
+	live, _ := b.Live(context.Background())
+	l := live[main]
+	b.mu.Lock()
+	m, s := b.specOf(main), b.specOf(sub)
+	none := b.unisolated(m)
+	b.mu.Unlock()
+	if m == nil || s == nil || m.Harness == s.Harness || none || l.Stale == nil || !*l.Stale {
+		return ""
+	}
+	who := "restart " + main
+	if main == caller {
+		who = "restart yourself"
+	}
+	out := ". First " + who + " with agentyard_restart: the sandbox that's running doesn't have " + s.Harness
+	if l.NewVM != "" {
+		out += " (it waits for the user's approval, as it makes the VM anew)"
+	}
+	return out
 }
 
 // restartReplacesVM is why an agent's restart of agent replaces its VM,

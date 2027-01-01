@@ -21,8 +21,8 @@ const (
 
 // InspectArgs, TasksArgs and ActivityArgs are their arguments. all is
 // whom they're about with no agent named.
-func InspectArgs() map[string]any {
-	return map[string]any{"agent": strArg("The agent's address, as agentyard_status gives it.")}
+func InspectArgs(which string) map[string]any {
+	return map[string]any{"agent": strArg("The agent's address, " + which + ".")}
 }
 
 func TasksArgs(all string) map[string]any {

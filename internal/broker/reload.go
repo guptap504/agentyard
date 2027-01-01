@@ -215,6 +215,13 @@ func (c MeshChange) Empty() bool {
 // applies now). It is SetMesh with the same mesh.
 func (b *Broker) Refresh() MeshChange { return b.SetMesh(b.mesh()) }
 
+// reload takes up what Admin just changed in mesh.yaml.
+func (b *Broker) reload() {
+	if b.cfg.Reload != nil {
+		b.cfg.Reload()
+	}
+}
+
 // SetMesh replaces the mesh (a reloaded mesh.yaml). Agents of new projects
 // are added, stopped. A removed project's agent keeps running until it's
 // stopped, but gets no new tasks: its undelivered ones fail, and once

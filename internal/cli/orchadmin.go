@@ -82,7 +82,7 @@ func (o orchAdmin) AddAgent(ctx context.Context, p wire.AddAgentParams) (string,
 
 func (o orchAdmin) AddSubagent(ctx context.Context, p wire.AddSubagentParams) (string, error) {
 	addr := config.SubAddress(p.Agent, p.Name)
-	return addr, o.b.SaveSubagent(addr, config.SubagentFields{Harness: p.Harness, Model: p.Model, Description: p.Description, Instructions: p.Instructions}, true)
+	return addr, o.b.SaveSubagent(addr, config.SubagentFields{Harness: p.Harness, Model: p.Model, Description: p.Description, Instructions: p.Instructions, Session: p.Session}, true)
 }
 
 func mustJSON(v any) json.RawMessage {

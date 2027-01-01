@@ -364,7 +364,7 @@ func hostTools(b *uiBackend) []hostTool {
 				return "added " + addr + ": it starts with its first task, or agentyard_start", err
 			}),
 		def(wire.MethodAddSubagent, "Add a subagent",
-			wire.AddSubagentAbout+"agentyard_get_settings and _set_settings change it, and agentyard_remove_agent removes it.",
+			wire.AddSubagentAbout+"The other tools take its address as any agent's: agentyard_get_settings and _set_settings change it, agentyard_start, _stop and _restart run it, and agentyard_remove_agent removes it.",
 			obj(withArg(wire.AddSubagentArgs(), "agent", argStr("The agent it's a subagent of.")), "agent", "name", "description"), "change", func(ctx context.Context, args json.RawMessage) (any, error) {
 				var p wire.AddSubagentParams
 				if err := json.Unmarshal(args, &p); err != nil {

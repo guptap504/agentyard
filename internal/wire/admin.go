@@ -4,8 +4,8 @@ import "encoding/json"
 
 // The agentyard_* tools: what an agent may do to agentyard itself besides
 // sending tasks. Every agent may stop and restart itself and use its own
-// tabs (SelfMethods); an orchestrator gets the rest, for the projects it
-// coordinates. The broker checks each call, and anything that can't be
+// tabs (SelfMethods), and run the subagents it has (MainMethods); an
+// orchestrator gets the rest, for the projects it coordinates. The broker checks each call, and anything that can't be
 // undone waits for the user's approval.
 const (
 	MethodStatus      = "agentyard_status"
@@ -14,7 +14,9 @@ const (
 	MethodRestart     = "agentyard_restart"
 	MethodAddAgent    = "agentyard_add_agent"
 	MethodRemoveAgent = "agentyard_remove_agent"
-	// MethodAddSubagent asks the user for one of the caller's own.
+	// MethodAddSubagent adds one: to the caller, or to one of an
+	// orchestrator's projects. It never reaches more than its agent does, so
+	// it needs no approval.
 	MethodAddSubagent = "agentyard_add_subagent"
 	MethodGetSettings = "agentyard_get_settings"
 	MethodSetSettings = "agentyard_set_settings"
@@ -46,7 +48,14 @@ var AdminMethods = []string{
 }
 
 // SelfMethods are the agentyard_* tools every agent gets, for itself.
-var SelfMethods = []string{MethodStop, MethodRestart, MethodAddSubagent, MethodReadTab, MethodOpenTab, MethodCloseTab}
+var SelfMethods = []string{MethodStop, MethodRestart, MethodReadTab, MethodOpenTab, MethodCloseTab}
+
+// MainMethods are those an agent gets beside them for its subagents. A
+// subagent has none of its own.
+var MainMethods = []string{
+	MethodAddSubagent, MethodRemoveAgent, MethodStart, MethodGetSettings, MethodSetSettings,
+	MethodInspect, MethodTasks, MethodActivity, MethodMachine,
+}
 
 // AgentParams names an agent, with why (agentyard_start, _stop, _restart,
 // _get_settings).
@@ -64,6 +73,7 @@ type AddSubagentParams struct {
 	Harness      string `json:"harness,omitempty"`
 	Model        string `json:"model,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
+	Session      string `json:"session,omitempty"` // resume or fresh; "": its agent's
 	Reason       string `json:"reason,omitempty"`
 }
 

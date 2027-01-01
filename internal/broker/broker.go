@@ -200,8 +200,11 @@ type Config struct {
 	// agentyard_* tools (admin.go). nil: only agentyard_status, _pause
 	// and _resume work.
 	Admin Admin
-	Store Store // nil: nothing survives a restart
-	Clock Clock // default RealClock{}
+	// Reload takes up mesh.yaml as it is now, after Admin changed it. nil:
+	// whoever runs the broker calls SetMesh.
+	Reload func()
+	Store  Store // nil: nothing survives a restart
+	Clock  Clock // default RealClock{}
 	// Resolve re-reads an agent's spec at each spawn ("spawning always
 	// rebuilds it from the spec"). Default: spec.Resolve on the current
 	// mesh (Mesh, or the last SetMesh).

@@ -11,7 +11,7 @@ import (
 
 // RoleOrchestrator is `agentyard guest mcp --role orchestrator`: the a2a
 // tools and all the agentyard_* ones; any other agent gets those for its
-// own agent (selfTools). The broker checks every call, so the role only
+// own agent and its subagents (selfTools). The broker checks every call, so the role only
 // decides what's listed.
 const RoleOrchestrator = "orchestrator"
 
@@ -31,9 +31,12 @@ func with(args, more map[string]any) map[string]any {
 	return args
 }
 
+// adminDefFunc makes an agentyard_* tool.
+type adminDefFunc func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef
+
 // adminDef makes an agentyard_* tool: the broker gets the arguments as
 // they are.
-func adminDef() func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef {
+func adminDef() adminDefFunc {
 	pass := func(args json.RawMessage, _ string) (any, error) {
 		if len(args) == 0 || string(args) == "null" {
 			return struct{}{}, nil
@@ -77,7 +80,7 @@ func adminTools() []toolDef {
 				"whether it's yours (one of the projects you coordinate, which you may start, stop and restart), who it may send tasks to, "+
 				"and whether a restart would apply changed settings (stale, changes) or replace its VM (new_vm). Also whether delivery is paused.",
 			obj(map[string]any{}), true, false),
-		def(wire.MethodInspect, "See how an agent is doing", wire.InspectAbout+" Yourself, or one of yours.", obj(wire.InspectArgs(), "agent"), true, false),
+		def(wire.MethodInspect, "See how an agent is doing", wire.InspectAbout+" Yourself, or one of yours.", obj(wire.InspectArgs("as agentyard_status gives it"), "agent"), true, false),
 		def(wire.MethodTasks, "See agents' tasks", wire.TasksAbout, obj(wire.TasksArgs("yours and your agents'")), true, false),
 		def(wire.MethodActivity, "See what happened lately", wire.ActivityAbout, obj(wire.ActivityArgs("yours and your agents'")), true, false),
 		def(wire.MethodStart, "Start an agentyard agent",
@@ -102,9 +105,9 @@ func adminTools() []toolDef {
 				"coordinate": boolean("Make it one of yours, to manage (default true; not for an orchestrator)."),
 				"reason":     str(reasonDesc),
 			}), "reason"), false, false),
-		addSubagent(def, "", "yours (default), or one of your projects'."),
+		addSubagent(def, "yours (default), or one of your projects'."),
 		def(wire.MethodRemoveAgent, "Remove an agent",
-			"Take an agent out of agentyard, a project's, a scratch one or an orchestrator: it stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
+			"Take an agent out of agentyard, a project's, a scratch one, an orchestrator or a subagent: it stops and takes no more tasks, and the terminals open in its session close (any the user opened: this waits for their approval). Its VM, logins and history are kept, so adding it again "+
 				"carries on; purge deletes them too, and waits for the user's approval. Its folder is never touched.",
 			obj(map[string]any{
 				"agent":  str("The agent, as agentyard_status gives it."),
@@ -116,9 +119,9 @@ func adminTools() []toolDef {
 			obj(map[string]any{"agent": str("The project's agent, as agentyard_status gives it.")}, "agent"), true, false),
 		def(wire.MethodSetSettings, "Change an agentyard project's settings",
 			"Change some of a project's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
-				"A running agent uses them from its next restart (agentyard_restart). Only your projects', never your own. A change that widens what "+
+				"A running agent uses them from its next restart (agentyard_restart). Only your projects' and subagents', never your own. A subagent has description, harness, model, instructions and session (resume or fresh). A change that widens what "+
 				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands, a check, start commands or allowed tools; looser permissions or isolation; "+
-				"another harness; approval_required off; inbound auto) waits for the user's approval, even when the agent asked you for it.",
+				"another harness for a project; approval_required off; inbound auto) waits for the user's approval, even when the agent asked you for it.",
 			obj(map[string]any{
 				"agent":    str("The project's agent, as agentyard_status gives it."),
 				"settings": map[string]any{"type": "object", "description": "The keys to change, as agentyard_get_settings names them, with their new values."},
@@ -145,14 +148,17 @@ func adminTools() []toolDef {
 	}, tabTools(def, "yours or one of your projects' (agentyard_status: yours), by address. Default: yours.")...)
 }
 
-// selfTools are every agent's agentyard_* tools, for its own agent.
+// selfTools are every agent's agentyard_* tools, for its own agent, and
+// unless it's a subagent (sub) for those it has.
 func selfTools(sub bool) []toolDef {
 	def := adminDef()
 	var own []toolDef
+	args, tabs := map[string]any{"reason": str(reasonDesc)}, ""
 	if !sub {
-		own = append(own, addSubagent(def, "Yours works beside you: ", ""))
+		own, tabs = subTools(def), "yours (default), or a subagent's of yours, by address."
+		args["agent"] = str("You (default), or a subagent of yours, by address: that one at once.")
 	}
-	reason := obj(map[string]any{"reason": str(reasonDesc)}, "reason")
+	reason := obj(args, "reason")
 	return append([]toolDef{
 		def(wire.MethodRestart, "Restart yourself",
 			"Restart your own agent: your harness starts again, continuing this conversation, from your current settings "+
@@ -164,23 +170,60 @@ func selfTools(sub bool) []toolDef {
 			"Stop your own agent: your harness, and your sandbox if you have one, a few seconds after this returns. Reply to your task first: the "+
 				"task you're on goes back to its sender. A new task, or the user, starts you again.",
 			reason, false, true),
-	}, append(own, tabTools(def, "")...)...)
+	}, append(own, tabTools(def, tabs)...)...)
+}
+
+// subTools are what an agent runs its subagents with, beside restart, stop
+// and the tabs.
+func subTools(def adminDefFunc) []toolDef {
+	const which = "a subagent of yours, by address (yours/review)"
+	one := func() map[string]any { return map[string]any{"agent": str("The subagent: " + which + ".")} }
+	return []toolDef{
+		addSubagent(def, ""),
+		def(wire.MethodStart, "Start a subagent",
+			"Start a subagent of yours. You don't need it to send it work: a2a_send_task starts it, and it stops by itself once it has had nothing to do for a while.",
+			obj(with(one(), map[string]any{"reason": str(reasonDesc)}), "agent", "reason"), false, false),
+		def(wire.MethodRemoveAgent, "Remove a subagent",
+			"Take a subagent of yours out: it stops and takes no more tasks. Its conversation is kept, so adding it again under its name goes on with it; "+
+				"purge deletes that too, and waits for the user's approval. The files it worked on stay.",
+			obj(with(one(), map[string]any{
+				"purge":  boolean("Also delete its conversation (waits for the user's approval)."),
+				"reason": str(reasonDesc),
+			}), "agent", "reason"), false, true),
+		def(wire.MethodGetSettings, "Get a subagent's settings",
+			"The settings of a subagent of yours: description, harness, model, instructions and session (resume or fresh). Empty: as yours.",
+			obj(one(), "agent"), true, false),
+		def(wire.MethodSetSettings, "Change a subagent's settings",
+			"Change some of a subagent's settings: the keys of agentyard_get_settings's result, with their new values, or \"\" for what you have; the rest stay. "+
+				"It uses them from its next start. Your own settings are the user's to change.",
+			obj(with(one(), map[string]any{
+				"settings": map[string]any{"type": "object", "description": "The keys to change, with their new values."},
+				"reason":   str(reasonDesc),
+			}), "agent", "settings", "reason"), false, false),
+		def(wire.MethodInspect, "See how a subagent is doing", wire.InspectAbout+" Yourself, or a subagent of yours.", obj(wire.InspectArgs("yours, or a subagent's of yours"), "agent"), true, false),
+		def(wire.MethodTasks, "See your and your subagents' tasks", wire.TasksAbout, obj(wire.TasksArgs("yours and your subagents'")), true, false),
+		def(wire.MethodActivity, "See what you and your subagents did lately", wire.ActivityAbout, obj(wire.ActivityArgs("yours and your subagents'")), true, false),
+		def(wire.MethodMachine, "What a subagent can run", "The coding agents a subagent of yours can run here, whether each has a login to reuse, and with models the models of one. "+
+			"The rest of it is what this machine has: isolation levels, and the versions of what's installed.",
+			obj(map[string]any{"models": wire.MachineArgs()["models"]}), true, false),
+	}
 }
 
 // addSubagent is agentyard_add_subagent; agentDesc is as for tabTools.
-func addSubagent(def func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef, whose, agentDesc string) toolDef {
+func addSubagent(def adminDefFunc, agentDesc string) toolDef {
 	args := with(wire.AddSubagentArgs(), map[string]any{"reason": str(reasonDesc)})
 	if agentDesc != "" {
 		args["agent"] = str("Whose subagent: " + agentDesc)
 	}
 	return def(wire.MethodAddSubagent, "Add a subagent",
-		wire.AddSubagentAbout+whose+"for a job that comes back, or that's worth its own memory (reviews, tests, docs), not for a single question. It waits for the user's approval; use the ones there are first.",
+		wire.AddSubagentAbout+"Add one when the user asks, or for a job that comes back or is worth its own memory (reviews, tests, docs), not for a single question: use the ones there are first. "+
+			"It's done at once, with no approval, and a2a_send_task then gives it its work. An agent has at most 32, of which a few run at a time.",
 		obj(args, "name", "description", "reason"), false, false)
 }
 
 // tabTools are agentyard_read_tab, _open_tab and _close_tab. agentDesc is
 // what the agent argument is ("": no argument, the caller's own tabs).
-func tabTools(def func(name, title, desc string, schema map[string]any, readOnly, destructive bool) toolDef, agentDesc string) []toolDef {
+func tabTools(def adminDefFunc, agentDesc string) []toolDef {
 	whose := "your"
 	args := func(props map[string]any, required ...string) map[string]any {
 		if agentDesc != "" {

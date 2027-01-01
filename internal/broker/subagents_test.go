@@ -344,7 +344,7 @@ func TestSubagentPeers(t *testing.T) {
 			}
 		}
 	}
-	if b := brief("infra"); strings.Contains(b, "backend") || strings.Contains(b, "subagent") {
+	if b := brief("infra"); strings.Contains(b, "backend") || strings.Contains(b, "a subagent of") {
 		t.Errorf("infra's brief: %s", b)
 	}
 	raw, err := h.call("frontend", wire.MethodListPeers, nil)
@@ -565,20 +565,26 @@ func TestSubagentsAndTheTools(t *testing.T) {
 	h := newHarness(t, withAdmin(f), withMesh(mesh))
 	h.up("backend")
 	h.up("backend/review")
-	ask := map[string]any{"name": "docs", "description": "Writes the docs.", "model": "haiku", "reason": "they lag behind"}
-	res := h.mustCall("backend", wire.MethodAddSubagent, ask)
-	id, _ := res["task_id"].(string)
-	td, err := h.b.TaskDetail(id)
-	if err != nil || res["status"] != wire.TaskAwaitingApproval || !strings.Contains(td.Message, "add subagent backend/docs (haiku), for: Writes the docs; it works in backend's folder and sandbox, with the same access") {
-		t.Fatalf("%v: %q %v", res, td.Message, err)
+	// It's made at once, with no approval, and it's there when the answer is.
+	f.added = func(p wire.AddSubagentParams) {
+		h.b.SetMesh(parseMesh(t, h.root, strings.Replace(mesh, "tests: {}", "tests: {}\n      "+p.Name+": { description: "+p.Description+", harness: "+or(p.Harness, "claude")+" }", 1)))
 	}
-	if c := f.calls(); len(c) != 0 {
-		t.Fatalf("made without the user: %v", c)
+	res := h.mustCall("backend", wire.MethodAddSubagent, map[string]any{"name": "docs", "description": "Writes the docs", "model": "haiku", "session": "fresh", "reason": "they lag behind"})
+	if did, _ := res["did"].(string); res["ok"] != true || !strings.Contains(did, "added subagent backend/docs (haiku)") || strings.Contains(did, "restart") {
+		t.Fatalf("%v", res)
 	}
-	if err := h.b.Approve(id); err != nil {
-		t.Fatal(err)
+	if !slices.Contains(f.calls(), "subagent backend docs ") {
+		t.Fatalf("calls: %v", f.calls())
 	}
-	waitFor(t, func() bool { return slices.Contains(f.calls(), "subagent backend docs ") })
+	h.mustCall("backend", wire.MethodSendTask, wire.SendTaskParams{Peer: "backend/docs", Message: "hello", Wait: ptr(false)})
+	h.b.SetMesh(parseMesh(t, h.root, mesh))
+	// One of another coding agent waits for what the sandbox lacks: it's told.
+	res = h.mustCall("backend", wire.MethodAddSubagent, map[string]any{"name": "codex", "description": "Reviews", "harness": "codex", "reason": "r"})
+	if did, _ := res["did"].(string); !strings.Contains(did, "First restart yourself with agentyard_restart") || !strings.Contains(did, "doesn't have codex") {
+		t.Errorf("%v", res)
+	}
+	h.b.SetMesh(parseMesh(t, h.root, mesh))
+	f.added = nil
 
 	add := func(k, v string) map[string]any {
 		m := map[string]any{"name": "docs", "description": "Writes the docs.", "reason": "r"}
@@ -590,8 +596,8 @@ func TestSubagentsAndTheTools(t *testing.T) {
 		args        map[string]any
 		want        string
 	}{
-		{"backend/review", wire.MethodAddSubagent, add("model", ""), "you can't"},
-		{"backend/review", wire.MethodAddSubagent, add("agent", "backend"), "only yourself"},
+		{"backend/review", wire.MethodAddSubagent, add("model", ""), "you're one yourself: ask backend"},
+		{"backend/review", wire.MethodAddSubagent, add("agent", "backend"), "you're one yourself"},
 		{"backend/review", wire.MethodAddAgent, map[string]any{"path": "/x"}, "only for orchestrators"},
 		{"backend", wire.MethodAddSubagent, add("agent", "frontend"), "only yourself"},
 		{"backend", wire.MethodAddSubagent, add("name", "../up"), "name"},
@@ -602,10 +608,23 @@ func TestSubagentsAndTheTools(t *testing.T) {
 		{"backend/review", wire.MethodRestart, map[string]any{"agent": "backend/tests", "reason": "r"}, "only yourself"},
 		{"lead/notes", wire.MethodStatus, nil, "only for orchestrators"},
 		{"lead/notes", wire.MethodStop, map[string]any{"agent": "backend", "reason": "r"}, "only yourself"},
-		{"lead", wire.MethodSetSettings, map[string]any{"agent": "lead/notes", "settings": map[string]any{"model": "x"}, "reason": "r"}, "only the user"},
-		{"lead", wire.MethodRemoveAgent, map[string]any{"agent": "lead/notes", "reason": "r"}, "only the user"},
+		// What's the user's stays theirs: its own settings, and its peers.
+		{"backend", wire.MethodSetSettings, map[string]any{"agent": "backend", "settings": map[string]any{"max_running_subagents": 9}, "reason": "r"}, "only the user"},
+		{"backend", wire.MethodSetSettings, map[string]any{"settings": map[string]any{"model": "x"}, "reason": "r"}, "name the agent"},
+		{"backend", wire.MethodSetSettings, map[string]any{"agent": "frontend", "settings": map[string]any{"model": "x"}, "reason": "r"}, "only yourself"},
+		{"backend", wire.MethodGetSettings, map[string]any{"agent": "frontend"}, "only yourself"},
+		{"backend", wire.MethodRemoveAgent, map[string]any{"agent": "backend", "reason": "r"}, "only the user"},
+		{"backend", wire.MethodRemoveAgent, map[string]any{"reason": "r"}, "name the agent"},
+		{"backend", wire.MethodRemoveAgent, map[string]any{"agent": "frontend", "reason": "r"}, "only yourself"},
+		{"backend", wire.MethodInspect, map[string]any{"agent": "frontend"}, "only yourself"},
+		{"backend", wire.MethodMachine, map[string]any{"host": "devbox"}, "leave host out"},
+		{"backend", wire.MethodStatus, nil, "only for orchestrators"},
+		{"backend/review", wire.MethodRemoveAgent, map[string]any{"agent": "backend/tests", "reason": "r"}, "you're one yourself"},
+		{"backend/review", wire.MethodSetSettings, map[string]any{"agent": "backend/review", "settings": map[string]any{"model": "x"}, "reason": "r"}, "you're one yourself"},
+		{"backend/review", wire.MethodTasks, nil, "you're one yourself"},
+		{"lead", wire.MethodSetSettings, map[string]any{"agent": "lead", "settings": map[string]any{"model": "x"}, "reason": "r"}, "only the user"},
 	} {
-		if _, err := h.call(c.who, c.method, c.args); err == nil || !strings.Contains(err.Error(), c.want) && c.want != "you can't" {
+		if _, err := h.call(c.who, c.method, c.args); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %s %v: %v, want %q", c.who, c.method, c.args, err, c.want)
 		}
 	}
@@ -613,12 +632,45 @@ func TestSubagentsAndTheTools(t *testing.T) {
 	h.mustCall("backend", wire.MethodStop, map[string]any{"agent": "backend/review", "reason": "done"})
 	h.mustCall("lead", wire.MethodStart, map[string]any{"agent": "backend/tests", "reason": "go"})
 	h.mustCall("lead", wire.MethodSetSettings, map[string]any{"agent": "backend/tests", "settings": map[string]any{"model": "x"}, "reason": "r"})
-	if r := h.mustCall("lead", wire.MethodSetSettings, map[string]any{"agent": "backend/tests", "settings": map[string]any{"harness": "codex"}, "reason": "r"}); r["status"] != wire.TaskAwaitingApproval {
-		t.Errorf("another coding agent without the user: %v", r)
+	h.mustCall("lead", wire.MethodRemoveAgent, map[string]any{"agent": "lead/notes", "reason": "r"})
+	h.mustCall("backend", wire.MethodStart, map[string]any{"agent": "backend/review", "reason": "r"})
+	h.mustCall("backend", wire.MethodGetSettings, map[string]any{"agent": "backend/review"})
+	h.mustCall("backend", wire.MethodSetSettings, map[string]any{"agent": "backend/review", "settings": map[string]any{"harness": "codex", "model": ""}, "reason": "r"})
+	h.mustCall("backend", wire.MethodInspect, map[string]any{"agent": "backend/review"})
+	h.mustCall("backend", wire.MethodTasks, nil)
+	h.mustCall("backend", wire.MethodMachine, nil)
+	h.mustCall("backend", wire.MethodRemoveAgent, map[string]any{"agent": "backend/review", "reason": "r"})
+	// Its conversation goes for good: that's the user's to say.
+	r := h.mustCall("backend", wire.MethodRemoveAgent, map[string]any{"agent": "backend/tests", "purge": true, "reason": "r"})
+	id, _ := r["task_id"].(string)
+	if td, err := h.b.TaskDetail(id); err != nil || r["status"] != wire.TaskAwaitingApproval || !strings.Contains(td.Message, "remove backend/tests and delete its conversation (purge)") {
+		t.Errorf("%v: %q %v", r, td.Message, err)
 	}
-	for _, want := range []string{"stop backend/review", "start backend/tests", "set backend/tests 1"} {
+	for _, want := range []string{"stop backend/review", "start backend/tests", "set backend/tests 1", "remove lead/notes purge=false", "start backend/review", "settings backend/review",
+		"set backend/review 2", "inspect backend/review", "tasks [backend/review backend/tests backend] false", "machine ", "remove backend/review purge=false"} {
 		if !slices.Contains(f.calls(), want) {
 			t.Errorf("no %q in %v", want, f.calls())
 		}
+	}
+}
+
+// What keeps a subagent from starting is said when it's asked for.
+func TestSubagentThatCantBe(t *testing.T) {
+	f := &fakeAdmin{}
+	h := newHarness(t, withAdmin(f), withMesh("version: 1\nprojects:\n  once: { path: $ROOT/frontend, lifecycle: ephemeral }\n  web: { path: $ROOT/backend }\n"))
+	h.up("web")
+	if err := h.b.canHaveSub("once", ""); err == nil || !strings.Contains(err.Error(), "can't have subagents") {
+		t.Errorf("an ephemeral one: %v", err)
+	}
+	if err := h.b.canHaveSub("web", "codex"); err != nil {
+		t.Error(err)
+	}
+	brief := func(a string) string {
+		h.b.mu.Lock()
+		defer h.b.mu.Unlock()
+		return h.b.brief(h.b.agents[a])
+	}
+	if b := brief("web"); !strings.Contains(b, "add it yourself with agentyard_add_subagent") {
+		t.Errorf("it isn't told: %s", b)
 	}
 }

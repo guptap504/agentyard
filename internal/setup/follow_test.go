@@ -63,9 +63,6 @@ func TestFollowsTheUsersUpdates(t *testing.T) {
 			runs(newer)
 			man, _ := Load(m.o.Home)
 			tool := man.HostHarnesses[in.Name]
-			if in.Name == hostHarness().Info().Name {
-				tool = man.Claude
-			}
 			if tool == nil || tool.Version != patch("99990") {
 				t.Errorf("the manifest says %+v", tool)
 			}

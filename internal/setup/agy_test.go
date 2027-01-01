@@ -47,8 +47,8 @@ func TestEnsureHostAgy(t *testing.T) {
 		t.Errorf("links to %q", r)
 	}
 	man, _ := Load(m.o.Home)
-	if man.HostHarnesses["agy"] == nil || man.HostHarnesses["agy"].Source != "installed by agentyard" || man.Claude != nil {
-		t.Errorf("manifest %+v %+v", man.HostHarnesses, man.Claude)
+	if man.HostHarnesses["agy"] == nil || man.HostHarnesses["agy"].Source != "installed by agentyard" || man.HostHarnesses["claude"] != nil {
+		t.Errorf("manifest %+v %+v", man.HostHarnesses, man.HostHarnesses["claude"])
 	}
 	if !m.said(progress.Info, "agy", "too old") {
 		t.Errorf("events %+v", m.events)

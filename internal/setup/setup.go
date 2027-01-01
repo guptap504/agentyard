@@ -110,9 +110,8 @@ type Manifest struct {
 	// sandbox. agentyard never runs it: it shows it, so the user knows.
 	Upgrade *Upgrade `json:"upgrade,omitempty"`
 	Smolvm  *Tool    `json:"smolvm,omitempty"`
-	Claude  *Tool    `json:"claude,omitempty"` // with no sandbox: the account's own default harness
-	// HostHarnesses are the other harnesses installed for unisolated
-	// agents, by name, as their first start needed them.
+	// HostHarnesses are the harnesses installed for unisolated agents, by
+	// name, as their first start needed them.
 	HostHarnesses map[string]*Tool `json:"host_harnesses,omitempty"`
 	Rex           *Tool            `json:"rex,omitempty"`
 	// Container is the engine for isolation: devcontainer, and why it
@@ -122,6 +121,34 @@ type Manifest struct {
 	// where smolvm can't run).
 	GVisor  *GVisor   `json:"gvisor,omitempty"`
 	Checked time.Time `json:"checked"`
+}
+
+// UnmarshalJSON also reads a manifest in which one harness stands under its own
+// name beside HostHarnesses, as the default one did up to v0.12.9. Only an
+// agentyard of that time writes it so: what's there is the newer word.
+func (m *Manifest) UnmarshalJSON(b []byte) error {
+	type plain Manifest
+	if err := json.Unmarshal(b, (*plain)(m)); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		return err
+	}
+	for name := range harness.ByName() {
+		var t *Tool
+		if raw, ok := all[name]; ok && json.Unmarshal(raw, &t) == nil && t != nil && t.Path != "" {
+			m.setHarness(name, t)
+		}
+	}
+	return nil
+}
+
+func (m *Manifest) setHarness(name string, t *Tool) {
+	if m.HostHarnesses == nil {
+		m.HostHarnesses = map[string]*Tool{}
+	}
+	m.HostHarnesses[name] = t
 }
 
 // Upgrade is a step only an admin can take, and what it gives.
@@ -335,7 +362,7 @@ func usePath(goos, home string) {
 	dirs := []string{bin}
 	if goos == "windows" {
 		dirs = nil
-		for _, name := range []string{"smolvm", "rex", hostTool().Link} {
+		for _, name := range linked(home) {
 			if t := linkedTarget(goos, home, name); t != "" && !slices.Contains(dirs, filepath.Dir(t)) {
 				dirs = append(dirs, filepath.Dir(t))
 			}
@@ -427,28 +454,6 @@ const (
 	StepRex      = "rex"
 )
 
-// hostHarness is the harness whose host install the manifest keeps in
-// Claude, as it has from before the others (theirs are HostHarnesses):
-// the first whose adapter says how (Install.Host). Setup installs none;
-// an unisolated agent gets its own harness on its first start.
-func hostHarness() harness.Adapter {
-	for _, a := range harness.All() {
-		if ins, _ := a.Install(harness.InstallInput{}); ins.Host != nil {
-			return a
-		}
-	}
-	return harness.Default()
-}
-
-// hostTool is how setup installs it.
-func hostTool() *harness.HostInstall {
-	ins, _ := hostHarness().Install(harness.InstallInput{})
-	if ins.Host == nil {
-		return &harness.HostInstall{}
-	}
-	return ins.Host
-}
-
 // Ensure checks the machine and installs what's missing. rep gets a line
 // per step. A machine where no sandbox can run isn't an error: the
 // manifest says why, and agents that need one say so when they start.
@@ -530,28 +535,10 @@ func EnsureHostHarness(ctx context.Context, o Options, rep *progress.Reporter, n
 	if err != nil {
 		return nil, err
 	}
-	if m, ok := o.load(); ok && m.hostTool(name) != nil && *m.hostTool(name) == *t {
+	if m, ok := o.load(); ok && m.HostHarnesses[name] != nil && *m.HostHarnesses[name] == *t {
 		return t, nil
 	}
-	return t, o.record(func(m *Manifest) {
-		if name == hostHarness().Info().Name {
-			m.Claude = t
-			return
-		}
-		if m.HostHarnesses == nil {
-			m.HostHarnesses = map[string]*Tool{}
-		}
-		m.HostHarnesses[name] = t
-	})
-}
-
-// hostTool is what unisolated agents run of harness name (nil: none did
-// yet).
-func (m Manifest) hostTool(name string) *Tool {
-	if name == hostHarness().Info().Name {
-		return m.Claude
-	}
-	return m.HostHarnesses[name]
+	return t, o.record(func(m *Manifest) { m.setHarness(name, t) })
 }
 
 // HostBinary is the harness binary that runs as the user here, without
@@ -569,7 +556,7 @@ func HostBinary(o Options, name string) (string, error) {
 		return p, nil
 	}
 	if m, ok := o.load(); ok {
-		if t := m.hostTool(in.Name); t != nil && fileExists(t.Path) {
+		if t := m.HostHarnesses[in.Name]; t != nil && fileExists(t.Path) {
 			return t.Path, nil
 		}
 	}

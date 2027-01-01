@@ -3,6 +3,7 @@ package system_test
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -60,7 +61,8 @@ func TestDaemonsMenu(t *testing.T) {
 	r.Has("Stop agentyard?")
 }
 
-// Everything of the app's is in one menu, also with the sidebar away.
+// Everything of the app's but Home, which the sidebar has, is in one menu, also
+// with the sidebar away.
 func TestMenu(t *testing.T) {
 	r := uitest.New(t)
 	pick := func(item ...string) {
@@ -73,7 +75,12 @@ func TestMenu(t *testing.T) {
 		}
 		r.Settle()
 	}
-	for _, v := range app.AppViews {
+	r.Click("Menu")
+	if items := fmt.Sprint(r.MenuPaths()); strings.Contains(items, "Home") {
+		t.Errorf("Home is in the menu: %s", items)
+	}
+	r.Key(0, ui.KeyEscape)
+	for _, v := range app.AppViews[1:] {
 		for range 2 { // again: it stays there
 			title := v.Title
 			if n := r.App.NewResults(); v.Kind == app.Results && n > 0 {

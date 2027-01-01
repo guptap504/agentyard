@@ -188,7 +188,9 @@ func (p VersionParams) Check() error {
 // What is the change in words.
 func (p VersionParams) What() string {
 	on := "on this machine"
-	if p.Host != "" {
+	if _, ok := harness.Get(p.Program); ok {
+		on = "on all machines"
+	} else if p.Host != "" {
 		on = "on " + p.Host
 	}
 	switch {
@@ -201,16 +203,16 @@ func (p VersionParams) What() string {
 }
 
 // VersionAbout says what agentyard_set_version does.
-const VersionAbout = "Choose the version of a coding agent, or of a tool such as smolvm, that a machine's agents use, install one before any agent needs it, or remove one no agent uses. " +
+const VersionAbout = "Choose the version of a coding agent, which is the same on all machines, or of a tool such as smolvm on one machine. A tool can be installed before any agent needs it, or removed when none uses it. " +
 	"Agents have it from their next start. "
 
 // VersionArgs are agentyard_set_version's arguments.
 func VersionArgs() map[string]any {
 	return map[string]any{
-		"host":    strArg("The machine, as agentyard_status lists them. Default: this one."),
-		"program": strArg("Which, by the program name agentyard_machine gives it."),
-		"version": strArg("One of its choices in agentyard_machine, to stay at. Default: the newest that works, now and later."),
-		"remove":  boolArg("Remove it instead (agentyard_machine: removable)."),
+		"host":    strArg("The machine, as agentyard_status lists them. Default: this one. Not for a coding agent."),
+		"program": strArg("Which, by the program name agentyard_machine gives it, or a coding agent's name."),
+		"version": strArg("To stay at: for a tool one of its choices in agentyard_machine, for a coding agent any. Default: the newest that works, now and later."),
+		"remove":  boolArg("Remove a tool instead (agentyard_machine: removable)."),
 	}
 }
 

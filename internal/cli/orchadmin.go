@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/versions"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -344,9 +345,6 @@ func (o orchAdmin) Machine(ctx context.Context, p wire.MachineParams) (any, erro
 	out := machineInfo{Host: p.Host, Platform: m.Platform, DefaultIsolation: m.Default, DefaultHarness: m.DefaultHarness, Programs: []machineProgram{}}
 	for _, v := range append(slices.Clone(m.Versions), m.Available...) {
 		out.Programs = append(out.Programs, machineProgram{Program: v.Harness, Label: v.Label, Version: v.Version, State: v.Text(), Newest: v.Newest, Kept: v.Kept, Choices: v.Choices, Removable: v.Removable})
-		if p := v.Plugin; p != nil { // what agentyard runs it with, kept or followed by this name
-			out.Programs = append(out.Programs, machineProgram{Program: p.Harness, Label: p.Label, Version: p.Version, State: p.Text(), Newest: p.Newest, Kept: p.Kept, Choices: p.Choices})
-		}
 	}
 	for _, s := range m.Sandboxes {
 		out.Isolations = append(out.Isolations, machineSandbox{ID: s.ID, Label: s.Label, Available: s.Available, Why: s.Why, Warning: s.Warning})
@@ -375,6 +373,15 @@ func (o orchAdmin) Machine(ctx context.Context, p wire.MachineParams) (any, erro
 func (o orchAdmin) SetVersion(ctx context.Context, p wire.VersionParams) error {
 	if err := p.Check(); err != nil {
 		return err
+	}
+	if _, ok := harness.Get(p.Program); ok { // the same everywhere
+		switch {
+		case p.Remove:
+			return errors.New("the user adds and removes coding agents, in the app under Coding agents")
+		case p.Host != "":
+			return errors.New("a coding agent has the same version on all machines: leave host out")
+		}
+		return o.b.UseVersion(ctx, "", p.Program, p.Version)
 	}
 	if p.Remove {
 		return o.b.RemoveVersion(ctx, p.Host, p.Program)

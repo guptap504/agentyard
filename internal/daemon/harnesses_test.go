@@ -17,7 +17,11 @@ import (
 func testHarnessesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 	name := harness.DefaultName()
 	wasA, wasB := a.versions, b.versions
-	t.Cleanup(func() { harness.Shelve(func(string) bool { return false }); harness.Use(name, ""); harness.Keep(name, false) })
+	t.Cleanup(func() {
+		harness.Shelve(func(string) bool { return false })
+		harness.Use(name, "")
+		harness.Keep(name, false)
+	})
 	defer func() { a.versions, b.versions = wasA, wasB }()
 	none := func() map[string][]string { return nil }
 	a.versions = versions.New(versions.Config{Home: t.TempDir(), Log: a.log, Agents: none})

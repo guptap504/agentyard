@@ -31,9 +31,9 @@ type Rex struct {
 	gone     bool // the server doesn't answer (Gone)
 	hung     bool // ... but its process runs (Hang)
 
-	// ProcDelay is how many Process calls on a new block answer "not
+	// procDelay (DelayProcess) is how many Process calls on a new block answer "not
 	// started yet" before its program is known.
-	ProcDelay int
+	procDelay int
 
 	// OnWrite is called after every Write, e.g. to play the harness's
 	// reaction to a paste.
@@ -899,6 +899,10 @@ func (r *Rex) HideForUndo(block string) {
 	r.emitWindow(block, driver.EventWindowClosed)
 }
 
+// DelayProcess sets how many Process calls on a new block answer that it isn't
+// started yet.
+func (r *Rex) DelayProcess(n int) { r.mu.Lock(); defer r.mu.Unlock(); r.procDelay = n }
+
 // Process says what runs in the block: a plain shell, or its command.
 func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
 	r.mu.Lock()
@@ -908,7 +912,7 @@ func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
 		return driver.Proc{}, fmt.Errorf("fake rex: block %s: %w", block, driver.ErrNoBlock)
 	}
 	b.polls++
-	if b.polls <= r.ProcDelay {
+	if b.polls <= r.procDelay {
 		return driver.Proc{}, nil
 	}
 	p := driver.Proc{Started: true, Shell: b.shell, Exited: b.exited, Code: b.code, Program: "login"}

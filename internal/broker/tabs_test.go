@@ -83,7 +83,7 @@ func TestPlainTabReplaced(t *testing.T) {
 func TestPlainTabSlowStart(t *testing.T) {
 	h := newHarness(t)
 	h.up("backend")
-	h.rex.ProcDelay = 5
+	h.rex.DelayProcess(5)
 	tab, _ := h.rex.UserTab("backend", true)
 	h.advance(time.Second)
 	if rs := h.rex.Replacements(); len(rs) != 1 || rs[0].Old != tab.ID || rs[0].Focus {

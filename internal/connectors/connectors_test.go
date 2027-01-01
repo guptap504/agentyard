@@ -599,3 +599,11 @@ func TestGuide(t *testing.T) {
 		t.Errorf("%+v", c)
 	}
 }
+
+// A coding agent's plugin has the same format, but isn't used here.
+func TestAHarnessIsNoConnector(t *testing.T) {
+	_, err := Load(context.Background(), `connector { api = 6, kind = "harness", name = "x", title = "X", hosts = { "api.example.com" } }`)
+	if err == nil || !strings.Contains(err.Error(), "coding agent") {
+		t.Errorf("%v", err)
+	}
+}

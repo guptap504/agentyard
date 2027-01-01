@@ -251,11 +251,8 @@ func (c *call) getenvSeen(t reflect.Type) bool { return t == tGetenv }
 
 // envValue is a variable for the script: as it is if it says it reads it, and
 // sealed if it's a login.
-func (x *instance) envValue(k, v string) (y rtValue, err error) {
+func (x *instance) envValue(k, v string) (rtValue, error) {
 	r := x.a.declared.Reads
-	if err := x.a.alone(); err != nil {
-		return nilValue, err
-	}
 	switch {
 	case slices.Contains(r.Keys, k):
 		if v == "" {

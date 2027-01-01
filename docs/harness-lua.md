@@ -25,6 +25,8 @@ SCORE_TESTS=on go test ./internal/harness/score -run TestAdapterTests -v
 
 Of agy's 15 and of Claude's 19 pass all; the live ones (2 and 3) skip themselves, as with the adapters in Go.
 
+Both scripts have also run for real, without isolation and with the login this computer has: agentyard installed the harness, started it, and it answered one message with agentyard's own tool. For Claude, its question about auto mode was turned off by hand for that test; agentyard leaves that one to the user.
+
 ## Log
 
 | Step | agy | claude | opencode | What changed |
@@ -32,7 +34,109 @@ Of agy's 15 and of Claude's 19 pass all; the live ones (2 and 3) skip themselves
 | 1 | 8663 / 8788 | | | The first script, and the score |
 | 2 | 8705 / 8788 | | | A file's own hidden values can go back in it along with what agentyard plans; `text.first` |
 | 3 | 8641 / 8724 | 37221 / 37311 | | Claude's script. A sealed text can be put behind a text (`with_prefix`), and read as a whole number (`integer`). The score takes turns with the inputs of functions that come from many starts |
+| 4 | 8641 / 8724 | 37220 / 37311 | | Tests that a script can't give a login away, and the ways out they found closed. One case less: an error no longer shows the text that stands where a number belongs |
+| 5 | 8641 / 8724 | 37220 / 37311 | | A hook compiles one script, not all |
 
 Tried and dropped:
 
 - **Compiled scripts on disk.** Loading a script takes about 4 ms, nearly all of it compiling. golua can write compiled code, but the constants of one script hold each other in a circle, which its writer follows forever. Compiling once in each process is enough for the daemon.
+- **Checking a script against the other harnesses when it's loaded.** Each hook would then compile every script. It's checked once, before a script first reads something of the user's.
+- **Less garbage collection while a script compiles.** It saves about 1 ms of 7 in a hook.
+
+## What still differs from Go
+
+1. An error that names a struct of Go's ("of type struct { AccessToken string …") says "an object". Nobody can act on the Go name.
+2. A file with a login that has text where a number belongs: the error says so, and doesn't show the text.
+3. A text that looks like a token in a field that's shown, such as an e-mail address, is left out.
+
+They count as unequal in the score, each with its reason. A difference for any other reason makes it fail.
+
+A script's function that can't return an error, such as a status, gives nothing when it fails; the daemon's log says why ("the plugin of … failed").
+
+Two parts of the interface can't be in a script yet, as neither harness here has them: `Answer.Serve` and `HostLogin.Lookup`. A script that gives one is refused with "a script can't be asked that yet".
+
+## Speed
+
+On an M4, in Go and in Lua:
+
+| | Go | Lua |
+|---|---|---|
+| `Status()` | 11 ns | 8 ns |
+| `Events()` | 10 ns | 4 ns |
+| reading one hook, agy | 0.40 µs | 3.7 µs |
+| reading one hook, Claude | 0.68 µs | 4.5 µs |
+| a hook, the whole program | 10 ms | 15 ms for agy, 20 ms for Claude |
+
+What a harness is (`info`, `auth`, `events`, `status`, `context`, `ui`) is read once, so it costs nothing later. A hook is a program of its own each time, and that has to compile its harness's script. It compiles no other: harnesses are sorted by the `rank` that stands in a script's text, and nothing at the start of the program asks every harness something. A variable such as `var x = harness.All()…` would bring that back.
+
+## How a script is written
+
+```lua
+connector {
+  api = 6, kind = "harness", name = "example", title = "Example", about = "…",
+  hosts = { "api.example.com" },            -- all that a login, an agent's traffic and the installs go to
+  reads = {                                 -- all of the user's it reads
+    files = { "~/.example" }, items = { "Example Login" },
+    env = { "EXAMPLE_HOME" },               -- variables it gets as they are
+    keys = { "EXAMPLE_API_KEY" },           -- and those that hold a login, which it gets sealed
+  },
+}
+
+harness {
+  info = { … }, auth = { … }, events = { … }, status = { … }, context = { … }, ui = { … },
+  install = function(input) … end, configure = function(input) … end,
+  render = function(home, files, input) … end, has_conversation = function(state, workdir) … end,
+  functions = { … },                        -- what later("name", …) calls
+}
+```
+
+The fields are those of `internal/harness` with small letters and underscores: `HasConversation` is `has_conversation`, `OSCApp` is `osc_app`. A name that isn't one is an error, and says which there are. A duration is in seconds, a time in milliseconds since 1970. An error is the last thing a function returns, or is raised with `error(err.new("…"))`. A function that agentyard calls later, such as `launch.reopen`, is given as `later("reopen", exe, folder)`: by name, and with what it gets first, as another interpreter may be the one that runs it.
+
+`scripts/agy/agy.lua` and `scripts/claude/claude.lua` are examples of all of it.
+
+### Logins
+
+A login, and every file that may hold one, comes sealed. A script can pass it on, as a login's `access_token` or back into the file it's from, and do this with it:
+
+| | |
+|---|---|
+| `s:trim()` `s:lower()` `s:with_prefix(text)` | another sealed text |
+| `s:blank()` `s:is("0", "off")` `s:starts(w)` `s:ends(w)` `s:contains(w)` `s:cut(w)` | a question. `w` has 8 characters or more and stands in the script in one piece, and there are 64 questions in a call |
+| `s:integer()` | the whole number it is, such as when a login ends |
+| `json.read(s, shape)` | its fields; those with a secret's name or look, and all under `env` and `headers`, come sealed |
+| `url.parts(s)` | the host of an address, for telling a gateway |
+| `h.run(s)` | what the harness's own settings run to get a key, sealed too |
+
+Printing one gives `[hidden]`. Joining, measuring, comparing with a text, sending, or putting one in a field that's shown is an error. One that the script put together itself (`with_prefix`, `json.encode`) can only be passed on.
+
+`TestNoFunctionGivesALoginAway` gives a login to every function there is, as each of its arguments, and looks for it in all that comes back.
+
+**What this doesn't cover.** A script writes the command that installs its harness and the one that starts it, and both run as the user. So it has to come from someone the user trusts as much as agentyard. Sealing keeps a mistake in a script from showing a login, and makes one that means harm easy to see in a review; it isn't a wall against its author. And a field that holds a login, under a name and with a look that don't say so, comes as text if the script reads it as `"string"` instead of `"secret"`.
+
+### The guard
+
+- A login, an agent's traffic and a page a script gets go only to `hosts`.
+- A script reads the folders it's given, and what `reads` says. Nothing in it may be another harness's: not its login file, its Keychain item, or a folder one is in.
+- `Declared()` gives all of this before anything in the script runs for a user, to show them.
+- A call is stopped after 100 million steps, 128 MB or 20 seconds (3 minutes where the system may ask the user for a login).
+
+### Functions
+
+All are for any harness; none knows one by name.
+
+| | | Why |
+|---|---|---|
+| `must` `try` `each` `has` `join` `from` `keys` `set` `first` `plain` `null_or` `is_text` `is_object` `is_list` `is_sealed` | small helpers | what each script wrote for itself |
+| `later(name, …)` `asset(file)` `env(name)` `system.os` `system.arch` | a function for later, a file the plugin brings, a variable, this computer | functions outlive a call |
+| `text.trim lower upper cut starts ends contains any_of replace replace_span fields split lines first label quote fill shell_quote shell_words` | texts as Go has them | Lua's patterns count bytes and differ from Go; golua's `%.200s` fails |
+| `re.match find replace` | Go's regular expressions | the same screens and versions are read |
+| `json.encode file object shape read list null` | JSON, with Go's order, numbers and errors; `shape` is what's expected | `null`, an empty list and big numbers survive |
+| `path.join slash base dir last parent to_slash from_slash` | paths of this computer, and with `/` | Windows |
+| `files.stat look list glob read real` | files it may read | conversations, logins |
+| `sqlite.rows(path, lookup)` | columns of one table, never changed | logins kept in a database |
+| `base64.strict` `hash.sha256` `time.rfc3339` `url.parts` `mcp.servers` | | how logins and configs are kept |
+| `err.new no_login not_reusable nowhere join wrap text missing places is` | errors agentyard tells apart | "no login yet" leads to a sign-in, others don't |
+| `place.file command item env` `store_name` `env_place` | where a login was looked for, in the words the app shows | |
+| `h.os home env read item run` | the user's account, in `auth.host` | a login of the host's |
+| `home.read json write write_json remove folder rename` | the agent's home, in `render` | never follows a link out of it |
+| `install.sum commit build folder linux sh powershell github check check_version` | builds: checked, installed, and the newest | one way for all harnesses |

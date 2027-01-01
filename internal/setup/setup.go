@@ -427,10 +427,6 @@ const (
 	StepRex      = "rex"
 )
 
-// ClaudeVersion is the Claude Code an unisolated host gets when it has
-// none (the version VM templates pin: its adapter's).
-var ClaudeVersion = hostTool().Version
-
 // hostHarness is the harness whose host install the manifest keeps in
 // Claude, as it has from before the others (theirs are HostHarnesses):
 // the first whose adapter says how (Install.Host). Setup installs none;

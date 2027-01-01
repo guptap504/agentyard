@@ -732,3 +732,7 @@ func (m *machine) installs(binary, version string) error {
 	}
 	return fmt.Errorf("no harness runs %s", binary)
 }
+
+// ClaudeVersion is the Claude Code an unisolated host gets when it has
+// none (the version VM templates pin: its adapter's).
+var ClaudeVersion = hostTool().Version

@@ -42,7 +42,11 @@ func modelHints() string {
 	return strings.Join(hints, " or ")
 }
 
-// withHarnesses fills a usage text's {harnesses} and {other}.
+// withHarnesses fills a usage text's {harnesses} and {other}. It asks every
+// harness, so it's for when the text is shown, not for a variable: each hook
+// starts this program, and only needs its own.
 func withHarnesses(s string) string {
 	return strings.NewReplacer("{harnesses}", harnessList("(default)"), "{other}", otherHarness()).Replace(s)
 }
+
+func guestUsage() string { return withHarnesses(guestUsageText) }

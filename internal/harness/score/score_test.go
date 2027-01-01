@@ -316,11 +316,12 @@ func TestScore(t *testing.T) {
 		t.Skip("the harnesses in Go aren't registered")
 	}
 	scores := map[string]*score{}
-	luaharness.Report = func(h, fn string, err error) { // each runs its functions one by one
+	luaharness.SetReport(func(h, fn string, err error) { // each runs its functions one by one
 		if s := scores[h]; s != nil {
 			s.said = append(s.said, fmt.Sprintf("%s [%s]: %v", fn, s.now, err))
 		}
-	}
+	})
+
 	var lua []*luaharness.Adapter
 	for _, l := range scripts.All() {
 		if only := os.Getenv("SCORE_ONLY"); only != "" && only != l.Name() {
@@ -433,9 +434,7 @@ func speed(g, l harness.Adapter, in inputs) string {
 		return time.Duration(r.NsPerOp())
 	}
 	hook, payload := in.hook()
-	old := luaharness.Report
-	luaharness.Report = func(string, string, error) {}
-	defer func() { luaharness.Report = old }()
+	defer luaharness.SetReport(luaharness.SetReport(func(string, string, error) {}))
 	out := ""
 	for _, c := range []struct {
 		what string

@@ -27,8 +27,11 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/arnodel/golua/code"
@@ -54,9 +57,23 @@ const (
 	maxIdle   = 4 // interpreters kept ready
 )
 
-// Report is told of an error that a script's function had and its caller
-// can't be given (a status, a brief), which then is as if it said nothing.
-var Report = func(harness, function string, err error) {}
+var report atomic.Pointer[func(harness, function string, err error)]
+
+// SetReport has fn told of an error that a script's function had and its caller
+// can't be given (a status, a brief), which then is as if it said nothing. It
+// gives back what was told before.
+func SetReport(fn func(harness, function string, err error)) (before func(harness, function string, err error)) {
+	if p := report.Swap(&fn); p != nil {
+		before = *p
+	}
+	return before
+}
+
+func tell(harness, function string, err error) {
+	if p := report.Load(); p != nil && *p != nil {
+		(*p)(harness, function, err)
+	}
+}
 
 // Adapter is a harness by its script. It's read when it's first asked for
 // something.
@@ -69,8 +86,11 @@ type Adapter struct {
 	// its own each time, doesn't read every other script too.
 	Others func() map[string]harness.Adapter
 
+	reading sync.Once
+	source  string
+	unread  error
+
 	declaring sync.Once
-	source    string
 	unit      *code.Unit
 	first     *instance // that it was declared in
 	declared  Declared
@@ -120,7 +140,7 @@ func (a *Adapter) Load() error {
 	a.once.Do(func() {
 		if a.err = a.load(); a.err != nil {
 			a.err = fmt.Errorf("the plugin of %s: %w", a.name, a.err)
-			Report(a.name, "", a.err)
+			tell(a.name, "", a.err)
 		}
 	})
 	return a.err
@@ -139,22 +159,44 @@ func (a *Adapter) alone() error {
 	a.checking.Do(func() {
 		if a.Others != nil {
 			if a.shares = a.declared.apart(a.name, a.Others()); a.shares != nil {
-				Report(a.name, "", a.shares)
+				tell(a.name, "", a.shares)
 			}
 		}
 	})
 	return a.shares
 }
 
+// text is the script, as it's written.
+func (a *Adapter) text() error {
+	a.reading.Do(func() {
+		src, err := fs.ReadFile(a.files, a.name+".lua")
+		if err == nil && len(src) > maxSource {
+			err = fmt.Errorf("the script is over %d KB", maxSource>>10)
+		}
+		a.source, a.unread = string(src), err
+	})
+	return a.unread
+}
+
+var rankRE = regexp.MustCompile(`\brank = (\d{1,6}),`)
+
+// Place is its rank and name. The rank is read from the script's text, with
+// nothing compiled or run; load checks that it's the one the script gives.
+func (a *Adapter) Place() (int, string) {
+	if a.text() == nil {
+		if m := rankRE.FindStringSubmatch(a.source); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n, a.name
+		}
+	}
+	return a.Info().Rank, a.name
+}
+
 func (a *Adapter) readScript() error {
-	src, err := fs.ReadFile(a.files, a.name+".lua")
+	err := a.text()
 	if err != nil {
 		return err
 	}
-	if len(src) > maxSource {
-		return fmt.Errorf("the script is over %d KB", maxSource>>10)
-	}
-	a.source = string(src)
 	if a.unit, err = luavm.New().Compile(a.name, a.source); err != nil {
 		return err
 	}
@@ -203,6 +245,9 @@ func (a *Adapter) load() error {
 	}
 	if err := a.declared.checkHosts(a.static.Auth); err != nil {
 		return err
+	}
+	if m := rankRE.FindStringSubmatch(a.source); m != nil && m[1] != strconv.Itoa(a.static.Info.Rank) {
+		return fmt.Errorf("info.rank is %d, but the first rank in the script is %s: write it once, as a number", a.static.Info.Rank, m[1])
 	}
 	a.put(x)
 	return nil
@@ -291,7 +336,7 @@ func (x *instance) fn(path []string) rt.Value {
 }
 
 // function is the script's function at path as a t. What it raises is its
-// error, if it gives one; otherwise it gives nothing, and Report is told.
+// error, if it gives one; otherwise it gives nothing, and SetReport's is told.
 func (a *Adapter) function(path []string, t reflect.Type, l *later) reflect.Value {
 	return reflect.MakeFunc(t, func(in []reflect.Value) []reflect.Value {
 		outs, _ := a.run(path, l, in, t)
@@ -317,7 +362,7 @@ func (a *Adapter) run(path []string, l *later, in []reflect.Value, t reflect.Typ
 		if fails {
 			outs[len(outs)-1].Set(reflect.ValueOf(&err).Elem())
 		} else {
-			Report(a.name, strings.Join(path, "."), err)
+			tell(a.name, strings.Join(path, "."), err)
 		}
 	}()
 	x, err := a.get()

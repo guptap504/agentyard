@@ -212,7 +212,11 @@ func (x *run) connector(args []rt.Value) ([]rt.Value, error) {
 	need := 1
 	if len(args) > 0 {
 		if v, err := toGo(args[0]); err == nil {
-			if m, ok := v.(map[string]any); ok && m["api"] != nil {
+			m, _ := v.(map[string]any)
+			if m["kind"] == "harness" { // internal/harness/luaharness runs those
+				return nil, errors.New("this plugin is a coding agent, not a connector: those come with agentyard so far")
+			}
+			if m["api"] != nil {
 				n, err := strconv.Atoi(str(m["api"]))
 				if err != nil || n < 1 {
 					return nil, errors.New("api is a number, such as 1")

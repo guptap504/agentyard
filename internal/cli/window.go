@@ -17,7 +17,7 @@ import (
 // argv without the filter: with no terminal to give it, it fails.
 func runWindow(args []string, env Env) int {
 	if len(args) < 2 || args[0] != "--" {
-		fmt.Fprint(env.Stderr, guestUsage)
+		fmt.Fprint(env.Stderr, guestUsage())
 		return exitUsage
 	}
 	code, err := filterWindow(os.Stdin, os.Stdout, args[1:])

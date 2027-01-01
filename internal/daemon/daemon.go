@@ -43,6 +43,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/guest"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/macperm"
@@ -240,6 +241,11 @@ func Run(ctx context.Context, o Options) error {
 		o.RexServer = o.Getenv(EnvRexServer)
 	}
 	lg := newLogger(o.Log, logOptions{TTY: o.LogTTY, Color: o.LogColor, Level: parseLogLevel(o.Getenv(EnvLogLevel))})
+	// A plugin's function that can't say what went wrong (a status, a brief)
+	// gives nothing; why is here.
+	luaharness.SetReport(func(harness, function string, err error) {
+		lg.Warn("the plugin of "+harness+" failed", "function", function, "error", err.Error())
+	})
 	hub := &progress.Hub{Log: lg}
 	if err := config.SpaceOpen(o.Dir); err != nil {
 		return fmt.Errorf("%s: %w", o.Dir, err)

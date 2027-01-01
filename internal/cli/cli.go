@@ -92,7 +92,7 @@ func (e usageError) Error() string { return e.msg }
 
 func usagef(format string, args ...any) error { return usageError{msg: fmt.Sprintf(format, args...)} }
 
-var usage = withHarnesses(`agentyard runs one coding agent per project, each in its own sandbox (a microVM,
+const usageText = `agentyard runs one coding agent per project, each in its own sandbox (a microVM,
 gVisor or a dev container) and its own Rex session, and lets the agents hand
 work to each other, on this machine and across machines over ssh.
 
@@ -170,7 +170,7 @@ JSON Lines; -q prints only the final line, -v adds the template build output.
 Config: $AGENTYARD_HOME/mesh.yaml (default ~/.agentyard/mesh.yaml). Rex server:
 agentyard's own, under $AGENTYARD_HOME/rex (the daemon runs it); -S or
 $AGENTYARD_REX_SERVER names another.
-`)
+`
 
 // gettingStarted leads the help when there's no mesh.yaml yet.
 const gettingStarted = `Getting started:
@@ -186,7 +186,7 @@ func printUsage(w io.Writer, env Env) {
 	if _, err := os.Stat(config.MeshFile(env.dir())); err != nil {
 		fmt.Fprint(w, gettingStarted)
 	}
-	fmt.Fprint(w, usage)
+	fmt.Fprint(w, withHarnesses(usageText))
 }
 
 var planned []string // commands named in the help but not built yet
@@ -260,7 +260,7 @@ func Run(ctx context.Context, args []string, env Env) int {
 		fmt.Fprintln(env.Stdout, "agentyard", Version)
 	case "help", "-h", "--help":
 		if len(rest) > 0 && rest[0] == "guest" {
-			fmt.Fprint(env.Stdout, guestUsage)
+			fmt.Fprint(env.Stdout, guestUsage())
 			break
 		}
 		printUsage(env.Stdout, env)

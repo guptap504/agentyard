@@ -56,6 +56,9 @@ type Talk struct {
 	Topics bool `json:"topics"`
 	// Between shows what agents send each other.
 	Between bool `json:"between"`
+	// Standby is the machine that listens while this computer is away, asleep
+	// or off: one that this one dials. "": none.
+	Standby string `json:"standby,omitempty"`
 	// User is who it listens to, nil until they paired.
 	User *TalkUser `json:"user,omitempty"`
 }
@@ -79,6 +82,9 @@ type TalkInfo struct {
 	Note    string    `json:"note,omitempty"`    // what the user could change
 	Link    string    `json:"link,omitempty"`    // waits for the user to open it, until Until
 	Until   time.Time `json:"until,omitzero"`
+	// Stands: Talk.Standby is ready to. Standing is why it isn't.
+	Stands   bool   `json:"stands,omitempty"`
+	Standing string `json:"standing,omitempty"`
 }
 
 func (s *Set) talkFile() string { return filepath.Join(s.dir(), "talk.json") }

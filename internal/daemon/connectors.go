@@ -70,6 +70,11 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 				return a, fmt.Errorf("there's no agent %s", agent)
 			}
 		}
+		if h := p.Talk.Standby; h != "" {
+			if x := d.Broker.Mesh().Host(h); x == nil || x.URL == "" {
+				return a, fmt.Errorf("%s is no machine this computer connects to", h)
+			}
+		}
 		err = set.SetTalk(p.ID, *p.Talk)
 	case control.ConnectorsPair, control.ConnectorsUnpair:
 		c := d.chats.Load()

@@ -23,6 +23,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/sys"
+	"github.com/guptap504/agentyard/internal/vcs"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -52,6 +53,8 @@ type server struct {
 	refuse   map[string]string // method → "code description"
 	bot      int
 	commands int
+	polls    int
+	fights   int
 }
 
 func newServer(t *testing.T) (*server, string) {
@@ -86,9 +89,19 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	num := func(k string) int { f, _ := in[k].(float64); return int(f) }
 	switch method {
-	case "getUpdates":
+	case "getUpdates": // a later one ends an earlier one
+		s.mu.Lock()
+		s.polls++
+		me := s.polls
+		s.mu.Unlock()
 		for range 40 {
 			s.mu.Lock()
+			if s.polls != me {
+				s.fights++
+				s.mu.Unlock()
+				no(409, "Conflict: terminated by other getUpdates request; make sure that only one bot instance is running")
+				return
+			}
 			s.updates = slices.DeleteFunc(s.updates, func(u map[string]any) bool { return u["update_id"].(int) < num("offset") })
 			got := slices.Clone(s.updates)
 			s.mu.Unlock()
@@ -204,7 +217,8 @@ type yard struct {
 	did    []string
 	screen []string
 	typed  []wire.PromptAnswer
-	moved  bool
+	git    vcs.Status
+	deaf   bool // other machines don't answer
 }
 
 func (y *yard) do(fn func()) { y.mu.Lock(); defer y.mu.Unlock(); fn() }
@@ -262,10 +276,39 @@ func (y *yard) settle(verb, id, status string) error {
 	return errors.New("no task " + id)
 }
 
-func (y *yard) Approve(id string) error { return y.settle("approve", id, wire.TaskWorking) }
-func (y *yard) Deny(id string) error    { return y.settle("deny", id, wire.TaskFailed) }
-func (y *yard) Accept(id string) error  { return y.settle("accept", id, wire.TaskWorking) }
-func (y *yard) Defer(id string) error   { return y.settle("defer", id, wire.TaskSubmitted) }
+func (y *yard) Decide(_ context.Context, id, what string) error {
+	return y.settle(what, id, map[string]string{"approve": wire.TaskWorking, "deny": wire.TaskFailed, "accept": wire.TaskWorking, "defer": wire.TaskSubmitted}[what])
+}
+
+func (y *yard) Held(_ context.Context, hosts []string) map[string][]wire.Task {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	out := map[string][]wire.Task{}
+	for _, h := range hosts {
+		if y.deaf {
+			continue
+		}
+		out[h] = []wire.Task{}
+		for _, t := range y.tasks {
+			if strings.HasSuffix(t.TaskID, "@"+h) && t.Held != "" {
+				out[h] = append(out[h], t)
+			}
+		}
+	}
+	return out
+}
+
+func (y *yard) Changes(context.Context, string) (vcs.Status, error) { return y.git, nil }
+
+func (y *yard) Steer(_ context.Context, agent, what string) error {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	if what == "interrupt" && y.live[agent].State != state.Working {
+		return errors.New(agent + " isn't working on anything now")
+	}
+	y.did = append(y.did, what+" "+agent)
+	return nil
+}
 
 func (y *yard) shown() string { return strings.Join(y.screen, "|") }
 
@@ -342,7 +385,7 @@ func newRig(t *testing.T, wait time.Duration, pair bool) *rig {
 	r := &rig{T: t, tg: tg, y: y, set: set, id: id}
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Telegram: url, Wait: max(wait, 1), Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Home: t.TempDir(), Telegram: url, Wait: max(wait, 1), Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		r.svc, r.end = svc, func() { cancel(); svc.Wait() }
 	}
 	r.start()
@@ -601,7 +644,7 @@ func TestApprovals(t *testing.T) {
 	// Settled in the app.
 	ask("t-3", "web", "api", "third")
 	r.says("third")
-	_ = r.y.Approve("t-3")
+	_ = r.y.Decide(t.Context(), "t-3", "approve")
 	r.says("settled in agentyard")
 	// All of it is shown, or it can't be approved here.
 	ask("t-4", "web", "api", strings.Repeat("long words ", 900)+"THE END")

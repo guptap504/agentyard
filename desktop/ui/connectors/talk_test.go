@@ -57,6 +57,14 @@ func TestTalk(t *testing.T) {
 	click(r, "Show what's on an agent's screen")
 	r.Settle()
 	r.Called(`SetTalk telegram {"agents":["etl@devbox","infra@devbox","web"],"act":true,"tell":true,"screen":false,"topics":true,"between":false}`)
+	r.ScrollTo("While this computer is asleep or off")
+	r.Click("While this computer is asleep or off")
+	r.Settle()
+	r.Click("devbox answers")
+	r.Settle()
+	r.Called(`SetTalk telegram {"agents":["etl@devbox","infra@devbox","web"],"act":true,"tell":true,"screen":false,"topics":true,"between":false,"standby":"devbox"}`)
+	r.Until("it stands by", func() bool { return r.HasText("devbox takes over within a minute") })
+	r.Shots("talk-standby")
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		all := append([]connectors.Info(nil), m.Connectors...)
 		for i := range all {
@@ -64,6 +72,7 @@ func TestTalk(t *testing.T) {
 				x := *all[i].Talk
 				x.Trouble, x.On = "Another program listens to this bot too.", false
 				x.Note = "Topics are off for this bot."
+				x.Stands, x.Standing = false, "devbox's agentyard is older than this one"
 				all[i].Talk = &x
 			}
 		}

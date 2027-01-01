@@ -224,10 +224,13 @@ tool { name = "send", about = "Sends", run = function() return "" end }`}
 		}
 		paired := talk
 		paired.User = &connectors.TalkUser{ID: "1", Name: hostile[1], Bot: "9"}
+		night := paired
+		night.Standby = "devbox"
 		m.ConnectorTexts = texts
 		m.Connectors = []connectors.Info{
 			bot("new bot", connectors.TalkInfo{}),
 			bot("work bot", connectors.TalkInfo{Talk: paired, On: true, Bot: "@yard_bot", Note: hostile[2]}),
+			bot("night bot", connectors.TalkInfo{Talk: night, Bot: "@yard_bot", Standing: hostile[2]}),
 			bot("lost bot", connectors.TalkInfo{Talk: paired, Bot: "@yard_bot", Trouble: hostile[3]}),
 		}
 		return m

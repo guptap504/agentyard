@@ -63,6 +63,7 @@ type LinkOptions struct {
 	Misses     int
 	BackoffMax time.Duration
 	Dial       link.DialFunc // default ssh
+	ChatGone   time.Duration // chat.Config.Gone
 }
 
 // markUsed notes in a space's folder that a computer linked, or that the last
@@ -256,7 +257,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodHeld, control.MethodChatStand, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -634,6 +635,8 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		return l.d.keysFromLink(p.Params)
 	case control.MethodPrompt, control.MethodAnswerPrompt:
 		return l.d.promptFromLink(ctx, host, p.Method, p.Params)
+	case control.MethodHeld, control.MethodDecide, control.MethodInterrupt, control.MethodChatStand:
+		return l.d.chatFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodGitStatus, control.MethodGitDiff, control.MethodGitDo:
 		return l.d.gitFromLink(ctx, host, p.Method, p.Params)
 	case control.MethodTabState:

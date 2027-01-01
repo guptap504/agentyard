@@ -14,6 +14,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -24,6 +25,8 @@ import (
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/registry"
+	"github.com/guptap504/agentyard/internal/sys"
+	"github.com/guptap504/agentyard/internal/vcs"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -33,12 +36,17 @@ type Agents interface {
 	Tasks() []wire.Task
 	TaskDetail(id string) (wire.Task, error)
 	SendFromUser(to, message string) (wire.Task, error)
-	Approve(task string) error
-	Deny(task string) error
-	Accept(task string) error
-	Defer(task string) error
+	// Held are the tasks that wait for the user on these machines, for those
+	// that answer.
+	Held(ctx context.Context, hosts []string) map[string][]wire.Task
+	// Decide is the user's word on one that waits: approve, deny, accept or
+	// defer.
+	Decide(ctx context.Context, task, what string) error
 	Prompt(ctx context.Context, agent string) (wire.Prompt, error)
 	AnswerPrompt(ctx context.Context, p wire.PromptAnswer) error
+	Changes(ctx context.Context, agent string) (vcs.Status, error)
+	// Steer has an agent stop, restart, or interrupt what it's doing.
+	Steer(ctx context.Context, agent, what string) error
 }
 
 // Config is what a Service needs.
@@ -52,6 +60,16 @@ type Config struct {
 	// Wait is how long a prompt or an approval waits before the user hears
 	// of it there: they may be at the computer. Every is how often it looks.
 	Wait, Every time.Duration
+
+	// Home is agentyard's folder. Hand asks another machine to stand by for
+	// one of this one's chats (Service.Stand there), and Dials says whether
+	// another computer still has to do with this one.
+	Home  string
+	Hand  func(ctx context.Context, host string, s Stand) (Stood, error)
+	Dials func(host string) bool
+	// Gone is how long a computer is silent before the machine that stands
+	// in for it listens.
+	Gone time.Duration
 }
 
 // Service runs every chat that's set up.
@@ -63,6 +81,10 @@ type Service struct {
 	sync sync.Mutex // held while chats are started and stopped
 	mu   sync.Mutex
 	on   map[string]*room // by the connector's ID
+
+	stands map[string]*standby // by their file; under sync
+	noted  sync.Mutex          // stands.json
+	ended  chan struct{}       // a look at it is due
 }
 
 const pairFor = 10 * time.Minute
@@ -75,8 +97,14 @@ func Start(ctx context.Context, c Config) *Service {
 	if c.Every == 0 {
 		c.Every = 1500 * time.Millisecond
 	}
-	s := &Service{c: c, ctx: ctx, on: map[string]*room{}}
+	if c.Gone == 0 {
+		c.Gone = 45 * time.Second
+	}
+	s := &Service{c: c, ctx: ctx, on: map[string]*room{}, stands: map[string]*standby{}, ended: make(chan struct{}, 1)}
+	s.loadStands()
 	s.Changed()
+	s.wg.Go(func() { crash.Keep(ctx, s.watch) })
+	s.wg.Go(func() { crash.Keep(ctx, s.ends) })
 	return s
 }
 
@@ -106,6 +134,10 @@ func (s *Service) Changed() {
 		delete(s.on, id)
 		s.mu.Unlock()
 		s.c.Set.DropTalkState(id) // what it wrote as it was removed
+	}
+	select {
+	case s.ended <- struct{}{}:
+	default:
 	}
 	for _, c := range chats {
 		if r := s.room(c.ID); r != nil {
@@ -139,19 +171,29 @@ func (s *Service) room(id string) *room {
 }
 
 func (s *Service) run(c connectors.Chat, p pairing) *room {
-	ctx, cancel := context.WithCancel(s.ctx)
 	r := newRoom(s, c, p)
-	r.stop = cancel
+	if b, err := sys.ReadAtomic(s.c.Set.TalkState(c.ID)); err == nil {
+		_ = json.Unmarshal(b, &r.k)
+	}
+	r.k.fill()
+	r.saved, _ = json.Marshal(r.k)
+	r.turn = r.k.Turn
 	s.mu.Lock()
 	s.on[c.ID] = r
 	s.mu.Unlock()
+	s.begin(r)
+	return r
+}
+
+func (s *Service) begin(r *room) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	r.stop = cancel
 	s.wg.Add(1)
 	crash.Go(func() {
 		defer s.wg.Done()
 		defer close(r.done)
 		r.run(ctx)
 	})
-	return r
 }
 
 // pairing is a code that waits for the user.

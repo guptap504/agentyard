@@ -843,6 +843,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			}
 			who := now.User
 			now.Talk = *p.Talk
+			now.Stands = now.Standby != ""
 			now.User, x.Talk = who, &now
 		})
 	case control.ConnectorsPair: // the user opens it at once

@@ -1131,8 +1131,9 @@ type Context struct {
 	NeverKeys []string
 	// Interrupt is the key that cuts a working turn short, as the
 	// harness takes it (Esc for most; "" when it has none). agentyard
-	// itself never sends it (PLAN.md §3 guard 7): it's what the app and
-	// the docs tell a person to press.
+	// sends it only when the user asks for that in a chat (PLAN.md §3
+	// guard 7): else it's what the app and the docs tell a person to
+	// press.
 	Interrupt string
 	// Memory is what a new worker gets a snapshot of from its project
 	// agent's state: the folder Rel inside the config home Home (both

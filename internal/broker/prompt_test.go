@@ -102,3 +102,63 @@ func TestAnswerPrompt(t *testing.T) {
 		t.Error("nobody has a screen")
 	}
 }
+
+// The user ends what an agent is doing, by its harness's own key, and only
+// while it's at something. Its task ends with that.
+func TestInterrupt(t *testing.T) {
+	h := newHarness(t)
+	h.answers = true
+	fc := h.up("backend")
+	ctx := context.Background()
+	if err := h.b.Interrupt(ctx, "backend"); err == nil {
+		t.Error("an idle one is interrupted")
+	}
+	if err := h.b.Interrupt(ctx, "nobody"); err == nil {
+		t.Error("nobody is")
+	}
+	sent, err := h.b.SendFromUser("backend", "count to a million")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task wire.Task
+	status := func() string { task, _ = h.b.TaskDetail(sent.TaskID); return task.Status }
+	for range 400 {
+		if h.advance(50 * time.Millisecond); status() == wire.TaskWorking && h.state("backend") == state.Working {
+			break
+		}
+	}
+	before := len(h.rex.Writes(fc.block))
+	if err := h.b.Interrupt(ctx, "backend"); err != nil {
+		t.Fatal(h.state("backend"), err)
+	}
+	h.b.mu.Lock()
+	want := contextOf(h.b.agents["backend"].spec).Interrupt
+	h.b.mu.Unlock()
+	if got := strings.Join(h.rex.Writes(fc.block)[before:], ""); want == "" || got != want {
+		t.Errorf("typed %q, want %q", got, want)
+	}
+	if status() != wire.TaskFailed || task.Error != InterruptedByUser {
+		t.Errorf("its task: %+v", task)
+	}
+	if err := h.b.Interrupt(ctx, "backend"); err == nil {
+		t.Error("twice at once is another key: Claude Code's Rewind")
+	}
+	// One whose turn is over and that owes a reply: the task ends, and
+	// nothing is typed.
+	h.up("frontend")
+	sent, err = h.b.SendFromUser("frontend", "and back")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 400 {
+		if h.advance(50 * time.Millisecond); status() == wire.TaskWorking && h.state("frontend") == state.Working {
+			break
+		}
+	}
+	h.stop("frontend", 0)
+	block := h.claude("frontend").block
+	before = len(h.rex.Writes(block))
+	if err := h.b.Interrupt(ctx, "frontend"); err != nil || status() != wire.TaskFailed || len(h.rex.Writes(block)) != before {
+		t.Errorf("an idle one's task: %v, %s, %s, typed %q", err, h.state("frontend"), status(), h.rex.Writes(block)[before:])
+	}
+}

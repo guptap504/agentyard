@@ -140,3 +140,65 @@ func (b *Broker) AnswerPrompt(ctx context.Context, p wire.PromptAnswer) error {
 	}
 	return nil
 }
+
+// InterruptedByUser is why a task failed that the user cut short.
+const InterruptedByUser = "interrupted by user"
+
+// Interrupt ends what an agent is doing, by its harness's own key for that:
+// the user says so, in a chat. The task it's on fails back to its sender, as
+// at a stop: nothing else would end it.
+func (b *Broker) Interrupt(ctx context.Context, addr string) error {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil {
+		b.mu.Unlock()
+		return fmt.Errorf("no agent %q on this host", addr)
+	}
+	now := b.clk.Now()
+	st := b.liveOf(a, now).State
+	working := st == state.Working && a.block.ID != ""
+	if t := b.tasks[a.current]; t != nil && t.open() && (st == state.Idle || st == state.Waiting) { // its turn is over, and it may yet be asked for its reply
+		defer b.mu.Unlock()
+		b.audit(audit.Entry{Kind: "interrupted", Agent: addr, Task: t.ID, Detail: map[string]any{"via": "chat"}})
+		b.failTask(t, InterruptedByUser)
+		b.kick(a)
+		return nil
+	}
+	again := now.Sub(a.interrupted) < 5*time.Second
+	if working && !again {
+		a.interrupted = now
+	}
+	rex, block, s, on := b.rexOf(a), a.block.ID, a.spec, a.current
+	b.mu.Unlock()
+	keys := contextOf(s).Interrupt
+	switch {
+	case !working:
+		return fmt.Errorf("%s isn't working on anything now", addr)
+	case again:
+		return fmt.Errorf("%s was told that just now", addr)
+	case keys == "":
+		return fmt.Errorf("%s has no key for that: do it in its window", addr)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for i, k := range keys { // one after the other: at once, two are another key
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(150 * time.Millisecond):
+			}
+		}
+		if err := typeInto(ctx, rex, block, s, string(k)); err != nil {
+			return err
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.audit(audit.Entry{Kind: "interrupted", Agent: addr, Task: on, Detail: map[string]any{"via": "chat"}})
+	if t := b.tasks[on]; t != nil && a.current == on {
+		b.failTask(t, InterruptedByUser)
+	}
+	b.kick(a)
+	return nil
+}

@@ -18,7 +18,8 @@ import (
 
 // agent is one local agent as the broker sees it. Guarded by Broker.mu.
 type agent struct {
-	addr string
+	interrupted time.Time // when the user last had it end what it does (Interrupt)
+	addr        string
 	// spec is what the agent runs: the spec it was last started from (or,
 	// while it's stopped, the current one). want is the current spec, as
 	// mesh.yaml and the repo say now; its policy (inbound, approval, land)

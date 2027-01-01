@@ -119,7 +119,58 @@ func (v *view) talk(x core.Connector) {
 						ui.Text(func() string { return kit.Calm(v.got(id).Talk.Note) }).Style(kit.Small, s.TextColor(kit.Amber))
 					})
 					on(func(t *core.Talk) *bool { return &t.Between }, "Show what agents send each other", "")
+					v.standby(id, now, change)
 				})
+			})
+		})
+	})
+}
+
+// standby chooses the machine that listens while this computer is away.
+func (v *view) standby(id string, now func() core.Talk, change func(func(*core.Talk))) {
+	hosts := func() []string {
+		var out []string
+		for _, l := range v.a.Snap.Get().Links {
+			if l.Dials {
+				out = append(out, l.Host)
+			}
+		}
+		if h := now().Standby; h != "" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+		slices.Sort(out)
+		return out
+	}
+	ui.Show(func() bool { return len(hosts()) > 0 }, func() {
+		at := kit.Bind(func() string { return now().Standby }, func(to string) { change(func(t *core.Talk) { t.Standby = to }) })
+		ui.Column().Style(kit.Wide, s.Gap(6)).Children(func() {
+			ui.Text("While this computer is asleep or off").Style(s.FontSize(14), s.FontWeight(500))
+			kit.Select(at, "While this computer is asleep or off", func() []kit.Option {
+				out := []kit.Option{{Value: "", Label: "Nobody answers", Detail: "What you write waits for up to 24 hours"}}
+				for _, h := range hosts() {
+					out = append(out, kit.Option{Value: h, Label: h + " answers", Icon: icon.Machine, Detail: "It keeps a copy of the bot's key"})
+				}
+				return out
+			})
+			ui.Show(func() bool { return now().Standby != "" }, func() {
+				bad := func() bool { return v.got(id).Talk != nil && v.got(id).Talk.Standing != "" }
+				ui.Text(func() string {
+					h, t := now().Standby, v.got(id).Talk
+					switch {
+					case t == nil:
+						return ""
+					case t.Standing != "":
+						return h + " isn't ready: " + kit.Calm(t.Standing)
+					case t.Stands:
+						return h + " takes over within a minute, for its own agents. What you write to others it keeps until this computer is back."
+					}
+					return "Asking " + h + "…"
+				}).Style(kit.Small, s.Dynamic(func() s.Attr {
+					if bad() {
+						return s.TextColor(kit.Amber)
+					}
+					return s.Of()
+				}))
 			})
 		})
 	})

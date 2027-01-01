@@ -193,6 +193,9 @@ func (a *App) AppMenu() []kit.MenuItem {
 	var out []kit.MenuItem
 	at := a.View.Peek().Kind
 	for _, v := range AppViews {
+		if v.Kind == Home { // the sidebar has it
+			continue
+		}
 		it := a.MenuItem(v.Title, v.Key)
 		it.Checked = v.Kind == at
 		if n := len(Held(a.Snap.Peek())); v.Kind == Messages && n > 0 {

@@ -130,7 +130,7 @@ func (x *instance) give(v reflect.Value, secret bool) rt.Value {
 		out := rt.NewTable()
 		x.vm.List(out)
 		for i := range v.Len() {
-			out.Set(rt.IntValue(int64(i+1)), x.give(v.Index(i), secret))
+			out.Set(rt.IntValue(int64(i+1)), x.giveItem(v.Index(i), secret))
 		}
 		return rt.TableValue(out)
 	case reflect.Map:
@@ -140,7 +140,7 @@ func (x *instance) give(v reflect.Value, secret bool) rt.Value {
 		r.RequireBytes(64 + 64*v.Len())
 		out := rt.NewTable()
 		for it := v.MapRange(); it.Next(); {
-			out.Set(rt.StringValue(it.Key().String()), x.give(it.Value(), secret))
+			out.Set(rt.StringValue(it.Key().String()), x.giveItem(it.Value(), secret))
 		}
 		return rt.TableValue(out)
 	case reflect.Struct:
@@ -183,6 +183,15 @@ func (x *instance) give(v reflect.Value, secret bool) rt.Value {
 		return x.give(v.Elem(), secret)
 	}
 	panic(fmt.Sprintf("luaharness: no Lua for a %s", t))
+}
+
+// giveItem is give for what's in a list or a map, where a plain value that's nil
+// is JSON's null.
+func (x *instance) giveItem(v reflect.Value, secret bool) rt.Value {
+	if v.Kind() == reflect.Interface && v.NumMethod() == 0 && v.IsNil() {
+		return x.nullValue
+	}
+	return x.give(v, secret)
 }
 
 // giveServer is a field of an MCP server the user set up. Its variables may

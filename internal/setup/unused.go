@@ -66,3 +66,22 @@ func unlink(goos, home, name string) error {
 	}
 	return nil
 }
+
+// HarnessHere reports whether a's program is on this computer: the user's own,
+// or a copy that agentyard made.
+func HarnessHere(o Options, a harness.Adapter) bool {
+	if HasHarness(o, a.Info().Name) {
+		return true
+	}
+	h := hostInstallOf(a)
+	if h == nil {
+		return false
+	}
+	o.fill()
+	for _, p := range o.ownHosts(a.Info(), h) {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}

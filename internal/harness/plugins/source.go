@@ -155,13 +155,10 @@ func readFolder(dir string) (all []*one, broken []string, err error) {
 		return nil, nil, err
 	}
 	for _, at := range places {
-		if at.In != "" { // tests of the repository's own, and such
-			continue
+		if _, err := root.Stat(filepath.Join(at.Path(), at.Name+".lua")); errors.Is(err, fs.ErrNotExist) {
+			continue // the repository's own, such as its tests
 		}
-		if _, err := root.Stat(filepath.Join(at.Name, at.Name+".lua")); errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		o, err := readOne(root, at.Name)
+		o, err := readOne(root, at)
 		if err != nil {
 			broken = append(broken, at.Name+": "+err.Error())
 			continue
@@ -171,11 +168,15 @@ func readFolder(dir string) (all []*one, broken []string, err error) {
 	return all, broken, nil
 }
 
-func readOne(root *os.Root, name string) (*one, error) {
+func readOne(root *os.Root, at pluginindex.Located) (*one, error) {
+	name := at.Name
 	if !pluginindex.IsName(name) {
 		return nil, errors.New("a name is lower case letters, digits and _, and begins with a letter")
 	}
-	d, err := root.Open(name)
+	if err := at.Named(); err != nil {
+		return nil, err
+	}
+	d, err := root.Open(at.Path())
 	if err != nil {
 		return nil, err
 	}
@@ -196,7 +197,7 @@ func readOne(root *os.Root, name string) (*one, error) {
 		} else {
 			low[l] = true
 		}
-		b, err := pluginindex.ReadFile(root, filepath.Join(name, n), maxFile)
+		b, err := pluginindex.ReadFile(root, filepath.Join(at.Path(), n), maxFile)
 		if err == nil && len(b) > maxFile {
 			err = fmt.Errorf("%s is over %d KB", n, maxFile>>10)
 		}
@@ -212,7 +213,7 @@ func readOne(root *os.Root, name string) (*one, error) {
 		return nil, fmt.Errorf("it has %d files, and may have %d", len(o.files), maxFiles)
 	}
 	o.adapter = luaharness.New(name, luaharness.MemFS(o.files))
-	o.entry = pluginindex.Plugin{Name: name, Kind: pluginindex.Harness, API: o.adapter.API(), Version: o.adapter.Version(), Title: name, Newer: o.adapter.API() > luaharness.API}
+	o.entry = pluginindex.Plugin{Name: name, Kind: pluginindex.Harness, API: o.adapter.API(), Version: o.adapter.Version(), Title: name, Folder: at.In, Newer: o.adapter.API() > luaharness.API}
 	for _, n := range slices.Sorted(maps.Keys(o.files)) {
 		sum := pluginindex.Hash(o.files[n])
 		o.entry.Files = append(o.entry.Files, pluginindex.File{Path: n, SHA256: sum, At: "files/" + sum + filepath.Ext(n)})
@@ -231,11 +232,19 @@ func checked(dir string) ([]*one, error) {
 	for _, o := range all {
 		others[o.entry.Name] = o.adapter
 	}
+	seen := map[string]bool{}
 	for _, o := range all {
+		if seen[o.entry.Name] {
+			broken = append(broken, o.entry.Name+": it's there twice")
+			continue
+		}
+		seen[o.entry.Name] = true
 		if err := o.adapter.Check(others); err != nil {
 			broken = append(broken, o.entry.Name+": "+err.Error())
 			continue
 		}
+		_, says := Says(o.adapter)
+		o.entry.Harness = &says
 		d, _ := o.adapter.Declared()
 		if o.entry.Title, o.entry.About = d.Title, d.About; d.Title == "" || d.About == "" {
 			broken = append(broken, o.entry.Name+": connector { … } needs a title, and about, which says what it is")

@@ -94,6 +94,9 @@ type Backend interface {
 	// Connectors sets up the services agents use, on this machine: the
 	// sign-ins, which agent may do what, and the user's own scripts.
 	Connectors(ctx context.Context, p control.ConnectorsParams) (control.ConnectorsAnswer, error)
+	// Harnesses sets up the coding agents that the user has: which, and at
+	// which version, on all their machines.
+	Harnesses(ctx context.Context, p control.HarnessesParams) (control.HarnessesAnswer, error)
 	// FileList, FileRead, FileWrite and FileStat are the editor's: a
 	// project's files through the daemon (on its machine, over the link),
 	// by a path relative to its folder, with forward slashes. The daemon

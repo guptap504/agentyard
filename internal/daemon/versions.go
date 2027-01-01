@@ -200,6 +200,16 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			return res, err
 		},
+		Needs: d.harnessesOfAgents,
+		Found: func() []string {
+			var out []string
+			for _, a := range harness.All() {
+				if setup.HarnessHere(so, a) {
+					out = append(out, a.Info().Name)
+				}
+			}
+			return out
+		},
 		Hold: func(name string) string {
 			why := ""
 			switch name {
@@ -306,29 +316,19 @@ func (d *Daemon) tryHarness(ctx context.Context, name, bin string, a harness.Ada
 }
 
 // canHave is what a machine that was set up as man can have of what's kept
-// at its newest version: the coding agents, and what its kinds of isolation
-// run with.
+// at its newest version, besides the coding agents: what its kinds of
+// isolation run with.
 func (d *Daemon) canHave(man setup.Manifest, so setup.Options, dev devTools) map[string]versions.Have {
 	out := map[string]versions.Have{}
-	levels := []string{spec.IsolationNone}
 	if man.Sandbox == setup.SandboxSmolvm && d.vmTool != nil {
-		levels = append(levels, spec.IsolationVM)
 		out[setup.Smolvm] = versions.Have{Here: man.Smolvm != nil && setup.ToolPath(d.o.Dir, setup.Smolvm) != ""}
 	}
 	if man.GVisor.Ready() {
-		levels = append(levels, spec.IsolationGVisor)
 		out[spec.GVisorTool] = versions.Have{Here: true, Setup: true}
 	}
 	if dev.ctr != nil && man.Container.Ready() {
-		levels = append(levels, spec.IsolationContainer)
 		for _, name := range dev.used(true) {
 			out[name] = versions.Have{Here: true, Setup: true}
-		}
-	}
-	for _, a := range harness.All() {
-		if slices.ContainsFunc(levels, func(l string) bool { return harness.Runs(a, l) }) {
-			name := a.Info().Name
-			out[name] = versions.Have{Here: setup.HasHarness(so, name)}
 		}
 	}
 	return out
@@ -389,6 +389,13 @@ func (d *Daemon) CheckVersions(ctx context.Context, p control.VersionsParams) er
 
 // UseVersion has agents there stay on a version (control.VersionChecker).
 func (d *Daemon) UseVersion(ctx context.Context, p control.VersionsParams) error {
+	if _, ok := harness.Get(p.Harness); ok { // one version for all machines
+		if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
+			return fmt.Errorf("a coding agent has the same version on all your machines: choose it without naming %s", p.Host)
+		}
+		_, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesVersion, Name: p.Harness, Version: p.Version})
+		return err
+	}
 	return d.onVersions(ctx, control.MethodUseVersion, p, func(m *versions.Manager) error { return m.Choose(p.Harness, p.Version) })
 }
 

@@ -19,6 +19,8 @@ type Tool struct {
 	Min     string
 	// Newest asks its publisher (nil: it stays at the built-in version).
 	Newest func(ctx context.Context, get harness.Fetch) (harness.Release, error)
+	// Release asks for one version (nil: it can't be).
+	Release func(ctx context.Context, get harness.Fetch, version string) (harness.Release, error)
 	// Every is how often it's asked (0: daily).
 	Every time.Duration
 	// How it's tried, for people.
@@ -56,7 +58,7 @@ func Keep(t Tool) { tools = append(tools, t) }
 
 func toolOf(a harness.Adapter) Tool {
 	in := a.Info()
-	return Tool{Name: in.Name, Label: in.Label, BuiltIn: harness.BuiltIn(in), Min: in.MinVersion, Newest: in.Newest, How: "with a stand-in for the model"}
+	return Tool{Name: in.Name, Label: in.Label, BuiltIn: harness.BuiltIn(in), Min: in.MinVersion, Newest: in.Newest, Release: in.Release, How: "with a stand-in for the model"}
 }
 
 func all() []Tool {

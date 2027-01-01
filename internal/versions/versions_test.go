@@ -43,6 +43,9 @@ func (f fake) Info() harness.Info {
 func init() {
 	harness.Register(fake{name: "one"})
 	harness.Register(fake{name: "two"})
+	// A tool, which the user can have before any agent needs it.
+	in := fake{name: "tool"}.Info()
+	Keep(Tool{Name: in.Name, Label: in.Label, BuiltIn: harness.BuiltIn(in), Newest: in.Newest})
 }
 
 func release(v string) harness.Release {
@@ -82,6 +85,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{t: t, home: t.TempDir(), agents: map[string][]string{"one": nil}, bad: map[string]Result{}}
 	publish("one", "1.0.0", nil)
 	publish("two", "1.0.0", nil)
+	publish("tool", "1.0.0", nil)
 	w.c = Config{Home: w.home, Log: slog.New(slog.DiscardHandler),
 		Agents: func() map[string][]string { w.mu.Lock(); defer w.mu.Unlock(); return maps.Clone(w.agents) },
 		Install: func(_ context.Context, _ *progress.Reporter, name, v string) (string, error) {
@@ -119,7 +123,7 @@ func newWorld(t *testing.T) *world {
 		},
 	}
 	t.Cleanup(func() {
-		for _, n := range []string{"one", "two"} {
+		for _, n := range []string{"one", "two", "tool"} {
 			harness.Use(n, "")
 			harness.Avoid(n, "")
 			harness.Keep(n, false)
@@ -158,8 +162,8 @@ func (w *world) is(name, version, state, text string) {
 			if s.Version != version || s.State != state || !strings.Contains(s.Text(), text) {
 				w.t.Errorf("%s is %s %s (%s), want %s %s (%s)", name, s.Version, s.State, s.Text(), version, state, text)
 			}
-			if a, _ := harness.Get(name); harness.VersionOf(a) != version {
-				w.t.Errorf("%s's agents use %s, want %s", name, harness.VersionOf(a), version)
+			if got := harness.InUse(name, "1.0.0"); got != version {
+				w.t.Errorf("%s's agents use %s, want %s", name, got, version)
 			}
 			return
 		}
@@ -256,7 +260,7 @@ func TestFailedThenBuiltIn(t *testing.T) {
 			}
 			w.is("one", "1.0.0", Refused, "2.0.0")
 			stop()
-			r := read(w.home)["one"]
+			r := read(w.home, nil)["one"]
 			r.apply(later("2.0.0", ""))
 			if got := harness.InUse("one", "2.0.0"); got != "1.0.0" {
 				t.Errorf("it uses %s", got)
@@ -655,7 +659,7 @@ func TestTriedOnce(t *testing.T) {
 		harness.Keep("one", false)
 		w.m = New(w.c)
 		w.is("one", "1.1.0", Current, "you keep it")
-		r := read(w.home)["one"]
+		r := read(w.home, nil)["one"]
 		r.apply(later("5.0.0", ""))
 		if got := harness.InUse("one", "5.0.0"); got != "1.1.0" {
 			t.Errorf("an update of agentyard moved it to %s", got)
@@ -776,7 +780,7 @@ func TestBuiltInAfterAnUpdate(t *testing.T) {
 		stop := w.run()
 		w.m.Started("one", "1.0.0")
 		stop()
-		r := read(w.home)["one"]
+		r := read(w.home, nil)["one"]
 		r.apply(later("1.1.0", ""))
 		if got := harness.InUse("one", "1.1.0"); got != "1.0.0" {
 			t.Errorf("the update moved it to %s", got)

@@ -88,8 +88,8 @@ local function artifacts()
   return out
 end
 
-local function newest(get)
-  local r = { version = text.trim(must(get(releases .. "latest"))), sums = {} }
+local function release_of(get, version)
+  local r = { version = version, sums = {} }
   install.check_version(r.version)
   local b = must(get(releases .. r.version .. "/manifest.json"))
   local m, e = json.read(b, { Platforms = { ["*"] = { Checksum = "string" } } })
@@ -102,6 +102,8 @@ local function newest(get)
   local _, bad = try(install.check, r)
   return r, bad
 end
+
+local function newest(get) return release_of(get, text.trim(must(get(releases .. "latest")))) end
 
 -- Every hook event that says something about its state. All of them call the
 -- guest relay.
@@ -1040,7 +1042,7 @@ harness {
       { id = "claude-haiku-5-5", label = "Haiku 5.5", detail = "pinned model ID" },
     },
     model_hint = "sonnet",
-    newest = newest,
+    newest = newest, release = release_of,
     check = {
       key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "claude-sonnet-5-5", models = { "claude-sonnet-4-5" },
       hosts = { "platform.claude.com", "console.anthropic.com", "claude.ai" }, -- where a refused sign-in is renewed

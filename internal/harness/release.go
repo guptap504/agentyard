@@ -232,11 +232,18 @@ func (r Release) Check() error {
 	return nil
 }
 
-// GitHubRelease is the newest release of repo ("owner/name"), whose tag is
-// prefix and the version. builds are each platform's file; a platform whose
-// file the release lacks is left out.
-func GitHubRelease(ctx context.Context, get Fetch, repo, prefix string, builds map[string]string) (Release, error) {
-	b, err := get(ctx, "https://api.github.com/repos/"+repo+"/releases/latest")
+// GitHubRelease is the newest release of repo ("owner/name"), or that of
+// version, whose tag is prefix and the version. builds are each platform's
+// file; a platform whose file the release lacks is left out.
+func GitHubRelease(ctx context.Context, get Fetch, repo, prefix, version string, builds map[string]string) (Release, error) {
+	at := "latest"
+	if version != "" {
+		if err := CheckVersion(version); err != nil {
+			return Release{}, err
+		}
+		at = "tags/" + prefix + version
+	}
+	b, err := get(ctx, "https://api.github.com/repos/"+repo+"/releases/"+at)
 	if err != nil {
 		return Release{}, err
 	}

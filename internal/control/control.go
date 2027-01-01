@@ -955,6 +955,8 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		return handleSchedules(ctx, d, m.DecodeParams)
 	case MethodResults:
 		return handleResults(ctx, d, m.DecodeParams)
+	case MethodHarnesses:
+		return handleHarnesses(ctx, d, m.DecodeParams)
 	case MethodConnectors:
 		return handleConnectors(ctx, d, m.DecodeParams)
 	case MethodCanvas:

@@ -71,6 +71,8 @@ type Plugin struct {
 	// Connector is what one of that kind declares, in short. The script says
 	// it in full, and is what the user is shown before it's added.
 	Connector *Summary `json:"connector,omitempty"`
+	// Harness is the same of a coding agent.
+	Harness *HarnessSummary `json:"harness,omitempty"`
 
 	// Newer: this agentyard is too old for it. It isn't in the index.
 	Newer bool `json:"newer,omitempty"`
@@ -89,6 +91,15 @@ type Summary struct {
 	MCP   string        `json:"mcp,omitempty"` // it's that server, which says its tools
 	Sign  string        `json:"sign_in"`       // the kind
 	Tools []ToolSummary `json:"tools"`
+}
+
+// HarnessSummary is a coding agent in short: the hosts that it, its login and
+// its installs go to, where it looks for a login, and the kinds of isolation
+// it runs in.
+type HarnessSummary struct {
+	Hosts      []string `json:"hosts,omitempty"`
+	Logins     []string `json:"logins,omitempty"`
+	Isolations []string `json:"isolations,omitempty"`
 }
 
 // ToolSummary is a tool in short.

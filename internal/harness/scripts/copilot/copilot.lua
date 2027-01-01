@@ -1003,6 +1003,7 @@ harness {
     short = "Copilot", binary = "copilot", detail = "GitHub's coding agent, on your Copilot plan", vendor = "GitHub",
     rank = 30, version = VERSION, min_version = MIN_VERSION, artifacts = artifacts(), prompt_flag = "-i", model_hint = "claude-sonnet-4.6",
     newest = function(get) return install.github(get, "github/copilot-cli", "v", builds) end,
+    release = function(get, version) return install.github(get, "github/copilot-cli", "v", builds, version) end,
     check = {
       key = "github_pat_madeUpForTheCheck0000000000000000", model = "claude-haiku-4.5",
       hosts = { GITHUB_API, ".githubcopilot.com" }, answer = check_answer,

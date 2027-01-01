@@ -67,6 +67,9 @@ type Info struct {
 	// Newest asks the publisher for the newest version out and its builds'
 	// checksums (nil: only the built-in version is ever used).
 	Newest func(ctx context.Context, get Fetch) (Release, error)
+	// Release asks the publisher for one version, which the user chose (nil:
+	// only those that were the newest here once can be).
+	Release func(ctx context.Context, get Fetch, version string) (Release, error)
 	// Check is how agentyard tries a version of it before agents use it.
 	Check Check
 	// Isolations it runs in (IsolationVM, …); HostOS are the operating

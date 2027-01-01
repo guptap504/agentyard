@@ -676,6 +676,15 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return struct{}{}, l.d.RemoveVersion(ctx, vp)
 		}
 		return struct{}{}, l.d.CheckVersions(ctx, vp)
+	case control.MethodFollowHarnesses:
+		var c control.HarnessChoices
+		if err := json.Unmarshal(p.Params, &c); err != nil {
+			return nil, err
+		}
+		if l.d.versions == nil {
+			return nil, errors.New("agentyard isn't set up there yet")
+		}
+		return struct{}{}, l.d.versions.Follow(ctx, c.Choices)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {
@@ -898,6 +907,9 @@ func (l *linkLocal) LinkChanged(host string, up bool) {
 	l.d.markUsed(up)
 	if up {
 		l.d.lookAtForwarded() // it may have what agents here wait for
+		if h := l.d.Broker.Mesh().Host(host); h != nil && h.URL != "" {
+			go l.d.tellHarnessesTo(host)
+		}
 	}
 }
 

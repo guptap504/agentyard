@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -70,12 +69,12 @@ func partner(t Tool) (Tool, bool) {
 	return get(harness.PluginOf(t.Name))
 }
 
-// register has there be the harnesses that recs knows of and agentyard doesn't
-// come with: each is its plugin.
-func register(recs map[string]*record) {
+// register has there be the harnesses on the list have that agentyard doesn't
+// come with (nil: all that recs knows of): each is its plugin.
+func register(recs map[string]*record, have map[string]bool) {
 	for name, r := range recs {
 		h, ok := harness.IsPlugin(name)
-		if _, here := harness.Get(h); !ok || here || r == nil {
+		if _, here := harness.Get(h); !ok || here || r == nil || have != nil && !have[h] {
 			continue
 		}
 		try := append([]string{r.InUse.Version, r.Before.Version}, r.Worked...)
@@ -85,6 +84,9 @@ func register(recs map[string]*record) {
 		if !slices.ContainsFunc(try, func(v string) bool { return v != "" && plugins.Take(h, v) == nil }) {
 			plugins.Gone(h)
 		}
+	}
+	for h := range have { // one whose record was lost
+		plugins.Gone(h)
 	}
 }
 
@@ -249,41 +251,6 @@ func (m *Manager) follow(t, o Tool, changed bool) {
 		r.Next = r.Looked
 	}
 	r.apply(o) // it may not run with the version it had
-}
-
-// discover has the harnesses that there's a plugin of and agentyard doesn't
-// come with be there like the others. Nothing of one is installed.
-func (m *Manager) discover(ctx context.Context) {
-	l, err := plugins.Look(ctx)
-	if err != nil {
-		return // said where its own plugins are looked at
-	}
-	for _, name := range l.Names() {
-		if _, here := harness.Get(name); here {
-			continue
-		}
-		rel, err := l.Of(name)
-		if err != nil || rel.Version == "" || m.bad[rel.Version] {
-			continue
-		}
-		a, err := l.Get(ctx, m.c.Home, name, rel.Version)
-		if err != nil {
-			m.c.Log.Warn("there's a plugin of a new coding agent, which can't be used", "name", name, "error", err.Error())
-			if _, ok := errors.AsType[*plugins.Bad](err); ok {
-				if m.bad == nil {
-					m.bad = map[string]bool{}
-				}
-				m.bad[rel.Version] = true
-			}
-			continue
-		}
-		harness.Put(name, a)
-		now := m.c.Now()
-		m.change(harness.PluginOf(name), func(r *record) {
-			r.InUse, r.Newest, r.Looked, r.Next = rel, rel, now, now.Add(lookEvery)
-		})
-		m.c.Log.Info("agentyard can run " + a.Info().Label + " now")
-	}
 }
 
 // dropPlugins removes the plugins of t that nothing uses. All that passed stay:

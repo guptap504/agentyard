@@ -775,6 +775,33 @@ func (b *Broker) HarnessVersions() map[string][]string {
 	return out
 }
 
+// HarnessesOfAgents are the harnesses that the user's agents have: this
+// machine's, and those of the machines it dials, as they last said.
+func (b *Broker) HarnessesOfAgents() []string {
+	all := map[string]bool{}
+	for name := range b.HarnessVersions() {
+		if _, plugin := harnesses.IsPlugin(name); !plugin {
+			all[name] = true
+		}
+	}
+	mesh := b.Mesh()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.rs != nil {
+		for host, cards := range b.rs.cards {
+			if h := mesh.Host(host); h == nil || h.URL == "" {
+				continue
+			}
+			for _, c := range cards {
+				if c.Harness != "" {
+					all[c.Harness] = true
+				}
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(all))
+}
+
 // RunsVMs reports whether an agent of this machine's runs in a microVM, or
 // would.
 func (b *Broker) RunsVMs() bool { return b.runs(b.inVM) }

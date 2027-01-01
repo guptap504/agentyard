@@ -176,9 +176,7 @@ peers:
 	if err := a.d.CheckVersions(ctx, control.VersionsParams{Host: "b"}); err != nil {
 		t.Errorf("newer versions on b, which looks: %v", err)
 	}
-	if err := a.d.UseVersion(ctx, control.VersionsParams{Host: "b", Harness: harness.DefaultName()}); err != nil {
-		t.Errorf("b follows the newest: %v", err)
-	}
+	testHarnessesOverTheLink(t, ctx, a.d, b.d)
 	// The browser is for b's own user to install: no other host can, nor by
 	// asking for a version of it.
 	if err := a.d.control(ctx, "b", control.MethodInstallBrowser, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "unknown control method") {

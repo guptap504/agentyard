@@ -75,7 +75,9 @@ func newShelf(t *testing.T, name string) *shelf {
 	s.c.TryWith = func(ctx context.Context, _, bin, plugin string) (Result, error) { return try(ctx, bin, plugin) }
 	s.c.Log = slog.New(slog.NewTextHandler(t.Output(), nil)) // shown when it fails
 	s.m = New(s.c)
-	s.m.discover(t.Context())
+	if err := s.m.Add(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(func() { noPlugin(name) })
 	return s
 }

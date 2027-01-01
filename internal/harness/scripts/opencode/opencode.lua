@@ -1203,6 +1203,7 @@ harness {
     },
     list_models = { args = { "models", "--standalone" }, parse = parse_models },
     newest = function(get) return install.github(get, "anomalyco/opencode", "v", builds) end,
+    release = function(get, version) return install.github(get, "anomalyco/opencode", "v", builds, version) end,
     check = { key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "anthropic/claude-sonnet-5-5" },
     isolations = { "vm", "gvisor", "devcontainer", "none" },
     host_os = { "darwin", "linux", "windows" },

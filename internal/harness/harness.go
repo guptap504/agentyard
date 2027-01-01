@@ -51,7 +51,10 @@ type Adapter interface {
 var (
 	mu       sync.RWMutex
 	adapters = map[string]Adapter{}
-	changed  int
+	// shelved are those that the user doesn't have: known by their name, so
+	// that what names one isn't refused, and offered nowhere (Shelve).
+	shelved = map[string]bool{}
+	changed int
 	// past are the scripts that gave way to another one while this process
 	// runs, by name and Script, and open reads one that agents were started
 	// with before it did.
@@ -202,12 +205,42 @@ func Get(name string) (Adapter, bool) {
 	return a, ok
 }
 
-// All is every adapter, in Rank order (the default first).
+// Shelve has the harnesses for which off is true be known by their name only:
+// Get gives them, and All doesn't. The others are as they were at first.
+func Shelve(off func(name string) bool) {
+	mu.Lock()
+	defer mu.Unlock()
+	now := map[string]bool{}
+	for name := range adapters {
+		if off(name) {
+			now[name] = true
+		}
+	}
+	if !maps.Equal(now, shelved) {
+		shelved = now
+		changed++
+	}
+}
+
+// Shelved reports whether a harness is known by its name only.
+func Shelved(name string) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return shelved[name]
+}
+
+// All is every adapter that the user has, in Rank order (the default first).
 func All() []Adapter {
+	return ranked(func(name string) bool { return !shelved[name] })
+}
+
+func ranked(keep func(name string) bool) []Adapter {
 	mu.RLock()
 	out := make([]Adapter, 0, len(adapters))
-	for _, a := range adapters {
-		out = append(out, a)
+	for name, a := range adapters {
+		if keep(name) {
+			out = append(out, a)
+		}
 	}
 	mu.RUnlock()
 	slices.SortFunc(out, func(a, b Adapter) int {
@@ -233,7 +266,17 @@ func place(a Adapter) (int, string) {
 	return in.Rank, in.Name
 }
 
-// Names are the registered harnesses' names, in Rank order.
+// Known are the names of all there are, those on the shelf too, in Rank order.
+func Known() []string {
+	var out []string
+	for _, a := range ranked(func(string) bool { return true }) {
+		_, name := place(a)
+		out = append(out, name)
+	}
+	return out
+}
+
+// Names are the names of All, in Rank order.
 func Names() []string {
 	var out []string
 	for _, a := range All() {
@@ -243,9 +286,10 @@ func Names() []string {
 }
 
 // Default is the harness an agent gets when its spec names none: the
-// lowest Rank. nil with no adapters registered.
+// lowest Rank of all, also of those the user doesn't have, or what such an
+// agent is would change with what's added. nil with no adapters registered.
 func Default() Adapter {
-	if all := All(); len(all) > 0 {
+	if all := ranked(func(string) bool { return true }); len(all) > 0 {
 		return all[0]
 	}
 	return nil

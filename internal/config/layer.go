@@ -269,9 +269,10 @@ func (r SecretRef) OnMachine() string {
 
 func (r SecretRef) String() string { return r.Scheme + ":" + r.Name }
 
-// Harnesses are the harnesses agentyard has an adapter for: the
-// registry's, in its order.
-func Harnesses() []string { return harness.Names() }
+// Harnesses are the harnesses agentyard has an adapter for: the registry's,
+// in its order. One the user doesn't have yet is got for the agent that names
+// it.
+func Harnesses() []string { return harness.Known() }
 
 var (
 	lifecycles = []string{"resident", "on-demand", "ephemeral"}

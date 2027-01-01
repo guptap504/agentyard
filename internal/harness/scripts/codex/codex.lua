@@ -99,10 +99,10 @@ local function artifacts()
   return out
 end
 
-local function newest(get)
+local function release_of(get, version)
   local builds = {}
   for p in pairs(triples) do builds[p] = package_name(p) end
-  return install.github(get, "openai/codex", "rust-v", builds)
+  return install.github(get, "openai/codex", "rust-v", builds, version)
 end
 
 local HOME = "CODEX_HOME" -- it points Codex at its config home
@@ -937,7 +937,7 @@ harness {
     rank = 20, version = VERSION, min_version = MIN_VERSION, artifacts = artifacts(), model_hint = "gpt-5.5-codex",
     models = { { id = "", label = "Default", detail = "the Codex CLI's own default for your plan" } },
     list_models = { args = { "debug", "models" }, parse = parse_models },
-    newest = newest,
+    newest = function(get) return release_of(get) end, release = release_of,
     check = {
       key = "sk-proj-made-up-for-the-check-0000000000000000000000", model = "gpt-5.5", models = { "gpt-5.5" },
       hosts = { SIGN_IN }, -- renews a refused sign-in

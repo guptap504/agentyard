@@ -26,7 +26,7 @@ func (m *Manager) used() map[string][]string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for name, r := range m.recs {
-		if _, ok := out[name]; !ok && r.Wanted {
+		if _, ok := out[name]; !ok && r.Wanted && !isHarness(name) {
 			out[name] = nil
 		}
 	}
@@ -37,6 +37,11 @@ func (m *Manager) used() map[string][]string {
 	}
 	return out
 }
+
+// isHarness: it's on the list or not (list.go), and got for an agent only.
+func isHarness(name string) bool { _, ok := harness.Get(name); return ok }
+
+var errHarness = errors.New("a coding agent is added and removed in Coding agents, and its program is got when an agent first needs it")
 
 func (m *Manager) can() map[string]Have {
 	if m.c.Can == nil {
@@ -74,6 +79,9 @@ func (m *Manager) Available() []Status {
 // looked after like one that an agent has, until Remove. version is one of
 // its Choices, which agents then stay on, or "" for the newest that works.
 func (m *Manager) Preinstall(ctx context.Context, name, version string) error {
+	if isHarness(name) {
+		return errHarness
+	}
 	t, ok := get(name)
 	have, can := m.can()[t.Name]
 	if !ok || !can || t.Newest == nil || t.Of != "" {
@@ -147,6 +155,9 @@ func (m *Manager) getNow(ctx context.Context, t Tool) error {
 
 // Remove takes name, which no agent needs, off this machine.
 func (m *Manager) Remove(ctx context.Context, name string) error {
+	if isHarness(name) {
+		return errHarness
+	}
 	t, ok := get(name)
 	if !ok || m.c.Remove == nil || t.Of != "" {
 		return fmt.Errorf("there's no %q to remove", name)

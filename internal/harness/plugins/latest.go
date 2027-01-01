@@ -1,8 +1,11 @@
 package plugins
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +47,75 @@ func Look(ctx context.Context) (*Latest, error) {
 	}
 	looked.last, looked.from, looked.at = &Latest{from, list, broken}, from.At, time.Now()
 	return looked.last, nil
+}
+
+// Forget has the next Look ask again.
+func Forget() {
+	looked.Lock()
+	defer looked.Unlock()
+	looked.last = nil
+}
+
+// List is all it has. What a clone's say of themselves is read for it.
+func (l *Latest) List() []pluginindex.Plugin {
+	if !l.from.Local() {
+		return l.list
+	}
+	out := slices.Clone(l.list)
+	all, _, _ := readFolder(l.from.At)
+	for i := range out {
+		for _, o := range all {
+			if o.entry.Name == out[i].Name && !out[i].Newer {
+				describe(&out[i], o.adapter)
+			}
+		}
+	}
+	return out
+}
+
+// Shipped are those that agentyard comes with, as the list would have them.
+func Shipped() []pluginindex.Plugin {
+	var out []pluginindex.Plugin
+	for _, a := range own() {
+		out = append(out, Entry(a))
+	}
+	return out
+}
+
+// Entry is a as the list would have it, without its files.
+func Entry(a *luaharness.Adapter) pluginindex.Plugin {
+	p := pluginindex.Plugin{Name: a.Name(), Kind: pluginindex.Harness, API: a.API(), Version: a.Version(), Title: a.Name()}
+	describe(&p, a)
+	return p
+}
+
+func describe(p *pluginindex.Plugin, a *luaharness.Adapter) {
+	d, err := a.Declared()
+	if err != nil {
+		return
+	}
+	about, says := Says(a)
+	p.Title, p.About, p.Harness = cmp.Or(d.Title, p.Name), about, &says
+}
+
+// Says is what a plugin says of itself: what it is, and in short what it uses.
+func Says(a *luaharness.Adapter) (about string, s pluginindex.HarnessSummary) {
+	d, err := a.Declared()
+	if err != nil {
+		return "", s
+	}
+	s.Hosts, s.Isolations = d.Hosts, a.Info().Isolations
+	for _, n := range d.Reads.Items {
+		s.Logins = append(s.Logins, n+" in the system's keychain")
+	}
+	s.Logins = append(s.Logins, d.Reads.Files...)
+	for _, n := range d.Reads.Keys {
+		s.Logins = append(s.Logins, "$"+n)
+	}
+	for _, n := range d.Reads.Commands {
+		s.Logins = append(s.Logins, "what "+n+" says")
+	}
+	return d.About, s
 }
 
 // Names are the harnesses it has a plugin of that can be used here.
@@ -129,6 +201,44 @@ type Bad struct{ Why error }
 func (e *Bad) Error() string { return e.Why.Error() }
 func (e *Bad) Unwrap() error { return e.Why }
 
+// Made is the plugin of name that files are, checked to be one that can be used
+// beside the harnesses there are. key names its script, by the version it says;
+// with none of a hash, that's put after it.
+func Made(name string, files map[string][]byte, key func(version int) string) (*luaharness.Adapter, error) {
+	if !pluginindex.IsName(name) {
+		return nil, &Bad{errors.New("a name is lower case letters, digits and _, and begins with a letter")}
+	}
+	if len(files) > maxFiles {
+		return nil, &Bad{fmt.Errorf("it has %d files, and may have %d", len(files), maxFiles)}
+	}
+	for n, b := range files {
+		if !pluginindex.IsFile(n) {
+			return nil, &Bad{fmt.Errorf("a file can't be named %q", n)}
+		}
+		if len(b) > maxFile {
+			return nil, &Bad{fmt.Errorf("%s is over %d KB", n, maxFile>>10)}
+		}
+	}
+	a := luaharness.New(name, luaharness.MemFS(files))
+	script := key(max(a.Version(), 0))
+	if !IsScript(script) {
+		script = luaharness.Key(script, luaharness.Fingerprint(files))
+	}
+	a.Named(script).Others = harness.ByName
+	if a.API() > luaharness.API {
+		return nil, &Bad{ErrNewer}
+	}
+	if err := a.Check(harness.ByName()); err != nil {
+		return nil, &Bad{err}
+	}
+	if rank := a.Info().Rank; Own(name) == nil {
+		if d := harness.Default(); d != nil && d.Info().Name != name && rank <= d.Info().Rank {
+			return nil, &Bad{fmt.Errorf("its rank, %d, would have new agents be it, and not %s", rank, d.Info().Label)}
+		}
+	}
+	return a, nil
+}
+
 // Get gets the script named version of name into h, and checks that it's one
 // that can be used beside the harnesses there are. Nothing uses it yet.
 func (l *Latest) Get(ctx context.Context, h, name, version string) (*luaharness.Adapter, error) {
@@ -141,21 +251,12 @@ func (l *Latest) Get(ctx context.Context, h, name, version string) (*luaharness.
 		if err != nil {
 			return nil, err
 		}
-		a := luaharness.New(name, luaharness.MemFS(files)).Named(version)
-		a.Others = harness.ByName
-		if a.API() > luaharness.API {
-			return nil, &Bad{ErrNewer}
-		}
-		if err := a.Check(harness.ByName()); err != nil {
-			return nil, &Bad{err}
+		a, err := Made(name, files, func(v int) string { return version })
+		if err != nil {
+			return nil, err
 		}
 		if v := a.Version(); v != p.Version {
 			return nil, &Bad{fmt.Errorf("its script says version %d, and the list %d", v, p.Version)}
-		}
-		if rank := a.Info().Rank; Own(name) == nil {
-			if d := harness.Default(); d != nil && d.Info().Name != name && rank <= d.Info().Rank {
-				return nil, &Bad{fmt.Errorf("its rank, %d, would have new agents be it, and not %s", rank, d.Info().Label)}
-			}
 		}
 		return a, Keep(h, name, version, files)
 	}

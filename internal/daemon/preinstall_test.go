@@ -20,12 +20,12 @@ import (
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-// testInstallOverTheLink: b's user installs a coding agent there from a, sees
+// testInstallOverTheLink: b's user installs a tool there from a, sees
 // how far it is, and removes it.
 func testInstallOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 	was := b.versions
 	defer func() { b.versions = was }()
-	name := harness.DefaultName()
+	name := setup.Smolvm
 	defer func() { harness.Use(name, ""); harness.Keep(name, false) }()
 	var here atomic.Bool
 	going := make(chan struct{})
@@ -91,9 +91,6 @@ func TestCanHave(t *testing.T) {
 		}
 		var out []string
 		for name, have := range d.canHave(m, so, devTools{so, ctr}) {
-			if _, ok := harness.Get(name); ok {
-				continue
-			}
 			if have.Here {
 				name += " here"
 			}
@@ -106,12 +103,6 @@ func TestCanHave(t *testing.T) {
 		return out
 	}
 	alone := setup.Manifest{Sandbox: setup.SandboxNone}
-	all := d.canHave(alone, so, devTools{so, nil})
-	for _, a := range harness.All() {
-		if _, ok := all[a.Info().Name]; ok != harness.Runs(a, spec.IsolationNone) {
-			t.Errorf("without a sandbox, %s: %v", a.Info().Name, ok)
-		}
-	}
 	if got := can(alone, false, nil); len(got) != 0 {
 		t.Errorf("without a sandbox: %v", got)
 	}

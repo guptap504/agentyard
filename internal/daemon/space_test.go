@@ -27,7 +27,6 @@ import (
 // the same name in the same project folder. Nobody sees another's agents or
 // logins, and one's end leaves the others at work.
 func TestThreeDaemonsOnOneAccount(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
 	tmp := testkit.ShortDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)

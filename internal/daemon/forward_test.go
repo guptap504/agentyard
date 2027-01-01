@@ -143,7 +143,6 @@ func noKeychain(context.Context, string, ...string) ([]byte, error) {
 
 func newLender(t *testing.T, consent bool) *lender {
 	t.Helper()
-	t.Setenv("XDG_DATA_HOME", "")
 	tmp := testkit.ShortDir(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
@@ -236,6 +235,7 @@ func (l *lender) gone(what string, names ...string) {
 // keys as well as sign-ins, once that's allowed; goes on with its copy while
 // that computer is away; and has none of them once it's not allowed.
 func TestForwardedLoginsOfEveryHarness(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, false)
 	names := slices.Sorted(slices.Values(harness.Names()))
 	for _, h := range names {
@@ -342,6 +342,7 @@ func TestForwardedLoginsOfEveryHarness(t *testing.T) {
 
 // A server's own login goes before the computer's.
 func TestOwnLoginBeforeForwarded(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	l.write("user-b/.codex/auth.json", `{"auth_mode":"apikey","OPENAI_API_KEY":"sk-fake-of-b"}`)
 	lg, err := l.b.d.srcs["codex"].Login(l.ctx)
@@ -357,6 +358,7 @@ func TestOwnLoginBeforeForwarded(t *testing.T) {
 // The refresh loop there renews one that ends, by itself, and says what's
 // wanted while it can't.
 func TestForwardedLoginEndsDuringASession(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	l.codex(time.Now().Add(3 * time.Second))
 	if _, err := l.use("codex"); err != nil {
@@ -387,6 +389,7 @@ func TestForwardedLoginEndsDuringASession(t *testing.T) {
 // The user signs out on their computer: what's said there is that, not how
 // each place was looked at, and it goes on once they're signed in again.
 func TestForwardedLoginSignedOut(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	l.codex(time.Now().Add(3 * time.Second))
 	if _, err := l.use("codex"); err != nil {
@@ -422,6 +425,7 @@ func TestForwardedLoginSignedOut(t *testing.T) {
 
 // An API key kept on the user's computer for an agent on a server.
 func TestKeyKeptOnThisComputer(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	l.write("key", "sk-fake-key-of-a\n")
 	l.mesh(l.homeB, "harness: codex }", "harness: codex, auth: { codex: { api_key: machine:a } } }")
@@ -486,6 +490,7 @@ func TestKeyKeptOnThisComputer(t *testing.T) {
 // Turned off and on again while agents run: they have it again without a
 // start, each account of it.
 func TestForwardedAgainWhileAgentsRun(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	for _, h := range []string{"opencode", "copilot"} {
 		if _, err := l.use(h); err != nil {
@@ -520,6 +525,7 @@ func TestForwardedAgainWhileAgentsRun(t *testing.T) {
 
 // An answer that was on its way as it was turned off isn't kept.
 func TestForwardedAsItsTurnedOff(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	a, _ := harness.Get("copilot")
 	lg, err := l.b.d.srcs["copilot"].Login(l.ctx)
@@ -539,6 +545,7 @@ func TestForwardedAsItsTurnedOff(t *testing.T) {
 // A copy isn't used from the moment its computer
 // says that it lends its logins no more, also when that's away right after.
 func TestForwardedCopyOnceWithdrawn(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	d := l.b.d
 	a, _ := harness.Get("copilot")

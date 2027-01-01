@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -16,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/guptap504/agentyard/internal/broker"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/driver"
@@ -38,6 +36,7 @@ func TestMain(m *testing.M) {
 		fakeSSH(os.Args[1:])
 		return
 	}
+	os.Unsetenv("XDG_DATA_HOME")              // OpenCode's logins are under each test's own home
 	lowBattery = func() bool { return false } // whatever this computer's is at
 	os.Exit(m.Run())
 }
@@ -148,29 +147,7 @@ func (v *sandboxVM) listen(vm string, ps map[int]int, procs map[int]string) {
 
 func portsDaemon(t *testing.T, meshText string, vm driver.VM) *Daemon {
 	t.Helper()
-	home := t.TempDir()
-	path := config.MeshFile(home)
-	if err := os.WriteFile(path, []byte(meshText), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	stamp, _, _ := stampOf(path)
-	m, err := config.LoadMesh(path, "/home/me")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	d := &Daemon{o: Options{Dir: home, UserHome: "/home/me"}, quit: func() {}, started: time.Now(), log: slog.New(slog.DiscardHandler), meshStamp: stamp, hub: &progress.Hub{}, ctx: ctx}
-	b, err := broker.New(broker.Config{Dir: home, Mesh: m, VM: vm, Rex: fake.NewRex(), Templates: allTemplates{}, Harness: &fake.Harness{}, Progress: d.hub,
-		Resolve: func(addr string) (*spec.Spec, error) { d.ReloadConfig(); return spec.Resolve(d.Broker.Mesh(), addr) }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	d.Broker = b
-	if err := b.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(b.Close)
+	d, _ := fakeDaemonOn(t, meshText, vm, fake.NewRex())
 	return d
 }
 

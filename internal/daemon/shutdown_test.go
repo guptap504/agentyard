@@ -58,6 +58,7 @@ func shutdownHome(t *testing.T) string {
 // A daemon asked to end over its control socket ends in order, on every OS:
 // what was done just before is there for the next one.
 func TestShutdownKeepsWhatWasJustDone(t *testing.T) {
+	t.Parallel()
 	home := shutdownHome(t)
 	const rounds = 8
 	for n := range rounds + 1 {

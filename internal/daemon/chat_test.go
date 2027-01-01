@@ -134,6 +134,7 @@ func TestChat(t *testing.T) {
 // A machine listens for the computer that dials it once that's gone, and
 // gives the chat back over the link.
 func TestChatStandsIn(t *testing.T) {
+	t.Parallel()
 	url, write, said := fakeBot(t)
 	tmp := testkit.ShortDir(t)
 	homeA, homeB := filepath.Join(tmp, "a"), filepath.Join(tmp, "b")

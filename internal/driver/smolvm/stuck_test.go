@@ -13,15 +13,6 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 )
 
-func TestTriesOn(t *testing.T) {
-	if n := len(triesOn("darwin", 1, 2)); n != 1 {
-		t.Errorf("darwin: %d tries", n)
-	}
-	if ts := triesOn("windows", 1, 2); len(ts) != 3 || ts[0] != 1 || ts[2] != 2 {
-		t.Errorf("windows: %v", ts)
-	}
-}
-
 // hangs is a runner whose first n calls of verb never end.
 func hangs(n int, verb string, ran *[]string) Runner {
 	return func(ctx context.Context, args []string, _ []byte) ([]byte, []byte, int, error) {

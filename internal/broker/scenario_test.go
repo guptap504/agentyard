@@ -366,7 +366,8 @@ func decodeB64(s string) (string, error) {
 }
 
 // A harness that ends with nothing to do and nobody stopping it says so,
-// until it's started again or stopped by someone.
+// until it's started again or stopped by someone. It isn't started again by
+// itself, and its VM stops too (it used to stay up, 8 GB, for good).
 func TestEndedByItself(t *testing.T) {
 	h := newHarness(t)
 	be := h.up("backend")
@@ -378,6 +379,9 @@ func TestEndedByItself(t *testing.T) {
 	h.advance(3 * time.Second)
 	if st, why := h.state("backend"), reason(); st != state.Stopped || why != state.ReasonEnded {
 		t.Errorf("after its exit: %s %q", st, why)
+	}
+	if n := h.launchesOf("backend-agent"); n != 1 || h.running("backend-agent") {
+		t.Errorf("after its exit: launched %d times, VM calls %v", n, h.vm.Calls())
 	}
 	h.up("backend")
 	if why := reason(); why != "" {

@@ -60,6 +60,7 @@ func (h *harness) live(addr string) map[string]any {
 }
 
 func (h *harness) taskView(id string) wire.Task {
+	h.t.Helper()
 	for _, t := range h.b.Tasks() {
 		if t.TaskID == id {
 			return t
@@ -753,6 +754,9 @@ func TestRecreateGuard(t *testing.T) {
 		h.advance(2 * time.Second)
 		if got := h.vm.Calls()[2:5]; !slices.Equal(got, []string{"delete backend-agent", "create backend-agent", "start backend-agent"}) {
 			t.Errorf("calls = %v", got)
+		}
+		if got := h.hn.Renders(); got[len(got)-1] != "backend (created)" {
+			t.Errorf("renders = %v", got)
 		}
 	})
 	t.Run("this home's labelled VM is recreated", func(t *testing.T) {

@@ -321,19 +321,6 @@ func TestTwoBrokenDialogs(t *testing.T) {
 	}
 }
 
-// To look at.
-func TestShotsOfToasts(t *testing.T) {
-	r := rig(t, 1000, 700, nil)
-	r.App.Toast(ui.Toast{ID: "a", Type: "error", Title: "Couldn't save the settings", Description: "The disk is full.", Timeout: -1, Action: "Settings"})
-	r.App.Toast(ui.Toast{ID: "b", Type: "success", Title: "Added and started docs", Timeout: -1, Action: "Show"})
-	r.Press(keys.ViewMessages)
-	r.Advance(time.Second)
-	r.Shots("toasts-messages")
-	r.Resize(800, 480)
-	r.Advance(time.Second)
-	r.Shots("toasts-low")
-}
-
 // So does an editor's command.
 func TestEditorCommandsSayWhyNot(t *testing.T) {
 	r := rig(t, 1280, 800, func(m *coretest.Mesh) { m.Files["web"]["one.txt"] = "one line\n" })

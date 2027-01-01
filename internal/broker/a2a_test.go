@@ -9,8 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -599,51 +597,6 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-}
-
-// TestA2ACurlDemo runs curl against the endpoint and prints the session
-// (AGENTYARD_A2A_DEMO=1 go test -run CurlDemo -v ./internal/broker).
-func TestA2ACurlDemo(t *testing.T) {
-	if os.Getenv("AGENTYARD_A2A_DEMO") != "1" {
-		t.Skip("set AGENTYARD_A2A_DEMO=1 to print a curl session")
-	}
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("no curl")
-	}
-	h := newA2AHarness(t)
-	h.up("backend")
-	base := h.srv.URL
-	curl := func(args ...string) string {
-		cmd := exec.Command("curl", append([]string{"-sS"}, args...)...)
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("curl %v: %v\n%s", args, err, out)
-		}
-		return string(out)
-	}
-	show := func(cmdline, out string) { fmt.Printf("$ %s\n%s\n", cmdline, strings.TrimRight(out, "\n")) }
-	auth := "Authorization: Bearer " + webtoolToken
-	show(`curl -s -H "Authorization: Bearer $TOKEN" `+base+`/agents/backend/.well-known/agent-card.json`,
-		curl("-H", auth, base+"/agents/backend/.well-known/agent-card.json"))
-	send := `{"jsonrpc":"2.0","id":1,"method":"SendStreamingMessage","params":{"message":{"role":"ROLE_USER","messageId":"m1","parts":[{"text":"Add a /healthz endpoint."}]}}}`
-	outc := make(chan string, 1)
-	go func() {
-		outc <- curl("-N", "-H", auth, "-H", "A2A-Version: 1.0", "-H", "Content-Type: application/json", "-d", send, base+"/agents/backend")
-	}()
-	waitFor(t, func() bool { return len(h.b.Tasks()) == 1 })
-	h.advance(2 * time.Second)
-	h.work("backend", "Editing main.go")
-	time.Sleep(50 * time.Millisecond)
-	h.mustCall("backend", wire.MethodReply, map[string]any{"task_id": "t-1", "summary": "Added GET /healthz (200 ok).", "artifacts": map[string]any{"commit": "3f2a9c1", "files": []string{"main.go", "openapi.yaml"}}})
-	show(`curl -sN -H "Authorization: Bearer $TOKEN" -H 'A2A-Version: 1.0' -H 'Content-Type: application/json' -d '`+send+`' `+base+`/agents/backend`, <-outc)
-	get := `{"jsonrpc":"2.0","id":2,"method":"GetTask","params":{"id":"t-1"}}`
-	show(`curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '`+get+`' `+base+`/agents/backend`,
-		curl("-H", auth, "-H", "Content-Type: application/json", "-d", get, base+"/agents/backend"))
-	show(`curl -s -H "Authorization: Bearer wrong" -d '`+get+`' `+base+`/agents/backend`,
-		curl("-H", "Authorization: Bearer wrong", "-d", get, base+"/agents/backend"))
-	deny := `{"jsonrpc":"2.0","id":3,"method":"SendMessage","params":{"message":{"role":"ROLE_USER","messageId":"m2","parts":[{"text":"Change the CLI."}]}}}`
-	show(`curl -s -H "Authorization: Bearer $TOKEN" -d '`+deny+`' `+base+`/agents/frontend`,
-		curl("-H", auth, "-d", deny, base+"/agents/frontend"))
 }
 
 // SendMessage without returnImmediately waits for the reply (A2A's

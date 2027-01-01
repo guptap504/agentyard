@@ -15,6 +15,7 @@ import (
 // one taken off this computer's list stays off; and one listed by hand that
 // the machine never had is left alone.
 func TestAgentsFollowTheirMachine(t *testing.T) {
+	t.Parallel()
 	l := newLender(t, true)
 	here, there := filepath.Join(l.homeA, "mesh.yaml"), filepath.Join(l.homeB, "mesh.yaml")
 	lists := func(name string) bool {

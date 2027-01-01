@@ -114,6 +114,18 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// answers has m's downloads of url be body.
+func (m *machine) answers(t *testing.T, url string, body []byte) {
+	srv, rest := serve(t, map[string][]byte{"/it": body}), m.o.HTTP.Transport
+	m.o.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != url {
+			return rest.RoundTrip(r)
+		}
+		r2, _ := http.NewRequestWithContext(r.Context(), r.Method, srv.URL+"/it", nil)
+		return http.DefaultTransport.RoundTrip(r2)
+	})}
+}
+
 // A host install's download counts as it lands where the adapter says,
 // against the size its package's server gives, and stays at the most it
 // reached once the script removes it.

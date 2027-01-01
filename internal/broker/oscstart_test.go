@@ -15,7 +15,6 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -42,12 +41,7 @@ func newAgyHarness(t *testing.T, blockedAt string, opts ...option) *harness {
 				h.onLaunch(l)
 				return
 			}
-			name := testkit.AgentOfVM(flagValue(l.Argv, "--name"))
-			c := h.claude(name)
-			h.mu.Lock()
-			c.block, c.session = l.Block.ID, l.Block.SessionID
-			c.launches++
-			h.mu.Unlock()
+			name, c := h.launched(l)
 			last := l.Argv[len(l.Argv)-1]
 			h.clk.AfterFunc(800*time.Millisecond, func() {
 				if blockedAt == "flash" { // 1.6.x: blocked/auth, then idle once its login is renewed

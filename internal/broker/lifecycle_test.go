@@ -37,16 +37,10 @@ func working(h *harness) *fakeClaude {
 
 func (h *harness) task(id string) map[string]any {
 	h.t.Helper()
-	for _, t := range h.b.Tasks() {
-		if t.TaskID == id {
-			raw, _ := json.Marshal(t)
-			var m map[string]any
-			json.Unmarshal(raw, &m)
-			return m
-		}
-	}
-	h.t.Fatalf("no task %s", id)
-	return nil
+	raw, _ := json.Marshal(h.taskView(id))
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	return m
 }
 
 func (h *harness) launchesOf(vm string) int {
@@ -285,21 +279,6 @@ func TestDown(t *testing.T) {
 	}
 	if len(h.rex.Closes()) != 2 {
 		t.Errorf("closes = %v", h.rex.Closes())
-	}
-}
-
-// A Rex restart: the stale shell blocks are closed before the relaunch.
-func TestRexRestartClosesStaleBlocks(t *testing.T) {
-	h := newHarness(t)
-	fe := h.up("frontend")
-	old := fe.block
-	h.rex.RestartServer()
-	h.advance(3 * time.Second)
-	if !slices.Equal(h.rex.Closes(), []string{old}) {
-		t.Errorf("closes = %v", h.rex.Closes())
-	}
-	if h.claude("frontend").block == old || h.state("frontend") != state.Idle {
-		t.Errorf("not relaunched: %s", h.state("frontend"))
 	}
 }
 

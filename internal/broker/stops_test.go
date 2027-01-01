@@ -45,24 +45,6 @@ func TestSessionClosedIsStop(t *testing.T) {
 	}
 }
 
-// B2: the harness exits with nothing in flight: it stays stopped, and its
-// VM is stopped too (it used to stay up, 8 GB, for good).
-func TestIdleExitStopsVM(t *testing.T) {
-	h := newHarness(t)
-	be := h.up("backend")
-	h.rex.Exit(be.block)
-	h.advance(3 * time.Second)
-	if st := h.state("backend"); st != state.Stopped {
-		t.Errorf("backend = %s", st)
-	}
-	if h.launchesOf("backend-agent") != 1 {
-		t.Error("backend was relaunched")
-	}
-	if h.running("backend-agent") {
-		t.Errorf("VM still running: %v", h.vm.Calls())
-	}
-}
-
 // B2: a VM that won't stop is reported (event and audit), not swallowed.
 func TestStopVMFailureReported(t *testing.T) {
 	var log eventLog

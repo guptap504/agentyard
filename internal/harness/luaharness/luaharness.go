@@ -27,6 +27,8 @@ import (
 	"fmt"
 	"io/fs"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,8 +71,11 @@ type Adapter struct {
 	// its own each time, doesn't read every other script too.
 	Others func() map[string]harness.Adapter
 
+	reading sync.Once
+	source  string
+	unread  error
+
 	declaring sync.Once
-	source    string
 	unit      *code.Unit
 	first     *instance // that it was declared in
 	declared  Declared
@@ -146,15 +151,37 @@ func (a *Adapter) alone() error {
 	return a.shares
 }
 
+// text is the script, as it's written.
+func (a *Adapter) text() error {
+	a.reading.Do(func() {
+		src, err := fs.ReadFile(a.files, a.name+".lua")
+		if err == nil && len(src) > maxSource {
+			err = fmt.Errorf("the script is over %d KB", maxSource>>10)
+		}
+		a.source, a.unread = string(src), err
+	})
+	return a.unread
+}
+
+var rankRE = regexp.MustCompile(`\brank = (\d{1,6}),`)
+
+// Place is its rank and name. The rank is read from the script's text, with
+// nothing compiled or run; load checks that it's the one the script gives.
+func (a *Adapter) Place() (int, string) {
+	if a.text() == nil {
+		if m := rankRE.FindStringSubmatch(a.source); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n, a.name
+		}
+	}
+	return a.Info().Rank, a.name
+}
+
 func (a *Adapter) readScript() error {
-	src, err := fs.ReadFile(a.files, a.name+".lua")
+	err := a.text()
 	if err != nil {
 		return err
 	}
-	if len(src) > maxSource {
-		return fmt.Errorf("the script is over %d KB", maxSource>>10)
-	}
-	a.source = string(src)
 	if a.unit, err = luavm.New().Compile(a.name, a.source); err != nil {
 		return err
 	}
@@ -203,6 +230,9 @@ func (a *Adapter) load() error {
 	}
 	if err := a.declared.checkHosts(a.static.Auth); err != nil {
 		return err
+	}
+	if m := rankRE.FindStringSubmatch(a.source); m != nil && m[1] != strconv.Itoa(a.static.Info.Rank) {
+		return fmt.Errorf("info.rank is %d, but the first rank in the script is %s: write it once, as a number", a.static.Info.Rank, m[1])
 	}
 	a.put(x)
 	return nil

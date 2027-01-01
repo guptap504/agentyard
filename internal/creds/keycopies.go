@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
@@ -32,8 +33,10 @@ type KeyCopy struct {
 	File  string
 }
 
-// keySuffixes are the harnesses' key files' suffixes, the longest first.
-var keySuffixes = func() []string {
+// keySuffixes are the harnesses' key files' suffixes, the longest first. Only
+// made when it's asked for: every hook starts this program, and has no use for
+// it.
+var keySuffixes = sync.OnceValue(func() []string {
 	var out []string
 	for _, a := range harness.All() {
 		if f := a.Auth().KeyFile; f != "" {
@@ -42,11 +45,11 @@ var keySuffixes = func() []string {
 	}
 	slices.SortFunc(out, func(a, b string) int { return len(b) - len(a) })
 	return out
-}()
+})
 
 // keyAgent is the agent whose key file has this name ("": not a key file).
 func keyAgent(name string) string {
-	for _, suf := range keySuffixes {
+	for _, suf := range keySuffixes() {
 		if a, ok := strings.CutSuffix(name, suf); ok {
 			return a
 		}

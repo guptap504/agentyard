@@ -358,6 +358,21 @@ func TestAtOnce(t *testing.T) {
 	wg.Wait()
 }
 
+// Sorting the harnesses doesn't compile their scripts, and doesn't put one in
+// the wrong place either.
+func TestPlace(t *testing.T) {
+	a := made(t, parts{top: "-- rank = 7,"})
+	if n, name := a.Place(); n != 7 || name != "tester" || a.unit != nil {
+		t.Errorf("%d %q, compiled %v", n, name, a.unit != nil)
+	}
+	if err := a.Load(); err == nil || !strings.Contains(err.Error(), "rank") {
+		t.Errorf("another rank than it gives: %v", err)
+	}
+	if n, _ := made(t, parts{}).Place(); n != 0 {
+		t.Error(n)
+	}
+}
+
 // A mistake in a script is said, with where it is.
 func TestMistakesAreSaid(t *testing.T) {
 	for want, p := range map[string]parts{

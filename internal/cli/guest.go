@@ -17,7 +17,7 @@ import (
 	"github.com/guptap504/agentyard/internal/userns"
 )
 
-var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs these, not you):
+const guestUsageText = `Usage (inside an agent VM; the harness runs these, not you):
   agentyard guest hook [--harness {other}] <Event>
                                 relay one harness hook (JSON on stdin) to the broker; always exits 0
                                 ({other}'s hooks are translated, and print JSON)
@@ -60,14 +60,14 @@ var guestUsage = withHarnesses(`Usage (inside an agent VM; the harness runs thes
 
 Env: AGENTYARD_SOCK (default /run/agentyard.sock), AGENTYARD_STATE (default /state),
 AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
-`)
+`
 
 // runGuest runs the guest subcommands. A hook always exits 0 and prints
 // nothing but the broker's answer, so it never fails or confuses Claude.
 func runGuest(ctx context.Context, args []string, env Env) int {
 	start := time.Now()
 	if len(args) == 0 {
-		fmt.Fprint(env.Stderr, guestUsage)
+		fmt.Fprint(env.Stderr, guestUsage())
 		return exitUsage
 	}
 	switch args[0] {
@@ -78,7 +78,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return exitOK
 	case "connect":
 		if len(args) != 3 {
-			fmt.Fprint(env.Stderr, guestUsage)
+			fmt.Fprint(env.Stderr, guestUsage())
 			return exitUsage
 		}
 		if err := guest.Connect(ctx, cmp.Or(env.Getenv("HTTPS_PROXY"), env.Getenv("https_proxy")), args[1], args[2], env.Stdin, env.Stdout); err != nil {
@@ -111,7 +111,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		return runWindow(args[1:], env)
 	case "end":
 		if len(args) != 2 {
-			fmt.Fprint(env.Stderr, guestUsage)
+			fmt.Fprint(env.Stderr, guestUsage())
 			return exitUsage
 		}
 		endPrevious(args[1])
@@ -131,13 +131,13 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 			want = 4
 		}
 		if len(args) != want {
-			fmt.Fprint(env.Stderr, guestUsage)
+			fmt.Fprint(env.Stderr, guestUsage())
 			return exitUsage
 		}
 		return runCheck(ctx, args[1], args[2], args[3:], env)
 	case "reclaim":
 		if len(args) < 2 {
-			fmt.Fprint(env.Stderr, guestUsage)
+			fmt.Fprint(env.Stderr, guestUsage())
 			return exitUsage
 		}
 		if err := userns.ChownBack(args[1:]); err != nil {
@@ -174,10 +174,10 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 	case "uninstall":
 		return runUninstall(ctx, args[1:], env)
 	case "help", "-h", "--help":
-		fmt.Fprint(env.Stdout, guestUsage)
+		fmt.Fprint(env.Stdout, guestUsage())
 		return exitOK
 	}
-	fmt.Fprintf(env.Stderr, "agentyard guest: unknown subcommand %q\n%s", args[0], guestUsage)
+	fmt.Fprintf(env.Stderr, "agentyard guest: unknown subcommand %q\n%s", args[0], guestUsage())
 	return exitUsage
 }
 

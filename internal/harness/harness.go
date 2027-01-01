@@ -108,9 +108,26 @@ func All() []Adapter {
 	}
 	mu.RUnlock()
 	slices.SortFunc(out, func(a, b Adapter) int {
-		return cmp.Or(cmp.Compare(a.Info().Rank, b.Info().Rank), cmp.Compare(a.Info().Name, b.Info().Name))
+		ra, na := place(a)
+		rb, nb := place(b)
+		return cmp.Or(cmp.Compare(ra, rb), cmp.Compare(na, nb))
 	})
 	return out
+}
+
+// placed is an adapter that knows its Rank and name without the rest of its
+// Info: one that's a plugin takes some milliseconds to read, which each hook,
+// a program of its own, would spend on every harness only to sort them.
+type placed interface {
+	Place() (rank int, name string)
+}
+
+func place(a Adapter) (int, string) {
+	if p, ok := a.(placed); ok {
+		return p.Place()
+	}
+	in := a.Info()
+	return in.Rank, in.Name
 }
 
 // Names are the registered harnesses' names, in Rank order.

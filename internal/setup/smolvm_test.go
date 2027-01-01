@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,17 +55,8 @@ func TestSmolvmURLs(t *testing.T) {
 // used, but for the signature, is the same everywhere.
 func aRelease(t *testing.T, says string) (*machine, harness.Release) {
 	zip := zipOf(t, map[string]string{"smolvm-9.8.7-windows-x86_64/smolvm.exe": "MZ"})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(zip) }))
-	t.Cleanup(srv.Close)
 	m := windowsMachine(t, true, true)
-	pins := m.o.HTTP.Transport
-	m.o.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() == smolvmURL("9.8.7", "windows/amd64") {
-			r2, _ := http.NewRequestWithContext(r.Context(), r.Method, srv.URL, nil)
-			return http.DefaultTransport.RoundTrip(r2)
-		}
-		return pins.RoundTrip(r)
-	})}
+	m.answers(t, smolvmURL("9.8.7", "windows/amd64"), zip)
 	run := m.o.Run
 	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		if strings.HasSuffix(name, filepath.Join("smolvm-9.8.7", "smolvm.exe")) {

@@ -252,6 +252,18 @@ func (h *harness) claude(addr string) *fakeClaude {
 	return c
 }
 
+// launched notes an agent's new window, for a harness whose program the test
+// plays itself.
+func (h *harness) launched(l fake.Launch) (string, *fakeClaude) {
+	name := testkit.AgentOfVM(flagValue(l.Argv, "--name"))
+	c := h.claude(name)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c.block, c.session = l.Block.ID, l.Block.SessionID
+	c.launches++
+	return name, c
+}
+
 // onLaunch plays Claude starting in a new agent block: SessionStart after
 // 300 ms, then the first prompt if the command line carries one.
 func (h *harness) onLaunch(l fake.Launch) {

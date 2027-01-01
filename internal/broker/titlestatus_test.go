@@ -8,7 +8,6 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/state"
-	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // codexMesh makes frontend a Codex agent; backend stays Claude.
@@ -30,12 +29,7 @@ func newCodexHarness(t *testing.T, opts ...option) *harness {
 			h.onLaunch(l)
 			return
 		}
-		name := testkit.AgentOfVM(flagValue(l.Argv, "--name"))
-		c := h.claude(name)
-		h.mu.Lock()
-		c.block, c.session = l.Block.ID, l.Block.SessionID
-		c.launches++
-		h.mu.Unlock()
+		_, c := h.launched(l)
 		h.clk.AfterFunc(800*time.Millisecond, func() {
 			h.rex.SetTitle(c.block, "frontend")
 			// Its MCP servers starting: a spinner with no thread, no status.

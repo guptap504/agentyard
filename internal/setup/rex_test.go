@@ -48,17 +48,9 @@ func TestNewestRex(t *testing.T) {
 // aRex serves Rex 9.8.7, which says it's version says, for a Windows PC.
 func aRex(t *testing.T, says string) (*machine, harness.Release) {
 	zip := zipOf(t, map[string]string{"rex.exe": "MZ", "OpenConsole.exe": "MZ", "rex-net-pair.exe": "MZ"})
-	srv := serve(t, map[string][]byte{"/new.zip": zip})
 	commit := strings.Repeat("d", 40)
 	m := windowsMachine(t, false, true)
-	pins := m.o.HTTP.Transport
-	m.o.HTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() == rexZipURL(commit, "windows/amd64") {
-			r2, _ := http.NewRequestWithContext(r.Context(), r.Method, srv.URL+"/new.zip", nil)
-			return http.DefaultTransport.RoundTrip(r2)
-		}
-		return pins.RoundTrip(r)
-	})}
+	m.answers(t, rexZipURL(commit, "windows/amd64"), zip)
 	run := m.o.Run
 	m.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		if b, err := os.ReadFile(name); err == nil && string(b) == "damaged" {

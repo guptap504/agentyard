@@ -60,6 +60,7 @@ func (h *harness) live(addr string) map[string]any {
 }
 
 func (h *harness) taskView(id string) wire.Task {
+	h.t.Helper()
 	for _, t := range h.b.Tasks() {
 		if t.TaskID == id {
 			return t

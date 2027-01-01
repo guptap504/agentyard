@@ -37,16 +37,10 @@ func working(h *harness) *fakeClaude {
 
 func (h *harness) task(id string) map[string]any {
 	h.t.Helper()
-	for _, t := range h.b.Tasks() {
-		if t.TaskID == id {
-			raw, _ := json.Marshal(t)
-			var m map[string]any
-			json.Unmarshal(raw, &m)
-			return m
-		}
-	}
-	h.t.Fatalf("no task %s", id)
-	return nil
+	raw, _ := json.Marshal(h.taskView(id))
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	return m
 }
 
 func (h *harness) launchesOf(vm string) int {

@@ -24,7 +24,8 @@ type Projector struct {
 	Home string
 	// Sources are the host logins, by harness, for auth reuse.
 	Sources map[string]Source
-	Run     Runner // for keychain: API key refs
+	Source  func(name string) Source // instead of Sources, for ones that change
+	Run     Runner                   // for keychain: API key refs
 	// Ask asks machine, a computer that dials this one, for the key it
 	// keeps for an agent's harness (machine: refs); ErrAway when it isn't
 	// connected.
@@ -237,7 +238,7 @@ func (pr *Projector) reuse(ctx context.Context, name string, c spec.Credential) 
 	a, _ := AdapterOf(name)
 	h := a.Auth().Host
 	t := h.Text
-	src := pr.Sources[name]
+	src := sourceOf(pr.Source, pr.Sources, name)
 	if src == nil {
 		return reusedLogin{}, fmt.Errorf(t.NoSource, ErrNoLogin)
 	}

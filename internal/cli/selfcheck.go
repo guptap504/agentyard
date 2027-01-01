@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/internal/browsercheck"
 	"github.com/guptap504/agentyard/internal/devcheck"
 	"github.com/guptap504/agentyard/internal/gvisorcheck"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/rexcheck"
 	"github.com/guptap504/agentyard/internal/selfcheck"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -69,6 +70,11 @@ func runCheck(ctx context.Context, name, bin string, more []string, env Env) int
 		res, err = smolvmcheck.Run(ctx, smolvmcheck.Options{New: bin, Working: more[0], Template: more[1], Dir: home,
 			Log: func(s string) { fmt.Fprintln(env.Stderr, s) }})
 	default:
+		if len(more) > 0 {
+			if err := plugins.UseDir(more[0]); err != nil {
+				return fail(err)
+			}
+		}
 		var exe string
 		if exe, err = selfcheck.Exe(); err != nil {
 			return fail(err)

@@ -51,7 +51,7 @@ func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 	}
 	out := []control.HarnessLogin{}
 	for _, a := range harness.All() {
-		h, src := a.Auth().Host, d.own[a.Info().Name]
+		h, src := a.Auth().Host, d.ownLogin(a.Info().Name)
 		if h == nil || src == nil {
 			continue
 		}

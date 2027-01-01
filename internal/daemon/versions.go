@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver/container"
 	"github.com/guptap504/agentyard/internal/gvisorcheck"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/smolvmcheck"
@@ -129,7 +130,14 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}
 			return setup.InstallVersion(ctx, so, rep, name, version)
 		},
+		TryWith: func(ctx context.Context, name, bin, plugin string) (versions.Result, error) {
+			a, _ := harness.At(name, plugin)
+			return d.tryHarness(ctx, name, bin, a)
+		},
 		Try: func(ctx context.Context, name, bin string) (versions.Result, error) {
+			if a, ok := harness.Get(name); ok {
+				return d.tryHarness(ctx, name, bin, a)
+			}
 			exe, err := os.Executable()
 			if err != nil {
 				return versions.Result{}, err
@@ -222,12 +230,17 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 				if d.rexSup != nil && d.rexSup.Supervised() {
 					_, _ = d.useRex(d.ctx, setup.RexInUse())
 				}
+				d.pluginsChanged()
 				d.logSpecChange(d.Broker.Refresh())
 				d.keepBrowser(d.ctx)
 				d.keepAdBlocker(d.ctx)
 			}()
 		},
 		Prune: func(name string, keep []string) {
+			if h, ok := harness.IsPlugin(name); ok { // the ones sandboxes have
+				plugins.Drop(filepath.Join(d.o.Dir, "guest"), h, keep)
+				return
+			}
 			switch name {
 			case setup.Smolvm:
 				setup.RemoveSmolvm(d.ctx, so, keep)
@@ -265,6 +278,24 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			}).Do(d.ctx)
 		},
 	})
+}
+
+// tryHarness tries a harness's program with a, its adapter: the process that
+// does has only the plugins agentyard comes with, so it's given a's folder.
+func (d *Daemon) tryHarness(ctx context.Context, name, bin string, a harness.Adapter) (versions.Result, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return versions.Result{}, err
+	}
+	var more []string
+	if dir, err := plugins.At(d.o.Dir, a); err != nil {
+		return versions.Result{}, err
+	} else if dir != "" {
+		more = []string{dir}
+	}
+	res, said, err := versions.Try(ctx, d.o.Dir, exe, name, bin, more...)
+	d.log.Debug("tried "+bin, "said", said)
+	return res, err
 }
 
 // canHave is what a machine that was set up as man can have of what's kept

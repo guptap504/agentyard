@@ -178,10 +178,15 @@ func HostLoginsOf(srcs map[string]Source) func(harness string) ([]Meta, error) {
 // had are still there, as it last said, or as they're projected in home. An
 // agent's plan must not change for that.
 func KnownLogins(home string, srcs map[string]Source) func(harness string) ([]Meta, error) {
+	return KnownLoginsFrom(home, func(name string) Source { return srcs[name] })
+}
+
+// KnownLoginsFrom is KnownLogins of sources that change.
+func KnownLoginsFrom(home string, of func(name string) Source) func(harness string) ([]Meta, error) {
 	var mu sync.Mutex
 	last := map[string][]Meta{}
 	return func(name string) ([]Meta, error) {
-		src := srcs[name]
+		src := of(name)
 		if src == nil {
 			return nil, fmt.Errorf("%w: no login source for %s", ErrNoLogin, name)
 		}

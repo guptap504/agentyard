@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -57,6 +58,9 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 		log:     log.New(o.Log, "agentyard guest mcp: ", log.LstdFlags|log.Lmicroseconds),
 	}
 	defer b.close()
+	if err := plugins.UseStarted(envOr(o.Getenv, "AGENTYARD_STATE", DefaultState)); err != nil {
+		b.log.Printf("the plugin its agent was started with, so the one agentyard comes with is used: %v", err)
+	}
 	s := NewMCPServer(b, o.Version)
 	err := s.Run(ctx, &mcp.IOTransport{Reader: o.In, Writer: o.Out})
 	b.inflight.Wait() // let cancelled calls tell the broker before we go

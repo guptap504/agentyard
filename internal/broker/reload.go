@@ -82,6 +82,7 @@ func wantedOf(p *spec.Plan) wanted {
 // restart still says what changed.
 type specSummary struct {
 	Harness     string   `json:"harness,omitempty"` // "" in one of an older agentyard: how it ran isn't known
+	Script      string   `json:"script,omitempty"`  // spec.Spec.Script
 	Version     string   `json:"version,omitempty"` // the harness's that ran, not set by summarize: a spec may only say "the newest"
 	Isolation   string   `json:"isolation,omitempty"`
 	Login       string   `json:"login,omitempty"`
@@ -104,7 +105,7 @@ func summarize(s *spec.Spec) *specSummary {
 		return nil
 	}
 	sum := &specSummary{
-		Harness: s.Harness, Isolation: s.Isolation, Login: s.Auth.Mode,
+		Harness: s.Harness, Script: s.Script, Isolation: s.Isolation, Login: s.Auth.Mode,
 		Model: s.Model, Permissions: string(s.Permissions.Mode), Template: s.TemplateHash(),
 		Egress: slices.Clone(s.Egress), CPUs: s.Resources.CPUs, Memory: s.Resources.Memory,
 		Session: s.Session, Reads: slices.Clone(s.Reads),

@@ -197,6 +197,9 @@ type Daemon struct {
 	saidAgents   sync.Map                // host → hostAgents
 	own          map[string]creds.Source // per harness: this machine's own login, which it forwards (never a forwarded one)
 	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
+	srcMu        sync.Mutex              // guards the two, which are asked for with ownLogin and source
+	madeOf       map[string]harness.Adapter
+	makeLogins   func(name string, h *harness.HostLogin) (own creds.Source, srcs map[string]creds.Source)
 	hostEnv      *creds.Host
 	loginCheck   *creds.HostLoginCheck
 	signins      signIns
@@ -260,6 +263,9 @@ func Run(ctx context.Context, o Options) error {
 	defer unlock()
 	_ = os.Remove(stoppedFile(o.Dir))
 
+	if o.Drivers == nil {
+		versions.Load(o.Dir) // what mesh.yaml and the plans name
+	}
 	meshFile := config.MeshFile(o.Dir)
 	stamp, _, _ := stampOf(meshFile)
 	mesh, err := config.LoadMesh(meshFile, o.UserHome)
@@ -268,9 +274,6 @@ func Run(ctx context.Context, o Options) error {
 	}
 	for _, w := range mesh.Warnings {
 		lg.Warn("mesh.yaml: " + w)
-	}
-	if o.Drivers == nil {
-		versions.Load(o.Dir) // which the plans name
 	}
 	if _, err := spec.ResolveAll(mesh); err != nil {
 		return err
@@ -331,7 +334,6 @@ func Run(ctx context.Context, o Options) error {
 	// macOS, its login file elsewhere), then, when it has none, that of a
 	// machine you work on that dials this one and allows it
 	// (hosts.<this>.forward_login there; forward.go).
-	own, srcs := map[string]creds.Source{}, map[string]creds.Source{}
 	userEnv := o.UserEnv
 	agentEnv := userEnv // what an unisolated agent gets of it
 	if userEnv == nil {
@@ -350,19 +352,11 @@ func Run(ctx context.Context, o Options) error {
 		o.Run = creds.HostRunner
 	}
 	host := &creds.Host{OS: runtime.GOOS, HomeDir: o.UserHome, Env: userEnv, Run: o.Run}
-	for _, a := range harness.All() {
-		h, name := a.Auth().Host, a.Info().Name
-		if h == nil {
-			continue
-		}
-		own[name] = creds.OwnOn(h, o.Getenv, o.Run, host)
-		srcs[name] = own[name]
-	}
 	// A harness's default auth may depend on a fresh host login (agy's:
 	// reuse when it is, else login).
 	var loginCheck *creds.HostLoginCheck
 	if o.Drivers == nil {
-		check := &creds.HostLoginCheck{Sources: srcs, Home: o.Dir}
+		check := &creds.HostLoginCheck{Source: func(name string) creds.Source { return d.source(name) }, Home: o.Dir}
 		loginCheck = check
 		spec.SetHostLogin(check.Fresh)
 		// What each host login is (a sign-in or a key, and where it was
@@ -380,10 +374,16 @@ func Run(ctx context.Context, o Options) error {
 	if sup != nil {
 		sup.App = macApp
 	}
-	d = &Daemon{keyCopies: make(chan struct{}, 1), unused: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: own, srcs: srcs, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
-	maps.Copy(srcs, creds.SourcesIn(o.Dir, own, func(a harness.Adapter) creds.Source { return d.forwarded(a) }))
+	d = &Daemon{keyCopies: make(chan struct{}, 1), unused: make(chan struct{}, 1), storeErr: &storeErr, macApp: macApp, own: map[string]creds.Source{}, srcs: map[string]creds.Source{}, hostEnv: host, loginCheck: loginCheck, o: o, log: lg, hub: hub, started: time.Now(), quit: cancel, ctx: ctx, meshStamp: stamp, meshLoaded: time.Now()}
+	d.makeLogins = func(name string, h *harness.HostLogin) (creds.Source, map[string]creds.Source) {
+		own := creds.OwnOn(h, o.Getenv, o.Run, host)
+		return own, creds.SourcesIn(o.Dir, map[string]creds.Source{name: own}, func(a harness.Adapter) creds.Source { return d.forwarded(a) })
+	}
+	for _, name := range harness.Names() {
+		d.source(name)
+	}
 	// The one writer of every harness's config (its adapter merges).
-	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Sources: srcs, Ask: d.askKey}}
+	writer := &render.Renderer{VM: vm, Home: o.Dir, Creds: &creds.Projector{Home: o.Dir, Source: d.source, Ask: d.askKey}}
 	// What a VM's harness asks of a host it can't reach (guestanswers.go).
 	answers := NewGuestAnswers(ctx, lg, nil, func(vm string) (string, string, bool) {
 		if d.Broker == nil {
@@ -426,7 +426,7 @@ func Run(ctx context.Context, o Options) error {
 	bcfg.UserHome, bcfg.HostUser = o.UserHome, setupUser()
 	// A harness whose host keeps one login per account (provider): the
 	// plan picks the agent's from their non-secret fields.
-	bcfg.HostLogins = creds.KnownLogins(o.Dir, srcs)
+	bcfg.HostLogins = creds.KnownLoginsFrom(o.Dir, d.source)
 	// An unisolated Claude uses the account's own login when it has one
 	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
 	// reused or forwarded one goes in through the swap proxy.
@@ -462,7 +462,7 @@ func Run(ctx context.Context, o Options) error {
 		bcfg.LoginAgain = loginCheck.Forget
 	}
 	bcfg.HostHarness = hostdrv.Harness{
-		Creds:     &creds.Projector{Home: o.Dir, Sources: srcs, Ask: d.askKey},
+		Creds:     &creds.Projector{Home: o.Dir, Source: d.source, Ask: d.askKey},
 		Config:    &render.Renderer{Home: o.Dir}, // its credentials are filled first, by Creds
 		Swap:      d.swapProxy,
 		LoginUsed: func(h string) { d.ensureRefreshFor(h, true) },
@@ -652,8 +652,8 @@ func Run(ctx context.Context, o Options) error {
 
 	d.mu.Lock()
 	d.startRefresh = func(name string) {
-		if a, ok := creds.AdapterOf(name); ok && srcs[name] != nil {
-			go d.refresh(ctx, creds.RefresherNamed(name, srcs[name], o.Dir), a, name)
+		if a, ok := creds.AdapterOf(name); ok && d.source(name) != nil {
+			go d.refresh(ctx, creds.RefresherNamed(name, d.source(name), o.Dir), a, name)
 		}
 	}
 	d.mu.Unlock()
@@ -955,6 +955,9 @@ func needsLogin(specs []*spec.Spec, home string) []string {
 func (d *Daemon) refresh(ctx context.Context, r *creds.Refresher, a harness.Adapter, name string) {
 	woken := false
 	for {
+		if now, ok := creds.AdapterOf(name); ok && now != a { // its plugin may be a newer one
+			a, r = now, creds.RefresherNamed(name, d.source(name), d.o.Dir)
+		}
 		if !d.usesLogin(name) { // its forwarded copy went with its last agent
 			select {
 			case <-ctx.Done():

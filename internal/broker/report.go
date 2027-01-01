@@ -50,7 +50,7 @@ func specMsg(s *spec.Spec, p *spec.Plan) string {
 		perm := permissionsOf(s, p)
 		if perm == config.PermDefault {
 			who := s.Harness
-			if a, ok := hn.Get(s.Harness); ok {
+			if a := adapterOf(s); a != nil {
 				who = a.Info().Label
 			}
 			perm += ": " + who + " asks before each tool use (with no sandbox, skip needs permissions: skip in the spec)"

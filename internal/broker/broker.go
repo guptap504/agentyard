@@ -750,7 +750,7 @@ func sameLive(a, b registry.Live) bool {
 func vmName(s *spec.Spec) string { return s.VMName() }
 
 // HarnessVersions are the harnesses this machine's agents have, each with
-// the versions that run now.
+// the versions that run now, and their plugins (harness.PluginOf) with theirs.
 func (b *Broker) HarnessVersions() map[string][]string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -761,6 +761,12 @@ func (b *Broker) HarnessVersions() map[string][]string {
 		}
 		if a.spawned != nil && a.block.ID != "" && a.spawned.Version != "" {
 			out[a.spawned.Harness] = append(out[a.spawned.Harness], a.spawned.Version)
+		}
+		if a.spec != nil && a.block.ID != "" && a.spec.Script != "" {
+			out[harnesses.PluginOf(a.spec.Harness)] = append(out[harnesses.PluginOf(a.spec.Harness)], a.spec.Script)
+		}
+		if a.spawning && a.want != nil && a.script != "" {
+			out[harnesses.PluginOf(a.want.Harness)] = append(out[harnesses.PluginOf(a.want.Harness)], a.script)
 		}
 		if a.spawning && a.spec != nil && a.version != "" {
 			out[a.spec.Harness] = append(out[a.spec.Harness], a.version)

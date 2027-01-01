@@ -156,6 +156,9 @@ func (b *Broker) sessionStarted(a *agent, source, tty string, at time.Time) {
 	if b.cfg.Versions != nil && a.spec != nil && a.version != "" {
 		b.cfg.Versions.Started(a.spec.Harness, a.version)
 	}
+	if b.cfg.Versions != nil && a.spec != nil && a.script != "" {
+		b.cfg.Versions.Started(hn.PluginOf(a.spec.Harness), a.script)
+	}
 	if b.cfg.Versions != nil {
 		for _, t := range a.tools {
 			if t.Name == spec.GVisorTool && a.spec != nil { // what it really runs under: the one in use may have changed since
@@ -539,7 +542,10 @@ func adapterOf(s *spec.Spec) hn.Adapter {
 	if s == nil {
 		return nil
 	}
-	a, _ := hn.Get(s.Harness)
+	a, err := s.Adapter()
+	if err != nil {
+		return nil
+	}
 	return a
 }
 

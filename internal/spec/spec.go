@@ -58,7 +58,11 @@ type Spec struct {
 	Path     string `json:"path,omitempty"`      // project folder; absolute when local
 	SpecFile string `json:"spec_file,omitempty"` // the repo spec that was read, if any
 
-	Harness      string             `json:"harness"`
+	Harness string `json:"harness"`
+	// Script is which of the harness's plugins it's run with
+	// (harness.ScriptOf), which an agent that runs keeps when there's a newer
+	// one ("": the one in use).
+	Script       string             `json:"-"`
 	Model        string             `json:"model,omitempty"`
 	Description  string             `json:"description,omitempty"`
 	Permissions  config.Permissions `json:"permissions"`
@@ -290,6 +294,11 @@ const DefaultRexVersion = "1.0.1"
 // agents use (HarnessVersion), not one of its own.
 func (s *Spec) NewestHarness() bool { return s.Sources["harness_version"] == FromBuiltin }
 
+func scriptOf(name string) string {
+	a, _ := harness.Get(name)
+	return harness.ScriptOf(a)
+}
+
 // HarnessVersion is the version agents use of a harness: the newest that
 // passed its checks on this machine, else the built-in one. A spec can
 // name its own with toolchain.harness_version.
@@ -490,6 +499,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	}
 
 	s.Harness = get(s, layers, "harness", func(l *config.Layer) config.Opt[string] { return l.Harness })
+	s.Script = scriptOf(s.Harness)
 	s.Model = get(s, layers, "model", func(l *config.Layer) config.Opt[string] { return l.Model })
 	s.Description = get(s, layers, "description", func(l *config.Layer) config.Opt[string] { return l.Description })
 	s.Permissions = get(s, layers, "permissions", func(l *config.Layer) config.Opt[config.Permissions] { return l.Permissions })

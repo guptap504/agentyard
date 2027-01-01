@@ -17,7 +17,7 @@ import (
 // Adapter is the harness adapter of s's harness (ErrNoAdapter if
 // agentyard has none).
 func (s *Spec) Adapter() (harness.Adapter, error) {
-	a, ok := harness.Get(s.Harness)
+	a, ok := harness.At(s.Harness, s.Script)
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrNoAdapter, s.Harness)
 	}

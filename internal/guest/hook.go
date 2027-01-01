@@ -16,6 +16,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // every adapter
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -56,6 +57,10 @@ type HookOptions struct {
 // The caller exits 0 whatever happens.
 func Hook(ctx context.Context, o HookOptions) {
 	defer func() { _ = recover() }() // never take the harness's hook down with us
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
+	scriptErr := plugins.UseStarted(envOr(o.Getenv, "AGENTYARD_STATE", DefaultState))
 	a, ok := harness.Get(o.Harness)
 	if !ok {
 		a = harness.Default() // "": the default harness's hook
@@ -72,13 +77,13 @@ func Hook(ctx context.Context, o HookOptions) {
 			}
 		}()
 	}
-	if o.Getenv == nil {
-		o.Getenv = os.Getenv
-	}
 	debug := func(format string, args ...any) {
 		if o.Getenv("AGENTYARD_DEBUG") != "" && o.Stderr != nil {
 			fmt.Fprintf(o.Stderr, "agentyard guest hook: "+format+"\n", args...)
 		}
+	}
+	if scriptErr != nil {
+		debug("the plugin it was started with, so the one agentyard comes with is used: %v", scriptErr)
 	}
 	lim := o.Limits
 	if lim.Connect <= 0 {

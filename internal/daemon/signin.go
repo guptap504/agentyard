@@ -104,7 +104,7 @@ func (d *Daemon) agentNeed(ctx context.Context, s *spec.Spec, p *spec.Plan, remo
 			acct, reuses = c.Account, true
 		}
 	}
-	src, probe := d.srcs[s.LoginName()], false
+	src, probe := d.source(s.LoginName()), false
 	switch {
 	case p.AuthMode == spec.AuthLogin && s.Auth.Mode == spec.AuthReuse && h.NoLogin(s.Model):
 		// It starts signed out, on a model that needs no login, or one that
@@ -353,8 +353,8 @@ func (d *Daemon) SignIn(ctx context.Context, p control.SignInParams) (control.Si
 		}
 		// A login forwarded from here is signed in here.
 		if r.Need.Forward && h.ForwardLogin {
-			if a, ok := harness.Get(r.Need.Harness); ok && d.own[r.Need.Harness] != nil {
-				if own, _ := d.needOf(ctx, a, d.own[r.Need.Harness], false, 0, false); own != nil {
+			if a, ok := harness.Get(r.Need.Harness); ok && d.ownLogin(r.Need.Harness) != nil {
+				if own, _ := d.needOf(ctx, a, d.ownLogin(r.Need.Harness), false, 0, false); own != nil {
 					own.Agent, own.AgentHow, own.AgentWhy = r.Need.Agent, r.Need.AgentHow, r.Need.AgentWhy
 					r.Need = own
 					return r, nil
@@ -403,7 +403,7 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 				r.Need = &signin.Need{Harness: name, Label: labelOf(a), State: signin.Refused, OS: runtime.GOOS}
 				if d.space() {
 					d.lent(a, r.Need)
-				} else if d.own[name] != nil {
+				} else if d.ownLogin(name) != nil {
 					r.Need.Detail = d.foundText(ctx, a)
 				}
 				if !d.space() {
@@ -453,9 +453,9 @@ func (d *Daemon) signIn(ctx context.Context, p control.SignInParams) (control.Si
 // harnessNeed is needOf for a harness by itself, as the machines page and
 // the add form ask. One with a login per provider needs one of any.
 func (d *Daemon) harnessNeed(ctx context.Context, a harness.Adapter, remote bool) (n *signin.Need) {
-	src := d.own[a.Info().Name]
+	src := d.ownLogin(a.Info().Name)
 	if d.space() {
-		src = d.srcs[a.Info().Name]
+		src = d.source(a.Info().Name)
 		defer func() {
 			if n != nil {
 				d.lent(a, n)
@@ -688,7 +688,7 @@ func (d *Daemon) oldSignIns(ctx context.Context) {
 // loginKey tells one login of a's from another ("" for none), without
 // keeping any of it.
 func (d *Daemon) loginKey(ctx context.Context, a harness.Adapter) string {
-	src := d.own[a.Info().Name]
+	src := d.ownLogin(a.Info().Name)
 	if src == nil {
 		return ""
 	}
@@ -727,7 +727,7 @@ func (d *Daemon) loginKey(ctx context.Context, a harness.Adapter) string {
 
 // foundText names the login a sign-in made, never any of it.
 func (d *Daemon) foundText(ctx context.Context, a harness.Adapter) string {
-	l := loginOf(ctx, a, a.Auth().Host, d.own[a.Info().Name])
+	l := loginOf(ctx, a, a.Auth().Host, d.ownLogin(a.Info().Name))
 	if s := strings.TrimPrefix(l.Detail, "reused: "); l.Here && s != "" {
 		return s
 	}

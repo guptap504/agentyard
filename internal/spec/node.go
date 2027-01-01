@@ -10,7 +10,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/detect"
-	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/projectfs"
 )
 
@@ -105,8 +104,8 @@ func (s *Spec) projectNodeServers() []nodeServer {
 	if s.Kind != KindProject || !s.Local() || s.Path == "" {
 		return nil
 	}
-	a, ok := harness.Get(s.Harness)
-	if !ok {
+	a, err := s.Adapter()
+	if err != nil {
 		return nil
 	}
 	var out []nodeServer

@@ -48,6 +48,7 @@ func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
 	own("session", c.Overrides.Session, &x.Session)
 	if h := c.Overrides.Harness; h.Set && h.V != s.Harness {
 		x.Harness, x.Sources["harness"] = h.V, FromMesh
+		x.Script = scriptOf(h.V)
 		x.Model = "" // the main agent's is its harness's
 		delete(x.Sources, "model")
 		x.Toolchain.HarnessVersion = "latest"

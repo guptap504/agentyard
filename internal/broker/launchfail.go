@@ -369,7 +369,15 @@ func (b *Broker) launchDied(a *agent, reason string, code int, stuck bool) (clos
 // version its agents use instead now: "" if the reason isn't the version's
 // (its login, the network, the disk), or there's none. Callers hold mu.
 func (b *Broker) otherVersion(a *agent, reason string) string {
-	if b.cfg.Versions == nil || a.spec == nil || !a.spec.NewestHarness() || a.loginRefused() || ofNetwork(errors.New(reason)) || disk.IsNoSpace(errors.New(reason)) {
+	if b.cfg.Versions == nil || a.spec == nil || a.loginRefused() || ofNetwork(errors.New(reason)) || disk.IsNoSpace(errors.New(reason)) {
+		return ""
+	}
+	if a.script != "" { // its plugin first: one that has worked here is never to blame
+		if to := b.cfg.Versions.StartFailed(hn.PluginOf(a.spec.Harness), a.script, reason); to != "" {
+			return to
+		}
+	}
+	if !a.spec.NewestHarness() {
 		return ""
 	}
 	return b.cfg.Versions.StartFailed(a.spec.Harness, a.version, reason)
@@ -382,6 +390,9 @@ func notStarting(a *agent, reason, exit, to string) string {
 		label = ad.Info().Label
 	}
 	msg := label + " " + a.version + " doesn't start here" + exit
+	if strings.Contains(to, "-") && a.script != "" && hn.Plain(a.script) != hn.Plain(to) {
+		msg = label + " doesn't start here with its plugin " + hn.Plain(a.script) + exit
+	}
 	if reason != "" {
 		msg += " (" + oneLine(reason, 200) + ")"
 	}

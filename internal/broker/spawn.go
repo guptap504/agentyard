@@ -259,7 +259,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		}
 	}
 	b.mu.Lock()
-	a.version, a.tools = version, tools
+	a.version, a.script, a.tools = version, s.Script, tools
 	b.mu.Unlock()
 	if b.cfg.LoginAgain != nil {
 		b.cfg.LoginAgain()

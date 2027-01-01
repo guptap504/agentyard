@@ -27,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/smolvm"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -102,8 +103,8 @@ func (r *Renderer) ReloginWith(_ context.Context, s *spec.Spec, p *spec.Plan, ph
 }
 
 func (r *Renderer) relogin(s *spec.Spec, p *spec.Plan, placeholder func(int) (string, error)) error {
-	a, ok := harness.Get(s.Harness)
-	if !ok || a.Auth().Host == nil || a.Auth().Host.Relogin == nil {
+	a, err := s.Adapter()
+	if err != nil || a.Auth().Host == nil || a.Auth().Host.Relogin == nil {
 		return fmt.Errorf("%s takes up a login only as it starts", s.Harness)
 	}
 	root, err := OpenHome(p.HarnessHome)
@@ -158,9 +159,9 @@ func (r *Renderer) input(a harness.Adapter, s *spec.Spec, p *spec.Plan, placehol
 }
 
 func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, placeholder func(int) (string, error)) error {
-	a, ok := harness.Get(s.Harness)
-	if !ok {
-		return fmt.Errorf("%w: %s", spec.ErrNoAdapter, s.Harness)
+	a, err := s.Adapter()
+	if err != nil {
+		return err
 	}
 	if p.HarnessHome == "" {
 		return fmt.Errorf("the plan renders no %s config", a.Info().Short)
@@ -194,7 +195,27 @@ func (r *Renderer) render(ctx context.Context, s *spec.Spec, p *spec.Plan, place
 			return err
 		}
 	}
+	if r.Home != "" {
+		if err := r.started(a, s, p); err != nil {
+			return err
+		}
+	}
 	return a.Render(Dir{root}, files, r.input(a, s, p, placeholder))
+}
+
+// started has the agent's hooks and its MCP server use the plugin that it's
+// started with (plugins.Started).
+func (r *Renderer) started(a harness.Adapter, s *spec.Spec, p *spec.Plan) error {
+	state, err := OpenState(s.StateDir(r.Home))
+	if err != nil {
+		return err
+	}
+	defer state.Close()
+	guest := ""
+	if p.Isolation != spec.IsolationNone {
+		guest = filepath.Join(r.Home, "guest")
+	}
+	return plugins.Started(state, r.Home, guest, spec.GuestMount, a)
 }
 
 // OpenHome makes a config home (0700, in a 0700 state dir) and opens it

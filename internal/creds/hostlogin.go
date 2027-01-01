@@ -66,13 +66,21 @@ func NoticeVia(a harness.Adapter, st Status, now time.Time) string {
 // VM is created, and reads the source at most once a minute (and only
 // when the projected token is near its end).
 type HostLoginCheck struct {
-	Sources map[string]Source // by harness
+	Sources map[string]Source        // by harness
+	Source  func(name string) Source // instead of Sources, for ones that change
 	Home    string
 	Now     func() time.Time
 
 	mu    sync.Mutex
 	seen  map[string]checked
 	metas map[string]metaAt
+}
+
+func sourceOf(f func(string) Source, m map[string]Source, name string) Source {
+	if f != nil {
+		return f(name)
+	}
+	return m[name]
 }
 
 type checked struct {
@@ -90,7 +98,11 @@ func (c *HostLoginCheck) now() time.Time {
 // Fresh is the spec.HostLogin func.
 func (c *HostLoginCheck) Fresh(name string) bool {
 	a, ok := AdapterOf(name)
-	if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 || c.Sources[name] == nil {
+	if !ok || a.Auth().Host == nil || a.Auth().Host.Fresh == 0 {
+		return false
+	}
+	src := sourceOf(c.Source, c.Sources, name)
+	if src == nil {
 		return false
 	}
 	c.mu.Lock()
@@ -99,7 +111,7 @@ func (c *HostLoginCheck) Fresh(name string) bool {
 	if last, ok := c.seen[name]; ok && now.Sub(last.at) < time.Minute {
 		return last.fresh
 	}
-	r := RefresherNamed(name, c.Sources[name], c.Home)
+	r := RefresherNamed(name, src, c.Home)
 	r.Now = c.Now
 	st, err := r.Check(context.Background())
 	fresh := err == nil && (st.Expires.IsZero() || st.Expires.Sub(now) > a.Auth().Host.Fresh)
@@ -117,7 +129,11 @@ func (c *HostLoginCheck) Fresh(name string) bool {
 // when the host has none.
 func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
 	a, ok := AdapterOf(name)
-	if !ok || a.Auth().Host == nil || c.Sources[name] == nil {
+	if !ok || a.Auth().Host == nil {
+		return Meta{}, false
+	}
+	src := sourceOf(c.Source, c.Sources, name)
+	if src == nil {
 		return Meta{}, false
 	}
 	c.mu.Lock()
@@ -126,7 +142,7 @@ func (c *HostLoginCheck) Meta(name string) (Meta, bool) {
 	if last, ok := c.metas[name]; ok && now.Sub(last.at) < time.Minute {
 		return last.m, last.ok
 	}
-	r := RefresherNamed(name, c.Sources[name], c.Home)
+	r := RefresherNamed(name, src, c.Home)
 	r.Now = c.Now
 	_, err := r.Check(context.Background())
 	m, ok, rerr := ReadMetaAt(StoreNamed(c.Home, name))

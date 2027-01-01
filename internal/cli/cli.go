@@ -204,6 +204,9 @@ func Run(ctx context.Context, args []string, env Env) int {
 		printUsage(env.Stdout, env)
 		return exitOK
 	}
+	if args[0] != "guest" {
+		versions.Load(env.dir()) // the coding agents mesh.yaml may name
+	}
 	var err error
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "add":

@@ -130,7 +130,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 		case len(args) > 1 && (args[1] == setup.Devcontainer || args[1] == setup.Node || args[1] == setup.Browser):
 			want = 4
 		}
-		if len(args) != want {
+		if len(args) != want && !(want == 3 && len(args) == 4) { // a harness, with its plugin's folder
 			fmt.Fprint(env.Stderr, guestUsage())
 			return exitUsage
 		}

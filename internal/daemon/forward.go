@@ -76,7 +76,7 @@ func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) 
 		return l.key(ctx, host, a, p)
 	}
 	name := a.Info().Short
-	src := d.own[p.Harness]
+	src := d.ownLogin(p.Harness)
 	if src == nil {
 		return link.LoginResult{}, fmt.Errorf("this daemon has no %s login source", name)
 	}

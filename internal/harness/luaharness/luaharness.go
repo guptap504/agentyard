@@ -70,6 +70,7 @@ type Adapter struct {
 	Others func() map[string]harness.Adapter
 
 	declaring sync.Once
+	source    string
 	unit      *code.Unit
 	first     *instance // that it was declared in
 	declared  Declared
@@ -153,7 +154,8 @@ func (a *Adapter) readScript() error {
 	if len(src) > maxSource {
 		return fmt.Errorf("the script is over %d KB", maxSource>>10)
 	}
-	if a.unit, err = luavm.New().Compile(a.name, string(src)); err != nil {
+	a.source = string(src)
+	if a.unit, err = luavm.New().Compile(a.name, a.source); err != nil {
 		return err
 	}
 	x, err := a.start()

@@ -419,13 +419,16 @@ func (x *instance) libs() {
 	lib("url", map[string]func([]rt.Value) ([]rt.Value, error){
 		// parts of an address, a sealed one too: none is where a key goes.
 		"parts": func(args []rt.Value) ([]rt.Value, error) {
-			s, _, err := x.bytesOf(arg(args, 0))
+			b, s, err := x.readable(arg(args, 0))
 			if err != nil {
 				return nil, err
 			}
-			u, err := url.Parse(string(s))
+			u, err := url.Parse(string(b))
 			if err != nil {
 				return []rt.Value{rt.NilValue, x.hold(&failure{errors.New("that's no address")})}, nil
+			}
+			if s != nil && u.Scheme != "http" && u.Scheme != "https" { // what's before the first ":" of anything
+				u.Scheme = ""
 			}
 			return []rt.Value{x.vm.ToLua(map[string]any{"scheme": u.Scheme, "host": u.Hostname()})}, nil
 		},
@@ -473,6 +476,15 @@ func stringsOf(v rt.Value) []string {
 		return nil
 	}
 	return luavm.Strs(g)
+}
+
+// readable is a text, sealed or not, that what's in it may be read from.
+func (x *instance) readable(v rt.Value) ([]byte, *sealed, error) {
+	b, s, err := x.bytesOf(v)
+	if s != nil && s.made {
+		err = errMade
+	}
+	return b, s, err
 }
 
 // bytesOf is a text, sealed or not.
@@ -559,7 +571,7 @@ func (x *instance) jsonLib(lib addLib, str giveText, raise func(error) error) {
 		},
 		// object reads one as it is, raising Go's own error, and nil for null.
 		"object": func(args []rt.Value) ([]rt.Value, error) {
-			b, s, err := x.bytesOf(arg(args, 0))
+			b, s, err := x.readable(arg(args, 0))
 			if err != nil {
 				return nil, err
 			}
@@ -585,7 +597,7 @@ func (x *instance) jsonLib(lib addLib, str giveText, raise func(error) error) {
 		},
 		// read gives what fits the shape, and the error there was.
 		"read": func(args []rt.Value) ([]rt.Value, error) {
-			b, sl, err := x.bytesOf(arg(args, 0))
+			b, sl, err := x.readable(arg(args, 0))
 			if err != nil {
 				return nil, err
 			}
@@ -620,7 +632,7 @@ func (x *instance) jsonLib(lib addLib, str giveText, raise func(error) error) {
 		// servers are those of the common kind of MCP config, a remote one's
 		// address by the first of the names given (harness.ParseMCPServers).
 		"servers": func(args []rt.Value) ([]rt.Value, error) {
-			b, _, err := x.bytesOf(arg(args, 0))
+			b, _, err := x.readable(arg(args, 0))
 			if err != nil {
 				return nil, err
 			}
@@ -859,7 +871,8 @@ func (x *instance) fileLib(lib addLib, raise func(error) error) {
 			if err != nil {
 				return nil, err
 			}
-			rows, err := v.Interface().(lookup).rows(p)
+			look := v.Interface().(lookup)
+			rows, err := look.rows(p)
 			if err != nil {
 				return nil, raise(err)
 			}
@@ -871,7 +884,7 @@ func (x *instance) fileLib(lib addLib, raise func(error) error) {
 				for j, s := range r {
 					x.vm.R.RequireBytes(len(s))
 					y := rt.StringValue(s)
-					if len(s) > 64 || looksSecret(s) || strings.HasPrefix(strings.TrimSpace(s), "{") {
+					if len(s) > 64 || looksSecret(s) || j < len(look.Columns) && secretName(look.Columns[j]) || strings.HasPrefix(strings.TrimSpace(s), "{") {
 						y = x.hold(x.call.seal([]byte(s), fromLogin))
 					}
 					t.Set(rt.IntValue(int64(j+1)), y)
@@ -1038,6 +1051,9 @@ func (x *instance) hostLib(raise func(error) error) {
 		if !ok || s.in != x.call || s.from != fromLogin {
 			return nil, errors.New("run takes a command line from the harness's own settings")
 		}
+		if s.made {
+			return nil, errMade
+		}
 		if err := x.a.alone(); err != nil {
 			return nil, err
 		}
@@ -1100,6 +1116,9 @@ func (x *instance) installLib(lib addLib, str giveText, raise func(error) error)
 		p, err := of(v, reflect.TypeFor[harness.Pinned](), "the build")
 		if err != nil {
 			return harness.Pinned{}, err
+		}
+		if p.(harness.Pinned).Artifact == nil {
+			return harness.Pinned{}, errors.New("the build needs an artifact: later(\"name\")")
 		}
 		return p.(harness.Pinned), nil
 	}

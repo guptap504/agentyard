@@ -254,7 +254,7 @@ end
 -- is_ours: a token file with agentyard's placeholder in it, smolvm's or the
 -- swap proxy's.
 local function is_ours(b)
-  return b:contains('"SMOL_PLACEHOLDER_') or b:contains('"' .. TOKEN_PREFIX .. "smph")
+  return b:contains('"SMOL_PLACEHOLDER_') or b:contains('"ya29.smph')
 end
 
 -- token_state looks at the agent's token file: "ours" is agentyard's

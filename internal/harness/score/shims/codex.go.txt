@@ -1,0 +1,156 @@
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing/fstest"
+
+	"github.com/BurntSushi/toml"
+
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/hostenvtest"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	"github.com/guptap504/agentyard/internal/harness/scripts"
+)
+
+var lua = func() *luaharness.Adapter {
+	all := scripts.All()
+	a := all[slices.IndexFunc(all, func(a *luaharness.Adapter) bool { return a.Name() == Name })]
+	a.Others = harness.ByName
+	return a
+}()
+
+func init() { harness.Register(Adapter{}) }
+
+// Adapter asks the script.
+type Adapter struct{}
+
+func (Adapter) Info() harness.Info                                       { return lua.Info() }
+func (Adapter) Install(in harness.InstallInput) (harness.Install, error) { return lua.Install(in) }
+func (Adapter) Configure(in harness.Input) (harness.Config, error)       { return lua.Configure(in) }
+func (Adapter) Render(d harness.Dir, f []harness.File, in harness.RenderInput) error {
+	return lua.Render(d, f, in)
+}
+func (Adapter) HasConversation(state, workdir string) bool {
+	return lua.HasConversation(state, workdir)
+}
+func (Adapter) Auth() harness.Auth       { return lua.Auth() }
+func (Adapter) Events() harness.Events   { return lua.Events() }
+func (Adapter) Status() harness.Status   { return lua.Status() }
+func (Adapter) Context() harness.Context { return lua.Context() }
+func (Adapter) UI() harness.UI           { return lua.UI() }
+
+// What the tests call things.
+const (
+	Name             = "codex"
+	HomeEnv          = "CODEX_HOME"
+	ConfigFile       = "config.toml"
+	HooksFile        = "hooks.json"
+	InstructionsFile = "AGENTS.md"
+	AuthFile         = "auth.json"
+	LoginBackup      = "auth.json.agentyard-login-backup"
+	TokenFile        = "codex-access-token"
+	KeyFile          = ".openai-api-key"
+	ChatGPTHost      = "chatgpt.com"
+	APIHost          = "api.openai.com"
+	AuthHost         = "auth.openai.com"
+	Refused          = "OpenAI refused the host login this agent reuses, which agentyard never renews itself: use codex on the host (it renews its own sign-in), or codex login there, then restart the agent"
+)
+
+var (
+	Version      = lua.Info().Version
+	HookEvents   = lua.Events().Hooks
+	ProjectMCP   = lua.Context().ProjectMCP
+	ChatGPTPaths = []string{"/backend-api/codex", "/backend-api/wham"}
+)
+
+func ConfigDir(stateDir string) string { return filepath.Join(stateDir, "codex") }
+
+// The functions of the adapter the tests call themselves, by the way the rest
+// of agentyard reaches them.
+
+func Package(version, platform string) (harness.Artifact, bool) {
+	a, ok := lua.Info().Artifacts[version][platform]
+	return a, ok
+}
+
+func AuthMode(in harness.AuthInput, stateDir string) (string, string) {
+	return lua.Auth().Pick(in, stateDir)
+}
+
+func ParseLogin(b []byte) (harness.Login, error) { return lua.Auth().Host.Parse(b) }
+
+func FindLogin(ctx context.Context, h harness.HostEnv) (harness.Login, error) {
+	return lua.Auth().Host.Find(ctx, h)
+}
+
+func refused(text string) bool { return lua.Auth().Host.Refused(text) }
+
+func Translate(event string, raw json.RawMessage) (string, json.RawMessage, []harness.Event) {
+	return lua.Events().Translate(event, raw)
+}
+
+func Reply(event, brief, instructions string) string {
+	return lua.Events().Reply(event, brief, instructions)
+}
+
+func Title(t string) (string, bool) { return lua.Status().Title(t) }
+
+func Tool(name, d string, schema []byte) (string, []byte) {
+	return lua.Context().Tools(name, d, schema)
+}
+
+func parseModels(out []byte) ([]harness.Model, error) { return lua.Info().ListModels.Parse(out) }
+
+// keyringAccount is the one the script asks the Keychain for.
+func keyringAccount(home string) string {
+	h := hostenvtest.New("darwin", "/home/u")
+	h.Env[HomeEnv] = home
+	h.Put(filepath.Join(home, ConfigFile), `cli_auth_credentials_store = "keyring"`)
+	FindLogin(context.Background(), h)
+	if len(h.Asked) != 1 {
+		panic(fmt.Sprintf("the script asked for %q", h.Asked))
+	}
+	return strings.TrimPrefix(h.Asked[0], "keychain:Codex Auth/")
+}
+
+// TrustHash is the script's for another hook than agentyard's own, whose
+// command and time it has changed in the script.
+func TrustHash(event string, hook map[string]any) string {
+	src, err := os.ReadFile(filepath.Join("..", "scripts", Name, Name+".lua"))
+	if err != nil {
+		panic(err)
+	}
+	s := string(src)
+	for was, now := range map[string]string{
+		`local function hook_command(exe, event) return exe .. " guest hook --harness codex " .. event end`: `local function hook_command(exe) return exe end`,
+		`local HOOK_TIME = { SessionStart = 10, SessionEnd = 2, Interrupt = 2 }`:                            fmt.Sprintf(`local HOOK_TIME = { %s = %v }`, event, hook["timeout"]),
+	} {
+		if strings.Count(s, was) != 1 {
+			panic("the script has no " + was)
+		}
+		s = strings.Replace(s, was, now, 1)
+	}
+	a := luaharness.New(Name, fstest.MapFS{Name + ".lua": {Data: []byte(s)}})
+	c, err := a.Configure(harness.Input{Isolation: harness.IsolationVM, GuestState: "/state", HookExe: hook["command"].(string), Agentyard: harness.MCPServer{Name: "agentyard", Command: []string{"agentyard"}}})
+	if err != nil {
+		panic(err)
+	}
+	var conf struct {
+		Hooks struct {
+			State map[string]struct {
+				Hash string `toml:"trusted_hash"`
+			}
+		}
+	}
+	if _, err := toml.Decode(c.Files[0].Content, &conf); err != nil {
+		panic(err)
+	}
+	snake := map[string]string{"SessionStart": "session_start", "Interrupt": "interrupt"}[event]
+	return conf.Hooks.State["/state/codex/hooks.json:"+snake+":0:0"].Hash
+}

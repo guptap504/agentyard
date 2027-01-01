@@ -25,6 +25,7 @@ func New(a *app.App) app.Feature {
 	return app.Feature{
 		Name:        "system",
 		AppMenu:     d.menu,
+		Screens:     map[app.Kind]app.Screen{app.Background: {Title: "Background process", Body: func() { kit.Settings(d.background) }}},
 		SidebarFoot: d.foot,
 		Overlay: func() {
 			d.stop()

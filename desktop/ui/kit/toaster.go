@@ -233,6 +233,25 @@ func Page(fn func()) ui.Element {
 	})
 }
 
+// Alone is the one section of a page, whose title the header has.
+func Alone(detail string, fn func()) {
+	ui.Column().Style(Wide, s.Gap(16)).Children(func() {
+		if detail != "" {
+			ui.Text(detail).Style(Small)
+		}
+		fn()
+	})
+}
+
+// Settings is a Page of sections, one under the other.
+func Settings(fn func()) {
+	Page(func() {
+		ui.Column().Style(Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
+			ui.Column().Style(Wide, s.MaxWidth(640), s.Gap(28)).Children(fn)
+		})
+	})
+}
+
 // ListPadding is the padding of a list that reaches the view's foot: while
 // toasts show, it scrolls on as a Page does.
 func ListPadding(top, right, bottom, left float32) s.Attr {

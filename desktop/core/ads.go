@@ -11,7 +11,7 @@ type Ads struct {
 const adsPref = "browser.ads"
 
 // Ads is the choice. Block may be on with no ad blocker here, as after it was
-// removed in Machines or on a new computer: AdBlocker says.
+// removed in Settings or on a new computer: AdBlocker says.
 func (c *Core) Ads() Ads { return Pref(c, adsPref, Ads{}) }
 
 // SetAds keeps the choice.

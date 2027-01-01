@@ -675,13 +675,13 @@ func TestSettingsAndAwake(t *testing.T) {
 	r := New(t)
 	r.Hasnt("Keeping this computer awake")
 	r.Press(keys.Settings)
-	r.Has("Appearance", "Keep this computer awake", "Updates", "Launcher")
+	r.Has("Appearance", "Keep this computer awake", "Launcher", "Backup")
 	r.Has("Command line", "Add agentyard to PATH")
 	r.Click("Add agentyard to PATH")
 	r.Until("the answer", func() bool { return r.HasText("isn't installed") }) // a test's app
 	r.Hasnt("closing the lid", "Also with the lid closed")                     // it isn't kept awake at all
 	r.Shots("settings")
-	r.Key(0, ui.KeyEscape)
+	r.Press(keys.Settings) // back
 	r.Settle()
 	r.Core.SetKeepAwake(core.AwakeAlways)
 	r.Settle()
@@ -704,7 +704,7 @@ func TestSettingsAndAwake(t *testing.T) {
 	r.Click("Keeping this computer awake")
 	r.Has("The screen stays on too.")
 	r.Shots("awake-why")
-	if r.App.Settings.Peek() {
+	if r.App.View.Peek().Kind.Setting() {
 		t.Error("the icon opened the settings")
 	}
 	r.Key(0, ui.KeyEscape)

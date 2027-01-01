@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"errors"
 	"maps"
 	"regexp"
@@ -33,6 +34,12 @@ const (
 	Connectors Kind = "connectors"
 	// CodingAgents are what agents can be, and the editor of their scripts.
 	CodingAgents Kind = "coding-agents"
+
+	// The app's own settings, with the four above (SettingViews).
+	General    Kind = "general"
+	Browsing   Kind = "browser" // the browser's versions
+	Updates    Kind = "updates"
+	Background Kind = "background" // the daemon
 )
 
 // View is what's on screen: a view, and with Kind Agent, whose.
@@ -319,11 +326,17 @@ func (a *App) Show(v View) {
 // ShowAgent goes to an agent, on the tab it was on.
 func (a *App) ShowAgent(agent string) { a.Show(View{Agent, agent}) }
 
+// ShowSettings goes to the settings, where they were left.
+func (a *App) ShowSettings() { a.Show(View{Kind: cmp.Or(a.setting, General)}) }
+
 // leave keeps the view on screen as the one to go back to: moving between
-// one agent's tabs isn't leaving it.
+// one agent's tabs isn't leaving it, nor is moving within the settings.
 func (a *App) leave(to View) {
 	core.SetPref(a.Core, "last-agent", to.Agent)
-	if v := a.View.Peek(); v != to {
+	if to.Kind.Setting() {
+		a.setting = to.Kind
+	}
+	if v := a.View.Peek(); v != to && !(v.Kind.Setting() && to.Kind.Setting()) {
 		a.last = v
 	}
 }

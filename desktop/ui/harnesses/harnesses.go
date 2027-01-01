@@ -33,7 +33,7 @@ func New(a *app.App) app.Feature {
 	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking)},
 		Screens: map[app.Kind]app.Screen{app.CodingAgents: {Title: "Coding agents", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
-			out := []app.Command{{ID: "coding-agents", Group: "agentyard", Title: "Coding agents", Words: "harness versions install add update cli model", Icon: icon.Harness, Run: v.open}}
+			var out []app.Command
 			for _, x := range v.all.Value.Peek() {
 				out = append(out, app.Command{ID: "coding-agent-edit:" + x.Name, Group: "agentyard", Title: "Edit the script of " + kit.Visible(x.Label), Words: x.Name + " harness lua", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
 			}

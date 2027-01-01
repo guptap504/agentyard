@@ -108,7 +108,7 @@ func (f *feature) view() {
 				f.list()
 				ui.Show(func() bool { return f.hosts.Ready.Get() && len(f.hosts.Value.Get()) == 0 }, func() {
 					kit.Empty("machines", "No other machines yet",
-						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add a machine… is in the menu at the top right.")
+						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add › Machine… is in the menu at the top right.")
 				})
 			})
 		})

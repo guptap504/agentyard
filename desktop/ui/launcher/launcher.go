@@ -84,10 +84,10 @@ func (l *launcher) follow() {
 	why := label(p.Keys) + " can't be used (" + err.Error() + ")"
 	if l.last == "" || l.last == p.Keys {
 		a.LauncherError.Set(why + ". Record another.")
-		if a.Settings.Peek() {
+		if a.View.Peek().Kind == app.General {
 			return // it shows there
 		}
-		a.ToastGo(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Settings.Set(true) }})
+		a.ToastGo(ui.Toast{ID: "launcher", Type: "warning", Title: "The launcher has no shortcut", Description: why + ".", Action: "Settings", OnAction: func() { a.Show(app.View{Kind: app.General}) }})
 		return
 	}
 	if l.keys == "" { // let go for the recording

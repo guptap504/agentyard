@@ -132,7 +132,7 @@ func (b *browser) installer(elsewhere func()) {
 				ui.Text("Web pages beside your agent").Style(s.FontSize(16), s.FontWeight(s.Medium))
 				ui.Text("The browser is Chromium, the open source part of Chrome. It isn't part of agentyard's own download: it's about "+toDownload()+" MB to download, and takes about "+onDisk+" MB on disk.").
 					Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center))
-				ui.Text("agentyard keeps it up to date by itself. You can choose its version in Machines.").Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center))
+				ui.Text("agentyard keeps it up to date by itself. You can choose its version in Settings, under Browser.").Style(s.FontSize(14), kit.Muted, s.LineHeight(1.6), s.TextAlign(s.Center))
 			})
 			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
 				kit.BusyButton(kit.Default, kit.MD, icon.Download, "Install", b.install.Busy, b.setUp)

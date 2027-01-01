@@ -62,7 +62,9 @@ func TestList(t *testing.T) {
 	r.Click("Details of devbox")
 	r.Has("Ubuntu 26.04 on amd64", "infra@devbox", "None yet: sign in below", "sudo usermod -aG kvm $USER", "agentyard never runs an administrator's command itself.")
 	r.Shots("machines-details")
-	r.Click("Details of This computer") // the next one, with the first still open
+	row, _ := r.AccessByRole(ui.RoleButton, "Details of This computer") // the next one, with the first still open over its right half
+	r.ClickAt(ui.Point{X: row.Bounds.X + 60, Y: row.Bounds.Center().Y})
+	r.Settle()
 	r.Has("macOS on arm64", "Add an agent here")
 	r.Hasnt("Ubuntu 26.04 on amd64")
 	r.Shots("machines-details-here")
@@ -76,7 +78,8 @@ func TestList(t *testing.T) {
 	r.Shots("machines-details-here-update")
 	r.Sys.InstallUpdate()
 	r.Until("it's installed", func() bool { return r.HasText("Restart to finish updating") })
-	r.Click("Details of This computer")
+	r.ClickAt(ui.Point{X: row.Bounds.X + 60, Y: row.Bounds.Center().Y})
+	r.Settle()
 	r.Hasnt("Add an agent here")
 	r.Click("Details of devbox")
 	r.Click("Show infra@devbox")
@@ -284,6 +287,8 @@ func TestRemove(t *testing.T) {
 		t.Fatal("removed without a yes")
 	}
 	r.Sys.Answer = func(native.Question) int { return 0 }
+	r.App.HostSheet.Set("") // it's over the row's middle
+	r.Settle()
 	r.Choose("Details of devbox", "Remove…")
 	r.Called("RemoveHost devbox")
 	r.Has("No other machines yet")
@@ -533,7 +538,7 @@ func TestInstallAhead(t *testing.T) {
 	}
 	r.Has("downloading it: 12.0 MB of 80.0 MB")
 	r.Shots("machines-available-installing")
-	if !r.Off("Install "+absent.Label+" on "+forms.Here()) {
+	if !r.Off("Install " + absent.Label + " on " + forms.Here()) {
 		t.Error("the button pressed isn't busy")
 	}
 	release()

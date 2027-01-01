@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 )
 
@@ -52,21 +53,17 @@ func saved(t *testing.T) string {
 	if got := r.Sys.Revealed(); len(got) != 1 || got[0] != r.Sys.Save {
 		t.Errorf("revealed %q", got)
 	}
-	r.App.Settings.Set(false) // what's open is counted over all windows
-	r.Settle()
 	return r.Sys.Save
 }
 
 func (r *Rig) pickBackup(path string) {
 	r.T.Helper()
 	r.Sys.Files = []string{path}
-	r.Press(keys.Settings)
+	r.App.ShowSettings()
+	r.Settle()
 	r.Click("Import settings…")
 	r.Until("the question", func() bool { return r.HasText("Import settings?") })
 	r.Settle()
-	if r.App.Settings.Peek() {
-		r.T.Error("the settings are open under it")
-	}
 }
 
 func TestImportSettings(t *testing.T) {
@@ -135,7 +132,8 @@ func TestImportSettingsFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Sys.Files = []string{bad}
-	r.Press(keys.Settings)
+	r.App.ShowSettings()
+	r.Settle()
 	r.Click("Import settings…")
 	r.Until("the reason", func() bool { return r.HasText("photo.zip can't be imported") })
 	r.Hasnt("Import settings?")
@@ -148,7 +146,7 @@ func TestBackupCancelledOrFailed(t *testing.T) {
 	r.Click("Back up settings…")
 	r.Click("Import settings…")
 	r.Settle()
-	if r.Daemon.Called("Backup") || !r.App.Settings.Peek() || r.App.ImportSettings.Peek() != nil {
+	if r.Daemon.Called("Backup") || r.App.View.Peek().Kind != app.General || r.App.ImportSettings.Peek() != nil {
 		t.Error("a cancelled picker did something")
 	}
 	r.Sys.Save = filepath.Join(t.TempDir(), "x.zip")

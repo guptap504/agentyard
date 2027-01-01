@@ -134,7 +134,6 @@ func (a *App) ReportProblem(p *report.Problem) {
 	if v := a.View.Peek(); v.Kind == Agent {
 		ask.Agent = v.Agent
 	}
-	a.Settings.Set(false) // one dialog at a time
 	a.Report.Set(ask)
 }
 
@@ -363,7 +362,7 @@ func (a *App) Requests(feature string) []Request {
 	case "system":
 		return []Request{Asked(a.StopAgentyard), Asked(a.Shortcuts)}
 	case "settings":
-		return []Request{Asked(a.Settings), Asked(a.ImportSettings)}
+		return []Request{Asked(a.ImportSettings)}
 	case "problem":
 		return []Request{Asked(a.Report)}
 	case "editor":

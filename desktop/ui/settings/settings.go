@@ -1,6 +1,6 @@
 // Package settings is the app's own settings (Settings…, ⌘,): how it looks,
-// keeping the computer awake, its updates, the launcher's shortcut. What
-// concerns an agent, a machine or the daemon is with those features.
+// keeping the computer awake, its updates, the launcher's shortcut. The other
+// sections (app.SettingViews) are with the features they're about.
 package settings
 
 import (
@@ -17,9 +17,9 @@ import (
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	return app.Feature{Name: "settings", Overlay: func() {
-		kit.Dialog{Title: "Settings", Width: 560, Body: func() { body(a) }}.Show(a.Settings)
-		importDialog(a)
+	return app.Feature{Name: "settings", Overlay: func() { importDialog(a) }, Screens: map[app.Kind]app.Screen{
+		app.General: {Title: "General", Body: func() { kit.Settings(func() { general(a) }) }},
+		app.Updates: {Title: "Updates", Body: func() { kit.Settings(func() { updates(a) }) }},
 	}, Commands: func() []app.Command {
 		return []app.Command{
 			{ID: "backup", Title: "Back up settings…", Words: "export save copy agents machines file", Icon: icon.Save, Run: func() { back(a) }},
@@ -33,7 +33,7 @@ func section(a *app.App, ic *ui.SVG, title, detail string, fn func()) {
 	a.Part("“"+title+"”", app.RoomSection, func() { kit.Section(ic, title, detail, fn) })
 }
 
-func body(a *app.App) {
+func general(a *app.App) {
 	section(a, icon.SunMoon, "Appearance", "", func() {
 		kit.Field{Label: "Theme"}.Show(func() {
 			kit.Segments(kit.Bind(a.Theme.Get, a.SetTheme), "Theme", []kit.Option{
@@ -63,28 +63,6 @@ func body(a *app.App) {
 			if why != "" {
 				ui.Text("Awake now: " + why + ".").Style(kit.Small)
 			}
-		})
-	})
-	section(a, icon.Update, "Updates", "", func() {
-		if a.Update.Peek().Store {
-			ui.Row().Style(kit.Row, kit.Wide).Children(func() {
-				ui.Text("This is agentyard "+a.Update.Peek().Current+", from the Microsoft Store, which updates it. Agents keep running.").Style(kit.Small, kit.Grow)
-				kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
-			})
-			return
-		}
-		set := func(f func(check, download *bool)) {
-			u := a.Update.Peek()
-			f(&u.AutoCheck, &u.AutoDownload)
-			a.Core.SetAutoUpdate(u.AutoCheck, u.AutoDownload)
-		}
-		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoCheck }, func(on bool) { set(func(c, _ *bool) { *c = on }) }),
-			"Check for updates by itself", "A few times a day")
-		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoDownload }, func(on bool) { set(func(_, d *bool) { *d = on }) }),
-			"Install them without asking", "They run once the app restarts; agents keep running")
-		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
-			ui.Text(func() string { return line(a.Update.Get(), time.Now()) }).Style(kit.Small, kit.Grow)
-			kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
 		})
 	})
 	section(a, icon.Zap, "Launcher", "A key that finds an agent from any app, while agentyard runs.", func() {
@@ -138,11 +116,36 @@ func body(a *app.App) {
 			})
 		})
 	}
-	for _, f := range a.Features {
-		if f.Settings != nil {
-			a.Part("This section", app.RoomSection, f.Settings)
+}
+
+func updates(a *app.App) {
+	kit.Alone("", func() {
+		if a.Update.Peek().Store {
+			ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+				ui.Text("This is agentyard "+a.Update.Peek().Current+", from the Microsoft Store, which updates it. Agents keep running.").Style(kit.Small, kit.Grow)
+				kit.Button(kit.Outline, kit.SM, nil, "Check for updates…", a.Core.CheckForUpdates)
+			})
+			return
 		}
-	}
+		set := func(f func(check, download *bool)) {
+			u := a.Update.Peek()
+			f(&u.AutoCheck, &u.AutoDownload)
+			a.Core.SetAutoUpdate(u.AutoCheck, u.AutoDownload)
+		}
+		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoCheck }, func(on bool) { set(func(c, _ *bool) { *c = on }) }),
+			"Check for updates by itself", "A few times a day")
+		kit.Switch(kit.Bind(func() bool { return a.Update.Get().AutoDownload }, func(on bool) { set(func(_, d *bool) { *d = on }) }),
+			"Install them without asking", "They run once the app restarts; agents keep running")
+		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
+			ui.Text(func() string { return line(a.Update.Get(), time.Now()) }).Style(kit.Small, kit.Grow)
+			ui.DynamicOn(func() string { text, _ := a.NextUpdate(); return text }, func(text string) {
+				kit.Button(kit.Outline, kit.SM, nil, text, func() {
+					_, do := a.NextUpdate()
+					do()
+				})
+			})
+		})
+	})
 }
 
 // addCommand has agentyard work in the user's terminals, and says how.

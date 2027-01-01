@@ -2,10 +2,12 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 )
@@ -61,9 +63,6 @@ type Feature struct {
 	Keys map[keys.Action]func() bool
 	// Sheet adds its keys to the shortcuts sheet.
 	Sheet func() []keys.Group
-	// Settings adds a section to the app's settings.
-	Settings func()
-
 	// Unsaved names the files with changes that aren't saved, by agent;
 	// quitting asks about them (App.MayQuit).
 	Unsaved func() map[string][]string
@@ -155,11 +154,30 @@ type AppView struct {
 	Kind  Kind
 	Title string
 	Key   keys.Action // "" for none
+	Icon  *ui.SVG     // in the settings' list
+	Words string      // what else finds it in the palette
 }
 
 // AppViews are they.
-var AppViews = []AppView{{Home, "Home", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Scheduled, "Scheduled", ""}, {Activity, "Activity", ""},
-	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {CodingAgents, "Coding agents", ""}, {Connectors, "Connectors", ""}}
+var AppViews = []AppView{{Kind: Home, Title: "Home", Key: keys.ViewHome}, {Kind: Results, Title: "Results", Key: keys.ViewResults}, {Kind: Messages, Title: "Messages", Key: keys.ViewMessages}, {Kind: Scheduled, Title: "Scheduled"}, {Kind: Activity, Title: "Activity"}}
+
+// SettingViews are the sections of the settings. Each is a view of its own,
+// beside a list of them all.
+var SettingViews = []AppView{
+	{General, "General", "", icon.SlidersHorizontal, "appearance theme awake launcher path backup"},
+	{CodingAgents, "Coding agents", "", icon.Harness, "harness versions install add update cli model"},
+	{Connectors, "Connectors", "", icon.Plug, "services mail gmail github issues sign in mcp tools integrations"},
+	{Machines, "Machines", "", icon.Machine, "hosts ssh remote smolvm gvisor rex versions"},
+	{Peers, "Peers", "", icon.Peers, "who may message whom links"},
+	{Browsing, "Browser", "", icon.Globe, "chromium version ad blocker ublock"},
+	{Updates, "Updates", "", icon.Update, "version new install"},
+	{Background, "Background process", "", icon.Power, "daemon restart pause delivery stop"},
+}
+
+// Setting says whether it's one of the settings' sections.
+func (k Kind) Setting() bool {
+	return slices.ContainsFunc(SettingViews, func(v AppView) bool { return v.Kind == k })
+}
 
 // MenuItem is a menu's item of an app shortcut, which it shows.
 func (a *App) MenuItem(text string, act keys.Action) kit.MenuItem {
@@ -184,7 +202,8 @@ func (a *App) AppMenu() []kit.MenuItem {
 		it.Run = func() { a.Show(View{Kind: v.Kind}) } // not Do, which leaves the one that's on screen
 		out = append(out, it)
 	}
-	out = append(out, kit.MenuItem{}, a.MenuItem("Add an agent…", keys.AddProject), kit.MenuItem{Text: "Add a machine…", Run: func() { a.AddMachine.Set(&AddMachine{}) }}, a.MenuItem("Commands…", keys.Palette))
+	out = append(out, kit.MenuItem{}, kit.MenuItem{Text: "Add", Items: []kit.MenuItem{
+		a.MenuItem("Agent…", keys.AddProject), {Text: "Machine…", Run: func() { a.AddMachine.Set(&AddMachine{}) }}}})
 	return a.menu(out, func(f *Feature) []kit.MenuItem {
 		if f.AppMenu == nil {
 			return nil
@@ -284,7 +303,11 @@ func (a *App) Do(act keys.Action) {
 	case keys.Shortcuts:
 		a.Shortcuts.Set(true)
 	case keys.Settings:
-		a.Settings.Set(true)
+		if !v.Kind.Setting() {
+			a.ShowSettings()
+		} else if !a.Back() { // its key again goes back
+			a.Show(View{Kind: Home})
+		}
 	case keys.Attention:
 		if len(NeedYou(a.Snap.Peek())) == 0 {
 			a.Hint("Nobody needs you right now", "")

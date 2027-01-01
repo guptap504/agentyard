@@ -34,7 +34,7 @@ func TestToastWaitsForTheDialog(t *testing.T) {
 	did := 0
 	x := ui.Toast{ID: "x", Title: "It's done", Action: "Show it", Timeout: -1, OnAction: func() { did++; r.App.AddMachine.Set(&app.AddMachine{}) }}
 	r.App.ToastGo(x)
-	r.App.Settings.Set(true)
+	r.App.Shortcuts.Set(true)
 	r.Settle()
 	r.Click("Show it")
 	r.Settle()
@@ -43,7 +43,7 @@ func TestToastWaitsForTheDialog(t *testing.T) {
 	}
 	r.Has("Next, once you close what's open here.")
 	clean(t, r, "waiting")
-	r.App.Settings.Set(false)
+	r.App.Shortcuts.Set(false)
 	r.Settle()
 	if n := look(r.Tester).modals(); n != 1 || did != 1 {
 		t.Fatalf("closed: %d dialogs, did %d", n, did)
@@ -53,14 +53,14 @@ func TestToastWaitsForTheDialog(t *testing.T) {
 	r.Settle()
 
 	// Closed, it's forgotten.
-	r.App.Settings.Set(true)
+	r.App.Shortcuts.Set(true)
 	r.App.ToastGo(x)
 	r.Settle()
 	r.Click("Show it")
 	r.Settle()
 	r.App.CloseToast("x")
 	r.Settle()
-	r.App.Settings.Set(false)
+	r.App.Shortcuts.Set(false)
 	r.Settle()
 	if did != 1 {
 		t.Error("it did what was dismissed")
@@ -354,7 +354,7 @@ func TestEditorCommandsSayWhyNot(t *testing.T) {
 // Two buttons that wait open their dialogs one after the other.
 func TestTwoToastsWait(t *testing.T) {
 	r := rig(t, 1280, 800, nil)
-	r.App.Settings.Set(true)
+	r.App.Shortcuts.Set(true)
 	r.App.ToastGo(ui.Toast{ID: "x", Title: "One", Action: "Show one", Timeout: -1, OnAction: func() {
 		r.App.Post(func() { r.App.AddMachine.Set(&app.AddMachine{}) }) // as one that is made anew
 	}})
@@ -363,7 +363,7 @@ func TestTwoToastsWait(t *testing.T) {
 	r.Click("Show one")
 	r.Click("Show two")
 	r.Settle()
-	r.App.Settings.Set(false)
+	r.App.Shortcuts.Set(false)
 	one := func(what string, open func() bool) {
 		t.Helper()
 		r.Until(what, open)
@@ -411,7 +411,7 @@ func TestQuestionWaitsForTheDialog(t *testing.T) {
 				release := r.Daemon.Hold(c.method)
 				r.App.Open("billing")
 				r.Frame()
-				r.App.Settings.Set(true)
+				r.App.Shortcuts.Set(true)
 				r.Frame()
 				release()
 				r.Until("its answer", func() bool { return r.HasText(c.waits) || r.HasText(c.asks) })
@@ -423,7 +423,7 @@ func TestQuestionWaitsForTheDialog(t *testing.T) {
 			}
 			late()
 			clean(t, r, "waiting")
-			r.App.Settings.Set(false)
+			r.App.Shortcuts.Set(false)
 			r.Settle()
 			if n := look(r.Tester).modals(); n != 1 || !r.HasText(c.asks) {
 				t.Fatalf("closed: %d dialogs", n)
@@ -437,7 +437,7 @@ func TestQuestionWaitsForTheDialog(t *testing.T) {
 				r.App.CloseToast(id)
 			}
 			r.Settle()
-			r.App.Settings.Set(false)
+			r.App.Shortcuts.Set(false)
 			r.Settle()
 			r.Hasnt(c.asks)
 			if r.Daemon.Called("Open") {
@@ -453,7 +453,7 @@ func TestQuestionWaitsForTheDialog(t *testing.T) {
 // A sign-in asked for in a form does open over it.
 func TestSignInOverItsForm(t *testing.T) {
 	r := rig(t, 1280, 800, nil)
-	r.App.Settings.Set(true)
+	r.App.Shortcuts.Set(true)
 	r.Settle()
 	r.App.SignInAgain("claude", "", func() {})
 	r.Settle()
@@ -481,14 +481,14 @@ func TestFindUnderADialog(t *testing.T) {
 	if k := keyboard(r); !strings.Contains(k, "Find in the terminal") {
 		t.Fatalf("the keyboard is on %s", k)
 	}
-	r.App.Settings.Set(true)
+	r.App.Shortcuts.Set(true)
 	r.Settle()
 	remade.Set(1)
 	r.Settle()
 	if p := look(r.Tester).focus(); p != "" {
 		t.Error(p)
 	}
-	r.App.Settings.Set(false)
+	r.App.Shortcuts.Set(false)
 	r.Settle()
 	if k := keyboard(r); !strings.Contains(k, "Find in the terminal") {
 		t.Errorf("closed, the keyboard is on %s", k)

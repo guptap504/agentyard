@@ -75,7 +75,7 @@ func (w *world) buggy(_ *app.App, all []app.Feature) []app.Feature {
 			f.Keys[k] = func() bool { w.breaksNow("key"); return fn() }
 		}
 		f.AgentPage, f.AgentStrip, f.AgentTools, f.AgentOver = of("page", f.AgentPage), of("strip", f.AgentStrip), of("tools", f.AgentTools), of("over", f.AgentOver)
-		f.SidebarFoot, f.Overlay, f.Settings = part("foot", f.SidebarFoot), part("overlay", f.Overlay), part("settings", f.Settings)
+		f.SidebarFoot, f.Overlay = part("foot", f.SidebarFoot), part("overlay", f.Overlay)
 		if fn := f.AgentMenu; fn != nil {
 			f.AgentMenu = func(agent string) []kit.MenuItem {
 				w.breaksNow("menu")

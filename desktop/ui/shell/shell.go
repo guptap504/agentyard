@@ -228,15 +228,19 @@ func (sh *Shell) main() {
 			})
 		})
 		// The agent's page, or another view.
-		ui.Column().Style(kit.Fill).Hidden(func() bool { return shown().id != "" }).Children(func() {
-			ui.DynamicOn(a.View.Get, func(v app.View) {
-				for _, f := range a.Features {
-					if v.Kind == app.Agent && f.AgentPage != nil {
-						a.Part("The agent's page", app.RoomFill, func() { f.AgentPage(v.Agent) })
-					} else if sc, ok := f.Screens[v.Kind]; ok && v.Kind != app.Agent {
-						a.Part(bugs.Part(f.Name), app.RoomFill, sc.Body)
+		page := ui.Row()
+		page.Style(kit.Fill, s.Align(s.Stretch)).Hidden(func() bool { return shown().id != "" }).Children(func() {
+			ui.Show(func() bool { return a.View.Get().Kind.Setting() }, func() { sh.settings(page.Size()) })
+			ui.Column().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+				ui.DynamicOn(a.View.Get, func(v app.View) {
+					for _, f := range a.Features {
+						if v.Kind == app.Agent && f.AgentPage != nil {
+							a.Part("The agent's page", app.RoomFill, func() { f.AgentPage(v.Agent) })
+						} else if sc, ok := f.Screens[v.Kind]; ok && v.Kind != app.Agent {
+							a.Part(bugs.Part(f.Name), app.RoomFill, sc.Body)
+						}
 					}
-				}
+				})
 			})
 		})
 		ui.Show(func() bool { t := shown(); return t.id != "" && t.pane == "" }, func() {

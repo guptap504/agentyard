@@ -71,6 +71,7 @@ type App struct {
 	View     *ui.Signal[View]
 	agents   *ui.Signal[map[string]Open] // the state of each agent's tabs, by its address
 	last     View                        // the view before (Back)
+	setting  Kind                        // the settings' section that was open last
 	// Task is a task for Messages to show, which sets it back to "".
 	Task *ui.Signal[string]
 	// NewResults is how many results the user hasn't looked at; the feature
@@ -114,7 +115,6 @@ type App struct {
 	StopAgentyard  *ui.Signal[bool]           // system
 	DeleteData     *ui.Signal[bool]           // system: that stop deletes agentyard's data too
 	Shortcuts      *ui.Signal[bool]           // system
-	Settings       *ui.Signal[bool]           // settings: the app's own
 	ImportSettings *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
 	Report         *ui.Signal[*ReportAsk]     // problem: a report of one; ReportProblem sets it
 	Palette        *ui.Signal[bool]           // the shell
@@ -255,7 +255,7 @@ func New(o Options) *App {
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), MoreAgents: ui.NewSignal[*MoreAgents](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), Settings: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.readPrefs()
@@ -307,7 +307,6 @@ func (a *App) PickBackup() {
 		} else if i != nil {
 			a.CloseToast("act:Importing settings")
 			a.question(over, "import", "A backup to import", func() {
-				a.Settings.Set(false) // one dialog at a time
 				a.ImportSettings.Set(i)
 			}, func() {})
 		}

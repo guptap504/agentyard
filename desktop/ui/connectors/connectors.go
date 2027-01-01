@@ -36,7 +36,7 @@ func New(a *app.App) app.Feature {
 	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at)},
 		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
-			out := []app.Command{{ID: "connectors", Group: "agentyard", Title: "Connectors", Words: "services mail gmail github issues sign in mcp tools integrations", Icon: icon.Plug, Run: v.open},
+			out := []app.Command{
 				{ID: "connector-server", Group: "agentyard", Title: "Add an MCP server…", Words: "new connector url remote http oauth sign in", Icon: icon.Globe, Run: func() { v.open(); v.serving.Set(true) }},
 				{ID: "connector-new", Group: "agentyard", Title: "Write a connector…", Words: "new plugin lua script develop", Icon: icon.Plug, Run: func() { v.open(); v.naming.Set(true) }}}
 			for _, x := range v.all.Value.Peek().Plugins {
@@ -50,16 +50,6 @@ func New(a *app.App) app.Feature {
 				return nil
 			}
 			return []kit.MenuItem{{Text: "Connectors", Run: v.open}}
-		},
-		Settings: func() {
-			kit.Section(icon.Plug, "Connectors", whatTheyDo, func() {
-				ui.Row().Style(kit.Row, kit.Wide).Children(func() {
-					kit.Button(kit.Outline, kit.SM, nil, "Connectors…", func() {
-						a.Settings.Set(false)
-						v.open()
-					})
-				})
-			})
 		},
 		Problems: func() (out []app.Note) {
 			for _, x := range v.all.Value.Get().All {

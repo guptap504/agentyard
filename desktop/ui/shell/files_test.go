@@ -90,7 +90,7 @@ func TestGoToAFileTypedAhead(t *testing.T) {
 func TestModal(t *testing.T) {
 	r := uitest.New(t)
 	r.Go("web")
-	for _, act := range []keys.Action{keys.Palette, keys.Agents, keys.GoFile, keys.FindInFiles, keys.Shortcuts, keys.Settings, keys.AddProject} {
+	for _, act := range []keys.Action{keys.Palette, keys.Agents, keys.GoFile, keys.FindInFiles, keys.Shortcuts, keys.AddProject} {
 		if r.App.Modal() {
 			t.Fatalf("before %s", act)
 		}

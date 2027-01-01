@@ -72,7 +72,6 @@ func (b *buggy) feature(a *app.App) app.Feature {
 				kit.TextField(b.text, "Dialog field", "")
 			}}.Show(a.StopAgentyard)
 		},
-		Settings: func() { b.part("settings") },
 		Commands: func() []app.Command {
 			b.peek("commands")
 			return []app.Command{{ID: "buggy", Group: "agentyard", Title: "Buggy command", Run: func() { b.peek("command") }}}
@@ -146,11 +145,6 @@ func TestPartsBreakAlone(t *testing.T) {
 		"tools":  {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
 		"over":   {func(r *Rig) { r.Go("api") }, "The peers view hit a bug"},
 		"foot":   {func(*Rig) {}, "The peers view hit a bug"},
-		"settings": {func(r *Rig) {
-			r.App.Settings.Set(true)
-			r.Settle()
-			r.Scroll(ui.Point{X: 660, Y: 420}, 0, 5000) // the features' own are the last
-		}, "This section hit a bug and stopped."},
 	}
 	for name, p := range places {
 		for _, how := range []string{"binding", "draw", "measure", "later", "after frame", "making"} {
@@ -186,7 +180,6 @@ func TestPartsBreakAlone(t *testing.T) {
 				if how == "draw" {
 					r.Shots("bug-" + name)
 				}
-				r.App.Settings.Set(false)
 				r.App.Palette.Set(true) // the rest works
 				r.Settle()
 				r.Has("Buggy command")

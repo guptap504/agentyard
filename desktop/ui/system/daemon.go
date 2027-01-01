@@ -201,7 +201,7 @@ func (d *daemon) foot() {
 		ui.Text(now).Style(kit.One)
 		ui.Spacer()
 		d.awake()
-	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. The menu at the top right pauses, restarts or stops it.")
+	}).Tooltip("The daemon is the part of agentyard that runs your agents in the background, also while this window is closed. Settings pauses, restarts or stops it.")
 }
 
 // awake is an icon while the app keeps this computer awake. It only says
@@ -293,35 +293,47 @@ func (d *daemon) restartAll() func() {
 
 func (d *daemon) askStop() { d.a.StopAgentyard.Set(true) }
 
-// update is the updates' item: what it does and says follows the updater.
-func (d *daemon) update() kit.MenuItem {
-	text, do := d.a.NextUpdate()
-	return kit.MenuItem{Text: text, Run: do}
-}
-
-// menu is its part of the app's menu, and the app's own settings.
+// menu is its part of the app's menu.
 func (d *daemon) menu() []kit.MenuItem {
 	a := d.a
-	m := a.Snap.Peek()
-	look := []kit.MenuItem{}
-	for _, t := range [][2]string{{"system", "System"}, {"light", "Light"}, {"dark", "Dark"}} {
-		look = append(look, kit.MenuItem{Text: t[1], Checked: a.Theme.Peek() == t[0], Run: func() { a.SetTheme(t[0]) }})
-	}
-	dark := a.TermDark.Peek()
-	look = append(look, kit.MenuItem{}, kit.MenuItem{Text: "Dark terminal in light mode", Checked: dark, Run: func() { a.SetTermDark(!dark) }})
+	settings := a.MenuItem("Settings…", keys.Settings)
+	settings.Checked, settings.Run = a.View.Peek().Kind.Setting(), a.ShowSettings // not Do, which leaves them
 	out := []kit.MenuItem{
-		a.MenuItem("Settings…", keys.Settings), {Text: "Appearance", Items: look}, a.MenuItem("Keyboard shortcuts", keys.Shortcuts), {},
-		d.update(), {Text: "Report a problem…", Run: func() { a.ReportProblem(nil) }}, {},
+		settings, a.MenuItem("Keyboard shortcuts", keys.Shortcuts), {Text: "Report a problem…", Run: func() { a.ReportProblem(nil) }},
 	}
-	if m.Daemon == nil {
-		return append(out, kit.MenuItem{Text: "Start the always-on agents", Run: d.start()})
+	if a.Snap.Peek().Daemon == nil {
+		return out
 	}
-	if paused(m) {
-		out = append(out, kit.MenuItem{Text: "Resume all delivery", Run: d.resumeAll()})
-	} else {
-		out = append(out, kit.MenuItem{Text: "Pause all delivery", Run: d.pause()})
+	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Stop agentyard…", Danger: true, Run: d.askStop})
+}
+
+// background is its section of the settings.
+func (d *daemon) background() {
+	on := func() bool { return d.a.Snap.Get().Daemon != nil }
+	minutes := kit.Minutes()
+	line := func(text, detail, button string, do func()) {
+		ui.Row().Style(kit.Row, kit.Wide, s.Gap(16)).Children(func() {
+			ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
+				ui.Text(text)
+				ui.Text(detail).Style(kit.Small)
+			})
+			kit.Button(kit.Outline, kit.SM, nil, button, do).Style(s.NoShrink(true))
+		})
 	}
-	return append(out, kit.MenuItem{Text: "Restart the daemon (agents keep running)", Run: d.restartAll()}, kit.MenuItem{Text: "Stop agentyard…", Danger: true, Run: d.askStop})
+	kit.Alone("The daemon is the part of agentyard that runs your agents, also while this window is closed.", func() {
+		ui.Text(func() string { minutes(); return upper(daemonLine(d.a.Snap.Get(), time.Now())) + "." }).Style(kit.Small)
+		ui.Show(on, func() {
+			ui.Show(func() bool { return paused(d.a.Snap.Get()) }, func() {
+				line("Delivery is paused", "Messages to agents wait until you resume it.", "Resume all delivery", d.resumeAll())
+			}, func() {
+				line("Pause delivery", "Messages to all agents wait until you resume it. What they're doing goes on.", "Pause all delivery", d.pause())
+			})
+			line("Restart it", "Agents keep running.", "Restart the daemon", d.restartAll())
+			line("Stop it", "All agents on this computer stop too, and the app quits.", "Stop agentyard…", d.askStop)
+		}, func() {
+			line("Start it", "With the agents that are always on.", "Start the always-on agents", d.start())
+		})
+	})
 }
 
 func (d *daemon) commands() []app.Command {

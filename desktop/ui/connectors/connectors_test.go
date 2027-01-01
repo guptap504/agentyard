@@ -451,6 +451,8 @@ func TestTwoAccounts(t *testing.T) {
 	// Removing one leaves the other and the plugin; the plugin takes all.
 	var asked native.Question
 	r.Sys.Answer = func(q native.Question) int { asked = q; return 0 }
+	r.Key(0, ui.KeyEscape) // the sheet over its menu
+	r.Settle()
 	menu(r, "Personal mail", "Remove the account…")
 	r.Until("it's gone", func() bool { return !r.HasText("Personal mail") })
 	r.Called("RemoveConnector gmail")
@@ -458,6 +460,8 @@ func TestTwoAccounts(t *testing.T) {
 	click(r, "Add account for Gmail")
 	r.Click("Add") // Gmail is free again
 	r.Until("a second", func() bool { return strings.Contains(under(r, "Gmail"), "The account Gmail") })
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
 	menu(r, "the connector Gmail", "Remove the connector…")
 	r.Until("all gone", func() bool { return !r.HasText("Work mail") })
 	r.Called("RemovePlugin gmail")

@@ -139,6 +139,9 @@ func (s Status) Text() string {
 		if s.Failed.Check == "" {
 			return fmt.Sprintf("%s didn't start here; %s stays in use", harness.Plain(s.Failed.Version), harness.Plain(s.Version))
 		}
+		if s.Failed.Check == checkPlugin {
+			return fmt.Sprintf("%s can't be used; %s stays in use", harness.Plain(s.Failed.Version), harness.Plain(s.Version))
+		}
 		return fmt.Sprintf("%s didn't pass: %s; %s stays in use", harness.Plain(s.Failed.Version), s.Failed.Check, harness.Plain(s.Version))
 	case Waiting:
 		return s.Note
@@ -553,6 +556,9 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		failed = r.Failed != nil && r.Failed.Version == rel.Version && !q.again && (r.Failed.With == "" || r.Failed.With == m.with(in))
 		_, passed = r.passed(in, rel.Version)
 		kept = r.Kept
+		if r.Failed != nil && r.Failed.Version != rel.Version && !harness.Older(use, rel.Version) {
+			r.Failed = nil // it was taken back: what's in use is the newest again
+		}
 	})
 	wait := func(next time.Duration, note string) {
 		m.change(name, func(r *record) { r.Next, r.Note = now.Add(next), note })

@@ -185,6 +185,12 @@ func TestPluginThatFails(t *testing.T) {
 		}
 		time.Sleep(50 * time.Hour)
 		s.want("1.0.0+1", "")
+		s.put("1", "1.0.0", "") // taken back
+		time.Sleep(25 * time.Hour)
+		s.want("1.0.0+1", "")
+		if p := s.status().Plugin; p.State != Current {
+			t.Errorf("it still says %s: %s", p.State, p.Text())
+		}
 	})
 }
 

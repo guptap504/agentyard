@@ -11,7 +11,7 @@ import (
 // The browser's versions are in the settings: it's only on this computer.
 func TestVersionsInSettings(t *testing.T) {
 	r := uitest.New(t)
-	r.App.Show(app.View{Kind: app.Browsing})
+	r.App.Show(app.View{Kind: app.General})
 	r.Settle()
 	r.Has("browser", "ad blocker", "not installed")
 	r.Hasnt("gVisor", "devcontainer CLI")

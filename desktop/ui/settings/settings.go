@@ -95,6 +95,11 @@ func general(a *app.App) {
 			rec.Label("The launcher's shortcut")
 		})
 	})
+	for _, f := range a.Features {
+		if f.General != nil {
+			a.Part("This section", app.RoomSection, f.General)
+		}
+	}
 	section(a, icon.Terminal, "Command line", "The agentyard command, in your own terminal.", func() {
 		ui.Row().Style(kit.Row, kit.Wide).Children(func() {
 			kit.Button(kit.Outline, kit.SM, nil, "Add agentyard to PATH", func() { addCommand(a) })

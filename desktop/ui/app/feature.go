@@ -63,6 +63,9 @@ type Feature struct {
 	Keys map[keys.Action]func() bool
 	// Sheet adds its keys to the shortcuts sheet.
 	Sheet func() []keys.Group
+	// General adds a section to the settings' first page.
+	General func()
+
 	// Unsaved names the files with changes that aren't saved, by agent;
 	// quitting asks about them (App.MayQuit).
 	Unsaved func() map[string][]string
@@ -164,12 +167,11 @@ var AppViews = []AppView{{Kind: Home, Title: "Home", Key: keys.ViewHome}, {Kind:
 // SettingViews are the sections of the settings. Each is a view of its own,
 // beside a list of them all.
 var SettingViews = []AppView{
-	{General, "General", "", icon.SlidersHorizontal, "appearance theme awake launcher path backup"},
+	{General, "General", "", icon.SlidersHorizontal, "appearance theme awake launcher browser chromium ad blocker path backup"},
 	{CodingAgents, "Coding agents", "", icon.Harness, "harness versions install add update cli model"},
 	{Connectors, "Connectors", "", icon.Plug, "services mail gmail github issues sign in mcp tools integrations"},
 	{Machines, "Machines", "", icon.Machine, "hosts ssh remote smolvm gvisor rex versions"},
 	{Peers, "Peers", "", icon.Peers, "who may message whom links"},
-	{Browsing, "Browser", "", icon.Globe, "chromium version ad blocker ublock"},
 	{Updates, "Updates", "", icon.Update, "version new install"},
 	{Background, "Background process", "", icon.Power, "daemon restart pause delivery stop"},
 }

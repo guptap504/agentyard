@@ -37,7 +37,6 @@ const (
 
 	// The app's own settings, with the four above (SettingViews).
 	General    Kind = "general"
-	Browsing   Kind = "browser" // the browser's versions
 	Updates    Kind = "updates"
 	Background Kind = "background" // the daemon
 )

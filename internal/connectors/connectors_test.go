@@ -583,60 +583,6 @@ func TestGmail(t *testing.T) {
 	}
 }
 
-func TestGitHub(t *testing.T) {
-	var got []string
-	at := service(t, func(w http.ResponseWriter, r *http.Request) {
-		b, _ := io.ReadAll(r.Body)
-		got = append(got, r.Method+" "+r.URL.RequestURI()+" "+string(b))
-		w.Header().Set("Content-Type", "application/json")
-		if r.Header.Get("Authorization") != "Bearer "+secretKey {
-			w.WriteHeader(401)
-			fmt.Fprint(w, `{"message":"Bad credentials"}`)
-			return
-		}
-		issue := `{"number":7,"title":"Crash","state":"open","user":{"login":"ann"},"body":null,"comments":51,"html_url":"https://github.com/o/r/issues/7","repository_url":"https://api.github.com/repos/o/r"}`
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/search"):
-			fmt.Fprintf(w, `{"total_count":1,"items":[%s]}`, issue)
-		case strings.HasSuffix(r.URL.Path, "/comments") && r.Method == "GET":
-			fmt.Fprint(w, `[{"user":null,"created_at":"now","body":"same"}]`)
-		case r.Method == "POST":
-			w.WriteHeader(201)
-			fmt.Fprint(w, `{"number":8,"html_url":"https://github.com/o/r/issues/8"}`)
-		default:
-			fmt.Fprint(w, issue)
-		}
-	})
-	s := shared(t, "github")
-	s.client = to(at)
-	_ = s.SetAccess(idOf(s, "github"), "web", Write)
-	_ = s.SetKey(idOf(s, "github"), "wrong-key")
-	if _, err := use(s, "github", "search", `{"query":"x"}`); err == nil || !strings.Contains(err.Error(), "401") || !strings.Contains(err.Error(), "Bad credentials") {
-		t.Errorf("a wrong key: %v", err)
-	}
-	_ = s.SetKey(idOf(s, "github"), secretKey)
-	got = nil
-	for _, c := range []struct{ tool, in, want string }{
-		{"search", `{"query":"repo:o/r a&b","limit":900}`, `"total":1`},
-		{"read", `{"repo":"o/r","number":7}`, `"text":"same"`},
-		{"create_issue", `{"repo":"o/r","title":"T","text":"x"}`, `"number":8`},
-		{"comment", `{"repo":"o/r","number":7,"text":"hi"}`, `issues/8`},
-	} {
-		if out, err := use(s, "github", c.tool, c.in); err != nil || !strings.Contains(out, c.want) {
-			t.Errorf("%s: %s, %v", c.tool, out, err)
-		}
-	}
-	want := []string{"GET /search/issues?per_page=50&q=repo%3Ao%2Fr+a%26b ", "GET /repos/o/r/issues/7 ", "GET /repos/o/r/issues/7/comments?page=2&per_page=50 ", `POST /repos/o/r/issues {"body":"x","title":"T"}`, `POST /repos/o/r/issues/7/comments {"body":"hi"}`}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("it asked\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-	for _, repo := range []string{"o", "o/r/../../user", "../user", "o/..", "o/r?x=1"} {
-		if _, err := use(s, "github", "read", fmt.Sprintf(`{"repo":%q,"number":1}`, repo)); err == nil || !strings.Contains(err.Error(), "owner/name") {
-			t.Errorf("the repo %s: %v", repo, err)
-		}
-	}
-}
-
 // The script docs/connectors.md starts with is one that works.
 func TestGuide(t *testing.T) {
 	b, err := os.ReadFile("../../docs/connectors.md")

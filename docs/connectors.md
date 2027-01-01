@@ -2,7 +2,7 @@
 
 A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's made of a plugin: one Lua file, and that's what you write. The user makes connectors of it, one for each login they have there, and names them. Your script doesn't know which one it runs for, so it needs nothing for that. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
 
-Those people share are in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), a folder for each, those of one company in a folder together. Two are good to start from: [github.lua](https://github.com/guptap504/agentyard-plugins/blob/main/github/github.lua) (a key) and [gmail.lua](https://github.com/guptap504/agentyard-plugins/blob/main/google/gmail/gmail.lua) (a sign-in in the browser).
+Those people share are in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), a folder for each, those of one company in a folder together. Two are good to start from: [slack.lua](https://github.com/guptap504/agentyard-plugins/blob/main/slack/slack.lua) (a key) and [gmail.lua](https://github.com/guptap504/agentyard-plugins/blob/main/google/gmail/gmail.lua) (a sign-in in the browser).
 
 ## A whole one
 

@@ -50,6 +50,7 @@ func with(a *app.App, c clock) app.Feature {
 			Missing: func() bool { return errors.Is(a.Engine().Ready(), app.ErrNoBrowser) },
 		}},
 		Overlay:  b.dialogs,
+		Settings: b.settings,
 		Asks:     []app.Request{app.Asked(b.asking), app.Asked(b.naming)},
 		Commands: b.commands,
 		Sheet:    b.sheet,

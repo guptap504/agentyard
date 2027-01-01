@@ -9,7 +9,6 @@ package connectors
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -18,10 +17,9 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
-
-const perPage = 10
 
 // left is the shared plugins that aren't here.
 func (v *view) left() []core.Plugin {
@@ -31,28 +29,8 @@ func (v *view) left() []core.Plugin {
 	})
 }
 
-// folderTitle is a folder's name as people read it.
-func folderTitle(name string) string {
-	if name == "" {
-		return ""
-	}
-	return strings.ToUpper(name[:1]) + strings.ReplaceAll(name[1:], "_", " ")
-}
-
-// matches says that each word of what's searched is in one of texts.
-func matches(find string, texts ...string) bool {
-	all := strings.ToLower(strings.Join(texts, "\n"))
-	for w := range strings.FieldsSeq(strings.ToLower(find)) {
-		if !strings.Contains(all, w) {
-			return false
-		}
-	}
-	return true
-}
-
 // entry is a row: a plugin that's here, one that isn't, or a folder of those.
 type entry struct {
-	First  bool
 	Is     int // here, there or folder
 	Here   core.ConnectorPlugin
 	Of     []account // Here's
@@ -89,7 +67,7 @@ func (v *view) folderOf(name string) string {
 func (v *view) installed() (out []entry) {
 	find := v.find.Get()
 	for _, x := range v.all.Value.Get().Plugins {
-		words := []string{x.Name, x.Title, x.About, folderTitle(v.folderOf(x.Name))}
+		words := []string{x.Name, x.Title, x.About, shelf.FolderTitle(v.folderOf(x.Name))}
 		for _, t := range x.Tools {
 			words = append(words, t.Name)
 		}
@@ -100,7 +78,7 @@ func (v *view) installed() (out []entry) {
 				words = append(words, t.Name)
 			}
 		}
-		if matches(find, words...) {
+		if shelf.Matches(find, words...) {
 			out = append(out, e)
 		}
 	}
@@ -117,42 +95,42 @@ func (v *view) installed() (out []entry) {
 	return out
 }
 
-// in is the folder that's open. One that everything was added from is no more.
-func (v *view) in() string {
-	at := v.folder.Get()
-	if v.find.Get() != "" || !slices.ContainsFunc(v.left(), func(p core.Plugin) bool { return p.Folder == at }) {
-		return ""
+// folders are those that what's left is in.
+func (v *view) folders() (out []string) {
+	for _, p := range v.left() {
+		out = append(out, p.Folder)
 	}
-	return at
+	return out
 }
+
+func (v *view) in() string { return shelf.Open(v.folder.Get(), v.find.Get(), v.folders()) }
 
 func (v *view) available() (out []entry) {
 	find, in := v.find.Get(), v.in()
-	folders := map[string]int{}
 	for _, p := range v.left() {
 		if strings.TrimSpace(find) == "" {
 			if p.Folder == in {
 				out = append(out, entry{Is: isThere, There: p})
-			} else if in == "" {
-				folders[p.Folder]++
 			}
 			continue
 		}
-		words := []string{p.Name, p.Title, p.About, folderTitle(p.Folder)}
+		words := []string{p.Name, p.Title, p.About, shelf.FolderTitle(p.Folder)}
 		if p.Connector != nil {
 			for _, t := range p.Connector.Tools {
 				words = append(words, t.Name)
 			}
 		}
-		if matches(find, words...) {
-			out = append(out, entry{Is: isThere, There: p, In: folderTitle(p.Folder)})
+		if shelf.Matches(find, words...) {
+			out = append(out, entry{Is: isThere, There: p, In: shelf.FolderTitle(p.Folder)})
 		}
 	}
-	var first []entry
-	for name, n := range folders {
-		first = append(first, entry{Is: isFolder, Folder: name, Count: n})
+	if in != "" || strings.TrimSpace(find) != "" {
+		return out
 	}
-	slices.SortFunc(first, func(a, b entry) int { return cmp.Compare(a.Folder, b.Folder) })
+	var first []entry
+	for _, f := range shelf.Folders(v.folders()) {
+		first = append(first, entry{Is: isFolder, Folder: f.Name, Count: f.Count})
+	}
 	return append(first, out...)
 }
 
@@ -176,7 +154,7 @@ func (v *view) tabs() {
 	ui.Watch(func() int { // after the one above, which goes to the first page
 		if id := v.goTo.Get(); id != "" {
 			if i := slices.IndexFunc(here.Get(), func(e entry) bool { return slices.ContainsFunc(e.Of, func(a account) bool { return a.ID == id }) }); i >= 0 {
-				return i / perPage
+				return i / shelf.PerPage
 			}
 		}
 		return -1
@@ -202,13 +180,6 @@ func (v *view) tabs() {
 			}
 			return len(there.Get())
 		}, View: page(func() { v.shared(there.Get) })},
-	})
-}
-
-// nothing says that none matches what's searched for.
-func (v *view) nothing(none func() bool) {
-	ui.Show(func() bool { return strings.TrimSpace(v.find.Get()) != "" && none() }, func() {
-		ui.Text(func() string { return "No connector here matches " + strings.TrimSpace(v.find.Get()) + "." }).Style(kit.Muted, s.FontSize(14))
 	})
 }
 
@@ -240,8 +211,8 @@ func (v *view) list(here func() []entry) {
 			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
 		})
 	})
-	v.nothing(func() bool { return !none() && len(here()) == 0 })
-	v.shelf("Installed", here, v.pages[0])
+	shelf.Nothing("connector", v.find, func() bool { return !none() && len(here()) == 0 })
+	shelf.Pages("Installed", true, v.pages[0], here, entry.key, v.entry)
 }
 
 // shared is the plugins people share, in folders.
@@ -267,62 +238,18 @@ func (v *view) shared(there func() []entry) {
 		p := v.plugins.Value.Get()
 		return v.plugins.Ready.Get() && len(p.List) > 0 && len(v.left()) == 0
 	}, func() { ui.Text("All of them are on this computer.").Style(kit.Muted) })
-	v.nothing(func() bool { return len(v.left()) > 0 && len(there()) == 0 })
-	ui.Show(func() bool { return v.in() != "" }, func() {
-		ui.Row().Style(kit.Row, s.Gap(4), s.MinHeight(18)).Children(func() {
-			ui.ButtonBase().Label("Back to all available").Style(s.Radius(4), s.Hover(s.Underline(true))).OnClick(func() { v.folder.Set("") }).Children(func() { ui.Text("Available").Style(kit.Small, s.FontWeight(s.Medium)) })
-			ui.Icon(icon.ChevronRight).Style(kit.I14, kit.Muted)
-			ui.Text(func() string { return folderTitle(v.in()) }).Style(kit.Small, s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
-		})
-	})
-	v.shelf("Available", there, v.pages[1])
+	shelf.Nothing("connector", v.find, func() bool { return len(v.left()) > 0 && len(there()) == 0 })
+	shelf.Within(v.in, func() { v.folder.Set("") })
+	shelf.Pages("Available", false, v.pages[1], there, entry.key, v.entry)
 }
 
-// shelf is a list of them, a page at a time.
-func (v *view) shelf(title string, all func() []entry, page *ui.Signal[int]) {
-	last := func() int { return max(len(all())-1, 0) / perPage }
-	at := func() int { return min(page.Get(), last()) }
-	ui.Show(func() bool { return len(all()) > 0 }, func() {
-		ui.Column().Role(ui.RoleGroup).Label(title).Style(kit.Wide, s.Gap(6)).Children(func() {
-			// One that's here is a box of its own, with its accounts.
-			look := bordered
-			if title == "Installed" {
-				look = s.Gap(12)
-			}
-			ui.Column().Style(kit.Wide, look).Children(func() {
-				ui.For(func() []entry {
-					l, n := all(), at()*perPage
-					if len(l) == 0 {
-						return nil
-					}
-					l = slices.Clone(l[n:min(n+perPage, len(l))])
-					l[0].First = true
-					return l
-				}, entry.key, v.entry)
-			})
-			ui.Show(func() bool { return last() > 0 }, func() {
-				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
-					ui.Text(func() string {
-						n := at() * perPage
-						return fmt.Sprintf("%d–%d of %d", n+1, min(n+perPage, len(all())), len(all()))
-					}).Style(kit.Grow, kit.Small)
-					kit.Button(kit.Outline, kit.XS, nil, "Previous", func() { page.Set(ui.Untrack(at) - 1) }).Label("Previous, " + title).Disabled(func() bool { return at() == 0 })
-					kit.Button(kit.Outline, kit.XS, nil, "Next", func() { page.Set(ui.Untrack(at) + 1) }).Label("Next, " + title).Disabled(func() bool { return at() == last() })
-				})
-			})
-		})
-	})
-}
-
-var line = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
-
-func (v *view) entry(e entry) {
+func (v *view) entry(e entry, first bool) {
 	switch e.Is {
 	case isHere:
 		v.here(e.Here, e.Of)
 	case isThere:
 		x := e.There
-		v.plugin(x.Title, e.First, func() {
+		shelf.Row("The connector", x.Title, first, func() {
 			ui.Text(kit.Visible(x.About)).Style(kit.Small)
 		}, func() {
 			if e.In != "" {
@@ -336,41 +263,14 @@ func (v *view) entry(e entry) {
 			kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { v.look(x.Name) }).Label("Add " + x.Title).Disabled(v.add.Busy)
 		})
 	default:
-		title := folderTitle(e.Folder)
-		b := ui.ButtonBase().Label("The folder "+title).Style(kit.Row, kit.Wide, s.Justify(s.Start), s.NoShrink(true), s.Gap(10), s.Padding(14, 14, 14, 16), s.Hover(s.Background(kit.AccentHalf))).OnClick(func() { v.folder.Set(e.Folder) }).Children(func() {
-			ui.Icon(icon.Folder).Style(kit.I16, kit.Muted)
-			ui.Text(title).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.Grow, kit.One)
-			ui.Text(kit.Plural(e.Count, "connector")).Style(kit.Small)
-			ui.Icon(icon.ChevronRight).Style(kit.I16, kit.Muted)
-		})
-		if !e.First {
-			b.Style(line)
-		}
+		shelf.Folder(e.Folder, kit.Plural(e.Count, "connector"), first, func() { v.folder.Set(e.Folder) })
 	}
-}
-
-// plugin is a row with one: its title and badges, its text, and its buttons.
-func (v *view) plugin(title string, first bool, text, badges, buttons func()) {
-	row := ui.Row().Role(ui.RoleGroup).Label("The connector "+title).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Gap(8), s.Padding(14, 12, 14, 16))
-	if !first {
-		row.Style(line)
-	}
-	row.Children(func() {
-		ui.Column().Style(kit.Grow, s.Gap(2)).Children(func() {
-			ui.Row().Style(kit.Row, s.Gap(8)).Children(func() {
-				ui.Text(kit.Visible(title)).Style(s.FontSize(14), s.FontWeight(s.Medium), kit.One)
-				badges()
-			})
-			text()
-		})
-		buttons()
-	})
 }
 
 // here is a plugin that's on this computer, with its accounts under it.
 func (v *view) here(x core.ConnectorPlugin, accounts []account) {
-	ui.Column().Style(kit.Wide, bordered).Children(func() {
-		v.plugin(x.Title, true, func() {
+	ui.Column().Style(kit.Wide, shelf.Box).Children(func() {
+		shelf.Row("The connector", x.Title, true, func() {
 			if x.Broken != "" {
 				ui.Text(x.Broken).Style(kit.Small)
 				return
@@ -411,7 +311,7 @@ func (v *view) here(x core.ConnectorPlugin, accounts []account) {
 			v.account(a)
 		}
 		if len(accounts) == 0 && x.Broken == "" {
-			ui.Text("It has no account yet, so no agent can use it.").Style(kit.Wide, kit.Small, line, s.Padding(10, 16))
+			ui.Text("It has no account yet, so no agent can use it.").Style(kit.Wide, kit.Small, shelf.Line, s.Padding(10, 16))
 		}
 	})
 }
@@ -420,7 +320,7 @@ func (v *view) here(x core.ConnectorPlugin, accounts []account) {
 // list.
 func (v *view) account(a account) {
 	id := a.ID
-	row := ui.Row().Role(ui.RoleGroup).Label("The account "+a.Called).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 12, 0, 0), s.Gap(4), line, s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
+	row := ui.Row().Role(ui.RoleGroup).Label("The account "+a.Called).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 12, 0, 0), s.Gap(4), shelf.Line, s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
 		if v.at.Get() == id {
 			return s.Background(kit.Accent)
 		}

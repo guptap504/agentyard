@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/versions"
 )
 
 // Harnesses sets up the coding agents the user has.
@@ -22,6 +23,10 @@ func (b *uiBackend) Harnesses(ctx context.Context, p control.HarnessesParams) (c
 	a, err := c.Harnesses(ctx, p)
 	if err != nil && strings.Contains(err.Error(), "unknown method "+control.MethodHarnesses) {
 		err = errors.New(old)
+	}
+	switch p.Action {
+	case control.HarnessesAdd, control.HarnessesRemove, control.HarnessesVersion, control.HarnessesWrite, control.HarnessesRestore:
+		versions.Load(b.env.dir()) // what the app itself goes by
 	}
 	return a, err
 }

@@ -418,13 +418,13 @@ type Listed struct {
 	// version can be chosen, not only those in Choices.
 	Ran bool `json:"ran,omitempty"`
 	Any bool `json:"any,omitempty"`
+	// Wanted is the version that the user chose and that isn't in use yet.
+	Wanted string `json:"wanted,omitempty"`
 	// Own: its script is the user's own. Broken is what's wrong with it.
 	Own    bool   `json:"own,omitempty"`
 	Broken string `json:"broken,omitempty"`
 	// What it is for people who choose.
 	pluginindex.HarnessSummary
-	// Agents are those that are one, which the daemon says.
-	Agents []string `json:"agents,omitempty"`
 }
 
 // Listed are those on the list, in the order new agents are offered them.
@@ -436,6 +436,9 @@ func (m *Manager) Listed() []Listed {
 		r := m.rec(t.Name)
 		busy := func(name string) bool { return m.doing == name || m.asked[name] != nil }
 		x := Listed{Name: t.Name, Label: t.Label, Program: statusOf(t, r, busy(t.Name)), Ran: len(r.Worked) > 0, Any: t.Release != nil}
+		if r.Want != nil {
+			x.Wanted = r.Want.Version
+		}
 		if p, ok := pluginOf(a); ok {
 			pr := m.rec(p.Name)
 			s := statusOf(p, pr, busy(p.Name))

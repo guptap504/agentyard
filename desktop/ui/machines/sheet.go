@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/programs"
 )
 
 // sheet is one machine's details: how it's doing, what its agents can run in,
@@ -92,7 +93,7 @@ func (f *feature) details(h core.Host) {
 					l, _ := f.link(h.Name)
 					return or(l.Version, "older than build stamps")
 				})
-				f.versions(h.Name, m)
+				programs.Show(f.a, h.Name, m, programs.Runs)
 			})
 			forms.Fact("Agents", func() {
 				ui.DynamicOn(func() string { return strings.Join(now().Agents, ",") }, func(string) { f.agents(ui.Untrack(now)) })

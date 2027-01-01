@@ -25,6 +25,7 @@ import (
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/detect"
+	scripts "github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/projectfs"
@@ -88,25 +89,33 @@ type Mesh struct {
 	PluginFolders  map[string]string
 	ServerTools    []connectors.Tool // what each MCP server has, once it's signed in to
 	Tried          *connectors.Tried
-	ResultFiles    map[string][]byte // by "id/version/file"
-	NoResults      map[string]string // why a machine's can't be read
-	NoSchedules    map[string]string // the same
-	Settings       map[string]ui.Settings
-	Subs           map[string]config.SubagentFields // each subagent's own settings
-	NoShellStart   bool                             // the daemon is from before start commands
-	Machines       map[string]ui.Machine            // "" is this one
-	Hosts          []ui.Host
-	HostRemovals   map[string]ui.HostRemoval // what removing a machine would delete
-	Targets        []ui.SSHTarget
-	DaemonLog      string // agentyardd.log, for a report
-	Lines          []ui.LogLine
-	Mac            *macperm.Status
-	SSH            sshagent.Status
-	SetupNeeded    bool
-	Models         []ui.Choice
-	NewVersions    map[string][]versions.Status // what looking for newer harnesses on a machine finds
-	Folders        map[string]ui.Dirs           // by path
-	HostSteps      []progress.Event             // what AddHost reports, before it waits where Hold says
+	// CodingAgents are those the user has, AgentShelf those to add and
+	// AgentFiles the files of the scripts of both, by name. AgentShelfError is
+	// why there may be more.
+	CodingAgents    []versions.Listed
+	AgentShelf      []versions.Shared
+	AgentShelfError string
+	AgentFiles      map[string]map[string][]byte
+	AgentsAway      []control.HarnessAway
+	ResultFiles     map[string][]byte // by "id/version/file"
+	NoResults       map[string]string // why a machine's can't be read
+	NoSchedules     map[string]string // the same
+	Settings        map[string]ui.Settings
+	Subs            map[string]config.SubagentFields // each subagent's own settings
+	NoShellStart    bool                             // the daemon is from before start commands
+	Machines        map[string]ui.Machine            // "" is this one
+	Hosts           []ui.Host
+	HostRemovals    map[string]ui.HostRemoval // what removing a machine would delete
+	Targets         []ui.SSHTarget
+	DaemonLog       string // agentyardd.log, for a report
+	Lines           []ui.LogLine
+	Mac             *macperm.Status
+	SSH             sshagent.Status
+	SetupNeeded     bool
+	Models          []ui.Choice
+	NewVersions     map[string][]versions.Status // what looking for newer harnesses on a machine finds
+	Folders         map[string]ui.Dirs           // by path
+	HostSteps       []progress.Event             // what AddHost reports, before it waits where Hold says
 	// Browser is the version of the browser that's installed ("": none), and
 	// BrowserSteps what InstallBrowser says, before it waits where Hold says.
 	Browser      string
@@ -1747,6 +1756,107 @@ func (f *Fake) AdBlockerInstalled() (dir string, ok bool) {
 		return "/agentyard/runtime/" + setup.AdBlocker + "/" + v, true
 	}
 	return "", false
+}
+
+// Harnesses is as the daemon's, but it gets nothing.
+func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a control.HarnessesAnswer, err error) {
+	see := func(name string, fn func(m *Mesh) error) error {
+		if err := f.begin(ctx, name); err != nil {
+			return err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return fn(f.Mesh)
+	}
+	// one changes the one that's named.
+	one := func(fn func(*Mesh, *versions.Listed)) func(*Mesh) error {
+		return func(m *Mesh) error {
+			m.CodingAgents = slices.Clone(m.CodingAgents)
+			i := slices.IndexFunc(m.CodingAgents, func(x versions.Listed) bool { return x.Name == p.Name })
+			if i < 0 {
+				return fmt.Errorf("there's no coding agent %q here", p.Name)
+			}
+			fn(m, &m.CodingAgents[i])
+			return nil
+		}
+	}
+	on := func(m *Mesh, x versions.Shared) {
+		now := time.Now()
+		m.CodingAgents = append(slices.Clone(m.CodingAgents), versions.Listed{Name: x.Name, Label: x.Title, About: x.About, Any: true, HarnessSummary: *x.Harness,
+			Program: versions.Status{Harness: x.Name, Label: x.Title, Version: "1.0.0", State: versions.Current, Looked: now, Choices: []string{"1.0.0"}}})
+		m.AgentShelf = slices.DeleteFunc(slices.Clone(m.AgentShelf), func(y versions.Shared) bool { return y.Name == x.Name })
+	}
+	switch p.Action {
+	case control.HarnessesList:
+		return a, see("CodingAgents", func(m *Mesh) error { a.Installed = slices.Clone(m.CodingAgents); return nil })
+	case control.HarnessesAway:
+		return a, see("CodingAgentsAway", func(m *Mesh) error { a.Away = slices.Clone(m.AgentsAway); return nil })
+	case control.HarnessesLibrary:
+		look := func(m *Mesh) error {
+			a.Library = &versions.Library{From: scripts.Repo, List: slices.Clone(m.AgentShelf), Error: m.AgentShelfError}
+			return nil
+		}
+		if p.Now {
+			return a, f.do(ctx, "LookAtAgentShelf", "", look)
+		}
+		return a, see("AgentShelf", look)
+	case control.HarnessesAdd:
+		return a, f.do(ctx, "AddCodingAgent", p.Name, func(m *Mesh) error {
+			i := slices.IndexFunc(m.AgentShelf, func(x versions.Shared) bool { return x.Name == p.Name })
+			if i < 0 {
+				return fmt.Errorf("nobody shares a coding agent %q", p.Name)
+			}
+			on(m, m.AgentShelf[i])
+			return nil
+		})
+	case control.HarnessesRemove:
+		return a, f.do(ctx, "RemoveCodingAgent", p.Name, func(m *Mesh) error {
+			m.CodingAgents = slices.DeleteFunc(slices.Clone(m.CodingAgents), func(x versions.Listed) bool { return x.Name == p.Name })
+			return nil
+		})
+	case control.HarnessesVersion:
+		return a, f.do(ctx, "SetCodingAgent", strings.TrimSpace(p.Name+" "+p.Version), one(func(_ *Mesh, x *versions.Listed) {
+			v := &x.Program
+			v.Kept, v.State, v.Newest, v.Failed = p.Version != "", versions.Current, "", nil
+			if v.Version = cmp.Or(p.Version, v.Choices[0]); !slices.Contains(v.Choices, v.Version) {
+				v.Choices = append(slices.Clone(v.Choices), v.Version)
+			}
+		}))
+	case control.HarnessesLook:
+		return a, f.do(ctx, "LookForCodingAgents", "", nil)
+	case control.HarnessesReview:
+		return a, see("CheckCodingAgent", func(m *Mesh) error {
+			a.Review = &control.HarnessReview{Replaces: slices.ContainsFunc(m.CodingAgents, func(x versions.Listed) bool { return x.Name == p.Name })}
+			a.Review.Name, a.Review.Title = p.Name, p.Name
+			x, err := scripts.Made(p.Name, p.Files, func(int) string { return "1" })
+			if err != nil {
+				a.Review.Problem = err.Error()
+				return nil
+			}
+			a.Review.Plugin = scripts.Entry(x)
+			return nil
+		})
+	case control.HarnessesFiles:
+		return a, see("CodingAgentFiles", func(m *Mesh) error { a.Files = maps.Clone(m.AgentFiles[p.Name]); return nil })
+	case control.HarnessesWrite:
+		return a, f.do(ctx, "SaveCodingAgent", p.Name+" "+strings.Join(slices.Sorted(maps.Keys(p.Files)), " "), func(m *Mesh) error {
+			x, err := scripts.Made(p.Name, p.Files, func(int) string { return "1" })
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(m.CodingAgents, func(x versions.Listed) bool { return x.Name == p.Name }) {
+				on(m, versions.Shared{Plugin: scripts.Entry(x)})
+			}
+			if m.AgentFiles = maps.Clone(m.AgentFiles); m.AgentFiles == nil {
+				m.AgentFiles = map[string]map[string][]byte{}
+			}
+			m.AgentFiles[p.Name] = p.Files
+			return one(func(_ *Mesh, x *versions.Listed) { x.Own, x.Broken = true, "" })(m)
+		})
+	case control.HarnessesRestore:
+		return a, f.do(ctx, "RestoreCodingAgent", p.Name, one(func(_ *Mesh, x *versions.Listed) { x.Own = false }))
+	}
+	return a, fmt.Errorf("unknown harnesses action %q", p.Action)
 }
 
 // CheckVersions finds NewVersions[host], if a test has any.

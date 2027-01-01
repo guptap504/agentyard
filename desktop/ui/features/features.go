@@ -12,6 +12,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/changes"
 	"github.com/guptap504/agentyard/desktop/ui/connectors"
 	"github.com/guptap504/agentyard/desktop/ui/editor"
+	"github.com/guptap504/agentyard/desktop/ui/harnesses"
 	"github.com/guptap504/agentyard/desktop/ui/home"
 	"github.com/guptap504/agentyard/desktop/ui/launcher"
 	"github.com/guptap504/agentyard/desktop/ui/machines"
@@ -42,6 +43,7 @@ func All(a *app.App) []app.Feature {
 		home.New(a),
 		system.New(a),
 		settings.New(a),
+		harnesses.New(a),
 		connectors.New(a),
 		problem.New(a),
 		launcher.New(a),

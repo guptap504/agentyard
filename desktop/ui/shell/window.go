@@ -261,7 +261,7 @@ func (h *Host) menu() *mygo.Menu {
 			item("Go to Agent…", keys.Agents), item("Find a File…", keys.GoFile), item("Find in Files…", keys.FindInFiles), item("Commands…", keys.Palette), item("Next Agent Needing You", keys.Attention), item("Messages in the Corner", keys.Notices), item("Keyboard to the Sidebar and Header", keys.Controls), sep(),
 			item("Next Agent", keys.NextAgent), item("Previous Agent", keys.PrevAgent), item("Next Window", keys.NextWindow), item("Previous Window", keys.PrevWindow), item("Back", keys.Back), sep(),
 			item("New Shell", keys.NewShell), item("Close Tab", keys.CloseWindow), item("Find", keys.Find), item("Add an Agent…", keys.AddProject), sep(),
-			item("Home", keys.ViewHome), item("Results", keys.ViewResults), item("Messages", keys.ViewMessages), view("Scheduled", app.Scheduled), view("Activity", app.Activity), view("Peers", app.Peers), view("Machines", app.Machines), view("Connectors", app.Connectors)}},
+			item("Home", keys.ViewHome), item("Results", keys.ViewResults), item("Messages", keys.ViewMessages), view("Scheduled", app.Scheduled), view("Activity", app.Activity), view("Peers", app.Peers), view("Machines", app.Machines), view("Coding Agents", app.CodingAgents), view("Connectors", app.Connectors)}},
 		window,
 		helpMenu(mac, help),
 	})

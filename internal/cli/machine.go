@@ -101,7 +101,13 @@ func (b *uiBackend) Machine(ctx context.Context, host string) (ui.Machine, error
 			}
 		}
 	}
+	m.Logins = offered(m.Logins)
 	return m, nil
+}
+
+// offered leaves out the logins of coding agents that the user doesn't have.
+func offered(all []ui.Login) []ui.Login {
+	return slices.DeleteFunc(all, func(l ui.Login) bool { return harness.Shelved(l.Harness) })
 }
 
 // otherLogins are the daemon's answers for the harnesses besides the
@@ -301,6 +307,7 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	for i := range m.Logins {
 		standIn(&m.Logins[i], host, m.ForwardFrom, mi)
 	}
+	m.Logins = offered(m.Logins)
 	return m, nil
 }
 

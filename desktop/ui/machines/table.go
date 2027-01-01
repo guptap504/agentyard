@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/programs"
 )
 
 // column is one of the list's. It shows where the list is at least from wide:
@@ -265,7 +266,7 @@ func (f *feature) issue(h core.Host, m *forms.Machine) (s.Color, string) {
 	if h.Name == "" {
 		all = f.a.Snap.Get().Versions
 	}
-	if line, bad := versionsLine(all, false); bad {
+	if line, bad := programs.Line(programs.Of(programs.Runs, all), false); bad {
 		return kit.Amber, line
 	}
 	return muted, stronger(v)

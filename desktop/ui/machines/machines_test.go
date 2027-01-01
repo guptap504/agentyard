@@ -403,25 +403,29 @@ func TestSheetLentByAnother(t *testing.T) {
 	r.Called("ForwardLogin devbox true")
 }
 
-// Each machine's coding agents: their version, whether it's the newest that
-// works there, and a look for newer ones now.
+// What each machine runs agents with: its version, whether it's the newest that
+// works there, and a look for newer ones now. Coding agents aren't in it, nor is
+// the browser.
 func TestVersions(t *testing.T) {
 	r := rig(t)
-	all := core.HarnessChoices()
+	first := versions.Status{Harness: "smolvm", Label: "smolvm"}
 	// A line each at first, with what's wrong if anything is.
 	details(r, "")
 	r.Hasnt("Newest that works", "Check now")
-	r.Has("0.9.2 waits: this computer's battery is low")
+	r.Has("1.0.2 waits: this computer's battery is low")
 	r.Shots("machines-versions-closed")
 	r.Click("Versions on " + forms.Here())
-	r.Has("Check now", "up to date", "0.9.2 waits: this computer's battery is low")
+	r.Has("Check now", "up to date", "1.0.2 waits: this computer's battery is low")
 	details(r, "devbox")
 	r.Has("didn't pass")
 	r.Click("Versions on devbox")
-	r.Has(all[0].Label, "Newest that works", "3.1.4",
-		"3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use")
+	r.Has(first.Label, "Newest that works", "1.45.4",
+		"1.46.0 didn't pass: it starts a microVM; 1.45.4 stays in use")
+	for _, h := range core.HarnessChoices() {
+		r.Hasnt(h.Label + "'s version on devbox")
+	}
 	r.Shots("machines-versions")
-	newer := []versions.Status{{Harness: all[0].ID, Label: all[0].Label, Version: "3.2.1", State: versions.Current, Looked: time.Now()}}
+	newer := []versions.Status{{Harness: first.Harness, Label: first.Label, Version: "1.46.1", State: versions.Current, Looked: time.Now()}}
 	r.Daemon.Update(func(m *coretest.Mesh) { m.NewVersions = map[string][]versions.Status{"devbox": newer, "": newer} })
 	release := r.Daemon.Hold("CheckVersions")
 	_ = r.Tester.Click("Look for newer versions on devbox")
@@ -436,7 +440,7 @@ func TestVersions(t *testing.T) {
 	release()
 	r.Settle()
 	r.Called("CheckVersions devbox")
-	r.Has(all[0].Label + " 3.2.1")
+	r.Has(first.Label + " 1.46.1")
 	r.Hasnt("didn't pass", "checking")
 	details(r, "")
 	r.Click("Versions on " + forms.Here())
@@ -446,35 +450,35 @@ func TestVersions(t *testing.T) {
 	r.Daemon.Fail("CheckVersions", nil)
 	r.Click("Look for newer versions on " + forms.Here())
 	r.Settle()
-	r.Hasnt("3.1.4", "can't look for newer versions")
+	r.Hasnt("1.45.4", "can't look for newer versions")
 
 	// One to stay on, and back; a refusal leaves the menu as it was.
 	r = rig(t)
 	details(r, "")
 	r.Click("Versions on " + forms.Here())
-	menu := all[0].Label + "'s version on " + forms.Here()
+	menu := first.Label + "'s version on " + forms.Here()
 	r.Click(menu)
 	r.Has("the one in use now")
 	r.Shots("machines-versions-menu")
-	r.Click("Stay on 3.1.2")
-	r.Called("UseVersion " + all[0].ID + " 3.1.2")
-	r.Has("Stay on 3.1.2", "you keep it at this version")
+	r.Click("Stay on 1.45.1")
+	r.Called("UseVersion " + first.Harness + " 1.45.1")
+	r.Has("Stay on 1.45.1", "you keep it at this version")
 	r.Shots("machines-versions-kept")
 	r.Daemon.Fail("UseVersion", errors.New("it hasn't passed its checks"))
 	r.Click(menu)
-	r.Click("Stay on 3.1.4")
-	r.Has("Stay on 3.1.2", "it hasn't passed its checks")
-	r.Hasnt("Stay on 3.1.4")
+	r.Click("Stay on 1.45.4")
+	r.Has("Stay on 1.45.1", "it hasn't passed its checks")
+	r.Hasnt("Stay on 1.45.4")
 	r.Daemon.Fail("UseVersion", nil)
 	r.Click(menu)
 	r.Click("Newest that works")
-	r.Has("Newest that works", "3.1.4")
+	r.Has("Newest that works", "1.45.4")
 	r.Hasnt("you keep it at this version")
 	details(r, "devbox")
 	r.Click("Versions on devbox")
-	r.Click(all[0].Label + "'s version on devbox")
-	r.Click("Stay on 3.1.2")
-	r.Called("UseVersion devbox " + all[0].ID + " 3.1.2")
+	r.Click(first.Label + "'s version on devbox")
+	r.Click("Stay on 1.45.1")
+	r.Called("UseVersion devbox " + first.Harness + " 1.45.1")
 
 	// An agentyard that's too old to say, or a machine without agents.
 	r = rig(t, func(m *coretest.Mesh) {
@@ -495,26 +499,26 @@ func TestVersions(t *testing.T) {
 // user's choice before an agent needs it, and removed again.
 func TestInstallAhead(t *testing.T) {
 	r := rig(t)
-	all := core.HarnessChoices()
-	absent, had := all[2], all[3]
+	absent := versions.Status{Harness: "gvisor", Label: "gVisor"}
 	here := func() []versions.Status { return r.App.Snap.Peek().Versions }
 	details(r, "")
 	r.Click("Versions on " + forms.Here())
-	r.Has("Not used by an agent here", "not installed", "installed", "devcontainer CLI")
+	r.Has("Not used here", "not installed", "installed", "devcontainer CLI")
+	r.Hasnt("browser", "ad blocker")
 	r.Shots("machines-available")
-	if r.Tester.Click("Install devcontainer CLI on "+forms.Here()) == nil || r.Tester.Click("Remove "+absent.Label+" from "+forms.Here()) == nil || r.Tester.Click("Remove "+all[0].Label+" from "+forms.Here()) == nil {
+	if r.Tester.Click("Install devcontainer CLI on "+forms.Here()) == nil || r.Tester.Click("Remove "+absent.Label+" from "+forms.Here()) == nil || r.Tester.Click("Remove smolvm from "+forms.Here()) == nil {
 		t.Error("what setup put there can be installed, or what isn't there or is used removed")
 	}
 
 	// It fails, and works with the version that's chosen.
 	r.Daemon.Fail("InstallVersion", errors.New("the network is away"))
 	r.Click("Install " + absent.Label + " on " + forms.Here())
-	r.Called("InstallVersion " + absent.ID)
+	r.Called("InstallVersion " + absent.Harness)
 	r.Has("the network is away", "not installed")
 	r.Shots("machines-available-failed")
 	r.Daemon.Fail("InstallVersion", nil)
 	r.Click(absent.Label + "'s version on " + forms.Here())
-	r.Click("Stay on 1.8.0")
+	r.Click("Stay on 20261201.0")
 	release := r.Daemon.Hold("InstallVersion")
 	_ = r.Tester.Click("Install " + absent.Label + " on " + forms.Here())
 	r.Daemon.Update(func(m *coretest.Mesh) {
@@ -529,13 +533,13 @@ func TestInstallAhead(t *testing.T) {
 	}
 	r.Has("downloading it: 12.0 MB of 80.0 MB")
 	r.Shots("machines-available-installing")
-	if !r.Off("Install "+absent.Label+" on "+forms.Here()) || r.Off("Install smolvm on "+forms.Here()) {
-		t.Error("the button pressed isn't the one that's busy")
+	if !r.Off("Install "+absent.Label+" on "+forms.Here()) {
+		t.Error("the button pressed isn't busy")
 	}
 	release()
 	r.Settle()
-	r.Called("InstallVersion " + absent.ID + " 1.8.0")
-	if !slices.ContainsFunc(here(), func(v versions.Status) bool { return v.Harness == absent.ID && v.Kept }) {
+	r.Called("InstallVersion " + absent.Harness + " 20261201.0")
+	if !slices.ContainsFunc(here(), func(v versions.Status) bool { return v.Harness == absent.Harness && v.Kept }) {
 		t.Errorf("installed: %+v", here())
 	}
 	r.Has("you keep it at this version")
@@ -544,16 +548,14 @@ func TestInstallAhead(t *testing.T) {
 	// Another version of one that no agent uses is installed when chosen.
 	r.Click(absent.Label + "'s version on " + forms.Here())
 	r.Click("Newest that works")
-	r.Called("InstallVersion " + absent.ID)
+	r.Called("InstallVersion " + absent.Harness)
 	r.Daemon.Fail("RemoveVersion", errors.New("an agent uses it"))
 	r.Click("Remove " + absent.Label + " from " + forms.Here())
 	r.Has("an agent uses it")
 	r.Daemon.Fail("RemoveVersion", nil)
 	r.Click("Remove " + absent.Label + " from " + forms.Here())
-	r.Called("RemoveVersion " + absent.ID)
+	r.Called("RemoveVersion " + absent.Harness)
 	r.Has("Install " + absent.Label)
-	r.Click("Keep ready " + had.Label + " on " + forms.Here())
-	r.Called("InstallVersion " + had.ID)
 
 	// Another machine's, one with no agents.
 	r = rig(t, func(m *coretest.Mesh) {
@@ -564,6 +566,6 @@ func TestInstallAhead(t *testing.T) {
 	details(r, "devbox")
 	r.Has("nothing in use yet")
 	r.Click("Versions on devbox")
-	r.Click("Install smolvm on devbox")
-	r.Called("InstallVersion devbox smolvm")
+	r.Click("Install gVisor on devbox")
+	r.Called("InstallVersion devbox gvisor")
 }

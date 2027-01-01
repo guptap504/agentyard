@@ -436,8 +436,6 @@ func (v *view) look(name string) {
 	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin(name); return err }, func() { v.ask(x) })
 }
 
-var bordered = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip), s.NoShrink(true))
-
 // of follows a part of the connector id.
 func of[T comparable](v *view, id string, get func(core.Connector) T) func() T {
 	m := ui.NewMemo(func() (zero T) {

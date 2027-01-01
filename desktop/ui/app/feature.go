@@ -159,7 +159,7 @@ type AppView struct {
 
 // AppViews are they.
 var AppViews = []AppView{{Home, "Home", keys.ViewHome}, {Results, "Results", keys.ViewResults}, {Messages, "Messages", keys.ViewMessages}, {Scheduled, "Scheduled", ""}, {Activity, "Activity", ""},
-	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {Connectors, "Connectors", ""}}
+	{Peers, "Peers", ""}, {Machines, "Machines", ""}, {CodingAgents, "Coding agents", ""}, {Connectors, "Connectors", ""}}
 
 // MenuItem is a menu's item of an app shortcut, which it shows.
 func (a *App) MenuItem(text string, act keys.Action) kit.MenuItem {

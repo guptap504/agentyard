@@ -6,11 +6,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
@@ -31,6 +31,8 @@ const (
 	Machines  Kind = "machines"
 	// Connectors are the services agents use, and their editor.
 	Connectors Kind = "connectors"
+	// CodingAgents are what agents can be, and the editor of their scripts.
+	CodingAgents Kind = "coding-agents"
 )
 
 // View is what's on screen: a view, and with Kind Agent, whose.
@@ -958,20 +960,10 @@ func Groups(s core.Snapshot) []Group {
 	return out
 }
 
-// harnessNames are the harnesses' own names (their labels) by the name in
-// mesh.yaml.
-var harnessNames = sync.OnceValue(func() map[string]string {
-	out := map[string]string{}
-	for _, h := range core.HarnessChoices() {
-		out[h.ID] = h.Label
-	}
-	return out
-})
-
 // HarnessName is a harness as people know it.
 func HarnessName(name string) string {
-	if l := harnessNames()[name]; l != "" {
-		return l
+	if a, ok := harness.Get(name); ok {
+		return a.Info().Label
 	}
 	return name
 }

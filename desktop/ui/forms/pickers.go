@@ -1,6 +1,7 @@
 package forms
 
 import (
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -9,6 +10,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // IsolationIcon is an isolation level's icon.
@@ -530,9 +532,37 @@ func (f *Form) harness() {
 		if !f.Machine.Loaded() {
 			return ""
 		}
+		if f.comes(f.Harness.Get()) {
+			return ""
+		}
 		return CantRun(f.Machine.Get(), f.Harness.Get(), f.Isolation.Get())
 	}}.Show(func() {
-		kit.Select(f.Harness, "Agent", func() []kit.Option {
+		pick := ui.NewSignal(f.Harness.Peek())
+		ui.Watch(f.Harness.Get, func(now, _ string) { pick.Set(now) })
+		ui.Watch(pick.Get, func(now, _ string) {
+			if now != more {
+				f.Harness.Set(now)
+				return
+			}
+			f.a.Post(func() { pick.Set(f.Harness.Peek()) })
+			f.a.MoreAgents.Set(&app.MoreAgents{Then: func(name string) {
+				f.Harness.Set(name)
+				f.Machine.Reload()
+			}})
+		})
+		// Agents that say nothing are agentyard's default. Where the user
+		// doesn't have that, a new one says what it is.
+		ui.Watch(func() string {
+			if f.agent.Get() != "" || f.main != nil || !f.Machine.Loaded() || !harness.Shelved(f.Machine.Get().DefaultHarness) {
+				return ""
+			}
+			return SignedIn(f.Machine.Get())
+		}, func(h, _ string) {
+			if h != "" && f.Harness.Peek() == "" {
+				f.Suggest(h)
+			}
+		})
+		kit.Select(pick, "Agent", func() []kit.Option {
 			m := f.Machine.Get()
 			says := "the project or your defaults say"
 			if f.folderless {
@@ -541,6 +571,8 @@ func (f *Form) harness() {
 			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless " + says + " otherwise", Icon: icon.Sparkles}}
 			if f.main != nil {
 				out[0].Label, out[0].Detail = "The same as "+f.main.Address, HarnessName(m, f.main.Harness)
+			} else if harness.Shelved(m.DefaultHarness) && f.Harness.Get() != "" {
+				out = nil
 			}
 			for _, h := range m.Harnesses {
 				o := kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness}
@@ -549,9 +581,25 @@ func (f *Form) harness() {
 				}
 				out = append(out, o)
 			}
-			return out
+			for _, h := range core.HarnessChoices() {
+				if f.comes(h.ID) {
+					out = append(out, kit.Option{Value: h.ID, Label: h.Label, Detail: h.Detail, Icon: icon.Harness})
+				}
+			}
+			return append(out, kit.Option{Value: more, Label: "More coding agents…", Detail: "add one that isn't here", Icon: icon.Plus})
 		})
 	})
+}
+
+// more is the choice that opens those to add.
+const more = "\x00more"
+
+// comes says that the user has the coding agent name, and that the machine,
+// another one, gets it with the first agent there that is one.
+func (f *Form) comes(name string) bool {
+	m := f.Machine.Get()
+	is := func(h core.Choice) bool { return h.ID == name }
+	return m.Host != "" && name != "" && !slices.ContainsFunc(m.Harnesses, is) && slices.ContainsFunc(core.HarnessChoices(), is)
 }
 
 // model takes any ID. Its harness says which it may use only when told to:

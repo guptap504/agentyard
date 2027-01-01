@@ -1,4 +1,7 @@
-package machines
+// Package programs is the versions of the programs agentyard looks after on a
+// machine, but for the coding agents, which have a page of their own: what
+// runs its agents, in Machines, and the browser, in the settings.
+package programs
 
 import (
 	"slices"
@@ -11,28 +14,44 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
-	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-// versions are the coding agents, and the smolvm, that the machine host's
-// ("" this one) agents run: in a line how they are, which opens to which
-// version each has, whether that's the newest, and a button that looks for
-// newer ones now. A menu keeps agents on one version, or lets them
-// follow the newest. Below them is what else the machine can have, to
-// install before an agent needs it. Nothing for a machine whose agentyard is
-// too old to say.
-func (f *feature) versions(host string, m *forms.Machine) {
+// Runs says whether name is a program that agents are run with, and Browses
+// whether it's of the browser pane.
+func Runs(name string) bool {
+	return name == setup.Smolvm || name == setup.Rex || name == spec.GVisorTool || name == setup.Devcontainer
+}
+
+func Browses(name string) bool { return name == setup.Browser || name == setup.AdBlocker }
+
+// Of are those of all that is says.
+func Of(is func(name string) bool, all []versions.Status) []versions.Status {
+	return slices.DeleteFunc(slices.Clone(all), func(v versions.Status) bool { return !is(v.Harness) })
+}
+
+type list struct{ a *app.App }
+
+// Show is the programs that is says of the machine host ("" this one): in a
+// line how they are, which opens to which version each has, whether that's the
+// newest, and a button that looks for newer ones now. A menu stays on one
+// version, or follows the newest. Below them is what else the machine can
+// have, to install before it's needed. Nothing for a machine whose agentyard
+// is too old to say.
+func Show(a *app.App, host string, m *forms.Machine, is func(name string) bool) {
+	f := &list{a}
 	call := f.a.NewCall()
 	all := func() []versions.Status {
 		if host == "" {
-			return f.a.Snap.Get().Versions
+			return Of(is, f.a.Snap.Get().Versions)
 		}
-		return m.Get().Versions
+		return Of(is, m.Get().Versions)
 	}
 	more := func() []versions.Status { // m may have been read before an agent got one of them
 		used := all()
-		return slices.DeleteFunc(slices.Clone(m.Get().Available), func(v versions.Status) bool {
+		return slices.DeleteFunc(Of(is, m.Get().Available), func(v versions.Status) bool {
 			return slices.ContainsFunc(used, func(u versions.Status) bool { return u.Harness == v.Harness })
 		})
 	}
@@ -47,12 +66,12 @@ func (f *feature) versions(host string, m *forms.Machine) {
 						return v.Label + ": " + j.text(v)
 					}
 				}
-				t, _ := versionsLine(all(), call.Busy.Get())
+				t, _ := Line(all(), call.Busy.Get())
 				return t
 			}
 			co.Trigger.Label("Versions on "+where(host)).Style(kit.Row, s.Gap(6), s.MaxWidth(s.Percent(100)), s.Radius(6), s.AlignSelf(s.Start), s.Hover(s.Underline(true))).Children(func() {
 				ui.Text(line).Role(ui.RoleStatus).Style(kit.One, s.Dynamic(func() s.Attr {
-					if _, bad := versionsLine(all(), call.Busy.Get()); bad {
+					if _, bad := Line(all(), call.Busy.Get()); bad {
 						return s.TextColor(kit.Amber)
 					}
 					return s.Of()
@@ -76,16 +95,10 @@ func where(host string) string {
 	return host
 }
 
-// versionsLine says how they all are in a line: what's wrong before what's waiting,
+// Line says how all are in a line: what's wrong before what's waiting,
 // and that before all being well.
-func versionsLine(all []versions.Status, busy bool) (text string, bad bool) {
+func Line(all []versions.Status, busy bool) (text string, bad bool) {
 	var refused, waiting, unseen []versions.Status
-	programs := len(all)
-	for _, v := range all { // what's wrong with a plugin is said as its own
-		if v.Plugin != nil {
-			all = append(all[:len(all):len(all)], *v.Plugin)
-		}
-	}
 	for _, v := range all {
 		switch {
 		case v.State == versions.Checking:
@@ -114,20 +127,20 @@ func versionsLine(all []versions.Status, busy bool) (text string, bad bool) {
 	case len(unseen) > 0:
 		return say(unseen, "not looked at yet"), false
 	}
-	if programs == 0 {
+	if len(all) == 0 {
 		return "nothing in use yet", false
 	}
-	return kit.Plural(programs, "program") + ", up to date", false
+	return kit.Plural(len(all), "program") + ", up to date", false
 }
 
-func (f *feature) versionList(host string, m *forms.Machine, all func() []versions.Status, call *app.Call, jobs *installs) {
+func (f *list) versionList(host string, m *forms.Machine, all func() []versions.Status, call *app.Call, jobs *installs) {
 	ui.For(all, func(v versions.Status) string {
-		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable) + pluginKey(v)
+		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable)
 	}, func(v versions.Status) {
 		job := jobs.get(v)
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
 			if len(v.Choices) == 0 { // an agentyard that can't keep one
-				ui.Text(v.Label + " " + harness.Plain(v.Version))
+				ui.Text(v.Label + " " + v.Version)
 			} else {
 				ui.Text(v.Label).Style(s.Width(110), s.Margin(7, 0, 0, 0))
 				f.version(host, v, m, job)
@@ -153,55 +166,11 @@ func (f *feature) versionList(host string, m *forms.Machine, all func() []versio
 			}
 			kit.ErrorBox(job.call.Err.Get)
 		})
-		f.plugin(host, v.Plugin, m, call, jobs)
 	})
 	ui.Show(func() bool { return len(all()) > 0 }, func() { f.checkNow(host, m, call) })
 }
 
-func pluginKey(v versions.Status) string {
-	if v.Plugin == nil {
-		return ""
-	}
-	return "\x00" + v.Plugin.Version + v.Plugin.Text() + strings.Join(v.Plugin.Choices, " ")
-}
-
-// plugin is the line below a coding agent that says which plugin agentyard
-// runs it with. Its menu is there once there's something to choose.
-func (f *feature) plugin(host string, p *versions.Status, m *forms.Machine, call *app.Call, jobs *installs) {
-	if p == nil {
-		return
-	}
-	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
-		top := float32(0)
-		if len(p.Choices) > 1 || p.Kept {
-			top = 7 // beside the menu's text
-			l := ui.Text("its plugin").Style(kit.Muted, s.Width(110), s.Margin(top, 0, 0, 0))
-			kit.Tip(l, pluginTip, "")
-			f.version(host, *p, m, jobs.get(*p))
-		}
-		ui.Dynamic(func() {
-			text, look := p.Text(), kit.Muted
-			if top == 0 {
-				text = "its plugin: " + harness.Plain(p.Version) + ", " + text
-			}
-			switch {
-			case call.Busy.Get() && p.State != versions.Checking:
-				text = "checking its plugin"
-			case p.State == versions.Refused:
-				look = s.TextColor(kit.Amber)
-			}
-			tip := pluginTip
-			if p.State == versions.Refused && p.Failed.Why != "" {
-				tip = p.Failed.Why
-			}
-			kit.Tip(ui.Text(text).Role(ui.RoleStatus).Style(look, kit.Grow, s.MinWidth(160), s.Margin(top, 0, 0, 0), s.MaxLines(4)).Selectable(), tip, "")
-		})
-	})
-}
-
-const pluginTip = "The part of agentyard that starts this coding agent and talks with it. It's kept up to date like the agent itself: a newer one is tried here first, and agents get it at their next start."
-
-func (f *feature) checkNow(host string, m *forms.Machine, call *app.Call) {
+func (f *list) checkNow(host string, m *forms.Machine, call *app.Call) {
 	b := kit.BusyButton(kit.Outline, kit.XS, icon.Update, "Check now", call.Busy, func() {
 		call.Run(func() error { _, err := f.a.Core.CheckVersions(host); return err }, func() { m.Reload() })
 	})
@@ -211,9 +180,9 @@ func (f *feature) checkNow(host string, m *forms.Machine, call *app.Call) {
 }
 
 // moreList is what else the machine can have.
-func (f *feature) moreList(host string, m *forms.Machine, more func() []versions.Status, jobs *installs) {
+func (f *list) moreList(host string, m *forms.Machine, more func() []versions.Status, jobs *installs) {
 	ui.Show(func() bool { return len(more()) > 0 }, func() {
-		ui.Text("Not used by an agent here").Style(kit.Small, s.Margin(8, 0, 0, 0))
+		ui.Text("Not used here").Style(kit.Small, s.Margin(8, 0, 0, 0))
 	})
 	ui.For(more, func(v versions.Status) string {
 		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ")
@@ -229,7 +198,7 @@ func (f *feature) moreList(host string, m *forms.Machine, more func() []versions
 					kit.Select(job.pick, v.Label+"'s version on "+where(host), func() []kit.Option {
 						out := []kit.Option{{Label: "Newest that works"}}
 						for _, c := range v.Choices {
-							out = append(out, kit.Option{Value: c, Label: "Stay on " + harness.Plain(c)})
+							out = append(out, kit.Option{Value: c, Label: "Stay on " + c})
 						}
 						return out
 					})
@@ -237,7 +206,7 @@ func (f *feature) moreList(host string, m *forms.Machine, more func() []versions
 			}
 			ui.Text(func() string { return job.text(v) }).Role(ui.RoleStatus).Style(kit.Muted, kit.Grow, s.MinWidth(120), s.Margin(7, 0, 0, 0), s.MaxLines(4)).Selectable()
 			if v.State == versions.Absent || v.Removable {
-				do, tip := "Install", "Downloads and checks it now, so it's here when it's first needed, and keeps it up to date. What goes inside a sandbox is still made at that agent's first start."
+				do, tip := "Install", "Downloads and checks it now, so it's here when it's first needed, and keeps it up to date."
 				if v.Removable {
 					do, tip = "Keep ready", "Keeps it up to date though no agent uses it, so the next one starts sooner."
 				}
@@ -255,7 +224,7 @@ func (f *feature) moreList(host string, m *forms.Machine, more func() []versions
 // installs are the installs and removals asked for here, kept while the
 // list's rows come and go.
 type installs struct {
-	f    *feature
+	f    *list
 	host string
 	m    *forms.Machine
 	of   map[string]*install
@@ -314,7 +283,7 @@ func (j *install) remove(v versions.Status) {
 
 // version is the menu of the versions that agents can use. One that no agent
 // uses yet is installed when it's chosen.
-func (f *feature) version(host string, v versions.Status, m *forms.Machine, job *install) {
+func (f *list) version(host string, v versions.Status, m *forms.Machine, job *install) {
 	call := f.a.NewCall()
 	now := func() string {
 		if v.Kept {
@@ -341,12 +310,12 @@ func (f *feature) version(host string, v versions.Status, m *forms.Machine, job 
 	})
 	ui.Column().Style(s.Width(230), s.Gap(4)).Children(func() {
 		kit.Select(pick, v.Label+"'s version on "+where(host), func() []kit.Option {
-			out := []kit.Option{{Label: "Newest that works", Detail: harness.Plain(v.Version)}}
+			out := []kit.Option{{Label: "Newest that works", Detail: v.Version}}
 			if v.Kept {
 				out[0].Detail = "each new one is tried here first"
 			}
 			for _, c := range v.Choices {
-				o := kit.Option{Value: c, Label: "Stay on " + harness.Plain(c)}
+				o := kit.Option{Value: c, Label: "Stay on " + c}
 				if c == v.Version && !v.Kept {
 					o.Detail = "the one in use now"
 				}

@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
@@ -91,7 +92,7 @@ func (v *view) agentsDialog() {
 			if x.Description != nil {
 				about = *x.Description
 			}
-			return !matches(find, x.Address, about)
+			return !shelf.Matches(find, x.Address, about)
 		})
 		slices.SortStableFunc(out, func(a, b core.Agent) int {
 			switch on := v.first[a.Address] != lua.None; {

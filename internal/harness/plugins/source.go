@@ -168,6 +168,37 @@ func readFolder(dir string) (all []*one, broken []string, err error) {
 	return all, broken, nil
 }
 
+// Read is the plugin whose script is the file at path, not run: that file, and
+// what belongs to it in its folder if that has the plugin's name too.
+func Read(path string) (name string, files map[string][]byte, err error) {
+	name, ok := strings.CutSuffix(filepath.Base(path), ".lua")
+	if !ok || !pluginindex.IsName(name) {
+		return "", nil, fmt.Errorf("%s isn't a coding agent's script: that's a .lua file, named in lower case letters, digits and _", filepath.Base(path))
+	}
+	dir := filepath.Dir(path)
+	in := filepath.Base(dir) == name
+	if in {
+		dir = filepath.Dir(dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	defer root.Close()
+	if in {
+		o, err := readOne(root, pluginindex.Located{Name: name})
+		if err != nil {
+			return "", nil, err
+		}
+		return name, o.files, nil
+	}
+	b, err := pluginindex.ReadFile(root, name+".lua", maxFile)
+	if err == nil && len(b) > maxFile {
+		err = fmt.Errorf("%s.lua is over %d KB", name, maxFile>>10)
+	}
+	return name, map[string][]byte{name + ".lua": b}, err
+}
+
 func readOne(root *os.Root, at pluginindex.Located) (*one, error) {
 	name := at.Name
 	if !pluginindex.IsName(name) {

@@ -11,10 +11,16 @@ import (
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/luaharness"
+	scripts "github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/results"
 	"github.com/guptap504/agentyard/internal/schedule"
+	"github.com/guptap504/agentyard/internal/setup"
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sshagent"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/ui"
@@ -68,29 +74,30 @@ func Sample() *Mesh {
 	}
 	now := time.Now()
 	have := func(refused bool) []versions.Status {
-		all := cli.FallbackMachine().Harnesses
-		one := versions.Status{Harness: all[0].ID, Label: all[0].Label, Version: "3.1.4", State: versions.Current, Looked: now.Add(-3 * time.Hour), Choices: []string{"3.1.4", "3.1.2"}}
+		one := versions.Status{Harness: setup.Smolvm, Label: "smolvm", Version: "1.45.4", State: versions.Current, Looked: now.Add(-3 * time.Hour), Choices: []string{"1.45.4", "1.45.1"}}
 		if refused {
-			one.State, one.Newest = versions.Refused, "3.2.0"
-			one.Failed = &versions.Failed{Version: "3.2.0", Check: "a message in, and its reply back", Why: "it showed no reply in 60 s", At: now.Add(-3 * time.Hour)}
+			one.State, one.Newest = versions.Refused, "1.46.0"
+			one.Failed = &versions.Failed{Version: "1.46.0", Check: "it starts a microVM", Why: "it didn't answer in 60 s", At: now.Add(-3 * time.Hour)}
 		}
-		return []versions.Status{one, {Harness: all[1].ID, Label: all[1].Label, Version: "0.9.1", State: versions.Waiting, Newest: "0.9.2", Note: "0.9.2 waits: this computer's battery is low", Choices: []string{"0.9.1"}}}
+		return []versions.Status{one, {Harness: setup.Rex, Label: "Rex", Version: "1.0.1", State: versions.Waiting, Newest: "1.0.2", Note: "1.0.2 waits: this computer's battery is low", Choices: []string{"1.0.1"}}}
 	}
-	// What else it can have: a coding agent that isn't there, one that an
-	// agent had once, and what setup put there.
-	others := func() []versions.Status {
-		all := cli.FallbackMachine().Harnesses
-		return []versions.Status{
-			{Harness: all[2].ID, Label: all[2].Label, Version: "1.8.0", State: versions.Absent, Choices: []string{"1.8.0"}},
-			{Harness: all[3].ID, Label: all[3].Label, Version: "2.0.4", State: versions.Idle, Removable: true, Choices: []string{"2.0.4", "2.0.1"}},
-			{Harness: "smolvm", Label: "smolvm", Version: "1.45.1", State: versions.Absent, Choices: []string{"1.45.1"}},
-			{Harness: "devcontainer", Label: "devcontainer CLI", Version: "0.90.0", State: versions.Idle, Choices: []string{"0.90.0"}},
+	// What else it can have: one that isn't there, one it had once, and what
+	// setup put there. This computer has the browser too.
+	others := func(here bool) []versions.Status {
+		out := []versions.Status{
+			{Harness: spec.GVisorTool, Label: "gVisor", Version: "20261201.0", State: versions.Absent, Choices: []string{"20261201.0"}},
+			{Harness: setup.Devcontainer, Label: "devcontainer CLI", Version: "0.90.0", State: versions.Idle, Choices: []string{"0.90.0"}},
 		}
+		if here {
+			out = append(out, versions.Status{Harness: setup.Browser, Label: "browser", Version: "145.0.1", State: versions.Idle, Removable: true, Choices: []string{"145.0.1", "144.0.2"}},
+				versions.Status{Harness: setup.AdBlocker, Label: "ad blocker", Version: "2026.1201", State: versions.Absent, Choices: []string{"2026.1201"}})
+		}
+		return out
 	}
 	machine := func(host, platform, os string) ui.Machine {
 		m := cli.FallbackMachine()
 		m.Host, m.Platform, m.OS = host, platform, os
-		m.Versions, m.Available = have(host != ""), others()
+		m.Versions, m.Available = have(host != ""), others(host == "")
 		m.Sandboxes = []ui.Sandbox{
 			{ID: "vm", Label: "smolvm microVM", Detail: "Its own Linux kernel in a small VM.", Available: true, Isolated: true},
 			{ID: "devcontainer", Label: "Dev container", Detail: "The folder's devcontainer.json.", Why: "the folder has no devcontainer.json", Isolated: true},
@@ -178,6 +185,7 @@ func Sample() *Mesh {
 				Files: []results.File{{Name: "app.js", Size: 12}, {Name: "index.html", Size: 60}}}}},
 			{ID: "r-1", Agent: "gone", Title: "Old trace", Seen: 1, Versions: []results.Version{{N: 1, At: now.Add(-90 * time.Hour), Kind: results.Other, Files: []results.File{{Name: "trace.bin", Size: 9}}}}},
 		},
+		CodingAgents: sampleAgents(now), AgentShelf: sampleShelf(), AgentFiles: sampleAgentFiles(),
 		Connectors: sampleConnectors(), ConnectorTexts: samplePlugins("github", "gmail"), Taken: samplePlugins("github", "gmail"), Plugins: samplePlugins("github", "gmail", "tracker"),
 		ResultFiles: map[string][]byte{
 			"r-4/1/0":        []byte("# Three layouts\n\nA first look at them.\n"),
@@ -307,5 +315,61 @@ func sampleConnectors() []connectors.Info {
 		out = append(out, connectors.Info{ID: c.Name, Called: c.Title, Connector: *c})
 	}
 	out[0].Signed, out[0].Access = true, map[string]connectors.Access{"web": connectors.Ask}
+	return out
+}
+
+// sampleAgents are four that the user has: one that's up to date, one that
+// stays on a version and whose newer script failed, one whose newest program
+// did, and one that no agent was yet.
+func sampleAgents(now time.Time) []versions.Listed {
+	var out []versions.Listed
+	for i, a := range harness.All()[:4] {
+		x := versions.Listed{Name: a.Info().Name, Label: a.Info().Label, Ran: i < 3, Any: i != 1}
+		x.About, x.HarnessSummary = says(a)
+		x.Program = versions.Status{Harness: x.Name, Label: x.Label, Version: "3.1.4", State: versions.Current, Looked: now.Add(-3 * time.Hour), Choices: []string{"3.1.4", "3.1.2"}}
+		x.Program.Plugin = &versions.Status{Harness: harness.PluginOf(x.Name), Version: "3-aaaaaaaaaaaa", State: versions.Current, Looked: now}
+		switch i {
+		case 1:
+			x.Program.Kept, x.Program.Newest = true, "3.2.0"
+			x.Program.Plugin.State, x.Program.Plugin.Failed = versions.Refused, &versions.Failed{Version: "4-bbbbbbbbbbbb", Check: "a message in, and its reply back", Why: "it showed no reply in 60 s", At: now}
+		case 2:
+			x.Program.State, x.Program.Newest = versions.Refused, "3.2.0"
+			x.Program.Failed = &versions.Failed{Version: "3.2.0", Check: "a message in, and its reply back", Why: "it showed no reply in 60 s", At: now}
+		case 3:
+			x.Program.Choices = x.Program.Choices[:1]
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+func says(a harness.Adapter) (string, pluginindex.HarnessSummary) {
+	l, ok := a.(*luaharness.Adapter)
+	if !ok {
+		return a.Info().Detail, pluginindex.HarnessSummary{}
+	}
+	return scripts.Says(l)
+}
+
+// sampleShelf are two that agentyard comes with and one in a folder.
+func sampleShelf() []versions.Shared {
+	var out []versions.Shared
+	for _, p := range scripts.Shipped() {
+		if slices.ContainsFunc(harness.All()[4:], func(a harness.Adapter) bool { return a.Info().Name == p.Name }) {
+			out = append(out, versions.Shared{Plugin: p, Here: true})
+		}
+	}
+	return append(out, versions.Shared{Plugin: pluginindex.Plugin{Name: "quill", Title: "Quill", About: "A small coding agent for the terminal", Kind: pluginindex.Harness, Folder: "small_ones",
+		Harness: &pluginindex.HarnessSummary{Hosts: []string{"api.quill.example"}, Logins: []string{"~/.quill/auth.json", "$QUILL_KEY"}, Isolations: []string{harness.IsolationVM, harness.IsolationNone}}}},
+		versions.Shared{Plugin: pluginindex.Plugin{Name: "tomorrow", Title: "Tomorrow", About: "One that needs more of agentyard", Kind: pluginindex.Harness, Newer: true, Harness: &pluginindex.HarnessSummary{}}})
+}
+
+func sampleAgentFiles() map[string]map[string][]byte {
+	out := map[string]map[string][]byte{}
+	for _, a := range harness.All() {
+		if l, ok := a.(*luaharness.Adapter); ok {
+			out[a.Info().Name], _ = l.Files()
+		}
+	}
 	return out
 }

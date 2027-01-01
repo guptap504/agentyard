@@ -1,0 +1,24 @@
+package browser
+
+import (
+	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
+	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/programs"
+)
+
+// settings has the versions of the browser and of its ad blocker, which are
+// only on this computer.
+func (b *browser) settings() {
+	m := forms.NewMachine(b.a)
+	m.At("")
+	some := func() bool {
+		return len(programs.Of(programs.Browses, b.a.Snap.Get().Versions))+len(programs.Of(programs.Browses, m.Get().Available)) > 0
+	}
+	ui.Show(some, func() {
+		kit.Section(icon.Globe, "Browser", "The browser beside your agents, and what blocks ads in it. They're kept up to date.", func() {
+			forms.Facts(96, func() { programs.Show(b.a, "", m, programs.Browses) })
+		})
+	})
+}

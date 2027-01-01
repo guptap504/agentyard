@@ -14,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shelf"
 )
 
 // pair is how connecting the user's account goes.
@@ -239,7 +240,7 @@ func (v *view) talkDialog() {
 				r.about = kit.Visible(*x.Description)
 			}
 			switch {
-			case !matches(v.findTalk.Get(), r.who, r.about):
+			case !shelf.Matches(v.findTalk.Get(), r.who, r.about):
 			case slices.Contains(v.talkOn, r.who):
 				on = append(on, r)
 			default:

@@ -295,9 +295,7 @@ func TestFilesItMayRead(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "secret"), []byte("x"), 0o600)
 	a := made(t, parts{has: `function(state, work) return #files.list(path.join(state, work)) >= 0 and files.read(path.join(state, work)) ~= nil end`})
 	var said error
-	old := Report
-	Report = func(_, _ string, err error) { said = err }
-	defer func() { Report = old }()
+	defer SetReport(SetReport(func(_, _ string, err error) { said = err }))
 	if a.HasConversation(filepath.Join(dir, "state"), "../secret") || said == nil {
 		t.Errorf("it read what's beside its folder: %v", said)
 	}

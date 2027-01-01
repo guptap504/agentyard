@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/arnodel/golua/code"
@@ -56,9 +57,23 @@ const (
 	maxIdle   = 4 // interpreters kept ready
 )
 
-// Report is told of an error that a script's function had and its caller
-// can't be given (a status, a brief), which then is as if it said nothing.
-var Report = func(harness, function string, err error) {}
+var report atomic.Pointer[func(harness, function string, err error)]
+
+// SetReport has fn told of an error that a script's function had and its caller
+// can't be given (a status, a brief), which then is as if it said nothing. It
+// gives back what was told before.
+func SetReport(fn func(harness, function string, err error)) (before func(harness, function string, err error)) {
+	if p := report.Swap(&fn); p != nil {
+		before = *p
+	}
+	return before
+}
+
+func tell(harness, function string, err error) {
+	if p := report.Load(); p != nil && *p != nil {
+		(*p)(harness, function, err)
+	}
+}
 
 // Adapter is a harness by its script. It's read when it's first asked for
 // something.
@@ -125,7 +140,7 @@ func (a *Adapter) Load() error {
 	a.once.Do(func() {
 		if a.err = a.load(); a.err != nil {
 			a.err = fmt.Errorf("the plugin of %s: %w", a.name, a.err)
-			Report(a.name, "", a.err)
+			tell(a.name, "", a.err)
 		}
 	})
 	return a.err
@@ -144,7 +159,7 @@ func (a *Adapter) alone() error {
 	a.checking.Do(func() {
 		if a.Others != nil {
 			if a.shares = a.declared.apart(a.name, a.Others()); a.shares != nil {
-				Report(a.name, "", a.shares)
+				tell(a.name, "", a.shares)
 			}
 		}
 	})
@@ -321,7 +336,7 @@ func (x *instance) fn(path []string) rt.Value {
 }
 
 // function is the script's function at path as a t. What it raises is its
-// error, if it gives one; otherwise it gives nothing, and Report is told.
+// error, if it gives one; otherwise it gives nothing, and SetReport's is told.
 func (a *Adapter) function(path []string, t reflect.Type, l *later) reflect.Value {
 	return reflect.MakeFunc(t, func(in []reflect.Value) []reflect.Value {
 		outs, _ := a.run(path, l, in, t)
@@ -347,7 +362,7 @@ func (a *Adapter) run(path []string, l *later, in []reflect.Value, t reflect.Typ
 		if fails {
 			outs[len(outs)-1].Set(reflect.ValueOf(&err).Elem())
 		} else {
-			Report(a.name, strings.Join(path, "."), err)
+			tell(a.name, strings.Join(path, "."), err)
 		}
 	}()
 	x, err := a.get()

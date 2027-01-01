@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 
 	rt "github.com/arnodel/golua/runtime"
@@ -18,6 +19,7 @@ type sealed struct {
 	b    []byte
 	from string // where it's from, which is what it may be put in again
 	hide bool   // all that's read of it comes sealed: its name says it's a secret
+	made bool   // the script put it together, so it may ask nothing of it
 }
 
 // Where a sealed text is from.
@@ -41,7 +43,7 @@ const (
 )
 
 // part is b, which was made of s.
-func (s *sealed) part(b []byte) *sealed { return &sealed{in: s.in, b: b, from: s.from, hide: s.hide} }
+func (s *sealed) part(b []byte) *sealed { return &sealed{in: s.in, b: b, from: s.from, hide: s.hide, made: s.made} }
 
 func (c *call) seal(b []byte, from string) *sealed { return &sealed{in: c, b: b, from: from} }
 
@@ -56,8 +58,16 @@ func (c *call) open(s *sealed, may func(from string) bool) (string, error) {
 	return string(s.b), nil
 }
 
-// ask counts a question about a sealed text that says something of it.
-func (c *call) ask(what string) error {
+// ask counts a question about a sealed text that says something of it. One that
+// the script made has a part it knows beside what it doesn't: with that, one
+// question for each letter would spell the rest.
+func (c *call) ask(s *sealed, what string) error {
+	if s.in != c {
+		return errOld
+	}
+	if s.made {
+		return errors.New("nothing can be asked of a sealed text that the script put together")
+	}
 	if len(what) < minAsked {
 		return errors.New("a sealed text is only searched for 8 characters or more")
 	}
@@ -66,6 +76,8 @@ func (c *call) ask(what string) error {
 	}
 	return nil
 }
+
+var asks = map[string]func(s, w []byte) bool{"starts": bytes.HasPrefix, "ends": bytes.HasSuffix, "contains": bytes.Contains}
 
 // sealedOps are the methods of a sealed text.
 func (x *instance) sealedOps() *rt.Table {
@@ -104,6 +116,9 @@ func (x *instance) sealedOps() *rt.Table {
 	})
 	// Whether it's one of these, whole: short words, such as "0" or "off".
 	op("is", func(s *sealed, args []rt.Value) ([]rt.Value, error) {
+		if s.made {
+			return nil, x.call.ask(s, "")
+		}
 		for _, a := range args {
 			if w, _ := a.TryString(); len(w) <= 16 && w == string(s.b) {
 				return []rt.Value{rt.BoolValue(true)}, nil
@@ -113,21 +128,37 @@ func (x *instance) sealedOps() *rt.Table {
 	})
 	op("cut", func(s *sealed, args []rt.Value) ([]rt.Value, error) {
 		w := text(args)
-		if err := x.call.ask(w); err != nil {
+		if err := x.call.ask(s, w); err != nil {
 			return nil, err
 		}
 		rest, ok := bytes.CutPrefix(s.b, []byte(w))
 		return []rt.Value{x.hold(s.part(rest)), rt.BoolValue(ok)}, nil
 	})
-	for name, has := range map[string]func(s, w []byte) bool{"starts": bytes.HasPrefix, "ends": bytes.HasSuffix, "contains": bytes.Contains} {
+	for name, has := range asks {
 		op(name, func(s *sealed, args []rt.Value) ([]rt.Value, error) {
 			w := text(args)
-			if err := x.call.ask(w); err != nil {
+			if err := x.call.ask(s, w); err != nil {
 				return nil, err
 			}
 			return []rt.Value{rt.BoolValue(has(s.b, []byte(w)))}, nil
 		})
 	}
+	op("with_prefix", func(s *sealed, args []rt.Value) ([]rt.Value, error) {
+		out := s.part(append([]byte(text(args)), s.b...))
+		out.made = true
+		return []rt.Value{x.hold(out)}, nil
+	})
+	// integer is the whole number it is, or nil and what's wrong.
+	op("integer", func(s *sealed, _ []rt.Value) ([]rt.Value, error) {
+		n, err := strconv.ParseInt(string(s.b), 10, 64)
+		if err != nil {
+			if len(s.b) >= minAsked || s.made {
+				err = errors.New("it isn't a whole number")
+			}
+			return []rt.Value{rt.NilValue, x.hold(&failure{err})}, nil
+		}
+		return []rt.Value{rt.IntValue(n)}, nil
+	})
 	return t
 }
 

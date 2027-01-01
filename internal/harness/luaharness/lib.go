@@ -104,10 +104,15 @@ function first(...)
   end
   return ""
 end
--- plain is v, unless it's sealed: for what's shown, and no login.
+-- plain is v without what's sealed in it: for what's shown, and no login.
 function plain(v)
   if is_sealed(v) then return nil end
-  return v
+  if type(v) ~= "table" then return v end
+  local out = is_list(v) and json.list{} or {}
+  for k, x in pairs(v) do
+    if type(k) == "number" then table.insert(out, plain(x)) else out[k] = plain(x) end
+  end
+  return out
 end
 -- null_or is v, or JSON's null, which is there where nil would not be.
 function null_or(v)
@@ -117,6 +122,10 @@ end
 -- store_name is what a system's own store of secrets is called.
 function store_name(os)
   return ({ darwin = "macOS Keychain", windows = "Credential Manager" })[os] or "Secret Service"
+end
+-- env_place is where the user's variables are, for "X in ...".
+function env_place(os)
+  return os == "windows" and "your environment variables" or "your login shell"
 end
 -- place makes the places a login was looked for in (err.nowhere).
 place = {
@@ -264,9 +273,6 @@ func (x *instance) libs() {
 			a, b, ok := strings.Cut(s[0], s[1])
 			return append(str(a), textValue(x, b), rt.BoolValue(ok))
 		},
-		"starts":   func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.HasPrefix(s[0], s[1]))} },
-		"ends":     func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.HasSuffix(s[0], s[1]))} },
-		"contains": func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.Contains(s[0], s[1]))} },
 		"any_of":   func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.ContainsAny(s[0], s[1]))} },
 		"replace": func(s []string) []rt.Value { // all, or as many as the fourth says
 			n := -1
@@ -292,6 +298,25 @@ func (x *instance) libs() {
 		// A name that somebody else gave, for a message.
 		"label": func(s []string) []rt.Value { return str(label(s[0])) },
 	}))
+	for name, has := range asks { // of a sealed text too, which has the same
+		lib("text", map[string]func([]rt.Value) ([]rt.Value, error){name: func(args []rt.Value) ([]rt.Value, error) {
+			b, s, err := x.bytesOf(arg(args, 0))
+			if err != nil {
+				return nil, err
+			}
+			w, ok := arg(args, 1).TryString()
+			if !ok {
+				return nil, errText
+			}
+			if s != nil {
+				if err := x.call.ask(s, w); err != nil {
+					return nil, err
+				}
+			}
+			x.vm.R.RequireCPU(uint64(len(b)))
+			return []rt.Value{rt.BoolValue(has(b, []byte(w)))}, nil
+		}})
+	}
 	lib("text", map[string]func([]rt.Value) ([]rt.Value, error){
 		// fill puts each value in the place of its name, all at once.
 		"fill": func(args []rt.Value) ([]rt.Value, error) {
@@ -518,7 +543,9 @@ func (x *instance) jsonLib(lib addLib, str giveText, raise func(error) error) {
 			return nil, raise(err)
 		}
 		if from != "" {
-			return x.sealedOut(b, from), nil
+			s := x.call.seal(b, from)
+			s.made = true
+			return []rt.Value{x.hold(s)}, nil
 		}
 		return str(string(b)), nil
 	}

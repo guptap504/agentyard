@@ -137,7 +137,7 @@ func (s *sealed) named(name string) *sealed {
 	if s == nil || s.hide || !secretName(name) && !secretsUnder(name) {
 		return s
 	}
-	return &sealed{in: s.in, from: s.from, hide: true}
+	return &sealed{in: s.in, from: s.from, hide: true, made: s.made}
 }
 
 func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
@@ -197,17 +197,13 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 		t := rt.NewTable()
 		if s.kind == "map" {
 			for it := v.MapRange(); it.Next(); {
-				t.Set(rt.StringValue(it.Key().String()), x.giveShape(s.elem, it.Value(), in.named(it.Key().String())))
+				t.Set(rt.StringValue(it.Key().String()), x.orNull(s.elem, x.giveShape(s.elem, it.Value(), in.named(it.Key().String()))))
 			}
 			return rt.TableValue(t)
 		}
 		x.vm.List(t)
 		for i := range v.Len() {
-			y := x.giveShape(s.elem, v.Index(i), in)
-			if y.IsNil() {
-				y = x.nullValue
-			}
-			t.Set(rt.IntValue(int64(i+1)), y)
+			t.Set(rt.IntValue(int64(i+1)), x.orNull(s.elem, x.giveShape(s.elem, v.Index(i), in)))
 		}
 		return rt.TableValue(t)
 	}
@@ -223,6 +219,18 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 		}
 	}
 	return rt.TableValue(t)
+}
+
+// orNull is v, an item of a list or a map, where Lua would have none for nil:
+// an object with nothing in it, or JSON's null.
+func (x *instance) orNull(s *shape, v rt.Value) rt.Value {
+	if !v.IsNil() {
+		return v
+	}
+	if s.kind == "object" {
+		return rt.TableValue(rt.NewTable())
+	}
+	return x.nullValue
 }
 
 // exact has JSON cross as it is: null is json.null, and a number Lua would

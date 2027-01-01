@@ -12,6 +12,18 @@ They're made in [agentyard-harnesses](https://github.com/guptap504/agentyard-har
 
 To run agentyard with the plugins of a clone, start it with `AGENTYARD_HARNESSES=<the clone's whole path>`.
 
+## The ones a user has
+
+There can be many more harnesses than anyone wants, so agentyard only looks after those on the user's list (`internal/versions/list.go`, `<home>/harness-list.json`). Nothing of another one is read, looked up, tried or offered: its logins aren't either. A first start puts the ones on it that agents use and those found on the computer, or all that agentyard comes with if there are none. A harness that an agent's settings name is added by itself.
+
+**Being on the list is having the plugin.** Its program is downloaded when an agent first needs it.
+
+**A version is for all machines.** The list, which version of the program to stay on, and the user's own scripts go from the app's agentyard to each machine it's linked to, when the link comes up and at each change. The last change wins, by its time. What only the other machine has stays there, and a removal isn't sent. Each machine still gets and tries its programs itself, so one may be behind; the app says which, and why.
+
+**A script of the user's own** (made in the app, or from a file) is used in place of the shared one until they go back to that. Updates of the shared one don't reach it.
+
+Only the user adds, edits and removes them: no agent has a tool for it. An orchestrator may ask for a version, which waits for the user's approval. In the app it's the page **Coding agents** (`desktop/ui/harnesses`), made of the same parts as the connectors' (`desktop/ui/shelf`).
+
 ## How a machine gets them
 
 The public repository `agentyard-harnesses` has a folder for each harness. Its CI checks them and publishes `index.json` and the files by their SHA-256 to the branch `published`, in the same format as the connectors' (`internal/pluginindex`), with `kind = "harness"` and the script's `version`. agentyard comes with a copy (`internal/harness/scripts`), so a first start needs no network.
@@ -33,9 +45,7 @@ AGENTYARD_HARNESSES=<clone, or an address>           # a daemon that gets its pl
 
 **Agents that run go on with the plugin they were started with**, through a restart or an update of agentyard. That's true of their hooks and their MCP server too, which are programs of their own, in a sandbox as well: the agent's state folder has a file `agentyard-plugin` that says which one, and sandboxes see it in `/opt/agentyard/harnesses`. An agent takes the newer one at its next start. What agentyard does for all agents (finding logins, answering for a service, the hosts of the swap proxy, installs) uses the newer one from the moment it's chosen. Nothing has to be restarted.
 
-**A harness this agentyard doesn't come with** is offered like the others once its plugin is in the list. Its program is got and tried when an agent first uses it. An agentyard that has no such plugin says that there's no such coding agent.
-
-Each machine looks after its own.
+**A harness this agentyard doesn't come with** is under **Available** once its plugin is in the published list, with the sites it talks to, where its login is looked for and the isolations it runs in, to be seen before it's added. An agentyard that has no such plugin says that there's no such coding agent.
 
 A try starts the program, sends it messages, uses agentyard's tools, and goes on with a conversation. It notices a plugin that starts the program wrongly, or whose hooks don't arrive. It may not notice a single hook that's read wrongly, when the harness also shows its state in its window's title: the repository's tests are for that.
 

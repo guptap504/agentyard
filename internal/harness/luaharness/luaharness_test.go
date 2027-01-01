@@ -121,7 +121,7 @@ func TestNoFunctionGivesALoginAway(t *testing.T) {
 			end
 			if name == "methods" then
 				for _, s in ipairs(mixed) do
-					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "variable", "text", "b" } do
+					for _, name in ipairs { "trim", "lower", "blank", "is", "cut", "starts", "ends", "contains", "with_prefix", "integer", "variable", "placeholder", "text", "b" } do
 						attempt(function() return s[name](s, "x") end) attempt(function() return s[name](s, "a b cZq7") end)
 					end
 					attempt(function() return #s end) attempt(function() return s .. "" end) attempt(function() return s < "a" end) attempt(function() return s + 1 end)

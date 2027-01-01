@@ -84,7 +84,7 @@ func (s *score) differs(known, path, format string, args ...any) {
 	s.diffs = append(s.diffs, fmt.Sprintf("%s [%s]: %s", path, s.now, fmt.Sprintf(format, args...)))
 }
 
-var goType = regexp.MustCompile(`of type \S*struct \{|Go struct field [A-Za-z]+\.`)
+var goType = regexp.MustCompile(`of type \S*struct \{|Go struct field [A-Za-z]+\.|type mismatch for struct \{`)
 
 var (
 	hidden     = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
@@ -284,6 +284,11 @@ func (s *score) same(path string, g, l reflect.Value) {
 	}
 }
 
+// hides reports whether b is a, but for single words that a script hid in it.
+func hides(a, b string) bool {
+	return strings.Contains(b, "[hidden]") && regexp.MustCompile(`^`+strings.ReplaceAll(regexp.QuoteMeta(b), `\[hidden\]`, `\S+`)+`$`).MatchString(a)
+}
+
 // sameErr: an error's text, and what the rest of agentyard asks of one.
 func (s *score) sameErr(path string, g, l reflect.Value) {
 	a, _ := g.Interface().(error)
@@ -303,6 +308,8 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 			known = "the error shows a number that's wrong, of a file with a login"
 		case b.Error() == hiddenWord.ReplaceAllString(a.Error(), `"hidden"`):
 			known = "a text that looks like a token is hidden in the error"
+		case hides(a.Error(), b.Error()):
+			known = "the error shows what may be a login"
 		}
 		s.differs(known, path, "error %q, not %q", b, a)
 	}

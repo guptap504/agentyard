@@ -163,6 +163,7 @@ func (x *instance) sealedOps() *rt.Table {
 		out.made = true
 		return []rt.Value{x.hold(out)}, nil
 	})
+	op("placeholder", func(s *sealed, _ []rt.Value) ([]rt.Value, error) { return placeholder(s) })
 	// integer is the whole number it is, such as a time, or nil and what's wrong.
 	op("integer", func(s *sealed, _ []rt.Value) ([]rt.Value, error) {
 		n, err := strconv.ParseInt(string(s.b), 10, 64)

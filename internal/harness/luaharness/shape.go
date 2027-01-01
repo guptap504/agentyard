@@ -83,7 +83,7 @@ func shapeOf(v any, at string) (*shape, error) {
 				return nil, err
 			}
 			s.fields = append(s.fields, shapeField{name, f})
-			fs = append(fs, reflect.StructField{Name: fmt.Sprintf("F%d", i), Type: f.typ, Tag: reflect.StructTag(fmt.Sprintf(`json:"%s"`, name))})
+			fs = append(fs, reflect.StructField{Name: fmt.Sprintf("F%d", i), Type: f.typ, Tag: reflect.StructTag(fmt.Sprintf(`json:"%[1]s" toml:"%[1]s"`, name))})
 		}
 		s.typ = reflect.PointerTo(reflect.StructOf(fs))
 		return s, nil

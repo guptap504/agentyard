@@ -266,7 +266,8 @@ func tabTools(def adminDefFunc, agentDesc string) []toolDef {
 				"build), so it runs beside the agent and keeps running. The command runs in the login shell, with its profile (PATH, nvm and so on). "+
 				"The user sees it as a tab in agentyard. The tab first prints the command it runs, as `$ npm run dev`, so the user knows what the new "+
 				"tab is running: don't add an echo of your own. Read its output with agentyard_read_tab; what ran stays readable after it exits, "+
-				"until agentyard_close_tab. When you open a tab that runs a command, start a background monitor on it at once, if you can run one, "+
+				"until agentyard_close_tab. It's also how the user answers a command that asks for something, such as sudo for their password: "+
+				"they type it in the tab. When you open a tab that runs a command, start a background monitor on it at once, if you can run one, "+
 				"that reads it with agentyard_read_tab: then you see its errors, and when it ends, without the user telling you. Otherwise read it "+
 				"yourself later.",
 			args(map[string]any{

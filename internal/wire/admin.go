@@ -89,6 +89,10 @@ const SubagentsUse = "When you'd give work to a subagent, use these and not the 
 	"If you added one for a single short job, remove it with agentyard_remove_agent as soon as you have its result, have checked that its work is saved and need nothing more of it: it takes memory until then. " +
 	"Keep the ones the user added or wants to keep, and those for work that comes back."
 
+// UserTypes is what an agent is told to do with a command that needs the
+// user, such as one that asks for their password.
+const UserTypes = "When a command needs the user (sudo or another password, a sign-in, a question only they can answer), don't give it to them to copy into a terminal: run it in a tab with agentyard_open_tab, and tell them which tab it is and what it does, so that all they do is type the password or the answer there. Then see how it went with agentyard_read_tab, and go on. Never ask for a password in the conversation, and never type one yourself."
+
 // RemoveAgentParams is agentyard_remove_agent. Purge also deletes its
 // VM, logins and history, and waits for the user's approval.
 type RemoveAgentParams struct {

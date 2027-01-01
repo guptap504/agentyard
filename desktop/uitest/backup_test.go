@@ -45,6 +45,7 @@ func saved(t *testing.T) string {
 	r.Sys.Save = filepath.Join(t.TempDir(), "mine.zip")
 	r.Press(keys.Settings)
 	r.Has("Backup", "SSH keys")
+	r.ScrollTo("Back up settings…")
 	r.Click("Back up settings…")
 	r.Until("the file", func() bool { return r.HasText("Settings backed up") })
 	r.Has("web: mcp.db.env.KEY")
@@ -61,6 +62,7 @@ func (r *Rig) pickBackup(path string) {
 	r.Sys.Files = []string{path}
 	r.App.ShowSettings()
 	r.Settle()
+	r.ScrollTo("Import settings…")
 	r.Click("Import settings…")
 	r.Until("the question", func() bool { return r.HasText("Import settings?") })
 	r.Settle()
@@ -134,6 +136,7 @@ func TestImportSettingsFails(t *testing.T) {
 	r.Sys.Files = []string{bad}
 	r.App.ShowSettings()
 	r.Settle()
+	r.ScrollTo("Import settings…")
 	r.Click("Import settings…")
 	r.Until("the reason", func() bool { return r.HasText("photo.zip can't be imported") })
 	r.Hasnt("Import settings?")
@@ -143,13 +146,16 @@ func TestImportSettingsFails(t *testing.T) {
 func TestBackupCancelledOrFailed(t *testing.T) {
 	r := New(t)
 	r.Press(keys.Settings)
+	r.ScrollTo("Back up settings…")
 	r.Click("Back up settings…")
+	r.ScrollTo("Import settings…")
 	r.Click("Import settings…")
 	r.Settle()
 	if r.Daemon.Called("Backup") || r.App.View.Peek().Kind != app.General || r.App.ImportSettings.Peek() != nil {
 		t.Error("a cancelled picker did something")
 	}
 	r.Sys.Save = filepath.Join(t.TempDir(), "x.zip")
+	r.ScrollTo("Back up settings…")
 	r.Click("Back up settings…")
 	r.Until("the reason", func() bool { return r.HasText("mesh.yaml can't be read") })
 	if _, err := os.Stat(r.Sys.Save); err == nil {
@@ -166,6 +172,7 @@ func TestImportOnTheFirstScreen(t *testing.T) {
 	settingsIn(t, r, "version: 1\n", "zzz999")
 	r.Sys.Files = []string{path}
 	r.Shots("first-screen")
+	r.ScrollTo("Import settings…")
 	r.Click("Import settings…")
 	r.Until("the question", func() bool { return r.HasText("Import settings?") })
 	r.Click("Import")

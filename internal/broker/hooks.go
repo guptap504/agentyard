@@ -460,6 +460,10 @@ func (b *Broker) about(a *agent) string {
 			w.WriteString(" You may have subagents, each an agent with a conversation of its own that it keeps, who work in your folder and with your access. You have none yet: when the user asks for one, or there's work to hand over, add it yourself with agentyard_add_subagent (name, description, and if it suits another harness or model), then send it work with a2a_send_task. " + wire.SubagentsUse)
 		}
 	}
+	w.WriteString(" " + wire.UserTypes)
+	if !host {
+		w.WriteString(" Your tabs are in your sandbox too: a command for the user's own computer is still theirs to run, so give it to them.")
+	}
 	switch {
 	case len(peers) > 0:
 		fmt.Fprintf(&w, " Peers: %s.", strings.Join(peers, "; "))

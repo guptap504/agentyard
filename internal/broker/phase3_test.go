@@ -143,6 +143,13 @@ func TestOrchestratorSpawn(t *testing.T) {
 		t.Errorf("lead's brief names a project it doesn't coordinate:\n%s", brief)
 	}
 
+	// A command that asks for a password is the user's to answer, in a tab.
+	for addr, sandboxed := range map[string]bool{"lead": true, "frontend": true} {
+		if b := h.briefOf(addr); !strings.Contains(b, "sudo or another password") || strings.Contains(b, "Your tabs are in your sandbox too") != sandboxed {
+			t.Errorf("%s's brief on commands that need the user:\n%s", addr, b)
+		}
+	}
+
 	// It can send to every project it coordinates, and only those.
 	for _, p := range []string{"frontend", "backend"} {
 		if res := h.mustCall("lead", wire.MethodSendTask, map[string]any{"peer": p, "message": "look", "wait": false}); res["status"] != wire.TaskSubmitted {

@@ -1162,6 +1162,7 @@ harness {
       .. "agentyard task ids look like t-N; Claude Code's own background task ids are different and agentyard doesn't know them. "
       .. "Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call a2a_reply once.",
     own_task_id = "Claude's background task id",
+    own_prompts = { "<task-notification>" }, -- a background task's end
     tool_use_meta = "claudecode/toolUseId",
     background_notice = true,
     project_mcp = { { rel = ".mcp.json", parse = function(b) return mcp.servers(b or "", "url") end } },

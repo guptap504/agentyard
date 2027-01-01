@@ -389,8 +389,7 @@ func (s *Spec) EndHarness() []string {
 }
 
 // hookExe is how a hook command names agentyard. On Windows a harness may
-// run hooks in Git Bash or in PowerShell (Claude Code does, as it finds
-// them); a bare path with forward slashes and no spaces works in both
+// run hooks in Git Bash or in PowerShell (whichever it finds); a bare path with forward slashes and no spaces works in both
 // (the short 8.3 name drops the spaces).
 func hookExe(exe string) string {
 	if hostOS != "windows" {

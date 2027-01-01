@@ -44,7 +44,7 @@ var hostMeta atomic.Pointer[func(string) (harness.LoginMeta, bool)]
 
 // SetHostLogin sets the check of whether the host has a fresh login of a
 // harness that reuse can project: a harness's default auth may depend on
-// it (agy's is reuse when it does, else login). The daemon sets it (creds
+// it (reuse when it does, else login). The daemon sets it (creds
 // reads the Keychain at most once a minute); unset, there's no host login.
 func SetHostLogin(f func(harness string) bool) { hostLogin.Store(&f) }
 

@@ -636,22 +636,22 @@ func (a *attacher) inputLoop(ctx context.Context) end {
 				if a.o.Detach.Name != "" {
 					di, _ = a.o.Detach.match(b)
 				}
-				pi, pn := -1, 0
+				at, pn := -1, 0
 				if a.o.Prefix.Name != "" {
-					pi, pn = a.o.Prefix.match(b)
+					at, pn = a.o.Prefix.match(b)
 				}
 				switch {
-				case di >= 0 && (pi < 0 || di < pi):
+				case di >= 0 && (at < 0 || di < at):
 					if err := a.send(ctx, b[:di]); err != nil {
 						return end{err: err}
 					}
 					return end{res: Result{Detached: true, Reason: "detached"}}
-				case pi >= 0:
-					if err := a.send(ctx, b[:pi]); err != nil {
+				case at >= 0:
+					if err := a.send(ctx, b[:at]); err != nil {
 						return end{err: err}
 					}
-					prefixRaw = append([]byte(nil), b[pi:pi+pn]...)
-					b = b[pi+pn:]
+					prefixRaw = append([]byte(nil), b[at:at+pn]...)
+					b = b[at+pn:]
 					pending = true
 					a.setTitle(a.o.PrefixTitle)
 					continue

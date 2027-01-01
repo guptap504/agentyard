@@ -140,7 +140,7 @@ var (
 	AddMachine = parse(`<rect x="3" y="3" width="18" height="8" rx="2"/><path d="M7 7h3"/><path d="M12 14v8M8 18h8"/>`)
 	// This computer: a screen with an agent on it.
 	ThisComputer = parse(`<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M8 21h8"/><rect x="10" y="8" width="4" height="4" rx="0.5" fill="currentColor"/>`)
-	// A harness (Claude Code, Antigravity…): a prompt and a block cursor.
+	// A harness: a prompt and a block cursor.
 	Harness = parse(`<rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6 9 3 3-3 3"/><rect x="12" y="10" width="4" height="5" rx="0.5" fill="currentColor"/>`)
 	// A shell window: a title bar, a prompt and a line.
 	Shell = parse(`<rect x="2" y="3" width="20" height="18" rx="3"/><path d="M2 8h20"/><path d="m6 12 3 2.5-3 2.5M12 17h5"/>`)

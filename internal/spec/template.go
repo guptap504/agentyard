@@ -19,7 +19,7 @@ import (
 // besides the spec's own steps, and how the pack is made). Bump it to
 // rebuild every template. 4: the pack is closed by default (P8: its build
 // VM's egress policy becomes every instance's default). 5: tool layers:
-// Claude at a pinned version is a layer, so it leaves the template, and a
+// the harness at a pinned version is a layer, so it leaves the template, and a
 // profile hook keeps layers on login shells' PATH. 6: libatomic1 in the
 // base packages (the node layer's binary needs it). 7: make,
 // build-essential and vim in the base packages, so projects that differ

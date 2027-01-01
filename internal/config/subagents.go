@@ -18,7 +18,7 @@ import (
 //	  web:
 //	    path: ~/code/web
 //	    subagents:
-//	      review: { harness: codex, description: Reviews changes }
+//	      review: { harness: other, description: Reviews changes }
 //
 // Its address is web/review. It follows whatever it doesn't set, and may set
 // nothing that would give it more than the main agent has.

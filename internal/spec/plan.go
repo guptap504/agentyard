@@ -33,7 +33,7 @@ type Env struct {
 	// conversation (see HasConversation), so session: resume continues it.
 	HasConversation bool
 	// HostLogin says whether the host has a fresh login of a harness
-	// (agy's default auth); nil means the check SetHostLogin set.
+	// (for a default auth that depends on it); nil means the check SetHostLogin set.
 	HostLogin func(harness string) bool
 	// HostMeta is the non-secret part of the host login agentyard last
 	// projected for a harness (ok false: none), for the plan's warnings;
@@ -124,8 +124,8 @@ type Plan struct {
 	HostUnset []string `json:"host_unset,omitempty"`
 	Rex       RexPlan  `json:"rex"`
 	// AuthMode is the auth the harness gets (§6): AuthReuse, AuthAPIKey or
-	// AuthLogin. It is the spec's, except that agy's default is picked
-	// here (AgyAuth), and AuthNote then says why.
+	// AuthLogin. It is the spec's, or what the harness picks for
+	// its default (harness.Auth.Pick), and AuthNote then says why.
 	AuthMode string `json:"auth_mode"`
 	AuthNote string `json:"auth_note,omitempty"`
 	// Isolation is IsolationNone for an agent that runs on the host, as

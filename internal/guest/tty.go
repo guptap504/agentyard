@@ -15,10 +15,10 @@ var procRoot = "/proc"
 // guest can see it, and the broker needs it to write agentyard's badge
 // records to the agent's pty (PLAN.md §3 "Badges").
 //
-// A hook's own stdio are pipes, and Claude Code starts hooks without its
+// A hook's own stdio are pipes, and a harness may start hooks without its
 // controlling terminal (slice 3: tty_nr in the hook's /proc/self/stat is
 // 0), so the first check usually finds nothing. The answer comes from the
-// parent walk: the claude process that ran the hook has the pty
+// parent walk: the harness's process that ran the hook has the pty
 // `machine exec -t` made on its stdin. The stat check stays first for a
 // harness that does pass its terminal on.
 func controllingTTY() string {

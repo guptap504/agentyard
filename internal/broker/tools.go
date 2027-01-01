@@ -117,8 +117,8 @@ func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskPar
 
 	b.mu.Lock()
 	from := b.agents[caller]
-	// A harness may cap a caller's wait=true (agy cancels any MCP call at
-	// 3 minutes, progress or not, and has no background hand-off, P9): the
+	// A harness may cap a caller's wait=true (one cancelled any MCP call
+	// at 3 minutes, progress or not, with no background to hand it to, P9): the
 	// call returns first, with the task id, and the reply is typed in
 	// (§4.2).
 	if c := contextOf(from.spec).WaitCap; wait && c > 0 && timeout > c {

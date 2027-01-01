@@ -75,7 +75,7 @@ type Info struct {
 	// ModelHint is a model id the CLI gives as an example.
 	ModelHint string
 	// PromptFlag, if any, goes right before the first prompt on its
-	// command line (agy's -i).
+	// command line ("-i").
 	PromptFlag string
 	// HomeVars are the variables that move its config home, which an agent
 	// that's Input.Apart mustn't get from the account's shell.
@@ -124,7 +124,7 @@ type Check struct {
 }
 
 // PermissionText is what each permission mode means for one harness, a
-// sentence each. Default is Claude Code's default everywhere it can be:
+// sentence each. Default is the same everywhere, as far as it can be:
 // it asks before running a shell command or editing a file, and reads
 // without asking; Allow is Default with the spec's allow list taking
 // those rules' place; Skip asks for nothing.
@@ -619,7 +619,7 @@ type LoginMeta struct {
 	SubscriptionType       string   `json:"subscriptionType,omitempty"`
 	SubscriptionTypeSource string   `json:"subscriptionTypeSource,omitempty"`
 	RateLimitTier          string   `json:"rateLimitTier,omitempty"`
-	// How the login was made and whose it is (agy's token record).
+	// How the login was made and whose it is.
 	AuthMethod string `json:"auth_method,omitempty"`
 	TokenType  string `json:"token_type,omitempty"`
 	Email      string `json:"id_token_email,omitempty"`
@@ -637,7 +637,7 @@ type LoginMeta struct {
 	// KindBearer): how the agent's harness must send its placeholder.
 	Kind string `json:"agentyard_kind,omitempty"`
 	// From says where on the host it was found, for Activity and status
-	// ("ANTHROPIC_API_KEY in your login shell"): never any of its value.
+	// ("X_API_KEY in your login shell"): never any of its value.
 	From string `json:"agentyard_from,omitempty"`
 	// Env is the variable it came from, when the user's environment holds
 	// it (the harness then doesn't read it from a store of its own).
@@ -645,8 +645,8 @@ type LoginMeta struct {
 	// Item is the macOS Keychain item it's in, by service.
 	Item string `json:"agentyard_item,omitempty"`
 	// Fields are other non-secret fields of the login that the agent's
-	// own copy needs, as its adapter picks them (an OpenCode sign-in's
-	// method and metadata): never a token, a key or a refresh token.
+	// own copy needs, as its adapter picks them (a sign-in's method
+	// and metadata): never a token, a key or a refresh token.
 	Fields map[string]any `json:"agentyard_fields,omitempty"`
 }
 
@@ -828,8 +828,7 @@ type HostLogin struct {
 	// one set in the user's environment uses its own login.
 	BackendKeys []string
 	// Accounts lists the non-secret part of every login File holds, for a
-	// harness that keeps one per account or provider (OpenCode: one per
-	// provider), each named by its AuthMethod; nil: File holds one login.
+	// harness that keeps one per account or provider, each named by its AuthMethod; nil: File holds one login.
 	// A store it can't read (locked, unreadable) is an error saying so,
 	// never an empty list.
 	Accounts func(path string) ([]LoginMeta, error)
@@ -838,7 +837,7 @@ type HostLogin struct {
 	// Accounts. Like Parse, it never decodes a refresh token.
 	ReadAccount func(path, account string) (Login, error)
 	// Describe says which host login an agent reuses, from its non-secret
-	// fields ("reusing the host OpenCode's GitHub Copilot sign-in"), for
+	// fields ("reusing the host X's sign-in to Y"), for
 	// the start's progress and status; nil: Text.Reusing. Never a secret.
 	Describe func(m LoginMeta) string
 	// Relogin gives a running agent's harness the host logins as they are
@@ -1083,7 +1082,7 @@ type Status struct {
 	// own status alone says blocked.
 	BlocksAlone bool
 	// StartFlash: while it starts, its blocked status counts only if no
-	// other status follows within this long (agy 1.6 shows blocked/auth
+	// other status follows within this long (one shows blocked/auth
 	// before idle at every start, for as long as its login takes).
 	StartFlash time.Duration
 	// StartTimeout is how long it may take from launch to SessionStart
@@ -1156,9 +1155,11 @@ type Context struct {
 	// OwnTaskID is what it calls the id of a background task of its own,
 	// which a model may take for agentyard's ("": it has none).
 	OwnTaskID string
+	// OwnPrompts mark a prompt that it put in by itself, such as the end of
+	// a background task: one that holds any of them wasn't typed by a person.
+	OwnPrompts []string
 	// NeverKeys are bytes agentyard never sends to its own tab, whatever
-	// state it's in (Ctrl-C on an empty prompt quits an idle Codex or
-	// OpenCode). Every key agentyard writes into an agent's tab is
+	// state it's in (Ctrl-C on an empty prompt quits some of them). Every key agentyard writes into an agent's tab is
 	// checked against them (CheckKeys).
 	NeverKeys []string
 	// Interrupt is the key that cuts a working turn short, as the

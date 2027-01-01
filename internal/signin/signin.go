@@ -16,7 +16,7 @@ import (
 type Need struct {
 	Agent   string `json:"agent,omitempty"`
 	Harness string `json:"harness"`
-	Label   string `json:"label"` // "Codex"
+	Label   string `json:"label"` // the harness, in a sentence
 	State   State  `json:"state"`
 	OS      string `json:"os"` // of the machine the login is reused on
 	// Host is that machine, when it isn't the one asked ("": it is).
@@ -101,7 +101,7 @@ func (n *Need) CanHere() bool { return n.Instead == "" }
 // CanAgent reports whether it can be signed in for the agent alone.
 func (n *Need) CanAgent() bool { return n.AgentWhy == "" && n.AgentHow != "" }
 
-// PlaceText is a place in words ("Claude Code-credentials in the macOS
+// PlaceText is a place in words ("X-credentials in the macOS
 // Keychain"). home, unless "", is shortened to ~.
 func PlaceText(p harness.Place, home string) string {
 	s := p.Name

@@ -24,8 +24,8 @@ var (
 	// burstMax is how long that lasts at most: a key held down has no pause.
 	burstMax = 3 * time.Second
 	// seenAfter is how long a question has to be on screen for a key to be an
-	// answer to it. Claude Code 2.1 drops an arrow in the first 0.1 to 0.2
-	// seconds of its own, in any terminal, and takes the Enter after it.
+	// answer to it. One coding agent drops an arrow in the first 0.1 to 0.2
+	// seconds of its question, in any terminal, and takes the Enter after it.
 	seenAfter = 400 * time.Millisecond
 )
 

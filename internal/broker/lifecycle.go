@@ -588,7 +588,7 @@ func (b *Broker) userStopped(a *agent, how string) {
 	}
 	b.audit(audit.Entry{Kind: "stopped", Agent: a.addr, Detail: map[string]any{"by": how, "failed": failed}})
 	if how != "user" && how != "down" && how != "removed" && how != idleStopWhy && how != roomStopWhy {
-		// The window or session is gone, or Claude exited, but the VM is
+		// The window or session is gone, or the harness exited, but the VM is
 		// still up (Stop and Down put it down themselves).
 		vm, addr := vmName(a.spec), a.addr
 		b.clk.AfterFunc(0, func() { _ = b.finishStop(addr, vm, session) })

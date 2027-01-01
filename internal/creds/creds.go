@@ -209,8 +209,8 @@ func FromEnv(h *harness.HostLogin, getenv func(string) string, run Runner) Sourc
 	return Keychain{Run: run, Host: h}
 }
 
-// HostFile is the harness's own login file in the user's home (Claude
-// Code's ~/.claude/.credentials.json on Linux, the Keychain item's JSON):
+// HostFile is the harness's own login file in the user's home
+// (HostLogin.File: on Linux, say, with what the Keychain item holds on macOS):
 // this account's login, reused like the Keychain one on macOS. The
 // refresh token in it is never decoded.
 type HostFile struct {

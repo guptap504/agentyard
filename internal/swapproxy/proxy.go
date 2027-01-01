@@ -53,7 +53,7 @@ import (
 
 // Binding is one credential the proxy swaps in.
 type Binding struct {
-	ID          string `json:"id"`          // e.g. claude-login, claude-key/backend
+	ID          string `json:"id"`          // e.g. <harness>-login, <harness>-key/backend
 	Placeholder string `json:"placeholder"` // what the harness holds
 	// Earlier are placeholders it had with another prefix: an agent started
 	// with one still holds it.

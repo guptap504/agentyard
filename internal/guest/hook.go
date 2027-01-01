@@ -19,7 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// HookLimits bound one hook run. A hook must never hold Claude up.
+// HookLimits bound one hook run. A hook must never hold the harness up.
 type HookLimits struct {
 	Connect      time.Duration // dial (250 ms)
 	Total        time.Duration // the whole run, from Start (400 ms)
@@ -33,7 +33,7 @@ const maxHookInput = 4 << 20
 
 // HookOptions is one `agentyard guest hook <Event>` run.
 type HookOptions struct {
-	Event  string    // the hook event; "" = hook_event_name (agy: hookEventName) from the input
+	Event  string    // the hook event; "" = hook_event_name or the harness's own name for that, from the input
 	Stdin  io.Reader // the hook's JSON input
 	Stdout io.Writer // gets the broker's answer (the SessionStart brief) and nothing else
 	Stderr io.Writer // used only with AGENTYARD_DEBUG
@@ -63,8 +63,8 @@ func Hook(ctx context.Context, o HookOptions) {
 	hev := a.Events()
 	var brief, instructions string
 	if hev.Always {
-		// A harness that needs an answer on stdout whatever happens (agy
-		// needs JSON, and fails open).
+		// A harness that needs an answer on stdout whatever happens
+		// (one needs JSON, and fails open).
 		ev := o.Event
 		defer func() {
 			if o.Stdout != nil {

@@ -31,7 +31,7 @@ const EnvServer = "AGENTYARD_REX_SERVER"
 const CheckSession = "agentyard_check"
 
 // SignInSession begins the label of the session a harness's sign-in runs
-// in (…_codex): the user's own terminal, never an agent's, so no agent can
+// in (…_<harness>): the user's own terminal, never an agent's, so no agent can
 // read it or type into it.
 const SignInSession = "agentyard_signin_"
 

@@ -183,8 +183,8 @@ type Auth struct {
 	Mode   string            `json:"mode"`              // AuthReuse, AuthAPIKey or AuthLogin
 	APIKey *config.SecretRef `json:"api_key,omitempty"` // for AuthAPIKey
 	// Default: mesh.yaml names no mode for the harness, so its default
-	// applies: reuse, unless the harness picks one (harness.Auth.Pick: agy
-	// takes reuse when the host has a fresh login and login otherwise).
+	// applies: reuse, unless the harness picks one (harness.Auth.Pick: say,
+	// reuse when the host has a fresh login and login otherwise).
 	Default bool `json:"default,omitempty"`
 	// Forward: auth: forward asked for the login of the machine
 	// you work on. It's reuse, through the same token file: the machine's

@@ -17,7 +17,7 @@
 VERSION ?= $(shell date -u +%Y%m%d)-dev
 LDFLAGS := -X github.com/guptap504/agentyard/internal/cli.Version=$(VERSION)
 
-.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check browser-check canvas canvas-check results-check update test vet it e2e e2e-down clean FORCE
+.PHONY: all host guest linux windows desktop desktop-run desktop-down desktop-check browser-check canvas canvas-check results-check update harnesses test vet it e2e e2e-down clean FORCE
 
 all: host guest
 
@@ -101,6 +101,12 @@ update:
 	cd desktop && go run ./packaging update
 	$(MAKE) vet test desktop-check
 	git status --short
+
+# agentyard's own copy of the coding agents' plugins (internal/harness/scripts),
+# from those that are published, or FROM=<a clone of agentyard-harnesses>.
+harnesses:
+	go run ./internal/harness/publish -copy internal/harness/scripts '$(FROM)'
+	git status --short internal/harness/scripts
 
 vet:
 	go vet ./...

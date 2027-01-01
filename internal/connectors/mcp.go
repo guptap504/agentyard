@@ -28,6 +28,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/guptap504/agentyard/internal/plaintext"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -563,7 +564,7 @@ func (s *Set) resource(ctx context.Context, meta, at string) *oauthex.ProtectedR
 func (s *Set) serverName(u *url.URL) string {
 	host := u.Hostname()
 	name := "local"
-	if !loopback(u.Host) {
+	if !pluginindex.Loopback(u.Host) {
 		l := strings.Split(host, ".")
 		n := max(len(l)-2, 0)
 		switch name = l[n]; {

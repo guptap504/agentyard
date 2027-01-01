@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
 // What an agent that writes a plugin works with. It runs where the agent
@@ -58,7 +60,7 @@ func CheckAt(ctx context.Context, path string) ([]Checked, error) {
 		return nil, err
 	}
 	defer root.Close()
-	all, err := places(root)
+	all, err := pluginindex.Places(root)
 	if err != nil {
 		return nil, err
 	}
@@ -66,8 +68,8 @@ func CheckAt(ctx context.Context, path string) ([]Checked, error) {
 	var out []Checked
 	some := false // folders with no script are a mistake only among plugins
 	for _, at := range all {
-		name := at.name
-		x := Checked{Plugin: filepath.ToSlash(at.path())}
+		name := at.Name
+		x := Checked{Plugin: filepath.ToSlash(at.Path())}
 		src, err := readScript(root, at)
 		some = some || err == nil
 		var c *Connector
@@ -78,7 +80,7 @@ func CheckAt(ctx context.Context, path string) ([]Checked, error) {
 			err = c.shareable(name)
 		}
 		if err == nil {
-			err = at.named()
+			err = at.Named()
 		}
 		if err == nil && seen[name] {
 			err = errors.New("another folder has a plugin of this name")

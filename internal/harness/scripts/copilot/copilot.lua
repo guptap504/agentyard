@@ -35,6 +35,7 @@
 
 connector {
   api = 6,
+  version = 1,
   kind = "harness",
   name = "copilot",
   title = "GitHub Copilot CLI",

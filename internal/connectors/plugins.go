@@ -7,20 +7,16 @@ package connectors
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
@@ -31,10 +27,8 @@ const (
 	pluginsIndex = "https://raw.githubusercontent.com/guptap504/agentyard-plugins/published/" + indexFile
 )
 
-const (
-	pluginsFresh = time.Hour // how long a list does without a look for a newer one
-	getFor       = 30 * time.Second
-)
+// pluginsFresh is how long a list does without a look for a newer one.
+const pluginsFresh = time.Hour
 
 // Plugins is what's shared.
 type Plugins struct {
@@ -118,7 +112,7 @@ func (s *Set) look(ctx context.Context, from string, now bool) error {
 	if g := s.got(); g.Index != nil && !now && time.Since(g.Checked).Abs() < pluginsFresh {
 		return nil
 	}
-	b, err := s.download(ctx, from, "", maxIndex)
+	b, err := s.download(ctx, from, "", pluginindex.Most)
 	if err == nil {
 		_, _, err = readIndex(b)
 	}
@@ -131,40 +125,8 @@ func (s *Set) look(ctx context.Context, from string, now bool) error {
 	return sys.WriteAtomic(s.gotFile(), b, 0o600)
 }
 
-// download gets what's at an address, which may be told from that of the
-// index. It's https, but for a server on this computer that has both.
 func (s *Set) download(ctx context.Context, index, at string, most int64) ([]byte, error) {
-	base, err := url.Parse(index)
-	if err != nil || !secure(base) {
-		return nil, fmt.Errorf("%q is no https:// address", index)
-	}
-	u, err := base.Parse(at)
-	if err != nil || !secure(u) || u.Scheme != "https" && u.Host != base.Host {
-		return nil, fmt.Errorf("%q is no https:// address", at)
-	}
-	ctx, cancel := context.WithTimeout(ctx, getFor)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "agentyard")
-	res, err := s.client.Do(req)
-	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return nil, fmt.Errorf("%s didn't answer in time", u.Host)
-	case err != nil:
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %s", u.Host, res.Status)
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, most+1))
-	if err == nil && int64(len(b)) > most {
-		err = fmt.Errorf("what %s has is over %d KB", u.Host, most>>10)
-	}
-	return b, err
+	return pluginindex.Get(ctx, s.client, index, at, most)
 }
 
 // plugin gets the script of one.
@@ -193,7 +155,7 @@ func (s *Set) plugin(ctx context.Context, name string) (string, error) {
 		if p.Newer {
 			return "", errNewer
 		}
-		f, _ := p.script()
+		f, _ := p.Script()
 		b, err := s.download(ctx, from, f.At, maxSource)
 		if err == nil && hash(string(b)) != f.SHA256 {
 			err = errors.New("it isn't what the list says. Look for new ones, and try again")
@@ -234,8 +196,7 @@ type Origin struct {
 }
 
 func hash(source string) string {
-	sum := sha256.Sum256([]byte(source))
-	return hex.EncodeToString(sum[:])
+	return pluginindex.Hash([]byte(source))
 }
 
 func (s *Set) addedFile() string { return filepath.Join(s.dir(), "added.json") }
@@ -295,7 +256,7 @@ func (s *Set) latest() map[string]string {
 	out := map[string]string{}
 	list, _, _ := s.known()
 	for _, p := range list {
-		if f, ok := p.script(); ok && !p.Newer {
+		if f, ok := p.Script(); ok && !p.Newer {
 			out[p.Name] = f.SHA256
 		}
 	}

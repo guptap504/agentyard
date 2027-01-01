@@ -30,6 +30,7 @@
 
 connector {
   api = 6,
+  version = 1,
   kind = "harness",
   name = "opencode",
   title = "OpenCode",

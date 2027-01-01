@@ -416,6 +416,8 @@ func (x *instance) libs() {
 	}))
 
 	x.jsonLib(lib, str, raise)
+	x.tomlLib(lib, str, raise)
+	x.tokenLib(lib, str)
 	lib("url", map[string]func([]rt.Value) ([]rt.Value, error){
 		// parts of an address, a sealed one too: none is where a key goes.
 		"parts": func(args []rt.Value) ([]rt.Value, error) {

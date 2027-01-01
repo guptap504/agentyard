@@ -3,6 +3,7 @@ package chat
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/guptap504/agentyard/internal/plaintext"
 )
@@ -145,12 +146,57 @@ func safe(s string) string { return strings.TrimSpace(plaintext.Visible(s)) }
 
 const screenLines = 22
 
+var (
+	frame    = regexp.MustCompile(`^[\s│┃║▌▎]+|[\s│┃║▐]+$`)
+	rule     = regexp.MustCompile(`[─━═▀▄╌┄]{12,}`)
+	envelope = regexp.MustCompile(`(breaking is any contract change|is discarded with this worker)\.\)$|\(agentyard: task t-[^)]*\.\)$`)
+)
+
+// unframed is a screen without the frames around it, which take a phone's
+// width, and without what agentyard adds to a task.
+func unframed(lines []string) []string {
+	out := make([]string, 0, len(lines))
+	for _, l := range lines {
+		l = strings.TrimRight(plaintext.Visible(l), " \t")
+		in := frame.FindString(l)
+		if !strings.HasPrefix(l, in) {
+			in = ""
+		}
+		if l = rule.ReplaceAllString(frame.ReplaceAllString(l, ""), "────────────"); strings.Trim(l, "─") != "" {
+			l = strings.Repeat(" ", utf8.RuneCountInString(in)) + l
+		}
+		out = append(out, l)
+	}
+	// Its end is enough: the rest may have scrolled off.
+	for i := len(out) - 1; i >= 0; i-- {
+		if !strings.HasSuffix(out[i], ".)") {
+			continue
+		}
+		before := strings.Join(strings.Fields(strings.Join(out[max(0, i-20):i+1], " ")), " ")
+		if envelope.MatchString(before) && strings.TrimSpace(strings.Join(out[i+1:], "")) != "" {
+			out = out[i+1:]
+			break
+		}
+	}
+	least := -1
+	for _, l := range out {
+		if n := len(l) - len(strings.TrimLeft(l, " ")); strings.Trim(l, "─") != "" && (least < 0 || n < least) {
+			least = n
+		}
+	}
+	for i, l := range out {
+		if strings.Trim(l, "─") != "" {
+			out[i] = l[least:]
+		}
+	}
+	return out
+}
+
 // screenOf is the end of a screen, so that it fits in a message.
 func screenOf(lines []string) string {
 	out := []string{}
 	blank := false
-	for _, l := range lines {
-		l = strings.TrimRight(plaintext.Visible(l), " \t")
+	for _, l := range unframed(lines) {
 		if l == "" && blank {
 			continue
 		}
@@ -164,7 +210,7 @@ func screenOf(lines []string) string {
 	return strings.Trim(strings.Join(out, "\n"), "\n")
 }
 
-var choice = regexp.MustCompile(`^[\s│┃|❯›>▶●○•*]*([1-9])[.)]\s+(\S.*?)[\s│┃|]*$`)
+var choice = regexp.MustCompile(`^[\s│┃|❯›>▶●○•*]*\[?([1-9])[.)]\s+(\S.*?)\]?[\s│┃|]*$`)
 
 // choices are the numbered answers a screen offers: the last run from 1 up.
 func choices(lines []string) []button {

@@ -29,9 +29,9 @@ type line interface {
 	Edit(ctx context.Context, chat, id string, m message) error
 	// Topic makes a thread.
 	Topic(ctx context.Context, chat, name string) (string, error)
-	// Seen shows the user that their message arrived, and Pressed that their
-	// button did, with a few words.
-	Seen(ctx context.Context, chat, id string) error
+	// Busy shows the user for some seconds that an answer is on its way, and
+	// Pressed that their button arrived, with a few words.
+	Busy(ctx context.Context, chat, thread string) error
 	Pressed(ctx context.Context, press, text string) error
 	// Commands says which there are.
 	Commands(ctx context.Context, chat string, all [][2]string) error
@@ -40,6 +40,7 @@ type line interface {
 type me struct {
 	ID, Name, Link string
 	Topics         bool // it can make threads
+	Loose          bool // and so does each message outside of one
 }
 
 // said is a message from somebody, or with Press, a button of Message.
@@ -194,11 +195,12 @@ func (t *telegram) Open(ctx context.Context) (me, error) {
 		ID       int64  `json:"id"`
 		Username string `json:"username"`
 		Topics   bool   `json:"has_topics_enabled"`
+		Loose    bool   `json:"allows_users_to_create_topics"`
 	}
 	if err := t.call(ctx, "getMe", struct{}{}, &u); err != nil {
 		return me{}, errors.New(why(err))
 	}
-	return me{ID: strconv.FormatInt(u.ID, 10), Name: "@" + u.Username, Link: "https://t.me/" + u.Username, Topics: u.Topics}, nil
+	return me{ID: strconv.FormatInt(u.ID, 10), Name: "@" + u.Username, Link: "https://t.me/" + u.Username, Topics: u.Topics, Loose: u.Topics && u.Loose}, nil
 }
 
 type tgUser struct {
@@ -364,8 +366,12 @@ func (t *telegram) Topic(ctx context.Context, chat, name string) (string, error)
 	return strconv.FormatInt(got.ID, 10), nil
 }
 
-func (t *telegram) Seen(ctx context.Context, chat, id string) error {
-	return t.call(ctx, "setMessageReaction", map[string]any{"chat_id": number(chat), "message_id": number(id), "reaction": []map[string]string{{"type": "emoji", "emoji": "👀"}}}, nil)
+func (t *telegram) Busy(ctx context.Context, chat, thread string) error {
+	in := map[string]any{"chat_id": number(chat), "action": "typing"}
+	if thread != "" {
+		in["message_thread_id"] = number(thread)
+	}
+	return t.call(ctx, "sendChatAction", in, nil)
 }
 
 func (t *telegram) Pressed(ctx context.Context, press, text string) error {

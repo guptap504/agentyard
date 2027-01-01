@@ -1,13 +1,15 @@
 // Package screen turns a Rex capture into what a person would read: plain
 // lines, escape sequences dropped. agentyard never reads a harness's state
 // or its input box from the screen (the harness's hooks and status say
-// those); it reads the last lines a launch left when it died, to say why.
+// those); it reads the last lines a launch left when it died, to say why, and
+// shows the user a prompt in their chat.
 package screen
 
 import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
@@ -66,4 +68,128 @@ func plain(raw string) string {
 	}
 	b.WriteString(raw[pos:])
 	return b.String()
+}
+
+var wordRE = regexp.MustCompile(`[\pL\pN]`)
+
+// run is a part of a line with one background.
+type run struct {
+	at, end int // in characters
+	back    string
+	text    string
+}
+
+// runs are a VT line's parts by their background.
+func runs(raw string) []run {
+	raw = strings.ReplaceAll(oscRe.ReplaceAllString(raw, ""), "\r", "")
+	var out []run
+	back, turned, at := "", false, 0
+	add := func(s string) {
+		if s == "" {
+			return
+		}
+		b, n := back, utf8.RuneCountInString(s)
+		if turned {
+			b += " turned"
+		}
+		if i := len(out) - 1; i >= 0 && out[i].back == b {
+			out[i].text += s
+			out[i].end += n
+		} else {
+			out = append(out, run{at, at + n, b, s})
+		}
+		at += n
+	}
+	pos := 0
+	for _, m := range csiRe.FindAllStringSubmatchIndex(raw, -1) {
+		add(raw[pos:m[0]])
+		pos = m[1]
+		switch args := raw[m[2]:m[3]]; raw[m[4]:m[5]] {
+		case "C":
+			n, _ := strconv.Atoi(args)
+			add(strings.Repeat(" ", min(max(n, 1), 1000)))
+		case "m":
+			p := strings.Split(args, ";")
+			for i := 0; i < len(p); i++ {
+				n, _ := strconv.Atoi(p[i])
+				switch {
+				case n == 0:
+					back, turned = "", false
+				case n == 7:
+					turned = true
+				case n == 27:
+					turned = false
+				case n == 49:
+					back = ""
+				case n >= 40 && n <= 47, n >= 100 && n <= 107:
+					back = p[i]
+				case n == 38 || n == 48:
+					end := i + 1
+					if i+1 < len(p) && p[i+1] == "5" {
+						end = i + 3
+					} else if i+1 < len(p) && p[i+1] == "2" {
+						end = i + 5
+					}
+					end = min(end, len(p))
+					if n == 48 {
+						back = strings.Join(p[i:end], ";")
+					}
+					i = end - 1
+				}
+			}
+		}
+	}
+	add(raw[pos:])
+	return out
+}
+
+// Marks are the last rows lines of a capture that have a choice marked by its
+// background alone, as they read with that in brackets: by the line as Text
+// has it. What's marked stands out from both its sides, and isn't part of a
+// block of several lines.
+func Marks(capture string, rows int) map[string]string {
+	lines := strings.Split(strings.TrimRight(capture, "\r\n \t"), "\n")
+	lines = lines[max(0, len(lines)-rows):]
+	all := make([][]run, len(lines))
+	for i, l := range lines {
+		all[i] = runs(l)
+	}
+	beside := func(i int, r run) bool { // the line i goes on with it
+		if i < 0 || i >= len(all) {
+			return false
+		}
+		for _, x := range all[i] {
+			if x.back == r.back && x.at < r.end && r.at < x.end {
+				return true
+			}
+		}
+		return false
+	}
+	out := map[string]string{}
+	for i, rs := range all {
+		var b, was strings.Builder
+		marked := false
+		for j, r := range rs {
+			was.WriteString(r.text)
+			left, right := "", ""
+			if j > 0 {
+				left = rs[j-1].back
+			}
+			if j < len(rs)-1 {
+				right = rs[j+1].back
+			}
+			if r.back == "" || !wordRE.MatchString(r.text) || r.back == left || r.back == right || left != right || beside(i-1, r) || beside(i+1, r) {
+				b.WriteString(r.text)
+				continue
+			}
+			marked = true
+			text := strings.TrimSpace(r.text)
+			before, after, _ := strings.Cut(r.text, text)
+			b.WriteString(before[:max(0, len(before)-1)] + "[" + text + "]" + after[min(1, len(after)):])
+		}
+		if marked {
+			out[strings.TrimRight(was.String(), " \t\u00a0")] = strings.TrimRight(b.String(), " \t\u00a0")
+		}
+	}
+	return out
 }

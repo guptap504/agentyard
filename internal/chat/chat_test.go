@@ -40,6 +40,7 @@ type server struct {
 	mu sync.Mutex
 
 	topics   bool
+	loose    bool
 	updates  []map[string]any
 	n        int              // the last message
 	threads  int              // the last topic
@@ -107,7 +108,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	switch method {
 	case "getMe":
-		yes(map[string]any{"id": s.bot, "is_bot": true, "username": "yard_bot", "has_topics_enabled": s.topics})
+		yes(map[string]any{"id": s.bot, "is_bot": true, "username": "yard_bot", "has_topics_enabled": s.topics, "allows_users_to_create_topics": s.loose})
 	case "sendMessage":
 		if th := num("message_thread_id"); th != 0 && s.gone[th] {
 			no(400, "Bad Request: message thread not found")
@@ -133,7 +134,7 @@ func (s *server) serve(w http.ResponseWriter, r *http.Request) {
 		s.threads++
 		s.msgs = append(s.msgs, map[string]any{"id": 0, "topic": in["name"], "message_thread_id": float64(s.threads), "text": ""})
 		yes(map[string]any{"message_thread_id": s.threads})
-	case "setMessageReaction":
+	case "sendChatAction":
 		s.seen++
 		yes(true)
 	case "answerCallbackQuery":
@@ -474,6 +475,11 @@ func TestWriting(t *testing.T) {
 	aid, _ := r.until2("<b>api:</b> That didn't work: no disk")
 	r.tg.write(mine, "try again", "reply_to_message", map[string]any{"message_id": aid})
 	sent("api: try again")
+	// So does what follows in a thread the user began with its name.
+	r.tg.write(mine, "@web begin", "message_thread_id", 777)
+	sent("web: begin")
+	r.tg.write(mine, "and go on", "message_thread_id", 777)
+	sent("web: and go on")
 	// A task on another machine is looked at there.
 	r.tg.write(mine, "@far@box go")
 	sent("far@box: go")
@@ -797,5 +803,58 @@ func TestText(t *testing.T) {
 	}
 	if s := screenOf(append(slices.Repeat([]string{"x"}, 90), "", "", "", "end", "  ")); strings.Count(s, "\n") > screenLines || !strings.HasSuffix(s, "\n\nend") {
 		t.Errorf("%q", s)
+	}
+}
+
+// What's about an agent is in its topic.
+func TestTopics(t *testing.T) {
+	r := newRig(t, 0, true)
+	r.until("topics", func() bool { return strings.Count(r.tg.all(), "What you write here goes to") == 4 })
+	if n := r.info().Note; n != "" {
+		t.Errorf("note %q", n)
+	}
+	in := func(text, agent string) {
+		t.Helper()
+		_, topic := r.tg.find("goes to " + agent + ".")
+		if _, m := r.until2(text); m["message_thread_id"] != topic["message_thread_id"] {
+			t.Errorf("%q is in %v", text, m["message_thread_id"])
+		}
+	}
+	r.y.do(func() {
+		r.y.screen = []string{"Sure?"}
+		r.y.live["web"] = registry.Live{State: state.Blocked}
+		r.y.tasks = append(r.y.tasks, wire.Task{TaskID: "t-9", From: "other", To: "api", Status: wire.TaskAwaitingApproval, Held: "approval", Message: "may I"})
+	})
+	in("web needs you", "web")
+	in("may I", "api")
+	r.end()
+	r.tg.mu.Lock()
+	r.tg.loose = true
+	r.tg.mu.Unlock()
+	r.start()
+	r.until("the other switch", func() bool { return strings.Contains(r.info().Note, "Disallow users to create new threads") })
+}
+
+// What a phone gets of a screen: no frames, and not what agentyard adds to a
+// task.
+func TestScreenOf(t *testing.T) {
+	got := screenOf([]string{
+		"  ┃  old", "  ┃", "  ┃  (agentyard: task t-1 from the user. Do the work", "  ┃  in your project.)", "  ┃", "",
+		"  ┃  Permission required", "  ┃", "  ┃    $ ls -la │", "  " + strings.Repeat("─", 60), "  ┃   [Allow once]  Reject",
+	})
+	if want := "Permission required\n\n  $ ls -la\n" + strings.Repeat("─", 12) + "\n [Allow once]  Reject"; got != want {
+		t.Errorf("%q", got)
+	}
+	if got := screenOf([]string{"! tabs", "    in the reply, breaking", "    is any contract change.)", "", "    Sure?"}); got != "Sure?" {
+		t.Errorf("its start has scrolled off: %q", got)
+	}
+	if got := screenOf([]string{"It's done (I think.)", "Sure?"}); got != "It's done (I think.)\nSure?" {
+		t.Errorf("an agent's own words: %q", got)
+	}
+	if got := screenOf([]string{"(agentyard: task t-1 from x. Do", "it.)"}); !strings.Contains(got, "t-1") {
+		t.Errorf("nothing's left: %q", got)
+	}
+	if b := choices([]string{"┃ [1. Yes]", "┃  2. No"}); len(b) != 2 || b[0].Text != "1. Yes" {
+		t.Errorf("%v", b)
 	}
 }

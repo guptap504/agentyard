@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/screen"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -40,12 +41,36 @@ func (b *Broker) Prompt(ctx context.Context, addr string) (wire.Prompt, error) {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
 	}
+	b.mark(ctx, addr, lines)
 	p := wire.Prompt{Lines: lines}
 	if b.atPrompt(addr) == nil {
 		sum := sha256.Sum256([]byte(moving.ReplaceAllString(strings.Join(lines, "\n"), "")))
 		p.Shown = hex.EncodeToString(sum[:8])
 	}
 	return p, nil
+}
+
+// mark puts the choice that's marked on a screen by its color alone in
+// brackets: in a text it's lost, and it's what Enter takes.
+func (b *Broker) mark(ctx context.Context, addr string, lines []string) {
+	b.mu.Lock()
+	a := b.agents[addr]
+	if a == nil || a.block.ID == "" {
+		b.mu.Unlock()
+		return
+	}
+	rex, block := b.rexOf(a), a.block.ID
+	b.mu.Unlock()
+	c, err := rex.Capture(ctx, block)
+	if err != nil {
+		return
+	}
+	marks := screen.Marks(c.VT, promptLines)
+	for i, l := range lines {
+		if m, ok := marks[strings.TrimRight(l, " \t\u00a0")]; ok {
+			lines[i] = m
+		}
+	}
 }
 
 // atPrompt says why addr has no prompt the user can answer, nil if it has.

@@ -11,6 +11,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/harness"
 	_ "github.com/guptap504/agentyard/internal/harness/all" // the harnesses it draws
+	"github.com/guptap504/agentyard/internal/screen"
 )
 
 // Rex is a fake Rex server. Each block shows a Claude-like screen: an input
@@ -274,6 +275,9 @@ func (r *Rex) Capture(_ context.Context, block string) (driver.Capture, error) {
 	}
 	var lines []string
 	row, col := 0, 0
+	if s := strings.Join(b.output, "\n"); strings.Contains(s, "\x1b") { // it's set with its colors
+		return driver.Capture{VT: s, Rows: len(b.output), Exited: b.exited, Code: b.code}, nil
+	}
 	if b.dialog != nil {
 		lines = append([]string{"⏺ Working on it", rule}, b.dialog...)
 		row, col = 3, 2
@@ -291,6 +295,11 @@ func (r *Rex) Text(ctx context.Context, _, block string, n int) ([]string, bool,
 	var out []string
 	if b != nil {
 		out = slices.Clone(b.output)
+		for i, l := range out {
+			if strings.Contains(l, "\x1b") {
+				out[i] = strings.Join(screen.Text(l, 0), "")
+			}
+		}
 	}
 	r.mu.Unlock()
 	if out == nil {

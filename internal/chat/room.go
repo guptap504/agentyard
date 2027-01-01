@@ -46,6 +46,8 @@ type room struct {
 	far   time.Time            // when tasks on other machines were last asked for
 	here  time.Time            // when the user last said something there
 	asked time.Time            // when the bot was last asked whether it has topics
+	// busied is when the chat last showed that an answer is on its way.
+	busied time.Time
 }
 
 // kept is where it is, for the next daemon.
@@ -54,6 +56,7 @@ type kept struct {
 	Bot    string            `json:"bot,omitempty"`    // whose updates those are
 	User   string            `json:"user,omitempty"`   // whose chat the rest is about, with which bot
 	Topics map[string]string `json:"topics,omitempty"` // the thread of each agent
+	Own    map[string]string `json:"own,omitempty"`    // the agent of each thread the user began
 	About  []about           `json:"about,omitempty"`  // which agent a message is of, the newest last
 	Sent   []sent            `json:"sent,omitempty"`   // the user's tasks that are open
 	Notes  map[string]*note  `json:"notes,omitempty"`  // what was told and isn't over: agent:… or task:…
@@ -87,6 +90,9 @@ func newRoom(s *Service, c connectors.Chat, p pairing) *room {
 func (k *kept) fill() {
 	if k.Topics == nil {
 		k.Topics = map[string]string{}
+	}
+	if k.Own == nil {
+		k.Own = map[string]string{}
 	}
 	if k.Notes == nil {
 		k.Notes = map[string]*note{}
@@ -287,14 +293,25 @@ func (r *room) mine() {
 
 // ---- what the user says
 
-const helpText = `Write to an agent in its topic, or anywhere with its name first:
-@web fix the login bug
-Or reply to one of its messages.
+// help says how to write to the agents there are.
+func (r *room) help(ctx context.Context) string {
+	a := "web"
+	live, err := r.s.c.Agents.Live(ctx)
+	if err == nil {
+		all := r.reach(live)
+		if len(all) == 0 {
+			return "You can reach no agent here yet: choose them in agentyard, Connectors, " + r.name() + "."
+		}
+		a = all[0]
+	}
+	where := "Start with an agent's name"
+	if r.me.Topics && r.chat().Talk.Topics {
+		where = "Write to an agent in its topic, or anywhere with its name first"
+	}
+	return where + ":\n@" + a + " what are you working on?\nOr reply to one of its messages.\n\n/status: how your agents are\n/screen " + a + ": what's on its screen"
+}
 
-/status: how your agents are
-/screen web: what's on an agent's screen`
-
-var commands = [][2]string{{"status", "How your agents are"}, {"screen", "An agent's screen: /screen web"}, {"help", "How to write to an agent"}}
+var commands = [][2]string{{"status", "How your agents are"}, {"screen", "An agent's screen: /screen and its name"}, {"help", "How to write to an agent"}}
 
 func (r *room) take(ctx context.Context, m said) {
 	c := r.chat()
@@ -324,7 +341,7 @@ func (r *room) take(ctx context.Context, m said) {
 	if strings.HasPrefix(word, "/") {
 		switch strings.ToLower(strings.SplitN(word, "@", 2)[0]) {
 		case "/start", "/help":
-			r.say(ctx, message{Thread: m.Thread, Text: helpText})
+			r.say(ctx, message{Thread: m.Thread, Text: r.help(ctx)})
 			return
 		case "/status":
 			r.say(ctx, message{Thread: m.Thread, Text: r.status(ctx)})
@@ -355,6 +372,12 @@ func (r *room) take(ctx context.Context, m said) {
 		r.say(ctx, message{Thread: m.Thread, To: m.Message, Text: "Say what " + quoted(to) + " should do."})
 		return
 	}
+	if m.Thread != "" && len(to) == 1 && !slices.Contains(slices.Collect(maps.Values(r.k.Topics)), m.Thread) {
+		if len(r.k.Own) >= mostAbout {
+			clear(r.k.Own)
+		}
+		r.k.Own[m.Thread] = to[0]
+	}
 	live, _ := r.s.c.Agents.Live(ctx)
 	for _, a := range to {
 		t, err := r.s.c.Agents.SendFromUser(a, text)
@@ -368,8 +391,30 @@ func (r *room) take(ctx context.Context, m said) {
 			r.say(ctx, message{Thread: m.Thread, To: m.Message, Quiet: true, Text: a + " waits at a prompt. It gets this once that's answered."})
 		}
 	}
-	_ = r.line.Seen(ctx, m.Chat, m.Message)
+	r.busied = time.Time{}
+	r.busy(ctx)
 }
+
+// busy shows that the agents the user wrote to are at it, for the first
+// minutes: what takes longer than that isn't waited for there.
+func (r *room) busy(ctx context.Context) {
+	if time.Since(r.busied) < busyFor || time.Since(r.here) > 5*time.Minute {
+		return
+	}
+	var in []string
+	for _, x := range r.k.Sent {
+		if r.k.Notes["agent:"+x.Agent] == nil && !slices.Contains(in, x.Thread) && len(in) < 3 {
+			in = append(in, x.Thread)
+		}
+	}
+	for _, th := range in {
+		r.busied = time.Now()
+		_ = r.line.Busy(ctx, r.to(), th)
+	}
+}
+
+// busyFor is how long the service shows it, and a little less.
+const busyFor = 4500 * time.Millisecond
 
 // meet pairs with who sent the code.
 func (r *room) meet(ctx context.Context, m said) {
@@ -385,11 +430,7 @@ func (r *room) meet(ctx context.Context, m said) {
 	r.mine()
 	r.left, r.here = false, time.Now()
 	r.s.c.Log.Info("chats: "+c.Name+" listens to the account that opened its link", "connector", c.ID)
-	text := "This is agentyard on " + cmp.Or(r.s.c.Computer, "your computer") + ". It listens to you alone.\n\n" + helpText
-	if len(c.Talk.Agents) == 0 {
-		text += "\n\nYou can reach no agent here yet: choose them in agentyard, Connectors, " + c.Name + "."
-	}
-	r.say(ctx, message{Text: text})
+	r.say(ctx, message{Text: "This is agentyard on " + cmp.Or(r.s.c.Computer, "your computer") + ". It listens to you alone.\n\n" + r.help(ctx)})
 	_ = r.line.Commands(ctx, m.Chat, commands)
 }
 
@@ -441,6 +482,7 @@ func (r *room) whom(ctx context.Context, m said, text string) (to []string, rest
 	}
 	a := r.of(m.To)
 	if a == "" && m.Thread != "" {
+		a = r.k.Own[m.Thread]
 		for who, th := range r.k.Topics {
 			if th == m.Thread {
 				a = who
@@ -732,6 +774,7 @@ func (r *room) look(ctx context.Context) {
 	r.held(ctx, tasks)
 	r.between(ctx, tasks)
 	r.topics(ctx, live)
+	r.busy(ctx)
 	for k := range r.first {
 		if time.Since(r.first[k]) > 24*time.Hour {
 			delete(r.first, k)
@@ -877,6 +920,7 @@ func (r *room) agents(ctx context.Context, live map[string]registry.Live) {
 			continue
 		}
 		m, shown := r.prompt(ctx, a, l)
+		m.Thread = r.k.Topics[a]
 		id, err := r.say(ctx, m)
 		if !tried(err) {
 			return
@@ -915,7 +959,7 @@ func (r *room) held(ctx context.Context, tasks []wire.Task) {
 		if err != nil {
 			continue
 		}
-		m := message{Text: "**" + safe(x.From) + " → " + safe(x.To) + ": approve this?**\n\n", Buttons: [][]button{{{"Approve", "yes"}, {"Deny", "no"}}}}
+		m := message{Thread: cmp.Or(r.k.Topics[x.From], r.k.Topics[x.To]), Text: "**" + safe(x.From) + " → " + safe(x.To) + ": approve this?**\n\n", Buttons: [][]button{{{"Approve", "yes"}, {"Deny", "no"}}}}
 		if x.Held == "accept" {
 			m.Text = "**" + safe(x.From) + " → " + safe(x.To) + ":** somebody is at " + safe(x.To) + "'s window. Hand it this now?\n\n"
 			m.Buttons = [][]button{{{"Hand it over", "now"}, {"Later", "later"}}}
@@ -1011,7 +1055,7 @@ func (r *room) topics(ctx context.Context, live map[string]registry.Live) {
 	if !r.chat().Talk.Topics {
 		return
 	}
-	if !r.me.Topics {
+	if !r.me.Topics || r.me.Loose {
 		if time.Since(r.asked) > time.Minute {
 			r.asked = time.Now()
 			if who, err := r.line.Open(ctx); err == nil {
@@ -1021,11 +1065,15 @@ func (r *room) topics(ctx context.Context, live map[string]registry.Live) {
 			}
 		}
 		if !r.me.Topics {
-			r.noting("Topics are off for this bot, so all is in one chat. To turn them on, open @BotFather's settings for it in Telegram.")
+			r.noting("Topics are off for this bot, so all is in one chat. To turn them on, open @BotFather in Telegram, choose the bot, then Bot Settings, and turn on Threaded Mode and Disallow users to create new threads.")
 			return
 		}
 	}
-	r.noting("")
+	if r.me.Loose {
+		r.noting("Each message you write outside an agent's topic begins a new one. To keep those in one place, open @BotFather in Telegram, choose the bot, then Bot Settings, and turn on Disallow users to create new threads.")
+	} else {
+		r.noting("")
+	}
 	for _, a := range r.reach(live) {
 		if r.k.Topics[a] != "" {
 			continue

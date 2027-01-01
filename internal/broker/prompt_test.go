@@ -85,6 +85,19 @@ func TestAnswerPrompt(t *testing.T) {
 	if last := typed()[len(typed())-1]; last != "1" {
 		t.Errorf("%q", last)
 	}
+	// Where the mark is counts: Enter takes what's marked.
+	h.rex.Status(fc.block, "working", "")
+	h.advance(50 * time.Millisecond)
+	block()
+	show("Run it?", "\x1b[48;5;1m \x1b[48;5;2m Yes \x1b[48;5;1m  No  \x1b[0m")
+	p, _ = h.b.Prompt(ctx, "backend")
+	if !slices.Contains(p.Lines, " [Yes]  No") {
+		t.Errorf("%q", p.Lines)
+	}
+	show("Run it?", "\x1b[48;5;1m  Yes  \x1b[48;5;2m No \x1b[48;5;1m \x1b[0m")
+	if err := answer(wire.PromptAnswer{Key: "enter"}); !errors.Is(err, ErrPromptMoved) {
+		t.Errorf("Enter takes another choice than the one shown: %v", err)
+	}
 	if _, err := h.b.Prompt(ctx, "nobody"); err == nil {
 		t.Error("nobody has a screen")
 	}

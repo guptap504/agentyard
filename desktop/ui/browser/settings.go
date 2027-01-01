@@ -12,7 +12,7 @@ import (
 // only on this computer.
 func (b *browser) settings() {
 	m := forms.NewMachine(b.a)
-	m.At("")
+	b.a.Post(func() { m.At("") }) // not while the view is made
 	some := func() bool {
 		return len(programs.Of(programs.Browses, b.a.Snap.Get().Versions))+len(programs.Of(programs.Browses, m.Get().Available)) > 0
 	}

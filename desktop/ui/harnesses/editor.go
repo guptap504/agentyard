@@ -330,7 +330,7 @@ func (v *view) editor(name string) {
 				for _, f := range d.files {
 					tabs = append(tabs, kit.Tab{Label: f.name, View: func() { show(f) }})
 				}
-				ui.Column().Style(kit.Grow, kit.Wide, s.MinHeight(0), s.Padding(10, 0, 0, 0)).Children(func() { kit.Tabs(d.at, "The files of its script", tabs) })
+				ui.Column().Style(kit.Grow, kit.Wide, s.MinHeight(0), s.Padding(10, 0, 0, 12)).Children(func() { kit.Tabs(d.at, "The files of its script", tabs) })
 			} else {
 				show(d.files[0])
 			}

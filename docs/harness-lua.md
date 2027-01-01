@@ -35,6 +35,35 @@ Tried for real, without isolation and with the login this computer has:
 
 Not tried for real: a sandbox, a login in the Keychain, Linux and Windows.
 
+## Where the scripts come from
+
+The public repository `agentyard-harnesses` has a folder for each harness. Its CI checks them and publishes `index.json` and the files by their SHA-256 to the branch `published`, in the same format as the connectors' (`internal/pluginindex`), with `kind = "harness"` and the script's `version`. agentyard comes with a copy (`internal/harness/scripts`), so a first start needs no network.
+
+```
+go run ./internal/harness/publish <clone> <folder>   # what the CI runs: checks them all and writes what's published
+make harnesses                                       # the published ones into agentyard's own copy
+make harnesses FROM=<clone>                          # or those of a folder
+AGENTYARD_HARNESSES=<clone, or an address>           # a daemon that gets its plugins from there, to work on one
+```
+
+`publish` refuses a plugin whose files changed while its version didn't, one whose version went down, and one that disappeared. With a folder in `AGENTYARD_HARNESSES`, each change counts as a newer one, so the version can wait until it's published.
+
+**One is checked before it's anything else**: the API it needs, the hash of each file, that it loads and has every function of a harness, that it names nothing of another harness's (its program, its files, its hosts), and that a new harness doesn't put itself before the one new agents have by default.
+
+**On a machine** they're in `<home>/harnesses/<name>/<version>-<hash>/`, written whole or not at all. The hash is part of the name, and is compared each time one is read, so a damaged one isn't used. Which one is in use stands in `harnesses.json`, beside the programs' versions, as `<name>-plugin`. What can't be used gives way to the last that worked, and that to agentyard's own copy. An agentyard whose own copy is newer uses that at once, unless the user keeps another.
+
+**A newer one is tried first**, as a newer program is (`internal/versions`, `internal/selfcheck`): daily, in a home of its own, with a stand-in for the model. A plugin is tried with the program in use, and a program with the plugin in use. If that fails and the other has a newer version too, both are tried together, and used together. What failed is tried again when the other one has changed. Before an agent here ever ran the harness there's no program to try with, so the plugin is only checked.
+
+**Agents that run go on with the plugin they were started with**, through a restart or an update of agentyard. That's true of their hooks and their MCP server too, which are programs of their own, in a sandbox as well: the agent's state folder has a file `agentyard-plugin` that says which one, and sandboxes see it in `/opt/agentyard/harnesses`. An agent takes the newer one at its next start. What agentyard does for all agents (finding logins, answering for a service, the hosts of the swap proxy, installs) uses the newer one from the moment it's chosen. Nothing has to be restarted.
+
+**A harness this agentyard doesn't come with** is offered like the others once its plugin is in the list. Its program is got and tried when an agent first uses it. An agentyard that has no such plugin says that there's no such coding agent.
+
+Each machine looks after its own.
+
+A try starts the program, sends it messages, uses agentyard's tools, and goes on with a conversation. It notices a plugin that starts the program wrongly, or whose hooks don't arrive. It may not notice a single hook that's read wrongly, when the harness also shows its state in its window's title: the repository's tests are for that.
+
+Measured on an M-series Mac, the whole hook of Claude: 19.4 ms with agentyard's own copy, 19.9 ms with one from the store (the median of 60).
+
 ## Log
 
 | Step | agy | claude | opencode | What changed |

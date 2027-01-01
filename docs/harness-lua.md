@@ -17,6 +17,14 @@ go test ./internal/harness/score -run TestScore -v
 
 It runs the adapter in Go and the script side by side, on the same inputs, for every method of `harness.Adapter` and every function that can be reached from one, and compares the results exactly. A function with no input yet is listed. It fails when something differs for a reason that isn't known.
 
+The adapters' own tests can be run with the script in the adapter's place. They aren't changed: the package's other files are swapped for one that asks the script (`internal/harness/score/shims`), for that one build.
+
+```
+SCORE_TESTS=on go test ./internal/harness/score -run TestAdapterTests -v
+```
+
+Of agy's 15 and of Claude's 19 pass all; the live ones (2 and 3) skip themselves, as with the adapters in Go.
+
 ## Log
 
 | Step | agy | claude | opencode | What changed |

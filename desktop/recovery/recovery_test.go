@@ -48,7 +48,8 @@ func TestDraft(t *testing.T) {
 		}
 		last = time.Now()
 	}
-	most := int32(time.Since(began)/s.Late) + 3 + int32(pauses)
+	// One that's written as more is typed may have the next close behind it.
+	most := 2*(int32(time.Since(began)/s.Late)+1) + 1 + int32(pauses)
 	wait(t, "copy", func() bool { return files(t, dir) == 1 })
 	if n := got.Load(); n < 1 || n > most {
 		t.Errorf("written %d times, with %d pauses", n, pauses)

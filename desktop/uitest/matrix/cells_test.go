@@ -136,7 +136,11 @@ func differ(was, now map[string]string) string {
 	return strings.Join(out, "; ")
 }
 
-const dialog = "Add a project"
+const dialog = "Add an agent"
+
+// usual is the harness of an agent when any will do: one that asks nothing
+// before it takes work, as Claude Code does in a folder it has not seen.
+const usual = "opencode"
 
 // addButton is what opens the form for the cell's machine.
 func (c cell) addButton() want {

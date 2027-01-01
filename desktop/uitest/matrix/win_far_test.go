@@ -239,7 +239,7 @@ func TestFarTerminal(t *testing.T) {
 	if !isWindows {
 		t.Skip("elsewhere TestRemoteEdges does it, against a Linux machine or a Mac")
 	}
-	c := cell{Name: "e01", Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost}
+	c := cell{Name: "e01", Harness: usual, Isolation: "none", Login: "api_key", Host: farHost}
 	w := newWorld(t, []string{c.addr()})
 	if target := os.Getenv("AGENTYARD_MATRIX_FAR"); target == "" {
 		w.winReach()

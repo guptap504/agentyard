@@ -243,6 +243,9 @@ func (w *world) isolated(c cell, dir string) (string, error) {
 	if c.Isolation == "gvisor" {
 		return w.sandboxRuns(c)
 	}
+	if c.Isolation == "devcontainer" {
+		return w.containerRuns(c)
+	}
 	return w.vmRuns(c)
 }
 
@@ -393,6 +396,11 @@ func (w *world) leftovers(c cell) error {
 	if c.Isolation == "gvisor" {
 		if x, err := w.sandbox(c.Name); err != nil || x.Status == "running" {
 			left = append(left, fmt.Sprintf("its sandbox is %q %v", x, err))
+		}
+	}
+	if c.Isolation == "devcontainer" {
+		if x, err := w.container(c.Name); err != nil || x.Status == "running" {
+			left = append(left, fmt.Sprintf("its container is %q %v", x, err))
 		}
 	}
 	if _, err := w.screen(c.Name); err == nil {

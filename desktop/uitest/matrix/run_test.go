@@ -125,7 +125,7 @@ func (w *world) types(name string, text string, keys ...string) error {
 	if err := w.show(name); err != nil {
 		return err
 	}
-	if err := w.click(want{Role: "group", Label: "Terminal"}); err != nil {
+	if err := w.click(want{Role: "textField", Label: "Terminal"}); err != nil {
 		return err
 	}
 	if text != "" {
@@ -177,6 +177,10 @@ func (w *world) ready(c cell, long time.Duration) (string, error) {
 			return true, ""
 		}
 		for i, a := range w.about[c.Harness].Asks {
+			if a.Person && strings.Contains(s, a.Sees) {
+				failed = fmt.Errorf("its window asks %q, which is for a person to answer", a.Sees)
+				return true, ""
+			}
 			if strings.Contains(s, a.Sees) && time.Since(answered[i]) > 10*time.Second {
 				if err := w.replies(c, a); err != nil {
 					return false, now + "; answering: " + err.Error()

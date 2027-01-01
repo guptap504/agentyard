@@ -41,6 +41,7 @@ type world struct {
 	at    string      // the stand-in's address
 	pass  atomic.Bool // hosts to download from may be reached
 	vms   bool        // a VM was asked for
+	boxes string      // the container engine's address, "" for none
 	shown bool        // the system's own windows and notifications, not MyGo's fake desktop
 	about map[string]about
 	c     *auto.Client
@@ -67,6 +68,8 @@ type ask struct {
 	// Chosen is what the window shows once all but the last key did their
 	// work, a regular expression: the answer that Enter gives.
 	Chosen string
+	// Person: it's for somebody to answer, and no test does.
+	Person bool
 }
 
 // about is what the test knows of a harness (testdata/logins/<name>).
@@ -250,7 +253,7 @@ func (w *world) stubs() {
 		link(self, "gh")
 		w.noRenewal()
 	}
-	for _, n := range []string{"rex", "smolvm"} {
+	for _, n := range []string{"rex", "smolvm", "git"} { // git: one that isn't the system's
 		if p, err := exec.LookPath(n); err == nil {
 			link(p, n)
 		}
@@ -300,6 +303,9 @@ func (w *world) env() []string {
 		e["AGENTYARD_E2E_FOCUS"] = "1"
 	}
 	maps.Copy(e, noContainers)
+	if w.boxes != "" {
+		e["DOCKER_HOST"] = w.boxes
+	}
 	maps.Copy(e, w.providers())
 	maps.Copy(e, w.realEnv())
 	systemEnv(e, w.in("h"))
@@ -346,8 +352,8 @@ func (w *world) open() {
 		w.t.Fatal(err)
 	}
 	defer log.Close()
-	if _, err := os.Stat(w.in("b", exe("rex"))); err != nil {
-		w.pass.Store(true) // the app fetches Rex as it starts; until start has an agent ready
+	if !exists(w.in("m", "runtime", "bin", exe("rex"))) {
+		w.pass.Store(true) // the app fetches its own Rex as it starts; until start has an agent ready
 	}
 	_ = os.Remove(w.in("a.sock"))
 	w.cmd = w.command(w.app)

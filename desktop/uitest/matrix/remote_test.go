@@ -62,7 +62,7 @@ func TestRemoteNamesake(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	cells := []cell{{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost}}
+	cells := []cell{{Name: mate, Harness: usual, Isolation: "none", Login: "api_key", Host: farHost}}
 	w := farWorld(t, target, cells)
 	if w == nil {
 		return
@@ -152,7 +152,7 @@ func farWorld(t *testing.T, target string, cells []cell) *world {
 	if w.real {
 		return w
 	}
-	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+	if err := w.start(cell{Name: mate, Harness: usual, Isolation: "none", Login: "api_key"}); err != nil {
 		t.Fatal(err)
 	}
 	return w

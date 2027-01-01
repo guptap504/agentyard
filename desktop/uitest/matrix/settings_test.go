@@ -22,7 +22,7 @@ func TestSettings(t *testing.T) {
 	vms := os.Getenv("AGENTYARD_MATRIX_VM") != ""
 	w.vms = vms
 	w.open()
-	own, other := harness.DefaultName(), "" // the default, and one that needs no more than a key
+	own, other := usual, "" // the default, and one that needs no more than a key
 	for _, h := range harness.Names() {
 		if h != own && w.about[h].Model != "" && w.about[h].SilentOn != goos {
 			other = h
@@ -303,7 +303,7 @@ func (w *world) orchestrator(c cell) (string, error) {
 	if err := w.fill(want{Role: "textField", Label: "Name", In: form}, "lead"); err != nil {
 		return "", err
 	}
-	if err := w.choose(want{Role: "popUpButton", Label: "Agent", In: form}, harnessLabel(harness.DefaultName())); err != nil {
+	if err := w.choose(want{Role: "popUpButton", Label: "Agent", In: form}, harnessLabel(usual)); err != nil {
 		return "", err
 	}
 	nodes, err := w.c.Tree()
@@ -328,7 +328,7 @@ func (w *world) orchestrator(c cell) (string, error) {
 	}
 	w.pass.Store(true)
 	defer w.pass.Store(false)
-	l := cell{Name: "lead", Harness: harness.DefaultName(), Isolation: "vm"}
+	l := cell{Name: "lead", Harness: usual, Isolation: "vm"}
 	if _, err := w.ready(l, 25*time.Minute); err != nil {
 		return "", err
 	}

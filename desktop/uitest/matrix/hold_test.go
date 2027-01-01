@@ -4,8 +4,6 @@ import (
 	"os"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // TestHold opens the app in its world and keeps it until the file
@@ -21,13 +19,13 @@ func TestHold(t *testing.T) {
 	w := newWorld(t, []string{"mate", "one"})
 	_ = os.Remove(w.in("held"))    // there once it can be driven
 	w.pass.Store(forMonkey() == 0) // it needs no program but the stand-in, and gets no other
-	w.logins(harness.DefaultName())
+	w.logins(usual)
 	w.open()
 	held := ""
 	if n := forMonkey(); n > 0 {
 		agents := []string{"mate", "one"}[:n]
 		for _, n := range agents {
-			if err := w.start(cell{Name: n, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+			if err := w.start(cell{Name: n, Harness: usual, Isolation: "none", Login: "api_key"}); err != nil {
 				w.picture(n)
 				t.Fatal(err)
 			}

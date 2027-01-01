@@ -30,7 +30,7 @@ func TestNoIsolation(t *testing.T) {
 	w := newWorld(t, names)
 	w.open()
 	// Its own key: the logins on this computer come and go.
-	first := cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Model: w.about[harness.DefaultName()].Model}
+	first := cell{Name: mate, Harness: usual, Isolation: "none", Login: "api_key", Model: w.about[usual].Model}
 	if err := w.start(first); err != nil {
 		w.picture("mate")
 		t.Fatal(err)
@@ -43,6 +43,10 @@ func TestNoIsolation(t *testing.T) {
 		a := w.about[c.Harness]
 		if c.Login == "reuse" && a.ReuseNotOn != "" && a.ReuseNotOn == goos {
 			rows = append(rows, row{cell: c, Did: []did{{What: "add", Skip: true, Note: a.Why}}})
+			continue
+		}
+		if slices.ContainsFunc(a.Asks, func(q ask) bool { return q.Person }) {
+			rows = append(rows, row{cell: c, Did: []did{{What: "add", Skip: true, Note: "with no sandbox it asks a person whether the folder is trusted"}}})
 			continue
 		}
 		c.Model = a.Model
@@ -61,7 +65,7 @@ func TestMicroVM(t *testing.T) {
 	w := newWorld(t, append([]string{mate}, names("v", len(harness.Names()))...))
 	w.vms = true
 	w.open()
-	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+	if err := w.start(cell{Name: mate, Harness: usual, Isolation: "none", Login: "api_key", Model: w.about[usual].Model}); err != nil {
 		t.Fatal(err)
 	}
 	only := strings.Fields(os.Getenv("AGENTYARD_MATRIX_ONLY"))

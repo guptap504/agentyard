@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // An agent on another machine that uses this computer's login ("forward").
@@ -184,7 +182,7 @@ func TestRemoteLoginEnds(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	own := harness.DefaultName()
+	own := usual
 	c := cell{Name: "e01", Harness: own, Isolation: "none", Login: "forward", Host: farHost}
 	defer func(d time.Duration) { loginFor = d }(loginFor)
 	w := farWorld(t, target, []cell{c})

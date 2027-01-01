@@ -35,7 +35,7 @@ func TestGVisor(t *testing.T) {
 	openImages(t)
 	w := newWorld(t, append([]string{mate}, names("g", len(harness.Names()))...))
 	w.open()
-	if err := w.start(cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}); err != nil {
+	if err := w.start(cell{Name: mate, Harness: usual, Isolation: "none", Login: "api_key", Model: w.about[usual].Model}); err != nil {
 		t.Fatal(err)
 	}
 	if why := w.cantIsolate("gvisor"); why != "" {
@@ -59,12 +59,15 @@ func TestGVisor(t *testing.T) {
 }
 
 // boxed says that a cell's agent runs in a system of its own.
-func (c cell) boxed() bool { return c.Isolation == "vm" || c.Isolation == "gvisor" }
+func (c cell) boxed() bool { return c.Isolation != "" && c.Isolation != "none" }
 
 // inBox runs a sh script as root in an agent's VM or sandbox.
 func (w *world) inBox(c cell, script string) (string, error) {
 	if c.Isolation == "gvisor" {
 		return w.inSandbox(c, script)
+	}
+	if c.Isolation == "devcontainer" {
+		return w.inContainer(c, script)
 	}
 	return w.inVM(c, script)
 }
@@ -114,7 +117,7 @@ func TestGVisorSettings(t *testing.T) {
 	w := newWorld(t, []string{"s1"})
 	w.vms = os.Getenv("AGENTYARD_MATRIX_VM") != ""
 	w.open()
-	own := harness.DefaultName()
+	own := usual
 	c := cell{Name: "s1", Harness: own, Isolation: "none", Login: "api_key", Model: w.about[own].Model}
 	if err := w.start(c); err != nil {
 		w.picture(c.Name)

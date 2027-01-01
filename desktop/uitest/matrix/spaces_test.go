@@ -26,7 +26,7 @@ func TestSpaces(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	own := harness.DefaultName()
+	own := usual
 	c := cell{Name: "s01", Harness: own, Isolation: "none", Login: "forward", Host: farHost}
 	w := farWorld(t, target, []cell{c, {Name: "olga", Harness: own, Host: farHost}, {Name: "second", Harness: own, Host: farHost}})
 	if w == nil {
@@ -457,7 +457,7 @@ func (w *world) seesUp(at string) error {
 func (w *world) theirs() (map[string]string, error) {
 	var put []string
 	for _, d := range []string{"home", "theirs"} {
-		root := filepath.Join("testdata", "logins", harness.DefaultName(), d)
+		root := filepath.Join("testdata", "logins", usual, d)
 		_ = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
 				rel, _ := filepath.Rel(root, p)

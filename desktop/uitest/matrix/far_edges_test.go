@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // TestRemoteEdges is what goes wrong with a machine: the connection cut
@@ -21,7 +19,7 @@ func TestRemoteEdges(t *testing.T) {
 	if target == "" {
 		t.Skip("AGENTYARD_MATRIX_FAR isn't set")
 	}
-	c := cell{Name: "e01", Harness: harness.DefaultName(), Isolation: "none", Login: "reuse", Host: farHost}
+	c := cell{Name: "e01", Harness: usual, Isolation: "none", Login: "reuse", Host: farHost}
 	w := farWorld(t, target, []cell{c})
 	if w == nil {
 		return
@@ -363,7 +361,7 @@ func TestRemoteCuts(t *testing.T) {
 	}
 	var cells []cell
 	for _, n := range names("k", 12) {
-		cells = append(cells, cell{Name: n, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key", Host: farHost})
+		cells = append(cells, cell{Name: n, Harness: usual, Isolation: "none", Login: "api_key", Host: farHost})
 	}
 	w := farWorld(t, target, cells)
 	if w == nil {

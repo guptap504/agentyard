@@ -21,7 +21,7 @@ func TestRemoval(t *testing.T) {
 	w := newWorld(t, []string{mate, "r1", "r2"})
 	w.vms = os.Getenv("AGENTYARD_MATRIX_VM") != ""
 	w.open()
-	own, other := harness.DefaultName(), "" // the default, and one that needs no more than a key
+	own, other := usual, "" // the default, and one that needs no more than a key
 	for _, h := range harness.Names() {
 		if h != own && w.about[h].Model != "" && w.about[h].SilentOn != goos {
 			other = h

@@ -10,7 +10,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/guptap504/agentyard/internal/harness"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -71,7 +70,7 @@ func TestRealWindow(t *testing.T) {
 	}
 	t.Log(front())
 
-	h := harness.DefaultName()
+	h := usual
 	self, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/uitest/auto"
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // TestControlsKey is the keyboard's way out of a terminal, on the real app
@@ -18,7 +17,7 @@ import (
 func TestControlsKey(t *testing.T) {
 	w := newWorld(t, []string{mate})
 	w.open()
-	c := cell{Name: mate, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}
+	c := cell{Name: mate, Harness: usual, Isolation: "none", Login: "api_key"}
 	if err := w.start(c); err != nil {
 		w.picture(c.Name)
 		t.Fatal(err)

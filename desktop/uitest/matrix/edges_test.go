@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // TestEdges adds projects that need care: folders with odd names, a folder
@@ -21,7 +19,7 @@ func TestEdges(t *testing.T) {
 	}
 	w := newWorld(t, []string{mate, "odd", "spec"})
 	w.open()
-	h := harness.DefaultName()
+	h := usual
 	if err := w.start(cell{Name: mate, Harness: h, Isolation: "none", Login: "api_key"}); err != nil {
 		t.Fatal(err)
 	}

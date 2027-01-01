@@ -12,8 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // use is what a process uses now. Private is its memory that's its alone
@@ -335,7 +333,7 @@ func TestResources(t *testing.T) {
 			t.Logf("only %d MB of memory free: no more agents than %d", free, i)
 			break
 		}
-		c := cell{Name: n, Harness: harness.DefaultName(), Isolation: "none", Login: "api_key"}
+		c := cell{Name: n, Harness: usual, Isolation: "none", Login: "api_key"}
 		if err := w.start(c); err != nil {
 			w.picture(n)
 			t.Errorf("%s: %v", n, err)

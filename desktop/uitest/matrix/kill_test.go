@@ -12,8 +12,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // TestHardKill ends the app, the daemon, Rex and two agents at one moment as
@@ -45,7 +43,7 @@ func TestHardKill(t *testing.T) {
 		}
 	}
 	w.open()
-	own := harness.DefaultName()
+	own := usual
 	m := cell{Name: mate, Harness: own, Isolation: "none", Login: "api_key"}
 	c := cell{Name: "one", Harness: own, Isolation: "none", Login: "api_key"}
 	r := &ran{w: w, row: row{cell: c}}

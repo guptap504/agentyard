@@ -12,6 +12,12 @@ They're made in [agentyard-harnesses](https://github.com/guptap504/agentyard-har
 
 To run agentyard with the plugins of a clone, start it with `AGENTYARD_HARNESSES=<the clone's whole path>`.
 
+## No harness by name
+
+The Go code names no harness, and `TestHarnessNamesStayInScripts` holds it to that: in texts, comments, the names of things and of files. What's only so for one harness is said in its script.
+
+What goes between two agentyards, or is on a disk already, keeps the names it has there: `claude_login` in what a machine says of itself, for an older app, and the default harness's entry in a manifest from before all were in `host_harnesses`, which is read and no longer written.
+
 ## The tests
 
 Tests here are about agentyard, and ask the registry for a harness. What one harness does is tested in the other repository, which imports these packages: a change of `luaharness`, or of the types in `internal/harness`, is tried there too, with a `go.work` that names both folders.

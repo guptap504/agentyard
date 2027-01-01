@@ -223,9 +223,4 @@ func TestAgyToolDescriptions(t *testing.T) {
 			t.Errorf("send_task: %s", d)
 		}
 	}
-	for _, td := range tools() { // Claude's are unchanged
-		if td.tool.Name == wire.MethodSendTask && !strings.Contains(td.tool.Description, "Claude Code moves the call to the background") {
-			t.Error("Claude's send_task description changed")
-		}
-	}
 }

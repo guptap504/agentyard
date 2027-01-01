@@ -6,7 +6,7 @@ import (
 )
 
 // Window is one window of an agent's Rex session: the agent's own
-// (Claude), a shell, an editor…
+// (its harness), a shell, an editor…
 type Window struct {
 	ID     string
 	Label  string

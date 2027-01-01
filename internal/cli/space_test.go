@@ -202,7 +202,7 @@ func TestSpacesOnOneAccount(t *testing.T) {
 	a, b := computer(t), computer(t)
 	ra := addBox(t, a, "")
 	rb := addBox(t, b, "")
-	if ra.Space == "" || ra.Space == rb.Space || !rb.Owner || !rb.Forward || rb.ClaudeLogin {
+	if ra.Space == "" || ra.Space == rb.Space || !rb.Owner || !rb.Forward || rb.HasLogin {
 		t.Fatalf("%+v\n%+v", ra, rb)
 	}
 	if len(ra.Others) != 0 || len(rb.Others) != 1 || rb.Others[0].ID != ra.Space || len(rb.Others[0].Names) != 1 {

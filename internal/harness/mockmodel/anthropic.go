@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// parseAnthropic reads a Messages request. One that continues a thread (pi
-// since 1.10) says only what's new: its tools and the conversation before
+// parseAnthropic reads a Messages request. One that continues a thread
+// says only what's new: its tools and the conversation before
 // are those of the message it goes on from.
 func (s *Server) parseAnthropic(body []byte) (*conv, error) {
 	m, err := decode(body)

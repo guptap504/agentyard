@@ -531,7 +531,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 		}
 	}
 	// 4. Render the harness config from the host, before the harness
-	// starts (the Claude adapter reports the credentials step itself).
+	// starts (that step also reports the credentials, where it writes a login).
 	rep.Begin(progress.StepRender)
 	if err = b.harnessOf(p).Render(ctx, s, p, created); err != nil {
 		return
@@ -779,7 +779,7 @@ func (b *Broker) watch(a *agent, sessionID string) {
 	b.clk.AfterFunc(0, func() { b.seedTabs(a, sessionID) })
 }
 
-// onRexEvent handles a session event: Claude's own status record and the
+// onRexEvent handles a session event: the harness's own status record and the
 // agent block's child_exited.
 func (b *Broker) onRexEvent(ev driver.Event) {
 	b.mu.Lock()
@@ -903,7 +903,7 @@ func (b *Broker) onServerEvent(ev driver.Event) {
 			if a.block.ID != "" {
 				retab = append(retab, a)
 				stale = append(stale, a.block)
-				a.comeBack() // relaunch claude --continue (P1)
+				a.comeBack() // relaunch it to continue (P1)
 				b.exited(a)
 				b.note(a.addr, progress.OpRecover, progress.StepRecover, "Rex restarted, which ended the harness: relaunching it to continue its conversation", nil)
 				kicks = append(kicks, a)

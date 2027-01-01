@@ -40,8 +40,6 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter is Codex's.
 type Adapter struct{}
 

@@ -11,18 +11,21 @@ import (
 )
 
 // The tool descriptions are written for the model: they are all it knows
-// about when to wait, which id to pass, and what ends a peer's work.
+// about when to wait, which id to pass, and what ends a peer's work. They hold
+// for any harness: what one does its own way with a call (moving a long one to
+// its background, say) its adapter adds (Context.Tools).
 
-// instructions are the MCP server instructions (Claude Code adds them to the
-// system prompt). The SessionStart brief says who the peers are.
+// instructions are the MCP server instructions, which harnesses add to the
+// system prompt (Context.MCPInstructions replaces them). The session's brief
+// says who the peers are.
 const instructions = `agentyard links you to peer agents, each working in its own project in its own VM. ` +
 	`Delegate changes in a peer's project with a2a_send_task instead of making them yourself. ` +
-	`agentyard task ids look like t-N; Claude Code's own background task ids are different and agentyard doesn't know them. ` +
+	`agentyard task ids look like t-N. ` +
 	`Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call a2a_reply once.`
 
 type toolDef struct {
 	tool *mcp.Tool
-	// params turns the model's arguments plus Claude's tool-use id into
+	// params turns the model's arguments plus the harness's tool-use id into
 	// the broker's params.
 	params func(args json.RawMessage, toolUseID string) (any, error)
 	// local answers the call here, without the broker.
@@ -52,7 +55,7 @@ func obj(props map[string]any, required ...string) map[string]any {
 
 func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
 
-const taskIDDesc = "The agentyard task id, like t-12: from an a2a_send_task result or progress message, or from the header of an [a2a …] message. Never Claude Code's background task id."
+const taskIDDesc = "The agentyard task id, like t-12: from an a2a_send_task result or progress message, or from the header of an [a2a …] message."
 
 func decode(args json.RawMessage, v any) error {
 	if len(args) == 0 || string(args) == "null" {
@@ -87,11 +90,10 @@ func tools() []toolDef {
 					"Use it whenever you need a change in a peer's project, instead of making the change or working around it yourself. " +
 					"The peer can't see your conversation, so the message must stand alone: say exactly what you need, why, and how you'll check it.\n\n" +
 					"wait=true (the default): the call waits for the reply and returns it as its result. Use it when your next step depends on the reply. " +
-					"If the peer takes longer than about 2 minutes, Claude Code moves the call to the background and you're notified with the result when " +
-					"it arrives: carry on with other work or end your turn; don't poll and don't send the task again.\n\n" +
+					"However long the peer takes, don't poll and don't send the task again.\n\n" +
 					"wait=false: returns the agentyard task id (t-N) at once, and the reply is later typed into your conversation as a message " +
 					"starting [a2a reply · from <peer> · task t-N]. Use it when you have other work to do meanwhile, or are sending tasks to several peers at once.\n\n" +
-					"Ending a wait (Esc, stopping the background task, the timeout) never stops the peer's work: the reply still comes, typed in. " +
+					"Ending a wait (Esc, the timeout) never stops the peer's work: the reply still comes, typed in. " +
 					"Only a2a_cancel_task stops it.",
 				InputSchema: obj(map[string]any{
 					"peer":    str("The peer's name, as in your brief or a2a_list_peers (e.g. backend)."),
@@ -125,8 +127,7 @@ func tools() []toolDef {
 				Name: wire.MethodGetTask,
 				Description: "Status and result of an agentyard task you sent or received, by its agentyard task id. agentyard task ids look like t-12: " +
 					"they're in a2a_send_task's result, its first progress message, and the header of every [a2a …] message. " +
-					"Claude Code's own background task ids (random letters, like kstrsmzou) are not agentyard ids: for a backgrounded a2a_send_task, " +
-					"just wait for its notification, or call this with no task_id. With no task_id, or an id agentyard doesn't know, it lists your open tasks.",
+					"With no task_id, or an id agentyard doesn't know, it lists your open tasks.",
 				InputSchema: obj(map[string]any{"task_id": str(taskIDDesc + " Leave it out to list your open tasks.")}),
 				Annotations: &mcp.ToolAnnotations{Title: "Get an agentyard task", ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: &no},
 			},
@@ -192,7 +193,7 @@ func tools() []toolDef {
 			tool: &mcp.Tool{
 				Name: wire.MethodCancelTask,
 				Description: "Cancel a task you delegated, by its agentyard task id (t-N): it closes the task and tells the peer to stop working on it. " +
-					"It's the only thing that does: ending an a2a_send_task wait, or stopping Claude Code's background task for it, leaves the peer working.",
+					"It's the only thing that does: ending an a2a_send_task wait leaves the peer working.",
 				InputSchema: obj(map[string]any{"task_id": str(taskIDDesc)}, "task_id"),
 				Annotations: &mcp.ToolAnnotations{Title: "Cancel an agentyard task", DestructiveHint: &yes, OpenWorldHint: &no},
 			},

@@ -133,7 +133,7 @@ Tasks
   events [--json] [agents…]          stream the daemon's live progress (starts, builds, recovery)
   a2a status / a2a token             the A2A HTTP endpoint for outside agents and tools (a2a: in mesh.yaml)
   mcp                                an MCP server on stdio, for outside programs to manage agentyard as you
-  skills [install|remove|show]       the agentyard skill, for your coding agents (Claude Code, Codex…) to manage it
+  skills [install|remove|show]       the agentyard skill, for your coding agents ({skills}) to manage it
 
 Emergency stops (agents keep running)
   pause [trace] / resume [trace]     hold all delivery (or one trace's): nothing is typed or started; tasks queue

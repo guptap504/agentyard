@@ -63,7 +63,7 @@ AGENTYARD_AGENT (a hint only), AGENTYARD_DEBUG=1 (say why on stderr).
 `
 
 // runGuest runs the guest subcommands. A hook always exits 0 and prints
-// nothing but the broker's answer, so it never fails or confuses Claude.
+// nothing but the broker's answer, so it never fails or confuses the harness.
 func runGuest(ctx context.Context, args []string, env Env) int {
 	start := time.Now()
 	if len(args) == 0 {
@@ -73,7 +73,7 @@ func runGuest(ctx context.Context, args []string, env Env) int {
 	switch args[0] {
 	case "hook":
 		harness, ev := hookArgs(args[1:])
-		// An unknown harness is relayed as Claude's: a hook never fails.
+		// An unknown harness is relayed as the default one's: a hook never fails.
 		guest.Hook(ctx, guest.HookOptions{Event: ev, Harness: harness, Stdin: env.Stdin, Stdout: env.Stdout, Stderr: env.Stderr, Getenv: env.Getenv, Start: start})
 		return exitOK
 	case "connect":

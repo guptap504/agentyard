@@ -42,8 +42,6 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter is pi's.
 type Adapter struct{}
 

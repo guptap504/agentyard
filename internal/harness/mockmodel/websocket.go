@@ -20,8 +20,8 @@ func isUpgrade(r *http.Request) bool {
 		strings.Contains(strings.ToLower(r.Header.Get("Connection")), "upgrade")
 }
 
-// serveWebSocket answers the Responses WebSocket transport (Codex tries it
-// first). Without Script.WebSocket it refuses with 426, which Codex takes as
+// serveWebSocket answers the Responses WebSocket transport (a harness may try
+// it first). Without Script.WebSocket it refuses with 426, which that takes as
 // "use HTTPS" at once. With it, each response.create message is answered with
 // the same events the SSE stream carries, one JSON text frame each.
 func (s *Server) serveWebSocket(w http.ResponseWriter, r *http.Request) {

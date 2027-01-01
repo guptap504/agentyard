@@ -1,6 +1,6 @@
 // Package daemon is `agentyard daemon`: one per host, in the foreground. It
 // wires the broker to the real drivers (smolvm, Rex, the template builder,
-// the claude and agy adapters), serves the agent sockets and the control
+// the harnesses), serves the agent sockets and the control
 // socket, keeps the reused host logins' token files fresh, and holds a pid
 // lock in the agentyard home.
 //
@@ -352,8 +352,8 @@ func Run(ctx context.Context, o Options) error {
 		o.Run = creds.HostRunner
 	}
 	host := &creds.Host{OS: runtime.GOOS, HomeDir: o.UserHome, Env: userEnv, Run: o.Run}
-	// A harness's default auth may depend on a fresh host login (agy's:
-	// reuse when it is, else login).
+	// A harness's default auth may depend on a fresh host login (reuse
+	// when it is, else login).
 	var loginCheck *creds.HostLoginCheck
 	if o.Drivers == nil {
 		check := &creds.HostLoginCheck{Source: func(name string) creds.Source { return d.source(name) }, Home: o.Dir}
@@ -427,8 +427,8 @@ func Run(ctx context.Context, o Options) error {
 	// A harness whose host keeps one login per account (provider): the
 	// plan picks the agent's from their non-secret fields.
 	bcfg.HostLogins = creds.KnownLoginsFrom(o.Dir, d.source)
-	// An unisolated Claude uses the account's own login when it has one
-	// (on macOS, Claude's Keychain item, assumed); otherwise the daemon's
+	// An unisolated agent's harness uses the account's own login when it has
+	// one (on macOS, its Keychain item, assumed); otherwise the daemon's
 	// reused or forwarded one goes in through the swap proxy.
 	bcfg.OwnLogin = func(name string) bool {
 		a, ok := harness.Get(name)

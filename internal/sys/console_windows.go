@@ -101,12 +101,12 @@ func (c *Console) spawn(argv []string) error {
 	if err != nil {
 		return err
 	}
-	var pi windows.ProcessInformation
-	if err := windows.CreateProcess(nil, line, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT, nil, nil, &si.StartupInfo, &pi); err != nil {
+	var made windows.ProcessInformation
+	if err := windows.CreateProcess(nil, line, nil, nil, false, windows.EXTENDED_STARTUPINFO_PRESENT, nil, nil, &si.StartupInfo, &made); err != nil {
 		return fmt.Errorf("starting %s: %w", argv[0], err)
 	}
-	windows.CloseHandle(pi.Thread)
-	c.process = pi.Process
+	windows.CloseHandle(made.Thread)
+	c.process = made.Process
 	return nil
 }
 

@@ -30,7 +30,7 @@ func paste(text string) string { return pasteStart + text + pasteEnd + "\r" }
 
 // typeInto writes data into an agent's own tab: the one way the broker
 // types into a harness. It refuses a key the harness's adapter says never
-// to send it (Context.NeverKeys: Ctrl-C quits an idle Codex or OpenCode),
+// to send it (Context.NeverKeys: Ctrl-C quits some when they're idle),
 // whatever its state; clean already strips them from an envelope, so this
 // holds for any write added later too (§3 guard 7).
 func typeInto(ctx context.Context, rex driver.Rex, block string, s *spec.Spec, data string) error {
@@ -454,7 +454,7 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 // agent's current task. Callers hold mu.
 func (b *Broker) confirmed(a *agent, prompt string) {
 	a.over = false
-	if !agentyardPrompt(prompt) {
+	if !a.agentyardPrompt(prompt) {
 		a.byHand = true
 		b.unremind(a)
 		b.touch(a, "typed") // a person typed into the agent block
@@ -515,7 +515,7 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 // --- badges (§3 "Badges") ---
 
 // badgeFor is the agentyard badge an agent should show: a child status
-// record (id=agentyard) beside Claude's own. "" means none. Callers hold mu.
+// record (id=agentyard) beside the harness's own. "" means none. Callers hold mu.
 func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	queued := 0
 	var ask *delivery
@@ -566,7 +566,7 @@ func osc7501(st, kind, msg string) string {
 const clearBadge = "\x1b]7501;state=clear:id=agentyard\x1b\\"
 
 // badgeArgv writes an OSC sequence to the harness's pty from a separate
-// exec (P2: it never disturbs Claude's TUI): the pty the agent's own
+// exec (P2: it never disturbs the harness's screen): the pty the agent's own
 // SessionStart hook reported, if it's still a character device. With no
 // tty known yet it falls back to the oldest harness process's stdin
 // (Status.Process), which picks the wrong one when two share the VM
@@ -652,10 +652,10 @@ func (b *Broker) briefDelivery(a *agent) *delivery {
 }
 
 // agentyardPrompt reports whether a submitted prompt is one agentyard or
-// Claude itself put in (an envelope agentyard typed or launched with, the
+// the harness itself put in (an envelope agentyard typed or launched with, the
 // brief, or a background task's notification), not one a person typed.
-func agentyardPrompt(prompt string) bool {
-	if strings.Contains(prompt, "<task-notification>") {
+func (a *agent) agentyardPrompt(prompt string) bool {
+	if slices.ContainsFunc(contextOf(a.spec).OwnPrompts, func(mark string) bool { return mark != "" && strings.Contains(prompt, mark) }) {
 		return true
 	}
 	for _, k := range []string{kindTask, kindReply, kindCancel, kindRemind} {

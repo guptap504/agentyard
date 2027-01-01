@@ -45,30 +45,44 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/mockmodel"
 	"github.com/klauspost/compress/zstd"
 )
 
-// hosts are the providers played here; one that starts with a dot is
-// every name under it.
-var hosts = []string{
-	"api.anthropic.com", "api.openai.com", "chatgpt.com", "api.github.com", ".githubcopilot.com",
-	"generativelanguage.googleapis.com", "api.groq.com", "openrouter.ai",
-	// Where a refused sign-in is renewed, which fails here.
-	"platform.claude.com", "console.anthropic.com", "claude.ai", "auth.openai.com", "oauth2.googleapis.com",
+// service is what one harness asks (harness.Check), with the hosts it asks.
+type service struct {
+	harness.Check
+	hosts []string // one that starts with a dot is every name under it
 }
 
-// Played says that host is a provider's.
-func Played(host string) bool {
+// services are those of every harness there is.
+func services() []service {
+	var out []service
+	for _, a := range harness.All() {
+		c := a.Info().Check
+		out = append(out, service{Check: c, hosts: slices.Concat(a.Auth().SwapHosts, c.Hosts)})
+	}
+	return out
+}
+
+func (s service) at(host string) bool {
+	return slices.ContainsFunc(s.hosts, func(h string) bool { return h != "" && (h == host || h[0] == '.' && strings.HasSuffix(host, h)) })
+}
+
+// Played says that host is one a harness asks (harness.Auth.SwapHosts, and
+// Check.Hosts). After Start.
+func (f *Front) Played(host string) bool {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
-	return slices.ContainsFunc(hosts, func(h string) bool { return h == host || h[0] == '.' && strings.HasSuffix(host, h) })
+	return slices.ContainsFunc(f.services, func(s service) bool { return s.at(host) })
 }
 
 // Front is the stand-in, serving on any number of listeners (Serve).
 type Front struct {
 	// Dir has its CA (ca.pem), its log and the last question to each model.
 	Dir string
-	// Keys are the logins' fake keys, with a name each.
+	// Keys are the logins' fake keys, with a name each: a harness's, and
+	// what tells it from its others after a dot.
 	Keys map[string]string
 	// Placeholder, if set, is the secret that smolvm would send to host in
 	// place of a VM's placeholder, "" if it knows of none: smolvm does so only
@@ -83,21 +97,29 @@ type Front struct {
 	// Before, when set, gets every request first: it may keep one waiting.
 	Before func(*http.Request)
 
-	models map[string]*httputil.ReverseProxy // by the key's name
-	asks   map[string]*mockmodel.Server
-	certs  func(*tls.ClientHelloInfo) (*tls.Certificate, error)
-	mu     sync.Mutex
-	out    *os.File
+	services []service
+	models   map[string]*httputil.ReverseProxy // by the key's name
+	asks     map[string]*mockmodel.Server
+	certs    func(*tls.ClientHelloInfo) (*tls.Certificate, error)
+	mu       sync.Mutex
+	out      *os.File
 }
 
 // Start makes the CA and the models. Call it once, before Serve.
 func (f *Front) Start() error {
+	f.services = services()
+	var offers []string
+	for _, s := range f.services {
+		offers = append(offers, s.Models...)
+	}
 	f.models, f.asks = map[string]*httputil.ReverseProxy{}, map[string]*mockmodel.Server{}
 	for _, name := range f.Keys { // a model each: one's turns aren't another's
 		if f.models[name] != nil {
 			continue
 		}
-		mm, err := mockmodel.Listen("127.0.0.1:0", script(name, f.Peers))
+		turns := script(checkOf(name), f.Peers)
+		turns.Models = offers
+		mm, err := mockmodel.Listen("127.0.0.1:0", turns)
 		if err != nil {
 			return err
 		}
@@ -111,7 +133,7 @@ func (f *Front) Start() error {
 	if f.out, err = os.OpenFile(filepath.Join(f.Dir, "log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
 		return err
 	}
-	f.certs, err = authority(f.Dir)
+	f.certs, err = authority(f.Dir, f.Played)
 	return err
 }
 
@@ -171,7 +193,7 @@ func (f *Front) take(c net.Conn, inner *conns) {
 			c.Close()
 			up.Close()
 			return
-		case Played(host):
+		case f.Played(host):
 			fmt.Fprint(c, "HTTP/1.1 200 Connection Established\r\n\r\n")
 		default:
 			f.line(time.Now(), "REFUSED %s", r.Host)
@@ -215,14 +237,23 @@ func (l *conns) Accept() (net.Conn, error) {
 func (l *conns) Close() error   { l.once.Do(func() { close(l.done) }); return nil }
 func (l *conns) Addr() net.Addr { return l.addr }
 
-func script(name string, peers []string) mockmodel.Script {
+// checkOf is the harness's whose login is named name.
+func checkOf(name string) harness.Check {
+	n, _, _ := strings.Cut(name, ".")
+	if a, ok := harness.Get(n); ok {
+		return a.Info().Check
+	}
+	return harness.Check{}
+}
+
+func script(of harness.Check, peers []string) mockmodel.Script {
 	// A turn is for the first peer its words fit, and "ask-web@far" has
 	// "ask-web" in it: the longer name is looked at first.
 	peers = slices.Clone(peers)
 	slices.SortStableFunc(peers, func(a, b string) int { return cmp.Compare(len(b), len(a)) })
 	args := func(a map[string]any) map[string]any {
-		if n, _, _ := strings.Cut(name, "."); n == "agy" { // it adds this to every tool, and wants it; others refuse it
-			a["toolSummary"] = "mock"
+		for k, v := range of.Args { // one harness wants them, and others refuse them
+			a[k] = v
 		}
 		return a
 	}
@@ -246,7 +277,7 @@ func script(name string, peers []string) mockmodel.Script {
 			t = append(t, mockmodel.Call("a2a_reply", args(map[string]any{"task_id": id, "summary": "done " + id})).On("task "+id+"]"), mockmodel.Say("replied "+id).On("task "+id+"]"))
 		}
 	}
-	return mockmodel.Script{Turns: t, Default: mockmodel.Say("mock reply"), WebSocket: true, Models: []string{"claude-sonnet-4-5", "gpt-5.5", "gemini-3-pro"}}
+	return mockmodel.Script{Turns: t, Default: mockmodel.Say("mock reply"), WebSocket: true}
 }
 
 type status struct {
@@ -334,89 +365,61 @@ func (f *Front) key(r *http.Request) string {
 func (f *Front) serve(w http.ResponseWriter, r *http.Request, key string) {
 	js := func(code int, v any) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("X-GitHub-Request-Id", "MOCK:1") // Copilot takes a 404 without it for a firewall's
 		w.WriteHeader(code)
 		_ = json.NewEncoder(w).Encode(v)
 	}
-	if strings.HasSuffix(r.URL.Path, "/hello") { // Claude's look at the network
-		js(200, map[string]any{"message": "hello"})
+	if a := f.answer(r, key != "WRONG" && key != "none"); a != nil {
+		w.Header().Set("Content-Type", "application/json")
+		for k, v := range a.Headers {
+			w.Header().Set(k, v)
+		}
+		w.WriteHeader(cmp.Or(a.Status, 200))
+		_, _ = io.WriteString(w, a.Body)
 		return
 	}
 	if key == "WRONG" || key == "none" {
 		js(401, map[string]any{"type": "error", "message": "mockfront: not a login's key", "error": map[string]any{"type": "authentication_error", "message": "mockfront: not a login's key"}})
 		return
 	}
-	copilot := strings.HasSuffix(r.Host, ".githubcopilot.com")
-	switch p := r.URL.Path; {
-	case r.Host == "api.github.com" && p == "/copilot_internal/user":
-		js(200, account())
-	case r.Host == "api.github.com" && p == "/user":
-		js(200, map[string]any{"login": "fakeuser", "id": 12345})
-	case r.Host == "api.github.com":
-		js(404, map[string]any{"message": "Not Found"})
-	case strings.HasSuffix(p, "/wham/accounts/check"):
-		id := cmp.Or(r.Header.Get("Chatgpt-Account-Id"), "11111111-2222-3333-4444-555555555555")
-		js(200, map[string]any{"accounts": []any{map[string]any{"id": id, "plan_type": "plus", "structure": "personal", "workspace_backend_origin": "NO_CONSTRAINT", "account_routing_override": "NO_CONSTRAINT"}}, "account_ordering": []string{id}, "default_account_id": id})
-	case strings.Contains(p, "/event_logging/"):
-		js(200, map[string]any{})
-	case copilot && p == "/models":
-		js(200, models())
-	case copilot && p == "/meta":
-		js(200, map[string]any{"models": models()})
-	case copilot && strings.HasSuffix(p, "/enabled"):
-		js(200, map[string]any{"enabled": false})
-	default:
-		if r.Header.Get("Content-Encoding") == "zstd" {
-			d, err := zstd.NewReader(r.Body)
-			if err != nil {
-				js(400, map[string]any{"message": "bad zstd"})
-				return
-			}
-			defer d.Close()
-			b, _ := io.ReadAll(d)
-			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
-			r.Header.Del("Content-Encoding")
-			r.Header.Set("Content-Length", fmt.Sprint(len(b)))
+	if r.Header.Get("Content-Encoding") == "zstd" {
+		d, err := zstd.NewReader(r.Body)
+		if err != nil {
+			js(400, map[string]any{"message": "bad zstd"})
+			return
 		}
-		f.models[key].ServeHTTP(w, r)
+		defer d.Close()
+		b, _ := io.ReadAll(d)
+		r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		r.Header.Del("Content-Encoding")
+		r.Header.Set("Content-Length", fmt.Sprint(len(b)))
 	}
+	f.models[key].ServeHTTP(w, r)
 }
 
-// account is copilot_internal/user's answer for an individual plan.
-func account() map[string]any {
-	quota := func(id string, unlimited bool, n int) map[string]any {
-		return map[string]any{"entitlement": n, "overage_count": 0, "overage_permitted": false, "percent_remaining": 100,
-			"quota_id": id, "quota_remaining": n, "remaining": n, "unlimited": unlimited}
+// answer is what the service at r's host says to it by itself, as a harness that
+// asks it has it (nil: it's for a model, or refused).
+func (f *Front) answer(r *http.Request, signed bool) *harness.CheckAnswer {
+	q := harness.CheckRequest{Method: r.Method, Host: strings.ToLower(r.Host), Path: r.URL.Path, Signed: signed, Headers: map[string]string{}}
+	for k := range r.Header {
+		k = strings.ToLower(k)
+		if !strings.Contains(k, "auth") && k != "cookie" && !strings.Contains(k, "key") && !strings.Contains(k, "token") {
+			q.Headers[k] = r.Header.Get(k)
+		}
 	}
-	return map[string]any{
-		"login": "fakeuser", "id": 12345, "chat_enabled": true, "copilot_plan": "individual", "access_type_sku": "monthly_subscriber",
-		"assigned_date": "2026-01-01T00:00:00Z", "can_signup_for_limited": false, "organization_login_list": []any{}, "organization_list": []any{}, "is_mcp_enabled": true,
-		"endpoints":        map[string]string{"api": "https://api.individual.githubcopilot.com", "telemetry": "https://telemetry.individual.githubcopilot.com", "proxy": "https://proxy.individual.githubcopilot.com"},
-		"quota_reset_date": "2027-01-01",
-		"quota_snapshots":  map[string]any{"chat": quota("chat", true, 0), "completions": quota("completions", true, 0), "premium_interactions": quota("premium_interactions", false, 300)},
+	for _, s := range f.services {
+		if s.Answer != nil && s.at(q.Host) {
+			if a := s.Answer(q); a != nil {
+				return a
+			}
+		}
 	}
-}
-
-// models is the Copilot API's catalog.
-func models() map[string]any {
-	var data []any
-	for id, vendor := range map[string]string{"claude-haiku-4.5": "Anthropic", "claude-sonnet-4.6": "Anthropic"} {
-		data = append(data, map[string]any{
-			"id": id, "name": id, "object": "model", "vendor": vendor, "version": id, "model_picker_enabled": true, "is_chat_default": id == "claude-sonnet-4.6",
-			"policy": map[string]any{"state": "enabled", "terms": ""}, "supported_endpoints": []string{"/chat/completions"},
-			"capabilities": map[string]any{"family": id, "type": "chat", "object": "model_capabilities", "tokenizer": "o200k_base",
-				"limits":   map[string]any{"max_context_window_tokens": 128000, "max_output_tokens": 16000, "max_prompt_tokens": 100000},
-				"supports": map[string]any{"streaming": true, "tool_calls": true, "parallel_tool_calls": true}},
-			"billing": map[string]any{"is_premium": false, "multiplier": 0},
-		})
-	}
-	return map[string]any{"data": data, "object": "list"}
+	return nil
 }
 
 // authority makes a CA in dir, or takes the one there (so that what
 // trusts it goes on after a restart), and gives each host a certificate
-// as it's asked for.
-func authority(dir string) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
+// as it's asked for, if it's played.
+func authority(dir string, played func(host string) bool) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
 	certFile, keyFile := filepath.Join(dir, "ca.pem"), filepath.Join(dir, "ca.key")
 	if _, err := os.Stat(keyFile); err != nil {
 		key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -440,7 +443,7 @@ func authority(dir string) (func(*tls.ClientHelloInfo) (*tls.Certificate, error)
 	var mu sync.Mutex
 	made := map[string]*tls.Certificate{}
 	return func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if !Played(h.ServerName) {
+		if !played(h.ServerName) {
 			return nil, fmt.Errorf("%q isn't played here", h.ServerName)
 		}
 		mu.Lock()

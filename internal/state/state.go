@@ -1,6 +1,6 @@
 // Package state is the agent state model (PLAN.md §3): the set of states an
 // agent can be in, and a deterministic machine that combines the four state
-// signals (agentyard hooks, Claude's OSC 7501 status, Rex child_exited and the
+// signals (agentyard hooks, the harness's OSC 7501 status, Rex child_exited and the
 // screen parse) into one state.
 package state
 

@@ -31,12 +31,7 @@ func DropHarness(o Options, name string) error {
 		if err := unlink(o.GOOS, o.Home, h.Link); err != nil {
 			return err
 		}
-		if err := o.record(func(m *Manifest) {
-			delete(m.HostHarnesses, name)
-			if name == hostHarness().Info().Name {
-				m.Claude = nil
-			}
-		}); err != nil {
+		if err := o.record(func(m *Manifest) { delete(m.HostHarnesses, name) }); err != nil {
 			return err
 		}
 	}

@@ -215,13 +215,13 @@ const (
 type Auth map[string]HarnessAuth
 
 // HarnessAuth is one harness's auth: an explicit API key, or a mode (§6).
-// Mode "" means the harness's default (reuse the host login; for agy,
+// Mode "" means the harness's default (reuse the host login, or for some
 // reuse when a fresh host login exists, else login).
 type HarnessAuth struct {
 	APIKey SecretRef `json:"api_key"`
 	Mode   string    `json:"mode,omitempty"` // AuthModes; api_key when APIKey is set
 	// Endpoint is the harness's API endpoint, for a harness that takes
-	// one (harness.Auth.Endpoint): e.g. a business plan's Copilot API.
+	// one (harness.Auth.Endpoint): e.g. a business plan's own.
 	Endpoint string `json:"endpoint,omitempty"`
 }
 

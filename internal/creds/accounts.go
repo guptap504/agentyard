@@ -15,8 +15,8 @@ import (
 	"github.com/guptap504/agentyard/internal/harness"
 )
 
-// Accounts: a harness whose host keeps several logins (OpenCode: one per
-// model provider, each an API key or a sign-in) names the one an agent
+// Accounts: a harness whose host keeps several logins (one per model
+// provider, say, each an API key or a sign-in) names the one an agent
 // reuses in its Credential.Account. Each account is projected into a
 // token file of its own, <Token>.<account> with its Meta beside it, so
 // agents on one machine may reuse different ones at once, and the

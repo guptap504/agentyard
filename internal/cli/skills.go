@@ -2,8 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	_ "embed"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,19 +11,28 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // agentyard skills writes the agentyard skill (skills/agentyard/SKILL.md)
 // where coding agents look for skills, so the user's own agents outside
-// agentyard (Claude Code, Codex, Copilot, OpenCode, pi, Gemini CLI) know
-// how to manage it.
+// agentyard know how to manage it. Each harness says where that is
+// (Info.Skills).
 
 //go:embed skills/agentyard/SKILL.md
 var agentyardSkill []byte
 
 const skillName = "agentyard"
 
-const skillsUsage = `usage: agentyard skills [list]
+func skillsUsage() string {
+	var w strings.Builder
+	for _, t := range skillTargets(Env{Getenv: func(string) string { return "" }}, "") {
+		fmt.Fprintf(&w, "  %-8s %-26s%s\n", t.id, "~/"+filepath.ToSlash(t.dir), t.names())
+	}
+	return fmt.Sprintf(skillsUsageText, w.String())
+}
+
+const skillsUsageText = `usage: agentyard skills [list]
        agentyard skills install [--to T,…] [--project DIR]
        agentyard skills remove [--to T,…] [--project DIR]
        agentyard skills show
@@ -31,43 +40,68 @@ const skillsUsage = `usage: agentyard skills [list]
 The agentyard skill teaches a coding agent to manage agentyard with its
 commands. install writes it where each agent you have looks for skills:
 
-  claude   ~/.claude/skills          Claude Code
-  agents   ~/.agents/skills          Codex, GitHub Copilot, OpenCode, pi
-  gemini   ~/.gemini/skills          Gemini CLI
-
+%s
 By default, only for the agents installed here; --to names them.
---project DIR writes it in DIR's .claude/skills, .agents/skills and
-.gemini/skills instead, for that project only. remove takes it out again
-(only agentyard's own skill). show prints it.
+--project DIR writes it in the same folders of DIR instead, for that
+project only. remove takes it out again (only agentyard's own skill).
+show prints it.
 `
 
 // skillTarget is one place skills are read from.
 type skillTarget struct {
-	id, who string
-	dir     string   // the skills folder
-	signs   []string // folders whose presence means one of its agents is installed
+	id    string
+	who   []string
+	dir   string   // the skills folder
+	signs []string // folders whose presence means one of its agents is installed
+	named bool     // in a project, only when it's named
 }
 
+func (t skillTarget) names() string { return strings.Join(t.who, ", ") }
+
+// skillTargets are those of every harness, one for each folder, the ones a
+// project gets by itself first.
 func skillTargets(env Env, project string) []skillTarget {
-	home := env.UserHome
-	if project != "" {
-		return []skillTarget{
-			{id: "claude", who: "Claude Code", dir: filepath.Join(project, ".claude", "skills")},
-			{id: "agents", who: "Codex, GitHub Copilot, OpenCode, pi", dir: filepath.Join(project, ".agents", "skills")},
-			{id: "gemini", who: "Gemini CLI", dir: filepath.Join(project, ".gemini", "skills")},
+	var out []skillTarget
+	for _, a := range harness.All() {
+		for _, f := range a.Info().Skills {
+			if !filepath.IsLocal(filepath.FromSlash(f.Dir)) {
+				continue
+			}
+			dir := filepath.Join(cmp.Or(project, env.UserHome), filepath.FromSlash(f.Dir))
+			if f.DirVar != "" && project == "" {
+				dir = cmp.Or(env.Getenv(f.DirVar), dir)
+			}
+			signs := []string{dir}
+			for _, s := range f.Signs {
+				signs = append(signs, filepath.Join(env.UserHome, filepath.FromSlash(s)))
+			}
+			dir = filepath.Join(dir, "skills")
+			if i := slices.IndexFunc(out, func(t skillTarget) bool { return t.id == f.ID && t.dir == dir }); i >= 0 {
+				out[i].who, out[i].signs, out[i].named = append(out[i].who, f.Who), append(out[i].signs, signs...), out[i].named && f.WhenNamed
+				continue
+			}
+			out = append(out, skillTarget{id: f.ID, who: []string{f.Who}, dir: dir, signs: signs, named: f.WhenNamed})
 		}
 	}
-	claude := filepath.Join(home, ".claude")
-	if d := env.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
-		claude = d
+	slices.SortStableFunc(out, func(a, b skillTarget) int {
+		switch {
+		case a.named == b.named:
+			return 0
+		case a.named:
+			return 1
+		}
+		return -1
+	})
+	return out
+}
+
+// skillReaders are some who read skills, for a usage text.
+func skillReaders() string {
+	var out []string
+	for _, t := range skillTargets(Env{Getenv: func(string) string { return "" }}, "") {
+		out = append(out, t.who[0])
 	}
-	return []skillTarget{
-		{id: "claude", who: "Claude Code", dir: filepath.Join(claude, "skills"), signs: []string{claude}},
-		{id: "agents", who: "Codex, GitHub Copilot, OpenCode, pi", dir: filepath.Join(home, ".agents", "skills"),
-			signs: []string{filepath.Join(home, ".agents"), filepath.Join(home, ".codex"), filepath.Join(home, ".copilot"),
-				filepath.Join(home, ".config", "opencode"), filepath.Join(home, ".pi")}},
-		{id: "gemini", who: "Gemini CLI", dir: filepath.Join(home, ".gemini", "skills"), signs: []string{filepath.Join(home, ".gemini")}},
-	}
+	return strings.Join(out[:min(2, len(out))], ", ") + "…"
 }
 
 func (t skillTarget) present() bool {
@@ -117,7 +151,7 @@ func runSkills(args []string, env Env) error {
 		case strings.HasPrefix(a, "--project="):
 			project = strings.TrimPrefix(a, "--project=")
 		default:
-			return usagef("%s", strings.TrimSpace(skillsUsage))
+			return usagef("%s", strings.TrimSpace(skillsUsage()))
 		}
 	}
 	if project != "" {
@@ -134,16 +168,21 @@ func runSkills(args []string, env Env) error {
 		project = p
 	}
 	targets := skillTargets(env, project)
+	var ids []string
+	for _, t := range targets {
+		ids = append(ids, t.id)
+	}
+	names := orList(ids)
 	for _, id := range to {
 		if !slices.ContainsFunc(targets, func(t skillTarget) bool { return t.id == id }) {
-			return fmt.Errorf("--to %s: give claude, agents or gemini", id)
+			return fmt.Errorf("--to %s: give %s", id, names)
 		}
 	}
 	chosen := func(t skillTarget) bool {
 		if len(to) > 0 {
 			return slices.Contains(to, t.id)
 		}
-		return project != "" && t.id != "gemini" || project == "" && t.present()
+		return project != "" && !t.named || project == "" && t.present()
 	}
 	w := env.Stdout
 	switch sub {
@@ -157,7 +196,7 @@ func runSkills(args []string, env Env) error {
 			if project == "" && !t.present() && t.installed() == "" {
 				st = "not installed (none of its agents found)"
 			}
-			fmt.Fprintf(w, "%-7s %-38s %s\n        %s\n", t.id, t.who, st, config.AbbrevPath(t.file(), env.UserHome))
+			fmt.Fprintf(w, "%-7s %-38s %s\n        %s\n", t.id, t.names(), st, config.AbbrevPath(t.file(), env.UserHome))
 		}
 		return nil
 	case "install":
@@ -176,11 +215,11 @@ func runSkills(args []string, env Env) error {
 			if err := os.WriteFile(t.file(), agentyardSkill, 0o644); err != nil {
 				return err
 			}
-			fmt.Fprintf(w, "wrote %s (%s)\n", config.AbbrevPath(t.file(), env.UserHome), t.who)
+			fmt.Fprintf(w, "wrote %s (%s)\n", config.AbbrevPath(t.file(), env.UserHome), t.names())
 			n++
 		}
 		if n == 0 {
-			return errors.New("no coding agent found to install it for: name one with --to claude, agents or gemini")
+			return fmt.Errorf("no coding agent found to install it for: name one with --to %s", names)
 		}
 		fmt.Fprintln(w, "A new session of each agent picks it up.")
 		return nil
@@ -202,5 +241,5 @@ func runSkills(args []string, env Env) error {
 		}
 		return nil
 	}
-	return usagef("%s", strings.TrimSpace(skillsUsage))
+	return usagef("%s", strings.TrimSpace(skillsUsage()))
 }

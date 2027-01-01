@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -69,6 +70,18 @@ func canSymlink(dir string) bool {
 // folder on PATH (smolvm and rex need the files beside them).
 func linkRecord(home, name string) string { return filepath.Join(BinDir(home), name+".path") }
 
+// linked are the names with a record there, smolvm and rex first.
+func linked(home string) []string {
+	names := []string{"smolvm", "rex"}
+	es, _ := os.ReadDir(BinDir(home))
+	for _, e := range es {
+		if n, ok := strings.CutSuffix(e.Name(), ".path"); ok && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return names
+}
+
 // linkedTarget is what runtime/bin/<name> leads to ("" when nothing).
 func linkedTarget(goos, home, name string) string {
 	if goos == "windows" {
@@ -85,7 +98,7 @@ func linkedTarget(goos, home, name string) string {
 	return t
 }
 
-// ToolPath is the path to run setup's program name (smolvm, rex, claude) by,
+// ToolPath is the path to run setup's program name (smolvm, rex, a harness's) by,
 // on this machine: "" when setup linked none.
 func ToolPath(home, name string) string {
 	p := toolPath(runtime.GOOS, home, name)

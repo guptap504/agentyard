@@ -201,7 +201,7 @@ func (p VersionParams) What() string {
 }
 
 // VersionAbout says what agentyard_set_version does.
-const VersionAbout = "Choose the version of a coding agent or tool (Claude Code, smolvm…) that a machine's agents use, install one before any agent needs it, or remove one no agent uses. " +
+const VersionAbout = "Choose the version of a coding agent, or of a tool such as smolvm, that a machine's agents use, install one before any agent needs it, or remove one no agent uses. " +
 	"Agents have it from their next start. "
 
 // VersionArgs are agentyard_set_version's arguments.

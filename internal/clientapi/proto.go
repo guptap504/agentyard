@@ -147,7 +147,7 @@ type Agent struct {
 	Changes []string `json:"changes,omitempty"`
 	Task    string   `json:"task,omitempty"` // the task it works on
 	Queued  int      `json:"queued,omitempty"`
-	// Awaits: it's waiting for this many tasks it gave its subagents.
+	// Awaits: it's waiting for this many of its subagents.
 	Awaits int `json:"awaits,omitempty"`
 	// Instances is how many tasks a subagent works on at once, if more than one,
 	// and Working how many it does. Each further one that runs is an agent of

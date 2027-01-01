@@ -551,13 +551,13 @@ func TestWindowsAdminSteps(t *testing.T) {
 			t.Errorf("the admin step isn't shown: %+v", m.events)
 		}
 		// No harness until an agent needs one; then its own, as the user.
-		if man.Claude != nil || len(m.installed) != 0 {
-			t.Errorf("setup installed a harness: %+v %v", man.Claude, m.installed)
+		if man.HostHarnesses["claude"] != nil || len(m.installed) != 0 {
+			t.Errorf("setup installed a harness: %+v %v", man.HostHarnesses["claude"], m.installed)
 		}
 		if p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
 			t.Errorf("an agent's Claude: %+v %v %v", p, err, m.installed)
-		} else if man, _ := m.o.load(); man.Claude == nil || !strings.HasSuffix(man.Claude.Path, filepath.Join("claude-"+ClaudeVersion, "claude.exe")) {
-			t.Errorf("an agent's Claude: %+v", man.Claude)
+		} else if man, _ := m.o.load(); man.HostHarnesses["claude"] == nil || !strings.HasSuffix(man.HostHarnesses["claude"].Path, filepath.Join("claude-"+ClaudeVersion, "claude.exe")) {
+			t.Errorf("an agent's Claude: %+v", man.HostHarnesses["claude"])
 		}
 	}
 }
@@ -632,8 +632,8 @@ func TestNoSandboxInstallsNoHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(m.installed) != 0 || man.Claude != nil {
-		t.Errorf("setup installed a harness: %v, %+v", m.installed, man.Claude)
+	if len(m.installed) != 0 || man.HostHarnesses["claude"] != nil {
+		t.Errorf("setup installed a harness: %v, %+v", m.installed, man.HostHarnesses["claude"])
 	}
 	if _, err := os.Lstat(filepath.Join(BinDir(m.o.Home), "claude")); err == nil {
 		t.Error("setup linked runtime/bin/claude")
@@ -675,8 +675,8 @@ func TestNoSandboxUsesTheUsersClaude(t *testing.T) {
 	if len(m.installed) != 0 {
 		t.Errorf("installed %v over the user's own", m.installed)
 	}
-	if man, _ := Load(m.o.Home); man.Claude == nil || man.Claude.Version != "2.1.400" || man.Claude.Source != own {
-		t.Errorf("claude %+v (%+v)", man.Claude, p)
+	if man, _ := Load(m.o.Home); man.HostHarnesses["claude"] == nil || man.HostHarnesses["claude"].Version != "2.1.400" || man.HostHarnesses["claude"].Source != own {
+		t.Errorf("claude %+v (%+v)", man.HostHarnesses["claude"], p)
 	}
 }
 
@@ -699,14 +699,14 @@ func TestEnsureHostClaudeOnASandboxedMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if man.Sandbox != SandboxGVisor || man.Claude != nil || len(m.installed) != 0 {
-		t.Fatalf("setup installed Claude on a sandboxed machine: %+v", man.Claude)
+	if man.Sandbox != SandboxGVisor || man.HostHarnesses["claude"] != nil || len(m.installed) != 0 {
+		t.Fatalf("setup installed Claude on a sandboxed machine: %+v", man.HostHarnesses["claude"])
 	}
 	p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude")
 	if err != nil || p.Version != ClaudeVersion || len(m.installed) != 1 {
 		t.Fatalf("%+v %v, installer runs %v", p, err, m.installed)
 	}
-	if man, _ = Load(m.o.Home); man.Claude == nil {
+	if man, _ = Load(m.o.Home); man.HostHarnesses["claude"] == nil {
 		t.Error("the manifest doesn't record it")
 	}
 	if _, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "claude"); err != nil || len(m.installed) != 1 {
@@ -735,4 +735,8 @@ func (m *machine) installs(binary, version string) error {
 
 // ClaudeVersion is the Claude Code an unisolated host gets when it has
 // none (the version VM templates pin: its adapter's).
-var ClaudeVersion = hostTool().Version
+var ClaudeVersion = func() string {
+	a, _ := harness.Get("claude")
+	ins, _ := a.Install(harness.InstallInput{})
+	return ins.Host.Version
+}()

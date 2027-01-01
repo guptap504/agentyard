@@ -252,7 +252,7 @@ func (b *Broker) checkReady(a *agent, l stateView) {
 	}
 	if t := statusOf(a.spec).Text; !ok && l.st == state.Blocked && (l.why == state.ReasonSignIn || l.why == state.ReasonLoginRefused || a.m.OSCKind() == "auth") {
 		// It's at its sign-in screen: as its start said (Config.AtSignIn),
-		// or its own status does (agy's, P9).
+		// or its own status does (P9).
 		msg, hint = "blocked: it's at its sign-in screen", "agentyard open "+a.addr+" and sign in once"
 		if t.AuthBlocked != "" {
 			msg, hint = t.AuthBlocked, fmt.Sprintf(t.AuthBlockedHint, a.addr)

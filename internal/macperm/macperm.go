@@ -5,7 +5,7 @@
 // answers to its starter's: every agent runs in a terminal of agentyard's
 // Rex server, which answers to the app that started the daemon that
 // started the server (this app, or the terminal agentyard up ran in), not
-// to Claude Code or Rex. The server outlives that daemon and keeps
+// to the harness or Rex. The server outlives that daemon and keeps
 // answering to that app. The daemon runs the check as a program of the
 // server, so the answer is an agent's. (Rex's own server.apple.privacy_status
 // names the rex executable here, which isn't who macOS asks.)

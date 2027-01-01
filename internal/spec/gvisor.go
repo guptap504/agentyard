@@ -251,7 +251,7 @@ func PlanGVisor(s *Spec, env Env) (*Plan, error) {
 	cenv := sandboxEnv(s, env, tools, name, hc)
 	// Only this user's uid is mapped, so the agent is the sandbox's root
 	// (a non-root uid couldn't write /workspace); a harness's skip mode
-	// may allow root when it knows it's sandboxed (Claude's does).
+	// may allow root when it knows it's sandboxed (IS_SANDBOX says so to one that looks).
 	cenv["USER"], cenv["HOME"], cenv["IS_SANDBOX"] = "root", "/root", "1"
 	if cenv["PATH"] == "" {
 		cenv["PATH"] = toollayer.BasePath

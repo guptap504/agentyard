@@ -638,7 +638,9 @@ func TestManyInstalled(t *testing.T) {
 	click(r, "Add account for Mine 11")
 	r.Fill("Account name", "Far")
 	r.Click("Add")
-	r.Until("its page", func() bool { return r.HasText("11–14 of 14") && strings.Contains(under(r, "Mine 11"), "The account Far") })
+	r.Until("its page", func() bool {
+		return r.HasText("11–14 of 14") && strings.Contains(under(r, "Mine 11"), "The account Far")
+	})
 
 	r.Sys.Answer = func(native.Question) int { return 0 }
 	menu(r, "Far", "Remove the account…")

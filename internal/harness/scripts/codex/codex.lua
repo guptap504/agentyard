@@ -886,24 +886,16 @@ end
 
 ---- Context
 
-local CC_ID = " Never Claude Code's background task id."
-
--- tool puts a tool's description in Codex's terms: it has no background tasks,
--- and runs the call in the turn, with a time limit past the longest wait.
+-- tool puts a tool's description in Codex's terms: it runs the call in the turn,
+-- with a time limit past the longest wait.
 local function tool(name, d, schema)
   if name == "a2a_send_task" then
     d = text.replace_span(d, "wait=true (the default)", "\n\n",
       "wait=true (the default): the call waits for the reply, up to its timeout, and returns it as its result. "
       .. "Use it when your next step depends on the reply. If it times out, the reply still comes, typed into your conversation: "
       .. "don't poll and don't send the task again.")
-    d = text.replace(d, "Ending a wait (Esc, stopping the background task, the timeout)", "Ending a wait (Esc, the timeout)")
   end
-  d = text.replace(d, CC_ID, "")
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", "")
-  if name == "a2a_get_task" then
-    d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  end
-  return d, schema and schema ~= "" and text.replace(schema, CC_ID, "") or nil
+  return d, schema ~= "" and schema or nil
 end
 
 -- project_mcp reads the project's own servers, which Codex reads once the
@@ -943,7 +935,18 @@ harness {
     models = { { id = "", label = "Default", detail = "the Codex CLI's own default for your plan" } },
     list_models = { args = { "debug", "models" }, parse = parse_models },
     newest = newest,
-    check = { key = "sk-proj-made-up-for-the-check-0000000000000000000000", model = "gpt-5.5" },
+    check = {
+      key = "sk-proj-made-up-for-the-check-0000000000000000000000", model = "gpt-5.5", models = { "gpt-5.5" },
+      hosts = { SIGN_IN }, -- renews a refused sign-in
+      answer = function(q)
+        if not q.signed or not text.ends(q.path, "/wham/accounts/check") then return nil end
+        local id = first(q.headers["chatgpt-account-id"], "11111111-2222-3333-4444-555555555555")
+        return { body = json.encode {
+          accounts = { { id = id, plan_type = "plus", structure = "personal", workspace_backend_origin = "NO_CONSTRAINT", account_routing_override = "NO_CONSTRAINT" } },
+          account_ordering = { id }, default_account_id = id,
+        } }
+      end,
+    },
     isolations = { "vm", "gvisor", "devcontainer", "none" },
     host_os = { "darwin", "linux", "windows" },
     permissions = {
@@ -952,6 +955,7 @@ harness {
       skip = "--dangerously-bypass-approvals-and-sandbox: it asks for nothing, and no sandbox of its own",
     },
     home_vars = { HOME },
+    skills = { { id = "agents", who = "Codex", dir = ".agents", signs = { ".codex" } } },
     tokens = { "codex", HOME, ".codex", CHATGPT, API, SIGN_IN, TOKEN_ENV, KEY_ENV, LOGIN_FILE_ENV, TOKEN_FILE, KEY_FILE, "codex-package" },
   },
 

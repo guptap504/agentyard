@@ -930,25 +930,82 @@ local function tool_names(t)
 end
 
 -- tool puts a tool's description in Copilot's terms: it keeps a call open while
--- agentyard reports progress, and has none of Claude Code's background tasks.
+-- agentyard reports progress, and Esc twice ends one.
 local function tool(_, d, schema)
-  d = text.replace_span(d, "If the peer takes longer than about 2 minutes", "\n\n",
+  d = text.replace_span(d, "However long the peer takes", "\n\n",
     "The call stays open until the reply comes or its timeout passes (Copilot keeps it open while agentyard reports progress): don't poll and don't send the task again.")
-  d = text.replace(d, "(Esc, stopping the background task, the timeout)", "(Esc Esc, the timeout)")
-  d = text.replace(d, " Never Claude Code's background task id.", "")
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", "")
-  d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  return tool_names(d), tool_names(text.replace(schema or "", " Never Claude Code's background task id.", ""))
+  d = text.replace(d, "(Esc, the timeout)", "(Esc Esc, the timeout)")
+  return tool_names(d), tool_names(schema or "")
 end
 
 local function parse_mcp(b) return mcp.servers(b or "", "url") end
+
+---- The check
+
+-- check_quota and check_model are an account's quota and a model of the
+-- catalog, as GitHub writes them.
+local function check_quota(id, unlimited, n)
+  return {
+    entitlement = n, overage_count = 0, overage_permitted = false, percent_remaining = 100,
+    quota_id = id, quota_remaining = n, remaining = n, unlimited = unlimited,
+  }
+end
+
+local function check_model(id, default)
+  return {
+    id = id, name = id, object = "model", vendor = "Anthropic", version = id, model_picker_enabled = true, is_chat_default = default,
+    policy = { state = "enabled", terms = "" }, supported_endpoints = { "/chat/completions" },
+    capabilities = {
+      family = id, type = "chat", object = "model_capabilities", tokenizer = "o200k_base",
+      limits = { max_context_window_tokens = 128000, max_output_tokens = 16000, max_prompt_tokens = 100000 },
+      supports = { streaming = true, tool_calls = true, parallel_tool_calls = true },
+    },
+    billing = { is_premium = false, multiplier = 0 },
+  }
+end
+
+-- check_answer is what GitHub and the Copilot API say to agentyard's own check,
+-- of an account with an individual plan.
+local function check_answer(q)
+  local function say(status, v)
+    -- Copilot takes a 404 without this header for a firewall's.
+    return { status = status, body = json.encode(v), headers = { ["X-GitHub-Request-Id"] = "MOCK:1" } }
+  end
+  if not q.signed then return say(401, { message = "Bad credentials" }) end
+  if q.host == GITHUB_API then
+    if q.path == "/copilot_internal/user" then
+      return say(200, {
+        login = "fakeuser", id = 12345, chat_enabled = true, copilot_plan = "individual", access_type_sku = "monthly_subscriber",
+        assigned_date = "2026-01-01T00:00:00Z", can_signup_for_limited = false, organization_login_list = json.list {}, organization_list = json.list {}, is_mcp_enabled = true,
+        endpoints = {
+          api = "https://api.individual.githubcopilot.com", telemetry = "https://telemetry.individual.githubcopilot.com",
+          proxy = "https://proxy.individual.githubcopilot.com",
+        },
+        quota_reset_date = "2027-01-01",
+        quota_snapshots = {
+          chat = check_quota("chat", true, 0), completions = check_quota("completions", true, 0),
+          premium_interactions = check_quota("premium_interactions", false, 300),
+        },
+      })
+    end
+    if q.path == "/user" then return say(200, { login = "fakeuser", id = 12345 }) end
+    return say(404, { message = "Not Found" })
+  end
+  local models = { object = "list", data = { check_model("claude-haiku-4.5", false), check_model("claude-sonnet-4.6", true) } }
+  if q.path == "/models" then return say(200, models) end
+  if q.path == "/meta" then return say(200, { models = models }) end
+  if text.ends(q.path, "/enabled") then return say(200, { enabled = false }) end
+end
 
 harness {
   info = {
     short = "Copilot", binary = "copilot", detail = "GitHub's coding agent, on your Copilot plan", vendor = "GitHub",
     rank = 30, version = VERSION, min_version = MIN_VERSION, artifacts = artifacts(), prompt_flag = "-i", model_hint = "claude-sonnet-4.6",
     newest = function(get) return install.github(get, "github/copilot-cli", "v", builds) end,
-    check = { key = "github_pat_madeUpForTheCheck0000000000000000", model = "claude-haiku-4.5" },
+    check = {
+      key = "github_pat_madeUpForTheCheck0000000000000000", model = "claude-haiku-4.5",
+      hosts = { GITHUB_API, ".githubcopilot.com" }, answer = check_answer,
+    },
     models = { { id = "", label = "Default", detail = "Copilot's own default for your plan" } },
     isolations = { "vm", "gvisor", "devcontainer", "none" },
     host_os = { "darwin", "linux", "windows" },
@@ -958,6 +1015,7 @@ harness {
       skip = "--yolo: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, CACHE_ENV },
+    skills = { { id = "agents", who = "GitHub Copilot", dir = ".agents", signs = { ".copilot" } } },
     tokens = { "copilot", ".copilot", "copilot-cli", CONFIG_ENV, CACHE_ENV, TOKEN_ENV, VM_ENV, "COPILOT_AUTO_UPDATE", "COPILOT_TELEMETRY_DISABLED",
       "COPILOT_SYSTEM_PROXY", "COPILOT_MULTIPLEXER", "COPILOT_API_URL", "COPILOT_PROVIDER_BASE_URL", "AGENTYARD_COPILOT_LOGIN_FILE", API_HOSTS[1], API_HOSTS[2], API_HOSTS[3], API_HOSTS[4],
       "githubcopilot.com", "copilot_internal", TOKEN_FILE, KEY_FILE, VM_TOKEN, "copilotUrl", GH_HOST_ENV, GH_HOST, API_URL_ENV },

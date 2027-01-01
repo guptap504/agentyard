@@ -24,7 +24,7 @@ import (
 type MCPOptions struct {
 	In      io.ReadCloser  // MCP stdio from the harness
 	Out     io.WriteCloser // and to it
-	Log     io.Writer      // diagnostics (stderr; Claude Code keeps it in its debug log). nil = discard
+	Log     io.Writer      // diagnostics (stderr, which a harness may keep in its own log). nil = discard
 	Getenv  func(string) string
 	Version string
 	// Role is --role: RoleOrchestrator adds the agentyard_* tools.
@@ -74,7 +74,7 @@ func ServeMCP(ctx context.Context, o MCPOptions) error {
 // orchestrator the agentyard_* ones), forwarding to b.
 func NewMCPServer(b *bridge, version string) *mcp.Server {
 	instr, defs := instructions, tools()
-	if a, ok := harness.Get(b.harness); ok {
+	if a := b.adapter(); a != nil {
 		hc := a.Context()
 		if hc.MCPInstructions != "" {
 			instr = hc.MCPInstructions
@@ -181,6 +181,15 @@ type bridge struct {
 	mu       sync.Mutex
 	cur      *conn
 	inflight sync.WaitGroup
+}
+
+// adapter is its agent's harness (nil: one this agentyard doesn't know).
+func (b *bridge) adapter() harness.Adapter {
+	if b.harness == "" {
+		return harness.Default()
+	}
+	a, _ := harness.Get(b.harness)
+	return a
 }
 
 func (b *bridge) close() {

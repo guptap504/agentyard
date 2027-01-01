@@ -166,7 +166,7 @@ func runHost(ctx context.Context, args []string, env Env) error {
 	pf.register(fs)
 	var sshArgs stringList
 	fs.Var(&sshArgs, "ssh-arg", "an extra ssh argument, such as -i ~/.ssh/devbox (repeatable); your ~/.ssh/config applies anyway")
-	forward := fs.String("forward-login", "", "yes: agents there use this machine's logins and API keys (Claude, Codex, Copilot, …), never a refresh token; no: they don't. Unset: yes for a new host (asked with --its-agentyard)")
+	forward := fs.String("forward-login", "", "yes: agents there use this machine's logins and API keys ("+strings.Join(harness.Shorts(), ", ")+"), never a refresh token; no: they don't. Unset: yes for a new host (asked with --its-agentyard)")
 	its := fs.Bool("its-agentyard", false, "use the agentyard that's on that machine already, ~/.agentyard: your own other computer, with the same agents on both. Without it yours has a folder of its own there")
 	space := fs.String("space", "", "use the folder ~/.agentyard-<ID> that another computer of yours made there (its ID); mine: this computer's own")
 	pos, err := parseFlags(fs, args[1:])
@@ -244,11 +244,11 @@ func runHost(ctx context.Context, args []string, env Env) error {
 			fmt.Fprintf(env.Stdout, "Agents there have no login yet: agentyard host forward %s on has them use this machine's, or each signs in in its window.\n", res.Name)
 		case res.Forward:
 			fmt.Fprintf(env.Stdout, "Agents there use this machine's logins where %s has none of its own (agentyard host forward %s off stops it).\n", res.Name, res.Name)
-		case res.ClaudeLogin:
+		case res.HasLogin:
 		case res.Manifest.Sandbox == setup.SandboxNone:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet: an agent there asks you to log in once in its window (or let agents there use this machine's logins: agentyard host forward %s on).\n", res.Name, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no %s login on %s yet: an agent there asks you to log in once in its window (or let agents there use this machine's logins: agentyard host forward %s on).\n", loginHarness().Info().Short, res.Name, res.Name)
 		default:
-			fmt.Fprintf(env.Stdout, "There's no Claude login on %s yet, and its sandboxed agents need one: log in with %s once there, give the agent an api_key, or let agents there use this machine's logins: agentyard host forward %s on.\n", res.Name, loginHarness().Info().Binary, res.Name)
+			fmt.Fprintf(env.Stdout, "There's no %s login on %s yet, and its sandboxed agents need one: log in with %s once there, give the agent an api_key, or let agents there use this machine's logins: agentyard host forward %s on.\n", loginHarness().Info().Short, res.Name, loginHarness().Info().Binary, res.Name)
 		}
 	}
 	return nil
@@ -274,13 +274,13 @@ const ownAgentyard = "own"
 
 // hostAddResult is what host add found on the other machine.
 type hostAddResult struct {
-	Name        string
-	OS, Arch    string // GOOS and GOARCH
-	Manifest    setup.Manifest
-	ClaudeLogin bool // ~/.claude/.credentials.json exists there, and is ours to use
-	Forward     bool // forward_login was set
-	Known       bool // it was in mesh.yaml already: this updates it
-	Home        string
+	Name     string
+	OS, Arch string // GOOS and GOARCH
+	Manifest setup.Manifest
+	HasLogin bool // the default harness's login file is there, and is ours to use
+	Forward  bool // forward_login was set
+	Known    bool // it was in mesh.yaml already: this updates it
+	Home     string
 	// Space is its id ("": the account's own agentyard), Others the other
 	// spaces there, Owner whether the account has an agentyard of its own.
 	Space  string
@@ -429,7 +429,7 @@ func addHost(ctx context.Context, env Env, req hostAddRequest, rep *progress.Rep
 	}
 	if res.Space == "" { // else it's the owner's, and no agent of ours uses it by itself
 		_, err = f.out(f.rem.exists(loginHarness().UI().LoginFile))
-		res.ClaudeLogin = err == nil
+		res.HasLogin = err == nil
 	}
 
 	// An update: a daemon there still runs the build before it, which knows

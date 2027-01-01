@@ -41,7 +41,7 @@ func (s seenLogin) old(now time.Time) bool {
 
 // hostLogins says, for every harness whose host login agents reuse,
 // whether this machine has one: what the start would reuse, never a
-// secret. A harness that keeps a login per provider (OpenCode) lists the
+// secret. A harness that keeps a login per provider lists the
 // ones it has.
 func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
 	d.hostLogin.mu.Lock()

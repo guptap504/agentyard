@@ -675,7 +675,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 const cutShort = "agentyard ended while it was starting it (stopped, restarted, or out of memory): start it again"
 
 // adoptStatus reads the harness's status as it stands, for an agent just
-// adopted: no hook has come since the restart, and Claude's status says
+// adopted: no hook has come since the restart, and its own status says
 // whether it's idle, working or blocked until one does (§3 rule 3). If it
 // can't be read the agent stays unknown until its next hook or status.
 func (b *Broker) adoptStatus(a *agent, rex driver.Rex, blk driver.Block) {

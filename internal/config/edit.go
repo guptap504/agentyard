@@ -59,8 +59,8 @@ type Entry struct {
 	Egress        []string
 	EgressComment string // after the egress list, e.g. "# runtime: Go module downloads"
 	Isolation     string // isolation: (empty = the machine's best)
-	// Auth is auth.<harness>.mode for the entry's harness (claude when
-	// Harness is empty); empty = its default.
+	// Auth is auth.<harness>.mode for the entry's harness (the default one
+	// when Harness is empty); empty = its default.
 	Auth string
 }
 

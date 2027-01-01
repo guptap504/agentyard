@@ -253,7 +253,7 @@ type DaemonInfo struct {
 	// Reused says, per harness with several host logins, which of them
 	// agents reuse now (provider and kind, never a secret), one line each.
 	Reused    map[string][]string `json:"reused,omitempty"`
-	Notice    string              `json:"notice,omitempty"`     // e.g. "run claude on the host once" (§11 decision 6)
+	Notice    string              `json:"notice,omitempty"`     // e.g. that a login needs its harness run on the host once (§11 decision 6)
 	LastError string              `json:"last_error,omitempty"` // the last credentials check error
 	// StoreError is why the log and the tasks' state can't be written now
 	// (the disk is full): what's new is only in the daemon's memory.
@@ -470,13 +470,15 @@ type MachineInfo struct {
 	Arch string `json:"arch"` // GOARCH
 	// Manifest is its runtime/manifest.json (setup.Manifest), raw.
 	Manifest json.RawMessage `json:"manifest,omitempty"`
-	// ClaudeLogin: it has a Claude login of its own that agents reuse.
-	ClaudeLogin bool   `json:"claude_login"`
-	LoginDetail string `json:"login_detail,omitempty"`
+	// DefaultLogin: it has a login of its own of the default harness, which
+	// agents reuse. Logins says it for each; this is for an app from before
+	// that, and keeps the name it has there.
+	DefaultLogin bool   `json:"claude_login"`
+	LoginDetail  string `json:"login_detail,omitempty"`
 	// ForwardLogin: this machine forwards its logins to that host
 	// (hosts.<host>.forward_login here); for a host only. Forwardable are
 	// this machine's logins, and AnyLogin is whether that host's agentyard
-	// takes any of them (one from before knows Claude's sign-in only).
+	// takes any of them (one from before knows the default harness's sign-in only).
 	ForwardLogin bool           `json:"forward_login,omitempty"`
 	Forwardable  []HarnessLogin `json:"forwardable,omitempty"`
 	AnyLogin     bool           `json:"any_login,omitempty"`

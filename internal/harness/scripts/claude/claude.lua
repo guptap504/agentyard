@@ -1000,6 +1000,28 @@ local function translate(event, raw)
   return event, raw, { ev }
 end
 
+---- Context
+
+local OWN_ID = "Claude Code's background task id"
+
+-- tool puts a tool's description in Claude Code's terms: it moves a long call
+-- to its background, as a task with an id of its own, which models took for
+-- agentyard's.
+local function tool(name, d, schema)
+  if name == "a2a_send_task" then
+    d = text.replace_span(d, "However long the peer takes", "\n\n",
+      "If the peer takes longer than about 2 minutes, Claude Code moves the call to the background and you're notified with the result when "
+      .. "it arrives: carry on with other work or end your turn; don't poll and don't send the task again.")
+  end
+  d = text.replace(d, "(Esc, the timeout)", "(Esc, stopping the background task, the timeout)")
+  d = text.replace(d, "ending an a2a_send_task wait leaves", "ending an a2a_send_task wait, or stopping Claude Code's background task for it, leaves")
+  if name == "a2a_get_task" then
+    d = text.replace(d, "With no task_id, or", "Claude Code's own background task ids (random letters, like kstrsmzou) are not agentyard ids: for a backgrounded a2a_send_task, "
+      .. "just wait for its notification, or call this with no task_id. With no task_id, or")
+  end
+  return d, schema and schema ~= "" and text.replace(schema, "header of an [a2a …] message.", "header of an [a2a …] message. Never " .. OWN_ID .. ".") or nil
+end
+
 harness {
   info = {
     short = "Claude", binary = "claude", detail = "Anthropic's coding agent", vendor = "Anthropic",
@@ -1018,7 +1040,12 @@ harness {
     model_hint = "sonnet",
     newest = newest,
     check = {
-      key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "claude-sonnet-5-5",
+      key = "sk-ant-api03-made-up-for-the-check-0000000000000000000000000000AA", model = "claude-sonnet-5-5", models = { "claude-sonnet-4-5" },
+      hosts = { "platform.claude.com", "console.anthropic.com", "claude.ai" }, -- where a refused sign-in is renewed
+      answer = function(q)
+        if text.ends(q.path, "/hello") then return { body = [[{"message":"hello"}]] } end -- its look at the network
+        if q.signed and text.contains(q.path, "/event_logging/") then return { body = "{}" } end
+      end,
       -- The ~/.claude.json of somebody who has used it before and trusts the
       -- project (which it names with / on Windows too).
       seed = function(project)
@@ -1037,6 +1064,8 @@ harness {
       skip = "bypassPermissions: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, "CLAUDE_CODE_FORCE_WINDOWS_CREDMAN" },
+    skills = { { id = "claude", who = "Claude Code", dir = ".claude", dir_var = CONFIG_ENV } },
+    add_mcp = "claude mcp add agentyard -- agentyard mcp",
     tokens = { "claude", "claude-code", "claudecode/toolUseId", CONFIG_ENV, KEY, TOKEN, OAUTH, BEARER, "ANTHROPIC_BASE_URL",
       API_HOST, "claude.ai", "downloads.claude.ai", "Claude Code-credentials", "AGENTYARD_CLAUDE_TOKEN_FILE",
       ".claude", ".claude.json", "sk-ant-api03-", "sk-ant-oat01-", KEY_FILE, TOKEN_FILE },
@@ -1133,6 +1162,13 @@ harness {
   },
 
   context = {
+    tools = tool,
+    mcp_instructions = "agentyard links you to peer agents, each working in its own project in its own VM. "
+      .. "Delegate changes in a peer's project with a2a_send_task instead of making them yourself. "
+      .. "agentyard task ids look like t-N; Claude Code's own background task ids are different and agentyard doesn't know them. "
+      .. "Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call a2a_reply once.",
+    own_task_id = "Claude's background task id",
+    own_prompts = { "<task-notification>" }, -- a background task's end
     tool_use_meta = "claudecode/toolUseId",
     background_notice = true,
     project_mcp = { { rel = ".mcp.json", parse = function(b) return mcp.servers(b or "", "url") end } },

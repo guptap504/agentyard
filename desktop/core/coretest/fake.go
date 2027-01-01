@@ -89,7 +89,7 @@ type Mesh struct {
 	PluginFolders  map[string]string
 	ServerTools    []connectors.Tool // what each MCP server has, once it's signed in to
 	Tried          *connectors.Tried
-	// CodingAgents are those the user has, AgentShelf those to add and
+	// CodingAgents are those the user has, AgentShelf all there are and
 	// AgentFiles the files of the scripts of both, by name. AgentShelfError is
 	// why there may be more.
 	CodingAgents    []versions.Listed
@@ -1784,7 +1784,6 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 		now := time.Now()
 		m.CodingAgents = append(slices.Clone(m.CodingAgents), versions.Listed{Name: x.Name, Label: x.Title, About: x.About, Any: true, HarnessSummary: *x.Harness,
 			Program: versions.Status{Harness: x.Name, Label: x.Title, Version: "1.0.0", State: versions.Current, Looked: now, Choices: []string{"1.0.0"}}})
-		m.AgentShelf = slices.DeleteFunc(slices.Clone(m.AgentShelf), func(y versions.Shared) bool { return y.Name == x.Name })
 	}
 	switch p.Action {
 	case control.HarnessesList:

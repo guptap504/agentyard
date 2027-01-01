@@ -355,9 +355,7 @@ func says(a harness.Adapter) (string, pluginindex.HarnessSummary) {
 func sampleShelf() []versions.Shared {
 	var out []versions.Shared
 	for _, p := range scripts.Shipped() {
-		if slices.ContainsFunc(harness.All()[4:], func(a harness.Adapter) bool { return a.Info().Name == p.Name }) {
-			out = append(out, versions.Shared{Plugin: p, Here: true})
-		}
+		out = append(out, versions.Shared{Plugin: p, Here: true})
 	}
 	return append(out, versions.Shared{Name: "quill", Title: "Quill", About: "A small coding agent for the terminal", Kind: pluginindex.Harness, Folder: "small_ones",
 		Harness: &pluginindex.HarnessSummary{Hosts: []string{"api.quill.example"}, Logins: []string{"~/.quill/auth.json", "$QUILL_KEY"}, Isolations: []string{harness.IsolationVM, harness.IsolationNone}}},

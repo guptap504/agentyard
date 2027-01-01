@@ -20,6 +20,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/code"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
@@ -28,7 +29,7 @@ const whatTheyDo = "Services your agents can use, such as your mail or issues. Y
 // New is the feature.
 func New(a *app.App) app.Feature {
 	v := &view{a: a, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
-		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
+		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
@@ -90,10 +91,11 @@ type view struct {
 	how     *ui.Signal[string] // how it's signed in to, "" to find out
 	serve   *app.Call
 
-	tab    *ui.Signal[int]    // tabInstalled, …
-	find   *ui.Signal[string] // in all three
-	folder *ui.Signal[string] // of theirs that's open, "" none
-	pages  [2]*ui.Signal[int] // of those that are here, and of the others
+	tab     *ui.Signal[int]    // tabInstalled, …
+	find    *ui.Signal[string] // in all three
+	folder  *ui.Signal[string] // of theirs that's open, "" none
+	pages   [2]*ui.Signal[int]
+	filters [2]*ui.Signal[string] // of those that are here, and of the others
 
 	choosing  *ui.Signal[string]                // the connector whose agents are chosen, by ID
 	chosen    *ui.Signal[map[string]lua.Access] // what each may, until it's saved
@@ -368,6 +370,7 @@ func (v *view) callField(hint string, done func()) {
 func (v *view) show(id string) {
 	v.tab.Set(tabInstalled)
 	v.find.Set("") // it may not match
+	v.filters[tabInstalled].Set(shelf.All)
 	v.at.Set(id)
 	v.goTo.Set(id)
 }

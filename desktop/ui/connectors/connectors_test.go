@@ -330,18 +330,41 @@ func TestTry(t *testing.T) {
 	r.Shots("connectors-editor-setup")
 }
 
+// show picks what a tab's filter leaves.
+func show(r *uitest.Rig, of, what string) {
+	r.T.Helper()
+	r.ScrollTo("Which to show, " + of)
+	r.Click("Which to show, " + of)
+	r.Click(what)
+	r.Settle()
+}
+
 func TestPlugins(t *testing.T) {
 	r := open(t)
 	r.Hasnt("Issues in the team's tracker")
 	tab(r, "Available")
-	r.Has("Issues in the team's tracker")
+	r.Has("Issues in the team's tracker", "(3)", "GitHub", "Gmail") // those that are here too
+	for _, x := range []string{"Add GitHub", "Add Gmail"} {
+		if _, ok := r.AccessByRole(ui.RoleButton, x); ok {
+			t.Errorf("there's %q", x)
+		}
+	}
+	show(r, "Available", "Installed")
+	r.Has("GitHub", "(2)")
+	r.Hasnt("Issue tracker")
+	show(r, "Available", "Not installed")
+	r.Has("(1)")
+	r.Hasnt("Gmail")
+	r.Shots("connectors-available")
 	click(r, "Add Issue tracker")
 	r.Until("the review", func() bool { return r.HasText("It calls tracker.example.com.") })
 	r.Click("Add")
 	r.Until("it's open, to sign in", func() bool { return r.HasText("Key") && !r.HasText("Add this connector?") })
 	r.Called("AddPlugin tracker Issue tracker")
 	tab(r, "Available")
-	r.Has("All of them are on this computer.")
+	r.Has("No connector here is one of those.")
+	show(r, "Available", "All")
+	r.Has("Issue tracker")
 	tab(r, "Installed")
 
 	// A newer one waits for the user.
@@ -355,6 +378,11 @@ func TestPlugins(t *testing.T) {
 	tab(r, "Available")
 	r.Has("there's an update, or something's wrong with one") // the other tab's dot
 	tab(r, "Installed")
+	show(r, "Installed", "Updates and problems")
+	r.Has("GitHub")
+	r.Hasnt("Gmail", "Issue tracker")
+	show(r, "Installed", "All")
+	r.Has("Gmail")
 	r.Shots("connectors-update")
 	click(r, "Update GitHub")
 	r.Until("the review", func() bool { return r.HasText("It calls api2.github.com.") })
@@ -555,6 +583,8 @@ func TestFindPlugins(t *testing.T) {
 	r.Daemon.Update(many)
 	tab(r, "Available")
 	click(r, "Look for new ones")
+	r.Until("all", func() bool { return r.HasText("(27)") && r.HasText("13 connectors") })
+	show(r, "Available", "Not installed")
 	r.Until("the folder", func() bool { return r.HasText("Google") && r.HasText("12 connectors") })
 	r.Has("(25)", "1–10 of 14", "Thing 12")
 	r.Hasnt("Thing 00", "Thing 23")

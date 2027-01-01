@@ -16,14 +16,8 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/programs"
 )
 
-// column is one of the list's. It shows where the list is at least from wide:
-// there's less room beside a machine's details.
-type column struct {
-	title       string
-	width, from float32 // width 0: it shares what's left
-}
-
-var columns = []column{{title: "Machine"}, {title: "State"}, {"Agents", 110, 480}, {"Isolation", 130, 640}, {"agentyard", 110, 780}}
+// The details beside the list leave it less room.
+var columns = []kit.Column{{Title: "Machine"}, {Title: "State"}, {Title: "Agents", Width: 110, From: 480}, {Title: "Isolation", Width: 130, From: 640}, {Title: "agentyard", Width: 110, From: 780}}
 
 // The room of a row's buttons, beside its columns: all of them where the list
 // is at least as wide as actionsFrom, and else only the menu, which has them too.
@@ -45,13 +39,6 @@ func (f *feature) list() {
 	})
 	table := ui.Column().Role(ui.RoleTable).Label("Machines").Style(kit.Wide, s.NoShrink(true), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip), s.FontSize(14))
 	size := table.Size()
-	cell := func(c column, fn func(look s.Attr)) {
-		look := s.Of(s.Grow(1), s.Basis(0), s.MinWidth(0))
-		if c.width > 0 {
-			look = s.Of(s.Width(c.width), s.NoShrink(true))
-		}
-		ui.Show(func() bool { return size.Get().Width >= c.from }, func() { fn(look) })
-	}
 	room := func() float32 {
 		if size.Get().Width >= actionsFrom {
 			return actionsWidth
@@ -59,16 +46,10 @@ func (f *feature) list() {
 		return moreWidth
 	}
 	table.Children(func() {
-		ui.Row().Role(ui.RoleRow).Style(kit.Row, kit.Wide, s.Height(36), s.Gap(12), s.Background(kit.AccentHalf), s.Dynamic(func() s.Attr { return s.Padding(0, 8+room(), 0, 16) })).Children(func() {
-			for _, c := range columns {
-				cell(c, func(look s.Attr) {
-					ui.Text(c.title).Role(ui.RoleColumnHeader).Style(look, kit.Small, s.FontWeight(s.Medium), s.SingleLine(true))
-				})
-			}
-		})
+		kit.Header(size, columns, room)
 		ui.For(rows, func(h core.Host) string {
 			return h.Name + "\x00" + h.Target + "\x00" + strconv.FormatBool(h.ForwardLogin) + strings.Join(h.Agents, ",")
-		}, func(h core.Host) { f.row(h, cell, room) })
+		}, func(h core.Host) { f.row(h, size, room) })
 		ui.Show(func() bool { return len(rows()) == 0 }, func() {
 			ui.Text("No machine matches.").Role(ui.RoleStatus).Style(kit.Muted, s.Padding(16))
 		})
@@ -87,7 +68,7 @@ func (f *feature) matches(h core.Host, q string) bool {
 	return !slices.ContainsFunc(strings.Fields(strings.ToLower(q)), func(w string) bool { return !strings.Contains(in, w) })
 }
 
-func (f *feature) row(h core.Host, cell func(column, func(s.Attr)), room func() float32) {
+func (f *feature) row(h core.Host, size ui.Reader[ui.Size], room func() float32) {
 	m, id, name := f.follow(h.Name), or(h.Name, app.ThisComputer), called(h)
 	open := func() bool { return f.a.HostSheet.Get() == id }
 	details := func() { f.a.HostSheet.Set(id) }
@@ -180,7 +161,7 @@ func (f *feature) row(h core.Host, cell func(column, func(s.Attr)), room func() 
 			}
 		}).Style(kit.Row, kit.Grow, s.MinWidth(0), s.MinHeight(52), s.Justify(s.Start), s.Gap(12), s.Padding(6, 0, 6, 16)).Children(func() {
 			for i, c := range columns {
-				cell(c, func(look s.Attr) {
+				c.Cell(size, func(look s.Attr) {
 					ui.Row().Role(ui.RoleCell).Style(kit.Row, look, s.Gap(10), s.TextAlign(s.Start)).Children(cells[i])
 				})
 			}

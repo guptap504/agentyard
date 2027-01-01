@@ -13,6 +13,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/plugins"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
 // unlist has the other tests have all harnesses again.
@@ -258,8 +259,8 @@ func TestFollow(t *testing.T) {
 	})
 }
 
-// What there is to add is what's published and isn't here, read from the list
-// alone.
+// What there is is what's published, here or not, and what agentyard comes
+// with, read from the list alone.
 func TestLibrary(t *testing.T) {
 	s := newShelf(t, "shown")
 	unlist(t)
@@ -272,21 +273,24 @@ func TestLibrary(t *testing.T) {
 	}
 	names := func() (out []string) {
 		for _, p := range s.m.Library(t.Context(), true).List {
-			out = append(out, p.Folder+"/"+p.Name+" "+strings.Join(p.Harness.Hosts, ","))
+			if !slices.ContainsFunc(plugins.Shipped(), func(x pluginindex.Plugin) bool { return x.Name == p.Name }) {
+				out = append(out, p.Folder+"/"+p.Name+" "+strings.Join(p.Harness.Hosts, ","))
+			}
 		}
 		return out
 	}
-	if got := names(); !slices.Equal(got, []string{"more/nested api.nested.example"}) {
+	both := []string{"more/nested api.nested.example", "/shown api.shown.example"}
+	if got := names(); !slices.Equal(got, both) {
 		t.Errorf("%q", got)
 	}
 	if err := s.m.Drop(t.Context(), s.name); err != nil {
 		t.Fatal(err)
 	}
-	if got := names(); len(got) != 2 {
+	if got := names(); !slices.Equal(got, both) {
 		t.Errorf("%q", got)
 	}
 	t.Setenv(plugins.EnvFrom, filepath.Join(s.from, "gone"))
-	if l := s.m.Library(t.Context(), true); l.Error == "" || len(l.List) != 0 {
+	if l := s.m.Library(t.Context(), true); l.Error == "" || len(l.List) != len(plugins.Shipped()) {
 		t.Errorf("%+v", l)
 	}
 	if err := s.m.Add(t.Context(), "nested"); err == nil || errors.Is(err, context.Canceled) {

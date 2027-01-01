@@ -16,20 +16,21 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-const whatTheyAre = "What your agents can be. agentyard downloads one's program when an agent first needs it, and keeps it at the version you choose here, on all your machines. Agents take a new version at their next start."
+const whatTheyAre = "What your agents can be. One's program is downloaded when an agent first needs it. The version is for all your machines, from an agent's next start."
 
 // New is the feature.
 func New(a *app.App) app.Feature {
 	v := &view{a: a, all: app.NewLoad(a, a.Core.CodingAgents), away: app.NewLoad(a, a.Core.CodingAgentsAway),
-		tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
+		tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
 		adding: ui.NewSignal[*adding](nil), add: a.NewCall(), do: a.NewCall(), look: a.NewCall(),
 		asking: ui.NewSignal[*core.CodingAgent](nil), version: ui.NewSignal(""), set: a.NewCall(),
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
-	v.shelf = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf(v.now.Swap(false)) })
+	v.shared = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf(v.now.Swap(false)) })
 	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking)},
 		Screens: map[app.Kind]app.Screen{app.CodingAgents: {Title: "Coding agents", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
@@ -54,16 +55,17 @@ func New(a *app.App) app.Feature {
 }
 
 type view struct {
-	a     *app.App
-	all   *app.Load[[]core.CodingAgent]
-	away  *app.Load[[]core.AgentAway] // those that are another elsewhere
-	shelf *app.Load[core.AgentShelf]  // those to add
-	now   atomic.Bool                 // its next look is for newer ones, however old the last is
+	a      *app.App
+	all    *app.Load[[]core.CodingAgent]
+	away   *app.Load[[]core.AgentAway] // those that are another elsewhere
+	shared *app.Load[core.AgentShelf]  // all there are
+	now    atomic.Bool                 // its next look is for newer ones, however old the last is
 
-	tab    *ui.Signal[int]
-	find   *ui.Signal[string] // in both
-	folder *ui.Signal[string] // that's open, of those to add, "" none
-	pages  [2]*ui.Signal[int]
+	tab     *ui.Signal[int]
+	find    *ui.Signal[string] // in both
+	folder  *ui.Signal[string] // that's open, of all there are, "" none
+	pages   [2]*ui.Signal[int]
+	filters [2]*ui.Signal[string]
 
 	adding *ui.Signal[*adding] // one to look at before it's added
 	add    *app.Call
@@ -89,7 +91,7 @@ func (v *view) onScreen() bool { return v.a.View.Get().Kind == app.CodingAgents 
 func (v *view) reload() {
 	v.all.Reload()
 	v.away.Reload()
-	v.shelf.Reload()
+	v.shared.Reload()
 }
 
 func (v *view) header() {
@@ -136,7 +138,7 @@ func (v *view) body() {
 		}
 		kit.Page(func() {
 			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-				ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
+				ui.Column().Style(kit.Wide, s.MaxWidth(960), s.Gap(12)).Children(func() {
 					kit.ErrorBox(v.do.Err.Get)
 					v.tabs()
 				})
@@ -164,16 +166,38 @@ func wrong(x core.CodingAgent) (text, why string) {
 	return "", ""
 }
 
-// how is how one is in a line.
+// how is how one is, in a word or two.
 func how(x core.CodingAgent) string {
 	p := x.Program
 	switch {
-	case p.State == versions.Current && !x.Ran:
-		return harness.Plain(p.Version) + " is downloaded when an agent first needs it"
-	case p.State == versions.Current && p.Plugin != nil && p.Plugin.State == versions.Checking:
-		return harness.Plain(p.Version) + ", " + "checking its script"
+	case x.Broken != "":
+		return "Can't be used"
+	case p.State == versions.Checking, p.Plugin != nil && p.Plugin.State == versions.Checking:
+		return "Being tried"
+	case p.State == versions.Waiting:
+		return "Waiting"
+	case p.State == versions.Refused, p.Plugin != nil && p.Plugin.State == versions.Refused:
+		return "Newest doesn't work"
+	case !x.Ran:
+		return "Not downloaded"
+	case p.Kept:
+		return "Kept"
+	case p.Looked.IsZero():
+		return "Not looked at yet"
 	}
-	return harness.Plain(p.Version) + ", " + p.Text()
+	return "Up to date"
+}
+
+// more is what one's state needs said besides, "" nothing.
+func more(x core.CodingAgent) string {
+	p := x.Program
+	switch {
+	case p.State == versions.Checking, p.State == versions.Waiting, p.Kept && p.Newest != "":
+		return harness.Plain(p.Version) + ", " + p.Text()
+	case p.Plugin != nil && p.Plugin.State == versions.Checking:
+		return harness.Plain(p.Version) + ", checking its script"
+	}
+	return ""
 }
 
 // users are the agents that are one.
@@ -402,8 +426,8 @@ func (v *view) moreDialog() {
 	kit.Dialog{Title: "More coding agents", Icon: icon.Harness, Width: 640, Height: 560,
 		Body: func() {
 			kit.SearchField(v.find, "Search the coding agents", "Search by name")
-			there := ui.NewMemoFunc(v.available, nil)
-			v.shared(there.Get, func(x core.SharedAgent) {
+			there := ui.NewMemoFunc(func() []entry { return v.available(shelf.New) }, nil)
+			v.list(there.Get, nil, func(x core.SharedAgent) {
 				v.adding.Set(&adding{SharedAgent: x, then: func(name string) {
 					if m := v.a.MoreAgents.Peek(); m != nil {
 						shown.Set(false)

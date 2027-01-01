@@ -463,15 +463,14 @@ type Shared struct {
 	Here bool `json:"here,omitempty"`
 }
 
-// Library is what there is to add.
+// Library is what there is, with what's on the list already.
 type Library struct {
 	From  string   `json:"from"`
 	List  []Shared `json:"list"`
 	Error string   `json:"error,omitempty"` // why there may be more
 }
 
-// Library lists what's published, and what agentyard comes with, without those
-// that are on the list. now looks again even if that was just done.
+// Library lists what's published, and what agentyard comes with. now looks again even if that was just done.
 func (m *Manager) Library(ctx context.Context, now bool) Library {
 	out := Library{From: plugins.Repo, List: []Shared{}}
 	if at := plugins.From(); at.At != plugins.Index {
@@ -492,9 +491,7 @@ func (m *Manager) Library(ctx context.Context, now bool) Library {
 		}
 	}
 	for _, p := range all {
-		if !m.has(p.Name) {
-			out.List = append(out.List, Shared{p, plugins.Own(p.Name) != nil})
-		}
+		out.List = append(out.List, Shared{p, plugins.Own(p.Name) != nil})
 	}
 	slices.SortFunc(out.List, func(a, b Shared) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Name, b.Name))

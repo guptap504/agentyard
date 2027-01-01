@@ -1,7 +1,7 @@
 package connectors
 
 // The page's tabs: the connectors that are here, each with its accounts, and
-// those people share, in folders. A search goes through both.
+// all that people share, in folders. A search goes through both.
 //
 // People read two words: a connector is what they install (here a plugin: a
 // script), an account is that with a login of theirs (here a connector).
@@ -21,20 +21,30 @@ import (
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
-// left is the shared plugins that aren't here.
+// left is the shared plugins that their filter leaves.
 func (v *view) left() []core.Plugin {
-	have, all := v.all.Value.Get().Plugins, v.plugins.Value.Get().List
-	return slices.DeleteFunc(slices.Clone(all), func(p core.Plugin) bool {
-		return slices.ContainsFunc(have, func(x core.ConnectorPlugin) bool { return x.Name == p.Name })
+	return slices.DeleteFunc(slices.Clone(v.plugins.Value.Get().List), func(p core.Plugin) bool {
+		return !shelf.Keeps(v.filters[tabAvailable].Get(), v.has(p.Name))
 	})
 }
 
-// entry is a row: a plugin that's here, one that isn't, or a folder of those.
+func (v *view) has(name string) bool {
+	return slices.ContainsFunc(v.all.Value.Get().Plugins, func(x core.ConnectorPlugin) bool { return x.Name == name })
+}
+
+// wrong says whether one is to be looked at: there's an update, or something's
+// the matter with it or an account of it.
+func (v *view) wrong(x core.ConnectorPlugin) bool {
+	return x.Update || x.Broken != "" || slices.ContainsFunc(v.users(x.Name), func(c core.Connector) bool { return state(c)[0] == "warn" })
+}
+
+// entry is a row: a plugin that's here, a shared one, or a folder of those.
 type entry struct {
 	Is     int // here, there or folder
 	Here   core.ConnectorPlugin
 	Of     []account // Here's
 	There  core.Plugin
+	Have   bool // There is here too
 	Folder string
 	Count  int
 	In     string // the folder it's in, said while searching
@@ -67,6 +77,9 @@ func (v *view) folderOf(name string) string {
 func (v *view) installed() (out []entry) {
 	find := v.find.Get()
 	for _, x := range v.all.Value.Get().Plugins {
+		if v.filters[tabInstalled].Get() == shelf.Wrong && !v.wrong(x) {
+			continue
+		}
 		words := []string{x.Name, x.Title, x.About, shelf.FolderTitle(v.folderOf(x.Name))}
 		for _, t := range x.Tools {
 			words = append(words, t.Name)
@@ -110,7 +123,7 @@ func (v *view) available() (out []entry) {
 	for _, p := range v.left() {
 		if strings.TrimSpace(find) == "" {
 			if p.Folder == in {
-				out = append(out, entry{Is: isThere, There: p})
+				out = append(out, entry{Is: isThere, There: p, Have: v.has(p.Name)})
 			}
 			continue
 		}
@@ -121,7 +134,7 @@ func (v *view) available() (out []entry) {
 			}
 		}
 		if shelf.Matches(find, words...) {
-			out = append(out, entry{Is: isThere, There: p, In: shelf.FolderTitle(p.Folder)})
+			out = append(out, entry{Is: isThere, There: p, Have: v.has(p.Name), In: shelf.FolderTitle(p.Folder)})
 		}
 	}
 	if in != "" || strings.TrimSpace(find) != "" {
@@ -137,20 +150,15 @@ func (v *view) available() (out []entry) {
 // The page's tabs.
 const (
 	tabInstalled = iota // what's here, with its accounts
-	tabAvailable        // what people share that isn't
+	tabAvailable        // what people share
 )
 
 // tabs is the page: a search that goes through both.
 func (v *view) tabs() {
 	here, there := ui.NewMemoFunc(v.installed, nil), ui.NewMemoFunc(v.available, nil)
-	ui.Watch(func() [2]string { return [2]string{v.find.Get(), v.in()} }, func(now, was [2]string) {
-		if now[0] != was[0] {
-			v.pages[0].Set(0)
-		}
-		if now != was {
-			v.pages[1].Set(0)
-		}
-	})
+	ui.Watch(func() [2]string { return [2]string{v.find.Get(), v.filters[tabInstalled].Get()} }, func(_, _ [2]string) { v.pages[tabInstalled].Set(0) })
+	ui.Watch(func() [3]string { return [3]string{v.find.Get(), v.filters[tabAvailable].Get(), v.in()} }, func(_, _ [3]string) { v.pages[tabAvailable].Set(0) })
+	ui.Watch(v.filters[tabAvailable].Get, func(_, _ string) { v.folder.Set("") })
 	ui.Watch(func() int { // after the one above, which goes to the first page
 		if id := v.goTo.Get(); id != "" {
 			if i := slices.IndexFunc(here.Get(), func(e entry) bool { return slices.ContainsFunc(e.Of, func(a account) bool { return a.ID == id }) }); i >= 0 {
@@ -170,9 +178,7 @@ func (v *view) tabs() {
 	kit.Tabs(v.tab, "Connectors", []kit.Tab{
 		{Label: "Installed", Count: func() int { return len(here.Get()) }, View: page(func() { v.list(here.Get) }),
 			Marked: "there's an update, or something's wrong with one", Mark: func() bool {
-				all := v.all.Value.Get()
-				return slices.ContainsFunc(all.Plugins, func(x core.ConnectorPlugin) bool { return x.Update }) ||
-					slices.ContainsFunc(all.All, func(x core.Connector) bool { return state(x)[0] == "warn" })
+				return slices.ContainsFunc(v.all.Value.Get().Plugins, v.wrong)
 			}},
 		{Label: "Available", Count: func() int {
 			if strings.TrimSpace(v.find.Get()) == "" {
@@ -197,10 +203,8 @@ func (v *view) wentWrong() {
 
 // list is what's on this computer.
 func (v *view) list(here func() []entry) {
-	ui.Row().Style(kit.Row, kit.Wide, s.Gap(12), s.Align(s.Start)).Children(func() {
-		ui.Text(whatTheyDo).Style(kit.Grow, kit.Small)
-		v.refresh("Look for updates")
-	})
+	shelf.Tools("Installed", func() string { return whatTheyDo }, v.filters[tabInstalled],
+		[]kit.Option{{Value: shelf.All, Label: "All"}, {Value: shelf.Wrong, Label: "Updates and problems"}}, func() { v.refresh("Look for updates") })
 	kit.ErrorBox(v.all.Err.Get)
 	v.wentWrong()
 	ui.Show(func() bool { return !v.all.Ready.Get() && v.all.Err.Get() == "" }, func() { kit.Spinner(18) })
@@ -211,17 +215,16 @@ func (v *view) list(here func() []entry) {
 			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
 		})
 	})
-	shelf.Nothing("connector", v.find, func() bool { return !none() && len(here()) == 0 })
-	shelf.Pages("Installed", true, v.pages[0], here, entry.key, v.entry)
+	shelf.Nothing("connector", v.find, v.filters[tabInstalled], func() bool { return !none() && len(here()) == 0 })
+	shelf.Pages[entry]{Title: "Installed", Boxes: true, Page: v.pages[tabInstalled], All: here, Key: entry.key, Row: v.entry}.Show()
 }
 
 // shared is the plugins people share, in folders.
 func (v *view) shared(there func() []entry) {
 	from := func() string { return cmp.Or(v.plugins.Value.Get().From, lua.PluginsRepo) }
-	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
-		ui.Text(func() string {
-			return "Connectors people share, in " + strings.TrimPrefix(from(), "https://") + ". Adding one copies it here. It changes only when you choose Update."
-		}).Style(kit.Grow, kit.Small)
+	shelf.Tools("Available", func() string {
+		return "Connectors people share, in " + strings.TrimPrefix(from(), "https://") + ". Adding one copies it here. It changes only when you choose Update."
+	}, v.filters[tabAvailable], shelf.Available, func() {
 		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", v.pick).Disabled(v.add.Busy).Tooltip("A .lua file somebody gave you")
 		v.refresh("Look for new ones")
 		kit.IconButton(kit.SM, icon.ExternalLink, "Where they're shared", "", func() {
@@ -234,13 +237,9 @@ func (v *view) shared(there func() []entry) {
 	})
 	v.wentWrong()
 	ui.Show(func() bool { return !v.plugins.Ready.Get() && v.plugins.Err.Get() == "" }, func() { kit.Spinner(18) })
-	ui.Show(func() bool {
-		p := v.plugins.Value.Get()
-		return v.plugins.Ready.Get() && len(p.List) > 0 && len(v.left()) == 0
-	}, func() { ui.Text("All of them are on this computer.").Style(kit.Muted) })
-	shelf.Nothing("connector", v.find, func() bool { return len(v.left()) > 0 && len(there()) == 0 })
+	shelf.Nothing("connector", v.find, v.filters[tabAvailable], func() bool { return v.plugins.Ready.Get() && len(there()) == 0 })
 	shelf.Within(v.in, func() { v.folder.Set("") })
-	shelf.Pages("Available", false, v.pages[1], there, entry.key, v.entry)
+	shelf.Pages[entry]{Title: "Available", Page: v.pages[tabAvailable], All: there, Key: entry.key, Row: v.entry}.Show()
 }
 
 func (v *view) entry(e entry, first bool) {
@@ -256,11 +255,14 @@ func (v *view) entry(e entry, first bool) {
 				kit.Badge(kit.Neutral, e.In)
 			}
 		}, func() {
-			if x.Newer {
+			switch {
+			case e.Have:
+				shelf.Installed()
+			case x.Newer:
 				ui.Text("Needs a newer agentyard").Style(kit.Small)
-				return
+			default:
+				kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { v.look(x.Name) }).Label("Add " + x.Title).Disabled(v.add.Busy)
 			}
-			kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { v.look(x.Name) }).Label("Add " + x.Title).Disabled(v.add.Busy)
 		})
 	default:
 		shelf.Folder(e.Folder, kit.Plural(e.Count, "connector"), first, func() { v.folder.Set(e.Folder) })

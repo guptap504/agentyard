@@ -1,7 +1,6 @@
 // Package shelf is what the pages have in common where the user adds things
-// that people share, such as connectors and coding agents: what's here, each
-// in a box of its own, and what there is to add, in folders, each list a page
-// at a time.
+// that people share, such as connectors and coding agents: what's here, and
+// all there is, in folders, each list filtered and a page at a time.
 package shelf
 
 import (
@@ -45,41 +44,95 @@ func Matches(find string, texts ...string) bool {
 	return true
 }
 
-// Pages is a list, a page at a time. With boxes each is in one of its own,
-// which row makes; else they're rows of one. first says which begins it.
-func Pages[E any](title string, boxes bool, page *ui.Signal[int], all func() []E, key func(E) string, row func(e E, first bool)) {
-	last := func() int { return max(len(all())-1, 0) / PerPage }
-	at := func() int { return min(page.Get(), last()) }
+// Pages is a list, a page at a time, as rows of one box under Head if it has
+// one. With Boxes each is in a box of its own, which Row makes.
+type Pages[E any] struct {
+	Title string
+	Boxes bool
+	Head  func()
+	Page  *ui.Signal[int]
+	All   func() []E
+	Key   func(E) string
+	Row   func(e E, first bool) // first: nothing is above it in the box
+}
+
+// Show makes it, or nothing if it's empty.
+func (p Pages[E]) Show() {
+	last := func() int { return max(len(p.All())-1, 0) / PerPage }
+	at := func() int { return min(p.Page.Get(), last()) }
 	type item struct {
 		is    E
 		first bool
 	}
-	ui.Show(func() bool { return len(all()) > 0 }, func() {
-		ui.Column().Role(ui.RoleGroup).Label(title).Style(kit.Wide, s.Gap(6)).Children(func() {
+	ui.Show(func() bool { return len(p.All()) > 0 }, func() {
+		ui.Column().Role(ui.RoleGroup).Label(p.Title).Style(kit.Wide, s.Gap(8)).Children(func() {
 			look := Box
-			if boxes {
+			if p.Boxes {
 				look = s.Gap(12)
 			}
-			ui.Column().Style(kit.Wide, look).Children(func() {
+			list := ui.Column().Style(kit.Wide, look)
+			if p.Head != nil {
+				list.Role(ui.RoleTable).Label(p.Title)
+			}
+			list.Children(func() {
+				if p.Head != nil {
+					p.Head()
+				}
 				ui.For(func() (out []item) {
-					l, n := all(), at()*PerPage
+					l, n := p.All(), at()*PerPage
 					for i, e := range l[min(n, len(l)):min(n+PerPage, len(l))] {
-						out = append(out, item{e, i == 0})
+						out = append(out, item{e, i == 0 && p.Head == nil})
 					}
 					return out
-				}, func(x item) string { return strconv.FormatBool(x.first) + key(x.is) }, func(x item) { row(x.is, x.first) })
+				}, func(x item) string { return strconv.FormatBool(x.first) + p.Key(x.is) }, func(x item) { p.Row(x.is, x.first) })
 			})
 			ui.Show(func() bool { return last() > 0 }, func() {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
 					ui.Text(func() string {
 						n := at() * PerPage
-						return fmt.Sprintf("%d–%d of %d", n+1, min(n+PerPage, len(all())), len(all()))
+						return fmt.Sprintf("%d–%d of %d", n+1, min(n+PerPage, len(p.All())), len(p.All()))
 					}).Style(kit.Grow, kit.Small)
-					kit.Button(kit.Outline, kit.XS, nil, "Previous", func() { page.Set(ui.Untrack(at) - 1) }).Label("Previous, " + title).Disabled(func() bool { return at() == 0 })
-					kit.Button(kit.Outline, kit.XS, nil, "Next", func() { page.Set(ui.Untrack(at) + 1) }).Label("Next, " + title).Disabled(func() bool { return at() == last() })
+					kit.Button(kit.Outline, kit.XS, nil, "Previous", func() { p.Page.Set(ui.Untrack(at) - 1) }).Label("Previous, " + p.Title).Disabled(func() bool { return at() == 0 })
+					kit.Button(kit.Outline, kit.XS, nil, "Next", func() { p.Page.Set(ui.Untrack(at) + 1) }).Label("Next, " + p.Title).Disabled(func() bool { return at() == last() })
 				})
 			})
 		})
+	})
+}
+
+// What a list's filter leaves.
+const (
+	All   = ""
+	Wrong = "wrong" // those to look at
+	Used  = "used"
+	Idle  = "idle"
+	New   = "new" // those the user doesn't have
+	Have  = "have"
+)
+
+// Available are the filters of those that people share.
+var Available = []kit.Option{{Value: All, Label: "All"}, {Value: New, Label: "Not installed"}, {Value: Have, Label: "Installed"}}
+
+// Keeps says whether filter, of Available, leaves one that the user has or not.
+func Keeps(filter string, have bool) bool { return filter == All || (filter == Have) == have }
+
+// Tools is what stands over a list: what it is, which of it shows, and buttons.
+func Tools(title string, what func() string, filter *ui.Signal[string], filters []kit.Option, buttons func()) {
+	ui.Text(what).Style(kit.Wide, kit.Small)
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Width(190), s.Shrink(1), s.MinWidth(0)).Children(func() {
+			kit.Select(filter, "Which to show, "+title, func() []kit.Option { return filters })
+		})
+		ui.Box().Style(kit.Grow)
+		buttons()
+	})
+}
+
+// Installed stands in the place of Add for one that the user has.
+func Installed() {
+	ui.Row().Style(kit.Row, s.Gap(6), s.NoShrink(true), s.Padding(0, 8)).Children(func() {
+		ui.Icon(icon.Check).Style(kit.I14, kit.Muted)
+		ui.Text("Installed").Style(kit.Small)
 	})
 }
 
@@ -127,10 +180,17 @@ func Within(folder func() string, back func()) {
 	})
 }
 
-// Nothing says that none matches what's searched for. kind is as "connector".
-func Nothing(kind string, find *ui.Signal[string], none func() bool) {
-	ui.Show(func() bool { return strings.TrimSpace(find.Get()) != "" && none() }, func() {
-		ui.Text(func() string { return "No " + kind + " here matches " + strings.TrimSpace(find.Get()) + "." }).Style(kit.Muted, s.FontSize(14))
+// Nothing says that there's none of what's searched for, or that filter
+// leaves. kind is as "connector".
+func Nothing(kind string, find, filter *ui.Signal[string], none func() bool) {
+	what := func() string { return strings.TrimSpace(find.Get()) }
+	ui.Show(func() bool { return (what() != "" || filter.Get() != All) && none() }, func() {
+		ui.Text(func() string {
+			if what() == "" {
+				return "No " + kind + " here is one of those."
+			}
+			return "No " + kind + " here matches " + what() + "."
+		}).Style(kit.Muted, s.FontSize(14))
 	})
 }
 

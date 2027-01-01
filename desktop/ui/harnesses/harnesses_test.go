@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
@@ -62,8 +63,8 @@ func TestInstalled(t *testing.T) {
 		r.Has(label(i))
 	}
 	r.Hasnt(label(4), "Keep ready")
-	for _, want := range []string{"3.1.4, up to date", "3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use", "A newer script for it: 4 didn't pass",
-		"3.1.4 is downloaded when an agent first needs it", "devbox has 3.1.2: the network is away"} {
+	for _, want := range []string{"Up to date", "3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use", "A newer script for it: 4 didn't pass",
+		"Newest doesn't work", "Not downloaded", "devbox has 3.1.2: the network is away"} {
 		if !strings.Contains(all(r), want) {
 			t.Errorf("no %q in %q", want, r.Texts())
 		}
@@ -87,7 +88,7 @@ func TestVersion(t *testing.T) {
 	r.Click("Stay on 3.1.2")
 	r.Settle()
 	r.Called("SetCodingAgent " + name(0) + " 3.1.2")
-	r.Until("it's in use", func() bool { return strings.Contains(all(r), "3.1.2, you keep it at this version") })
+	r.Until("it's in use", func() bool { return strings.Contains(all(r), "Stay on 3.1.2") && strings.Contains(all(r), "Kept") })
 	r.Click(label(0) + "'s version")
 	r.Click("Newest that works")
 	r.Settle()
@@ -109,7 +110,7 @@ func TestVersion(t *testing.T) {
 	r.Click("Use it")
 	r.Settle()
 	r.Called("SetCodingAgent " + name(0) + " 2.9.9")
-	r.Until("it's in use", func() bool { return strings.Contains(all(r), "2.9.9, you keep it at this version") })
+	r.Until("it's in use", func() bool { return strings.Contains(all(r), "Stay on 2.9.9") && strings.Contains(all(r), "Kept") })
 
 	// A publisher that gives only the newest has no others to ask for.
 	r.Click(label(1) + "'s version")
@@ -133,7 +134,13 @@ func TestVersionWanted(t *testing.T) {
 func TestAdd(t *testing.T) {
 	r := open(t)
 	r.Click("Available")
-	r.Has(label(4), label(5), "Small ones", "Tomorrow", "Needs a newer agentyard")
+	r.Has("(8)", "Installed", "Small ones", "Tomorrow", "Needs a newer agentyard")
+	for i := range 6 { // all there are, and a button for those that aren't here
+		r.Has(label(i))
+		if _, ok := r.AccessByRole(ui.RoleButton, "Add "+label(i)); ok != (i >= 4) {
+			t.Errorf("%s has a button to add it: %v", label(i), ok)
+		}
+	}
 	r.Hasnt("Quill", "Add Tomorrow")
 	r.Shots("coding-agents-available")
 	r.Click("The folder Small ones")
@@ -151,11 +158,53 @@ func TestAdd(t *testing.T) {
 	r.Called("AddCodingAgent quill")
 	r.Until("it's here", func() bool { return r.HasText("Quill") && r.HasText("Look for updates") })
 	r.Click("Available")
-	r.Hasnt("Small ones") // it was all it had
+	show(r, "Available", "Not installed")
+	r.Has(label(4), "(3)")
+	r.Hasnt("Small ones", label(0)) // it was all it had
+	show(r, "Available", "Installed")
+	r.Has(label(0), "Small ones", "(5)")
+	r.Hasnt(label(4))
 
 	r.Click("Look for new ones")
 	r.Settle()
 	r.Called("LookAtAgentShelf")
+}
+
+// show picks what a tab's filter leaves.
+func show(r *uitest.Rig, of, what string) {
+	r.T.Helper()
+	r.Click("Which to show, " + of)
+	r.Click(what)
+	r.Settle()
+}
+
+// A hundred of them are ten to a page, and a filter finds those to look at.
+func TestMany(t *testing.T) {
+	r := open(t, func(m *coretest.Mesh) {
+		for i := range 116 {
+			n := fmt.Sprintf("extra-%03d", i)
+			m.CodingAgents = append(m.CodingAgents, versions.Listed{Name: n, Label: fmt.Sprintf("Extra %03d", i), About: "One of very many", Any: true,
+				Program: versions.Status{Harness: n, Version: "1.2.3", State: versions.Current, Looked: time.Now(), Choices: []string{"1.2.3"}}})
+		}
+	})
+	r.Has("(120)", "1–10 of 120")
+	r.Shots("coding-agents-many")
+	r.ScrollTo("Next, Installed")
+	r.Click("Next, Installed")
+	r.Settle()
+	r.Has("11–20 of 120", "Extra 006")
+	r.Hasnt("Extra 005")
+	show(r, "Installed", "Used by agents")
+	r.Has(label(0), "(1)")
+	r.Hasnt(label(3), "Extra 000")
+	show(r, "Installed", "With a problem")
+	r.Has(label(1), label(2), "(2)")
+	r.Hasnt(label(0), " of 120")
+	show(r, "Installed", "Not used")
+	r.Has("(119)", "1–10 of 119")
+	r.Fill("Search the coding agents", "extra 11")
+	r.Has("(7)", "Extra 115") // with 011
+	r.Hasnt("–10 of ")
 }
 
 // One that an agent is can't be removed; another can, once asked.

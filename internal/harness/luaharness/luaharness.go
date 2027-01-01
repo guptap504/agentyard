@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -85,6 +86,8 @@ type Adapter struct {
 	// first to read something of the user's: so a hook, which is a program of
 	// its own each time, doesn't read every other script too.
 	Others func() map[string]harness.Adapter
+	// Client is how what a script asks its service goes out (nil: directly).
+	Client *http.Client
 
 	reading sync.Once
 	source  string
@@ -280,6 +283,7 @@ type call struct {
 	home   harness.Dir
 	host   harness.HostEnv
 	asked  int
+	asks   int // requests it made
 }
 
 func (a *Adapter) start() (*instance, error) {
@@ -370,7 +374,7 @@ func (a *Adapter) run(path []string, l *later, in []reflect.Value, t reflect.Typ
 		return outs, err
 	}
 	name := strings.Join(path, ".")
-	c := &call{a: a, ctx: context.Background(), logins: strings.HasPrefix(name, "auth.host.")}
+	c := &call{a: a, ctx: context.Background(), logins: l.logins}
 	lim := limits
 	if c.logins {
 		lim = loginLimits
@@ -389,7 +393,7 @@ func (a *Adapter) run(path []string, l *later, in []reflect.Value, t reflect.Typ
 				}
 				continue
 			}
-			args = append(args, x.give(v, c.logins || v.Type() == tBytes && strings.HasPrefix(name, "context.project_mcp.")))
+			args = append(args, x.give(v, c.logins || v.Type() == tBytes && l.sealed))
 		}
 		end := rt.NewTerminationWith(th.CurrentCont(), len(outs), false)
 		if err := rt.Call(th, x.fn(path), args, end); err != nil {

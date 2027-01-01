@@ -438,6 +438,8 @@ func (x *instance) libs() {
 	x.homeLib(raise)
 	x.hostLib(raise)
 	x.installLib(lib, str, raise)
+	x.moreLib(lib)
+	x.webLib(lib, raise)
 	if err := x.prelude(); err != nil {
 		panic("luaharness: " + err.Error())
 	}
@@ -533,8 +535,10 @@ func (x *instance) connector(args []rt.Value) ([]rt.Value, error) {
 				d.Reads.Env = luavm.Strs(v)
 			case "keys":
 				d.Reads.Keys = luavm.Strs(v)
+			case "commands":
+				d.Reads.Commands = luavm.Strs(v)
 			default:
-				return nil, fmt.Errorf("reads has no %q: it has files, items, env, keys", k)
+				return nil, fmt.Errorf("reads has no %q: it has files, items, env, keys, commands", k)
 			}
 		}
 	}
@@ -1045,24 +1049,45 @@ func (x *instance) hostLib(raise func(error) error) {
 		x.vm.R.RequireBytes(len(b))
 		return x.sealedOut(b, fromLogin), nil
 	})
-	def("run", func(h harness.HostEnv, args []rt.Value) ([]rt.Value, error) {
-		// Only a command line that the user set up, so it's sealed.
-		s, ok := held[*sealed](arg(args, 0))
+	// users is a text that the user set up, so it's sealed.
+	users := func(v rt.Value) (string, error) {
+		s, ok := held[*sealed](v)
 		if !ok || s.in != x.call || s.from != fromLogin {
-			return nil, errors.New("run takes a command line from the harness's own settings")
+			return "", errors.New("it runs what the harness's own settings say, or a command line of reads.commands")
 		}
 		if s.made {
-			return nil, errMade
+			return "", errMade
 		}
+		return string(s.b), nil
+	}
+	shell := func(h harness.HostEnv, line string) ([]rt.Value, error) {
 		if err := x.a.alone(); err != nil {
 			return nil, err
 		}
-		b, err := h.Shell(x.call.ctx, string(s.b))
+		b, err := h.Shell(x.call.ctx, line)
 		if err != nil {
 			return nil, raise(err)
 		}
 		x.vm.R.RequireBytes(len(b))
 		return x.sealedOut(b, fromLogin), nil
+	}
+	def("run", func(h harness.HostEnv, args []rt.Value) ([]rt.Value, error) {
+		line, ok := arg(args, 0).TryString()
+		if !ok || !slices.Contains(x.a.declared.Reads.Commands, line) {
+			var err error
+			if line, err = users(arg(args, 0)); err != nil {
+				return nil, err
+			}
+		}
+		return shell(h, line)
+	})
+	// program runs the program at a path, with no arguments.
+	def("program", func(h harness.HostEnv, args []rt.Value) ([]rt.Value, error) {
+		p, err := users(arg(args, 0))
+		if err != nil {
+			return nil, err
+		}
+		return shell(h, programLine(h.GOOS(), p))
 	})
 }
 

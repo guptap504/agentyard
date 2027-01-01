@@ -283,6 +283,9 @@ type later struct {
 	bound []any
 	home  string
 	roots []string
+	// By where it's called from: it's about a login of the host's, or what
+	// it's given may hold one.
+	logins, sealed bool
 }
 
 // take is v as a t. at names it for errors; path is where a function in it is
@@ -481,6 +484,8 @@ func mayGo(at string) func(from string) bool {
 		switch {
 		case strings.HasSuffix(at, ".access_token"):
 			return from == fromLogin
+		case strings.Contains(at, "().pass.headers."):
+			return from == fromLogin
 		case strings.HasSuffix(at, ".content"), strings.Contains(at, ".command["), strings.HasSuffix(at, ".url"), strings.Contains(at, ".env."):
 			return from == fromInput
 		}
@@ -509,6 +514,15 @@ func (x *instance) takeFunc(v rt.Value, t reflect.Type, at string, path []string
 		l = &later{}
 	} else {
 		path = []string{"functions", l.name}
+		own := *l
+		l = &own
+	}
+	l.logins, l.sealed = strings.HasPrefix(at, "auth.host.") || t == tServe, strings.HasPrefix(at, "context.project_mcp[")
+	switch t {
+	case tServe:
+		return reflect.ValueOf(x.a.serve(path, l)), nil
+	case tLookup:
+		return reflect.ValueOf(x.a.lookup(path, l)), nil
 	}
 	for i := range t.NumIn() {
 		if k := t.In(i); k.Kind() == reflect.Interface && k != tContext && k != tHostEnv && k != tDir {

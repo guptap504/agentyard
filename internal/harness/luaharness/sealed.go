@@ -171,6 +171,7 @@ func (x *instance) sealedOps() *rt.Table {
 		}
 		return []rt.Value{rt.IntValue(n)}, nil
 	})
+	x.kindOps(op)
 	return t
 }
 

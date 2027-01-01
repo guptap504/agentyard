@@ -32,6 +32,10 @@ type Feature struct {
 	// with a separator between.
 	AgentMenu func(agent string) []kit.MenuItem
 
+	// AgentFirst is a part of the same menu that comes before them all: what
+	// can be done about something that waits right now.
+	AgentFirst func(agent string) []kit.MenuItem
+
 	// AppMenu is a part of the app's menu (App.AppMenu), after the views.
 	AppMenu func() []kit.MenuItem
 
@@ -132,7 +136,13 @@ func (a *App) PaneOf(p Pane) *PaneOf { return a.pane(p) }
 
 // AgentMenu is an agent's whole menu.
 func (a *App) AgentMenu(agent string) []kit.MenuItem {
-	return a.menu(nil, func(f *Feature) []kit.MenuItem {
+	first := a.menu(nil, func(f *Feature) []kit.MenuItem {
+		if f.AgentFirst == nil {
+			return nil
+		}
+		return f.AgentFirst(agent)
+	})
+	return a.menu(first, func(f *Feature) []kit.MenuItem {
 		if f.AgentMenu == nil {
 			return nil
 		}

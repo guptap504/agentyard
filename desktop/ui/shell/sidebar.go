@@ -298,7 +298,11 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 			return i
 		}, func(i inbox) {
 			if i.n > 0 {
-				kit.Count(strconv.Itoa(i.n), i.asks).Tooltip(kit.Plural(i.n, "message") + " waiting")
+				tip := " waiting. Right-click to send now."
+				if i.asks {
+					tip = " waiting. Right-click to see what waits for you."
+				}
+				kit.Count(strconv.Itoa(i.n), i.asks).Tooltip(kit.Plural(i.n, "message") + tip)
 			}
 		})
 		app.StateText(st, words).Style(s.FontSize(11), s.FontWeight(s.Regular))

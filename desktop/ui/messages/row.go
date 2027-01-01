@@ -151,13 +151,7 @@ func (v *view) row(id string) {
 // sendNow is the button that types a queued message, or reply, in at once.
 func (v *view) sendNow(id string) {
 	busy := ui.NewSignal(false)
-	to := func() string {
-		if t := v.tasks.Get().by[id]; t.Queued == "reply" {
-			return t.From
-		} else {
-			return t.To
-		}
-	}
+	to := func() string { return reader(v.tasks.Get().by[id]) }
 	kit.BusyButton(kit.Outline, kit.XS, icon.Send, "Send now", busy, func() {
 		busy.Set(true)
 		app.Go(v.a, func() (string, error) { return v.a.Core.SendNow(id) }, func(note string, err error) {

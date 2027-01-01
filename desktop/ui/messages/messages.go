@@ -30,7 +30,7 @@ func New(a *app.App) app.Feature {
 	v := &view{a: a, search: ui.NewSignal(""), open: ui.NewSignalFunc[map[string]bool](nil, nil), waited: map[string]bool{}, full: map[string]*app.Load[core.Task]{},
 		seen:  ui.NewSignal(core.Pref(a.Core, seenPref, time.Time{})),
 		draft: ui.NewSignal(""), to: ui.NewSignal(""), send: a.NewCall(), goal: ui.NewSignal("")}
-	return app.Feature{Name: "messages", Screens: map[app.Kind]app.Screen{app.Messages: {Title: "Messages", Header: v.header, Body: v.body}}, News: v.news, Start: func() {
+	return app.Feature{Name: "messages", Screens: map[app.Kind]app.Screen{app.Messages: {Title: "Messages", Header: v.header, Body: v.body}}, News: v.news, AgentFirst: v.menu, Start: func() {
 		if v.seen.Peek().IsZero() { // the first start: what's old isn't news
 			v.saw()
 		}

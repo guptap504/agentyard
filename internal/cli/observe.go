@@ -35,7 +35,7 @@ type inspected struct {
 	After []string `json:"after_restart,omitempty"`
 	NewVM string   `json:"new_vm,omitempty"`
 
-	// Awaits is how many tasks its subagents are on for it, and Instances are
+	// Awaits is how many of its subagents are at work for it, and Instances are
 	// those of a subagent that works on several at once.
 	Awaits    int          `json:"awaits,omitempty"`
 	Instances []instanceOf `json:"instances,omitempty"`

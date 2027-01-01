@@ -673,4 +673,15 @@ func TestSubagentThatCantBe(t *testing.T) {
 	if b := brief("web"); !strings.Contains(b, "add it yourself with agentyard_add_subagent") {
 		t.Errorf("it isn't told: %s", b)
 	}
+	// And which to use, and to take away what it added for one job; a
+	// subagent, which can add none, isn't.
+	m := newHarness(t, withAdmin(f), withMesh("version: 1\nprojects:\n  none: { path: $ROOT/frontend }\n  web: { path: $ROOT/backend, subagents: { tests: {} } }\n"))
+	for a, want := range map[string]bool{"none": true, "web": true, "web/tests": false} {
+		m.b.mu.Lock()
+		b := m.b.brief(m.b.agents[a])
+		m.b.mu.Unlock()
+		if strings.Contains(b, wire.SubagentsUse) != want {
+			t.Errorf("%s is told %v: %s", a, !want, b)
+		}
+	}
 }

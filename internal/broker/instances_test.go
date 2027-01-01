@@ -318,6 +318,16 @@ func TestWaitsForSubagents(t *testing.T) {
 	if l := live(); l.State != state.Waiting || l.Awaits != 2 {
 		t.Errorf("%+v", l)
 	}
+	// More messages to one that's at work already are no more subagents.
+	h.stop("backend", 0)
+	h.advance(3 * time.Second)
+	sendNoWait(h, "backend", "backend/report", "and this")
+	sendNoWait(h, "backend", "backend/other", "one")
+	sendNoWait(h, "backend", "backend/other", "two")
+	h.advance(3 * time.Second)
+	if l := live(); l.State != state.Waiting || l.Awaits != 3 {
+		t.Errorf("with more messages: %+v", l)
+	}
 	// What another agent is on for it isn't its subagents'.
 	h.up("frontend")
 	sendNoWait(h, "frontend", "backend", "x")

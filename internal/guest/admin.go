@@ -222,7 +222,7 @@ func addSubagent(def adminDefFunc, agentDesc string) toolDef {
 		args["agent"] = str("Whose subagent: " + agentDesc)
 	}
 	return def(wire.MethodAddSubagent, "Add a subagent",
-		wire.AddSubagentAbout+"Add one when the user asks, or for a job that comes back or is worth its own memory (reviews, tests, docs), not for a single question: use the ones there are first. "+
+		wire.AddSubagentAbout+"Add one when the user asks, for a job that comes back or is worth its own memory (reviews, tests, docs), or for a piece of work you'd hand to a subagent, rather than your coding agent's own; not for a quick question. Use the ones there are first, and remove one you added for a single job (agentyard_remove_agent) once it's done. "+
 			"It's done at once, with no approval, and a2a_send_task then gives it its work. An agent has at most 32. They all work at once if you give them work at once: wait=false, or several calls together. For several pieces of one kind of job, one subagent with instances is enough.",
 		obj(args, "name", "description", "reason"), false, false)
 }

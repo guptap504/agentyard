@@ -76,7 +76,7 @@ type Card struct {
 	// Parent is the address of the agent it's a subagent of: it shares that
 	// one's folder, sandbox and logins. "" for every other agent.
 	Parent string `json:"parent,omitempty"`
-	// Awaits is how many tasks its subagents are on for it while it waits for
+	// Awaits is how many of its subagents are at work for it while it waits for
 	// them (state waiting, reason subagents).
 	Awaits int `json:"awaits,omitempty"`
 	// Instances is how many tasks a subagent works on at once, if more than

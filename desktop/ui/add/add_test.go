@@ -564,33 +564,17 @@ func TestOrchestratorAlone(t *testing.T) {
 	}
 }
 
-func TestOrchestratorOfNone(t *testing.T) {
-	r := rig(t)
-	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
-	r.Settle()
-	r.Hasnt("None picked")
-	for _, x := range []string{"web", "api", "docs", "billing", "mobile"} {
-		r.Click(x)
-	}
-	r.Has("None picked: it starts on its own.")
-	r.Shots("orchestrator-of-none")
-	r.Click("Add and start")
-	r.Called("AddOrchestrator lead-2")
-	if of := r.Daemon.Mesh.Settings["lead-2"].Coordinates; of == nil || len(of) != 0 {
-		t.Errorf("its projects: %#v, want none", of)
-	}
-}
-
 // A throwaway one: none of the agents, and a browser of its own.
 func TestOrchestratorThrownAway(t *testing.T) {
 	r := rig(t)
 	r.App.AddProject.Set(&app.AddProject{Kind: app.KindLead})
 	r.Settle()
 	r.Has("5 of 7 picked") // devbox's isn't at first
+	r.Hasnt("None picked")
 	r.Click("Select all")
 	r.Has("7 of 7 picked")
 	r.Click("Select none")
-	r.Has("0 of 7 picked", "None picked")
+	r.Has("0 of 7 picked", "None picked: it starts on its own.")
 	r.Click("api")
 	r.Has("1 of 7 picked")
 	r.Click("Select all")

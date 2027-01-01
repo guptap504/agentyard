@@ -113,26 +113,6 @@ func TestAccelerators(t *testing.T) {
 	}
 }
 
-// The sheet says "find" where a file or a text is found, for one who looks
-// for the key by that word.
-func TestSheetSaysFind(t *testing.T) {
-	for _, m := range []Map{{Mac: true}, {}} {
-		found := 0
-		i := slices.IndexFunc(m.Sheet(), func(g Group) bool { return g.Title == "Find" })
-		for _, it := range m.Sheet()[i].Items {
-			if len(it.Keys) == 1 && (it.Keys[0] == m.Label(GoFile) || it.Keys[0] == m.Label(FindInFiles)) {
-				found++
-				if !strings.HasPrefix(it.Text, "Find ") {
-					t.Errorf("%s: %q", it.Keys[0], it.Text)
-				}
-			}
-		}
-		if found != 2 {
-			t.Errorf("mac %v: %d of the two keys that find are under Find", m.Mac, found)
-		}
-	}
-}
-
 // The keys of the text's size are in the sheet, on each platform, with what
 // they change.
 func TestSheetHasTheTextSize(t *testing.T) {

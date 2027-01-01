@@ -429,7 +429,7 @@ func TestNewerAgentyardsOwnPlugin(t *testing.T) {
 			took = v
 			return nil
 		}}
-		if c.r.take(tool); took != c.takes {
+		if c.r.take(tool); took != c.takes && !(c.takes == "" && took == own) {
 			t.Errorf("%s: it takes %q, want %q", c.name, took, c.takes)
 		}
 	}

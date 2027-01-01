@@ -318,5 +318,5 @@ func (s Status) PluginText() string {
 	if s.Plugin == nil {
 		return ""
 	}
-	return "plugin " + cmp.Or(harness.Plain(s.Plugin.Version), "missing") + ": " + s.Plugin.Text()
+	return "its plugin, which agentyard runs it with: " + cmp.Or(harness.Plain(s.Plugin.Version), "none") + ", " + s.Plugin.Text()
 }

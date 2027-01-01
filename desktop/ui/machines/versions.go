@@ -80,6 +80,12 @@ func where(host string) string {
 // and that before all being well.
 func versionsLine(all []versions.Status, busy bool) (text string, bad bool) {
 	var refused, waiting, unseen []versions.Status
+	programs := len(all)
+	for _, v := range all { // what's wrong with a plugin is said as its own
+		if v.Plugin != nil {
+			all = append(all[:len(all):len(all)], *v.Plugin)
+		}
+	}
 	for _, v := range all {
 		switch {
 		case v.State == versions.Checking:
@@ -108,15 +114,15 @@ func versionsLine(all []versions.Status, busy bool) (text string, bad bool) {
 	case len(unseen) > 0:
 		return say(unseen, "not looked at yet"), false
 	}
-	if len(all) == 0 {
+	if programs == 0 {
 		return "nothing in use yet", false
 	}
-	return kit.Plural(len(all), "program") + ", up to date", false
+	return kit.Plural(programs, "program") + ", up to date", false
 }
 
 func (f *feature) versionList(host string, m *forms.Machine, all func() []versions.Status, call *app.Call, jobs *installs) {
 	ui.For(all, func(v versions.Status) string {
-		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable)
+		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable) + pluginKey(v)
 	}, func(v versions.Status) {
 		job := jobs.get(v)
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
@@ -147,9 +153,53 @@ func (f *feature) versionList(host string, m *forms.Machine, all func() []versio
 			}
 			kit.ErrorBox(job.call.Err.Get)
 		})
+		f.plugin(host, v.Plugin, m, call, jobs)
 	})
 	ui.Show(func() bool { return len(all()) > 0 }, func() { f.checkNow(host, m, call) })
 }
+
+func pluginKey(v versions.Status) string {
+	if v.Plugin == nil {
+		return ""
+	}
+	return "\x00" + v.Plugin.Version + v.Plugin.Text() + strings.Join(v.Plugin.Choices, " ")
+}
+
+// plugin is the line below a coding agent that says which plugin agentyard
+// runs it with. Its menu is there once there's something to choose.
+func (f *feature) plugin(host string, p *versions.Status, m *forms.Machine, call *app.Call, jobs *installs) {
+	if p == nil {
+		return
+	}
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6), s.Align(s.Start), s.Wrap(true)).Children(func() {
+		top := float32(0)
+		if len(p.Choices) > 1 || p.Kept {
+			top = 7 // beside the menu's text
+			l := ui.Text("its plugin").Style(kit.Muted, s.Width(110), s.Margin(top, 0, 0, 0))
+			kit.Tip(l, pluginTip, "")
+			f.version(host, *p, m, jobs.get(*p))
+		}
+		ui.Dynamic(func() {
+			text, look := p.Text(), kit.Muted
+			if top == 0 {
+				text = "its plugin: " + harness.Plain(p.Version) + ", " + text
+			}
+			switch {
+			case call.Busy.Get() && p.State != versions.Checking:
+				text = "checking its plugin"
+			case p.State == versions.Refused:
+				look = s.TextColor(kit.Amber)
+			}
+			tip := pluginTip
+			if p.State == versions.Refused && p.Failed.Why != "" {
+				tip = p.Failed.Why
+			}
+			kit.Tip(ui.Text(text).Role(ui.RoleStatus).Style(look, kit.Grow, s.MinWidth(160), s.Margin(top, 0, 0, 0), s.MaxLines(4)).Selectable(), tip, "")
+		})
+	})
+}
+
+const pluginTip = "The part of agentyard that starts this coding agent and talks with it. It's kept up to date like the agent itself: a newer one is tried here first, and agents get it at their next start."
 
 func (f *feature) checkNow(host string, m *forms.Machine, call *app.Call) {
 	b := kit.BusyButton(kit.Outline, kit.XS, icon.Update, "Check now", call.Busy, func() {

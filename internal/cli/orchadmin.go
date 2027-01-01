@@ -344,6 +344,9 @@ func (o orchAdmin) Machine(ctx context.Context, p wire.MachineParams) (any, erro
 	out := machineInfo{Host: p.Host, Platform: m.Platform, DefaultIsolation: m.Default, DefaultHarness: m.DefaultHarness, Programs: []machineProgram{}}
 	for _, v := range append(slices.Clone(m.Versions), m.Available...) {
 		out.Programs = append(out.Programs, machineProgram{Program: v.Harness, Label: v.Label, Version: v.Version, State: v.Text(), Newest: v.Newest, Kept: v.Kept, Choices: v.Choices, Removable: v.Removable})
+		if p := v.Plugin; p != nil { // what agentyard runs it with, kept or followed by this name
+			out.Programs = append(out.Programs, machineProgram{Program: p.Harness, Label: p.Label, Version: p.Version, State: p.Text(), Newest: p.Newest, Kept: p.Kept, Choices: p.Choices})
+		}
 	}
 	for _, s := range m.Sandboxes {
 		out.Isolations = append(out.Isolations, machineSandbox{ID: s.ID, Label: s.Label, Available: s.Available, Why: s.Why, Warning: s.Warning})

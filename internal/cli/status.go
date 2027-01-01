@@ -277,6 +277,12 @@ func writeVersions(w io.Writer, vs []versions.Status) {
 		if v.State == versions.Refused && v.Failed.Why != "" {
 			fmt.Fprintf(w, "            %s\n", oneLineOf(v.Failed.Why))
 		}
+		if p := v.Plugin; p != nil {
+			fmt.Fprintf(w, "            %s\n", v.PluginText())
+			if p.State == versions.Refused && p.Failed.Why != "" {
+				fmt.Fprintf(w, "            %s\n", oneLineOf(p.Failed.Why))
+			}
+		}
 	}
 }
 

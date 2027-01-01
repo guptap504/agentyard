@@ -86,7 +86,10 @@ func (s *score) differs(known, path, format string, args ...any) {
 
 var goType = regexp.MustCompile(`of type \S*struct \{|Go struct field [A-Za-z]+\.`)
 
-var hidden = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
+var (
+	hidden     = regexp.MustCompile(`^[A-Za-z0-9+/=_.~-]{36,}$`)
+	hiddenWord = regexp.MustCompile(`"[A-Za-z0-9+/=_.~-]{36,}"`)
+)
 
 func (s *score) at(path string) *tally {
 	if s.paths[path] == nil {
@@ -298,6 +301,8 @@ func (s *score) sameErr(path string, g, l reflect.Value) {
 			known = "the error names a struct of Go's"
 		case strings.Contains(a.Error(), `strconv.ParseInt: parsing "`):
 			known = "the error shows a number that's wrong, of a file with a login"
+		case b.Error() == hiddenWord.ReplaceAllString(a.Error(), `"hidden"`):
+			known = "a text that looks like a token is hidden in the error"
 		}
 		s.differs(known, path, "error %q, not %q", b, a)
 	}

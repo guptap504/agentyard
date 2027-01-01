@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -121,6 +122,9 @@ const (
 type discord struct {
 	place
 	made func(role map[string]any) // before it's answered that it's there
+
+	beat  int // how often it wants a heartbeat, in ms; 0: seldom, as the real one
+	beats int // the most that came on one connection
 }
 
 func (d *discord) id() string {
@@ -285,8 +289,9 @@ func (d *discord) gateway(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	_ = c.Write(ctx, websocket.MessageText, []byte(`{"op":10,"d":{"heartbeat_interval":250}}`))
-	d.do(func() { d.conns++ })
+	beat, beats := 0, 0
+	d.do(func() { d.conns++; beat = d.beat })
+	_ = c.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `{"op":10,"d":{"heartbeat_interval":%d}}`, cmp.Or(beat, 5000)))
 	for {
 		_, b, err := c.Read(ctx)
 		if err != nil {
@@ -299,6 +304,8 @@ func (d *discord) gateway(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(b, &e)
 		switch e.Op {
 		case 1:
+			beats++
+			d.do(func() { d.beats = max(d.beats, beats) })
 			_ = c.Write(ctx, websocket.MessageText, []byte(`{"op":11}`))
 		case 2:
 			if !strings.Contains(string(e.D), dcKey) || !strings.Contains(string(e.D), `"intents":33281`) {
@@ -648,16 +655,28 @@ func (w *wired) pair() {
 	if err != nil {
 		w.Fatal(err)
 	}
-	w.until("it listens", func() bool { w.p.mu.Lock(); defer w.p.mu.Unlock(); return len(w.p.on) > 0 })
-	w.until("it began", func() bool {
-		r := w.svc.room(w.id)
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		return r.on
-	})
-	time.Sleep(30 * time.Millisecond)
+	w.listens(0)
 	w.on.write(mine, "", in.Code)
 	w.says("It listens to you alone")
+}
+
+// listens waits for the connection after the first n to be ready: what's
+// written before is nowhere to be read until the user is known.
+func (w *wired) listens(n int) {
+	w.Helper()
+	w.until("it listens", func() bool {
+		w.p.mu.Lock()
+		more := w.p.conns > n
+		w.p.mu.Unlock()
+		r := w.svc.room(w.id)
+		if !more || r == nil {
+			return false
+		}
+		f := r.line.feed
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.stop != nil && f.ended == nil && f.at != ""
+	})
 }
 
 func (w *wired) set1(change func(*connectors.Talk)) {
@@ -679,8 +698,7 @@ func TestWiredPairing(t *testing.T) {
 		if i := w.talk(); i.Code != in.Code || i.Until.IsZero() {
 			w.until("the code is in the list", func() bool { return w.talk().Code == in.Code })
 		}
-		w.until("it listens", func() bool { w.p.mu.Lock(); defer w.p.mu.Unlock(); return len(w.p.on) > 0 })
-		time.Sleep(50 * time.Millisecond)
+		w.listens(0)
 		for _, x := range []string{"start", "start ABCDEFGHJKLM", "@web steal", w.slash + "status"} {
 			w.on.write(someone, "", x)
 		}
@@ -694,15 +712,16 @@ func TestWiredPairing(t *testing.T) {
 			w.Errorf("%q %+v", w.y.sent, u)
 		}
 		// A few wrong codes, and it's over.
+		w.p.mu.Lock()
+		n := w.p.conns
+		w.p.mu.Unlock()
 		if err := w.svc.Unpair(w.id); err != nil {
 			w.Fatal(err)
 		}
 		if in, err = w.svc.Pair(w.Context(), w.id); err != nil {
 			w.Fatal(err)
 		}
-		n := w.p.conns
-		w.until("it listens again", func() bool { w.p.mu.Lock(); defer w.p.mu.Unlock(); return w.p.conns > n })
-		time.Sleep(50 * time.Millisecond)
+		w.listens(n)
 		for i := range 10 {
 			w.on.write(someone, "", fmt.Sprint("start GUESS", i))
 		}
@@ -713,6 +732,17 @@ func TestWiredPairing(t *testing.T) {
 			w.Error("somebody guessed on")
 		}
 	})
+}
+
+// A connection is kept by a heartbeat as often as Discord wants one.
+func TestDiscordBeats(t *testing.T) {
+	w := newWired(t, "discord")
+	d := w.on.(*discord)
+	d.do(func() { d.beat = 300 })
+	if _, err := w.svc.Pair(w.Context(), w.id); err != nil { // it connects
+		t.Fatal(err)
+	}
+	w.until("three on one connection", func() bool { d.mu.Lock(); defer d.mu.Unlock(); return d.beats >= 3 })
 }
 
 // Each way to say who it's for.

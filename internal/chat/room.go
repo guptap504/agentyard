@@ -1041,9 +1041,9 @@ func (r *room) look(ctx context.Context) {
 }
 
 // waited says that what's told under key has gone on for long enough. A user
-// who's in the chat just now is told at once.
+// who's in the chat just now is told at once, or who asks what waits.
 func (r *room) waited(key string) bool {
-	if time.Since(r.here) < 6*r.s.c.Wait {
+	if r.now || time.Since(r.here) < 6*r.s.c.Wait {
 		return true
 	}
 	if r.first[key].IsZero() {

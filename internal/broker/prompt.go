@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/screen"
@@ -44,10 +45,57 @@ func (b *Broker) Prompt(ctx context.Context, addr string) (wire.Prompt, error) {
 	b.mark(ctx, addr, lines)
 	p := wire.Prompt{Lines: lines}
 	if b.atPrompt(addr) == nil {
-		sum := sha256.Sum256([]byte(moving.ReplaceAllString(strings.Join(lines, "\n"), "")))
-		p.Shown = hex.EncodeToString(sum[:8])
+		p.Shown = b.shown(addr, lines)
 	}
 	return p, nil
+}
+
+// frame is what's drawn around a text, and blanks.
+func frame(r rune) bool { return unicode.IsSpace(r) || r >= 0x2500 && r <= 0x259f }
+
+// lineSum is how much of Shown is a line.
+const lineSum = 8
+
+// shown is a sum for each line that says something: of all but what moves, and
+// what its harness says is no part of a prompt.
+func (b *Broker) shown(addr string, lines []string) string {
+	b.mu.Lock()
+	var aside func(string) bool
+	if a := b.agents[addr]; a != nil {
+		aside = statusOf(a.spec).Aside
+	}
+	b.mu.Unlock()
+	var out strings.Builder
+	for _, l := range lines {
+		if l = strings.TrimFunc(moving.ReplaceAllString(l, ""), frame); l == "" || aside != nil && aside(l) {
+			continue
+		}
+		sum := sha256.Sum256([]byte(l))
+		out.WriteString(hex.EncodeToString(sum[:lineSum/2]))
+	}
+	return out.String()
+}
+
+// samePrompt: what shown says is the same, but for a few lines at the top of a
+// full screen, which others pushed out or let in again. One or two above those
+// may stay where they are, such as a title.
+func samePrompt(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	gone := len(b) - len(a)
+	if gone == 0 {
+		return a == b
+	}
+	if len(a) < 8*lineSum || gone > 3*lineSum {
+		return false
+	}
+	for top := 0; top <= 2*lineSum; top += lineSum {
+		if a[:top] == b[:top] && a[top:] == b[top+gone:] {
+			return true
+		}
+	}
+	return false
 }
 
 // mark puts the choice that's marked on a screen by its color alone in
@@ -102,7 +150,7 @@ func (b *Broker) AnswerPrompt(ctx context.Context, p wire.PromptAnswer) error {
 	if err := b.atPrompt(p.Agent); err != nil {
 		return err
 	}
-	if p.Shown == "" || p.Shown != now.Shown {
+	if p.Shown == "" || !samePrompt(p.Shown, now.Shown) {
 		return ErrPromptMoved
 	}
 	data, isKey := promptKeys[p.Key]

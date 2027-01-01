@@ -1076,7 +1076,10 @@ type Status struct {
 	// tell the user, with how to get at it ("": it doesn't say that). nil:
 	// it has no background.
 	StillOpen func(window string) (say string)
-	Text      StatusText
+	// Aside is a line of its screen that comes and goes beside a prompt and
+	// is no part of what that asks (nil: none).
+	Aside func(line string) bool
+	Text  StatusText
 }
 
 // HooksOnly reports whether its hooks alone tell its state: it shows no

@@ -222,6 +222,8 @@ func (Adapter) Status() harness.Status {
 		// its database are up: about 5 s, but 18 s was seen on a loaded
 		// host (unisolated), so 30 s before a start is called late.
 		StartTimeout: 30 * time.Second,
+		// It comes a while after the tool that asks.
+		Aside: backgroundHint.MatchString,
 		Text: harness.StatusText{
 			WaitingFor:      "its plugin's start event",
 			FirstRun:        "OpenCode is up but waiting for you: usually a sign-in (/connect) or a dialog, answered once in its window",
@@ -236,6 +238,8 @@ func (Adapter) Status() harness.Status {
 }
 
 // --- Context ---
+
+var backgroundHint = regexp.MustCompile(`^\s*Press \S+ to move running work to the background\s*$`)
 
 // toolRE finds the a2a tool names in a brief.
 var toolRE = regexp.MustCompile(`\ba2a_(list_peers|send_task|get_task|check_inbox|reply|cancel_task)\b`)

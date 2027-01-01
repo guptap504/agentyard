@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -100,6 +101,44 @@ func TestAnswerPrompt(t *testing.T) {
 	}
 	if _, err := h.b.Prompt(ctx, "nobody"); err == nil {
 		t.Error("nobody has a screen")
+	}
+}
+
+// What only passes by on a screen doesn't make it another prompt; what's asked
+// does.
+func TestSamePrompt(t *testing.T) {
+	b := &Broker{agents: map[string]*agent{"web": {spec: &spec.Spec{Harness: "opencode"}}}}
+	screen := strings.Split(" ! A title|  ┃  one|  ┃  two|  ┃  three|  ┃  four|  ┃| + 1 thought|  ┃  ⠴ echo hi|  ┃||  ┃  △ Permission required|  ┃|  ┃  $ echo hi|  ┃|  ┃  [Allow once]  Always allow   Reject|  ┃", "|")
+	with := func(gone int, change ...string) string { // lines under the title; old, new, …
+		l := slices.Concat(screen[:1], screen[1+gone:])
+		for i := 0; i < len(change); i += 2 {
+			at := slices.Index(l, "  ┃  "+change[i])
+			l = slices.Replace(l, at, at+1, strings.Split("  ┃  "+change[i+1], "|")...)
+		}
+		return b.shown("web", l)
+	}
+	hint := []string{"⠴ echo hi", "⠦ echo hi|  ┃||     Press ctrl+b to move running work to the background"}
+	was := with(0)
+	for name, c := range map[string]struct {
+		now  string
+		same bool
+	}{
+		"its title too":               {b.shown("web", screen[2:]), true},
+		"its spinner":                 {with(0, "⠴ echo hi", "⠦ echo hi"), true},
+		"a hint":                      {with(0, hint...), true},
+		"a hint, and the screen full": {with(2, hint...), true},
+		"another command":             {with(0, "$ echo hi", "$ rm -r hi"), false},
+		"another choice":              {with(0, "[Allow once]  Always allow   Reject", " Allow once  [Always allow]  Reject"), false},
+		"much is gone":                {with(4), false},
+		"one more below":              {with(0, "[Allow once]  Always allow   Reject", "[Allow once]  Always allow   Reject|Sure?"), false},
+		"something above it changed":  {with(0, "four", "five"), false},
+	} {
+		if samePrompt(was, c.now) != c.same || samePrompt(c.now, was) != c.same {
+			t.Errorf("%s: same is %v", name, !c.same)
+		}
+	}
+	if samePrompt(b.shown("web", []string{"rm x", "Run it?", "1. Yes"}), b.shown("web", []string{"Run it?", "1. Yes"})) {
+		t.Error("a short one lacks what it's about")
 	}
 }
 

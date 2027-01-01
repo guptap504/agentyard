@@ -124,8 +124,8 @@ type Manifest struct {
 }
 
 // UnmarshalJSON also reads a manifest in which one harness stands under its own
-// name beside HostHarnesses, as the default one did up to v0.12.9. Only an
-// agentyard of that time writes it so: what's there is the newer word.
+// name beside HostHarnesses, as the default one did up to v0.12.9. An agentyard
+// of that time changes only what's there, so that's the newer word.
 func (m *Manifest) UnmarshalJSON(b []byte) error {
 	type plain Manifest
 	if err := json.Unmarshal(b, (*plain)(m)); err != nil {
@@ -142,6 +142,23 @@ func (m *Manifest) UnmarshalJSON(b []byte) error {
 		}
 	}
 	return nil
+}
+
+// MarshalJSON writes the default harness under its own name too: an agentyard of
+// that time, which may be linked to this one, looks for it there.
+func (m Manifest) MarshalJSON() ([]byte, error) {
+	type plain Manifest
+	b, err := json.Marshal(plain(m))
+	name := harness.DefaultName()
+	t := m.HostHarnesses[name]
+	if err != nil || t == nil {
+		return b, err
+	}
+	one, err := json.Marshal(map[string]*Tool{name: t})
+	if err != nil {
+		return nil, err
+	}
+	return append(append(one[:len(one)-1], ','), b[1:]...), nil // checked is always there
 }
 
 func (m *Manifest) setHarness(name string, t *Tool) {

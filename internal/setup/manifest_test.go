@@ -28,8 +28,12 @@ func TestManifestOfAnOlderAgentyard(t *testing.T) {
 		}
 		b, err := json.Marshal(m)
 		var all map[string]json.RawMessage
-		if err != nil || json.Unmarshal(b, &all) != nil || all[old] != nil || all["host_harnesses"] == nil {
+		if err != nil || json.Unmarshal(b, &all) != nil || all["host_harnesses"] == nil {
 			t.Errorf("written again: %s %v", b, err)
+		}
+		var their struct{ Path string } // that agentyard reads it again
+		if err := json.Unmarshal(all[old], &their); err != nil || their.Path != c.want {
+			t.Errorf("an older one reads %q of %s: %v", their.Path, b, err)
 		}
 	}
 }

@@ -14,7 +14,11 @@ With 5000 inputs of each kind in place of 400 (`SCORE_N=5000`) it's 89062 / 8944
 
 agy, Claude and OpenCode are where they were: 8641 / 8724, 37220 / 37311 and 10389 / 10583.
 
-Its own 13 tests pass against the script. The 3 live ones skip themselves, as with the adapter in Go.
+Its own 16 tests pass against the script. 3 are live and skip themselves unless `AGENTYARD_IT_PI_BIN` names a pi: with the real pi 1.12.0 they pass too, against a model made up for tests and with made-up logins. In them pi starts, takes a prompt, calls agentyard's tools, waits 75 s for a peer, and sends a reused sign-in's and a reused key's placeholder.
+
+The suites of `internal/broker`, `daemon`, `cli`, `spec`, `creds`, `setup` and `harness` pass with the scripts switched on.
+
+A message to a real provider is still to be tried: the one pi sign-in there was had ended, and nobody signed in for this. Up to there it ran for real, without isolation: agentyard installed pi 1.12.0, read the login through the script and said when it had ended. The plan (`agentyard spec --json`) is the same, line for line, as that of a build with the adapter in Go.
 
 `TestPiLoginRenewed` compares the two where the score can't: its hosts have the same login after a renewal as before.
 

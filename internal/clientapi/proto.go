@@ -147,7 +147,15 @@ type Agent struct {
 	Changes []string `json:"changes,omitempty"`
 	Task    string   `json:"task,omitempty"` // the task it works on
 	Queued  int      `json:"queued,omitempty"`
-	Peers   []string `json:"peers,omitempty"` // whom it may send tasks to
+	// Awaits: it's waiting for this many tasks it gave its subagents.
+	Awaits int `json:"awaits,omitempty"`
+	// Instances is how many tasks a subagent works on at once, if more than one,
+	// and Working how many it does. Each further one that runs is an agent of
+	// its own, whose InstanceOf is the subagent: tasks are sent to that.
+	Instances  int      `json:"instances,omitempty"`
+	Working    int      `json:"instances_working,omitempty"`
+	InstanceOf string   `json:"instance_of,omitempty"`
+	Peers      []string `json:"peers,omitempty"` // whom it may send tasks to
 }
 
 // Machine is another computer linked to the one connected to.

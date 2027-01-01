@@ -234,6 +234,8 @@ func (b *Broker) holdNote(t *Task) string {
 			return "idle, but the user is at its pane: waiting for them to hand it over (agentyard accept " + t.ID + ", or agentyard defer " + t.ID + ")"
 		case strings.HasPrefix(d.heldWhy, roomHeld):
 			return "queued: " + strings.TrimPrefix(d.heldWhy, roomHeld)
+		case strings.HasPrefix(d.heldWhy, instancesHeld):
+			return "queued: " + strings.TrimPrefix(d.heldWhy, instancesHeld)
 		case strings.HasPrefix(d.heldWhy, "held|inbound queue"):
 			return "its inbound policy is queue and the user is at its pane: waiting for them to hand it over (agentyard accept " + t.ID + ")"
 		}

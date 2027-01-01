@@ -126,7 +126,8 @@ func (c *clientBackend) read(ctx context.Context) (clientapi.State, error) {
 	for _, k := range s.Cards {
 		a := clientapi.Agent{Address: k.Address, Name: k.Name, Machine: str(k.Host), Kind: string(k.Kind), Path: str(k.Path), Description: str(k.Description),
 			Harness: k.Harness, Model: str(k.Model), State: string(k.State), Reason: str(k.StateReason), Error: k.StartError,
-			Running: ui.Running(k), NeedsYou: ui.NeedsYou(k), Changed: k.Stale != nil && *k.Stale, Changes: k.Changes, Task: str(k.Task), Peers: s.Peers[k.Address]}
+			Running: ui.Running(k), NeedsYou: ui.NeedsYou(k), Changed: k.Stale != nil && *k.Stale, Changes: k.Changes, Task: str(k.Task), Peers: s.Peers[k.Address],
+			Awaits: k.Awaits, Instances: k.Instances, Working: k.InstancesWorking, InstanceOf: k.InstanceOf}
 		if k.Parent != "" { // the address's part, as every name
 			if at, err := config.ParseAddress(k.Address); err == nil {
 				a.Name, a.Parent = at.There(), k.Parent

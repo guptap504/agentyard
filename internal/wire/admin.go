@@ -74,6 +74,7 @@ type AddSubagentParams struct {
 	Model        string `json:"model,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Session      string `json:"session,omitempty"` // resume or fresh; "": its agent's
+	Instances    int    `json:"instances,omitempty"`
 	Reason       string `json:"reason,omitempty"`
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -84,9 +85,14 @@ func (v *view) row(id string) {
 				return s.Attr{}
 			}))
 			t := v.tasks.Peek().by[id] // who it's from and to never changes
-			v.who(t.From)
+			v.who(t.From, func() string { return t.From })
 			ui.Icon(icon.ArrowRight).Style(kit.I14, kit.Muted)
-			v.who(t.To)
+			v.who(t.To, func() string { // the instance that has it, while that runs
+				if at := config.InstanceAt(t.To, v.tasks.Peek().by[id].Instance); v.a.PeekAgent(at) != nil {
+					return at
+				}
+				return t.To
+			})
 			ui.DynamicOn(of(v, id, func(t core.Task) [2]string { return [2]string{t.Status, t.Held} }), func(x [2]string) {
 				ui.Row().Style(kit.Row, s.Gap(6), s.NoShrink(true)).Children(func() {
 					kit.Badge(statusTone[x[0]], strings.ReplaceAll(x[0], "_", " "))
@@ -169,12 +175,12 @@ func (v *view) sendNow(id string) {
 }
 
 // who is an agent's name, which goes to it.
-func (v *view) who(address string) {
+func (v *view) who(address string, at func() string) {
 	if address == you || v.a.PeekAgent(address) == nil {
 		ui.Text(name(address)).Style(s.FontWeight(s.Medium), s.SingleLine(true), s.NoShrink(true))
 		return
 	}
-	ui.ButtonBase().Label("Go to "+address).OnClick(func() { v.a.ShowAgent(address) }).Style(s.Radius(4), s.NoShrink(true), s.Hover(s.Underline(true))).Children(func() {
+	ui.ButtonBase().Label("Go to "+address).OnClick(func() { v.a.ShowAgent(at()) }).Style(s.Radius(4), s.NoShrink(true), s.Hover(s.Underline(true))).Children(func() {
 		ui.Text(address).Style(s.FontWeight(s.Medium), s.SingleLine(true))
 	})
 }

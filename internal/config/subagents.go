@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -24,14 +25,25 @@ import (
 type Subagent struct {
 	Name      string
 	Overrides Layer // of subagentKeys
+	// Instances is how many tasks it works on at once, each in an instance of
+	// its own: web/review, web/review#2 and so on. What's sent to web/review
+	// goes to one that's free, and each task begins a new conversation. 0 and 1:
+	// it's one agent, with one conversation.
+	Instances int
 	Line      int
 }
 
 // subagentKeys are the settings a subagent may have of its own.
-var subagentKeys = []string{"harness", "model", "description", "instructions", "session"}
+var subagentKeys = []string{"harness", "model", "description", "instructions", "session", instancesKey}
 
-// MaxSubagents is how many subagents an agent may have.
-const MaxSubagents = 32
+const instancesKey = "instances"
+
+// MaxSubagents is how many subagents an agent may have, and MaxInstances how
+// many instances each of them.
+const (
+	MaxSubagents = 32
+	MaxInstances = 16
+)
 
 const subagentsKey = "subagents"
 
@@ -51,6 +63,14 @@ func (d *decoder) subagents(n *yaml.Node, what string) []*Subagent {
 		if !isNull(v) {
 			d.mapping(v, at, func(key string, kk, vv *yaml.Node) {
 				switch {
+				case key == instancesKey:
+					if n, ok := d.int(vv, at+"."+key, 1); ok {
+						if n > MaxInstances {
+							d.errorf(vv, "%s.%s: %d is more than the %d a subagent may have", at, key, n, MaxInstances)
+							return
+						}
+						s.Instances = n
+					}
 				case slices.Contains(subagentKeys, key):
 					fieldByKey(key).parse(d, vv, at+"."+key, &s.Overrides)
 				case fieldByKey(key) != nil:
@@ -76,17 +96,89 @@ func (m *Mesh) SubagentsOf(name string) []*Subagent {
 	return nil
 }
 
-// Subagent is the subagent at a, one of this machine's, or nil.
+// Subagent is the subagent at a (or that a is an instance of), one of this
+// machine's, or nil.
 func (m *Mesh) Subagent(a Address) *Subagent {
 	if a.Sub == "" || a.Host != "" {
 		return nil
 	}
 	for _, s := range m.SubagentsOf(a.Name) {
-		if s.Name == a.Sub {
+		if slices.Contains(s.Names(), a.Sub) {
 			return s
 		}
 	}
 	return nil
+}
+
+// Names are its own name and those of its further instances: review, review#2.
+func (s *Subagent) Names() []string {
+	out := []string{s.Name}
+	for n := 2; n <= s.Instances; n++ {
+		out = append(out, s.Name+"#"+strconv.Itoa(n))
+	}
+	return out
+}
+
+// cutInstance splits a subagent's name in an address into its own and which of
+// its instances it is, 1 for the subagent itself.
+func cutInstance(sub string) (name string, n int, ok bool) {
+	name, no, is := strings.Cut(sub, "#")
+	if !is {
+		return name, 1, true
+	}
+	n, err := strconv.Atoi(no)
+	return name, n, err == nil && n >= 2 && n <= MaxInstances && strconv.Itoa(n) == no
+}
+
+// Instance says which instance of its subagent the one at addr is: 1 for the
+// first, and for every other agent.
+func Instance(addr string) int {
+	_, n, _ := cutInstance(SubOf(addr))
+	return max(n, 1)
+}
+
+// FirstOf is the address of the subagent that addr is an instance of
+// (web/review#2: web/review), or addr. It's the one that's written to.
+func FirstOf(addr string) string {
+	a, err := ParseAddress(addr)
+	if err != nil || !strings.Contains(a.Sub, "#") {
+		return addr
+	}
+	a.Sub, _, _ = cutInstance(a.Sub)
+	return a.String()
+}
+
+// InstanceAt is the address of the nth instance of the subagent at addr.
+func InstanceAt(addr string, n int) string {
+	if n < 2 {
+		return addr
+	}
+	return suffixed(addr, n)
+}
+
+// OnlyFirst names the first instance of the subagent at addr alone
+// (web/review#1), where addr would stand for all of them: to stop it.
+func OnlyFirst(addr string) string { return suffixed(addr, 1) }
+
+func suffixed(addr string, n int) string {
+	name, host, far := strings.Cut(addr, "@")
+	if name += "#" + strconv.Itoa(n); far {
+		name += "@" + host
+	}
+	return name
+}
+
+// IsOnlyFirst is the subagent's address, of what OnlyFirst makes.
+func IsOnlyFirst(addr string) (string, bool) {
+	name, host, far := strings.Cut(addr, "@")
+	name, ok := strings.CutSuffix(name, "#1")
+	if !ok || SubOf(name) == "" {
+		return addr, false
+	}
+	if far {
+		name += "@" + host
+	}
+	return name, true
 }
 
 // Main is the address of the agent that a is a subagent of, or a itself.
@@ -151,7 +243,7 @@ func (m *Mesh) subAddresses(addr string) []string {
 // are between whole agents: a subagent has its main agent's, and is reached by
 // whoever may message that; an agent and its subagents all reach each other.
 func (m *Mesh) MayMessage(from, to string) bool {
-	if from == to {
+	if FirstOf(from) == FirstOf(to) {
 		return false
 	}
 	f, t := MainOf(from), MainOf(to)
@@ -166,6 +258,7 @@ type SubagentUpdate struct {
 	Description  *string
 	Instructions *string
 	Session      *string
+	Instances    *int // 0 or 1 removes it
 	New          bool // refuse one that exists, rather than update it
 }
 
@@ -176,13 +269,14 @@ type SubagentFields struct {
 	Model        string `json:"model"`
 	Description  string `json:"description"`
 	Instructions string `json:"instructions"`
-	Session      string `json:"session"` // "": its main agent's
+	Session      string `json:"session"`             // "": its main agent's
+	Instances    int    `json:"instances,omitempty"` // 0: one
 }
 
 // Fields are what its entry sets.
 func (s *Subagent) Fields() SubagentFields {
 	o := s.Overrides
-	return SubagentFields{Name: s.Name, Harness: o.Harness.V, Model: o.Model.V, Description: o.Description.V, Instructions: o.Instructions.V, Session: o.Session.V}
+	return SubagentFields{Name: s.Name, Harness: o.Harness.V, Model: o.Model.V, Description: o.Description.V, Instructions: o.Instructions.V, Session: o.Session.V, Instances: s.Instances}
 }
 
 // SetSubagent adds the subagent at addr (web/review) to its agent's entry, or
@@ -226,6 +320,16 @@ func SetSubagent(path, home, addr string, u SubagentUpdate) error {
 				changed = setScalar(sub, f.key, "!!str", v) || changed
 			}
 		}
+		if n := u.Instances; n != nil {
+			switch {
+			case *n < 0 || *n > MaxInstances:
+				return false, fmt.Errorf("instances is a number from 1 to %d, not %d", MaxInstances, *n)
+			case *n <= 1:
+				changed = deleteMapKey(sub, instancesKey) || changed
+			default:
+				changed = setScalar(sub, instancesKey, "!!int", strconv.Itoa(*n)) || changed
+			}
+		}
 		if i := keyIndex(subs, a.Sub); i >= 0 {
 			restyleEntry(subs.Content[i], sub, 6)
 		}
@@ -259,6 +363,8 @@ func subAddress(addr string) (Address, error) {
 		return a, err
 	case a.Sub == "":
 		return a, fmt.Errorf("%q isn't a subagent's address: write its agent, a slash and its name (web/review)", addr)
+	case FirstOf(addr) != addr:
+		return a, fmt.Errorf("%s is one of the instances of %s, which have the same settings: write %s", addr, FirstOf(addr), FirstOf(addr))
 	case a.Host != "":
 		return a, fmt.Errorf("%s runs on host %s: change it in the mesh.yaml there", addr, a.Host)
 	}

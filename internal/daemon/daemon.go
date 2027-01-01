@@ -398,7 +398,7 @@ func Run(ctx context.Context, o Options) error {
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
 		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse,
-		Reload: d.ReloadConfig,
+		Reload: d.ReloadConfig, LowMemory: lowMemory,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {
 			d.ReloadConfig()
@@ -1282,11 +1282,15 @@ func (d *Daemon) Down(ctx context.Context) (map[string]string, error) {
 
 // Stop stops one agent, a removed one still running too.
 func (d *Daemon) Stop(ctx context.Context, agent string) error {
-	if host, name, ok := d.remoteAgent(agent); ok {
+	of, only := config.IsOnlyFirst(agent) // a subagent's first instance, not the others
+	if host, name, ok := d.remoteAgent(of); ok {
+		if only {
+			name = config.OnlyFirst(name)
+		}
 		return d.controlAgent(ctx, host, name, "stop", control.AgentParams{Agent: name}, &struct{}{})
 	}
-	if !d.Has(agent) {
-		_, err := d.specOf(agent)
+	if !d.Has(of) {
+		_, err := d.specOf(of)
 		return err
 	}
 	d.log.Info("stop requested", "agent", agent)
@@ -1584,4 +1588,15 @@ func ServeAnswers(p *swapproxy.Proxy, home string, client *http.Client) error {
 		}
 	}
 	return nil
+}
+
+// subagentMemory is what a computer needs free for one more subagent: what a
+// coding agent takes, and as much again for everything else.
+const subagentMemory = 1 << 30
+
+func lowMemory() bool {
+	if m, ok := sys.MemoryNow(); ok {
+		return m.Free < subagentMemory
+	}
+	return sys.MemoryShort()
 }

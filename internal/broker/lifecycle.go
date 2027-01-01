@@ -23,12 +23,20 @@ const stoppedByUser = "stopped by user"
 // to their senders as "stopped by user", its agent block is closed and its
 // VM stopped, and a Rex session that this leaves with no windows is
 // destroyed. Nothing restarts it except Up, Restart or a new task. Its
-// subagents are stopped with it; stopping one of those stops only that one.
+// subagents are stopped with it; stopping one of those stops only that one,
+// with all its instances, or just one of those: web/report#2, or web/report#1
+// for the first.
 func (b *Broker) Stop(addr string) error {
+	addr, alone := config.IsOnlyFirst(addr)
 	b.mu.Lock()
 	a := b.agents[addr]
 	worker := a != nil && a.worker != nil
 	var subs []*agent
+	if a != nil && alone {
+		a.alone = b.shares(a)
+	} else if a != nil {
+		subs = b.upInstances(a)
+	}
 	if a != nil && config.SubOf(addr) == "" {
 		for _, o := range b.crew(a) {
 			if !b.stoppedNow(o, b.clk.Now()) || o.relaunch || len(o.queue) > 0 {
@@ -41,6 +49,9 @@ func (b *Broker) Stop(addr string) error {
 		return b.Discard(addr) // stopping a worker discards it
 	}
 	var errs []error
+	if len(subs) > 0 && config.SubOf(addr) != "" { // what waits with it mustn't go to one of them
+		errs, addr, subs = append(errs, b.stopAs(addr, "user")), subs[len(subs)-1].addr, subs[:len(subs)-1]
+	}
 	for _, o := range subs {
 		errs = append(errs, b.stopAs(o.addr, "user"))
 	}
@@ -118,6 +129,7 @@ var stopWords = map[string]string{
 	"idle_exit":      "its harness exited with nothing in flight",
 	idleStopWhy:      "idle_timeout",
 	roomStopWhy:      "to make room for another subagent",
+	renewWhy:         "for a new conversation",
 	"sweep":          "found running with no agent in it when the daemon started",
 }
 
@@ -300,10 +312,34 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 //
 // A spec it couldn't start from (a .agentyard.yaml that can't be read)
 // stops nothing: the agent stays as it is, and the error says why.
-func (b *Broker) Restart(addr string) error { return b.restartIf(addr, nil) }
+//
+// A subagent's instances that run are restarted with it.
+func (b *Broker) Restart(addr string) error {
+	b.mu.Lock()
+	var more []*agent
+	a := b.agents[addr]
+	if a != nil {
+		more = b.upInstances(a)
+	}
+	idle := a != nil && len(more) > 0 && b.stoppedNow(a, b.clk.Now())
+	b.mu.Unlock()
+	var errs []error
+	if !idle {
+		errs = append(errs, b.restartIf(addr, nil))
+	}
+	for _, o := range more {
+		errs = append(errs, b.restartIf(o.addr, func(o *agent) bool { return o.block.ID != "" }))
+	}
+	return errors.Join(errs...)
+}
 
-// restartIf is Restart, if ok (called with the lock held) still says so.
-func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
+// restartIf is Restart of one agent, if ok (called with the lock held) still
+// says so.
+func (b *Broker) restartIf(addr string, ok func(*agent) bool) error { return b.restart(addr, "", ok) }
+
+// restart is restartIf, for why: renewWhy has it begin a new conversation.
+func (b *Broker) restart(addr, why string, ok func(*agent) bool) error {
+	anew := why == renewWhy
 	b.mu.Lock()
 	if a := b.agents[addr]; a != nil && !a.removed && b.workerRefusal(a) == nil {
 		b.mu.Unlock()
@@ -351,7 +387,9 @@ func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
 	}
 	blk := a.block
 	rep := progress.NewReporter(b.sink(), addr, progress.OpRestart, b.clk.Now)
-	b.startedBy(a)
+	if !anew {
+		b.startedBy(a)
+	}
 	a.relaunch, a.op, a.waiting = true, progress.OpRestart, false // set first: exited leaves the relaunch to us
 	if blk.ID != "" {
 		b.exited(a) // re-delivers the cut-off turn; the close is no longer the agent's
@@ -363,10 +401,14 @@ func (b *Broker) restartIf(addr string, ok func(*agent) bool) error {
 	restartVM := a.restartVM
 	b.mu.Unlock()
 	keep, why := b.keepVM(a, vm, restartVM)
+	how := "to start it again from the spec, continuing its conversation"
+	if anew {
+		how = "to start it again with a new conversation for its next task"
+	}
 	if b.unisolated(a.spec) {
-		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec, continuing its conversation (no VM on this machine)", map[string]any{"vm_action": "none"})
+		rep.Start(progress.StepStop, "stopping its harness, "+how+" (no VM on this machine)", map[string]any{"vm_action": "none"})
 	} else if keep {
-		rep.Start(progress.StepStop, "stopping its harness, to start it again from the spec, continuing its conversation; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
+		rep.Start(progress.StepStop, "stopping its harness, "+how+"; its VM "+vm+" keeps running ("+why+")", map[string]any{"vm": vm, "vm_action": "kept"})
 	} else {
 		rep.Start(progress.StepStop, "stopping its harness and its VM "+vm+": "+why, map[string]any{"vm": vm, "vm_action": "stopped", "why": why})
 	}
@@ -534,11 +576,12 @@ func (b *Broker) userStopped(a *agent, how string) {
 	}
 	// Replies stay queued, held until it's started again (a2a_check_inbox
 	// has them meanwhile); new tasks, cancels and briefs go.
-	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return d.kind != kindReply })
-	a.stoppedByUser = true
+	kept := b.keepShared(a, how)
+	a.queue = slices.DeleteFunc(a.queue, func(d *delivery) bool { return d.kind != kindReply && !slices.Contains(kept, d) })
+	a.stoppedByUser, a.renew, a.alone = true, false, false
 	var failed []string
 	for _, t := range b.sortedTasks() {
-		if t.To == a.addr && t.open() {
+		if t.To == a.addr && t.open() && !slices.ContainsFunc(kept, func(d *delivery) bool { return d.task == t }) {
 			b.failTask(t, stoppedByUser)
 			failed = append(failed, t.ID)
 		}

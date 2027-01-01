@@ -303,6 +303,9 @@ func (b *Broker) execAdmin(ctx context.Context, caller, method string, raw json.
 		if runs := strings.TrimSpace(p.Harness + " " + p.Model); runs != "" {
 			did += " (" + runs + ")"
 		}
+		if p.Instances > 1 {
+			did += fmt.Sprintf(", which works on up to %d tasks at once", p.Instances)
+		}
 		did += ": it starts with its first message (a2a_send_task, peer " + addr + ")" + b.firstRestart(caller, addr)
 		return b.adminDone(caller, "add_subagent", addr, p.Reason, did, nil, held)
 
@@ -620,7 +623,7 @@ func (b *Broker) mayManage(caller, target string) error {
 		return nil
 	}
 	mine := b.mesh().PeersOf(caller)
-	if !b.isOrchestrator(caller) || !slices.Contains(mine, target) {
+	if !b.isOrchestrator(caller) || !slices.Contains(mine, config.FirstOf(target)) {
 		return toolErr("%q isn't one of your projects%s, so you can't manage it or its tabs. Yours: %s. To make it one, agentyard_link from %s to it.", target, bareHint(target, mine), listOr(mine, "none"), caller)
 	}
 	return nil

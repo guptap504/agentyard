@@ -781,10 +781,15 @@ func (b *uiBackend) SaveSubagent(agent string, f config.SubagentFields, add bool
 		if err != nil && strings.Contains(err.Error(), "unknown request") {
 			return fmt.Errorf("%s's agentyard is too old for subagents: update it in Machines", host)
 		}
+		if err == nil && f.Instances > 1 { // an older one takes them for nothing it knows
+			if got, gerr := b.Subagent(agent); gerr == nil && got.Instances != f.Instances {
+				return fmt.Errorf("the rest is saved, but %s's agentyard is too old for more than one instance: update it in Machines", host)
+			}
+		}
 		return err
 	}
 	return config.SetSubagent(b.meshFile(), b.env.UserHome, agent, config.SubagentUpdate{
-		Harness: &f.Harness, Model: &f.Model, Description: &f.Description, Instructions: &f.Instructions, Session: &f.Session, New: add,
+		Harness: &f.Harness, Model: &f.Model, Description: &f.Description, Instructions: &f.Instructions, Session: &f.Session, Instances: &f.Instances, New: add,
 	})
 }
 

@@ -402,7 +402,16 @@ func (f *Fake) Start(ctx context.Context, agents []string) (map[string]string, e
 }
 
 func (f *Fake) Stop(ctx context.Context, agent string) error {
-	return f.do(ctx, "Stop", agent, func(m *Mesh) error { return m.set(agent, state.Stopped) })
+	return f.do(ctx, "Stop", agent, func(m *Mesh) error {
+		first, only := config.IsOnlyFirst(agent)
+		if !only { // all its instances: those that don't run aren't listed
+			m.Snap.Cards = slices.DeleteFunc(slices.Clone(m.Snap.Cards), func(c registry.Card) bool { return c.InstanceOf != "" && (c.InstanceOf == agent || c.Address == agent) })
+			if config.FirstOf(agent) != agent {
+				return nil
+			}
+		}
+		return m.set(first, state.Stopped)
+	})
 }
 
 // RepoSpec answers as the daemon does. It isn't one of Calls: every start

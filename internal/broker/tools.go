@@ -108,6 +108,7 @@ func (b *Broker) listPeers(caller string) []registry.AgentCard {
 
 // sendTask is a2a_send_task.
 func (b *Broker) sendTask(ctx context.Context, caller string, p wire.SendTaskParams, report ProgressFunc) (any, error) {
+	p.Peer = config.FirstOf(p.Peer) // which of its instances takes it is ours to say
 	wait := p.Wait == nil || *p.Wait
 	timeout := b.cfg.Options.DefaultWait
 	if p.Timeout > 0 {
@@ -238,9 +239,9 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 	b.mu.Lock()
 	start := b.clk.Now()
 	t.waiters++
-	first := fmt.Sprintf("task %s sent to %s (%s)", t.ID, t.To, b.peerState(t))
+	first := fmt.Sprintf("task %s sent to %s (%s)", t.ID, config.FirstOf(t.To), b.peerState(t))
 	if note := b.holdNote(t); note != "" {
-		first = fmt.Sprintf("task %s sent to %s: %s", t.ID, t.To, note)
+		first = fmt.Sprintf("task %s sent to %s: %s", t.ID, config.FirstOf(t.To), note)
 	}
 	b.mu.Unlock()
 	send := func(msg string, first bool) {
@@ -265,7 +266,7 @@ func (b *Broker) wait(ctx context.Context, t *Task, timeout time.Duration, repor
 			b.mu.Unlock()
 			return
 		}
-		msg := fmt.Sprintf("%s: %s · task %s · %s", t.To, b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
+		msg := fmt.Sprintf("%s: %s · task %s · %s", config.FirstOf(t.To), b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
 		b.mu.Unlock()
 		send(msg, false)
 		tickMu.Lock()
@@ -297,7 +298,7 @@ wait:
 				b.mu.Unlock()
 				continue
 			}
-			msg := fmt.Sprintf("%s: %s · task %s · %s", t.To, b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
+			msg := fmt.Sprintf("%s: %s · task %s · %s", config.FirstOf(t.To), b.peerState(t), t.ID, b.clk.Now().Sub(start).Round(time.Second))
 			b.mu.Unlock()
 			send(msg, false)
 			continue
@@ -317,13 +318,13 @@ wait:
 		}
 		b.audit(audit.Entry{Kind: "waiter_gone", Agent: t.From, Task: t.ID, Trace: t.Trace})
 		if t.open() && !b.closed {
-			b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call ended after %s (it left); the reply will be typed into its pane", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"why": "caller_left", "elapsed_s": elapsed}, 0)
+			b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call ended after %s (it left); the reply will be typed into its pane", t.ID, config.FirstOf(t.To), t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"why": "caller_left", "elapsed_s": elapsed}, 0)
 		}
 		return nil, ctx.Err()
 	case t.Status == wire.TaskCompleted:
 		t.seen, t.ReplyVia = true, "tool_result"
 		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed}})
-		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: reply returned to %s's waiting a2a_send_task after %s", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"via": "tool_result", "elapsed_s": elapsed}, 0)
+		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: reply returned to %s's waiting a2a_send_task after %s", t.ID, config.FirstOf(t.To), t.From, progress.Short(time.Duration(elapsed)*time.Second)), map[string]any{"via": "tool_result", "elapsed_s": elapsed}, 0)
 		v := t.view()
 		v.Message, v.ElapsedS = "", elapsed
 		return v, nil
@@ -334,17 +335,17 @@ wait:
 			t.ReplyVia = "tool_result"
 		}
 		b.audit(audit.Entry{Kind: "reply_returned", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"elapsed_s": elapsed, "status": t.Status}})
-		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: the %s went back as %s's waiting a2a_send_task result", t.ID, t.To, t.Status, t.From), map[string]any{"via": "tool_result", "elapsed_s": elapsed, "status": t.Status}, 0)
+		b.taskEvent(t.From, t, progress.StepTaskReturned, progress.OK, fmt.Sprintf("%s to %s: the %s went back as %s's waiting a2a_send_task result", t.ID, config.FirstOf(t.To), t.Status, t.From), map[string]any{"via": "tool_result", "elapsed_s": elapsed, "status": t.Status}, 0)
 		v := t.view()
 		v.Message, v.ElapsedS = "", elapsed
 		return v, nil
 	default: // the cap
 		b.audit(audit.Entry{Kind: "wait_capped", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"after_s": elapsed}})
-		b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call timed out after %s; %s is still on it, and the reply will be typed into %s's pane", t.ID, t.To, t.From, progress.Short(time.Duration(elapsed)*time.Second), t.To, t.From), map[string]any{"why": "timeout", "elapsed_s": elapsed}, 0)
+		b.taskEvent(t.From, t, progress.StepTaskWaitEnded, progress.Info, fmt.Sprintf("%s to %s: %s's waiting call timed out after %s; %s is still on it, and the reply will be typed into %s's pane", t.ID, config.FirstOf(t.To), t.From, progress.Short(time.Duration(elapsed)*time.Second), config.FirstOf(t.To), t.From), map[string]any{"why": "timeout", "elapsed_s": elapsed}, 0)
 		return wire.Task{
-			TaskID: t.ID, Status: wire.TaskWorking, From: t.From, To: t.To, PeerState: b.peerState(t), ElapsedS: elapsed,
+			TaskID: t.ID, Status: wire.TaskWorking, From: t.From, To: config.FirstOf(t.To), PeerState: b.peerState(t), ElapsedS: elapsed,
 			Trace: t.Trace, Hop: t.Hop,
-			Note: fmt.Sprintf("%s is still working on it. Its reply will be typed into your pane as a message when it's done; don't poll.", t.To),
+			Note: fmt.Sprintf("%s is still working on it. Its reply will be typed into your pane as a message when it's done; don't poll.", config.FirstOf(t.To)),
 		}, nil
 	}
 }
@@ -517,7 +518,7 @@ func (b *Broker) reply(caller string, p wire.ReplyParams) (any, error) {
 	if t == nil || t.To != caller {
 		var mine []string
 		for _, o := range b.openTasks(caller) {
-			if o.To == caller {
+			if t := b.tasks[o.TaskID]; t.To == caller {
 				mine = append(mine, o.TaskID+" from "+o.From)
 			}
 		}

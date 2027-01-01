@@ -76,7 +76,7 @@
     "lifecycle": "resident",
     "idle_timeout": "off",
     "subagent_idle_timeout": "5m0s",
-    "max_running_subagents": 3,
+    "max_running_subagents": 0,
     "inbound": "auto",
     "approval_required": false,
     "auth": {

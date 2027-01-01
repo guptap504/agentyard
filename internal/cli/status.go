@@ -337,7 +337,9 @@ func writeAgents(w io.Writer, st control.Status) {
 	for _, n := range names {
 		l := st.Live[n]
 		s := string(l.State)
-		if l.StateReason != "" {
+		if l.Awaits > 0 {
+			s += fmt.Sprintf(" (for %d of its subagents' tasks)", l.Awaits)
+		} else if l.StateReason != "" {
 			s += " (" + string(l.StateReason) + ")"
 		}
 		if l.Stale != nil && *l.Stale {

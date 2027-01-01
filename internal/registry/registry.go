@@ -76,6 +76,16 @@ type Card struct {
 	// Parent is the address of the agent it's a subagent of: it shares that
 	// one's folder, sandbox and logins. "" for every other agent.
 	Parent string `json:"parent,omitempty"`
+	// Awaits is how many tasks its subagents are on for it while it waits for
+	// them (state waiting, reason subagents).
+	Awaits int `json:"awaits,omitempty"`
+	// Instances is how many tasks a subagent works on at once, if more than
+	// one, and InstancesWorking how many of those instances are at work. Each
+	// but the first has a card of its own while it runs, with the first's
+	// address in InstanceOf: that one is written to.
+	Instances        int    `json:"instances,omitempty"`
+	InstancesWorking int    `json:"instances_working,omitempty"`
+	InstanceOf       string `json:"instance_of,omitempty"`
 }
 
 // Allows is what the machine of a card's agent lets it exchange with this
@@ -140,6 +150,8 @@ type Live struct {
 	// Update is the version of its harness that a restart would bring, if
 	// it runs another.
 	Update string `json:"update,omitempty"`
+	// Awaits: see Card.
+	Awaits int `json:"awaits,omitempty"`
 	// As is set with Held: what it starts (or runs) as without that, which
 	// a reader of its repo spec can't tell.
 	As *RunsAs `json:"as,omitempty"`
@@ -175,6 +187,7 @@ type RemoteInfo struct {
 	ApprovalRequired bool   `json:"approval_required"`
 	Path             string `json:"path,omitempty"` // as its host shows it (~/…)
 	RexSession       string `json:"rex_session,omitempty"`
+	Instances        int    `json:"instances,omitempty"`
 }
 
 // Source supplies live state, keyed by agent address. An agent it doesn't
@@ -203,7 +216,16 @@ func (Offline) Live(context.Context) (map[string]Live, error) { return map[strin
 // agents first, then by address (§8.1), so the order is stable.
 func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 	cards := make([]Card, 0, len(specs))
+	working := map[string]int{} // by the first instance's address
 	for _, s := range WithSubs(specs, live) {
+		first := config.FirstOf(s.Address())
+		l := live[s.Address()]
+		if atWork(l.State) {
+			working[first]++
+		}
+		if first != s.Address() && !l.up() {
+			continue // an instance that nothing needs now
+		}
 		c := Card{
 			Address:          s.Address(),
 			Parent:           parentOf(s),
@@ -217,6 +239,10 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 			ApprovalRequired: s.Approval,
 			RexSession:       s.RexSession(),
 			Description:      ptr(strings.TrimSpace(s.Description)),
+			Instances:        s.Instances,
+		}
+		if first != s.Address() {
+			c.InstanceOf = first
 		}
 		if s.Sub != "" {
 			c.Name = s.Sub
@@ -232,15 +258,32 @@ func Build(specs []*spec.Spec, live map[string]Live, home string) []Card {
 		}
 		cards = append(cards, c)
 	}
+	for i := range cards {
+		if cards[i].Instances > 1 {
+			cards[i].InstancesWorking = working[cards[i].Address]
+		}
+	}
 	sort.SliceStable(cards, func(i, j int) bool {
 		li, lj := cards[i].Host == nil, cards[j].Host == nil
 		if li != lj {
 			return li
 		}
 		// A subagent comes right after its agent.
-		return cmp.Or(cmp.Compare(config.MainOf(cards[i].Address), config.MainOf(cards[j].Address)), cmp.Compare(cards[i].Address, cards[j].Address)*subsLast(cards[i], cards[j])) < 0
+		x, y := cards[i].Address, cards[j].Address
+		return cmp.Or(cmp.Compare(config.MainOf(x), config.MainOf(y)), cmp.Compare(config.FirstOf(x), config.FirstOf(y))*subsLast(cards[i], cards[j]), config.Instance(x)-config.Instance(y)) < 0
 	})
 	return append(cards, workerCards(specs, live)...)
+}
+
+// atWork: it has something to do.
+func atWork(s state.State) bool {
+	return s == state.Working || s == state.Waiting || s == state.Blocked || s == state.Starting
+}
+
+// up says whether there's something to see of an instance: it runs, or a task
+// it has can't be started.
+func (l Live) up() bool {
+	return l.State != "" && l.State != state.Stopped && l.State != state.Unknown || l.StartError != "" || l.Inbox != nil && l.Inbox.Total() > 0
 }
 
 // subsLast is -1 where the order of two addresses of one agent would have its
@@ -329,6 +372,10 @@ type AgentCard struct {
 	// SubagentOf is the agent it's a subagent of: it works in that one's
 	// folder and sandbox, with a conversation of its own.
 	SubagentOf string `json:"subagent_of,omitempty"`
+	// Instances is how many tasks it works on at once, each in a conversation
+	// of its own, and InstancesWorking how many of those are at work.
+	Instances        int `json:"instances,omitempty"`
+	InstancesWorking int `json:"instances_working,omitempty"`
 }
 
 // Agent returns the card's agent-facing subset.
@@ -340,6 +387,7 @@ func (c Card) Agent() AgentCard {
 	return AgentCard{
 		Name: c.Name, Address: c.Address, Host: c.HostName(), Description: desc, Harness: c.Harness,
 		State: c.State, Accepts: c.Inbound, ApprovalRequired: c.ApprovalRequired, SubagentOf: c.Parent,
+		Instances: c.Instances, InstancesWorking: c.InstancesWorking,
 	}
 }
 
@@ -356,7 +404,7 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
-	c.StartError, c.Allows = l.StartError, l.Allows
+	c.StartError, c.Allows, c.Awaits = l.StartError, l.Allows, l.Awaits
 	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded, c.Update = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded, l.Update
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)
@@ -384,6 +432,9 @@ func (c Card) WithLive(l Live) Card {
 			c.RexSession = r.RexSession
 		}
 		c.ApprovalRequired = r.ApprovalRequired
+		if r.Instances > 1 && c.InstanceOf == "" {
+			c.Instances = r.Instances
+		}
 	}
 	return c
 }

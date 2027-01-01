@@ -581,7 +581,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		} else {
 			b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+")", map[string]any{"block": blk.ID})
 		}
-		a.block = blk
+		a.block, a.used = blk, true
 		b.byBlock[blk.ID] = a
 		if t := b.tasks[a.current]; t != nil {
 			a.turn = b.taskDelivery(t, a.policy().Land) // re-delivered if it dies mid-turn
@@ -731,10 +731,12 @@ func (b *Broker) requeue() {
 			}
 			switch {
 			case t.Status == wire.TaskSubmitted || t.Status == wire.TaskAwaitingApproval:
-				b.enqueue(a, b.taskDelivery(t, a.policy().Land), false)
+				d := b.taskDelivery(t, a.policy().Land)
+				d.own = config.FirstOf(t.To) != t.To
+				b.enqueue(a, d, false)
 			case a.block.ID == "": // working, but its agent is gone: recovery
 				d := b.taskDelivery(t, a.policy().Land)
-				d.redeliver = true
+				d.redeliver, d.own = true, true
 				b.enqueue(a, d, false)
 			}
 		case replyPending(t):

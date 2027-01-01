@@ -265,11 +265,13 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			return
 		}
 		for _, c := range m.SubagentsOf(addr) {
-			x := resolved{addr: addr + "/" + c.Name, err: err}
-			if s != nil {
-				x.s = s.Subagent(c.Name)
+			for _, name := range c.Names() {
+				x := resolved{addr: addr + "/" + name, err: err}
+				if s != nil {
+					x.s = s.Subagent(name)
+				}
+				all = append(all, x)
 			}
-			all = append(all, x)
 		}
 	}
 	for _, p := range m.Projects {
@@ -370,6 +372,7 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 		a.removed = true
 		ch.Removed = append(ch.Removed, a.addr)
 		b.audit(audit.Entry{Kind: "agent_removed", Agent: a.addr})
+		b.giveBack(a)
 		// No new tasks: the ones it hasn't started on fail back.
 		for _, t := range b.sortedTasks() {
 			if t.To == a.addr && t.open() && t.Status != wire.TaskWorking {
@@ -377,7 +380,10 @@ func (b *Broker) SetMesh(m *config.Mesh) MeshChange {
 			}
 		}
 	}
-	for _, addr := range ch.Added {
+	news := func(addrs []string) []string { // of agents as you wrote them, not of each instance
+		return slices.DeleteFunc(slices.Clone(addrs), func(addr string) bool { return config.FirstOf(addr) != addr })
+	}
+	for _, addr := range news(ch.Added) {
 		b.note(addr, progress.OpState, progress.StepState, "added: it's in mesh.yaml now; stopped until a task, agentyard up or open starts it", map[string]any{"change": "added"})
 	}
 	for _, addr := range ch.Removed {

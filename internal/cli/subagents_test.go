@@ -61,6 +61,22 @@ func TestSubagentsBackend(t *testing.T) {
 	if _, err := o.AddSubagent(ctx, wire.AddSubagentParams{Agent: "frontend", Name: "odd", Description: "Odd.", Session: "sometimes"}); err == nil {
 		t.Error("a session of no kind is taken")
 	}
+	for _, c := range []struct {
+		set  string
+		want int
+	}{{`{"instances":3}`, 3}, {`{"instances":""}`, 0}, {`{"instances":"4"}`, 4}, {`{"instances":null}`, 0}, {`{"instances":1}`, 0}} {
+		if err := set(c.set); err != nil {
+			t.Error(err)
+		}
+		if got, _ := b.Subagent("frontend/review"); got.Instances != c.want || got.Instructions != "Be kind." {
+			t.Errorf("%s: %+v", c.set, got)
+		}
+	}
+	for _, bad := range []string{`{"instances":99}`, `{"instances":"many"}`, `{"instances":1.5}`} {
+		if err := set(bad); err == nil {
+			t.Errorf("%s is taken", bad)
+		}
+	}
 	snap := b.Snapshot(ctx)
 	var parents []string
 	for _, c := range snap.Cards {

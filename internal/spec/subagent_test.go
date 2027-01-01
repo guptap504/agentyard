@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,8 +151,8 @@ func TestSubagentLimits(t *testing.T) {
 		idle            time.Duration
 		up              int
 	}{
-		{"", "", SubIdle, SubsUp},
-		{"", "    idle_timeout: 1h\n", SubIdle, SubsUp},
+		{"", "", SubIdle, 0},
+		{"", "    idle_timeout: 1h\n", SubIdle, 0},
 		{"defaults: { subagent_idle_timeout: off, max_running_subagents: 8 }\n", "", 0, 8},
 		{"defaults: { subagent_idle_timeout: off, max_running_subagents: 8 }\n", "    subagent_idle_timeout: 20m\n    max_running_subagents: 1\n", 20 * time.Minute, 1},
 	} {
@@ -163,5 +164,40 @@ func TestSubagentLimits(t *testing.T) {
 		if strings.Contains(c.entry, "idle_timeout: 1h") != (time.Duration(main.IdleTimeout) == time.Hour) {
 			t.Errorf("the main agent's is %v", main.IdleTimeout)
 		}
+	}
+}
+
+// Instances are a subagent's twins: the sandbox is as it is for one, each has
+// a window and a state dir of its own, and a task of theirs begins anew.
+func TestInstances(t *testing.T) {
+	with := func(n int) string {
+		return crewMesh(fmt.Sprintf("    subagents: { report: { description: Reports, session: resume, instances: %d }, other: {} }\n", n))
+	}
+	m, root := setup(t, with(3), map[string]string{"web": ""})
+	single, err := config.ParseMesh("mesh.yaml", []byte(strings.ReplaceAll(with(1), "$ROOT", root)), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := mustResolve(t, m, "web")
+	var got []string
+	for _, s := range main.Subs {
+		got = append(got, fmt.Sprintf("%s %s %d %s", s.Address(), s.Session, s.Instances, filepath.ToSlash(s.StateDir(""))))
+	}
+	want := []string{"web/report fresh 3 state/web/subs/report", "web/report#2 fresh 0 state/web/subs/report.2", "web/report#3 fresh 0 state/web/subs/report.3", "web/other resume 0 state/web/subs/other"}
+	if !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if dirs := SubDirs("", "web", "report"); len(dirs) != config.MaxInstances || filepath.ToSlash(dirs[2]) != "state/web/subs/report.3" {
+		t.Errorf("%q", dirs)
+	}
+	s := mustResolve(t, m, "web/report#2")
+	if s.RexWindow() != "web/report#2" || s.VMName() != main.VMName() || s.guestState() != "/state/subs/report.2" {
+		t.Errorf("%s %s %s", s.RexWindow(), s.VMName(), s.guestState())
+	}
+	argv := func(m *config.Mesh) string {
+		return strings.Join(vmPlan(t, mustResolve(t, m, "web")).Instance.Recreate[1].Argv, " ")
+	}
+	if a, b := argv(single), argv(m); a != b {
+		t.Errorf("more instances take a new VM:\n%s\n%s", a, b)
 	}
 }

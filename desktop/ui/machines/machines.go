@@ -233,7 +233,7 @@ func (f *feature) update(h core.Host) {
 // agentsOn are those that run on a machine, and those of them listed here.
 func (f *feature) agentsOn(h core.Host) (all, known []string, running int) {
 	for _, x := range app.Whole(f.a.Snap.Get().Agents) {
-		if app.Host(x.Card) == h.Name {
+		if app.Host(x.Card) == h.Name && x.InstanceOf == "" {
 			known = append(known, x.Address)
 			if x.State != agent.Stopped && x.State != agent.Error {
 				running++

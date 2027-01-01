@@ -238,7 +238,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 	if sub := subOf(l.Argv); sub != "" { // a subagent, in its main agent's sandbox
 		name = sub
 		main, own, _ := strings.Cut(sub, "/")
-		stateDir = filepath.Join(h.dir, "state", main, "subs", own)
+		stateDir = filepath.Join(h.dir, "state", main, "subs", strings.Replace(own, "#", ".", 1))
 	}
 	c := h.claude(name)
 	// Claude keeps a transcript in the state dir from its first start, so

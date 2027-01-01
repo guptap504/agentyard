@@ -91,8 +91,9 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		a.inflight = d
 		d.launch = true
 	}
-	recover := a.relaunch || (d != nil && d.redeliver)
+	recover := (a.relaunch || (d != nil && d.redeliver)) && !a.renew
 	op := a.op
+	a.renew, a.used = false, d != nil || recover
 	switch {
 	case op != "":
 	case d != nil && d.redeliver:

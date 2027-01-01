@@ -51,9 +51,11 @@ func runRemove(ctx context.Context, args []string, env Env) error {
 		}
 		if err := m.CheckAgent(name); err != nil {
 			// Removed before, without --purge.
-			if dir := (&spec.Spec{Name: a.Name, Sub: a.Sub}).StateDir(env.dir()); *purge && a.Host == "" && isDir(dir) {
-				if err := wipeState(dir); err != nil {
-					return err
+			if dirs := slices.DeleteFunc(spec.SubDirs(env.dir(), a.Name, a.Sub), func(d string) bool { return !isDir(d) }); *purge && a.Host == "" && config.FirstOf(name) == name && len(dirs) > 0 {
+				for _, dir := range dirs {
+					if err := wipeState(dir); err != nil {
+						return err
+					}
 				}
 				fmt.Fprintf(env.Stdout, "%s: deleted what was left of it\n", name)
 				return nil
@@ -183,9 +185,18 @@ func (env Env) removeAgent(ctx context.Context, name string, purge bool) error {
 // stopped, and the others and their sandbox stay as they are. With purge its
 // conversation and logins go too.
 func (env Env) removeSubagent(ctx context.Context, m *config.Mesh, name string, purge bool) error {
+	if config.FirstOf(name) != name {
+		return fmt.Errorf("%s is one of the instances of %s: change how many it has in its settings, or remove that", name, config.FirstOf(name))
+	}
 	s, err := spec.Resolve(m, name)
 	if err != nil {
 		return err
+	}
+	var all []string // it, with its further instances
+	for _, x := range s.Main.Subs {
+		if config.FirstOf(x.Address()) == name {
+			all = append(all, x.Address())
+		}
 	}
 	stop := func() error {
 		src, err := env.Dial(ctx, env.dir())
@@ -199,10 +210,10 @@ func (env Env) removeSubagent(ctx context.Context, m *config.Mesh, name string, 
 			return err
 		}
 		lc, can := src.(lifecycler)
-		if l, ok := live[name]; !ok || !can || l.State == state.Stopped {
-			return nil
+		if can && slices.ContainsFunc(all, func(x string) bool { l, ok := live[x]; return ok && l.State != state.Stopped }) {
+			return lc.Stop(ctx, name) // and all its instances
 		}
-		return lc.Stop(ctx, name)
+		return nil
 	}
 	if err := stop(); err != nil {
 		return err
@@ -219,9 +230,13 @@ func (env Env) removeSubagent(ctx context.Context, m *config.Mesh, name string, 
 		}
 		return nil
 	}
-	env.awaitStopped(ctx, name)
-	if err := wipeState(dir); err != nil {
-		return fmt.Errorf("%s is removed, but its conversation isn't deleted: %w", name, err)
+	for _, x := range all {
+		env.awaitStopped(ctx, x)
+	}
+	for _, dir := range spec.SubDirs(env.dir(), s.Name, s.Sub) {
+		if err := wipeState(dir); err != nil {
+			return fmt.Errorf("%s is removed, but its conversation isn't deleted: %w", name, err)
+		}
 	}
 	fmt.Fprintf(env.Stdout, "deleted its conversation and what else agentyard kept of it\n")
 	return nil

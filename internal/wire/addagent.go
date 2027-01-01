@@ -129,6 +129,9 @@ func AddAgentArgs() map[string]any {
 	}
 }
 
+// MaxInstances is config.MaxInstances, which this package can't use.
+const MaxInstances = 16
+
 // AddSubagentArgs are agentyard_add_subagent's arguments, less whose it is.
 func AddSubagentArgs() map[string]any {
 	return map[string]any{
@@ -139,6 +142,8 @@ func AddSubagentArgs() map[string]any {
 		"instructions": strArg("What it's told at the start of each session, beside the project's own instructions."),
 		"session": map[string]any{"type": "string", "enum": []string{"resume", "fresh"},
 			"description": "resume: each start goes on with its conversation. fresh: each start begins a new one. Default: its agent's, which is resume unless the user changed it."},
+		"instances": map[string]any{"type": "integer", "minimum": 1, "maximum": MaxInstances,
+			"description": "How many tasks it works on at once, for a job that comes in pieces that don't depend on each other. With more than 1, each task begins a new conversation, so say in it all there is to know. Default: 1, with one conversation that it keeps."},
 	}
 }
 
@@ -211,5 +216,5 @@ func VersionArgs() map[string]any {
 
 // SettingsAbout names the settings, for agentyard_get_settings.
 const SettingsAbout = "An agent's settings, as the app's settings show them: description, harness, model, isolation, lifecycle, inbound, approval_required, " +
-	"check (the command that says whether its project works), shell_start (commands its shells start with), subagent_idle_timeout (how long its subagents are idle before they stop: 5m if not set, or off), max_running_subagents (how many of them messages have running at once: 3 if not set), toolchains, egress, reads, ports, mounts, mcp and the rest. " +
+	"check (the command that says whether its project works), shell_start (commands its shells start with), subagent_idle_timeout (how long its subagents are idle before they stop: 5m if not set, or off), max_running_subagents (how many of them messages have running at once: no limit if not set), toolchains, egress, reads, ports, mounts, mcp and the rest. " +
 	"read_only names those that agentyard_set_settings doesn't take from you. Null or empty: not set, so the default applies."

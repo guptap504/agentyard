@@ -253,6 +253,20 @@ func (m *Mesh) AddSubs() {
 	m.Windows["web"] = append(slices.Clone(m.Windows["web"]), ui.Window{ID: "w-web/review", Label: "web/review"}, ui.Window{ID: "w-web/tests", Label: "web/tests"})
 }
 
+// AddInstances gives web a subagent that works on n tasks at once, of which the
+// first and the second do, and has web wait for them.
+func (m *Mesh) AddInstances(n int) {
+	c := m.AddSub("web/report", config.SubagentFields{Description: "Writes the weekly reports", Instances: n})
+	c.State, c.Instances, c.InstancesWorking = state.Working, n, 2
+	two := *c
+	two.Address, two.Name, two.InstanceOf, two.Instances, two.InstancesWorking = "web/report#2", "report#2", "web/report", 0, 0
+	i := slices.IndexFunc(m.Snap.Cards, func(x registry.Card) bool { return x.Address == "web/report" })
+	m.Snap.Cards = slices.Insert(slices.Clone(m.Snap.Cards), i+1, two)
+	web := m.card("web")
+	web.State, web.Awaits = state.Waiting, 2
+	m.Windows["web"] = append(slices.Clone(m.Windows["web"]), ui.Window{ID: "w-web/report", Label: "web/report"}, ui.Window{ID: "w-web/report#2", Label: "web/report#2"})
+}
+
 // onePixel is a picture: a PNG of one pixel.
 var onePixel = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\b\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\fIDATx\x9cc\xf8\xcf\xc0\x00\x00\x03\x01\x01\x00\xc9\xfe\x92\xef\x00\x00\x00\x00IEND\xaeB`\x82")
 

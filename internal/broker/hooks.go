@@ -84,6 +84,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		}
 		switch e.Kind {
 		case hn.PromptSubmitted:
+			a.used = true
 			b.confirmed(a, e.Prompt)
 			if t := b.brief(a); t != a.briefed && !strings.Contains(e.Prompt, "["+kindBrief+"]") {
 				// The mesh changed since the session's brief (or the daemon
@@ -309,6 +310,9 @@ func (b *Broker) brief(a *agent) string {
 		if ps := b.specOf(p); ps != nil && strings.TrimSpace(ps.Description) != "" {
 			d += ": " + oneLine(ps.Description, 200)
 		}
+		if ps := b.specOf(p); ps != nil && ps.Instances > 1 {
+			d += fmt.Sprintf(" (works on %d tasks at once, each in a new conversation: put all it has to know in the task)", ps.Instances)
+		}
 		switch {
 		case slices.Contains(s.Reads, p) && mounted(p):
 			d += fmt.Sprintf(" (its repo is mounted read-only at /peers/%s: read, build and run it there)", p)
@@ -402,7 +406,11 @@ func (b *Broker) subBrief(s *spec.Spec, host bool) string {
 	default:
 		out += ", the agent for the project in /workspace: you work in that folder too, in the same sandbox and with its access"
 	}
-	out += ", and have a conversation of your own, which goes on from one message to the next."
+	if s.Instances > 1 || config.FirstOf(s.Address()) != s.Address() {
+		out += fmt.Sprintf(", and are one of several who do the work that's sent to `%s`, each task in a new conversation. Another may be doing the same kind of work right now: if you write a file, give it a name that says which task it's for.", config.FirstOf(s.Address()))
+	} else {
+		out += ", and have a conversation of your own, which goes on from one message to the next."
+	}
 	if d := strings.TrimSpace(s.Description); d != "" {
 		out += " What you're for: " + strings.TrimSuffix(oneLine(d, 300), ".") + "."
 	}

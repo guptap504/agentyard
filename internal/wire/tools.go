@@ -74,6 +74,7 @@ type Task struct {
 	Status    string     `json:"status"`
 	From      string     `json:"from"`
 	To        string     `json:"to"`
+	Instance  int        `json:"instance,omitempty"` // which of To's instances has it, from the second on
 	Message   string     `json:"message,omitempty"`
 	Summary   string     `json:"summary,omitempty"`
 	Artifacts *Artifacts `json:"artifacts,omitempty"`

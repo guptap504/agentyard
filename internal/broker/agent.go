@@ -74,6 +74,9 @@ type agent struct {
 	// cancelRestart or cancelUp.
 	spawnCancel context.CancelFunc
 	cancelSpawn string
+	// An instance of a subagent (instances.go). used: its conversation has
+	// begun; renew: it's to begin a new one; alone: you stop just this one.
+	used, renew, alone bool
 
 	current string    // the open inbound task it's working on: trace stamping, turns
 	turn    *delivery // the delivery that started the current turn: re-delivered if the agent dies
@@ -377,7 +380,10 @@ type delivery struct {
 	// the harness may only say it took it once that's over.
 	forced, behind bool
 	redeliver      bool // re-delivery after the agent died mid-turn: start with --continue
-	launch         bool // it went in as a launch's first prompt, not typed
+	// own: a task that this instance has, and not any of its subagent's;
+	// here: it goes into the conversation that runs (instances.go).
+	own, here bool
+	launch    bool // it went in as a launch's first prompt, not typed
 
 	// Progress: the hold last reported (task.held / task.queued) and when
 	// the current one began.
@@ -472,8 +478,12 @@ func (t *Task) closeWaiters() {
 }
 
 func (t *Task) view() wire.Task {
+	which := 0
+	if t.To != config.FirstOf(t.To) {
+		which = config.Instance(t.To)
+	}
 	return wire.Task{
-		TaskID: t.ID, Status: t.Status, From: t.From, To: t.To, Message: t.Message,
+		TaskID: t.ID, Status: t.Status, From: t.From, To: config.FirstOf(t.To), Instance: which, Message: t.Message,
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Trace: t.Trace, Hop: t.Hop,
 		RepoAsks: t.Admin != nil && len(t.Admin.Asks) > 0, Check: t.check, CheckNote: t.checkNote,
 	}

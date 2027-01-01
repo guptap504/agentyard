@@ -202,7 +202,7 @@ func (v *view) forget(ids ...string) {
 // mine are the agents the user can send a task: this computer's.
 func (v *view) mine() []core.Agent {
 	m := v.a.Snap.Get()
-	return slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool { return x.Kind == "worker" || x.Host != nil })
+	return slices.DeleteFunc(slices.Clone(m.Agents), func(x core.Agent) bool { return x.Kind == "worker" || x.Host != nil || x.InstanceOf != "" })
 }
 
 const seenPref = "messages-seen"
@@ -424,7 +424,7 @@ func (v *view) compose() {
 					slices.SortStableFunc(all, func(x, y core.Agent) int { return cmp.Compare(rank(x), rank(y)) })
 					var out []kit.Option
 					for _, x := range all {
-						d := string(x.State)
+						d := app.StateWords(x)
 						if !x.Running {
 							d = "stopped: sending starts it"
 						}

@@ -92,11 +92,15 @@ notification terminal.ended
 notification terminal.output
 notification terminal.resized
 state params.agents[].address string
+state params.agents[].awaits number
 state params.agents[].changed bool
 state params.agents[].changes[] string
 state params.agents[].description string
 state params.agents[].error string
 state params.agents[].harness string
+state params.agents[].instance_of string
+state params.agents[].instances number
+state params.agents[].instances_working number
 state params.agents[].kind string
 state params.agents[].machine string
 state params.agents[].model string
@@ -137,11 +141,15 @@ state params.tasks[].tests string
 state params.tasks[].to string
 state params.tasks[].updated string
 state.get result.agents[].address string
+state.get result.agents[].awaits number
 state.get result.agents[].changed bool
 state.get result.agents[].changes[] string
 state.get result.agents[].description string
 state.get result.agents[].error string
 state.get result.agents[].harness string
+state.get result.agents[].instance_of string
+state.get result.agents[].instances number
+state.get result.agents[].instances_working number
 state.get result.agents[].kind string
 state.get result.agents[].machine string
 state.get result.agents[].model string
@@ -182,11 +190,15 @@ state.get result.tasks[].tests string
 state.get result.tasks[].to string
 state.get result.tasks[].updated string
 state.watch result.agents[].address string
+state.watch result.agents[].awaits number
 state.watch result.agents[].changed bool
 state.watch result.agents[].changes[] string
 state.watch result.agents[].description string
 state.watch result.agents[].error string
 state.watch result.agents[].harness string
+state.watch result.agents[].instance_of string
+state.watch result.agents[].instances number
+state.watch result.agents[].instances_working number
 state.watch result.agents[].kind string
 state.watch result.agents[].machine string
 state.watch result.agents[].model string

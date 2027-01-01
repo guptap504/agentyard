@@ -869,14 +869,14 @@ func (m *Mesh) linked(addr string) []string {
 // its subagents (those of another machine's agents only that machine knows;
 // MayMessage lets them through).
 func (m *Mesh) PeersOf(addr string) []string {
-	main := MainOf(addr)
+	main, self := MainOf(addr), FirstOf(addr)
 	links := m.linked(main)
 	var out []string
 	if main != addr {
 		out = append(out, main)
 	}
 	for _, s := range m.subAddresses(main) {
-		if s != addr {
+		if s != self {
 			out = append(out, s)
 		}
 	}

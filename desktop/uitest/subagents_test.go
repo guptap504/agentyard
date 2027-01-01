@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -346,4 +347,120 @@ func TestSubagentSettings(t *testing.T) {
 	r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web"})
 	r.Settle()
 	r.Hasnt("Its subagents")
+}
+
+func withInstances(t *testing.T, o ...Options) *Rig {
+	t.Helper()
+	var opt Options
+	if len(o) > 0 {
+		opt = o[0]
+	}
+	opt.Mesh = coretest.Sample()
+	opt.Mesh.AddInstances(3)
+	return New(t, opt)
+}
+
+// A subagent that works on several tasks at once is one row, which says how many
+// are at it, and each that runs has a tab.
+func TestInstances(t *testing.T) {
+	r := withInstances(t)
+	r.Go("web")
+	all := []string{"w-web", "sub:web/report", "sub:web/report#2", "sh-web"}
+	wantTabs(t, r, "w-web", all...)
+	r.Shots("instances-main")
+	if got := r.Row("web/report").Description; !strings.HasSuffix(got, "\n2 of 3 working") {
+		t.Errorf("its row is %q", got)
+	}
+	if got := r.Row("web").Description; !strings.HasSuffix(got, "\nwaiting for 2") || !strings.Contains(got, "Waiting for 2 subagents") {
+		t.Errorf("web is %q", got)
+	}
+	r.Has("waiting for 2 subagents") // its heading
+	for _, x := range r.AccessAll() {
+		if x.Role == ui.RoleButton && x.Name == "web/report#2" {
+			t.Error("the second has a row")
+		}
+	}
+	r.Show(app.Home)
+	r.Has("5 of 8 running · ")
+
+	// A click goes to the one that's on screen, and it's its row.
+	r.Go("web/report#2")
+	wantTabs(t, r, "sub:web/report#2", all...)
+	r.Until("its terminal", func() bool { return terminalOf(r) == "web/report#2 w-web/report#2" })
+	r.Shots("instances-second")
+	r.ClickAgent("web/report")
+	r.Settle()
+	if v := r.App.View.Peek(); v.Agent != "web/report#2" {
+		t.Errorf("on %+v", v)
+	}
+	r.Press(keys.NextAgent)
+	r.Settle()
+	if v := r.App.View.Peek(); app.MainOf(v.Agent) == "web" {
+		t.Errorf("on %+v", v)
+	}
+	// The second needs the user: the row says so, and the key goes to it.
+	r.Daemon.SetState("web/report#2", state.Blocked, "permission prompt")
+	r.Refresh()
+	if got := r.Row("web/report").Description; !strings.HasSuffix(got, "\nblocked") || !strings.Contains(got, "web/report#2: ") {
+		t.Errorf("its row is %q", got)
+	}
+	if need := app.NeedYou(r.App.Snap.Peek()); !slices.ContainsFunc(need, func(x core.Agent) bool { return x.Address == "web/report#2" }) {
+		t.Error("it isn't among those that need the user")
+	}
+}
+
+// Closing a tab stops that one, and stopping the subagent stops them all.
+func TestStoppingInstances(t *testing.T) {
+	r := withInstances(t)
+	var asked native.Question
+	r.Sys.Answer = func(q native.Question) int { asked = q; return 0 }
+	r.Go("web/report#2")
+	r.Click("Close report")
+	r.Called("Stop web/report#1")
+	if !strings.Contains(asked.Message+asked.Detail, "The others go on") {
+		t.Errorf("asked %+v", asked)
+	}
+	wantTabs(t, r, "sub:web/report#2", "w-web", "sub:web/report#2", "sh-web")
+	// The first is stopped: its row goes to the one that runs.
+	r.Go("billing")
+	r.ClickAgent("web/report")
+	r.Until("the second", func() bool { return r.App.View.Peek().Agent == "web/report#2" })
+	r.ChooseAgent("web/report", "Stop all its instances")
+	r.Called("Stop web/report")
+	r.Until("its page", func() bool { return r.App.View.Peek().Agent == "web/report" && r.HasText("Start report") })
+}
+
+func TestInstancesInTheSettings(t *testing.T) {
+	r := withInstances(t, Options{Width: 1320, Height: 1000})
+	r.Go("web/report#2")
+	r.ChooseAgent("web/report", "Settings…")
+	r.Until("its settings", func() bool {
+		return r.HasText("Each task begins a new conversation, so it has to say all there is to know. They share the folder: have each write files of its own.")
+	})
+	r.Shots("instances-settings")
+	for _, bad := range []string{"0", "17", "some"} {
+		r.Fill("Instances", bad)
+		r.Settle()
+		r.Has("A whole number, from 1 to 16.")
+		if !r.Off("Save") {
+			t.Errorf("%q can be saved", bad)
+		}
+	}
+	save := func(n string, want int) {
+		t.Helper()
+		r.App.AgentSettings.Set(&app.AgentSettings{Agent: "web/report"})
+		r.Settle()
+		r.Fill("Instances", n)
+		r.Click("Save")
+		r.Until("it's saved", func() bool { return r.App.AgentSettings.Peek() == nil })
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			if got := m.Subs["web/report"]; got.Instances != want || got.Description != "Writes the weekly reports" {
+				t.Errorf("%s: saved %+v", n, got)
+			}
+		})
+	}
+	save("5", 5)
+	save("1", 0)
+	save("2", 2)
+	save("", 0)
 }

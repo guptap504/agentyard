@@ -105,7 +105,15 @@ func StateDot(size float32, st func() state.State) ui.Element {
 	return ui.Box().Style(kit.Square(size), s.Radius(size/2), s.NoShrink(true), s.Dynamic(func() s.Attr { return toneLooks[ToneOf(st())].dot }))
 }
 
-// StateText is the word for it, in its colour.
-func StateText(st func() state.State) ui.Element {
-	return ui.Text(func() string { return string(st()) }).Style(s.SingleLine(true), s.NoShrink(true), s.Dynamic(func() s.Attr { return s.TextColor(toneLooks[ToneOf(st())].text) }))
+// StateWords says how an agent is: its state, and what it waits for.
+func StateWords(x core.Agent) string {
+	if x.State == state.Waiting && x.Awaits > 0 {
+		return "waiting for " + kit.Plural(x.Awaits, "subagent")
+	}
+	return string(x.State)
+}
+
+// StateText is words about a state, in its colour.
+func StateText(st func() state.State, words func() string) ui.Element {
+	return ui.Text(words).Style(s.SingleLine(true), s.NoShrink(true), s.Dynamic(func() s.Attr { return s.TextColor(toneLooks[ToneOf(st())].text) }))
 }

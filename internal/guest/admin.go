@@ -119,7 +119,7 @@ func adminTools() []toolDef {
 			obj(map[string]any{"agent": str("The project's agent, as agentyard_status gives it.")}, "agent"), true, false),
 		def(wire.MethodSetSettings, "Change an agentyard project's settings",
 			"Change some of a project's settings: the keys of agentyard_get_settings's result, with their new values; the rest stay. "+
-				"A running agent uses them from its next restart (agentyard_restart). Only your projects' and subagents', never your own. A subagent has description, harness, model, instructions and session (resume or fresh). A change that widens what "+
+				"A running agent uses them from its next restart (agentyard_restart). Only your projects' and subagents', never your own. A subagent has description, harness, model, instructions, session (resume or fresh) and instances (how many tasks it works on at once). A change that widens what "+
 				"the agent may reach or do (more egress hosts, reads, ports, MCP servers, setup commands, a check, start commands or allowed tools; looser permissions or isolation; "+
 				"another harness for a project; approval_required off; inbound auto) waits for the user's approval, even when the agent asked you for it.",
 			obj(map[string]any{
@@ -191,7 +191,7 @@ func subTools(def adminDefFunc) []toolDef {
 				"reason": str(reasonDesc),
 			}), "agent", "reason"), false, true),
 		def(wire.MethodGetSettings, "Get a subagent's settings",
-			"The settings of a subagent of yours: description, harness, model, instructions and session (resume or fresh). Empty: as yours.",
+			"The settings of a subagent of yours: description, harness, model, instructions and session (resume or fresh), empty where it's as yours; and instances, how many tasks it works on at once, if more than 1.",
 			obj(one(), "agent"), true, false),
 		def(wire.MethodSetSettings, "Change a subagent's settings",
 			"Change some of a subagent's settings: the keys of agentyard_get_settings's result, with their new values, or \"\" for what you have; the rest stay. "+
@@ -217,7 +217,7 @@ func addSubagent(def adminDefFunc, agentDesc string) toolDef {
 	}
 	return def(wire.MethodAddSubagent, "Add a subagent",
 		wire.AddSubagentAbout+"Add one when the user asks, or for a job that comes back or is worth its own memory (reviews, tests, docs), not for a single question: use the ones there are first. "+
-			"It's done at once, with no approval, and a2a_send_task then gives it its work. An agent has at most 32, of which a few run at a time.",
+			"It's done at once, with no approval, and a2a_send_task then gives it its work. An agent has at most 32. They all work at once if you give them work at once: wait=false, or several calls together. For several pieces of one kind of job, one subagent with instances is enough.",
 		obj(args, "name", "description", "reason"), false, false)
 }
 

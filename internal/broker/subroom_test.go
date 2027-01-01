@@ -3,7 +3,9 @@ package broker
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -234,9 +236,51 @@ func TestMaxRunningSubagentsChanges(t *testing.T) {
 	if got := h.states("b c d"); got != "stopped stopped stopped" {
 		t.Fatalf("after a daemon restart: %s", got)
 	}
-	h.b.SetMesh(parseMesh(t, h.root, roomMesh(""))) // 3
+	h.b.SetMesh(parseMesh(t, h.root, roomMesh("max_running_subagents: 3")))
 	h.advance(5 * time.Second)
 	if got := h.states("b c d"); got != "working working stopped" {
+		t.Fatal(got)
+	}
+	h.b.SetMesh(parseMesh(t, h.root, roomMesh(""))) // no limit
+	h.advance(5 * time.Second)
+	if got := h.states("b c d"); got != "working working working" {
 		t.Error(got)
+	}
+}
+
+// With no limit set they all run, but while the computer is short of memory
+// one more waits for another to be done. They then start one by one, and with
+// none to wait for one starts all the same.
+func TestSubagentsWaitForMemory(t *testing.T) {
+	var short atomic.Bool
+	var log eventLog
+	h := newHarness(t, withMesh(roomMesh("")), withEvents(&log), func(_ *harness, c *Config) { c.LowMemory = short.Load })
+	h.up("frontend")
+	short.Store(true)
+	id := map[string]string{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		id[n] = sendNoWait(h, "frontend", "backend/"+n, "work")
+		h.advance(time.Second)
+	}
+	h.advance(3 * time.Second)
+	if got := h.states("a b c d"); got != "working stopped stopped stopped" {
+		t.Fatal(got)
+	}
+	if got := fmt.Sprint(h.mustCall("frontend", wire.MethodGetTask, wire.TaskIDParams{TaskID: id["b"]})); !strings.Contains(got, "this computer is short of memory: it starts when there's room, or another subagent is done") {
+		t.Errorf("its task says %v", got)
+	}
+	// One that's done makes room, without its idle timeout.
+	h.subDone("a", id["a"])
+	h.advance(15 * time.Second)
+	if got := h.states("a b c d"); got != "stopped working stopped stopped" {
+		t.Fatal(got)
+	}
+	short.Store(false)
+	h.advance(10 * time.Second)
+	if got := h.states("a b c d"); got != "stopped working working working" {
+		t.Error(got)
+	}
+	if n := len(slices.DeleteFunc(eventsOf(log.all(), progress.OpTasks, progress.StepTaskQueued), func(e progress.Event) bool { return e.Detail["reason"] != "memory" })); n != 3 {
+		t.Errorf("the senders hear of it %d times", n)
 	}
 }

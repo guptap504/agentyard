@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -82,7 +83,7 @@ func (o orchAdmin) AddAgent(ctx context.Context, p wire.AddAgentParams) (string,
 
 func (o orchAdmin) AddSubagent(ctx context.Context, p wire.AddSubagentParams) (string, error) {
 	addr := config.SubAddress(p.Agent, p.Name)
-	return addr, o.b.SaveSubagent(addr, config.SubagentFields{Harness: p.Harness, Model: p.Model, Description: p.Description, Instructions: p.Instructions, Session: p.Session}, true)
+	return addr, o.b.SaveSubagent(addr, config.SubagentFields{Harness: p.Harness, Model: p.Model, Description: p.Description, Instructions: p.Instructions, Session: p.Session, Instances: p.Instances}, true)
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -154,6 +155,7 @@ func (o orchAdmin) settingNames(writable bool) []string {
 
 func (o orchAdmin) Settings(ctx context.Context, agent string) (json.RawMessage, error) {
 	if config.SubOf(agent) != "" {
+		agent = config.FirstOf(agent)
 		f, err := o.b.Subagent(agent)
 		if err != nil {
 			return nil, err
@@ -193,9 +195,18 @@ func (o orchAdmin) Settings(ctx context.Context, agent string) (json.RawMessage,
 
 func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[string]json.RawMessage) error {
 	if config.SubOf(agent) != "" {
+		agent = config.FirstOf(agent)
 		f, err := o.b.Subagent(agent)
 		if err != nil {
 			return err
+		}
+		if v, ok := changes["instances"]; ok { // a number, or as a text as the other settings are
+			changes = maps.Clone(changes)
+			if t := strings.Trim(string(v), `"`); t == "" || t == "null" {
+				changes["instances"] = mustJSON(1)
+			} else {
+				changes["instances"] = json.RawMessage(t)
+			}
 		}
 		if _, ok := changes["name"]; ok {
 			return errors.New("a subagent's name stays: add another, and remove this one")
@@ -203,7 +214,7 @@ func (o orchAdmin) SetSettings(ctx context.Context, agent string, changes map[st
 		d := json.NewDecoder(bytes.NewReader(mustJSON(changes)))
 		d.DisallowUnknownFields()
 		if err := d.Decode(&f); err != nil {
-			return fmt.Errorf("a subagent has description, harness, model, instructions and session, all texts; the rest is as %s has it (%v)", config.MainOf(agent), err)
+			return fmt.Errorf("a subagent has description, harness, model, instructions and session, all texts, and instances, a number; the rest is as %s has it (%v)", config.MainOf(agent), err)
 		}
 		return o.b.SaveSubagent(agent, f, false)
 	}

@@ -184,7 +184,8 @@ func (a Address) String() string {
 }
 
 // ParseAddress parses "name" or "name@host", or a subagent's "name/sub" or
-// "name/sub@host". The host "local" is the same as no host.
+// "name/sub@host", or one of its instances' "name/sub#2" (Subagent.Instances).
+// The host "local" is the same as no host.
 func ParseAddress(s string) (Address, error) {
 	name, host, hasHost := strings.Cut(s, "@")
 	name, sub, hasSub := strings.Cut(name, "/")
@@ -192,7 +193,11 @@ func ParseAddress(s string) (Address, error) {
 		return Address{}, fmt.Errorf("address %q: %w", s, err)
 	}
 	if hasSub {
-		if err := ValidName(sub); err != nil {
+		of, _, ok := cutInstance(sub)
+		if !ok {
+			return Address{}, fmt.Errorf("address %q: a subagent's instances are numbered from #2 to #%d; the first is the subagent itself", s, MaxInstances)
+		}
+		if err := ValidName(of); err != nil {
 			return Address{}, fmt.Errorf("address %q: subagent: %w", s, err)
 		}
 	}

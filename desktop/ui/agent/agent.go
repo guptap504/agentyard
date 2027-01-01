@@ -115,11 +115,12 @@ func (v *view) actions(agent string) []app.Command {
 		more = append(more, app.Command{ID: "subagent", Title: "Add a subagent…", Words: "another agent same folder review test team parallel", Icon: icon.Subagent, Run: func() { a.AddSubagent.Set(agent) }})
 	}
 	more = append(more, []app.Command{
-		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: agent}) }},
+		{ID: "settings", Title: "Settings…", Icon: icon.Settings2, Run: func() { a.AgentSettings.Set(&app.AgentSettings{Agent: app.FirstOf(agent)}) }},
 		{ID: "signin", Title: "Sign in again…", Words: "login refused expired account " + x.Harness, Icon: icon.Login, Run: func() { a.SignInAgain(x.Harness, app.Host(x.Card), func() {}) }},
-		{ID: "remove", Title: "Remove from agentyard…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(agent) }},
+		{ID: "remove", Title: "Remove from agentyard…", Words: "delete", Icon: icon.Trash2, Run: func() { v.remove(app.FirstOf(agent)) }},
 	}...)
-	if !x.Running {
+	others := len(app.InstancesOf(a.Snap.Peek(), agent)) > 0
+	if !x.Running && !others {
 		return append([]app.Command{{ID: "start", Title: "Start", Icon: icon.Play, Run: func() {
 			a.ShowAgent(agent)
 			a.Open(agent)
@@ -129,9 +130,13 @@ func (v *view) actions(agent string) []app.Command {
 	if x.NewVM != "" {
 		restart = "Restart with a new VM…"
 	}
+	stop := "Stop"
+	if others {
+		restart, stop = "Restart all its instances", "Stop all its instances"
+	}
 	return append([]app.Command{
 		{ID: "restart", Title: restart, Icon: icon.RotateCw, Run: func() { v.restart(agent) }},
-		{ID: "stop", Title: "Stop", Icon: icon.Square, Run: func() {
+		{ID: "stop", Title: stop, Icon: icon.Square, Run: func() {
 			a.Act("Stopping "+agent, func() error { return a.Core.Stop(agent) }, func() { a.AgentEnded(agent, true) })
 		}},
 	}, more...)

@@ -3,6 +3,7 @@ package registry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"slices"
 	"strings"
@@ -134,5 +135,33 @@ func TestSubagentsUnderTheirAgent(t *testing.T) {
 		"web-a@orb", "web-a/review@orb", "web2@orb", "web2/review@orb", "web@orb", "web/review@orb"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %v\nwant %v", got, want)
+	}
+}
+
+// The further instances of a subagent are listed while they run, and the first
+// says how many are at work.
+func TestInstances(t *testing.T) {
+	web := &spec.Spec{Name: "web", Kind: spec.KindProject}
+	ss := []*spec.Spec{web}
+	for _, n := range []string{"report", "report#10", "report#2", "report#3", "one"} {
+		x := web.Told(n)
+		if n == "report" {
+			x.Instances = 10
+		}
+		ss = append(ss, x)
+	}
+	var got []string
+	for _, c := range Build(ss, map[string]Live{
+		"web":           {State: state.Waiting, StateReason: state.ReasonSubagents, Awaits: 2},
+		"web/report":    {State: state.Idle},
+		"web/report#2":  {State: state.Working},
+		"web/report#3":  {State: state.Stopped},
+		"web/report#10": {State: state.Blocked},
+	}, "/home/me") {
+		got = append(got, fmt.Sprintf("%s %s %d %d/%d %s", c.Address, c.State, c.Awaits, c.InstancesWorking, c.Instances, c.InstanceOf))
+	}
+	want := []string{"web waiting 2 0/0 ", "web/one unknown 0 0/0 ", "web/report idle 0 2/10 ", "web/report#2 working 0 0/0 web/report", "web/report#10 blocked 0 0/0 web/report"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
 	}
 }

@@ -19,7 +19,7 @@ func OwnWindows(ws []Window, own, agent string, subs []string) []Window {
 		switch {
 		case w.ID == own:
 			out = append([]Window{w}, out...)
-		case config.SubOf(agent) == "" && !others[w.Label]:
+		case config.SubOf(agent) == "" && !others[w.Label] && !others[config.FirstOf(w.Label)]:
 			out = append(out, w)
 		}
 	}

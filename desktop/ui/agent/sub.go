@@ -2,6 +2,7 @@ package agent
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -23,6 +24,7 @@ type sub struct {
 	name  *ui.Signal[string]
 	form  *forms.Form
 	fresh *ui.Signal[string] // its session: "" its main agent's
+	count *ui.Signal[string] // its instances: "" one
 	read  *app.Load[core.Subagent]
 	save  *app.Call
 	was   core.Subagent
@@ -44,7 +46,7 @@ func (v *view) subs() {
 			return
 		}
 		if x := a.PeekAgent(app.MainOf(at.Agent)); x != nil {
-			now.Set(newSub(a, *x, at.Agent))
+			now.Set(newSub(a, *x, app.FirstOf(at.Agent)))
 			open.Set(true)
 		}
 	})
@@ -97,11 +99,15 @@ func (v *view) subs() {
 func isSub(addr string) bool { return config.SubOf(addr) != "" }
 
 func newSub(a *app.App, main core.Agent, agent string) *sub {
-	x := &sub{a: a, main: main.Address, agent: agent, name: ui.NewSignal(""), form: forms.New(a), fresh: ui.NewSignal(""), save: a.NewCall()}
+	x := &sub{a: a, main: main.Address, agent: agent, name: ui.NewSignal(""), form: forms.New(a), fresh: ui.NewSignal(""), count: ui.NewSignal(""), save: a.NewCall()}
 	fill := func(f core.Subagent) {
 		x.was = f
 		x.form.OpenSub(main, f)
 		x.fresh.Set(f.Session)
+		x.count.Set("")
+		if f.Instances > 1 {
+			x.count.Set(strconv.Itoa(f.Instances))
+		}
 	}
 	x.read = app.NewLoad(a, func() (core.Subagent, error) {
 		if agent == "" {
@@ -123,6 +129,9 @@ func newSub(a *app.App, main core.Agent, agent string) *sub {
 func (x *sub) value() core.Subagent {
 	f := x.form.Sub()
 	f.Name, f.Session = x.was.Name, x.fresh.Peek()
+	if n, err := strconv.Atoi(strings.TrimSpace(x.count.Peek())); err == nil && n > 1 {
+		f.Instances = n
+	}
 	return f
 }
 
@@ -144,7 +153,17 @@ func (x *sub) problem() string {
 			return x.main + " has a subagent called " + name + " already."
 		}
 	}
+	if p := manyProblem(strings.TrimSpace(x.count.Get())); p != "" {
+		return p
+	}
 	return x.form.SubProblem()
+}
+
+func manyProblem(t string) string {
+	if n, err := strconv.Atoi(t); t != "" && (err != nil || n < 1 || n > config.MaxInstances) {
+		return "A whole number, from 1 to " + strconv.Itoa(config.MaxInstances) + "."
+	}
+	return ""
 }
 
 func (x *sub) ready() bool { return x.agent == "" || x.read.Ready.Get() && x.read.Err.Get() == "" }
@@ -169,11 +188,22 @@ func (x *sub) body() {
 				}}.Show(func() { kit.TextField(x.name, "Name", "e.g. review").AutoFocus() })
 			}
 			x.form.SubFields()
-			kit.Field{Label: "Conversation", Icon: icon.Messages}.Show(func() {
-				kit.Select(x.fresh, "Conversation", func() []kit.Option {
-					return []kit.Option{{Label: "Default", Detail: "the same as " + x.main, Icon: icon.Sparkles},
-						{Value: "resume", Label: "Goes on", Detail: "each start continues its last conversation", Icon: icon.Messages},
-						{Value: "fresh", Label: "Starts anew", Detail: "each start is a new conversation", Icon: icon.RotateCw}}
+			kit.Field{Label: "Instances", Icon: icon.Subagent, Hint: "How many tasks it works on at once, each in a tab and a conversation of its own. More tasks wait for one of them.",
+				Error: func() string { return manyProblem(strings.TrimSpace(x.count.Get())) }}.Show(func() {
+				kit.Combo(x.count, "Instances", "1: one task at a time", func() []kit.Option {
+					return []kit.Option{{Label: "1", Detail: "one task at a time, in a conversation that it keeps"}, {Value: "2", Label: "2"}, {Value: "3", Label: "3"}, {Value: "5", Label: "5"}, {Value: "10", Label: "10"}}
+				})
+			})
+			many := func() bool { n, _ := strconv.Atoi(strings.TrimSpace(x.count.Get())); return n > 1 }
+			ui.Show(many, func() {
+				ui.Text("Each task begins a new conversation, so it has to say all there is to know. They share the folder: have each write files of its own.").Style(kit.Small)
+			}, func() {
+				kit.Field{Label: "Conversation", Icon: icon.Messages}.Show(func() {
+					kit.Select(x.fresh, "Conversation", func() []kit.Option {
+						return []kit.Option{{Label: "Default", Detail: "the same as " + x.main, Icon: icon.Sparkles},
+							{Value: "resume", Label: "Goes on", Detail: "each start continues its last conversation", Icon: icon.Messages},
+							{Value: "fresh", Label: "Starts anew", Detail: "each start is a new conversation", Icon: icon.RotateCw}}
+					})
 				})
 			})
 			ui.Text("It stops after a while with nothing to do, and starts again when it's sent something.").Style(kit.Small)

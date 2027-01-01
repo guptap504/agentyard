@@ -767,7 +767,7 @@ func (f *Form) subagents() {
 	kit.Section(icon.Subagent, "Its subagents", "", func() {
 		f.typed(f.SubagentIdle, "Stop after", icon.Timer, "Default: 5 minutes, unless your defaults say otherwise", "One with nothing to do for this long stops, and takes no memory. Its next message starts it again, in the same conversation. One that's on screen stays. Type another, e.g. 90m.", durationProblem, old,
 			kit.Option{Value: "5m", Label: "5 minutes"}, kit.Option{Value: "15m", Label: "15 minutes"}, kit.Option{Value: "30m", Label: "30 minutes"}, kit.Option{Value: "1h", Label: "1 hour"}, kit.Option{Value: "off", Label: "Never"})
-		f.typed(f.SubagentsUp, "Running at once", icon.Subagent, "Default: 3, unless your defaults say otherwise", "When that many have work, a message for another waits for one to be done. Those you start yourself don't wait. Type another number.", countProblem, old,
+		f.typed(f.SubagentsUp, "Running at once", icon.Subagent, "Default: no limit, unless your defaults say otherwise", "When that many have work, a message for another waits for one to be done. With no limit, one waits only while the computer is short of memory. Those you start yourself don't wait. Type another number.", countProblem, old,
 			kit.Option{Value: "1", Label: "1"}, kit.Option{Value: "2", Label: "2"}, kit.Option{Value: "3", Label: "3"}, kit.Option{Value: "5", Label: "5"}, kit.Option{Value: "10", Label: "10"})
 	})
 }

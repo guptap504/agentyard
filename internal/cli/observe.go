@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/ui"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -34,6 +35,11 @@ type inspected struct {
 	After []string `json:"after_restart,omitempty"`
 	NewVM string   `json:"new_vm,omitempty"`
 
+	// Awaits is how many tasks its subagents are on for it, and Instances are
+	// those of a subagent that works on several at once.
+	Awaits    int          `json:"awaits,omitempty"`
+	Instances []instanceOf `json:"instances,omitempty"`
+
 	Tasks    []wire.Task  `json:"open_tasks"` // to it and from it
 	Terminal []string     `json:"terminal,omitempty"`
 	Tabs     []wire.Tab   `json:"tabs,omitempty"`
@@ -41,6 +47,12 @@ type inspected struct {
 	Activity []activityAt `json:"activity"`
 	// Missing says what of it couldn't be read, and why.
 	Missing []string `json:"missing,omitempty"`
+}
+
+type instanceOf struct {
+	Agent string `json:"agent"`
+	State string `json:"state"`
+	Task  string `json:"task,omitempty"`
 }
 
 type activityAt struct {
@@ -67,7 +79,14 @@ func (o orchAdmin) Inspect(ctx context.Context, agent string) (any, error) {
 	c := snap.Cards[i]
 	out := inspected{Agent: agent, Kind: string(c.Kind), State: string(c.State), Reason: str(c.StateReason), NeedsUser: ui.NeedsYou(c), LastChange: c.UpdatedAt,
 		Error: c.StartError, Harness: c.Harness, Model: str(c.Model), Path: str(c.Path), After: c.Changes, NewVM: c.NewVM,
-		Tasks: tasksOf(snap.Tasks, []string{agent}, false)}
+		Tasks: tasksOf(snap.Tasks, []string{agent}, false), Awaits: c.Awaits}
+	if c.Instances > 1 {
+		for _, x := range snap.Cards {
+			if x.Address == agent || x.InstanceOf == agent {
+				out.Instances = append(out.Instances, instanceOf{x.Address, string(x.State), str(x.Task)})
+			}
+		}
+	}
 	if c.Update != "" {
 		out.After = append(slices.Clone(out.After), c.Harness+" "+c.Update)
 	}
@@ -114,8 +133,13 @@ func (o orchAdmin) Tasks(ctx context.Context, agents []string, finished bool) (a
 
 func tasksOf(in []wire.Task, agents []string, finished bool) []wire.Task {
 	out := []wire.Task{}
+	has := func(addr string, n int) bool { // web/report has its instances' too; web/report#2 its own alone
+		return slices.ContainsFunc(agents, func(a string) bool {
+			return a == config.FirstOf(addr) || config.FirstOf(a) == config.FirstOf(addr) && config.Instance(a) == max(n, config.Instance(addr))
+		})
+	}
 	for _, t := range in {
-		if (finished || taskOpen(t.Status)) && (agents == nil || slices.Contains(agents, t.To) || slices.Contains(agents, t.From)) {
+		if (finished || taskOpen(t.Status)) && (agents == nil || has(t.To, t.Instance) || has(t.From, 0)) {
 			out = append(out, t)
 		}
 	}
@@ -141,7 +165,7 @@ func (o orchAdmin) activity(ctx context.Context, agents []string, limit int) ([]
 	lines, err := o.b.Log(ctx, 0, of)
 	out := []activityAt{}
 	for _, l := range slices.Backward(lines) {
-		if agents != nil && !slices.Contains(agents, l.Agent) {
+		if agents != nil && !slices.Contains(agents, l.Agent) && !slices.Contains(agents, config.FirstOf(l.Agent)) {
 			continue
 		}
 		if out = append(out, activityAt{At: l.At, Agent: l.Who, Task: l.Task, What: cut(l.What, 300)}); len(out) == limit {

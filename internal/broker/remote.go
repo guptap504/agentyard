@@ -97,6 +97,8 @@ type RemoteCard struct {
 	Trace            string
 	UpdatedAt        *time.Time
 	Peers            *RemotePeers // nil: its host's agentyard is older, and doesn't say
+	Awaits           int          // registry.Card.Awaits
+	Instances        int          // registry.Card.Instances
 }
 
 // RemotePeers is whom an agent may exchange tasks with by its own host's
@@ -156,7 +158,7 @@ func (b *Broker) remoteSubs() (out []*spec.Spec) {
 				continue
 			}
 			x, c := s.Told(sub), cards[name]
-			x.Harness, x.Model, x.Description = c.Harness, c.Model, c.Description
+			x.Harness, x.Model, x.Description, x.Instances = c.Harness, c.Model, c.Description, c.Instances
 			out = append(out, x)
 		}
 	}
@@ -175,7 +177,7 @@ func (b *Broker) peersOf(addr string) []string {
 	for _, p := range peers {
 		out = append(out, p)
 		for _, s := range subs {
-			if a := s.Address(); config.MainOf(a) == p {
+			if a := s.Address(); config.MainOf(a) == p && config.FirstOf(a) == a {
 				out = append(out, a)
 			}
 		}
@@ -281,7 +283,7 @@ func (b *Broker) remoteNudgeLocked() {
 func (b *Broker) sendRemote(t *Task, s *spec.Spec) error {
 	b.mu.Lock()
 	rs := b.rs
-	rt := RemoteTask{ID: t.ID, From: t.From, To: config.Address{Name: s.Name, Sub: s.Sub}.String(), Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
+	rt := RemoteTask{ID: t.ID, From: config.FirstOf(t.From), To: config.Address{Name: s.Name, Sub: s.Sub}.String(), Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
 	b.mu.Unlock()
 	var err error
 	if rs == nil {
@@ -740,7 +742,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 		}
 		rc := RemoteCard{Name: c.Address, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
 			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
-			Peers: peersFor(m, c.Address, host, all)}
+			Peers: peersFor(m, c.Address, host, all), Awaits: c.Awaits, Instances: c.Instances}
 		if c.Description != nil {
 			rc.Description = *c.Description
 		}
@@ -796,9 +798,9 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 				l.Allows = &registry.Allows{From: []string{}, To: []string{}, ToUnknown: true}
 			}
 			if c, ok := b.rs.cards[s.Host][name]; ok {
-				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
+				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits,
 					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
-						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}}
+						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession, Instances: c.Instances}}
 				if l.Inbox == nil {
 					l.Inbox = &registry.Inbox{}
 				}
@@ -815,7 +817,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 			// Down: keep what was last heard, as unknown.
 			if c, ok := b.rs.cards[s.Host][name]; ok {
 				l.Remote = &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
-					Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession}
+					Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession, Instances: c.Instances}
 			}
 		}
 		old, seen := b.live[addr]

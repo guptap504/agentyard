@@ -108,7 +108,7 @@ func (sh *Shell) agentHeader(main string) {
 			app.StateDot(8, st)
 			a.KindIcon(addr)
 			ui.Text(name).Role(ui.RoleHeading).Style(kit.One, s.FontSize(14), s.FontWeight(s.Semibold))
-			app.StateText(st).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
+			app.StateText(st, app.OfAgent(a, addr, func(x *core.Agent) string { return app.StateWords(*x) })).Style(kit.One, s.NoShrink(false), s.FontSize(12)).TooltipTruncated()
 			a.Folderless(addr)
 		})
 	})
@@ -343,7 +343,10 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui
 			return ""
 		}
 		if x := a.Agent(t.Sub); x != nil {
-			parts := []string{"a subagent of " + x.Parent, app.HarnessName(x.Harness), string(x.State)}
+			parts := []string{"a subagent of " + x.Parent, app.HarnessName(x.Harness), app.StateWords(*x)}
+			if x.InstanceOf != "" {
+				parts[0] = "one more of " + x.InstanceOf + ", for a task of its own"
+			}
 			if x.Attention != "" {
 				parts = append(parts, x.Attention)
 			}

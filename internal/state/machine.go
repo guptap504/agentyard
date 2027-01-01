@@ -62,6 +62,9 @@ const (
 	// stopped: nobody stopped it; its harness ended, was quit in its window or
 	// was killed.
 	ReasonEnded Reason = "ended"
+	// waiting: its turn is over, and its subagents work on what it gave them:
+	// their replies start its next one (registry.Live.Awaits says how many).
+	ReasonSubagents Reason = "subagents"
 	// unknown, for an agent on another host (§7): the link to its host is
 	// down, or up but that host doesn't share the agent with this one.
 	ReasonLinkDown  Reason = "link_down"

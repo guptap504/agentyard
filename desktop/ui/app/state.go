@@ -214,9 +214,13 @@ func (a *App) took(s core.Snapshot) {
 		return
 	}
 	x := s.Agent(v.Agent)
-	if main := MainOf(v.Agent); x == nil && main != v.Agent && s.Agent(main) != nil { // a subagent was: its agent
-		a.ShowAgent(main)
-		return
+	if x == nil && v.Agent != "" { // an instance has stopped: the subagent; or a subagent was: its agent
+		for _, to := range []string{FirstOf(v.Agent), MainOf(v.Agent)} {
+			if to != v.Agent && s.Agent(to) != nil {
+				a.ShowAgent(to)
+				return
+			}
+		}
 	}
 	if x == nil {
 		a.View.Set(View{Kind: Home})
@@ -380,7 +384,7 @@ func Listed(s core.Snapshot) []core.Agent {
 // Rows are the agents that show in the sidebar: a folded agent's subagents
 // don't, but for the one on screen.
 func (a *App) Rows() []core.Agent {
-	folded, here := a.Folded.Peek(), a.View.Peek().Agent
+	folded, here := a.Folded.Peek(), FirstOf(a.View.Peek().Agent)
 	return slices.DeleteFunc(Listed(a.Snap.Peek()), func(x core.Agent) bool { return folded[x.Parent] && x.Parent != "" && x.Address != here })
 }
 
@@ -914,9 +918,10 @@ func Waiting(c registry.Card) (n int, asks bool) {
 	return 0, false
 }
 
-// NeedYou are the agents that need the user, in the sidebar's order.
+// NeedYou are the agents that need the user, in the sidebar's order, and the
+// instances of subagents that do.
 func NeedYou(s core.Snapshot) []core.Agent {
-	return slices.DeleteFunc(Listed(s), func(x core.Agent) bool { return x.Attention == "" })
+	return slices.DeleteFunc(slices.Clone(s.Agents), func(x core.Agent) bool { return x.Attention == "" || x.Kind == "worker" })
 }
 
 // CanEdit says whether an agent has a folder for the editor: a project's,
@@ -933,14 +938,14 @@ type Group struct {
 
 // Groups are the agents by machine: this one first, linked ones by name,
 // also those with no agents. Workers are left out: they live in their
-// project's session.
+// project's session; and so are a subagent's further instances.
 func Groups(s core.Snapshot) []Group {
 	by := map[string][]core.Agent{"": nil}
 	for _, l := range s.Links {
 		by[l.Host] = nil
 	}
 	for _, x := range s.Agents {
-		if x.Kind != "worker" {
+		if x.Kind != "worker" && x.InstanceOf == "" {
 			by[Host(x.Card)] = append(by[Host(x.Card)], x)
 		}
 	}

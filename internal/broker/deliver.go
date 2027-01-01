@@ -130,11 +130,11 @@ func (b *Broker) replyDelivery(t *Task) *delivery {
 				body.WriteString("\nartifacts: " + s)
 			}
 		}
-		fmt.Fprintf(&body, "\n(agentyard: this is %s's reply to your task %s. Continue your work with it.)", t.To, t.ID)
+		fmt.Fprintf(&body, "\n(agentyard: this is %s's reply to your task %s. Continue your work with it.)", config.FirstOf(t.To), t.ID)
 	default:
-		fmt.Fprintf(&body, "(agentyard: your task %s for %s %s: %s)", t.ID, t.To, t.Status, t.Error)
+		fmt.Fprintf(&body, "(agentyard: your task %s for %s %s: %s)", t.ID, config.FirstOf(t.To), t.Status, t.Error)
 	}
-	return b.newDelivery(kindReply, t.To, t, body.String())
+	return b.newDelivery(kindReply, config.FirstOf(t.To), t, body.String())
 }
 
 // tidyArtifacts drops what an agent writes for nothing ("none", "n/a"),
@@ -239,9 +239,16 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		return b.dispatchOnce(a)
 	}
 	now := b.clk.Now()
+	if b.shares(a) {
+		b.shareOut(a, now)
+	}
 	var d *delivery
-	if a.inflight == nil && !a.spawning && len(a.queue) > 0 {
+	if a.inflight == nil && !a.spawning && len(a.queue) > 0 && !(b.shares(a) && a.queue[0].shared()) {
 		d = a.queue[0]
+	}
+	if a.renew && a.block.ID != "" || b.renews(a, d, now) {
+		b.mu.Unlock()
+		return false // it comes back once its harness has ended
 	}
 	st, why := a.m.State(now), a.m.Reason(now)
 	mayStart := b.mayStart(a, now) // no failed start holds it back (startfail.go)
@@ -346,6 +353,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 	case actSend:
 		a.queue = a.queue[1:]
 		a.inflight = d
+		a.used, d.here = true, true
 		d.attempts++
 		d.sentAt, d.launch, d.behind = now, false, st != state.Idle && st != state.Waiting
 		a.unsent = false // what you'd left there went with it

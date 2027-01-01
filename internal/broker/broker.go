@@ -200,6 +200,9 @@ type Config struct {
 	// agentyard_* tools (admin.go). nil: only agentyard_status, _pause
 	// and _resume work.
 	Admin Admin
+	// LowMemory says whether this computer is short of memory for one more
+	// subagent (subroom.go). nil: never.
+	LowMemory func() bool
 	// Reload takes up mesh.yaml as it is now, after Admin changed it. nil:
 	// whoever runs the broker calls SetMesh.
 	Reload func()
@@ -698,7 +701,13 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if a.menu && st == state.Blocked && why == state.ReasonNone && in.Total() == 0 {
 		st = state.Idle // in a menu of yours, which is no news until a task waits for it to close
 	}
-	l := registry.Live{State: st, StateReason: why, Inbox: in, StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped}
+	awaits := 0
+	if st == state.Idle && why == state.ReasonNone {
+		if awaits = b.awaits(a); awaits > 0 {
+			st, why = state.Waiting, state.ReasonSubagents // theirs to go on with, and then its own
+		}
+	}
+	l := registry.Live{State: st, StateReason: why, Inbox: in, StartError: startErr, OwnLogin: a.ownLogin && st != state.Stopped, Awaits: awaits}
 	if st != state.Stopped {
 		l.SignIn, l.LoginEnded = a.signIn, a.loginEnded
 	}
@@ -724,7 +733,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && a.Update == b.Update && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.Awaits == b.Awaits && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && a.Update == b.Update && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

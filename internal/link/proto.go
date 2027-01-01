@@ -177,6 +177,10 @@ type Card struct {
 	// Subs are its subagents' cards (Name: "web/review"), in here so that an
 	// older agentyard doesn't take them for agents of their own.
 	Subs []Card `json:"subs,omitempty"`
+	// Awaits and Instances: registry.Card's. An instance's own card has the
+	// Name "web/review#2", which an older agentyard leaves out.
+	Awaits    int `json:"awaits,omitempty"`
+	Instances int `json:"instances,omitempty"`
 }
 
 // CardPeers is whom an agent may exchange tasks with, by its own host's

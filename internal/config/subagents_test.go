@@ -74,6 +74,70 @@ func TestSubagents(t *testing.T) {
 	}
 }
 
+// A subagent with instances is one for links and peers, and each of them has an
+// address of its own.
+func TestInstances(t *testing.T) {
+	m, err := ParseMesh("mesh.yaml", []byte("version: 1\nprojects:\n  web:\n    path: ~/web\n    subagents:\n      report: { instances: 3 }\n      one: { instances: 1 }\n"), "/home/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.SubagentsOf("web")
+	if !slices.Equal(s[0].Names(), []string{"report", "report#2", "report#3"}) || !slices.Equal(s[1].Names(), []string{"one"}) || s[0].Fields().Instances != 3 {
+		t.Errorf("%q %q", s[0].Names(), s[1].Names())
+	}
+	for addr, ok := range map[string]bool{"web/report": true, "web/report#3": true, "web/report#4": false, "web/one#2": false} {
+		if got := m.CheckAgent(addr) == nil; got != ok {
+			t.Errorf("%s: %v", addr, got)
+		}
+	}
+	for _, at := range []string{"web/report", "web/report#2"} {
+		if got := m.PeersOf(at); !slices.Equal(got, []string{"web", "web/one"}) {
+			t.Errorf("PeersOf(%s) = %v", at, got)
+		}
+	}
+	if m.MayMessage("web/report#2", "web/report") || !m.MayMessage("web/report#2", "web") {
+		t.Error("MayMessage")
+	}
+	for addr, want := range map[string]struct {
+		first string
+		n     int
+	}{"web/report#2": {"web/report", 2}, "web/report#16@orb": {"web/report@orb", 16}, "web/report@orb": {"web/report@orb", 1}, "web": {"web", 1}, "web#t-3": {"web#t-3", 1}} {
+		if FirstOf(addr) != want.first || Instance(addr) != want.n {
+			t.Errorf("%s: %s %d", addr, FirstOf(addr), Instance(addr))
+		}
+	}
+	if MainOf("web/report#2@orb") != "web@orb" {
+		t.Error("MainOf")
+	}
+	for _, bad := range []string{"web/report#1", "web/report#0", "web/report#02", "web/report#17", "web/report#", "web/report#x", "web/report#2#3", "web#2/report", "web/#2"} {
+		if a, err := ParseAddress(bad); err == nil {
+			t.Errorf("%s parsed as %+v", bad, a)
+		}
+	}
+
+	path := filepath.Join(t.TempDir(), "mesh.yaml")
+	if err := os.WriteFile(path, []byte("version: 1\nprojects:\n  web: { path: ~/web }\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set := func(addr string, n int) error {
+		return SetSubagent(path, "/home/me", addr, SubagentUpdate{Instances: &n})
+	}
+	for _, c := range []struct{ n, want int }{{4, 4}, {1, 0}, {16, 16}, {0, 0}} {
+		if err := set("web/report", c.n); err != nil {
+			t.Fatal(err)
+		}
+		m, err := LoadMesh(path, "/home/me")
+		if err != nil || m.SubagentsOf("web")[0].Instances != c.want {
+			t.Errorf("%d: %+v %v", c.n, m.SubagentsOf("web")[0], err)
+		}
+	}
+	for addr, n := range map[string]int{"web/report": 17, "web/other": -1, "web/report#2": 2} {
+		if err := set(addr, n); err == nil {
+			t.Errorf("%s: %d was saved", addr, n)
+		}
+	}
+}
+
 func TestSubagentAddress(t *testing.T) {
 	for _, s := range []string{"web/review", "web/review@orb", "web@orb", "web"} {
 		a, err := ParseAddress(s)
@@ -101,6 +165,8 @@ func TestSubagentsRefused(t *testing.T) {
 	for _, c := range []struct{ with, want string }{
 		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { egress: [a.com] }\n", "a subagent shares its agent's egress"},
 		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { permissions: skip }\n", "a subagent shares its agent's permissions"},
+		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { instances: 17 }\n", "more than the 16"},
+		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { instances: 0 }\n", "instances"},
 		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { harnes: codex }\n", `did you mean "harness"`},
 		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      Review: {}\n", "not a valid name"},
 		{"projects:\n  web:\n    path: ~/web\n    subagents:\n      review: { harness: nope }\n", "not a harness"},

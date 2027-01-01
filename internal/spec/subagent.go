@@ -21,13 +21,10 @@ import (
 // that its sandbox has them with no mount of their own.
 const SubsDir = "subs"
 
-// A subagent is there for what it's sent, and continues its conversation at
-// the next message, so it needn't take memory meanwhile: these are
-// subagent_idle_timeout and max_running_subagents where nothing sets them.
-const (
-	SubIdle = 5 * time.Minute
-	SubsUp  = 3
-)
+// SubIdle is subagent_idle_timeout where nothing sets it: a subagent is there
+// for what it's sent, and continues its conversation at the next message, so
+// it needn't take memory meanwhile.
+const SubIdle = 5 * time.Minute
 
 // ForSub is the spec of s's subagent c.
 func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
@@ -63,7 +60,39 @@ func (s *Spec) ForSub(m *config.Mesh, c *config.Subagent) *Spec {
 	own("model", c.Overrides.Model, &x.Model)
 	x.IdleTimeout, x.Sources["idle_timeout"] = s.SubIdle, s.Sources["subagent_idle_timeout"]
 	x.Peers = orEmpty(m.PeersOf(x.Address()))
+	if c.Instances > 1 { // each task begins a new conversation
+		x.Instances, x.Session, x.Sources["session"] = c.Instances, "fresh", FromMesh
+	}
 	return &x
+}
+
+// forSubs are the specs of s's subagent c: its own, and its further
+// instances', which differ from it by name alone.
+func (s *Spec) forSubs(m *config.Mesh, c *config.Subagent) []*Spec {
+	first := s.ForSub(m, c)
+	out := []*Spec{first}
+	for _, name := range c.Names()[1:] {
+		x := *first
+		x.Sub, x.Instances = name, 0
+		x.Sources, x.EntrySources = maps.Clone(first.Sources), maps.Clone(first.EntrySources)
+		x.Warnings = []string{}
+		out = append(out, &x)
+	}
+	return out
+}
+
+// subDir is the folder a subagent's state is in, in SubsDir: its name, or
+// review.2 for review#2, as "#" means something in URLs and shells.
+func subDir(name string) string { return strings.Replace(name, "#", ".", 1) }
+
+// SubDirs are the state dirs, in the agentyard home dir, of the subagent at
+// addr with those of every instance it may have had.
+func SubDirs(dir, agent, sub string) []string {
+	out := []string{(&Spec{Name: agent, Sub: sub}).StateDir(dir)}
+	for n := 2; n <= config.MaxInstances; n++ {
+		out = append(out, (&Spec{Name: agent, Sub: fmt.Sprintf("%s#%d", sub, n)}).StateDir(dir))
+	}
+	return out
 }
 
 // Told is the spec of another machine's agent s's subagent name, whose own
@@ -100,7 +129,7 @@ func (s *Spec) SandboxState(dir string) string { return s.Whole().StateDir(dir) 
 // guestState is where the agent sees its own state dir in its sandbox.
 func (s *Spec) guestState() string {
 	if s.Sub != "" {
-		return "/state/" + SubsDir + "/" + s.Sub
+		return "/state/" + SubsDir + "/" + subDir(s.Sub)
 	}
 	return "/state"
 }
@@ -143,6 +172,9 @@ func (s *Spec) subNeeds(env Env, iso, sandbox string, p *Plan) needs {
 		return n
 	}
 	for _, x := range s.Subs {
+		if config.Instance(x.Address()) > 1 {
+			continue // as the first's
+		}
 		a, err := x.Adapter()
 		if err != nil || !runs(x, iso) {
 			continue

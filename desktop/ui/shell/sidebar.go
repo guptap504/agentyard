@@ -212,18 +212,22 @@ func (sh *Shell) crew(addr string) {
 			return nil
 		}
 		if folded() {
-			return append([]core.Agent{*x}, app.SubsOf(a.Snap.Get(), addr)...)
+			all := []core.Agent{*x}
+			for _, y := range app.SubsOf(a.Snap.Get(), addr) {
+				all = append(append(all, y), app.InstancesOf(a.Snap.Get(), y.Address)...)
+			}
+			return all
 		}
 		return []core.Agent{*x}
 	}, func() int { return len(subs()) }, folded)
 	ui.Show(func() bool { return len(subs()) > 0 }, func() {
 		ui.Column().Role(ui.RoleGroup).Label("Subagents of "+addr).Style(kit.Wide, s.PaddingLeft(16)).Children(func() {
 			ui.For(func() []string { // the one on screen shows all the same
-				return slices.DeleteFunc(subs(), func(x string) bool { return folded() && a.View.Get().Agent != x })
+				return slices.DeleteFunc(subs(), func(x string) bool { return folded() && app.FirstOf(a.View.Get().Agent) != x })
 			}, func(x string) string { return x }, func(x string) {
 				sh.agent(x, func() []core.Agent {
 					if y := a.Agent(x); y != nil {
-						return []core.Agent{*y}
+						return append([]core.Agent{*y}, app.InstancesOf(a.Snap.Get(), x)...)
 					}
 					return nil
 				}, nil, nil)
@@ -232,8 +236,8 @@ func (sh *Shell) crew(addr string) {
 	})
 }
 
-// agent is an agent's row, which stands for those of stands: the agent, and
-// its subagents while they're folded away. subs is how many it has, and folded
+// agent is an agent's row, which stands for those of stands: the agent, its
+// instances, and its subagents while they're folded away. subs is how many it has, and folded
 // whether they are; nil for one that has none of its own.
 func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int, folded func() bool) {
 	a := sh.a
@@ -243,18 +247,36 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 		}
 		return ""
 	}
+	words := func() string {
+		x := app.Foremost(stands())
+		if x == nil {
+			return ""
+		}
+		tone := app.ToneOf(x.State)
+		if y := a.Agent(app.FirstOf(x.Address)); y != nil && y.Instances > 1 && y.InstancesWorking > 0 && (tone == app.ToneWorking || tone == app.ToneStarting) && (folded == nil || !folded()) {
+			return strconv.Itoa(y.InstancesWorking) + " of " + strconv.Itoa(y.Instances) + " working"
+		}
+		if x.Awaits > 0 && x.State == state.Waiting {
+			return "waiting for " + strconv.Itoa(x.Awaits) // its subagents are under it, and the tooltip says it in full
+		}
+		return string(x.State)
+	}
 	any := func(is func(x core.Agent) bool) func() bool {
 		return func() bool { return slices.ContainsFunc(stands(), is) }
 	}
+	here := func() bool {
+		v := a.View.Get()
+		return v.Kind == app.Agent && app.FirstOf(v.Agent) == addr
+	}
 	row := ui.ButtonBase().Label(app.OfAgent(a, addr, func(x *core.Agent) string { return strings.TrimSuffix(x.Address, "@"+app.Host(x.Card)) })).
-		Description(func() string { return string(st()) }).
+		Description(words).
 		Style(menuItem, s.Justify(s.Start), s.Dynamic(func() s.Attr {
-			if a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) {
+			if here() {
 				return s.Of(s.Background(kit.SidebarAccent), s.FontWeight(s.Medium))
 			}
 			return s.Attr{}
 		})).OnClick(func() {
-		a.ShowAgent(addr)
+		a.ShowSub(addr)
 		kit.NextFrame(func() { a.ToView() }) // once; also when it's on screen already: what's typed next is for it
 	}).ContextMenu(kit.Menu(func() []kit.MenuItem { return a.AgentMenu(addr) })).Children(func() {
 		app.StateDot(8, st)
@@ -279,7 +301,7 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 				kit.Count(strconv.Itoa(i.n), i.asks).Tooltip(kit.Plural(i.n, "message") + " waiting")
 			}
 		})
-		app.StateText(st).Style(s.FontSize(11), s.FontWeight(s.Regular))
+		app.StateText(st, words).Style(s.FontSize(11), s.FontWeight(s.Regular))
 		if subs == nil {
 			return
 		}
@@ -305,7 +327,7 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 			return ""
 		}
 		if y := app.Foremost(stands()); y.Address != addr { // the state is a folded subagent's
-			return y.Address + ": " + cmp.Or(y.Attention, app.Trouble(*y), string(y.State))
+			return y.Address + ": " + cmp.Or(y.Attention, app.Trouble(*y), app.StateWords(*y))
 		}
 		switch {
 		case x.Attention != "":
@@ -317,13 +339,16 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 		if x.Path != nil {
 			at = *x.Path
 		}
+		if x.Awaits > 0 && x.State == state.Waiting {
+			at = "Waiting for " + kit.Plural(x.Awaits, "subagent") + "\n" + at
+		}
 		if about := app.About(a.Snap.Get(), *x); about != "" {
 			return about + "\n" + at
 		}
 		return at
 	})
 	// ⌘↓, the launcher and a notification may show one that's out of sight.
-	ui.Watch(func() bool { return a.View.Get() == (app.View{Kind: app.Agent, Agent: addr}) }, func(on, _ bool) {
+	ui.Watch(here, func(on, _ bool) {
 		if on {
 			kit.NextFrame(func() { // once: the list scrolls away from it too
 				if row.Valid() {

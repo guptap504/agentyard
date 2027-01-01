@@ -92,16 +92,20 @@ type Spec struct {
 	// for any other lifecycle.
 	Ephemeral *config.Ephemeral `json:"ephemeral,omitempty"`
 	// Sub is a subagent's own name, and Main the spec of the agent it's in
-	// (subagent.go); "" and nil otherwise. Subs are the agent's subagents.
+	// (subagent.go); "" and nil otherwise. Subs are the agent's subagents, each
+	// followed by its further instances (review, review#2), and Instances how
+	// many a subagent has, if more than one.
 	Sub  string  `json:"sub,omitempty"`
 	Main *Spec   `json:"-"`
 	Subs []*Spec `json:"-"`
+
+	Instances int `json:"instances,omitempty"`
 	// Task is the task a worker spec was made for (ForTask); "" otherwise.
 	Task        string   `json:"task,omitempty"`
 	IdleTimeout Duration `json:"idle_timeout"`
 	// SubIdle is how long a subagent of it is idle before it's stopped (its
 	// own IdleTimeout), and SubsUp how many of them messages have running at
-	// once.
+	// once (0: as many as have work).
 	SubIdle Duration `json:"subagent_idle_timeout"`
 	SubsUp  int      `json:"max_running_subagents"`
 	Check   string   `json:"check,omitempty"` // the command that says if the project works
@@ -234,7 +238,7 @@ func (s *Spec) StateDir(dir string) string {
 		return WorkerStateDir(dir, s.Name, s.Task)
 	}
 	if s.Sub != "" {
-		return filepath.Join(dir, "state", s.Name, SubsDir, s.Sub)
+		return filepath.Join(dir, "state", s.Name, SubsDir, subDir(s.Sub))
 	}
 	return filepath.Join(dir, "state", s.Name)
 }
@@ -309,7 +313,7 @@ func Builtin() config.Layer {
 		Lifecycle:           set("on-demand"),
 		IdleTimeout:         config.Opt[time.Duration]{Set: true},
 		SubagentIdleTimeout: config.Opt[time.Duration]{V: SubIdle, Set: true},
-		MaxRunningSubagents: config.Opt[int]{V: SubsUp, Set: true},
+		MaxRunningSubagents: config.Opt[int]{Set: true}, // no limit
 		Inbound:             set("auto"),
 		ApprovalRequired:    config.Opt[bool]{Set: true},
 		Auth:                config.Opt[config.Auth]{V: config.Auth{}, Set: true},
@@ -632,7 +636,7 @@ func resolve(m *config.Mesh, nameOrAddr string, hold *held, useRepo bool) (*Spec
 	}
 	if a.Host == "" {
 		for _, c := range m.SubagentsOf(a.Name) {
-			s.Subs = append(s.Subs, s.ForSub(m, c))
+			s.Subs = append(s.Subs, s.forSubs(m, c)...)
 		}
 		if why := s.NoSubagents(); why != "" && len(s.Subs) > 0 {
 			s.Warnings = append(s.Warnings, "its subagents can't start: "+why)

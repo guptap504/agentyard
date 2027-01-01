@@ -201,16 +201,17 @@ func (b *Broker) giveBack(a *agent) {
 	b.kick(first)
 }
 
-// awaits is how many of the tasks a gave to its subagents (or a subagent to
-// the others it's with) are still open. Callers hold mu.
+// awaits is how many of its subagents (or for a subagent, of the others it's
+// with) have a task of a's that's still open, each instance at work counting,
+// and not how many tasks: several may wait at one. Callers hold mu.
 func (b *Broker) awaits(a *agent) int {
-	n := 0
+	on := map[string]bool{}
 	for _, t := range b.tasks {
 		if t.From == a.addr && t.open() && config.MainOf(t.To) == config.MainOf(a.addr) {
-			n++
+			on[t.To] = true
 		}
 	}
-	return n
+	return len(on)
 }
 
 // upInstances are the further instances of the subagent a that run or have

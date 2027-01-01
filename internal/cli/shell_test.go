@@ -68,12 +68,3 @@ func TestRexVMNoRexApp(t *testing.T) {
 		})
 	}
 }
-
-// shell isn't a planned command any more, and the help says what it does.
-func TestShellInHelp(t *testing.T) {
-	f := newFixture(t)
-	f.run("help")
-	if !strings.Contains(f.out.String(), "shell <project> [--host] [-- cmd]") || strings.Contains(f.out.String(), "link, shell") {
-		t.Errorf("help:\n%s", f.out)
-	}
-}

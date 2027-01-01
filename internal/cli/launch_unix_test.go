@@ -15,16 +15,16 @@ import (
 
 // A harness's launch: the login shell's environment (its startup files
 // and prompt hook, in the folder), then agentyard's variables and env
-// file over it, and the report for Activity. Runs agentyard itself, built
-// once, as the daemon's command line would.
+// file over it, and the report for Activity. Runs agentyard itself, as
+// the daemon's command line would.
 func TestLaunchLoginEnv(t *testing.T) {
 	bash, err := exec.LookPath("bash")
 	if err != nil {
 		t.Skip("no bash")
 	}
-	bin := filepath.Join(t.TempDir(), "agentyard")
-	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/agentyard").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	bin, err := os.Executable() // see TestMain
+	if err != nil {
+		t.Fatal(err)
 	}
 	home := t.TempDir()
 	os.WriteFile(filepath.Join(home, ".bash_profile"), []byte(strings.Join([]string{
@@ -42,7 +42,7 @@ func TestLaunchLoginEnv(t *testing.T) {
 
 	cmd := exec.Command(bin, "guest", "launch", "--cd", dir, "--login-env", "--report", report, "--env-file", envFile,
 		"--env", "AGENTYARD_AGENT=a", "--", "sh", "-c", `printf '%s|%s|%s|%s|%s|%s' "$FROM_RC" "$HOOKED" "$AGENTYARD_AGENT" "$HTTPS_PROXY" "${ANTHROPIC_API_KEY-unset}" "$PWD" > "$1"`, "sh", out)
-	cmd.Env = []string{"HOME=" + home, "SHELL=" + bash, "PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"AGENTYARD_TEST_WINDOW=1", "HOME=" + home, "SHELL=" + bash, "PATH=" + os.Getenv("PATH")}
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("launch: %v\n%s", err, b)
 	}
@@ -66,7 +66,7 @@ func TestLaunchLoginEnv(t *testing.T) {
 	// A shell that can't be read: the launch goes on with the plain
 	// environment, and the report says why.
 	cmd = exec.Command(cmd.Path, cmd.Args[1:]...)
-	cmd.Env = []string{"HOME=" + home, "SHELL=/bin/nonexistent-nu", "PATH=" + os.Getenv("PATH")}
+	cmd.Env = []string{"AGENTYARD_TEST_WINDOW=1", "HOME=" + home, "SHELL=/bin/nonexistent-nu", "PATH=" + os.Getenv("PATH")}
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("launch: %v\n%s", err, b)
 	}

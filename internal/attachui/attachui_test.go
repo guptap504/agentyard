@@ -11,9 +11,6 @@ import (
 	"github.com/guptap504/agentyard/internal/ui"
 )
 
-//go:fix inline
-func strp(s string) *string { return new(s) }
-
 // cards: backend running (a task held for approval), frontend stopped,
 // docs working.
 func cards() []registry.Card {

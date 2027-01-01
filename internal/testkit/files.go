@@ -3,7 +3,6 @@ package testkit
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,20 +12,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/sys"
 )
-
-// ReadJSON reads the JSON object in the file at path.
-func ReadJSON(t testing.TB, path string) map[string]any {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var v map[string]any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatalf("%s: %v", path, err)
-	}
-	return v
-}
 
 // CopyProgram copies the file at from to to, which can then be run.
 func CopyProgram(t testing.TB, from, to string) {

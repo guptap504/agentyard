@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -62,9 +63,9 @@ func daemonSays(t *testing.T, commands string, old bool) string {
 // agentyard's own variables, and starts whatever they do; a tab's command
 // has them too. Runs agentyard itself, as the daemon's command lines would.
 func TestStartCommandsRun(t *testing.T) {
-	bin := filepath.Join(t.TempDir(), "agentyard")
-	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/agentyard").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	bin, err := os.Executable() // see TestMain
+	if err != nil {
+		t.Fatal(err)
 	}
 	home := t.TempDir()
 	dir := filepath.Join(home, "my project")
@@ -78,7 +79,6 @@ func TestStartCommandsRun(t *testing.T) {
 	os.WriteFile(filepath.Join(tools, "fakeharness"), []byte("#!/bin/sh\nprintf '%s|%s|%s|%s|%s' \"$FROM_RC\" \"$A\" \"$VIRTUAL_ENV\" \"$HTTPS_PROXY\" \"$AGENTYARD_AGENT\"\n"), 0o700)
 	envFile := filepath.Join(home, "env")
 	os.WriteFile(envFile, []byte("HTTPS_PROXY='http://swap/'\n"), 0o600)
-	report := filepath.Join(home, "report.json")
 	real, _ := filepath.EvalSymlinks(dir)
 
 	for name, c := range map[string]struct {
@@ -97,13 +97,15 @@ func TestStartCommandsRun(t *testing.T) {
 		"no daemon":  {gone: true, want: "yes|||http://swap/|a", problem: "didn't say what they are"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel() // two wait their 3 seconds for a daemon
+			report := filepath.Join(t.TempDir(), "report.json")
 			sock := daemonSays(t, c.start, c.old)
 			if c.gone {
 				sock += ".none"
 			}
 			cmd := exec.Command(bin, "guest", "launch", "--start", "--cd", dir, "--login-env", "--report", report, "--env-file", envFile,
 				"--env", "AGENTYARD_SOCK="+sock, "--env", "AGENTYARD_AGENT=a", "--", "fakeharness")
-			cmd.Env = []string{"HOME=" + home, "SHELL=/bin/bash", "PATH=" + tools + ":/usr/bin:/bin"}
+			cmd.Env = []string{"AGENTYARD_TEST_WINDOW=1", "HOME=" + home, "SHELL=/bin/bash", "PATH=" + tools + ":/usr/bin:/bin"}
 			var stderr strings.Builder
 			cmd.Stderr = &stderr
 			out, err := cmd.Output()
@@ -129,10 +131,10 @@ func TestStartCommandsRun(t *testing.T) {
 	}
 
 	// A tab's command, with the account's own shell: words any of them has.
-	tab := func(sock string, argv ...string) string {
+	tab := func(t *testing.T, sock string, argv ...string) string {
 		t.Helper()
 		cmd := exec.Command(bin, append([]string{"guest", "shell", "--sock", sock, "--cd", dir, "--note", "a note", "--"}, argv...)...)
-		cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "XDG_CONFIG_HOME=" + home, "XDG_DATA_HOME=" + home, "XDG_CACHE_HOME=" + home}
+		cmd.Env = []string{"AGENTYARD_TEST_WINDOW=1", "HOME=" + home, "PATH=/usr/bin:/bin", "XDG_CONFIG_HOME=" + home, "XDG_DATA_HOME=" + home, "XDG_CACHE_HOME=" + home}
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%v\n%s", err, out)
@@ -140,12 +142,15 @@ func TestStartCommandsRun(t *testing.T) {
 		return string(out)
 	}
 	script := `printf '<%s|%s|%s>' "$A" "$1" "$PWD"`
-	if out := tab(daemonSays(t, "export A='x y'\n", false), "sh", "-c", script, "sh", "it's $HOME"); !strings.Contains(out, "a note") || !strings.Contains(out, "<x y|it's $HOME|"+real+">") {
+	if out := tab(t, daemonSays(t, "export A='x y'\n", false), "sh", "-c", script, "sh", "it's $HOME"); !strings.Contains(out, "a note") || !strings.Contains(out, "<x y|it's $HOME|"+real+">") {
 		t.Errorf("a tab: %s", out)
 	}
 	for _, old := range []bool{true, false} {
-		if out := tab(daemonSays(t, "", old), "sh", "-c", script, "sh", "b"); !strings.Contains(out, "<|b|"+real+">") || old != strings.Contains(out, "without this agent's start commands") {
-			t.Errorf("a tab without (old daemon: %v): %s", old, out)
-		}
+		t.Run(fmt.Sprintf("tab, old daemon %v", old), func(t *testing.T) {
+			t.Parallel()
+			if out := tab(t, daemonSays(t, "", old), "sh", "-c", script, "sh", "b"); !strings.Contains(out, "<|b|"+real+">") || old != strings.Contains(out, "without this agent's start commands") {
+				t.Errorf("%s", out)
+			}
+		})
 	}
 }

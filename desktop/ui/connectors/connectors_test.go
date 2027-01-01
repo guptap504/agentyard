@@ -106,6 +106,17 @@ func TestGoogle(t *testing.T) {
 	})
 }
 
+// tab shows one of the page's tabs.
+func tab(r *uitest.Rig, label string) {
+	r.T.Helper()
+	x, ok := r.AccessByRole(ui.RoleTab, label)
+	if !ok {
+		r.T.Fatalf("there's no tab %s", label)
+	}
+	r.ClickAt(x.Bounds.Center())
+	r.Settle()
+}
+
 // click scrolls to a button or a field first, and clicks it.
 func click(r *uitest.Rig, label string) {
 	r.T.Helper()
@@ -118,6 +129,7 @@ tool { name = "now", access = "read", posts = true, about = "The weather now", r
 
 func TestAddAScript(t *testing.T) {
 	r := open(t)
+	tab(r, "On this computer")
 	r.Sys.Files = []string{write(t, "bad.lua", `connector {`)}
 	click(r, "Add a script…")
 	r.Until("why not", func() bool { return strings.Contains(strings.Join(r.Texts(), " "), "connector:1") })
@@ -141,6 +153,8 @@ func TestAddAScript(t *testing.T) {
 	r.Click("Add")
 	r.Until("it's there", func() bool { return r.HasText("What it's like outside") })
 	r.Called("AddPlugin weather Weather")
+	r.Hasnt("Edit Weather") // it's among the connectors, open
+	tab(r, "On this computer")
 	r.Sys.Answer = func(native.Question) int { return 0 }
 	click(r, "Remove the plugin Weather")
 	r.Until("it's gone", func() bool { return !r.HasText("What it's like outside") })
@@ -150,6 +164,7 @@ func TestAddAScript(t *testing.T) {
 // edit opens one in the editor, with the keyboard in its text.
 func edit(r *uitest.Rig, title, name string) {
 	r.T.Helper()
+	tab(r, "On this computer")
 	click(r, "Edit "+title)
 	r.Until("the text", func() bool { return r.HasText("No mistakes found") && r.HasText(name+".lua") })
 	r.Settle()
@@ -283,22 +298,30 @@ func TestTry(t *testing.T) {
 
 func TestPlugins(t *testing.T) {
 	r := open(t)
+	r.Hasnt("Issues in the team's tracker")
+	tab(r, "Available")
 	r.Has("Issues in the team's tracker")
 	click(r, "Add Issue tracker")
 	r.Until("the review", func() bool { return r.HasText("It calls tracker.example.com.") })
 	r.Click("Add")
-	r.Until("it's there", func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Add another Issue tracker"); return ok })
+	r.Until("it's open, to sign in", func() bool { return r.HasText("Key") && !r.HasText("Add this plugin?") })
 	r.Called("AddPlugin tracker Issue tracker")
-	r.Has("Key") // it's open, to sign in
+	tab(r, "Available")
+	r.Has("All of them are on this computer.")
+	tab(r, "On this computer")
+	r.Has("Used by Issue tracker")
 
 	// A newer one waits for the user.
 	r.Daemon.Update(func(m *coretest.Mesh) {
 		m.Plugins = maps.Clone(m.Plugins)
 		m.Plugins["github"] = strings.Replace(m.Plugins["github"], "api.github.com", "api2.github.com", 1)
 	})
-	click(r, "Look for new ones")
+	click(r, "Look for updates")
 	r.Called("LookForPlugins")
 	r.Until("the update", func() bool { _, ok := r.AccessByRole(ui.RoleButton, "Update GitHub"); return ok })
+	tab(r, "Installed")
+	r.Has("there's an update") // the other tab's dot
+	tab(r, "On this computer")
 	r.Shots("connectors-update")
 	click(r, "Update GitHub")
 	r.Until("the review", func() bool { return r.HasText("It calls api2.github.com.") })
@@ -310,8 +333,12 @@ func TestPlugins(t *testing.T) {
 		m.Connectors, m.ConnectorTexts, m.PluginsError = nil, nil, "the list of plugins couldn't be got: example.com didn't answer in time"
 		m.PluginsNewer = map[string]bool{"tracker": true}
 	})
-	click(r, "Look for new ones")
-	r.Until("none", func() bool { return r.HasText("You have none yet. Add one from a plugin below, or an MCP server.") })
+	click(r, "Look for updates")
+	r.Until("none", func() bool { return r.HasText("There are none yet.") })
+	tab(r, "Installed")
+	r.Has("You have none yet. Add one that's available, or an MCP server.")
+	r.Shots("connectors-empty")
+	click(r, "See what's available")
 	r.Has("the list of plugins couldn't be got: example.com didn't answer in time", "Issues in the team's tracker", "Needs a newer agentyard")
 	if _, ok := r.AccessByRole(ui.RoleButton, "Add Issue tracker"); ok {
 		t.Error("one that needs a newer agentyard can be added")
@@ -355,7 +382,9 @@ func TestTwoAccounts(t *testing.T) {
 	r.Key(0, ui.KeyEnter)
 	r.Until("its name", func() bool { return r.HasText("Personal mail") && !r.HasText("Rename Gmail") })
 	r.Called("RenameConnector gmail Personal mail")
+	tab(r, "On this computer")
 	r.Has("Used by Personal mail")
+	tab(r, "Installed")
 
 	menu("Personal mail", "Add another Gmail…")
 	r.Has("Add a connector for Gmail")
@@ -368,7 +397,9 @@ func TestTwoAccounts(t *testing.T) {
 	r.Click("Add")
 	r.Until("it's open", func() bool { return r.HasText("Work mail") && r.HasText("Client secret") })
 	r.Called("MakeConnector gmail Work mail")
+	tab(r, "On this computer")
 	r.Has("Used by Personal mail and Work mail")
+	tab(r, "Installed")
 	r.Fill("Client ID", "id-2")
 	click(r, "Sign in")
 	r.Called("SignInConnector gmail-2 id-2")
@@ -404,12 +435,18 @@ func TestTwoAccounts(t *testing.T) {
 	menu("Personal mail", "Remove…")
 	r.Until("it's gone", func() bool { return !r.HasText("Personal mail") })
 	r.Called("RemoveConnector gmail")
-	r.Has("Work mail", "Used by Work mail")
+	r.Has("Work mail")
+	tab(r, "On this computer")
+	r.Has("Used by Work mail")
 	click(r, "Add another Gmail")
 	r.Click("Add") // Gmail is free again
-	r.Until("a second", func() bool { return r.HasText("Used by Work mail and Gmail") })
+	r.Until("a second", func() bool { return r.HasText("Work mail") && !r.HasText("Add a connector for Gmail") })
+	tab(r, "On this computer")
+	r.Has("Used by Work mail and Gmail")
 	click(r, "Remove the plugin Gmail")
-	r.Until("all gone", func() bool { return !r.HasText("Work mail") })
+	r.Until("all gone", func() bool { return !r.HasText("Used by Work mail and Gmail") })
+	tab(r, "Installed")
+	r.Hasnt("Work mail")
 	r.Called("RemovePlugin gmail")
 	if !strings.Contains(asked.Message+asked.Detail, "Work mail and Gmail") {
 		t.Errorf("it doesn't say which go: %+v", asked)
@@ -495,13 +532,14 @@ func TestFindPlugins(t *testing.T) {
 	r := open(t)
 	find := func(text string) {
 		t.Helper()
-		click(r, "Search the plugins")
-		r.Fill("Search the plugins", text)
+		click(r, "Search the connectors and plugins")
+		r.Fill("Search the connectors and plugins", text)
 	}
 	r.Daemon.Update(many)
+	tab(r, "Available")
 	click(r, "Look for new ones")
 	r.Until("the folder", func() bool { return r.HasText("Google") && r.HasText("12 plugins") })
-	r.Has("On this computer", "Available", "1–10 of 14", "Thing 12")
+	r.Has("(25)", "1–10 of 14", "Thing 12")
 	r.Hasnt("Thing 00", "Thing 23")
 	r.Shots("plugins-pages")
 	click(r, "Next, Available")
@@ -517,20 +555,27 @@ func TestFindPlugins(t *testing.T) {
 	click(r, "Back to all available")
 	r.Until("all", func() bool { return r.HasText("Thing 12") && !r.HasText("Thing 00") })
 
-	// A search goes through the folders and what's here, and by a tool's name.
+	// A search goes through the folders and the other tabs, and by a tool's name.
 	find("google poke_03")
 	r.Until("it", func() bool { return r.HasText("Thing 03") && !r.HasText("Thing 04") })
-	r.Hasnt("Issue tracker", "On this computer")
+	r.Hasnt("Issue tracker")
+	tab(r, "On this computer")
+	r.Has("No plugin here matches google poke_03.")
+	tab(r, "Installed")
+	r.Has("No connector here matches google poke_03.")
+	find("gmail")
+	r.Until("it", func() bool { return r.HasText("Signed in") || r.HasText("Not signed in") })
+	r.Hasnt("GitHub")
+	tab(r, "Available")
+	r.Has("No plugin here matches gmail.")
 	find("google")
-	r.Until("Google's", func() bool {
-		return r.HasText("Thing 04") && r.HasText("On this computer") && r.HasText("1–10 of 12")
-	})
+	r.Until("Google's", func() bool { return r.HasText("Thing 04") && r.HasText("1–10 of 12") && r.HasText("(12)") })
 	r.Shots("plugins-search")
 	click(r, "Next, Available")
 	find("thing")
 	r.Until("the first page again", func() bool { return r.HasText("1–10 of 24") })
 	find("nothing like it")
-	r.Until("none", func() bool { return r.HasText("No plugin matches nothing like it.") })
+	r.Until("none", func() bool { return r.HasText("No plugin here matches nothing like it.") })
 	find("")
 
 	// One whose last plugin was added closes.
@@ -543,6 +588,8 @@ func TestFindPlugins(t *testing.T) {
 	click(r, "Add Issue tracker")
 	r.Until("the review", func() bool { return r.HasText("It calls tracker.example.com.") })
 	r.Click("Add")
+	r.Until("it's added", func() bool { return !r.HasText("Add this plugin?") })
+	tab(r, "Available")
 	r.Until("it's out of it", func() bool { return !r.HasText("Work") && r.HasText("Thing 00") })
 }
 

@@ -28,7 +28,7 @@ const whatTheyDo = "Services your agents can use, such as your mail or issues. Y
 // New is the feature.
 func New(a *app.App) app.Feature {
 	v := &view{a: a, at: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
-		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
+		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
@@ -100,7 +100,8 @@ type view struct {
 	how     *ui.Signal[string] // how it's signed in to, "" to find out
 	serve   *app.Call
 
-	find   *ui.Signal[string] // in the plugins
+	tab    *ui.Signal[int]    // tabInstalled, …
+	find   *ui.Signal[string] // in all three
 	folder *ui.Signal[string] // of theirs that's open, "" none
 	pages  [2]*ui.Signal[int] // of those that are here, and of the others
 
@@ -192,15 +193,13 @@ func (v *view) body() {
 		kit.Page(func() {
 			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
 				ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
-					ui.Text(whatTheyDo).Style(kit.Small)
 					kit.ErrorBox(func() string {
 						if v.at.Get() != "" {
 							return v.add.Err.Get() // the sheet has the other
 						}
 						return v.add.Err.Get() + v.letting.Err.Get()
 					})
-					v.list()
-					v.scripts()
+					v.tabs()
 				})
 			})
 		})
@@ -377,6 +376,8 @@ func (v *view) callField(hint string, done func()) {
 
 // show opens a connector, once it's there, and scrolls to its row.
 func (v *view) show(id string) {
+	v.tab.Set(tabInstalled)
+	v.find.Set("") // it may not match
 	v.at.Set(id)
 	v.goTo = id
 }
@@ -438,28 +439,47 @@ func (v *view) look(name string) {
 var bordered = s.Of(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip), s.NoShrink(true))
 
 func (v *view) list() {
+	ui.Text(whatTheyDo).Style(kit.Small)
 	kit.ErrorBox(v.all.Err.Get)
 	ui.Show(func() bool { return !v.all.Ready.Get() && v.all.Err.Get() == "" }, func() { kit.Spinner(18) })
-	all := func() []core.Connector { return v.all.Value.Get().All }
-	ui.Show(func() bool { return v.all.Ready.Get() && len(all()) == 0 }, func() {
-		ui.Text("You have none yet. Add one from a plugin below, or an MCP server.").Style(kit.Muted)
+	ui.Show(func() bool { return v.all.Ready.Get() && len(v.all.Value.Get().All) == 0 }, func() {
+		ui.Row().Style(kit.Row, s.Gap(10)).Children(func() {
+			ui.Text("You have none yet. Add one that's available, or an MCP server.").Style(kit.Muted)
+			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
+		})
 	})
-	ui.Column().Style(kit.Wide, s.Dynamic(func() s.Attr {
-		if len(all()) == 0 {
-			return s.Of()
-		}
-		return bordered
-	})).Children(func() {
-		// Made again when its script is another; what else changes, it follows.
-		type row struct{ id, called, broken, script string }
-		ui.For(func() (out []row) {
-			for _, x := range all() {
-				b, _ := json.Marshal(x.Connector)
-				out = append(out, row{x.ID, x.Called, x.Broken, string(b)})
+	all := ui.NewMemoFunc(v.connectors, nil)
+	v.nothing("connector", func() bool { return len(v.all.Value.Get().All) > 0 && len(all.Get()) == 0 })
+	ui.Show(func() bool { return len(all.Get()) > 0 }, func() {
+		ui.Column().Style(kit.Wide, bordered).Children(func() {
+			// Made again when its script is another; what else changes, it follows.
+			type row struct {
+				id, called, broken, script string
+				first                      bool
 			}
-			return out
-		}, func(r row) row { return r }, func(r row) { v.one(v.peek(r.id)) })
+			ui.For(func() (out []row) {
+				for i, x := range all.Get() {
+					b, _ := json.Marshal(x.Connector)
+					out = append(out, row{x.ID, x.Called, x.Broken, string(b), i == 0})
+				}
+				return out
+			}, func(r row) row { return r }, func(r row) { v.one(v.peek(r.id), r.first) })
+		})
 	})
+}
+
+// connectors are those that match what's searched for.
+func (v *view) connectors() (out []core.Connector) {
+	for _, x := range v.all.Value.Get().All {
+		words := []string{x.Called, x.Name, x.Title, x.About}
+		for _, t := range x.Tools {
+			words = append(words, t.Name)
+		}
+		if matches(v.find.Get(), words...) {
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 // of follows a part of the connector id.
@@ -495,11 +515,11 @@ func (v *view) peekPlugin(name string) core.ConnectorPlugin {
 }
 
 // one is a connector's row, which opens it in a sheet beside the list.
-func (v *view) one(x core.Connector) {
+func (v *view) one(x core.Connector, first bool) {
 	id := x.ID
 	row := ui.Row().Role(ui.RoleGroup).Label(x.Called).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 12, 0, 0), s.Gap(4), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
 		look := s.Of(s.BorderWidth(0))
-		if all := v.all.Value.Get().All; len(all) > 0 && all[0].ID != id {
+		if !first {
 			look = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 		}
 		if v.at.Get() == id {

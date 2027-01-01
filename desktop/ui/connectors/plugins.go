@@ -1,7 +1,7 @@
 package connectors
 
-// The plugins: those on this computer, and those people share, in folders. A
-// search goes through all of them.
+// The page's tabs, and the plugins: those people share, in folders, and those
+// on this computer. A search goes through all of them.
 
 import (
 	"cmp"
@@ -132,11 +132,16 @@ func (v *view) available() (out []entry) {
 	return append(first, out...)
 }
 
-// scripts is the plugins: those that are here, then the others.
-func (v *view) scripts() {
-	from := func() string { return cmp.Or(v.plugins.Value.Get().From, lua.PluginsRepo) }
+// The page's tabs.
+const (
+	tabInstalled = iota // the connectors
+	tabAvailable        // the plugins people share that aren't here
+	tabHere             // those that are
+)
+
+// tabs is the page: a search that goes through all three.
+func (v *view) tabs() {
 	here, there := ui.NewMemoFunc(v.installed, nil), ui.NewMemoFunc(v.available, nil)
-	any := func() bool { return len(v.left())+len(v.all.Value.Get().Plugins) > 0 }
 	ui.Watch(func() [2]string { return [2]string{v.find.Get(), v.in()} }, func(now, was [2]string) {
 		if now[0] != was[0] {
 			v.pages[0].Set(0)
@@ -145,60 +150,107 @@ func (v *view) scripts() {
 			v.pages[1].Set(0)
 		}
 	})
-	ui.Column().Role(ui.RoleGroup).Label("Plugins").Style(kit.Wide, s.Gap(10), s.Margin(16, 0, 0, 0)).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
-			ui.Text("Plugins").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.Grow)
-			kit.Button(kit.Ghost, kit.SM, icon.FolderOpen, "Add a script…", v.pick).Disabled(v.add.Busy).Tooltip("A .lua file somebody gave you")
-			kit.BusyButton(kit.Ghost, kit.SM, icon.RefreshCw, "Look for new ones", v.plugins.Busy, func() {
-				v.now.Store(true)
-				v.plugins.Reload()
-			})
-			kit.IconButton(kit.SM, icon.ExternalLink, "The plugins repository", "", func() {
-				if at := v.plugins.Value.Peek().From; at == "" || strings.HasPrefix(at, "https://") {
-					v.a.OpenLink(cmp.Or(at, lua.PluginsRepo))
-				} else {
-					v.a.Act("Showing the plugins", func() error { return v.a.Sys.Reveal(at) })
-				}
-			})
-		})
+	kit.SearchField(v.find, "Search the connectors and plugins", "Search by name, service or tool")
+	page := func(body func()) func() {
+		return func() { ui.Column().Style(kit.Wide, s.Gap(12)).Children(body) }
+	}
+	kit.Tabs(v.tab, "Connectors and plugins", []kit.Tab{
+		{Label: "Installed", Count: func() int { return len(v.connectors()) }, View: page(v.list),
+			Marked: "something's wrong with one", Mark: func() bool {
+				return slices.ContainsFunc(v.all.Value.Get().All, func(x core.Connector) bool { return state(x)[0] == "warn" })
+			}},
+		{Label: "Available", Count: func() int {
+			if strings.TrimSpace(v.find.Get()) == "" {
+				return len(v.left()) // whatever folder is open
+			}
+			return len(there.Get())
+		}, View: page(func() { v.shared(there.Get) })},
+		{Label: "On this computer", Count: func() int { return len(here.Get()) }, View: page(func() { v.copied(here.Get) }),
+			Marked: "there's an update", Mark: func() bool {
+				return slices.ContainsFunc(v.all.Value.Get().Plugins, func(x core.ConnectorPlugin) bool { return x.Update })
+			}},
+	})
+}
+
+// nothing says that no what matches what's searched for.
+func (v *view) nothing(what string, none func() bool) {
+	ui.Show(func() bool { return strings.TrimSpace(v.find.Get()) != "" && none() }, func() {
+		ui.Text(func() string { return "No " + what + " here matches " + strings.TrimSpace(v.find.Get()) + "." }).Style(kit.Muted, s.FontSize(14))
+	})
+}
+
+// refresh is the button that looks at what people share, and how that went.
+func (v *view) refresh(label string) {
+	kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, label, v.plugins.Busy, func() {
+		v.now.Store(true)
+		v.plugins.Reload()
+	})
+}
+
+func (v *view) wentWrong() {
+	kit.ErrorBox(func() string { return cmp.Or(v.plugins.Err.Get(), v.plugins.Value.Get().Error) }, 4)
+}
+
+// shared is the plugins people share, in folders.
+func (v *view) shared(there func() []entry) {
+	from := func() string { return cmp.Or(v.plugins.Value.Get().From, lua.PluginsRepo) }
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
 		ui.Text(func() string {
-			return "What connectors are made of. People share them in " + strings.TrimPrefix(from(), "https://") + "; adding one copies it here. A newer one is yours when you choose Update, not before."
-		}).Style(kit.Small)
-		kit.ErrorBox(func() string { return cmp.Or(v.plugins.Err.Get(), v.plugins.Value.Get().Error) }, 4)
-		ui.Show(any, func() { kit.SearchField(v.find, "Search the plugins", "Search by name, service or tool") })
-		ui.Show(func() bool { return !v.plugins.Ready.Get() && v.plugins.Err.Get() == "" }, func() { kit.Spinner(18) })
-		ui.Show(func() bool {
-			return strings.TrimSpace(v.find.Get()) != "" && any() && len(here.Get())+len(there.Get()) == 0
-		}, func() {
-			ui.Text(func() string { return "No plugin matches " + strings.TrimSpace(v.find.Get()) + "." }).Style(kit.Muted, s.FontSize(14))
+			return "Plugins, which connectors are made of. People share them in " + strings.TrimPrefix(from(), "https://") + "; adding one copies it here."
+		}).Style(kit.Grow, kit.Small)
+		v.refresh("Look for new ones")
+		kit.IconButton(kit.SM, icon.ExternalLink, "The plugins repository", "", func() {
+			if at := v.plugins.Value.Peek().From; at == "" || strings.HasPrefix(at, "https://") {
+				v.a.OpenLink(cmp.Or(at, lua.PluginsRepo))
+			} else {
+				v.a.Act("Showing the plugins", func() error { return v.a.Sys.Reveal(at) })
+			}
 		})
-		v.shelf("On this computer", here.Get, v.pages[0], nil)
-		v.shelf("Available", there.Get, v.pages[1], func() {
+	})
+	v.wentWrong()
+	ui.Show(func() bool { return !v.plugins.Ready.Get() && v.plugins.Err.Get() == "" }, func() { kit.Spinner(18) })
+	ui.Show(func() bool {
+		p := v.plugins.Value.Get()
+		return v.plugins.Ready.Get() && len(p.List) > 0 && len(v.left()) == 0
+	}, func() { ui.Text("All of them are on this computer.").Style(kit.Muted) })
+	v.nothing("plugin", func() bool { return len(v.left()) > 0 && len(there()) == 0 })
+	ui.Show(func() bool { return v.in() != "" }, func() {
+		ui.Row().Style(kit.Row, s.Gap(4), s.MinHeight(18)).Children(func() {
 			ui.ButtonBase().Label("Back to all available").Style(s.Radius(4), s.Hover(s.Underline(true))).OnClick(func() { v.folder.Set("") }).Children(func() { ui.Text("Available").Style(kit.Small, s.FontWeight(s.Medium)) })
 			ui.Icon(icon.ChevronRight).Style(kit.I14, kit.Muted)
 			ui.Text(func() string { return folderTitle(v.in()) }).Style(kit.Small, s.FontWeight(s.Medium), s.TextColor(s.Palette.Text))
 		})
 	})
+	v.shelf("Available", there, v.pages[1])
 }
 
-// shelf is a list of them with a title, a page at a time. where, if any, is
-// its title in a folder.
-func (v *view) shelf(title string, all func() []entry, page *ui.Signal[int], where func()) {
+// copied is the plugins that are on this computer.
+func (v *view) copied(here func() []entry) {
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
+		ui.Text("Plugins you added or wrote. A newer one is yours when you choose Update, not before.").Style(kit.Grow, kit.Small)
+		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "Add a script…", v.pick).Disabled(v.add.Busy).Tooltip("A .lua file somebody gave you")
+		v.refresh("Look for updates")
+	})
+	v.wentWrong()
+	ui.Show(func() bool { return v.all.Ready.Get() && len(v.all.Value.Get().Plugins) == 0 }, func() {
+		ui.Text("There are none yet.").Style(kit.Muted)
+	})
+	v.nothing("plugin", func() bool { return len(v.all.Value.Get().Plugins) > 0 && len(here()) == 0 })
+	v.shelf("On this computer", here, v.pages[0])
+}
+
+// shelf is a list of them, a page at a time.
+func (v *view) shelf(title string, all func() []entry, page *ui.Signal[int]) {
 	last := func() int { return max(len(all())-1, 0) / perPage }
 	at := func() int { return min(page.Get(), last()) }
 	ui.Show(func() bool { return len(all()) > 0 }, func() {
-		ui.Column().Role(ui.RoleGroup).Label(title).Style(kit.Wide, s.Gap(6), s.Margin(4, 0, 0, 0)).Children(func() {
-			ui.Row().Style(kit.Row, s.Gap(4), s.MinHeight(18)).Children(func() {
-				name := func() { ui.Text(title).Style(kit.Small, s.FontWeight(s.Medium)) }
-				if where == nil {
-					name()
-					return
-				}
-				ui.Show(func() bool { return v.in() != "" }, where, name)
-			})
+		ui.Column().Role(ui.RoleGroup).Label(title).Style(kit.Wide, s.Gap(6)).Children(func() {
 			ui.Column().Style(kit.Wide, bordered).Children(func() {
 				ui.For(func() []entry {
 					l, n := all(), at()*perPage
+					if len(l) == 0 {
+						return nil
+					}
 					l = slices.Clone(l[n:min(n+perPage, len(l))])
 					l[0].First = true
 					return l

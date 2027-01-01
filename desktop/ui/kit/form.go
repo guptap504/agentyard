@@ -1,6 +1,7 @@
 package kit
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -306,6 +307,8 @@ type Tab struct {
 	Icon  *ui.SVG
 	// Mark shows a dot on the tab while it's true: it needs an answer.
 	Mark func() bool
+	// Marked is what the dot says, "needs an answer" unless it's set.
+	Marked string
 	// Count shows a number after the label, unless it's 0; it may be nil.
 	Count func() int
 	View  func()
@@ -329,7 +332,7 @@ func Tabs(at *ui.Signal[int], label string, tabs []Tab) ui.Element {
 						})
 					}
 					if x.Mark != nil {
-						ui.Show(x.Mark, func() { Dot(6, Amber).Label("needs an answer") })
+						ui.Show(x.Mark, func() { Dot(6, Amber).Label(cmp.Or(x.Marked, "needs an answer")) })
 					}
 				})
 			}

@@ -561,7 +561,7 @@ end
 local function merge_settings(home, f)
   local ours, cur = planned(f), home.json(SETTINGS)
   local trusted = is_list(cur.trustedWorkspaces) and cur.trustedWorkspaces or json.list {}
-  for _, w in ipairs(ours.trustedWorkspaces) do
+  for _, w in ipairs(is_list(ours.trustedWorkspaces) and ours.trustedWorkspaces or {}) do
     if not has(trusted, w) then table.insert(trusted, w) end
   end
   cur.trustedWorkspaces = trusted

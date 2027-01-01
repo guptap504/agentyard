@@ -31,7 +31,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/driver/fake"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/testkit"
@@ -673,7 +672,7 @@ func (r *callResult) messages() []string {
 // when the test wrote one, so no test reads the Keychain.
 func testGetenv(home string) func(string) string {
 	return func(k string) string {
-		if p := filepath.Join(home, "test-token"); k == claude.EnvTokenFile {
+		if p := filepath.Join(home, "test-token"); k == "AGENTYARD_CLAUDE_TOKEN_FILE" {
 			if _, err := os.Stat(p); err == nil {
 				return p
 			}

@@ -13,7 +13,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/opencode"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -26,12 +25,12 @@ func TestAccountNames(t *testing.T) {
 		}
 	}
 	home := t.TempDir()
-	a := opencode.Adapter{}
+	a := script("opencode")
 	st := StoreFor(home, a, "openai")
-	if filepath.Base(st.Token) != opencode.TokenFile+".openai" || st.Meta != st.Token+".meta.json" || st.Account != "openai" {
+	if filepath.Base(st.Token) != "opencode-access-token"+".openai" || st.Meta != st.Token+".meta.json" || st.Account != "openai" {
 		t.Errorf("%+v", st)
 	}
-	if HoldsLogin([]string{"x", opencode.TokenFile + ".openai"}, home, a) != true || HoldsLogin([]string{opencode.TokenFile + ".a/b"}, home, a) {
+	if HoldsLogin([]string{"x", "opencode-access-token" + ".openai"}, home, a) != true || HoldsLogin([]string{"opencode-access-token" + ".a/b"}, home, a) {
 		t.Error("HoldsLogin")
 	}
 	os.MkdirAll(filepath.Dir(st.Token), 0o700)
@@ -96,8 +95,8 @@ func TestOpencodeAccounts(t *testing.T) {
 		[2]string{"openai", fmt.Sprintf(`{"type":"oauth","methodID":"chatgpt-token-sharing","refresh":%q,"access":"eyJFAKEACCESS","expires":%d,"metadata":{"email":"me@example.com","clientID":"c"}}`, refresh, exp)},
 		[2]string{"groq", `{"type":"key","key":"gsk_FAKEKEY"}`},
 	)
-	h := opencode.Adapter{}.Auth().Host
-	srcs := map[string]Source{opencode.Name: File{Path: store, Host: h}}
+	h := script("opencode").Auth().Host
+	srcs := map[string]Source{"opencode": File{Path: store, Host: h}}
 	home := t.TempDir()
 	pr := &Projector{Home: home, Sources: srcs, Now: func() time.Time { return now }}
 	root := t.TempDir()
@@ -139,7 +138,7 @@ func TestOpencodeAccounts(t *testing.T) {
 		t.Errorf("message %q", msg)
 	}
 	for acct, want := range map[string]string{"github-copilot": "gho_FAKECOPILOT", "openai": "eyJFAKEACCESS", "groq": "gsk_FAKEKEY"} {
-		b, err := os.ReadFile(StoreFor(home, opencode.Adapter{}, acct).Token)
+		b, err := os.ReadFile(StoreFor(home, script("opencode"), acct).Token)
 		if err != nil || string(b) != want {
 			t.Errorf("%s: %q %v", acct, b, err)
 		}
@@ -159,7 +158,7 @@ func TestOpencodeAccounts(t *testing.T) {
 
 	// The refresh loop checks each projected account: ChatGPT's near
 	// expiry with nothing newer on the host is stale.
-	r := RefresherFor(opencode.Adapter{}, srcs[opencode.Name], home)
+	r := RefresherFor(script("opencode"), srcs["opencode"], home)
 	r.Now = func() time.Time { return now.Add(110 * time.Minute) }
 	var notified []Status
 	r.Notify = func(s Status) { notified = append(notified, s) }
@@ -167,21 +166,21 @@ func TestOpencodeAccounts(t *testing.T) {
 	if err != nil || !st.Stale || st.Account != "openai" || len(notified) != 1 {
 		t.Errorf("check %+v %v %v", st, err, notified)
 	}
-	list, err := HostLoginsOf(srcs)(opencode.Name)
+	list, err := HostLoginsOf(srcs)("opencode")
 	if err != nil || len(list) != 3 {
 		t.Errorf("list %v %v", list, err)
 	}
 	if _, err := HostLoginsOf(srcs)("nobody"); !errors.Is(err, ErrNoLogin) {
 		t.Errorf("no source: %v", err)
 	}
-	if _, err := AccountsOf(context.Background(), Fallback{staticSource{}, srcs[opencode.Name]}); err != nil {
+	if _, err := AccountsOf(context.Background(), Fallback{staticSource{}, srcs["opencode"]}); err != nil {
 		t.Errorf("through a fallback: %v", err)
 	}
 	if _, err := (File{Path: store, Host: h}).Login(context.Background()); !errors.Is(err, ErrNoLogin) {
 		t.Errorf("no account named: %v", err)
 	}
 	// Status says which logins agents reuse: provider and kind.
-	got := strings.Join(Reused(home, opencode.Adapter{}, now), "\n")
+	got := strings.Join(Reused(home, script("opencode"), now), "\n")
 	if !strings.Contains(got, "reusing the host OpenCode's GitHub Copilot sign-in\n") || !strings.Contains(got, "ChatGPT sign-in (me@example.com), token expires in 2 h") ||
 		strings.Contains(got, "FAKE") {
 		t.Errorf("reused:\n%s", got)

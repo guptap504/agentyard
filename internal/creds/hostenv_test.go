@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 )
@@ -235,10 +234,10 @@ func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 	rep := progress.NewReporter(progress.SinkFunc(func(e progress.Event) { evs = append(evs, e) }), "a", progress.OpUp, nil)
 	ctx := progress.With(context.Background(), rep)
 	home := t.TempDir()
-	pr := &Projector{Home: home, Sources: map[string]Source{claude.Name: SourceFunc(func(context.Context) (Login, error) {
+	pr := &Projector{Home: home, Sources: map[string]Source{"claude": SourceFunc(func(context.Context) (Login, error) {
 		return Login{AccessToken: "sk-ant-api03-FAKEKEY-0123456789", Meta: Meta{Kind: harness.KindAPIKey, From: "ANTHROPIC_API_KEY in your login shell"}}, nil
 	})}}
-	l, err := pr.reuse(ctx, claude.Name, spec.Credential{File: StoreOf(home, claude.Adapter{}).Token, Hosts: []string{claude.APIHost}})
+	l, err := pr.reuse(ctx, "claude", spec.Credential{File: StoreOf(home, script("claude")).Token, Hosts: []string{"api.anthropic.com"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -254,19 +253,19 @@ func TestReuseMessageNamesKindAndPlace(t *testing.T) {
 // agent would have been given the placeholder of another kind of login.
 func TestMetaAfterForget(t *testing.T) {
 	key := ""
-	own := Own(claude.Adapter{}.Auth().Host, func(k string) string {
+	own := Own(script("claude").Auth().Host, func(k string) string {
 		if k == "ANTHROPIC_API_KEY" {
 			return key
 		}
 		return ""
 	}, func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("none") }, "windows", t.TempDir())
-	c := &HostLoginCheck{Sources: map[string]Source{claude.Name: own}, Home: t.TempDir()}
-	if m, ok := c.Meta(claude.Name); ok {
+	c := &HostLoginCheck{Sources: map[string]Source{"claude": own}, Home: t.TempDir()}
+	if m, ok := c.Meta("claude"); ok {
 		t.Fatalf("found %+v", m)
 	}
 	key = "sk-ant-api03-FAKE"
 	c.Forget()
-	if m, ok := c.Meta(claude.Name); !ok || m.Kind != harness.KindAPIKey || m.From != "ANTHROPIC_API_KEY in your environment variables" {
+	if m, ok := c.Meta("claude"); !ok || m.Kind != harness.KindAPIKey || m.From != "ANTHROPIC_API_KEY in your environment variables" {
 		t.Errorf("%v %+v", ok, m)
 	}
 }

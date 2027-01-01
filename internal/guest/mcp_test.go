@@ -12,7 +12,6 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/guptap504/agentyard/internal/harness/claude"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -80,7 +79,7 @@ func (e *mcpEnv) call(ctx context.Context, name string, args any, token any, too
 		meta["progressToken"] = token
 	}
 	if toolUseID != "" {
-		meta[claude.ToolUseMeta] = toolUseID
+		meta["claudecode/toolUseId"] = toolUseID
 	}
 	if len(meta) > 0 {
 		p.Meta = meta

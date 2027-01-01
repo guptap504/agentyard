@@ -179,6 +179,9 @@ func (s *Set) Remove(id string) error {
 	if err := s.changeAccess(func(all map[string]map[string]Access) { delete(all, id) }); err != nil {
 		return err
 	}
+	if err := s.forgetTalk(id); err != nil {
+		return err
+	}
 	err := s.changeMade(func(all []made) ([]made, error) {
 		return slices.DeleteFunc(all, func(m made) bool { return m.ID == id }), nil
 	})
@@ -227,6 +230,9 @@ type Info struct {
 	Signing bool              `json:"signing,omitempty"` // it waits for the user's browser
 	Error   string            `json:"error,omitempty"`   // why the last sign-in failed, or ended
 	Access  map[string]Access `json:"access,omitempty"`  // by agent
+	// Talk is how the user writes to agents with it, of one whose plugin has
+	// Chat.
+	Talk *TalkInfo `json:"talk,omitempty"`
 	// Of an MCP server: when its tools were last asked for, and why that
 	// failed. Then Tools are those from before.
 	Looked  time.Time `json:"looked,omitzero"`
@@ -266,6 +272,13 @@ func (s *Set) List() ([]Info, error) {
 		s.mu.Unlock()
 		// After its sign-in: that's over once the tools are written.
 		i.Connector = *s.whole(m.ID, c)
+		if c.Chat != "" {
+			t, err := s.Talk(m.ID)
+			if err != nil {
+				return nil, err
+			}
+			i.Talk = &TalkInfo{Talk: t}
+		}
 		if c.MCP != "" {
 			l := s.listed(m.ID, c)
 			i.Looked, i.Trouble = l.Checked, l.Error

@@ -716,6 +716,9 @@ func (m *Mesh) connectors() []connectors.Info {
 		} else {
 			x.Connector = *c
 			x.Signed = x.Signed || c.Sign.Kind == connectors.SignNone
+			if c.Chat != "" && x.Talk == nil {
+				x.Talk = &connectors.TalkInfo{Talk: connectors.Talk{Act: true, Tell: true, Screen: true, Topics: true}}
+			}
 			if c.MCP != "" && x.Signed {
 				x.Tools, x.Looked = m.ServerTools, time.Now()
 			}
@@ -830,6 +833,33 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			if x.Access[p.Agent] = p.Access; p.Access == "" {
 				delete(x.Access, p.Agent)
 			}
+		})
+	case control.ConnectorsTalk:
+		b, _ := json.Marshal(p.Talk)
+		return a, change("SetTalk", p.ID+" "+string(b), func(x *connectors.Info) {
+			now := connectors.TalkInfo{}
+			if x.Talk != nil {
+				now = *x.Talk
+			}
+			who := now.User
+			now.Talk = *p.Talk
+			now.User, x.Talk = who, &now
+		})
+	case control.ConnectorsPair: // the user opens it at once
+		a.URL = "https://t.me/yard_bot?start=code"
+		return a, change("PairTalk", p.ID, func(x *connectors.Info) {
+			t := connectors.TalkInfo{}
+			if x.Talk != nil {
+				t = *x.Talk
+			}
+			t.User, t.On, t.Bot = &connectors.TalkUser{ID: "1", Name: "Robin (@robin)", Bot: "9"}, true, "@yard_bot"
+			x.Talk = &t
+		})
+	case control.ConnectorsUnpair:
+		return a, change("UnpairTalk", p.ID, func(x *connectors.Info) {
+			t := *x.Talk
+			t.User, t.On = nil, false
+			x.Talk = &t
 		})
 	case control.ConnectorsMake:
 		return a, f.do(ctx, "MakeConnector", p.Name+" "+p.Called, func(m *Mesh) (err error) {

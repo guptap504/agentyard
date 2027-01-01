@@ -1,0 +1,117 @@
+package broker
+
+// Answering an agent's prompt from outside its window: the user, in a chat
+// (internal/chat), who saw its screen there.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/guptap504/agentyard/internal/audit"
+	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/wire"
+)
+
+// promptLines is how much of its screen an answer is to.
+const promptLines = 40
+
+// promptKeys are the keys an answer can be besides a text.
+var promptKeys = map[string]string{"enter": "\r", "esc": "\x1b", "up": "\x1b[A", "down": "\x1b[B", "left": "\x1b[D", "right": "\x1b[C", "tab": "\t", "space": " "}
+
+// ErrPromptMoved: the screen isn't the one the answer was for.
+var ErrPromptMoved = errors.New("its screen is another by now: look again before you answer")
+
+var moving = regexp.MustCompile(`\b\d+(\.\d+)?\s?(ms|s|m|h)\b|[\x{2800}-\x{28ff}]`) // a clock, a spinner
+
+// Prompt is an agent's screen and, while it waits at a prompt that can be
+// answered, what an answer to it has to name.
+func (b *Broker) Prompt(ctx context.Context, addr string) (wire.Prompt, error) {
+	r, err := b.ReadTab(ctx, wire.TabParams{Agent: addr, Lines: promptLines})
+	if err != nil {
+		return wire.Prompt{}, err
+	}
+	lines := r.Lines
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	p := wire.Prompt{Lines: lines}
+	if b.atPrompt(addr) == nil {
+		sum := sha256.Sum256([]byte(moving.ReplaceAllString(strings.Join(lines, "\n"), "")))
+		p.Shown = hex.EncodeToString(sum[:8])
+	}
+	return p, nil
+}
+
+// atPrompt says why addr has no prompt the user can answer, nil if it has.
+func (b *Broker) atPrompt(addr string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	if a == nil {
+		return fmt.Errorf("no agent %q on this host", addr)
+	}
+	l := b.liveOf(a, b.clk.Now())
+	switch {
+	case l.State != state.Blocked:
+		return fmt.Errorf("%s isn't waiting for an answer any more", addr)
+	case l.StateReason == state.ReasonSignIn || l.StateReason == state.ReasonLoginRefused:
+		return fmt.Errorf("%s waits for a sign-in: do that in agentyard", addr)
+	}
+	return nil
+}
+
+// AnswerPrompt types the user's answer to the prompt they saw (Prompt): a key
+// of promptKeys, or a text, without Enter. A text of several characters is
+// pasted, so that none of it is taken for a key.
+func (b *Broker) AnswerPrompt(ctx context.Context, p wire.PromptAnswer) error {
+	now, err := b.Prompt(ctx, p.Agent)
+	if err != nil {
+		return err
+	}
+	if err := b.atPrompt(p.Agent); err != nil {
+		return err
+	}
+	if p.Shown == "" || p.Shown != now.Shown {
+		return ErrPromptMoved
+	}
+	data, isKey := promptKeys[p.Key]
+	switch text := clean(p.Text); {
+	case p.Key != "" && !isKey:
+		return fmt.Errorf("there's no key %q", p.Key)
+	case isKey:
+	case strings.TrimSpace(text) == "":
+		return errors.New("the answer is empty")
+	case len(text) == 1:
+		data = text
+	default:
+		data = pasteStart + text + pasteEnd
+	}
+	b.mu.Lock()
+	a := b.agents[p.Agent]
+	if a == nil || a.block.ID == "" {
+		b.mu.Unlock()
+		return fmt.Errorf("%s isn't running", p.Agent)
+	}
+	rex, block, s := b.rexOf(a), a.block.ID, a.spec
+	b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := typeInto(ctx, rex, block, s, data); err != nil {
+		return err
+	}
+	b.audit(audit.Entry{Kind: "prompt_answered", Agent: p.Agent, Detail: map[string]any{"key": p.Key, "bytes": len(p.Text), "via": "chat"}})
+	if p.Key == "enter" || p.Key == "esc" || len(p.Text) == 1 { // the others only move in it
+		b.mu.Lock()
+		a.m.Apply(state.Answered{At: b.clk.Now()})
+		b.mu.Unlock()
+		b.kick(a)
+		b.publish()
+	}
+	return nil
+}

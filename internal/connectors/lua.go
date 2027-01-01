@@ -331,11 +331,11 @@ func (x *run) connector(args []rt.Value) ([]rt.Value, error) {
 			}
 		}
 	}
-	t, err := fields("connector", args, "api", "name", "title", "about", "hosts", "mcp", "sign_in", "setup")
+	t, err := fields("connector", args, "api", "name", "title", "about", "hosts", "mcp", "sign_in", "setup", "chat")
 	if err != nil {
 		return nil, err
 	}
-	c := &Connector{API: need, Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), MCP: str(t["mcp"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
+	c := &Connector{API: need, Name: str(t["name"]), Title: str(t["title"]), About: str(t["about"]), Setup: str(t["setup"]), MCP: str(t["mcp"]), Chat: str(t["chat"]), Hosts: strs(t["hosts"]), Sign: Sign{Kind: SignNone}}
 	for i := range c.Hosts {
 		c.Hosts[i] = strings.ToLower(c.Hosts[i])
 	}

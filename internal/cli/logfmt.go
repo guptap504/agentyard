@@ -338,6 +338,8 @@ func (p *logPrinter) sentence(e audit.Entry) (string, string) {
 		return s + reason(d, "error"), "2"
 	case "result_published":
 		return detailStr(d, "did"), "2"
+	case "prompt_answered":
+		return "you answered its prompt from a chat", "2"
 	case "connector_used":
 		return "used " + detailStr(d, "connector") + ": " + detailStr(d, "tool") + reason(d, "error"), "2"
 	case "canvas_write":

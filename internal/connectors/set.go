@@ -217,6 +217,9 @@ func (s *Set) Forget(agent string) error {
 
 // Keep takes it away from every agent that isn't here.
 func (s *Set) Keep(here func(agent string) bool) error {
+	if err := s.keepTalk(here); err != nil {
+		return err
+	}
 	all, err := s.access()
 	if err != nil {
 		return err

@@ -90,6 +90,13 @@ func testSendNowOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 	if _, err := a.SendNow(ctx, "t-999@b"); err == nil || !strings.Contains(err.Error(), "no task t-999") {
 		t.Errorf("one b doesn't have: %v", err)
 	}
+	// Its screen, and an answer to its prompt, for your chat.
+	if _, err := a.Prompt(ctx, "y@b"); err != nil {
+		t.Errorf("y's screen: %v", err)
+	}
+	if err := a.AnswerPrompt(ctx, wire.PromptAnswer{Agent: "y@b", Shown: "x", Key: "enter"}); err == nil || !strings.Contains(err.Error(), "isn't waiting for an answer") {
+		t.Errorf("an answer to no prompt: %v", err)
+	}
 }
 
 // TestLinkedDaemons is the multi-host path without ssh (TestITMultiHost

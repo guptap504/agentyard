@@ -32,7 +32,8 @@ const (
 	// do something new, and a script that does it says so: api = 2.
 	// 2: mcp, and register in oauth { … }.
 	// 3: path in key { … }.
-	API = 3
+	// 4: chat.
+	API = 4
 
 	indexFormat = 1
 	indexFile   = "index.json"

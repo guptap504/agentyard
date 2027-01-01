@@ -60,6 +60,8 @@ type harness struct {
 	mesh  *config.Mesh
 	mu    sync.Mutex
 	agent map[string]*fakeClaude // by address
+
+	answers bool // a test that answers prompts, with the user's keys
 }
 
 // fakeClaude plays Claude Code in one agent block: SessionStart when
@@ -176,6 +178,9 @@ func newHarness(t *testing.T, opts ...option) *harness {
 // into a pane is one bracketed paste plus Enter, with no Ctrl-C (a second
 // one exits Claude) and no other Esc (Esc-Esc opens Rewind).
 func (h *harness) checkNoHazards() {
+	if h.answers {
+		return // keys of the user's own, at a prompt (AnswerPrompt)
+	}
 	for _, w := range h.allWrites() {
 		inner, ok := strings.CutPrefix(w, pasteStart)
 		inner, ok2 := strings.CutSuffix(inner, pasteEnd+"\r")

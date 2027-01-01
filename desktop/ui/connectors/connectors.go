@@ -30,9 +30,10 @@ func New(a *app.App) app.Feature {
 	v := &view{a: a, at: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
 		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)},
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
+		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
 	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins(v.now.Swap(false)) })
-	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.at)},
+	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at)},
 		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
 			out := []app.Command{{ID: "connectors", Group: "agentyard", Title: "Connectors", Words: "services mail gmail github issues sign in mcp tools integrations", Icon: icon.Plug, Run: v.open},
@@ -63,7 +64,7 @@ func New(a *app.App) app.Feature {
 		Problems: func() (out []app.Note) {
 			for _, x := range v.all.Value.Get().All {
 				if st := state(x); st[0] == "warn" {
-					out = append(out, app.Note{ID: "connector:" + x.ID, Icon: icon.Plug, Title: kit.Visible(x.Called) + ": " + strings.ToLower(st[1][:1]) + st[1][1:], Detail: kit.Calm(cmp.Or(x.Broken, x.Error, x.Trouble)), Action: "Open", Run: func() {
+					out = append(out, app.Note{ID: "connector:" + x.ID, Icon: icon.Plug, Title: kit.Visible(x.Called) + ": " + strings.ToLower(st[1][:1]) + st[1][1:], Detail: kit.Calm(cmp.Or(x.Broken, x.Error, x.Trouble, talkTrouble(x))), Action: "Open", Run: func() {
 						v.open()
 						v.show(x.ID)
 					}})
@@ -109,6 +110,13 @@ type view struct {
 	first     map[string]lua.Access // those that could as it opened: they're on top
 	fresh     *ui.Signal[string]    // what one may that's ticked
 	choose    *app.Call
+
+	talking  *ui.Signal[string] // the chat whose agents are chosen, by ID
+	talkers  *ui.Set[string]    // those ticked
+	findTalk *ui.Signal[string]
+	talkOn   []string // those that were as it opened: they're on top
+	setTalk  *app.Call
+	pairs    map[string]*pair // by ID
 
 	editing *ui.Signal[string] // the plugin in the editor, "" none
 	drafts  map[string]*draft  // by name; they outlive the window
@@ -357,6 +365,7 @@ func (v *view) overlay() {
 	v.sheet()
 	v.serverDialog()
 	v.agentsDialog()
+	v.talkDialog()
 }
 
 // callField is where a connector gets its name.
@@ -610,7 +619,8 @@ func (v *view) sheet() {
 				}
 				v.steps(x)
 				v.signIn(x.ID)
-				v.agents(x.ID)
+				v.talk(x)
+				v.agents(x)
 				v.does(x)
 			})
 		}),
@@ -627,6 +637,8 @@ func state(x core.Connector) [2]string {
 		return [2]string{"warn", "No tools"}
 	case x.Sign.Kind == lua.SignNone:
 		return [2]string{}
+	case x.Signed && x.Talk != nil && x.Talk.Trouble != "":
+		return [2]string{"warn", "The chat doesn't work"}
 	case x.Signed:
 		return [2]string{"ok", "Signed in"}
 	case x.Signing:

@@ -106,7 +106,8 @@ It comes first, once.
 | `setup` | What the user does before it works, in Markdown, such as where a key is made. They see it when they open the connector. `[[ … ]]` holds a text of several lines. Pictures aren't loaded. |
 | `sign_in` | One of the below. Left out: the service needs none. |
 | `mcp` | The address of an MCP server, whose tools it then has ([above](#an-mcp-server-instead)). It needs `api = 2`. |
-| `api` | What it needs of agentyard. `2` for `mcp` and `register`, `3` for `path` in `key`; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
+| `chat` | `"telegram"`, for a bot at Telegram: the user can then write to their agents with it, and hear from them. agentyard does that itself, with the key; your script has no part in it. It needs `api = 4`. |
+| `api` | What it needs of agentyard. `2` for `mcp` and `register`, `3` for `path` in `key`, `4` for `chat`; all else on this page is `1`, which is what it is if left out. What comes later says its number, and an older agentyard then says that it's too old for the script. |
 
 | Sign-in | |
 |---|---|

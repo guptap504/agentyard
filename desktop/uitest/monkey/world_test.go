@@ -23,6 +23,7 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
@@ -206,6 +207,31 @@ var meshes = map[string]func() *coretest.Mesh{
 		m.Snap.DaemonOlder = true
 		return m
 	},
+	"chats": func() *coretest.Mesh { // bots the user writes to their agents with
+		m := coretest.Sample()
+		texts := map[string]string{"telegram": `connector { api = 4, name = "telegram", title = "Telegram", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram" }
+tool { name = "send", about = "Sends", run = function() return "" end }`}
+		for k, v := range m.ConnectorTexts {
+			texts[k] = v
+		}
+		c, err := connectors.Load(context.Background(), texts["telegram"])
+		if err != nil {
+			panic(err)
+		}
+		talk := connectors.Talk{Agents: []string{"api", "web"}, Act: true, Tell: true, Topics: true}
+		bot := func(id string, t connectors.TalkInfo) connectors.Info {
+			return connectors.Info{ID: id, Called: id, Connector: *c, Signed: true, Talk: &t}
+		}
+		paired := talk
+		paired.User = &connectors.TalkUser{ID: "1", Name: hostile[1], Bot: "9"}
+		m.ConnectorTexts = texts
+		m.Connectors = []connectors.Info{
+			bot("new bot", connectors.TalkInfo{}),
+			bot("work bot", connectors.TalkInfo{Talk: paired, On: true, Bot: "@yard_bot", Note: hostile[2]}),
+			bot("lost bot", connectors.TalkInfo{Talk: paired, Bot: "@yard_bot", Trouble: hostile[3]}),
+		}
+		return m
+	},
 	"machines down": func() *coretest.Mesh {
 		m := coretest.Sample()
 		m.Snap.Links[0].Up, m.Snap.Links[0].LastError = false, "ssh: connect to host devbox.example.com port 22: Operation timed out"
@@ -273,7 +299,7 @@ func meshNames() []string {
 }
 
 // methods are the daemon's calls that can fail or be slow.
-var methods = []string{"Snapshot", "Events", "Log", "Report", "FileNames", "FileSearch", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "Results", "ReadResult", "SeeResult", "AskOfResult", "DeleteResult", "Connectors", "SetConnectorKey", "SignInConnector", "SignOutConnector", "LetUse", "ReadConnector", "ReadServer", "LookAgain", "AddPlugin", "MakeConnector", "RenameConnector", "RemoveConnector", "RemovePlugin", "NewPlugin", "ConnectorText", "SaveConnector", "Plugins", "LookForPlugins", "CheckConnector", "TryConnector", "FileList", "FileRead", "FileWrite", "FileStat",
+var methods = []string{"Snapshot", "Events", "Log", "Report", "FileNames", "FileSearch", "Start", "Stop", "Restart", "Down", "RestartDaemon", "Recheck", "CanvasLoad", "CanvasSave", "Results", "ReadResult", "SeeResult", "AskOfResult", "DeleteResult", "Connectors", "SetConnectorKey", "SignInConnector", "SignOutConnector", "LetUse", "SetTalk", "PairTalk", "UnpairTalk", "ReadConnector", "ReadServer", "LookAgain", "AddPlugin", "MakeConnector", "RenameConnector", "RemoveConnector", "RemovePlugin", "NewPlugin", "ConnectorText", "SaveConnector", "Plugins", "LookForPlugins", "CheckConnector", "TryConnector", "FileList", "FileRead", "FileWrite", "FileStat",
 	"GitStatus", "GitDiff", "GitDo", "TabState", "Forward", "SetForwardPorts", "Accept", "Approve", "Defer", "SendNow", "Deny", "Pause", "Resume", "Kill", "Task", "Forget", "Send", "PlanAdd", "Toolchains", "Dirs",
 	"Add", "AddOrchestrator", "Settings", "SaveSettings", "Subagent", "SaveSubagent", "Peer", "Unpeer", "Remove", "Removal", "MacPermissions", "SSHStatus", "Machine", "Models", "CheckVersions", "InstallBrowser", "ForwardLogin", "UseLogins", "Hosts", "AddHost", "RemoveHost", "HostRemoval", "EnsureDaemon",
 	"Open", "Windows", "CloseWindow", "Shell", "RepoSpec", "RepoAnswer", "OpenRunning", "SignIn", "SignInTarget", "OwnLogin"}

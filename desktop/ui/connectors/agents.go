@@ -33,8 +33,12 @@ func (v *view) near() []core.Agent {
 var may = map[lua.Access]string{lua.Read: "read only", lua.Ask: "asks you to change", lua.Write: "everything"}
 
 // agents says who may use it, and has the button that changes that.
-func (v *view) agents(id string) {
-	kit.Section(nil, "Agents", "", func() {
+func (v *view) agents(x core.Connector) {
+	id, title := x.ID, "Agents"
+	if x.Chat != "" {
+		title = "Agents that may use it themselves"
+	}
+	kit.Section(nil, title, "", func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			ui.Text(func() string {
 				has := v.got(id).Access

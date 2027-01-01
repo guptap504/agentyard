@@ -30,6 +30,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/chat"
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
@@ -216,6 +217,7 @@ type Daemon struct {
 	a2a atomic.Pointer[a2aState] // the A2A HTTP endpoint (a2a.go)
 
 	links atomic.Pointer[link.Manager] // the links to other hosts (link.go)
+	chats atomic.Pointer[chat.Service] // the user's chats with their agents (chat.go)
 
 	pm *portsMgr // agents' ports and this machine's forwards (ports.go); under mu
 
@@ -637,6 +639,7 @@ func Run(ctx context.Context, o Options) error {
 	if o.Started != nil {
 		o.Started(d)
 	}
+	defer d.startChats(ctx)() // the user's chats with their agents (chat.go)
 	defer d.startA2A(ctx)()   // a2a: in mesh.yaml (a2a.go)
 	defer d.startPorts(ctx)() // agents' ports and the forwards to them (ports.go)
 

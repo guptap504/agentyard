@@ -88,6 +88,59 @@ func (c *Core) SignOutConnector(id string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsSignOut, ID: id})
 }
 
+// Talk is how the user writes to their agents with a connector of a chat.
+type Talk = connectors.Talk
+
+// SetTalk sets it up, but for who it listens to.
+func (c *Core) SetTalk(id string, t Talk) error {
+	t.User = nil // only pairing says who
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsTalk, ID: id, Talk: &t})
+}
+
+// PairTalk opens the chat's app, where the user's press of Start makes their
+// account the one it listens to, and returns once that's done. asked gets the
+// address, for the one on another device.
+func (c *Core) PairTalk(id string, asked func(url string)) error {
+	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsPair, ID: id})
+	if err != nil {
+		return err
+	}
+	asked(a.URL)
+	_ = c.OpenURL(a.URL) // it may have to be opened elsewhere anyway
+	began, waited := time.Now(), false
+	for {
+		select {
+		case <-c.ctx.Done():
+			return c.ctx.Err()
+		case <-time.After(time.Second):
+		}
+		l, err := c.Connectors()
+		if err != nil {
+			return err
+		}
+		i := slices.IndexFunc(l.All, func(x Connector) bool { return x.ID == id })
+		if i < 0 || l.All[i].Talk == nil || l.All[i].Talk.User != nil {
+			return nil
+		}
+		t := l.All[i].Talk
+		switch {
+		case t.Trouble != "":
+			return errors.New(t.Trouble)
+		case t.Link != "":
+			waited = true
+		case waited && time.Since(began) < 9*time.Minute:
+			return nil // the user stopped it
+		case waited, time.Since(began) > time.Minute:
+			return errors.New("nobody pressed Start in time: try again")
+		}
+	}
+}
+
+// UnpairTalk has it listen to nobody, or stops PairTalk.
+func (c *Core) UnpairTalk(id string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsUnpair, ID: id})
+}
+
 // LetUse is what an agent may do with a connector: "" nothing, "read", "ask"
 // or "write".
 func (c *Core) LetUse(id, agent, access string) error {

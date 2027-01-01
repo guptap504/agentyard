@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/guptap504/agentyard/internal/connectors"
@@ -13,10 +14,21 @@ var _ control.Connector = (*Daemon)(nil)
 // Connectors is the user setting up the services their agents use, and which
 // agent may do what with them. They're this machine's, and its agents'.
 func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
+	switch p.Action { // a chat may be another by this: its key, its name, whether it's there
+	case control.ConnectorsKey, control.ConnectorsSignOut, control.ConnectorsTalk, control.ConnectorsRename, control.ConnectorsRemove, control.ConnectorsDrop, control.ConnectorsAdd, control.ConnectorsSave:
+		defer func() {
+			if c := d.chats.Load(); c != nil && err == nil {
+				c.Changed()
+			}
+		}()
+	}
 	set := d.Broker.Connectors()
 	switch p.Action {
 	case control.ConnectorsList:
 		if a.Connectors, err = set.List(); err == nil {
+			if c := d.chats.Load(); c != nil {
+				c.Tell(a.Connectors)
+			}
 			a.Installed, err = set.Installed()
 		}
 	case control.ConnectorsKey:
@@ -49,6 +61,26 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 		}
 	case control.ConnectorsLook:
 		err = set.Refresh(ctx, p.ID)
+	case control.ConnectorsTalk:
+		if p.Talk == nil {
+			return a, errors.New("it says nothing to set")
+		}
+		for _, agent := range p.Talk.Agents {
+			if host, _, far := d.remoteAgent(agent); !d.Broker.HasAgent(agent) && (!far || d.Broker.Mesh().Host(host) == nil) {
+				return a, fmt.Errorf("there's no agent %s", agent)
+			}
+		}
+		err = set.SetTalk(p.ID, *p.Talk)
+	case control.ConnectorsPair, control.ConnectorsUnpair:
+		c := d.chats.Load()
+		switch {
+		case c == nil:
+			err = errors.New("agentyard is starting: try again in a moment")
+		case p.Action == control.ConnectorsPair:
+			a.URL, err = c.Pair(ctx, p.ID)
+		default:
+			err = c.Unpair(p.ID)
+		}
 	case control.ConnectorsPlugins:
 		x := set.Plugins(ctx, p.Now)
 		a.Plugins = &x

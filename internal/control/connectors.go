@@ -28,6 +28,9 @@ const (
 	ConnectorsRename  = "rename"   // ID is named Called
 	ConnectorsRemove  = "remove"   // ID, with its sign-in
 	ConnectorsDrop    = "drop"     // the plugin Name, with every connector of it
+	ConnectorsTalk    = "talk"     // Talk is how the user writes to agents with ID
+	ConnectorsPair    = "pair"     // URL is for the user to open in the chat's app: who does is the one ID listens to
+	ConnectorsUnpair  = "unpair"   // ID listens to nobody
 	ConnectorsPlugins = "plugins"  // what others share: Plugins, looked for again with Now
 
 	ConnectorsNew   = "new"   // write a plugin named Name, to start from, and a connector of it
@@ -54,6 +57,7 @@ type ConnectorsParams struct {
 	Now          bool              `json:"now,omitempty"`
 	URL          string            `json:"url,omitempty"` // an MCP server's
 	How          string            `json:"how,omitempty"`
+	Talk         *connectors.Talk  `json:"talk,omitempty"`
 }
 
 // ConnectorsAnswer is its answer.

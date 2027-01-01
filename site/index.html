@@ -917,7 +917,7 @@
             </a>
             <a class="btn" href="#download">Linux and other builds</a>
           </div>
-          <p class="cta-note">Free and open source (MIT) · always the latest release · updates itself</p>
+          <p class="cta-note">Free and open source (MIT) · updates itself</p>
 
           <figure class="yard" aria-labelledby="yard-cap">
             <svg viewBox="0 0 960 400" role="img" aria-labelledby="yard-title">
@@ -1178,9 +1178,10 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
             <div class="dl">
               <h3>Windows</h3>
               <div class="btns">
-                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64-setup.exe"><svg aria-hidden="true"><use href="#i-download" /></svg>x86-64</a>
+                <a class="btn btn-primary btn-sm" href="https://apps.microsoft.com/detail/9N9G9ZMQ966D"><svg aria-hidden="true"><use href="#i-download" /></svg>Microsoft Store</a>
+                <a class="btn btn-sm" href="https://github.com/guptap504/agentyard/releases/latest/download/agentyard-windows-amd64-setup.exe">Setup</a>
               </div>
-              <p>The installer is for you only, with no admin, and puts the <code>agentyard</code> command on your PATH; Settings › Apps uninstalls it. Agents run in a microVM (with the Windows Hypervisor Platform and Developer Mode on) or without isolation. Tested on Windows 11 without isolation; microVMs haven't been tried there with this version. Windows may warn that the app isn't signed.</p>
+              <p>For Windows on x86-64. The Store's is signed by Microsoft, and the Store updates it. The setup is the same app <a href="https://github.com/guptap504/agentyard/wiki/Install#windows-without-the-store">without the Store</a>: it updates itself, and Windows may warn that it isn't signed. Both install for you only, with no admin, and put the <code>agentyard</code> command on your PATH. Agents run in a microVM (with the Windows Hypervisor Platform and Developer Mode on) or without isolation. Tested on Windows 11 without isolation; microVMs haven't been tried there with this version.</p>
             </div>
           </div>
           <p class="caption">
@@ -1246,8 +1247,8 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
           a.href = base + 'agentyard-linux-' + arch + '.AppImage';
           a.lastElementChild.textContent = 'Download latest for Linux';
         } else if (/Windows/.test(ua)) {
-          a.href = base + 'agentyard-windows-amd64-setup.exe';
-          a.lastElementChild.textContent = 'Download latest for Windows';
+          a.href = 'https://apps.microsoft.com/detail/9N9G9ZMQ966D';
+          a.lastElementChild.textContent = 'Get it from the Microsoft Store';
         }
       })();
     </script>

@@ -565,7 +565,7 @@ func (r *room) hand(ctx context.Context, m said, to []string, text string) {
 		r.pass(ctx, x, live[a])
 	}
 	r.busied = time.Time{}
-	r.busy(ctx)
+	r.busy(ctx, nil)
 }
 
 const mostWaits = 100
@@ -618,13 +618,17 @@ func (r *room) waits(ctx context.Context, live map[string]registry.Live) {
 }
 
 // busy shows that the agents the user wrote to are at it, for the first
-// minutes: what takes longer than that isn't waited for there.
-func (r *room) busy(ctx context.Context) {
+// minutes: what takes longer than that isn't waited for there. One that's idle
+// (live says) isn't at it, once it had the time to begin.
+func (r *room) busy(ctx context.Context, live map[string]registry.Live) {
 	if time.Since(r.busied) < busyFor || time.Since(r.here) > 5*time.Minute {
 		return
 	}
 	var in []string
 	for _, x := range r.k.Sent {
+		if live[x.Agent].State == state.Idle && time.Since(r.here) > 10*time.Second {
+			continue
+		}
 		if r.k.Notes["agent:"+x.Agent] == nil && !slices.Contains(in, x.Thread) && len(in) < 3 {
 			in = append(in, x.Thread)
 		}
@@ -1028,7 +1032,7 @@ func (r *room) look(ctx context.Context) {
 	r.topics(ctx, live)
 	r.offer(ctx, live)
 	r.attend(ctx)
-	r.busy(ctx)
+	r.busy(ctx, live)
 	for k := range r.first {
 		if time.Since(r.first[k]) > 24*time.Hour {
 			delete(r.first, k)

@@ -472,6 +472,8 @@ func deliveryWhat(kind string) string {
 		return "the reply"
 	case "a2a cancel", "cancel":
 		return "the cancel notice"
+	case "a2a reminder":
+		return "the reminder"
 	case "agentyard brief", "brief":
 		return "the brief"
 	case "":

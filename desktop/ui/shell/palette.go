@@ -110,11 +110,8 @@ func (sh *Shell) commands() []app.Command {
 		}
 		add("awake:"+string(m.Mode), title, "sleep power caffeine", icon.Coffee, "", func() { a.Core.SetKeepAwake(m.Mode) })
 	}
-	up := "Check for updates…"
-	if v := a.Update.Peek().Available; v != "" {
-		up = "Update to agentyard " + v + "…"
-	}
-	add("update", up, "update upgrade version new release install", icon.Update, "", a.Core.CheckForUpdates)
+	up, do := a.NextUpdate()
+	add("update", up, "update upgrade version new release install", icon.Update, "", do)
 	return out
 }
 

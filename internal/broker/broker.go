@@ -620,6 +620,9 @@ func (b *Broker) publish() {
 		if b.turnFailed(a, l, now) {
 			l = b.liveOf(a, now) // its task closed
 		}
+		if b.remind(a, l, now) {
+			b.kick(a)
+		}
 		starting := a.ready != nil || a.spawning // its start reports these changes
 		if a.ready != nil {
 			task := ""

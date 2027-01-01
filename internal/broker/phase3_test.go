@@ -353,6 +353,8 @@ func TestIdleTimeout(t *testing.T) {
 		sendNoWait(h, "frontend", "backend", "a long one")
 		h.advance(2 * time.Second)
 		h.stop("backend", 0) // its turn ends, but it hasn't replied
+		h.advance(5 * time.Second)
+		h.stop("backend", 0) // and not when it was reminded
 		h.advance(2 * time.Hour)
 		if st := h.state("backend"); st != state.Idle {
 			t.Fatalf("an agent with an open task was idle-stopped: %s", st)

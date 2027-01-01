@@ -377,9 +377,8 @@ func (sh *Shell) foot() {
 	ui.DynamicOn(func() bool { return a.Snap.Get().Relaunch || a.Update.Get().Installed }, func(on bool) {
 		if on {
 			kit.FootLine(icon.RotateCw, "Restart the app to finish updating", "Agents keep running", func() {
-				if a.MayQuit(a.Sys.Relaunch) {
-					a.Sys.Relaunch()
-				}
+				_, do := a.NextUpdate()
+				do()
 			})
 		}
 	})

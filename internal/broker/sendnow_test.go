@@ -56,6 +56,7 @@ func TestSendNowDuringATurn(t *testing.T) {
 	}
 	h.advance(time.Minute)
 	h.typed("backend", 1, b) // the other one still waits for the turn's end
+	h.replied("backend", b)
 	h.stop("backend", 0)
 	h.advance(3 * time.Second)
 	h.typed("backend", 2, a)
@@ -157,6 +158,7 @@ func TestSendNowWithTextLeft(t *testing.T) {
 	h.now(a, "")
 	h.advance(time.Second)
 	h.typed("backend", 1, a)
+	h.replied("backend", a)
 	h.stop("backend", 0)
 	b := sendNoWait(h, "frontend", "backend", "second")
 	h.advance(3 * time.Second)

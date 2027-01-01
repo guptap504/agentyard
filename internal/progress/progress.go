@@ -105,6 +105,7 @@ const (
 	StepTaskCheckpoint = "task.checkpoint" // the target's folder was checkpointed (short sha)
 	StepTaskDelivered  = "task.delivered"  // typed into the target's pane, or its first prompt (latency)
 	StepTaskWorking    = "task.working"    // the target is working on it
+	StepTaskReminded   = "task.reminded"   // the target ended its turn without a reply, and is reminded once
 	StepTaskReplied    = "task.replied"    // a2a_reply: elapsed, commit, breaking/deviations
 	StepTaskReturned   = "task.returned"   // the result reached the sender: the waiting call, typed in, or read
 	StepTaskWaitEnded  = "task.wait_ended" // the sender's waiting call ended first (timeout or it left); the reply will be typed in

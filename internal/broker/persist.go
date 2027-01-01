@@ -63,6 +63,7 @@ type taskRecord struct {
 	ToolUseID    string          `json:"tool_use_id,omitempty"`
 	Checkpoint   string          `json:"checkpoint,omitempty"`
 	Checkpointed bool            `json:"checkpointed,omitempty"`
+	Reminded     bool            `json:"reminded,omitempty"`
 	Turns        int             `json:"turns,omitempty"`
 	Approved     bool            `json:"approved,omitempty"`
 	ReplyVia     string          `json:"reply_via,omitempty"`
@@ -196,7 +197,7 @@ func (t *Task) record() taskRecord {
 	return taskRecord{
 		ID: t.ID, From: t.From, To: t.To, Message: t.Message, Trace: t.Trace, Hop: t.Hop, Status: t.Status,
 		Summary: t.Summary, Artifacts: t.Artifact, Error: t.Error, Created: t.Created, Updated: t.Updated,
-		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Turns: t.Turns,
+		ToolUseID: t.ToolUseID, Checkpoint: t.Checkpoint, Checkpointed: t.checkpointed, Reminded: t.reminded, Turns: t.Turns,
 		Approved: t.approved, ReplyVia: t.ReplyVia, Seen: t.seen, Read: t.read,
 		RemoteHost: t.RemoteHost, RemoteID: t.RemoteID, RemoteDone: t.remoteDone, Admin: t.Admin,
 		CheckBy: t.checkBy, Check: t.check, CheckNote: t.checkNote, Round: t.round, Checked: strings.Join(t.checked, " "), CheckOf: strings.Join(t.checkOf, " "),
@@ -207,7 +208,7 @@ func (r taskRecord) task() *Task {
 	return &Task{
 		ID: r.ID, From: r.From, To: r.To, Message: r.Message, Trace: r.Trace, Hop: r.Hop, Status: r.Status,
 		Summary: r.Summary, Artifact: r.Artifacts, Error: r.Error, Created: r.Created, Updated: r.Updated,
-		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, Turns: r.Turns,
+		ToolUseID: r.ToolUseID, Checkpoint: r.Checkpoint, checkpointed: r.Checkpointed, reminded: r.Reminded, Turns: r.Turns,
 		approved: r.Approved, ReplyVia: r.ReplyVia, seen: r.Seen, read: r.Read, done: make(chan struct{}),
 		RemoteHost: r.RemoteHost, RemoteID: r.RemoteID, remoteDone: r.RemoteDone, nudge: make(chan struct{}, 1),
 		Admin: r.Admin, checkBy: r.CheckBy, check: r.Check, checkNote: r.CheckNote, round: r.Round, checked: strings.Fields(r.Checked), checkOf: strings.Fields(r.CheckOf),

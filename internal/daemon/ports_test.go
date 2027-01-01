@@ -38,6 +38,7 @@ func TestMain(m *testing.M) {
 		fakeSSH(os.Args[1:])
 		return
 	}
+	lowBattery = func() bool { return false } // whatever this computer's is at
 	os.Exit(m.Run())
 }
 

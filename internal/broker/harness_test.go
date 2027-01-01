@@ -448,6 +448,12 @@ func (h *harness) stop(addr string, backgroundTasks int) {
 	h.clk.AfterFunc(10*time.Millisecond, func() { h.rexFor(c.block).Status(c.block, "done", "") })
 }
 
+// replied is addr's reply to the task id.
+func (h *harness) replied(addr, id string) {
+	h.t.Helper()
+	h.mustCall(addr, wire.MethodReply, map[string]any{"task_id": id, "summary": "done"})
+}
+
 func (h *harness) advance(d time.Duration) { h.clk.Advance(d) }
 
 func (h *harness) state(addr string) state.State {

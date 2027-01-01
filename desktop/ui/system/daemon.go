@@ -295,11 +295,8 @@ func (d *daemon) askStop() { d.a.StopAgentyard.Set(true) }
 
 // update is the updates' item: what it does and says follows the updater.
 func (d *daemon) update() kit.MenuItem {
-	up := kit.MenuItem{Text: "Check for updates…", Run: d.a.Core.CheckForUpdates}
-	if v := d.a.Update.Peek().Available; v != "" {
-		up.Text = "Update to agentyard " + v + "…"
-	}
-	return up
+	text, do := d.a.NextUpdate()
+	return kit.MenuItem{Text: text, Run: do}
 }
 
 // menu is its part of the app's menu, and the app's own settings.

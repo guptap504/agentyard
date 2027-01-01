@@ -184,7 +184,7 @@ func TestMenuOfYourOwn(t *testing.T) {
 			t.Errorf("Activity: %s", e.Msg)
 		}
 	}
-	sendNoWait(h, "frontend", "backend", "do it")
+	id := sendNoWait(h, "frontend", "backend", "do it")
 	for range 10 {
 		h.advance(2 * time.Second)
 		if l := live(); l.State != state.Blocked || l.Inbox.AwaitingAccept != 0 {
@@ -202,6 +202,7 @@ func TestMenuOfYourOwn(t *testing.T) {
 	}
 	// One of its own later needs you, though you were in its window before.
 	h.advance(time.Minute)
+	h.replied("backend", id)
 	h.hookAt("backend", "Stop", nil)
 	h.rex.Status(blk, "done", "")
 	h.advance(10 * time.Second)
@@ -1071,6 +1072,7 @@ func TestGuardLatePromptNotTypedTwice(t *testing.T) {
 		return len(be.prompts) > 0
 	})
 	h.advance(3 * time.Second)
+	h.replied("backend", "t-1")
 	h.stop("backend", 0)
 	h.advance(20 * time.Second)
 	if n := len(h.pastes("backend")); n != 0 {

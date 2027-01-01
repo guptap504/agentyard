@@ -100,6 +100,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			}
 		case hn.TurnEnd, hn.Interrupted, hn.Error:
 			a.turn = nil // the turn ended: nothing to re-deliver if it dies now
+			a.over = e.Kind == hn.TurnEnd && e.Background == 0
 		case hn.SessionEnd:
 			a.turn = nil
 			// /exit: a child_exited 0 follows, and it's a stop, not a crash.

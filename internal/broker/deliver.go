@@ -204,7 +204,7 @@ func obsolete(d *delivery) bool {
 	switch d.kind {
 	case kindReply:
 		return d.task.seen
-	case kindTask:
+	case kindTask, kindRemind:
 		return !d.task.open()
 	}
 	return false
@@ -453,7 +453,10 @@ func (b *Broker) unconfirmed(a *agent, d *delivery) {
 // if it carries that delivery's header, and counts the turn against the
 // agent's current task. Callers hold mu.
 func (b *Broker) confirmed(a *agent, prompt string) {
+	a.over = false
 	if !agentyardPrompt(prompt) {
+		a.byHand = true
+		b.unremind(a)
 		b.touch(a, "typed") // a person typed into the agent block
 		a.killed = ""       // a new turn of theirs: it may delegate again
 		a.unsent = false    // and sent what they'd typed
@@ -478,7 +481,7 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 			b.audit(audit.Entry{Kind: "delivered", Agent: a.addr, Detail: map[string]any{"kind": d.kind, "attempts": d.attempts}})
 			return
 		}
-		a.turn = d
+		a.turn, a.byHand = d, false
 		t := d.task
 		switch d.kind {
 		case kindTask:
@@ -486,6 +489,11 @@ func (b *Broker) confirmed(a *agent, prompt string) {
 				t.Status, t.Updated = wire.TaskWorking, b.clk.Now()
 				a.current, a.killed = t.ID, ""
 			}
+		case kindRemind:
+			if t.open() {
+				a.current = t.ID
+			}
+			b.taskEvent(a.addr, t, progress.StepTaskReminded, progress.Info, fmt.Sprintf("%s from %s: %s ended its turn without a reply, and was reminded", t.ID, t.From, a.addr), nil, 0)
 		case kindReply:
 			t.seen, t.read = true, true
 			if t.ReplyVia == "" {
@@ -512,7 +520,7 @@ func (b *Broker) badgeFor(a *agent, now time.Time) string {
 	queued := 0
 	var ask *delivery
 	for _, d := range a.queue {
-		if obsolete(d) || d.task == nil {
+		if obsolete(d) || d.task == nil || d.kind == kindRemind {
 			continue
 		}
 		queued++
@@ -626,10 +634,10 @@ func (b *Broker) checkpoint(a *agent, t *Task) {
 	b.audit(e)
 }
 
-// policyFor is the inbound policy for a delivery. A brief is never worth
-// an ask: it waits until nobody is looking at the pane.
+// policyFor is the inbound policy for a delivery. A brief or a reminder is
+// never worth an ask: it waits until nobody is looking at the pane.
 func policyFor(a *agent, d *delivery) string {
-	if d.kind == kindBrief {
+	if d.kind == kindBrief || d.kind == kindRemind {
 		return "queue"
 	}
 	return a.policy().Inbound
@@ -650,7 +658,7 @@ func agentyardPrompt(prompt string) bool {
 	if strings.Contains(prompt, "<task-notification>") {
 		return true
 	}
-	for _, k := range []string{kindTask, kindReply, kindCancel} {
+	for _, k := range []string{kindTask, kindReply, kindCancel, kindRemind} {
 		if strings.Contains(prompt, "["+k+" · from ") {
 			return true
 		}

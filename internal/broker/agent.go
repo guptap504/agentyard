@@ -60,7 +60,10 @@ type agent struct {
 	// errSince is when it was first seen in a failed turn's error, for its
 	// task (turnFailed); zero otherwise.
 	errSince time.Time
-	specErr  string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
+	// over: its turn ended by itself, and no other began. byHand: a person
+	// began the last one (unreplied.go).
+	over, byHand bool
+	specErr      string // the current spec doesn't resolve (a broken .agentyard.yaml); want is the last good one
 
 	block     driver.Block // the agent's Rex block; ID "" when none
 	watching  string       // the Rex session ID we follow
@@ -344,7 +347,7 @@ func (a *agent) inbox() *registry.Inbox {
 	in := &registry.Inbox{}
 	for _, d := range a.queue {
 		switch {
-		case d.task == nil: // a brief: not a message
+		case d.task == nil || d.kind == kindRemind: // a brief: not a message
 		case d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval:
 			in.AwaitingApproval++
 		case d.asked && !d.accepted:
@@ -361,6 +364,7 @@ const (
 	kindTask   = "a2a"             // a new task for the agent
 	kindReply  = "a2a reply"       // a reply (or failure notice) for a task the agent sent
 	kindCancel = "a2a cancel"      // the sender cancelled a task the agent has
+	kindRemind = "a2a reminder"    // a task the agent has was left without a reply
 	kindBrief  = "agentyard brief" // the brief, typed after a replayed SessionStart (no task)
 )
 
@@ -431,6 +435,7 @@ type Task struct {
 	ToolUseID        string
 	Checkpoint       string // the checkpoint commit, once taken
 	checkpointed     bool   // a checkpoint was attempted
+	reminded         bool   // the target was told that it owes the reply
 	Turns            int    // the target's turns while on this task
 	approved         bool
 	// Admin is an orchestrator's agentyard_* call waiting for the user

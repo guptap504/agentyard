@@ -27,6 +27,9 @@ import (
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
+// lowBattery is sys.LowBattery (a test stands in for it).
+var lowBattery = sys.LowBattery
+
 // tryRoom is the disk space that getting and trying a newer version of a
 // harness needs left: the biggest unpacks to 600 MB, twice while it's tried.
 const tryRoom = 2 * disk.GB
@@ -209,7 +212,7 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			if free, err := disk.Free(d.o.Dir); err == nil && free < tryRoom {
 				return fmt.Sprintf("trying it needs %s of free disk space, and there's %s", disk.Human(tryRoom), disk.Human(free))
 			}
-			if sys.LowBattery() {
+			if lowBattery() {
 				return "this computer's battery is low"
 			}
 			return ""

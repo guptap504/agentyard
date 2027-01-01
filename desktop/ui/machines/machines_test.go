@@ -66,6 +66,16 @@ func TestList(t *testing.T) {
 	r.Has("macOS on arm64", "Add an agent here")
 	r.Hasnt("Ubuntu 26.04 on amd64")
 	r.Shots("machines-details-here")
+	r.Click("Check for updates…")
+	if n := r.Sys.UpdateChecks(); n != 1 {
+		t.Errorf("looked for an update %d times", n)
+	}
+	r.Sys.FindUpdate("1.1.0", time.Now())
+	r.Settle()
+	r.Has("1.0.0 · 1.1.0 is available", "Update to agentyard 1.1.0…")
+	r.Shots("machines-details-here-update")
+	r.Sys.InstallUpdate()
+	r.Until("it's installed", func() bool { return r.HasText("Restart to finish updating") })
 	r.Click("Details of This computer")
 	r.Hasnt("Add an agent here")
 	r.Click("Details of devbox")

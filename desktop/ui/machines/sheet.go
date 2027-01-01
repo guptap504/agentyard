@@ -83,7 +83,11 @@ func (f *feature) details(h core.Host) {
 			ui.Show(up, func() {
 				f.offers(m, func() string {
 					if h.Name == "" {
-						return f.a.Core.Info().Version
+						v := f.a.Core.Info().Version
+						if u := f.a.Update.Get(); u.Available != "" && !u.Installed {
+							v += " · " + u.Available + " is available"
+						}
+						return v
 					}
 					l, _ := f.link(h.Name)
 					return or(l.Version, "older than build stamps")
@@ -157,6 +161,14 @@ func (f *feature) wrong(h core.Host) {
 // actions are the buttons under a machine's details.
 func (f *feature) actions(h core.Host) {
 	if h.Name == "" {
+		ui.Dynamic(func() {
+			text, do := f.a.NextUpdate()
+			tip := "agentyard itself, on this computer. Agents keep running."
+			if f.a.Update.Get().Store {
+				tip = "agentyard itself, by the Microsoft Store. Agents keep running."
+			}
+			kit.Tip(kit.Button(kit.Outline, kit.MD, icon.Update, text, do), tip, "")
+		})
 		kit.Button(kit.Outline, kit.MD, icon.Plus, "Add an agent here", func() { f.a.AddProject.Set(&app.AddProject{}) })
 		return
 	}

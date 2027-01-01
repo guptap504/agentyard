@@ -211,7 +211,8 @@ func (f *feature) quick(h core.Host) {
 func (f *feature) menu(h core.Host, details func()) []kit.MenuItem {
 	out := []kit.MenuItem{{Text: "Details", Run: details}}
 	if h.Name == "" {
-		return append(out, kit.MenuItem{Text: "Add an agent…", Run: func() { f.a.AddProject.Set(&app.AddProject{}) }})
+		up, do := f.a.NextUpdate()
+		return append(out, kit.MenuItem{Text: "Add an agent…", Run: func() { f.a.AddProject.Set(&app.AddProject{}) }}, kit.MenuItem{Text: up, Run: do})
 	}
 	going, busy, up := ui.Untrack(func() bool { return f.gone.under(h.Name) }), ui.Untrack(func() bool { return f.settingUp(h.Name) }), ui.Untrack(func() bool { return f.up(h.Name) })
 	if h.Target != "" {

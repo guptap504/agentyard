@@ -23,6 +23,7 @@ It runs the adapter in Go and the script side by side, on the same inputs, for e
 |---|---|---|---|---|
 | 1 | 8663 / 8788 | | | The first script, and the score |
 | 2 | 8705 / 8788 | | | A file's own hidden values can go back in it along with what agentyard plans; `text.first` |
+| 3 | 8641 / 8724 | 37221 / 37311 | | Claude's script. A sealed text can be put behind a text (`with_prefix`), and read as a whole number (`integer`). The score takes turns with the inputs of functions that come from many starts |
 
 Tried and dropped:
 

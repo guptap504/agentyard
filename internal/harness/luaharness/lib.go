@@ -273,7 +273,7 @@ func (x *instance) libs() {
 			a, b, ok := strings.Cut(s[0], s[1])
 			return append(str(a), textValue(x, b), rt.BoolValue(ok))
 		},
-		"any_of":   func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.ContainsAny(s[0], s[1]))} },
+		"any_of": func(s []string) []rt.Value { return []rt.Value{rt.BoolValue(strings.ContainsAny(s[0], s[1]))} },
 		"replace": func(s []string) []rt.Value { // all, or as many as the fourth says
 			n := -1
 			if len(s) > 3 {

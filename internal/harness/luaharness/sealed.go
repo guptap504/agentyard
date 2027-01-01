@@ -43,7 +43,9 @@ const (
 )
 
 // part is b, which was made of s.
-func (s *sealed) part(b []byte) *sealed { return &sealed{in: s.in, b: b, from: s.from, hide: s.hide, made: s.made} }
+func (s *sealed) part(b []byte) *sealed {
+	return &sealed{in: s.in, b: b, from: s.from, hide: s.hide, made: s.made}
+}
 
 func (c *call) seal(b []byte, from string) *sealed { return &sealed{in: c, b: b, from: from} }
 

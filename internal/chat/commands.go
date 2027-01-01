@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -18,23 +19,29 @@ import (
 
 // commands are those the service lists for the user. Where one is about an
 // agent, its name follows, or it's the one whose topic it's in.
-var commands = [][2]string{
-	{"status", "How your agents are"},
-	{"waiting", "What waits for you, shown again"},
-	{"tasks", "What your agents are at"},
-	{"screen", "An agent's screen"},
-	{"changes", "What changed in an agent's folder"},
-	{"interrupt", "End what an agent is doing now"},
-	{"stop", "Stop an agent"},
-	{"restart", "Restart an agent"},
-	{"mute", "No notices for a while: /mute 2h, /mute off"},
-	{"help", "How to write to an agent"},
+var commands = []command{
+	{"status", "How your agents are", ""},
+	{"waiting", "What waits for you, shown again", ""},
+	{"tasks", "What your agents are at", ""},
+	{"screen", "An agent's screen", "agent"},
+	{"changes", "What changed in an agent's folder", "agent"},
+	{"interrupt", "End what an agent is doing now", "agent"},
+	{"stop", "Stop an agent", "agent"},
+	{"restart", "Restart an agent", "agent"},
+	{"mute", "No notices for a while, such as 2h, or off", "time"},
+	{"help", "How to write to an agent", ""},
 }
+
+type command struct{ name, about, takes string }
+
+// slash is a command as it's written there.
+func (r *room) slash(c string) string { return cmp.Or(r.me.Slash, "/") + c }
 
 // command does one, and says whether it was one.
 func (r *room) command(ctx context.Context, m said, word, rest string) bool {
 	tell := func(text string) { r.say(ctx, message{Thread: m.Thread, Text: text}) }
-	switch word = strings.ToLower(strings.SplitN(word, "@", 2)[0]); word {
+	word = "/" + strings.ToLower(strings.SplitN(word[1:], "@", 2)[0])
+	switch word {
 	case "/start", "/help":
 		tell(r.help(ctx))
 	case "/status":
@@ -67,7 +74,7 @@ func (r *room) command(ctx context.Context, m said, word, rest string) bool {
 		}
 		r.steer(ctx, m, a, word[1:], live[a])
 	default:
-		return false
+		return r.byName(ctx, m, word[1:], rest)
 	}
 	return true
 }
@@ -98,7 +105,18 @@ func (r *room) one(ctx context.Context, m said, name string) (string, map[string
 
 // ask is a question with a button: what the user wants done with an agent
 // that's at something.
-type ask struct{ Agent, Do string }
+//
+// With Do "send", it's whom the Text of a message is for, one of Names.
+type ask struct {
+	Agent, Do             string
+	Names                 []string `json:",omitempty"`
+	Text, Message, Thread string   `json:",omitempty"`
+}
+
+// by says whether it's one of these that it's about.
+func (x ask) by(has func(string) bool) bool {
+	return x.Do == "send" || has(x.Agent)
+}
 
 var steered = map[string][2]string{"stop": {"Stop it", "stopped"}, "restart": {"Restart it", "restarting"}, "interrupt": {"", "told to end what it's doing"}}
 
@@ -110,18 +128,14 @@ func (r *room) steer(ctx context.Context, m said, a, do string, l registry.Live)
 	}
 	switch {
 	case do == "interrupt" && l.State == state.Blocked:
-		tell(message{Text: a + " waits for your answer at a prompt. See it with /screen " + a + ": Esc there ends it."})
+		tell(message{Text: a + " waits for your answer at a prompt. See it with " + r.slash("screen") + " " + a + ": Esc there ends it."})
 		return
 	case do == "stop" && l.State == state.Stopped:
 		tell(message{Text: a + " isn't running."})
 		return
 	case do != "interrupt" && slices.Contains([]state.State{state.Working, state.Waiting, state.Blocked}, l.State):
 		if id := tell(message{Text: a + " is at something, which ends with that. It keeps its conversation.", Buttons: [][]button{{{steered[do][0], "do"}, {"Leave it", "leave"}}}}); id != "" {
-			if len(r.k.Asks) > 50 {
-				clear(r.k.Asks)
-			}
-			r.k.Asks[id] = ask{a, do}
-			r.save()
+			r.asks(id, ask{Agent: a, Do: do})
 		}
 		return
 	}
@@ -141,6 +155,22 @@ func (r *room) steered(ctx context.Context, a, do string) string {
 func (r *room) chose(ctx context.Context, m said, x ask) {
 	delete(r.k.Asks, m.Message)
 	r.save()
+	if x.Do == "send" {
+		n, err := strconv.Atoi(strings.TrimPrefix(m.Text, "to:"))
+		if err != nil || n < 0 || n >= len(x.Names) {
+			return
+		}
+		_ = r.line.Pressed(ctx, m.Press, "")
+		a := x.Names[n]
+		if !r.chat().Talk.Has(a) {
+			_ = r.line.Edit(ctx, m.Message, message{Text: a + " can't be reached here any more."})
+			return
+		}
+		_ = r.line.Edit(ctx, m.Message, message{Text: "That's for " + a + "."})
+		r.remember(m.Message, a)
+		r.hand(ctx, said{Thread: x.Thread, Message: x.Message}, []string{a}, x.Text)
+		return
+	}
 	text := x.Agent + " goes on."
 	if m.Text == "do" {
 		_ = r.line.Pressed(ctx, m.Press, "")
@@ -153,7 +183,7 @@ func (r *room) chose(ctx context.Context, m said, x ask) {
 	} else {
 		_ = r.line.Pressed(ctx, m.Press, "")
 	}
-	_ = r.line.Edit(ctx, r.to(), m.Message, message{Text: text})
+	_ = r.line.Edit(ctx, m.Message, message{Text: text})
 }
 
 // waiting shows what waits for the user again, below.
@@ -168,7 +198,7 @@ func (r *room) waiting(ctx context.Context, m said) {
 		if x.Task == "" && r.away(live, x.Agent) != "" || x.Task != "" && !r.knows(x.Task) {
 			continue
 		}
-		if err := r.line.Edit(ctx, r.to(), x.Message, message{Text: "This is shown again below."}); err != nil && ctx.Err() == nil {
+		if err := r.line.Edit(ctx, x.Message, message{Text: "This is shown again below."}); err != nil && ctx.Err() == nil {
 			r.s.c.Log.Warn("chats: can't change a message", "error", err.Error())
 		}
 		delete(r.k.Notes, key)
@@ -193,9 +223,9 @@ func (r *room) waiting(ctx context.Context, m said) {
 	}
 	text := "Nothing waits for you."
 	if len(names) > 0 {
-		text = quoted(names) + " need you. See with /screen " + names[0] + "."
+		text = quoted(names) + " need you. See with " + r.slash("screen") + " " + names[0] + "."
 		if len(names) == 1 {
-			text = names[0] + " needs you. See with /screen " + names[0] + "."
+			text = names[0] + " needs you. See with " + r.slash("screen") + " " + names[0] + "."
 		}
 	}
 	r.say(ctx, message{Thread: m.Thread, Text: text})
@@ -273,13 +303,13 @@ func (r *room) mute(rest string) string {
 		}
 		x, err := strconv.Atoi(strings.TrimSpace(n))
 		if err != nil || x < 1 || x > 1000 {
-			return "For how long? Such as /mute 30m, /mute 2h, /mute 1d, or /mute off."
+			return "For how long? Such as " + r.slash("mute 30m, ") + r.slash("mute 2h, ") + r.slash("mute 1d, or ") + r.slash("mute off.")
 		}
 		d = min(time.Duration(x)*unit, 30*24*time.Hour)
 	}
 	r.k.Mute = clock().Add(d)
 	r.save()
-	return "No notices for " + long(d) + ". You still get answers to what you write. /waiting shows what waits, and /mute off ends this."
+	return "No notices for " + long(d) + ". You still get answers to what you write. " + r.slash("waiting") + " shows what waits, and " + r.slash("mute off") + " ends this."
 }
 
 func (r *room) muted() bool { return !r.now && clock().Before(r.k.Mute) }

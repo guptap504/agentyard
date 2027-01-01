@@ -819,7 +819,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 	case control.ConnectorsList:
 		return a, see("Connectors", func(m *Mesh) { a.Connectors, a.Installed = m.connectors(), m.installed() })
 	case control.ConnectorsKey:
-		return a, change("SetConnectorKey", p.ID, func(x *connectors.Info) { x.Signed = true })
+		return a, change("SetConnectorKey", strings.TrimSpace(p.ID+" "+map[bool]string{true: "and a second"}[p.Second != ""]), func(x *connectors.Info) { x.Signed = true })
 	case control.ConnectorsSignIn:
 		a.URL = "https://accounts.example.com/"
 		return a, change("SignInConnector", p.ID+" "+p.ClientID, func(x *connectors.Info) { x.Signed, x.App, x.Error = true, true, "" })
@@ -852,6 +852,10 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			t := connectors.TalkInfo{}
 			if x.Talk != nil {
 				t = *x.Talk
+			}
+			if t.Code != "" { // the test says when the user wrote it
+				a.URL, a.Code, a.How = "https://chat.example.com/", t.Code, t.How
+				return
 			}
 			t.User, t.On, t.Bot = &connectors.TalkUser{ID: "1", Name: "Robin (@robin)", Bot: "9"}, true, "@yard_bot"
 			x.Talk = &t

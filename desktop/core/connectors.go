@@ -47,9 +47,10 @@ func (c *Core) connector(p control.ConnectorsParams) error {
 	return err
 }
 
-// SetConnectorKey keeps the user's key for one.
-func (c *Core) SetConnectorKey(id, key string) error {
-	return c.connector(control.ConnectorsParams{Action: control.ConnectorsKey, ID: id, Key: key})
+// SetConnectorKey keeps the user's key for one, and the second one that its
+// chat may need ("": none).
+func (c *Core) SetConnectorKey(id, key, second string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsKey, ID: id, Key: key, Second: second})
 }
 
 // SignInConnector signs in to one in the user's browser, with their app
@@ -97,16 +98,22 @@ func (c *Core) SetTalk(id string, t Talk) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsTalk, ID: id, Talk: &t})
 }
 
-// PairTalk opens the chat's app, where the user's press of Start makes their
-// account the one it listens to, and returns once that's done. asked gets the
-// address, for the one on another device.
-func (c *Core) PairTalk(id string, asked func(url string)) error {
+// Invite is how the user connects their account of a chat: they open URL, and
+// where there's a Code, write it there as How says.
+type Invite struct{ URL, Code, How string }
+
+// PairTalk opens the chat's app, where what the user does makes their account
+// the one it listens to, and returns once that's done. asked gets how, also
+// for another device.
+func (c *Core) PairTalk(id string, asked func(Invite)) error {
 	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsPair, ID: id})
 	if err != nil {
 		return err
 	}
-	asked(a.URL)
-	_ = c.OpenURL(a.URL) // it may have to be opened elsewhere anyway
+	asked(Invite{a.URL, a.Code, a.How})
+	if a.URL != "" {
+		_ = c.OpenURL(a.URL) // it may have to be opened elsewhere anyway
+	}
 	began, waited := time.Now(), false
 	for {
 		select {
@@ -126,12 +133,12 @@ func (c *Core) PairTalk(id string, asked func(url string)) error {
 		switch {
 		case t.Trouble != "":
 			return errors.New(t.Trouble)
-		case t.Link != "":
+		case t.Link != "" || t.Code != "":
 			waited = true
 		case waited && time.Since(began) < 9*time.Minute:
 			return nil // the user stopped it
 		case waited, time.Since(began) > time.Minute:
-			return errors.New("nobody pressed Start in time: try again")
+			return errors.New("nobody connected there in time: try again")
 		}
 	}
 }

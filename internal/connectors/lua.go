@@ -59,7 +59,13 @@ type run struct {
 	auth   func(*http.Request) error // adds the user's sign-in
 	secret []string                  // which its text never says
 	asked  int
-	tried  *Tried // the user tries it: what it does is noted here
+	// For a function of its chat (chatbot.go).
+	chat   map[string]rt.Value
+	bot    *Bot
+	wire   *wire
+	failed *ChatError
+
+	tried *Tried // the user tries it: what it does is noted here
 }
 
 // caller is what a run calls services with.
@@ -73,7 +79,7 @@ type caller struct {
 }
 
 func newRun(ctx context.Context, by *caller) (*run, error) {
-	x := &run{ctx: ctx, r: rt.New(io.Discard), tools: map[string]rt.Value{}}
+	x := &run{ctx: ctx, r: rt.New(io.Discard), tools: map[string]rt.Value{}, chat: map[string]rt.Value{}}
 	if by != nil {
 		x.c, x.tool, x.client, x.auth, x.secret, x.tried = by.c, by.tool, by.client, by.auth, by.secret, by.tried
 	}
@@ -87,6 +93,7 @@ func newRun(ctx context.Context, by *caller) (*run, error) {
 	x.def(env, "print", x.print)
 	x.def(env, "connector", x.connector)
 	x.def(env, "tool", x.addTool)
+	x.def(env, "chat", x.addChat)
 	x.def(env, "key", signer(SignKey))
 	x.def(env, "oauth", signer(SignOAuth))
 	x.def(env, "google", google)
@@ -161,13 +168,28 @@ func newRun(ctx context.Context, by *caller) (*run, error) {
 		},
 	})
 	lib("time", map[string]func([]any) (any, error){
-		"now": func([]any) (any, error) { return time.Now().Format(time.RFC3339), nil },
+		"now":  func([]any) (any, error) { return time.Now().Format(time.RFC3339), nil },
+		"unix": func([]any) (any, error) { return time.Now().Unix(), nil },
+		"parse": func(in []any) (any, error) { // in seconds too, of 2027-01-01T10:00:00Z or an answer's date header
+			s, err := text(in, 0)
+			if err != nil {
+				return nil, err
+			}
+			t, err := time.Parse(time.RFC3339, s)
+			if err != nil {
+				if t, err = http.ParseTime(s); err != nil {
+					return nil, errors.New("that's no time")
+				}
+			}
+			return float64(t.UnixMilli()) / 1000, nil
+		},
 	})
 	web := rt.NewTable()
 	for _, m := range []string{"get", "post", "put", "patch", "delete"} {
 		x.def(web, m, func(args []rt.Value) ([]rt.Value, error) { return x.http(strings.ToUpper(m), args) })
 	}
 	x.r.SetEnv(env, "http", rt.TableValue(web))
+	x.chatLib(env)
 	return x, nil
 }
 
@@ -475,7 +497,8 @@ var errNoCalls = errors.New("a script calls its service in a tool's run, not whi
 
 // http is http.get(address, { query = {…}, headers = {…}, json = …, form = {…},
 // body = "…" }): the answer, decoded if it's JSON, and { status, headers }.
-// An answer that isn't a success is an error.
+// An answer that isn't a success is an error, but with any = true. second =
+// true signs in with a chat's second key.
 func (x *run) http(method string, args []rt.Value) ([]rt.Value, error) {
 	out, err := x.request(method, args)
 	if err != nil {
@@ -507,7 +530,7 @@ func (x *run) request(method string, args []rt.Value) ([]rt.Value, error) {
 	}
 	opts := map[string]any{}
 	if len(args) > 1 && !args[1].IsNil() {
-		if opts, err = fields("http", args[1:], "query", "headers", "json", "form", "body"); err != nil {
+		if opts, err = fields("http", args[1:], "query", "headers", "json", "form", "body", "any", "second"); err != nil {
 			return nil, err
 		}
 	}
@@ -569,7 +592,12 @@ func (x *run) request(method string, args []rt.Value) ([]rt.Value, error) {
 		}
 		return x.c.allows(req.URL)
 	}
-	if x.auth != nil {
+	if opts["second"] == true {
+		if x.bot == nil || x.bot.second == "" {
+			return nil, errors.New("http: there's no second key here")
+		}
+		req.Header.Set("Authorization", "Bearer "+x.bot.second)
+	} else if x.auth != nil {
 		if err := x.auth(req); err != nil {
 			return nil, err
 		}
@@ -598,12 +626,12 @@ func (x *run) request(method string, args []rt.Value) ([]rt.Value, error) {
 		return nil, fmt.Errorf("%s answered with over %d MB", u.Host, maxAnswer>>20)
 	}
 	b = []byte(x.hide(string(b))) // from the script too
-	if res.StatusCode >= 300 {
+	if res.StatusCode >= 300 && opts["any"] != true {
 		return nil, fmt.Errorf("%s answered %s: %s", u.Host, res.Status, why(b))
 	}
 	var got any = string(b)
 	if t, _, _ := mime.ParseMediaType(res.Header.Get("Content-Type")); (t == "application/json" || strings.HasSuffix(t, "+json")) && len(bytes.TrimSpace(b)) > 0 {
-		if got, err = decodeJSON(b); err != nil {
+		if got, err = decodeJSON(b); err != nil && opts["any"] != true {
 			return nil, fmt.Errorf("%s: %v", u.Host, err)
 		}
 	}

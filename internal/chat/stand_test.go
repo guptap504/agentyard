@@ -31,8 +31,9 @@ type box struct {
 	end   func()
 
 	mu   sync.Mutex
-	cut  bool // the link is down
-	lose bool // the answer doesn't arrive
+	cut  bool   // the link is down
+	lose bool   // the answer doesn't arrive
+	slow func() // what's handed over is on its way for as long
 }
 
 func (b *box) set(fn func()) { b.mu.Lock(); defer b.mu.Unlock(); fn() }
@@ -44,10 +45,9 @@ const gone = 400 * time.Millisecond
 func newBox(t *testing.T) *box {
 	r := newRig(t, 0, false)
 	b := &box{rig: r, home: t.TempDir(), y: &yard{live: map[string]registry.Live{"far": {State: state.Idle}, "other": {State: state.Idle}}}}
-	_, url := r.tg, r.svc.c.Telegram
 	b.begin = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		b.svc = Start(ctx, Config{Set: connectors.Open(b.home), Home: b.home, Agents: b.y, Telegram: url, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		b.svc = Start(ctx, Config{Set: connectors.Open(b.home), Home: b.home, Agents: b.y, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		b.end = func() { cancel(); b.svc.Wait() }
 	}
 	b.begin()
@@ -56,8 +56,14 @@ func newBox(t *testing.T) *box {
 	home := t.TempDir()
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: r.set, Home: home, Agents: r.y, Computer: "Mac", Telegram: url, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		svc := Start(ctx, Config{Set: r.set, Home: home, Agents: r.y, Computer: "Mac", Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Hand: func(_ context.Context, host string, s Stand) (Stood, error) {
+				b.mu.Lock()
+				slow := b.slow
+				b.mu.Unlock()
+				if slow != nil && !s.End {
+					slow()
+				}
 				b.mu.Lock()
 				defer b.mu.Unlock()
 				if host != "box" {
@@ -292,15 +298,41 @@ func TestStandInEnds(t *testing.T) {
 	}
 }
 
+// The bot is removed while what it knows is on its way to the other machine,
+// and gets there last.
+func TestStandInEndsLate(t *testing.T) {
+	b := newBox(t)
+	files := func() int {
+		l, _ := filepath.Glob(filepath.Join(b.home, "secrets", "stand-*"))
+		return len(l)
+	}
+	under, late := make(chan struct{}, 100), make(chan struct{})
+	b.set(func() { b.slow = func() { under <- struct{}{}; <-late } })
+	<-under
+	if err := b.rig.set.Remove(b.id); err != nil {
+		t.Fatal(err)
+	}
+	b.rig.svc.Changed()
+	b.until("it's told", func() bool { return files() == 0 })
+	b.set(func() { b.slow = nil })
+	close(late)
+	b.until("the key gets there", func() bool { return files() == 1 })
+	b.until("it's told again", func() bool { return files() == 0 })
+	time.Sleep(gone)
+	if files() != 0 || b.listens() {
+		t.Error("the other machine keeps the key")
+	}
+}
+
 func TestJoin(t *testing.T) {
-	k := kept{Next: 5, Bot: "9", User: "7 9", Sent: []sent{{Task: "t-1"}, {Task: "t-2@box"}, {Task: "t-3@box"}}, Notes: map[string]*note{"agent:web": {}, "agent:far@box": {Message: "1"}}}
+	k := kept{Next: "5", Bot: "9", User: "7 9", Sent: []sent{{Task: "t-1"}, {Task: "t-2@box"}, {Task: "t-3@box"}}, Notes: map[string]*note{"agent:web": {}, "agent:far@box": {Message: "1"}}}
 	k.fill()
-	k.join(kept{Next: 8, Bot: "9", User: "7 9", Turn: 2, Over: []string{"t-2@box", "agent:far@box"}, Sent: []sent{{Task: "t-4@box"}}, Notes: map[string]*note{"agent:web": {Message: "old"}}, Topics: map[string]string{"web": "4"}}, "box")
+	k.join(kept{Next: "8", Bot: "9", User: "7 9", Turn: 2, Over: []string{"t-2@box", "agent:far@box"}, Sent: []sent{{Task: "t-4@box"}}, Notes: map[string]*note{"agent:web": {Message: "old"}}, Topics: map[string]string{"web": "4"}}, "box")
 	var open []string
 	for _, x := range k.Sent {
 		open = append(open, x.Task)
 	}
-	if !slices.Equal(open, []string{"t-1", "t-3@box", "t-4@box"}) || len(k.Notes) != 1 || k.Notes["agent:web"].Message != "" || k.Next != 8 || k.Topics["web"] != "4" || k.Turn != 2 {
+	if !slices.Equal(open, []string{"t-1", "t-3@box", "t-4@box"}) || len(k.Notes) != 1 || k.Notes["agent:web"].Message != "" || k.Next != "8" || k.Topics["web"] != "4" || k.Turn != 2 {
 		t.Errorf("%+v", k)
 	}
 	k.Did, k.Waits = []string{"5 web"}, []sent{{Agent: "far@box", Message: "6"}}
@@ -309,12 +341,12 @@ func TestJoin(t *testing.T) {
 		t.Errorf("waits twice: %+v", k)
 	}
 	k.Waits = nil
-	k.join(kept{Next: 900, Bot: "another", User: "7 another", Turn: 3, Waits: []sent{{Text: "x"}}}, "box")
-	if k.Next != 8 || k.Waits != nil {
+	k.join(kept{Next: "900", Bot: "another", User: "7 another", Turn: 3, Waits: []sent{{Text: "x"}}}, "box")
+	if k.Next != "8" || k.Waits != nil {
 		t.Errorf("another bot's: %+v", k)
 	}
-	k.join(kept{Next: 9, Bot: "9", User: "8 9", Turn: 4, Waits: []sent{{Text: "x"}}}, "box")
-	if k.Next != 9 || k.Waits != nil {
+	k.join(kept{Next: "9", Bot: "9", User: "8 9", Turn: 4, Waits: []sent{{Text: "x"}}}, "box")
+	if k.Next != "9" || k.Waits != nil {
 		t.Errorf("another user's: %+v", k)
 	}
 }

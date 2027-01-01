@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -27,7 +26,7 @@ import (
 type room struct {
 	s    *Service
 	id   string // the connector's
-	line line
+	line *line
 	stop context.CancelFunc
 	done chan struct{}
 	wake chan struct{}
@@ -41,7 +40,7 @@ type room struct {
 	note    string
 
 	k     kept
-	left  bool                 // the user stopped the bot
+	left  error                // why the bot can't write to the user, if it can't
 	first map[string]time.Time // when what may be told was first seen
 	far   time.Time            // when tasks on other machines were last asked for
 	here  time.Time            // when the user last said something there
@@ -57,18 +56,23 @@ type room struct {
 	in             *standby
 	host, computer string // what that computer calls this machine, and its own name
 
-	asking sync.Mutex
-	lease  lease  // under mu, as what follows
-	saved  []byte // k as it was last saved
-	saves  int
-	turn   int // k's
-	from   int64
-	breaks int // how often the other one may have listened meanwhile
+	asking  sync.Mutex
+	lease   lease  // under mu, as what follows
+	saved   []byte // k as it was last saved
+	saves   int
+	turn    int      // k's
+	threads []string // k's
+	mark    string   // k's
+	from    spot
+	offered bool      // the service knows the agents' names
+	marked  time.Time // when it last said that it listens
+	hurry   func()    // ends the look that is going on
+	breaks  int       // how often the other one may have listened meanwhile
 }
 
 // kept is where it is, for the next daemon.
 type kept struct {
-	Next   int64             `json:"next"`             // of the service's updates
+	Next   spot              `json:"next"`             // in what the service sent
 	Bot    string            `json:"bot,omitempty"`    // whose updates those are
 	User   string            `json:"user,omitempty"`   // whose chat the rest is about, with which bot
 	Topics map[string]string `json:"topics,omitempty"` // the thread of each agent
@@ -77,9 +81,14 @@ type kept struct {
 	Sent   []sent            `json:"sent,omitempty"`   // the user's tasks that are open
 	Notes  map[string]*note  `json:"notes,omitempty"`  // what was told and isn't over: agent:… or task:…
 	Heard  map[string]string `json:"heard,omitempty"`  // agents' own tasks, and how far they were told
-	Waits  []sent            `json:"waits,omitempty"`  // what the user wrote to agents that can't be reached now
-	Did    []string          `json:"did,omitempty"`    // what was passed on last, by did: both may get or keep one
-	Asks   map[string]ask    `json:"asks,omitempty"`   // by their message
+	Seen   []string          `json:"seen,omitempty"`   // the user's last messages: a service may give one twice
+	Turns  map[string]turn   `json:"turns,omitempty"`  // whom the next message in a thread is for, as the user said before
+	Named  []string          `json:"named,omitempty"`  // the agents the service was told of
+	Mark   string            `json:"mark,omitempty"`   // the message that says who listens (attend), of which standby
+	MarkOf string            `json:"mark_of,omitempty"`
+	Waits  []sent            `json:"waits,omitempty"` // what the user wrote to agents that can't be reached now
+	Did    []string          `json:"did,omitempty"`   // what was passed on last, by did: both may get or keep one
+	Asks   map[string]ask    `json:"asks,omitempty"`  // by their message
 	Mute   time.Time         `json:"mute,omitzero"`
 	Turn   int               `json:"turn,omitempty"` // the last of the machine that stands in
 	Over   []string          `json:"over,omitempty"` // in its turn: the tasks and notes that were ended
@@ -100,10 +109,19 @@ type note struct {
 	State       string
 }
 
-const mostAbout = 400
+// turn is for one message, soon.
+type turn struct {
+	Agent string
+	Until time.Time
+}
+
+const (
+	mostAbout = 400
+	mostSeen  = 300
+)
 
 func newRoom(s *Service, c connectors.Chat, p pairing) *room {
-	r := &room{s: s, id: c.ID, at: c, p: p, line: newTelegram(s.c.Telegram, c.Key), done: make(chan struct{}), wake: make(chan struct{}, 1), first: map[string]time.Time{}, d: s.c.Agents, back: make(chan back)}
+	r := &room{s: s, id: c.ID, at: c, p: p, line: newLine(s.ctx, c), done: make(chan struct{}), wake: make(chan struct{}, 1), first: map[string]time.Time{}, d: s.c.Agents, back: make(chan back)}
 	return r
 }
 
@@ -120,10 +138,14 @@ func (k *kept) fill() {
 	if k.Asks == nil {
 		k.Asks = map[string]ask{}
 	}
+	if k.Turns == nil {
+		k.Turns = map[string]turn{}
+	}
 }
 
 func (r *room) save() {
 	b, err := json.Marshal(r.k)
+	r.known()
 	if err == nil && r.in != nil {
 		err = r.in.keep(b)
 	} else if err == nil {
@@ -154,9 +176,38 @@ func (r *room) code() pairing {
 
 func (r *room) set(c connectors.Chat) {
 	r.mu.Lock()
+	other := r.at.Talk.Standby != c.Talk.Standby
 	r.at = c
+	if other && r.hurry != nil {
+		r.hurry()
+	}
 	r.mu.Unlock()
+	r.where()
 	r.nudge()
+}
+
+// known is what the listener has of k.
+func (r *room) known() {
+	r.mu.Lock()
+	r.threads = slices.AppendSeq(slices.Collect(maps.Values(r.k.Topics)), maps.Keys(r.k.Own))
+	r.mark = r.k.Mark
+	r.mu.Unlock()
+	r.where()
+}
+
+// where tells the line where the chat is.
+func (r *room) where() {
+	if r.line.err != nil {
+		return
+	}
+	at := connectors.ChatAt{Chat: r.to()}
+	r.mu.Lock()
+	if u := r.at.Talk.User; u != nil {
+		at.User = u.ID
+	}
+	at.Threads = r.threads
+	r.mu.Unlock()
+	r.line.bot.At(at)
 }
 
 func (r *room) pair(p pairing) {
@@ -192,15 +243,16 @@ func (r *room) tell(t *connectors.TalkInfo) {
 	if r.at.Talk.Standby != "" && r.at.Talk.User != nil {
 		t.Stands, t.Standing = !r.lease.at.IsZero() && r.lease.err == "", r.lease.err
 	}
-	if r.p.waits() && r.me.Link != "" {
-		t.Link, t.Until = r.me.Link+"?start="+r.p.code, r.p.until
+	if r.p.waits() && r.me.ID != "" {
+		t.Link, t.Code, t.How = r.me.invite(r.p)
+		t.Until = r.p.until
 	}
 }
 
 // heard is what one look at the service gave.
 type heard struct {
 	all  []said
-	next int64
+	next spot
 	err  error
 	mild bool // the other one listened too, and lets go
 	done chan struct{}
@@ -241,6 +293,7 @@ func (r *room) run(ctx context.Context) {
 		return
 	}
 	r.mine()
+	r.known()
 	r.is(true, "")
 	in := make(chan heard)
 	crash.Go(func() { r.listen(ctx, r.k.Next, in) })
@@ -254,15 +307,15 @@ func (r *room) run(ctx context.Context) {
 		case h := <-in:
 			if h.err != nil {
 				if !h.mild || r.in != nil {
-					r.is(false, why(h.err))
+					r.is(false, h.err.Error())
 				}
 				continue
 			}
 			for _, m := range h.all {
 				r.take(ctx, m)
 			}
-			if r.left {
-				r.is(true, errLeft.Error())
+			if r.left != nil {
+				r.is(true, r.left.Error())
 			} else {
 				r.is(true, "")
 			}
@@ -298,18 +351,35 @@ func (r *room) run(ctx context.Context) {
 // began to listen: that's the computer itself, which can't say so.
 const yields = 5 * time.Minute
 
-func (r *room) listen(ctx context.Context, from int64, out chan<- heard) {
+func (r *room) listen(ctx context.Context, from spot, out chan<- heard) {
+	defer r.line.Rest()
 	wait, fights := 3*time.Second, 0
 	for ctx.Err() == nil {
 		if r.hold(ctx); ctx.Err() != nil {
 			return
 		}
 		r.mu.Lock()
-		from = max(from, r.from)
+		from = further(from, r.from)
 		breaks := r.breaks
 		r.mu.Unlock()
 		h := heard{done: make(chan struct{})}
-		h.all, h.next, h.err = r.line.Next(ctx, from)
+		var next string
+		if h.err = r.yield(ctx); h.err == nil {
+			on, done := context.WithCancel(ctx)
+			r.mu.Lock()
+			r.hurry = done
+			r.mu.Unlock()
+			wait := pollFor
+			if r.in != nil || r.standby() != "" { // to look again who's to listen
+				wait = min(wait, r.s.c.Gone/3)
+			}
+			h.all, next, h.err = r.line.Next(on, string(from), wait)
+			hurried := on.Err() != nil
+			if done(); h.err != nil && hurried && ctx.Err() == nil {
+				continue // from the same place
+			}
+		}
+		h.next = spot(next)
 		if ctx.Err() != nil {
 			return
 		}
@@ -319,7 +389,7 @@ func (r *room) listen(ctx context.Context, from int64, out chan<- heard) {
 		if h.err == nil && (slept || r.lost()) { // whoever listens now gets these again, unless the other one had them
 			continue
 		}
-		if x, ok := errors.AsType[*refused](h.err); ok && x.Code == http.StatusConflict && !strings.Contains(x.Text, "webhook") {
+		if isKind(h.err, taken) {
 			fights++
 			h.mild = r.in != nil || r.standby() != "" && fights < 10
 		} else {
@@ -331,7 +401,7 @@ func (r *room) listen(ctx context.Context, from int64, out chan<- heard) {
 		case out <- h:
 		}
 		if h.err != nil {
-			if x, ok := errors.AsType[*refused](h.err); ok && (x.Code == http.StatusUnauthorized || x.Code == http.StatusNotFound) {
+			if isKind(h.err, badKey) {
 				wait = 2 * time.Minute
 			}
 			if h.mild {
@@ -386,7 +456,13 @@ func (r *room) help(ctx context.Context) string {
 	if r.me.Topics && r.chat().Talk.Topics {
 		where = "Write to an agent in its topic, or anywhere with its name first"
 	}
-	return where + ":\n@" + a + " what are you working on?\nOr reply to one of its messages.\n\n/status: how your agents are\n/screen " + a + ": what's on its screen\n/waiting: what waits for you\nThe others are in the list that / opens."
+	x := cmp.Or(r.me.Slash, "/")
+	var b strings.Builder
+	b.WriteString(where + ":\n@" + a + " what are you working on?\nOr reply to one of its messages.\n")
+	for _, c := range commands {
+		b.WriteString("\n" + x + c.name + ": " + c.about)
+	}
+	return b.String()
 }
 
 func (r *room) take(ctx context.Context, m said) {
@@ -394,14 +470,27 @@ func (r *room) take(ctx context.Context, m said) {
 	if m.Chat == "" {
 		return
 	}
-	if code, ok := strings.CutPrefix(m.Text, "/start "); ok && m.Press == "" && r.code().is(strings.TrimSpace(code)) {
+	if m.Press == "" && r.starts(m.Text) {
 		r.meet(ctx, m)
 		return
 	}
 	if u := c.Talk.User; u == nil || u.ID != m.Who {
 		return // not the user: no word, and no trace
 	}
-	r.left, r.here = false, time.Now()
+	if m.Chat != r.to() {
+		return // the user too, but somewhere else: others may read along
+	}
+	if m.Press == "" {
+		if slices.Contains(r.k.Seen, m.Message) {
+			return
+		}
+		r.k.Seen = append(r.k.Seen, m.Message)
+		r.k.Seen = r.k.Seen[max(0, len(r.k.Seen)-mostSeen):]
+	}
+	if r.me.Shared && m.Thread != "" && m.Press == "" && !r.ours(m) {
+		return
+	}
+	r.left, r.here = nil, time.Now()
 	if m.Press != "" {
 		r.press(ctx, m)
 		return
@@ -414,7 +503,7 @@ func (r *room) take(ctx context.Context, m said) {
 		}
 	}
 	word, rest, _ := strings.Cut(text, " ")
-	if strings.HasPrefix(word, "/") && r.command(ctx, m, word, strings.TrimSpace(rest)) {
+	if (strings.HasPrefix(word, "/") || strings.HasPrefix(word, "!")) && r.command(ctx, m, word, strings.TrimSpace(rest)) {
 		return
 	}
 	if !c.Talk.Act {
@@ -430,6 +519,17 @@ func (r *room) take(ctx context.Context, m said) {
 		return
 	}
 	to, text, problem := r.whom(ctx, m, text)
+	if t, ok := r.k.Turns[m.Thread]; ok {
+		delete(r.k.Turns, m.Thread)
+		r.save()
+		if (problem == "" || problem == unsaid) && clock().Before(t.Until) && !strings.HasPrefix(strings.TrimSpace(m.Text), "@") && (r.of(m.To) == "" || r.of(m.To) == t.Agent) {
+			to, problem = []string{t.Agent}, ""
+		}
+	}
+	if problem == unsaid {
+		r.which(ctx, m, text)
+		return
+	}
 	if problem != "" {
 		r.say(ctx, message{Thread: m.Thread, To: m.Message, Text: problem})
 		return
@@ -444,6 +544,11 @@ func (r *room) take(ctx context.Context, m said) {
 		}
 		r.k.Own[m.Thread] = to[0]
 	}
+	r.hand(ctx, m, to, text)
+}
+
+// hand gives it to those it's for, or keeps it for them.
+func (r *room) hand(ctx context.Context, m said, to []string, text string) {
 	live, _ := r.d.Live(ctx)
 	for _, a := range to {
 		x := sent{Agent: a, Thread: m.Thread, Message: m.Message, Text: text}
@@ -487,6 +592,7 @@ func (r *room) pass(ctx context.Context, x sent, l registry.Live) {
 	x.Task, x.Text = t.TaskID, ""
 	r.k.Sent = append(r.k.Sent, x)
 	r.save()
+	_ = r.line.Got(ctx, x.Message)
 	if l.State == state.Blocked {
 		r.say(ctx, message{Thread: x.Thread, To: x.Message, Quiet: true, Text: x.Agent + " waits at a prompt. It gets this once that's answered."})
 	}
@@ -525,7 +631,7 @@ func (r *room) busy(ctx context.Context) {
 	}
 	for _, th := range in {
 		r.busied = time.Now()
-		_ = r.line.Busy(ctx, r.to(), th)
+		_ = r.line.Busy(ctx, th)
 	}
 }
 
@@ -535,7 +641,7 @@ const busyFor = 4500 * time.Millisecond
 // meet pairs with who sent the code.
 func (r *room) meet(ctx context.Context, m said) {
 	c := r.chat()
-	u := &connectors.TalkUser{ID: m.Who, Name: cut(safe(m.Name), 80), Bot: r.me.ID}
+	u := &connectors.TalkUser{ID: m.Who, Name: cut(safe(m.Name), 80), Bot: r.me.ID, Chat: m.Chat}
 	r.pair(pairing{}) // it's for once
 	if err := r.s.c.Set.PairTalk(c.ID, u); err != nil {
 		r.s.c.Log.Warn("chats: can't keep who "+c.Name+" listens to", "error", err.Error())
@@ -544,10 +650,10 @@ func (r *room) meet(ctx context.Context, m said) {
 	c.Talk.User = u
 	r.set(c)
 	r.mine()
-	r.left, r.here = false, time.Now()
+	r.left, r.here = nil, time.Now()
 	r.s.c.Log.Info("chats: "+c.Name+" listens to the account that opened its link", "connector", c.ID)
-	r.say(ctx, message{Text: "This is agentyard on " + cmp.Or(r.s.c.Computer, "your computer") + ". It listens to you alone.\n\n" + r.help(ctx)})
-	_ = r.line.Commands(ctx, m.Chat, commands)
+	r.say(ctx, message{Text: r.hello() + "\n\n" + r.help(ctx)})
+	r.offers(ctx)
 }
 
 // reach are the agents the user can write to here, by name: not a subagent's
@@ -562,6 +668,9 @@ func (r *room) reach(live map[string]registry.Live) []string {
 	}
 	return out
 }
+
+// unsaid: nothing says who a message is for.
+const unsaid = "Who is that for?"
 
 // whom says who a message is for, and what's left of it: those it names at its
 // start, or the one it replies to, or whose topic it's in.
@@ -613,7 +722,7 @@ func (r *room) whom(ctx context.Context, m said, text string) (to []string, rest
 	case len(all) == 1:
 		return all, rest, ""
 	}
-	return nil, "", "Who is that for? Start with a name, such as @" + all[0] + ". You can write to " + quoted(all) + "."
+	return nil, rest, unsaid
 }
 
 // of is the agent a message was about.
@@ -690,7 +799,7 @@ func (r *room) screen(ctx context.Context, m said, name string) {
 		r.say(ctx, message{Thread: m.Thread, To: m.Message, Text: safe(err.Error())})
 		return
 	}
-	if id, err := r.say(ctx, message{Thread: m.Thread, Text: "**" + a + "**", Screen: cmp.Or(screenOf(p.Lines), "(nothing)")}); err == nil {
+	if id, err := r.say(ctx, message{Thread: m.Thread, Text: "**" + a + "**", Screen: cmp.Or(screenOf(p.Lines, r.me.Text), "(nothing)")}); err == nil {
 		r.remember(id, a)
 		r.save()
 	}
@@ -701,7 +810,7 @@ func (r *room) screen(ctx context.Context, m said, name string) {
 func (r *room) press(ctx context.Context, m said) {
 	done := func(text string) { _ = r.line.Pressed(ctx, m.Press, text) }
 	n, c := r.noteOf(m.Message), r.chat()
-	if x, ok := r.k.Asks[m.Message]; ok && c.Talk.Act && c.Talk.Has(x.Agent) {
+	if x, ok := r.k.Asks[m.Message]; ok && c.Talk.Act && x.by(c.Talk.Has) {
 		r.chose(ctx, m, x)
 		return
 	}
@@ -713,8 +822,8 @@ func (r *room) press(ctx context.Context, m said) {
 		done(c.Talk.Standby + " may have asked that, and it isn't connected now. Try again in a while.")
 		return
 	case n == nil:
-		done("That's over.")
-		_ = r.line.Edit(ctx, m.Chat, m.Message, message{Text: "That's over."})
+		r.toast(done, "That's over.")
+		_ = r.line.Edit(ctx, m.Message, message{Text: "That's over."})
 		return
 	case !c.Talk.Act:
 		done("You turned that off in agentyard.")
@@ -763,7 +872,7 @@ func (r *room) press(ctx context.Context, m said) {
 		r.afar[host] = slices.DeleteFunc(far, func(t wire.Task) bool { return t.TaskID == n.Task })
 	}
 	r.s.c.Log.Info("chats: the user says "+m.Text+" to "+n.Task+" in "+c.Name, "connector", c.ID, "task", n.Task)
-	done(word)
+	r.toast(done, word)
 	r.over(ctx, "task:"+n.Task, word)
 }
 
@@ -803,7 +912,7 @@ func (r *room) again(ctx context.Context, n *note, extra string) {
 		m.Text += "\n" + extra
 	}
 	n.Shown = shown
-	if err := r.line.Edit(ctx, r.to(), n.Message, m); err != nil {
+	if err := r.line.Edit(ctx, n.Message, m); err != nil {
 		r.s.c.Log.Warn("chats: can't change a message", "error", err.Error())
 	}
 	r.save()
@@ -819,7 +928,7 @@ func (r *room) over(ctx context.Context, key, word string) {
 	if n.Task != "" {
 		text = strings.TrimSpace(n.Text + "\n\n**" + word + "**")
 	}
-	if err := r.line.Edit(ctx, r.to(), n.Message, message{Text: text}); err != nil && ctx.Err() == nil {
+	if err := r.line.Edit(ctx, n.Message, message{Text: text}); err != nil && ctx.Err() == nil {
 		r.s.c.Log.Warn("chats: can't change a message", "error", err.Error())
 	}
 	delete(r.k.Notes, key)
@@ -838,27 +947,29 @@ func (r *room) ended(key string) {
 
 func (r *room) to() string {
 	if u := r.chat().Talk.User; u != nil {
-		return u.ID
+		return cmp.Or(u.Chat, u.ID)
 	}
 	return ""
 }
 
 // say sends a message. In a topic that's gone, it's sent outside of one.
 func (r *room) say(ctx context.Context, m message) (string, error) {
-	to := r.to()
-	if to == "" || r.left {
+	if r.to() == "" {
 		return "", errLeft
 	}
-	id, err := r.line.Send(ctx, to, m)
+	if r.left != nil {
+		return "", r.left
+	}
+	id, err := r.line.Send(ctx, m)
 	if errors.Is(err, errNoThread) && m.Thread != "" {
 		maps.DeleteFunc(r.k.Topics, func(_, th string) bool { return th == m.Thread })
 		r.save()
 		m.Thread, m.To = "", ""
-		id, err = r.line.Send(ctx, to, m)
+		id, err = r.line.Send(ctx, m)
 	}
 	if errors.Is(err, errLeft) {
-		r.left = true
-		r.is(true, errLeft.Error())
+		r.left = err
+		r.is(true, err.Error())
 	} else if err != nil && ctx.Err() == nil {
 		r.s.c.Log.Warn("chats: "+r.name()+": a message wasn't sent", "error", err.Error())
 	}
@@ -868,19 +979,18 @@ func (r *room) say(ctx context.Context, m message) (string, error) {
 // tried says whether a message that wasn't sent is to be let go: the service
 // won't have it, so trying again is no use.
 func tried(err error) bool {
-	x, ok := errors.AsType[*refused](err)
-	return err == nil || ok && x.Code == http.StatusBadRequest || errors.Is(err, errNoThread)
+	return err == nil || isKind(err, unfit) || errors.Is(err, errNoThread)
 }
 
 // long is say for a text that may take several. The buttons are at the last,
 // whose ID it gives with its text.
 func (r *room) long(ctx context.Context, m message, most int) (id, last string, err error) {
-	all := parts(m.Text)
+	all := parts(m.Text, r.me.Text)
 	if len(all) > most {
-		all = append(all[:most-1], cut(all[most-1], mostText-100)+"\n\nThe rest is in agentyard, Messages.")
+		all = append(all[:most-1], cut(all[most-1], r.me.Text-100)+"\n\nThe rest is in agentyard, Messages.")
 	}
 	for i, p := range all {
-		x := message{Thread: m.Thread, Text: p, Quiet: m.Quiet || i > 0}
+		x := message{Thread: m.Thread, Calls: m.Calls && i == 0, Text: p, Quiet: m.Quiet || i > 0}
 		if i == 0 {
 			x.To = m.To
 		}
@@ -902,7 +1012,7 @@ func (r *room) remember(id, agent string) {
 
 // look tells what's new.
 func (r *room) look(ctx context.Context) {
-	if r.left {
+	if r.left != nil {
 		return
 	}
 	live, err := r.d.Live(ctx)
@@ -916,6 +1026,8 @@ func (r *room) look(ctx context.Context) {
 	r.held(ctx, tasks)
 	r.between(ctx, tasks)
 	r.topics(ctx, live)
+	r.offer(ctx, live)
+	r.attend(ctx)
 	r.busy(ctx)
 	for k := range r.first {
 		if time.Since(r.first[k]) > 24*time.Hour {
@@ -1037,7 +1149,7 @@ func (r *room) prompt(ctx context.Context, agent string, l registry.Live) (messa
 		m.Text += " It waits at a prompt. Its screen can't be shown: " + cut(safe(err.Error()), 300)
 		return m, ""
 	}
-	m.Screen = screenOf(p.Lines)
+	m.Screen = screenOf(p.Lines, r.me.Text)
 	if !t.Act || p.Shown == "" {
 		return m, ""
 	}
@@ -1122,7 +1234,7 @@ func (r *room) held(ctx context.Context, tasks []wire.Task) {
 		if err != nil {
 			continue
 		}
-		m := message{Thread: cmp.Or(r.k.Topics[x.From], r.k.Topics[x.To]), Text: "**" + safe(x.From) + " → " + safe(x.To) + ": approve this?**\n\n", Buttons: [][]button{{{"Approve", "yes"}, {"Deny", "no"}}}}
+		m := message{Calls: true, Thread: cmp.Or(r.k.Topics[x.From], r.k.Topics[x.To]), Text: "**" + safe(x.From) + " → " + safe(x.To) + ": approve this?**\n\n", Buttons: [][]button{{{"Approve", "yes"}, {"Deny", "no"}}}}
 		if x.Held == "accept" {
 			m.Text = "**" + safe(x.From) + " → " + safe(x.To) + ":** somebody is at " + safe(x.To) + "'s window. Hand it this now?\n\n"
 			m.Buttons = [][]button{{{"Hand it over", "now"}, {"Later", "later"}}}
@@ -1131,7 +1243,7 @@ func (r *room) held(ctx context.Context, tasks []wire.Task) {
 		if !t.Act {
 			m.Buttons = nil
 		}
-		if len(parts(m.Text)) > mostAsked {
+		if len(parts(m.Text, r.me.Text)) > mostAsked {
 			m.Text = cut(m.Text, 1200) + "\n\nIt's too long to show here, so look at it in agentyard, Messages, to decide."
 			m.Buttons = nil
 		}
@@ -1221,7 +1333,7 @@ func (r *room) topics(ctx context.Context, live map[string]registry.Live) {
 	if !r.chat().Talk.Topics {
 		return
 	}
-	if !r.me.Topics || r.me.Loose {
+	if r.me.Note != "" {
 		if time.Since(r.asked) > time.Minute {
 			r.asked = time.Now()
 			if who, err := r.line.Open(ctx); err == nil {
@@ -1230,15 +1342,10 @@ func (r *room) topics(ctx context.Context, live map[string]registry.Live) {
 				r.mu.Unlock()
 			}
 		}
-		if !r.me.Topics {
-			r.noting("Topics are off for this bot, so all is in one chat. To turn them on, open @BotFather in Telegram, choose the bot, then Bot Settings, and turn on Threaded Mode and Disallow users to create new threads.")
-			return
-		}
 	}
-	if r.me.Loose {
-		r.noting("Each message you write outside an agent's topic begins a new one. To keep those in one place, open @BotFather in Telegram, choose the bot, then Bot Settings, and turn on Disallow users to create new threads.")
-	} else {
-		r.noting("")
+	r.noting(r.me.Note)
+	if !r.me.Topics {
+		return
 	}
 	for _, a := range r.reach(live) {
 		if r.k.Topics[a] != "" {
@@ -1247,11 +1354,11 @@ func (r *room) topics(ctx context.Context, live map[string]registry.Live) {
 		if !r.waitedFor("topic:"+a, 0) {
 			continue
 		}
-		th, err := r.line.Topic(ctx, r.to(), a)
+		th, err := r.line.Topic(ctx, a)
 		if err != nil {
 			r.first["topic:"+a] = time.Now().Add(5 * time.Minute) // not again at once
 			if ctx.Err() == nil {
-				r.noting("Telegram made no topic for " + a + ": " + why(err))
+				r.noting("There's no topic for " + a + " yet: " + err.Error())
 				r.s.c.Log.Warn("chats: no topic for "+a, "error", err.Error())
 			}
 			return

@@ -33,6 +33,7 @@ func fakeBot(t *testing.T) (url string, write func(text string), said func() str
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.Header().Set("Content-Type", "application/json")
 		var out any = true
 		mu.Lock()
 		defer mu.Unlock()
@@ -71,15 +72,21 @@ func fakeBot(t *testing.T) (url string, write func(text string), said func() str
 	}
 }
 
-const botPlugin = `connector { api = 4, name = "telegram", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram" }
-tool { name = "x", about = "x", run = function() return "" end }`
+// botPlugin is the plugin for that.
+func botPlugin(t *testing.T, url string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "chat", "testdata", "telegram.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(strings.ReplaceAll(string(b), "https://api.telegram.org", url), "api.telegram.org", strings.TrimPrefix(url, "http://"))
+}
 
 // The user sets up a chat, pairs, and writes to an agent; none of it is an
 // agent's to do.
 func TestChat(t *testing.T) {
 	url, write, _ := fakeBot(t)
 	d := portsDaemon(t, "projects:\n  web: {path: /tmp, isolation: none}\n", fake.NewVM())
-	d.o.Getenv = func(k string) string { return map[string]string{"AGENTYARD_TELEGRAM": url}[k] }
 	stop := d.startChats(t.Context())
 	t.Cleanup(stop)
 	do := func(p control.ConnectorsParams) control.ConnectorsAnswer {
@@ -90,7 +97,7 @@ func TestChat(t *testing.T) {
 		}
 		return a
 	}
-	id := do(control.ConnectorsParams{Action: control.ConnectorsAdd, Called: "Bot", Source: botPlugin}).ID
+	id := do(control.ConnectorsParams{Action: control.ConnectorsAdd, Called: "Bot", Source: botPlugin(t, url)}).ID
 	if _, err := d.Connectors(t.Context(), control.ConnectorsParams{Action: control.ConnectorsPair, ID: id}); err == nil {
 		t.Error("it pairs without a key")
 	}
@@ -142,15 +149,7 @@ func TestChatStandsIn(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	with := func(o *Options) {
-		get := o.Getenv
-		o.Getenv = func(k string) string {
-			if k == "AGENTYARD_TELEGRAM" {
-				return url
-			}
-			return get(k)
-		}
-	}
+	with := func(*Options) {}
 	dial := func(context.Context, config.Host) (link.Conn, error) {
 		c, err := net.Dial("unix", link.SocketPath(homeB))
 		if err != nil {
@@ -172,7 +171,7 @@ func TestChatStandsIn(t *testing.T) {
 		return r
 	}
 	d = a.d
-	id := do(control.ConnectorsParams{Action: control.ConnectorsAdd, Called: "Bot", Source: botPlugin}).ID
+	id := do(control.ConnectorsParams{Action: control.ConnectorsAdd, Called: "Bot", Source: botPlugin(t, url)}).ID
 	do(control.ConnectorsParams{Action: control.ConnectorsKey, ID: id, Key: "1:x"})
 	talk := connectors.Talk{Agents: []string{"x", "y@b"}, Act: true, Tell: true, Standby: "b"}
 	for _, h := range []string{"c", "nowhere"} {

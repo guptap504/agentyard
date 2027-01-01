@@ -94,7 +94,7 @@ func TestPlugins(t *testing.T) {
 		}
 	}
 	is(Origin{Plugin: true})
-	if err := s.SetKey(idOf(s, "weather"), "key_1"); err != nil {
+	if err := s.SetKey(idOf(s, "weather"), "key_1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetAccess(idOf(s, "weather"), "web", Read); err != nil {

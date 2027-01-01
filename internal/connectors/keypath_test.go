@@ -65,7 +65,7 @@ func TestKeyInPath(t *testing.T) {
 		if _, _, err := s.Add(src, "bot"); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.SetKey(idOf(s, "bot"), key); err != nil {
+		if err := s.SetKey(idOf(s, "bot"), key, ""); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.SetAccess(idOf(s, "bot"), "web", Write); err != nil {

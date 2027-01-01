@@ -209,7 +209,9 @@ var meshes = map[string]func() *coretest.Mesh{
 	},
 	"chats": func() *coretest.Mesh { // bots the user writes to their agents with
 		m := coretest.Sample()
-		texts := map[string]string{"telegram": `connector { api = 4, name = "telegram", title = "Telegram", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram" }
+		texts := map[string]string{"telegram": `connector { api = 5, name = "telegram", title = "Telegram", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" } }
+local no = function() end
+chat { open = no, send = no, edit = no, poll = no }
 tool { name = "send", about = "Sends", run = function() return "" end }`}
 		for k, v := range m.ConnectorTexts {
 			texts[k] = v

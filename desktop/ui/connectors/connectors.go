@@ -129,14 +129,14 @@ type calling struct{ plugin, title, id, was string }
 
 // sign is what's typed to sign in to one, and how that goes.
 type sign struct {
-	key, id, secret *ui.Signal[string]
-	call            *app.Call
-	look            *app.Call // at its server, for its tools
+	key, second, id, secret *ui.Signal[string]
+	call                    *app.Call
+	look                    *app.Call // at its server, for its tools
 }
 
 func (v *view) sign(id string) *sign {
 	if v.signing[id] == nil {
-		v.signing[id] = &sign{key: ui.NewSignal(""), id: ui.NewSignal(""), secret: ui.NewSignal(""), call: v.a.NewCall(), look: v.a.NewCall()}
+		v.signing[id] = &sign{key: ui.NewSignal(""), second: ui.NewSignal(""), id: ui.NewSignal(""), secret: ui.NewSignal(""), call: v.a.NewCall(), look: v.a.NewCall()}
 	}
 	return v.signing[id]
 }
@@ -702,6 +702,7 @@ func (v *view) signIn(id string) {
 	run := func(fn func() error) {
 		at.call.Run(fn, func() {
 			at.key.Set("")
+			at.second.Set("")
 			at.id.Set("")
 			at.secret.Set("")
 			v.all.Reload()
@@ -720,12 +721,18 @@ func (v *view) signIn(id string) {
 				return
 			}
 			if x.Sign.Kind == lua.SignKey {
+				second := x.Second
+				if second != nil {
+					kit.Field{Label: kit.Visible(second.Title), Hint: kit.Visible(strings.TrimSpace(second.About + ". Only to chat with your agents."))}.Show(func() {
+						kit.TextField(at.second, kit.Visible(second.Title), "").Password(true)
+					})
+				}
 				kit.Field{Label: "Key"}.Show(func() {
 					ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 						ui.Column().Style(kit.Grow).Children(func() { kit.TextField(at.key, "Key", "").Password(true) })
 						kit.BusyButton(kit.Default, kit.MD, nil, "Save", at.call.Busy, func() {
-							key := at.key.Peek()
-							run(func() error { return v.a.Core.SetConnectorKey(id, key) })
+							key, second := at.key.Peek(), at.second.Peek()
+							run(func() error { return v.a.Core.SetConnectorKey(id, key, second) })
 						}).Disabled(func() bool { return at.call.Busy.Get() || strings.TrimSpace(at.key.Get()) == "" })
 					})
 				})

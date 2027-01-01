@@ -121,6 +121,9 @@ func (v *view) does(x core.Connector) {
 				ui.Text("To ask for less, edit the plugin once it's added, before you sign in.").Style(kit.Small)
 			})
 		}
+		if x.Chat != "" {
+			ui.Text("You can chat with your agents through it. What you write and approve there passes through this script, so use one you trust.").Style(kit.Small)
+		}
 		ui.Text("It calls " + strings.Join(x.Hosts, ", ") + where(x.Sign, x.Hosts) + ".").Style(kit.Small).Selectable()
 	})
 }

@@ -2,13 +2,16 @@ package connectors_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/connectors"
 )
 
-const bot = `connector { api = 4, name = "telegram", title = "Telegram", about = "Bots and chats", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram" }
+const bot = `connector { api = 5, name = "telegram", title = "Telegram", about = "Bots and chats", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" } }
+local no = function() end
+chat { open = no, send = no, edit = no, poll = no }
 tool { name = "send_message", about = "Sends a message", run = function() return "" end }`
 
 func withBot(r *uitest.Rig) {
@@ -82,4 +85,75 @@ func TestTalk(t *testing.T) {
 	r.Until("disconnected", func() bool { return r.HasText("Connect your Telegram account…") })
 	r.Has("The chat doesn't work", "Another program listens to this bot too.")
 	r.Called("UnpairTalk telegram")
+}
+
+// A service where the user writes a code, and whose chat needs a second key.
+func TestTalkByCode(t *testing.T) {
+	r := open(t)
+	withBot(r)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		texts := map[string]string{}
+		for k, v := range m.ConnectorTexts {
+			texts[k] = v
+		}
+		texts["chatter"] = `connector { api = 5, name = "chatter", title = "Chatter", hosts = { "chat.example.com" }, sign_in = key {} }
+local no = function() end
+chat { second = { title = "App-level token", about = "Starts with xapp-" }, open = no, send = no, edit = no, poll = no }
+tool { name = "x", about = "x", run = no }`
+		m.ConnectorTexts = texts
+		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "chatter", Called: "Day bot", Connector: connectors.Connector{Name: "chatter"}})
+	})
+	r.Show("home")
+	r.Show("connectors")
+	r.Until("the bot", func() bool { return r.HasText("Day bot") })
+	r.Click("Day bot")
+	r.Has("You can chat with your agents through it. What you write and approve there passes through this script, so use one you trust.")
+	r.Has("App-level token", "Starts with xapp-. Only to chat with your agents.")
+	r.Fill("App-level token", "xapp-1")
+	r.Fill("Key", "xoxb-1")
+	r.Shots("talk-two-keys")
+	click(r, "Save")
+	r.Until("the chat", func() bool { return r.HasText("Chat with your agents") })
+	r.Called("SetConnectorKey chatter and a second")
+
+	change := func(fn func(*connectors.TalkInfo)) {
+		r.Daemon.Update(func(m *coretest.Mesh) {
+			all := append([]connectors.Info(nil), m.Connectors...)
+			for i := range all {
+				if all[i].ID == "chatter" {
+					x := connectors.TalkInfo{}
+					if all[i].Talk != nil {
+						x = *all[i].Talk
+					}
+					fn(&x)
+					all[i].Talk = &x
+				}
+			}
+			m.Connectors = all
+		})
+	}
+	change(func(x *connectors.TalkInfo) {
+		x.Code, x.How = "start ABCDEFGHJKLM", "Open your app in Chatter, and write this there"
+	})
+	r.ScrollTo("Connect your Chatter account…")
+	if err := r.Tester.Click("Connect your Chatter account…"); err != nil { // the call goes on until the user has written it
+		t.Fatal(err)
+	}
+	for range 2000 {
+		if r.App.Drain(); r.HasText("start ABCDEFGHJKLM") {
+			break
+		}
+		r.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	r.Has("Open your app in Chatter, and write this there:", "Copy the code", "Waiting for you")
+	r.Shots("talk-code")
+	change(func(x *connectors.TalkInfo) { x.Code, x.User = "", &connectors.TalkUser{ID: "1", Name: "Robin"} })
+	r.Until("connected", func() bool { return r.HasText("Connected to Robin") })
+	change(func(x *connectors.TalkInfo) { x.User, x.Lacks = nil, "App-level token" })
+	r.Show("home")
+	r.Show("connectors")
+	r.Until("it lacks one", func() bool {
+		return r.HasText("To chat, it needs the App-level token too. Sign out above, and paste both.")
+	})
 }

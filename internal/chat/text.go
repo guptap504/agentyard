@@ -17,14 +17,19 @@ var (
 	heading = regexp.MustCompile(`(?m)^#{1,6} +(.+)$`)
 )
 
-// html is what agents write, Markdown, as Telegram shows it: bold, headings
-// and code. All else stays as it's written.
-func html(text string) string {
+// style is how a service writes what agents do in Markdown: bold, headings and
+// code. All else stays as it's written.
+type style struct {
+	escape          func(string) string
+	bold, code, pre [2]string
+}
+
+func (y style) of(text string) string {
 	var b strings.Builder
 	words := func(s string) {
 		for {
 			before, after, ok := strings.Cut(s, "`")
-			b.WriteString(bold.ReplaceAllString(heading.ReplaceAllString(escape(before), "**$1**"), "<b>$1</b>"))
+			b.WriteString(bold.ReplaceAllString(heading.ReplaceAllString(y.escape(before), "**$1**"), y.bold[0]+"$1"+y.bold[1]))
 			if !ok {
 				return
 			}
@@ -34,7 +39,7 @@ func html(text string) string {
 				s = after
 				continue
 			}
-			b.WriteString("<code>" + escape(code) + "</code>")
+			b.WriteString(y.code[0] + y.escape(code) + y.code[1])
 			s = rest
 		}
 	}
@@ -56,7 +61,7 @@ func html(text string) string {
 			continue
 		}
 		if in {
-			b.WriteString("<pre>" + escape(strings.Join(code, "\n")) + "</pre>\n")
+			b.WriteString(y.pre[0] + y.escape(strings.Join(code, "\n")) + y.pre[1] + "\n")
 			code = nil
 		} else {
 			if len(plain) > 0 {
@@ -67,15 +72,15 @@ func html(text string) string {
 		in = !in
 	}
 	if in {
-		b.WriteString("<pre>" + escape(strings.Join(code, "\n")) + "</pre>")
+		b.WriteString(y.pre[0] + y.escape(strings.Join(code, "\n")) + y.pre[1])
 	}
 	flush()
 	return strings.TrimSpace(b.String())
 }
 
-// parts is a text in messages of at most mostText each, parted between lines
+// parts is a text in messages of at most most each, parted between lines
 // where it can be. A block of code that's parted goes on as one.
-func parts(text string) []string {
+func parts(text string, most int) []string {
 	var out []string
 	var b strings.Builder
 	n, fence := 0, ""
@@ -94,8 +99,8 @@ func parts(text string) []string {
 		}
 	}
 	for _, l := range strings.Split(text, "\n") {
-		for _, piece := range pieces(l) {
-			if n+units(piece)+5 > mostText {
+		for _, piece := range pieces(l, most-200) {
+			if n+units(piece)+5 > most {
 				end()
 			}
 			if b.Len() > 0 {
@@ -119,8 +124,7 @@ func parts(text string) []string {
 }
 
 // pieces is a line in parts that fit a message.
-func pieces(l string) []string {
-	const most = mostText - 200
+func pieces(l string, most int) []string {
 	if units(l) <= most {
 		return []string{l}
 	}
@@ -193,7 +197,7 @@ func unframed(lines []string) []string {
 }
 
 // screenOf is the end of a screen, so that it fits in a message.
-func screenOf(lines []string) string {
+func screenOf(lines []string, most int) string {
 	out := []string{}
 	blank := false
 	for _, l := range unframed(lines) {
@@ -204,7 +208,7 @@ func screenOf(lines []string) string {
 		out = append(out, cut(l, 200))
 	}
 	out = out[max(0, len(out)-screenLines):]
-	for len(out) > 1 && units(strings.Join(out, "\n")) > mostText-600 {
+	for len(out) > 1 && units(strings.Join(out, "\n")) > most-600 {
 		out = out[1:]
 	}
 	return strings.Trim(strings.Join(out, "\n"), "\n")

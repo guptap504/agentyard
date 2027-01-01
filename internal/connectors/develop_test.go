@@ -85,7 +85,7 @@ end }`, strings.TrimPrefix(at, "http://"), strings.ReplaceAll(run, "AT", at))
 	if _, err := s.Save("fake", src(`return 1`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetKey(idOf(s, "fake"), "secret_key_1"); err != nil {
+	if err := s.SetKey(idOf(s, "fake"), "secret_key_1", ""); err != nil {
 		t.Fatal(err)
 	}
 	r := try(`print("n is", input.n, { a = 1 }, nil, print)

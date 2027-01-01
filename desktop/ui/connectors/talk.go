@@ -19,12 +19,12 @@ import (
 // pair is how connecting the user's account goes.
 type pair struct {
 	call *app.Call
-	link *ui.Signal[string]
+	in   *ui.Signal[core.Invite]
 }
 
 func (v *view) pair(id string) *pair {
 	if v.pairs[id] == nil {
-		v.pairs[id] = &pair{v.a.NewCall(), ui.NewSignal("")}
+		v.pairs[id] = &pair{v.a.NewCall(), ui.NewSignal(core.Invite{})}
 	}
 	return v.pairs[id]
 }
@@ -179,19 +179,40 @@ func (v *view) standby(id string, now func() core.Talk, change func(func(*core.T
 // connect is for an account that isn't connected yet.
 func (v *view) connect(x core.Connector, at *pair) {
 	id := x.ID
+	lacks := of(v, id, func(x core.Connector) string {
+		if x.Talk == nil {
+			return ""
+		}
+		return x.Talk.Lacks
+	})
+	ui.Show(func() bool { return lacks() != "" }, func() {
+		ui.Text(func() string {
+			return "To chat, it needs the " + kit.Visible(lacks()) + " too. Sign out above, and paste both."
+		}).Style(kit.Small, s.TextColor(kit.Amber))
+	})
 	ui.Show(func() bool { return !at.call.Busy.Get() }, func() {
 		kit.Button(kit.Default, kit.SM, icon.Messages, "Connect your "+x.Title+" account…", func() {
 			at.call.Run(func() error {
-				return v.a.Core.PairTalk(id, func(url string) { v.a.Post(func() { at.link.Set(url) }) })
+				return v.a.Core.PairTalk(id, func(in core.Invite) { v.a.Post(func() { at.in.Set(in) }) })
 			}, v.all.Reload)
 		}).Style(s.AlignSelf(s.Start))
 	})
 	ui.Show(at.call.Busy.Get, func() {
-		ui.Text("Press Start in " + x.Title + ", in the chat that opened. To do it on your phone, open the link there instead. It's for you alone and works once, for 10 minutes: whoever opens it can write to your agents.").Style(kit.Small)
+		ui.Show(func() bool { return at.in.Get().Code == "" }, func() {
+			ui.Text("Press Start in " + x.Title + ", in the chat that opened. To do it on your phone, open the link there instead. It's for you alone and works once, for 10 minutes: whoever opens it can write to your agents.").Style(kit.Small)
+		})
+		ui.Show(func() bool { return at.in.Get().Code != "" }, func() {
+			ui.Text(func() string { return strings.TrimSuffix(kit.Visible(at.in.Get().How), ".") + ":" }).Style(kit.Small)
+			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+				ui.Text(func() string { return at.in.Get().Code }).Style(kit.Mono, s.FontSize(16), kit.Grow).Selectable()
+				kit.Button(kit.Outline, kit.SM, icon.Copy, "Copy the code", func() { v.a.Copy(at.in.Peek().Code) })
+			})
+			ui.Text("It's for you alone and works once, for 10 minutes: whoever writes it there can write to your agents.").Style(kit.Small)
+		})
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 			kit.Spinner(14)
 			ui.Text("Waiting for you").Style(kit.Small, kit.Grow)
-			kit.Button(kit.Outline, kit.SM, icon.Copy, "Copy the link", func() { v.a.Copy(at.link.Peek()) }).Disabled(func() bool { return at.link.Get() == "" })
+			kit.Button(kit.Outline, kit.SM, icon.Copy, "Copy the link", func() { v.a.Copy(at.in.Peek().URL) }).Disabled(func() bool { return at.in.Get().URL == "" })
 			kit.Button(kit.Ghost, kit.SM, nil, "Stop", func() {
 				v.letting.Run(func() error { return v.a.Core.UnpairTalk(id) }, v.all.Reload)
 			})

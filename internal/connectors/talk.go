@@ -21,23 +21,19 @@ import (
 	"github.com/guptap504/agentyard/internal/sys"
 )
 
-// ChatTelegram is the one chat service there is.
-const ChatTelegram = "telegram"
-
-const telegramHost = "api.telegram.org"
+// ChatOwn is Connector.Chat of a script with chat { … }. Before api = 5 a
+// script named a chat that agentyard had built in. Such a one still loads, and
+// its chat works again once it's updated.
+const ChatOwn = "own"
 
 func (c *Connector) checkChat() error {
 	switch {
-	case c.Chat == "":
+	case c.Chat == "" || c.chatHas != nil:
 		return nil
-	case c.API < 4:
-		return errors.New("chat needs api = 4")
-	case c.Chat != ChatTelegram:
-		return fmt.Errorf("chat: agentyard can't chat over %q, only over %q", c.Chat, ChatTelegram)
-	case c.Sign.Kind != SignKey || !slices.Contains(c.Hosts, telegramHost):
-		return fmt.Errorf("chat: a bot signs in with key { … }, and %s is one of the hosts", telegramHost)
+	case c.API == 4 && c.Sign.Kind == SignKey:
+		return nil
 	}
-	return nil
+	return errors.New("chat is a block of its own, with functions: chat { … }")
 }
 
 // Talk is how the user writes to their agents with a connector.
@@ -68,6 +64,8 @@ type TalkUser struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
 	Bot  string `json:"bot"`
+	// Chat is where: "" for the account's private chat, known by ID too.
+	Chat string `json:"chat,omitempty"`
 }
 
 // Has says whether the user is in touch with agent: one, or a subagent of it.
@@ -81,6 +79,9 @@ type TalkInfo struct {
 	Trouble string    `json:"trouble,omitempty"` // why it isn't
 	Note    string    `json:"note,omitempty"`    // what the user could change
 	Link    string    `json:"link,omitempty"`    // waits for the user to open it, until Until
+	Lacks   string    `json:"lacks,omitempty"`   // the key it still needs
+	Code    string    `json:"code,omitempty"`    // and to write this, as How says
+	How     string    `json:"how,omitempty"`
 	Until   time.Time `json:"until,omitzero"`
 	// Stands: Talk.Standby is ready to. Standing is why it isn't.
 	Stands   bool   `json:"stands,omitempty"`
@@ -222,8 +223,10 @@ func (s *Set) keepTalk(here func(agent string) bool) error {
 
 // Chat is a connector of a chat service that's signed in, for internal/chat.
 type Chat struct {
-	ID, Name, Service, Key string
-	Talk                   Talk
+	ID, Name, Key string
+	Second        string // the chat's other key, if it has one
+	Source        string // the script; "" if it has no chat of its own (ChatOwn)
+	Talk          Talk
 }
 
 // Chats are all of them.
@@ -239,16 +242,20 @@ func (s *Set) Chats() ([]Chat, error) {
 			continue
 		}
 		s.mu.Lock()
-		key := s.held(m.ID, c).Key
+		h := s.held(m.ID, c)
 		s.mu.Unlock()
-		if key == "" {
+		if h.Key == "" || c.Second != nil && h.Second == "" {
 			continue
 		}
 		t, err := s.Talk(m.ID)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Chat{ID: m.ID, Name: m.Name, Service: c.Chat, Key: key, Talk: t})
+		x := Chat{ID: m.ID, Name: m.Name, Key: h.Key, Talk: t}
+		if c.Chat == ChatOwn {
+			x.Second, x.Source = h.Second, c.source
+		}
+		out = append(out, x)
 	}
 	return out, nil
 }

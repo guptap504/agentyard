@@ -418,13 +418,13 @@ func TestServerSignIns(t *testing.T) {
 				x.mu.Lock()
 				x.key = "key-of-mine-123"
 				x.mu.Unlock()
-				if err := s.SetKey(id, "key-that-is-wrong"); err != nil {
+				if err := s.SetKey(id, "key-that-is-wrong", ""); err != nil {
 					t.Fatal(err)
 				}
 				if err := s.Refresh(t.Context(), id); err == nil || !strings.Contains(err.Error(), "401") {
 					t.Error(err)
 				}
-				if err := s.SetKey(id, "key-of-mine-123"); err != nil {
+				if err := s.SetKey(id, "key-of-mine-123", ""); err != nil {
 					t.Fatal(err)
 				}
 				if err := s.Refresh(t.Context(), id); err != nil {
@@ -458,7 +458,7 @@ func TestServerRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetKey(id, secretKey); err != nil {
+	if err := s.SetKey(id, secretKey, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Refresh(t.Context(), id); err == nil || len(stolen) != 0 {

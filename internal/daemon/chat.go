@@ -27,7 +27,7 @@ var (
 func (d *Daemon) startChats(ctx context.Context) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	name, _ := os.Hostname()
-	s := chat.Start(ctx, chat.Config{Set: d.Broker.Connectors(), Agents: d, Computer: strings.TrimSuffix(name, ".local"), Log: d.log, Telegram: fakeTelegram(d.o.Getenv),
+	s := chat.Start(ctx, chat.Config{Set: d.Broker.Connectors(), Agents: d, Computer: strings.TrimSuffix(name, ".local"), Log: d.log,
 		Home: d.o.Dir, Hand: d.handChat, Gone: d.o.Link.ChatGone,
 		Dials: func(host string) bool { return d.Broker.Mesh().Host(host) != nil },
 	})
@@ -193,15 +193,4 @@ func (d *Daemon) promptFromLink(ctx context.Context, host, method string, raw js
 	}
 	d.log.Info("links: "+host+"'s user answers the prompt of "+p.Agent, "host", host)
 	return struct{}{}, d.Broker.AnswerPrompt(ctx, p)
-}
-
-// fakeTelegram is a stand-in on this computer, for trying it out ("": none).
-func fakeTelegram(getenv func(string) string) string {
-	if getenv == nil {
-		return ""
-	}
-	if at := getenv("AGENTYARD_TELEGRAM"); strings.HasPrefix(at, "http://127.0.0.1:") {
-		return at
-	}
-	return ""
 }

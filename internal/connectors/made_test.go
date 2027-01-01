@@ -47,11 +47,11 @@ func TestSeveralOfOne(t *testing.T) {
 	if _, _, err := s.Add(mailPlugin(at), "Home"); err == nil {
 		t.Error("added one with a name that's taken")
 	}
-	_ = s.SetKey(work, "key-of-work")
+	_ = s.SetKey(work, "key-of-work", "")
 	if info(t, s, "mail"); s.held(home, &Connector{}).in() {
 		t.Error("the other is signed in too")
 	}
-	_ = s.SetKey(home, "key-of-home")
+	_ = s.SetKey(home, "key-of-home", "")
 	_ = s.SetAccess(work, "web", Ask)
 	_ = s.SetAccess(home, "web", Read)
 	_ = s.SetAccess(home, "api", Read)
@@ -134,7 +134,7 @@ func TestSeveralOfOne(t *testing.T) {
 		t.Errorf("%+v", u)
 	}
 	third, _ := s.Make("mail", "Third")
-	_ = s.SetKey(third, "key-of-work")
+	_ = s.SetKey(third, "key-of-work", "")
 	if err := s.RemovePlugin("mail"); err != nil {
 		t.Fatal(err)
 	}
@@ -222,7 +222,7 @@ func TestTryAs(t *testing.T) {
 	src := mailPlugin(at)
 	_, work, _ := s.Add(src, "Work")
 	home, _ := s.Make("mail", "Home")
-	_ = s.SetKey(work, "key-of-work")
+	_ = s.SetKey(work, "key-of-work", "")
 	other := strings.ReplaceAll(src, `"mail"`, `"other"`)
 	if _, _, err := s.Add(other, ""); err != nil {
 		t.Fatal(err)

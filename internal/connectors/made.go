@@ -278,6 +278,12 @@ func (s *Set) List() ([]Info, error) {
 				return nil, err
 			}
 			i.Talk = &TalkInfo{Talk: t}
+			switch {
+			case c.Chat != ChatOwn:
+				i.Talk.Trouble = "This plugin is from before plugins brought their own chat. Update it to go on."
+			case c.Second != nil && h.Key != "" && h.Second == "":
+				i.Talk.Lacks = c.Second.Title
+			}
 		}
 		if c.MCP != "" {
 			l := s.listed(m.ID, c)

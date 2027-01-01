@@ -40,7 +40,7 @@ func open(t *testing.T, source string, a Access) *Set {
 	if _, _, err := s.Add(source, "fake"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetKey(idOf(s, "fake"), secretKey); err != nil {
+	if err := s.SetKey(idOf(s, "fake"), secretKey, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.SetAccess(idOf(s, "fake"), "web", a); err != nil {
@@ -270,7 +270,7 @@ func TestSetKeeps(t *testing.T) {
 		t.Errorf("the key's file: %v, %v", fi.Mode(), err)
 	}
 	for _, bad := range []string{"", "a b", "a\nb", "é"} {
-		if err := s.SetKey(idOf(s, "fake"), bad); err == nil {
+		if err := s.SetKey(idOf(s, "fake"), bad, ""); err == nil {
 			t.Errorf("the key %q was taken", bad)
 		}
 	}
@@ -293,7 +293,7 @@ func TestSetKeeps(t *testing.T) {
 		t.Errorf("another host got the key: %v", err)
 	}
 	for _, name := range []string{"../../x", "", "nope", "a/b"} {
-		if s.SetKey(idOf(s, name), "k") == nil || s.Remove(name) == nil || s.Rename(name, "x") == nil || s.RemovePlugin(name) == nil || s.SetAccess(idOf(s, name), "web", Read) == nil {
+		if s.SetKey(idOf(s, name), "k", "") == nil || s.Remove(name) == nil || s.Rename(name, "x") == nil || s.RemovePlugin(name) == nil || s.SetAccess(idOf(s, name), "web", Read) == nil {
 			t.Errorf("the name %q was taken", name)
 		}
 	}

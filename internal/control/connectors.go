@@ -29,7 +29,7 @@ const (
 	ConnectorsRemove  = "remove"   // ID, with its sign-in
 	ConnectorsDrop    = "drop"     // the plugin Name, with every connector of it
 	ConnectorsTalk    = "talk"     // Talk is how the user writes to agents with ID
-	ConnectorsPair    = "pair"     // URL is for the user to open in the chat's app: who does is the one ID listens to
+	ConnectorsPair    = "pair"     // URL is for the user to open in the chat's app, and Code for them to write there as How says: who does is the one ID listens to
 	ConnectorsUnpair  = "unpair"   // ID listens to nobody
 	ConnectorsPlugins = "plugins"  // what others share: Plugins, looked for again with Now
 
@@ -47,6 +47,7 @@ type ConnectorsParams struct {
 	ID           string            `json:"id,omitempty"`     // a connector's
 	Called       string            `json:"called,omitempty"` // what the user calls a connector
 	Key          string            `json:"key,omitempty"`
+	Second       string            `json:"second,omitempty"` // the key that a chat needs besides
 	ClientID     string            `json:"client_id,omitempty"`
 	ClientSecret string            `json:"client_secret,omitempty"`
 	Agent        string            `json:"agent,omitempty"`
@@ -66,6 +67,8 @@ type ConnectorsAnswer struct {
 	Installed  []connectors.Installed `json:"installed,omitempty"`
 	ID         string                 `json:"id,omitempty"`
 	URL        string                 `json:"url,omitempty"`
+	Code       string                 `json:"code,omitempty"`
+	How        string                 `json:"how,omitempty"`
 	Script     *connectors.Connector  `json:"script,omitempty"`
 	Replaces   bool                   `json:"replaces,omitempty"`
 	Text       *connectors.Script     `json:"text,omitempty"`

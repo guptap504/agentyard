@@ -34,7 +34,8 @@ type held struct {
 	// hosts by now doesn't get it.
 	For string `json:"for"`
 
-	Key string `json:"key,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Second string `json:"second,omitempty"` // a chat's (Connector.Second)
 
 	ClientID     string        `json:"client_id,omitempty"`
 	ClientSecret string        `json:"client_secret,omitempty"`
@@ -101,8 +102,9 @@ func (s *Set) with(id string) (made, *Connector, error) {
 	return m, c, err
 }
 
-// SetKey keeps the user's key for a connector.
-func (s *Set) SetKey(id, key string) error {
+// SetKey keeps the user's key for a connector, and the one its chat needs
+// besides: "" leaves the chat without.
+func (s *Set) SetKey(id, key, second string) error {
 	_, c, err := s.with(id)
 	if err != nil {
 		return err
@@ -110,16 +112,19 @@ func (s *Set) SetKey(id, key string) error {
 	if c.Sign.Kind != SignKey {
 		return fmt.Errorf("%s takes no key", c.Title)
 	}
-	key = strings.TrimSpace(key)
+	key, second = strings.TrimSpace(key), strings.TrimSpace(second)
 	if key == "" {
 		return errors.New("paste the key")
 	}
-	if strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+	if second != "" && c.Second == nil {
+		return fmt.Errorf("%s takes one key", c.Title)
+	}
+	if strings.ContainsFunc(key+second, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return errors.New("that's no key: it has a space, a line break or another character that no key has")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.hold(id, c, held{Key: key})
+	return s.hold(id, c, held{Key: key, Second: second})
 }
 
 // signing is a sign-in that waits for the user's browser.

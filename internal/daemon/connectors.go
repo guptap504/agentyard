@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/guptap504/agentyard/internal/chat"
 
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/control"
@@ -32,7 +33,7 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 			a.Installed, err = set.Installed()
 		}
 	case control.ConnectorsKey:
-		if err = set.SetKey(p.ID, p.Key); err == nil {
+		if err = set.SetKey(p.ID, p.Key, p.Second); err == nil {
 			_ = set.Refresh(ctx, p.ID) // its Trouble says how it went
 		}
 	case control.ConnectorsSignIn:
@@ -82,7 +83,9 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 		case c == nil:
 			err = errors.New("agentyard is starting: try again in a moment")
 		case p.Action == control.ConnectorsPair:
-			a.URL, err = c.Pair(ctx, p.ID)
+			var in chat.Invite
+			in, err = c.Pair(ctx, p.ID)
+			a.URL, a.Code, a.How = in.Link, in.Code, in.How
 		default:
 			err = c.Unpair(p.ID)
 		}

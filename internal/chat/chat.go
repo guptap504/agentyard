@@ -1,6 +1,7 @@
 // Package chat lets the user write to their agents from a chat service, and
-// tells them there when one needs them: a bot of theirs at Telegram, one for
-// each connector of it that's set up so (connectors.Talk).
+// tells them there when one needs them: a bot of theirs, one for
+// each connector that's set up so (connectors.Talk). How a service is talked
+// to is its plugin's (line.go): none is named here.
 //
 // What's said there is the user's own word: a task from them, an approval, an
 // answer to a prompt. So a bot listens to one account alone, which paired
@@ -10,9 +11,11 @@
 package chat
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -55,8 +58,6 @@ type Config struct {
 	Agents   Agents
 	Computer string // its name, for the user who has several
 	Log      *slog.Logger
-	// Telegram is its API's address, for tests.
-	Telegram string
 	// Wait is how long a prompt or an approval waits before the user hears
 	// of it there: they may be at the computer. Every is how often it looks.
 	Wait, Every time.Duration
@@ -125,7 +126,7 @@ func (s *Service) Changed() {
 	}
 	for id, r := range s.rooms() {
 		i := slices.IndexFunc(chats, func(c connectors.Chat) bool { return c.ID == id })
-		if i >= 0 && chats[i].Key == r.chat().Key && s.wanted(chats[i], r.code()) {
+		if i >= 0 && same(chats[i], r.chat()) && s.wanted(chats[i], r.code()) {
 			continue
 		}
 		r.stop()
@@ -146,6 +147,11 @@ func (s *Service) Changed() {
 			s.run(c, pairing{})
 		}
 	}
+}
+
+// same: the bot is run as before.
+func same(a, b connectors.Chat) bool {
+	return a.Key == b.Key && a.Second == b.Second && a.Source == b.Source
 }
 
 // wanted: one that nobody paired with has nothing to do, but while it waits
@@ -200,6 +206,7 @@ func (s *Service) begin(r *room) {
 type pairing struct {
 	code  string
 	until time.Time
+	tries int // that were wrong
 }
 
 func (p pairing) waits() bool { return p.code != "" && time.Now().Before(p.until) }
@@ -208,32 +215,47 @@ func (p pairing) is(code string) bool {
 	return p.waits() && subtle.ConstantTimeCompare([]byte(code), []byte(p.code)) == 1
 }
 
+// Invite is how the user pairs: they open Link, and where there's a Code,
+// write it as How says.
+type Invite struct{ Link, Code, How string }
+
+func (m me) invite(p pairing) (link, code, how string) {
+	if m.typed() {
+		return m.Link, "start " + p.code, cmp.Or(m.How, "Write this to the bot")
+	}
+	return strings.ReplaceAll(m.Link, codeMark, p.code), "", ""
+}
+
 // Pair gives an address that the user opens in the chat's app. Who does, once
 // and soon, is who the connector listens to from then on.
-func (s *Service) Pair(ctx context.Context, id string) (string, error) {
+func (s *Service) Pair(ctx context.Context, id string) (Invite, error) {
 	s.sync.Lock()
 	defer s.sync.Unlock()
 	chats, err := s.c.Set.Chats()
 	if err != nil {
-		return "", err
+		return Invite{}, err
 	}
 	i := slices.IndexFunc(chats, func(c connectors.Chat) bool { return c.ID == id })
 	if i < 0 {
-		return "", errors.New("sign in to it first")
+		return Invite{}, errors.New("sign in to it first")
 	}
-	me, err := newTelegram(s.c.Telegram, chats[i].Key).Open(ctx)
+	who, err := newLine(s.ctx, chats[i]).Open(ctx)
 	if err != nil {
-		return "", err
+		return Invite{}, err
 	}
 	b := make([]byte, 24)
 	_, _ = rand.Read(b)
 	p := pairing{code: base64.RawURLEncoding.EncodeToString(b), until: time.Now().Add(pairFor)}
+	if who.typed() {
+		p.code = strings.ToUpper(base32.StdEncoding.EncodeToString(b)[:12])
+	}
 	if r := s.room(id); r != nil {
 		r.pair(p)
 	} else {
 		s.run(chats[i], p)
 	}
-	return me.Link + "?start=" + p.code, nil
+	link, code, how := who.invite(p)
+	return Invite{Link: link, Code: code, How: how}, nil
 }
 
 // Unpair has the connector listen to nobody.

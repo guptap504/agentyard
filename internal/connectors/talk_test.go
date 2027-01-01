@@ -7,23 +7,39 @@ import (
 )
 
 func chatBot(more string) string {
-	return `connector { name = "telegram", ` + more + ` }
+	return `connector { name = "telegram", ` + more + `
 tool { name = "x", about = "x", run = function() return "" end }`
 }
 
-const isBot = `api = 4, hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram"`
+const isBot = `api = 5, hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" } }
+local no = function() end
+chat { open = no, send = no, edit = no, poll = no }`
 
 func TestChatIsDeclared(t *testing.T) {
 	c, err := Load(t.Context(), chatBot(isBot))
-	if err != nil || c.Chat != ChatTelegram {
+	if err != nil || c.Chat != ChatOwn || c.Second != nil {
+		t.Fatalf("%+v %v", c, err)
+	}
+	with := func(chat string) string { return strings.Replace(isBot, "poll = no", chat, 1) }
+	if c, err = Load(t.Context(), chatBot(with(`connect = no, receive = no, start = no, past = no, second = { title = "App key" }`))); err != nil || c.Second.Title != "App key" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	// One for agentyard 0.12.7 is still a plugin.
+	if c, err = Load(t.Context(), chatBot(`api = 4, hosts = { "a.example.com" }, sign_in = key {}, chat = "telegram" }`)); err != nil || c.Chat == "" || c.Chat == ChatOwn {
 		t.Fatalf("%+v %v", c, err)
 	}
 	for bad, says := range map[string]string{
-		strings.Replace(isBot, "api = 4", "api = 3", 1):                            "api = 4",
-		strings.Replace(isBot, `chat = "telegram"`, `chat = "irc"`, 1):             "only over",
-		strings.Replace(isBot, "api.telegram.org", "example.com", 1):               "one of the hosts",
-		`api = 4, hosts = { "api.telegram.org" }, chat = "telegram"`:               "signs in with key",
-		strings.Replace(isBot, `chat = "telegram"`, `chat = "telegram", x = 1`, 1): "x",
+		strings.Replace(isBot, "api = 5", "api = 4", 1):                               "api = 5",
+		`api = 5, hosts = { "a.example.com" }, sign_in = key {}, chat = "telegram" }`: "chat { … }",
+		strings.Replace(isBot, `sign_in = key { path = "/bot{key}" }`, "", 1):         "signs in with key",
+		strings.Replace(isBot, "open = no,", "", 1):                                   "chat has open",
+		with(`connect = no`): "receive, start and past",
+		with(`poll = no, connect = no, receive = no, start = no, past = no`):                   "either poll or connect",
+		with(`sing = no, poll = no`):                                                           "can't leave",
+		with(`poll = 3`):                                                                       "poll is a function",
+		with(`poll = no, second = "x"`):                                                        "second is",
+		isBot + "\nchat { open = no, send = no, edit = no, poll = no }":                        "one chat",
+		`api = 5, hosts = { "a.example.com" }, sign_in = key {} }` + "\nfail { text = \"x\" }": "is for the functions of chat",
 	} {
 		if _, err := Load(t.Context(), chatBot(bad)); err == nil || !strings.Contains(err.Error(), says) {
 			t.Errorf("%s: %v", bad, err)
@@ -44,7 +60,7 @@ func TestTalkIsKept(t *testing.T) {
 	if c, _ := s.Chats(); len(c) != 0 {
 		t.Errorf("%+v", c) // no key
 	}
-	if err := s.SetKey(a, "1:x"); err != nil {
+	if err := s.SetKey(a, "1:x", ""); err != nil {
 		t.Fatal(err)
 	}
 	c, err := s.Chats()
@@ -89,7 +105,7 @@ func TestTalkIsKept(t *testing.T) {
 		t.Error("it's kept")
 	}
 	_ = b
-	if _, id, err := s.Add(strings.Replace(chatBot(`hosts = { "example.com" }`), `"telegram"`, `"plain"`, 1), "Plain"); err != nil || s.SetTalk(id, Talk{}) == nil {
+	if _, id, err := s.Add(strings.Replace(chatBot(`hosts = { "example.com" } }`), `"telegram"`, `"plain"`, 1), "Plain"); err != nil || s.SetTalk(id, Talk{}) == nil {
 		t.Errorf("one with no chat is set up for one: %v", err)
 	}
 }

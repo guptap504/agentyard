@@ -39,7 +39,7 @@ tool { name = "add", access = "write", about = "Add a note", input = { { name = 
 		strings.TrimPrefix(srv.URL, "http://"), srv.URL), "Notes"); err != nil {
 		t.Fatal(err)
 	}
-	if err := set.SetKey(idOf(set, "notes"), "k-123456"); err != nil {
+	if err := set.SetKey(idOf(set, "notes"), "k-123456", ""); err != nil {
 		t.Fatal(err)
 	}
 	return made
@@ -196,7 +196,7 @@ func TestConnectors(t *testing.T) {
 		t.Errorf("signed out: %v", err)
 	}
 	// All of it, without a question.
-	_ = set.SetKey(idOf(set, "notes"), "k-123456")
+	_ = set.SetKey(idOf(set, "notes"), "k-123456", "")
 	_ = set.SetAccess(idOf(set, "notes"), "backend", connectors.Write)
 	if a, err := useNote(h, ctx, "add", "five"); err != nil || a.Text != "made five" {
 		t.Errorf("allowed: %+v, %v", a, err)

@@ -9,8 +9,9 @@ package chat
 // chat is (kept). Once it's silent for Config.Gone, the machine listens: to
 // the same user, in the same topics, for its own agents. What's for others it
 // keeps (kept.Waits). Before the computer listens again it asks for the chat
-// back, and gets where it is by then. So there's one listener at a time, and
-// Telegram itself sees to that: a second one ends the first's wait.
+// back, and gets where it is by then. So there's one listener at a time. Some
+// services see to that themselves: a second one ends the first's wait. For the
+// others it's marked in the chat (attend, yield).
 
 import (
 	"cmp"
@@ -43,6 +44,8 @@ type Stand struct {
 	End      bool            `json:"end,omitempty"`
 	Name     string          `json:"name,omitempty"`
 	Key      string          `json:"key,omitempty"`
+	Second   string          `json:"second,omitempty"` // these are connectors.Chat's
+	Source   string          `json:"source,omitempty"`
 	Computer string          `json:"computer,omitempty"`
 	Host     string          `json:"host,omitempty"` // what that computer calls this machine
 	Talk     connectors.Talk `json:"talk,omitzero"`
@@ -229,7 +232,7 @@ func (s *Service) standIn(b *standby) {
 	at := b.at
 	b.mu.Unlock()
 	s.c.Log.Info("chats: "+at.From+" is away, so this machine listens for "+at.Name, "host", at.From)
-	c := connectors.Chat{ID: at.ID, Name: at.Name, Service: connectors.ChatTelegram, Key: at.Key, Talk: at.Talk}
+	c := connectors.Chat{ID: at.ID, Name: at.Name, Key: at.Key, Second: at.Second, Source: at.Source, Talk: at.Talk}
 	r := newRoom(s, c, pairing{})
 	r.in, r.host, r.computer = b, at.Host, at.Computer
 	r.d = &standIn{Agents: s.c.Agents, host: at.Host, from: at.From, away: at.Away}
@@ -438,7 +441,7 @@ func (r *room) ask(ctx context.Context) error {
 	if host == "" {
 		return nil
 	}
-	x := Stand{ID: c.ID, Name: c.Name, Key: c.Key, Computer: r.s.c.Computer, Host: host, Talk: c.Talk}
+	x := Stand{ID: c.ID, Name: c.Name, Key: c.Key, Second: c.Second, Source: c.Source, Computer: r.s.c.Computer, Host: host, Talk: c.Talk}
 	if live, err := r.d.Live(ctx); err == nil {
 		for a := range live {
 			if c.Talk.Has(a) && !strings.HasSuffix(a, "@"+host) {
@@ -457,6 +460,9 @@ func (r *room) ask(ctx context.Context) error {
 	defer cancel()
 	began := clock()
 	got, err := r.s.c.Hand(ctx, host, x)
+	// That it's over may have got there first, as the two go side by side. Then
+	// it's told once more.
+	_ = r.s.noteStand(c.ID, host)
 	if err == nil && got.Turn > x.Turn {
 		var k kept
 		if json.Unmarshal(got.State, &k) == nil {
@@ -483,6 +489,52 @@ func (r *room) ask(ctx context.Context) error {
 	return nil
 }
 
+// A service may let both listen, if each can reach it and they can't reach each
+// other. So while the computer itself can't ask the other one, it changes a
+// message in the chat now and then, and the other one looks at how old that
+// is. Of a service that ends the older connection, the plugin has no marked.
+
+// attend keeps that message. It's there before it's needed, so that the other
+// one knows of it.
+func (r *room) attend(ctx context.Context) {
+	host := r.standby()
+	if host == "" || !r.line.can("marked") {
+		return
+	}
+	r.mu.Lock()
+	alone, on := r.lease.alone, !r.lease.at.IsZero()
+	r.mu.Unlock()
+	computer := cmp.Or(r.s.c.Computer, "this computer")
+	switch {
+	case on && !alone && r.k.MarkOf != host:
+		if id, err := r.say(ctx, message{Quiet: true, Text: "While " + computer + " is away, " + host + " answers here."}); err == nil {
+			r.k.Mark, r.k.MarkOf = id, host
+			r.save()
+		}
+	case alone && r.k.MarkOf == host && time.Since(r.marked) > r.s.c.Gone/3:
+		r.marked = time.Now()
+		if err := r.line.Edit(ctx, r.k.Mark, message{Text: computer + " can't reach " + host + ", and answers here itself. It last said so at " + time.Now().Format("15:04:05") + "."}); err != nil && ctx.Err() == nil {
+			r.s.c.Log.Warn("chats: can't say that "+r.name()+" is listened to", "error", err.Error())
+		}
+	}
+}
+
+// yield says that one that stands in isn't to listen: the computer itself does.
+func (r *room) yield(ctx context.Context) error {
+	r.mu.Lock()
+	mark := r.mark
+	r.mu.Unlock()
+	if r.in == nil || mark == "" || !r.line.can("marked") {
+		return nil
+	}
+	age, err := r.line.Marked(ctx, mark)
+	if err != nil || age > r.s.c.Gone {
+		return nil
+	}
+	r.line.Rest()
+	return &refused{Kind: taken, Text: cmp.Or(r.computer, "The computer") + " listens itself."}
+}
+
 // back is where the other one got to.
 type back struct {
 	k    kept
@@ -497,7 +549,7 @@ func (k *kept) join(o kept, host string) {
 	if o.Bot != k.Bot {
 		return
 	}
-	k.Next = max(k.Next, o.Next)
+	k.Next = further(k.Next, o.Next)
 	if o.User != k.User {
 		return
 	}
@@ -540,6 +592,13 @@ func (k *kept) join(o kept, host string) {
 		}
 	}
 	k.Did = k.Did[max(0, len(k.Did)-mostDid):]
+	for _, x := range o.Seen {
+		if !slices.Contains(k.Seen, x) {
+			k.Seen = append(k.Seen, x)
+		}
+	}
+	k.Seen = k.Seen[max(0, len(k.Seen)-mostSeen):]
+	maps.Copy(k.Turns, o.Turns)
 	maps.Copy(k.Asks, o.Asks)
 	k.Mute = o.Mute
 }

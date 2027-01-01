@@ -27,14 +27,34 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+var htmlStyle = style{escape, [2]string{"<b>", "</b>"}, [2]string{"<code>", "</code>"}, [2]string{"<pre>", "</pre>"}}
+
+const mostText = 3600
+
 const (
 	key     = "123:abc"
 	mine    = 77
 	someone = 88
 )
 
-const script = `connector { api = 4, name = "telegram", title = "Telegram", hosts = { "api.telegram.org" }, sign_in = key { path = "/bot{key}" }, chat = "telegram" }
-tool { name = "x", about = "x", access = "read", run = function() return "" end }`
+// script is a plugin in testdata, or in the folder AGENTYARD_PLUGINS, for a
+// service that's on this computer.
+func script(t *testing.T, name, url string, hosts ...string) string {
+	t.Helper()
+	file := filepath.Join("testdata", name+".lua")
+	if dir := os.Getenv("AGENTYARD_PLUGINS"); filepath.IsAbs(dir) {
+		file = filepath.Join(dir, name, name+".lua")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(b)
+	for _, h := range hosts {
+		out = strings.ReplaceAll(strings.ReplaceAll(out, "https://"+h, url), `"`+h+`"`, `"`+strings.TrimPrefix(url, "http://")+`"`)
+	}
+	return strings.ReplaceAll(out, url+"/oauth2", "https://service.example.com/oauth2")
+}
 
 // server is a stand-in for Telegram.
 type server struct {
@@ -65,6 +85,7 @@ func newServer(t *testing.T) (*server, string) {
 }
 
 func (s *server) serve(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
 	method, ok := strings.CutPrefix(r.URL.Path, "/bot"+key+"/")
 	if !ok {
 		w.WriteHeader(401)
@@ -371,9 +392,9 @@ func newRig(t *testing.T, wait time.Duration, pair bool) *rig {
 	t.Helper()
 	tg, url := newServer(t)
 	set := connectors.Open(t.TempDir())
-	_, id, err := set.Add(script, "Work bot")
+	_, id, err := set.Add(script(t, "telegram", url, "api.telegram.org"), "Work bot")
 	if err == nil {
-		err = set.SetKey(id, key)
+		err = set.SetKey(id, key, "")
 	}
 	if err == nil {
 		err = set.SetTalk(id, connectors.Talk{Agents: []string{"web", "api", "far@box"}, Act: true, Tell: true, Screen: true, Topics: true})
@@ -385,7 +406,7 @@ func newRig(t *testing.T, wait time.Duration, pair bool) *rig {
 	r := &rig{T: t, tg: tg, y: y, set: set, id: id}
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Home: t.TempDir(), Telegram: url, Wait: max(wait, 1), Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Home: t.TempDir(), Wait: max(wait, 1), Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		r.svc, r.end = svc, func() { cancel(); svc.Wait() }
 	}
 	r.start()
@@ -402,7 +423,7 @@ func (r *rig) link() string {
 	if err != nil {
 		r.Fatal(err)
 	}
-	_, code, ok := strings.Cut(l, "https://t.me/yard_bot?start=")
+	_, code, ok := strings.Cut(l.Link, "https://t.me/yard_bot?start=")
 	if !ok {
 		r.Fatal(l)
 	}
@@ -759,10 +780,10 @@ func TestTrouble(t *testing.T) {
 	if strings.Contains(string(b), key) {
 		t.Error("the key is told")
 	}
-	if _, err := newTelegram("http://127.0.0.1:1", key).Open(t.Context()); err == nil || strings.Contains(err.Error(), "abc") {
+	if _, err := newLine(t.Context(), connectors.Chat{Key: key, Source: script(t, "telegram", "http://127.0.0.1:1", "api.telegram.org")}).Open(t.Context()); err == nil || strings.Contains(err.Error(), "abc") {
 		t.Errorf("%v", err)
 	}
-	if _, err := newTelegram(strings.TrimSuffix(r.svc.c.Telegram, "/"), "1:x").Open(t.Context()); err == nil || !strings.Contains(err.Error(), "doesn't know the bot's key") {
+	if _, err := newLine(t.Context(), connectors.Chat{Key: "1:x", Source: r.svc.room(r.id).chat().Source}).Open(t.Context()); err == nil || !strings.Contains(err.Error(), "doesn't know the bot's key") {
 		t.Errorf("%v", err)
 	}
 }
@@ -831,12 +852,12 @@ func TestText(t *testing.T) {
 		"``":                    "``",
 	} {
 		want = strings.ReplaceAll(want, "x<y", "x&lt;y")
-		if got := html(in); got != want {
+		if got := htmlStyle.of(in); got != want {
 			t.Errorf("html(%q) = %q, want %q", in, got, want)
 		}
 	}
 	text := "start\n```go\n" + strings.Repeat("line of code 😀\n", 600) + "```\nend " + strings.Repeat("x", 9000)
-	all := parts(text)
+	all := parts(text, mostText)
 	for i, p := range all {
 		if units(p) > mostText+10 || strings.Count(p, "```")%2 != 0 {
 			t.Errorf("part %d: %d long, %d fences", i, units(p), strings.Count(p, "```"))
@@ -848,7 +869,7 @@ func TestText(t *testing.T) {
 	if c := choices([]string{"1. old", "text", "│ ❯ 1. Yes │", "│   2. No  │", "3 apples"}); len(c) != 2 || c[0].Text != "1. Yes" || c[1].Do != "key:2" {
 		t.Errorf("%+v", c)
 	}
-	if s := screenOf(append(slices.Repeat([]string{"x"}, 90), "", "", "", "end", "  ")); strings.Count(s, "\n") > screenLines || !strings.HasSuffix(s, "\n\nend") {
+	if s := screenOf(append(slices.Repeat([]string{"x"}, 90), "", "", "", "end", "  "), mostText); strings.Count(s, "\n") > screenLines || !strings.HasSuffix(s, "\n\nend") {
 		t.Errorf("%q", s)
 	}
 }
@@ -888,17 +909,17 @@ func TestScreenOf(t *testing.T) {
 	got := screenOf([]string{
 		"  ┃  old", "  ┃", "  ┃  (agentyard: task t-1 from the user. Do the work", "  ┃  in your project.)", "  ┃", "",
 		"  ┃  Permission required", "  ┃", "  ┃    $ ls -la │", "  " + strings.Repeat("─", 60), "  ┃   [Allow once]  Reject",
-	})
+	}, mostText)
 	if want := "Permission required\n\n  $ ls -la\n" + strings.Repeat("─", 12) + "\n [Allow once]  Reject"; got != want {
 		t.Errorf("%q", got)
 	}
-	if got := screenOf([]string{"! tabs", "    in the reply, breaking", "    is any contract change.)", "", "    Sure?"}); got != "Sure?" {
+	if got := screenOf([]string{"! tabs", "    in the reply, breaking", "    is any contract change.)", "", "    Sure?"}, mostText); got != "Sure?" {
 		t.Errorf("its start has scrolled off: %q", got)
 	}
-	if got := screenOf([]string{"It's done (I think.)", "Sure?"}); got != "It's done (I think.)\nSure?" {
+	if got := screenOf([]string{"It's done (I think.)", "Sure?"}, mostText); got != "It's done (I think.)\nSure?" {
 		t.Errorf("an agent's own words: %q", got)
 	}
-	if got := screenOf([]string{"(agentyard: task t-1 from x. Do", "it.)"}); !strings.Contains(got, "t-1") {
+	if got := screenOf([]string{"(agentyard: task t-1 from x. Do", "it.)"}, mostText); !strings.Contains(got, "t-1") {
 		t.Errorf("nothing's left: %q", got)
 	}
 	if b := choices([]string{"┃ [1. Yes]", "┃  2. No"}); len(b) != 2 || b[0].Text != "1. Yes" {

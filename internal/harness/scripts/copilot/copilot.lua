@@ -929,15 +929,12 @@ local function tool_names(t)
 end
 
 -- tool puts a tool's description in Copilot's terms: it keeps a call open while
--- agentyard reports progress, and has none of Claude Code's background tasks.
+-- agentyard reports progress, and Esc twice ends one.
 local function tool(_, d, schema)
-  d = text.replace_span(d, "If the peer takes longer than about 2 minutes", "\n\n",
+  d = text.replace_span(d, "However long the peer takes", "\n\n",
     "The call stays open until the reply comes or its timeout passes (Copilot keeps it open while agentyard reports progress): don't poll and don't send the task again.")
-  d = text.replace(d, "(Esc, stopping the background task, the timeout)", "(Esc Esc, the timeout)")
-  d = text.replace(d, " Never Claude Code's background task id.", "")
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", "")
-  d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  return tool_names(d), tool_names(text.replace(schema or "", " Never Claude Code's background task id.", ""))
+  d = text.replace(d, "(Esc, the timeout)", "(Esc Esc, the timeout)")
+  return tool_names(d), tool_names(schema or "")
 end
 
 local function parse_mcp(b) return mcp.servers(b or "", "url") end

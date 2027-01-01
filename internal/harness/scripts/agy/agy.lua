@@ -874,10 +874,12 @@ local function own_sandbox(mode)
     .. "Such a command can only fail there: run it with BypassSandbox from the first try, and the user's settings decide on it. Your file tools read other folders without that; to see what files there are, list the folder instead of guessing names."
 end
 
-local BG_ID = " Never agy's own background task id (<conversation>/task-N)."
+local OWN_ID = "agy's own background task id (<conversation>/task-N)"
 
--- tool puts a tool's description in agy's terms: its background tasks, not
--- Claude Code's.
+-- with_id has the text about a task's id say that agy's own isn't one.
+local function with_id(t) return text.replace(t, "header of an [a2a …] message.", "header of an [a2a …] message. Never " .. OWN_ID .. ".") end
+
+-- tool puts a tool's description in agy's terms: its background tasks.
 local function tool(name, d, schema)
   if name == "a2a_send_task" then
     d = text.replace_span(d, "wait=true (the default)", "\n\n",
@@ -885,12 +887,9 @@ local function tool(name, d, schema)
       .. "carry on with other work or end your turn, and agy gives you the reply as the task's result in a new turn. "
       .. "Don't poll and don't send the task again.")
   end
-  d = text.replace(d, " Never Claude Code's background task id.", BG_ID)
-  d = text.replace(d, ", or stopping Claude Code's background task for it,", ", or stopping agy's background task for it,")
-  if name == "a2a_get_task" then
-    d = text.replace_span(d, "Claude Code's own background task ids", "With no task_id", "")
-  end
-  return d, schema and schema ~= "" and text.replace(schema, " Never Claude Code's background task id.", BG_ID) or nil
+  d = text.replace(d, "(Esc, the timeout)", "(Esc, stopping the background task, the timeout)")
+  d = text.replace(d, "ending an a2a_send_task wait leaves", "ending an a2a_send_task wait, or stopping agy's background task for it, leaves")
+  return d, schema and schema ~= "" and with_id(schema) or nil
 end
 
 harness {
@@ -1006,6 +1005,7 @@ harness {
       .. "Delegate changes in a peer's project with mcp_agentyard_a2a_send_task instead of making them yourself. "
       .. "agentyard task ids look like t-N. "
       .. "Messages typed into your conversation that start with [a2a · from <agent> · task t-N] are tasks for you: do the work, then call mcp_agentyard_a2a_reply once.",
+    own_task_id = OWN_ID,
     background_notice = true, -- a long a2a_send_task is one of agy's background tasks
     -- agy sends no tool-call id, so the audit trail gets its conversation's.
     meta = "antigravity.google/conversation_id", id_prefix = "antigravity:",

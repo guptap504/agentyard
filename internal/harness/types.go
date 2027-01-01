@@ -1131,6 +1131,9 @@ type Context struct {
 	ToolUseMeta      string
 	Meta, IDPrefix   string
 	BackgroundNotice bool // long MCP calls become background tasks
+	// OwnTaskID is what it calls the id of a background task of its own,
+	// which a model may take for agentyard's ("": it has none).
+	OwnTaskID string
 	// NeverKeys are bytes agentyard never sends to its own tab, whatever
 	// state it's in (Ctrl-C on an empty prompt quits an idle Codex or
 	// OpenCode). Every key agentyard writes into an agent's tab is

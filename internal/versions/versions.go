@@ -29,6 +29,8 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/sys"
 )
@@ -71,6 +73,9 @@ type Failed struct {
 	Check string    `json:"check,omitempty"`
 	Why   string    `json:"why,omitempty"`
 	At    time.Time `json:"at"`
+	// With is what it failed with: of a program, its plugin's version, and the
+	// other way round.
+	With string `json:"with,omitempty"`
 }
 
 // States of a harness's version.
@@ -103,6 +108,9 @@ type Status struct {
 	// installing it is (Checking).
 	Removable bool   `json:"removable,omitempty"`
 	Doing     string `json:"doing,omitempty"`
+	// Plugin is that of the plugin agentyard runs it with, whose Harness is the
+	// name to look for, choose or keep one by (nil: none, or an older daemon).
+	Plugin *Status `json:"plugin,omitempty"`
 }
 
 // Text says the state in a line.
@@ -147,8 +155,9 @@ func read(home string) map[string]*record {
 	if err != nil || json.Unmarshal(b, &out) != nil {
 		return map[string]*record{}
 	}
+	register(out)
 	for name, r := range out {
-		if _, ok := get(name); !ok || r == nil || !r.sound() {
+		if t, ok := get(name); !ok || r == nil || !r.sound(t) {
 			delete(out, name)
 		}
 	}
@@ -156,9 +165,9 @@ func read(home string) map[string]*record {
 }
 
 // sound reports whether r's releases are ones to install.
-func (r *record) sound() bool {
+func (r *record) sound(t Tool) bool {
 	for _, rel := range r.releases() {
-		if rel.Check() != nil {
+		if t.check(rel) != nil {
 			return false
 		}
 	}
@@ -174,11 +183,11 @@ func (r *record) releases() []harness.Release {
 // since. The one built into agentyard is, until another one is in use: a
 // later agentyard's is tried like any other.
 func (r *record) passed(t Tool, version string) (harness.Release, bool) {
-	if version == "" || harness.Older(version, t.Min) || r.Failed != nil && harness.Plain(r.Failed.Version) == harness.Plain(version) {
+	if version == "" || harness.Older(version, t.Min) || r.Failed != nil && harness.Plain(r.Failed.Version) == harness.Plain(version) || t.has != nil && !t.has(version) {
 		return harness.Release{}, false
 	}
 	known := append([]harness.Release{r.InUse, r.Before}, r.Passed...)
-	if r.InUse.Version == "" {
+	if r.InUse.Version == "" || t.Of != "" { // a plugin that comes with agentyard was tried with it
 		known = append(known, t.BuiltIn)
 	}
 	for _, rel := range known {
@@ -232,12 +241,18 @@ func (r *record) choices(t Tool) []string {
 func Load(home string) { load(home) }
 
 func load(home string) map[string]*record {
+	plugins.Use(home)
 	recs := read(home)
-	for _, t := range all() {
-		if r := recs[t.Name]; r != nil {
+	for _, plugin := range []bool{true, false} { // what a harness comes with is its plugin's to say
+		for _, t := range all() {
+			if t.Of != "" != plugin {
+				continue
+			}
+			r := recs[t.Name]
+			if r == nil {
+				r = &record{}
+			}
 			r.apply(t)
-		} else {
-			(&record{}).apply(t)
 		}
 	}
 	return recs
@@ -253,6 +268,16 @@ func Read(home string, used map[string][]string) []Status {
 // an update of agentyard with a newer one built in doesn't change (that one
 // is tried first), unless this agentyard can't run it any more.
 func (r *record) apply(t Tool) {
+	if t.Of != "" {
+		r.take(t)
+		if v := r.InUse.Version; v != t.BuiltIn.Version {
+			harness.Use(t.Name, v)
+		} else {
+			harness.Use(t.Name, "")
+		}
+		harness.Keep(t.Name, r.Kept)
+		return
+	}
 	for _, rel := range r.releases() {
 		harness.Know(t.Name, rel)
 	}
@@ -282,6 +307,9 @@ type Config struct {
 	// returns its program; Try tries it.
 	Install func(ctx context.Context, rep *progress.Reporter, name, version string) (bin string, err error)
 	Try     func(ctx context.Context, name, bin string) (Result, error)
+	// TryWith tries a harness's program with a plugin that isn't the one in
+	// use, by its version (nil: plugins are only checked).
+	TryWith func(ctx context.Context, name, bin, plugin string) (Result, error)
 	// Hold is why name can't be tried now ("": it can).
 	Hold func(name string) string
 	// Changed: what agents use of a harness is another version. Shown: what
@@ -311,6 +339,7 @@ type Manager struct {
 	asked map[string]*ask // look at these now
 	// getting are those that Preinstall is at, and how far (nil: none yet).
 	getting map[string]string
+	bad     map[string]bool // plugins of new harnesses that can't be used: Run's
 }
 
 // ask is a wish for a harness to be looked at now.
@@ -339,13 +368,20 @@ func New(c Config) *Manager {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	recs := load(c.Home)
-	for _, t := range all() { // an update of agentyard knows of a newer one
-		if r := recs[t.Name]; r != nil && harness.Older(t.inUse(), t.BuiltIn.Version) {
+	m := &Manager{c: c, wake: make(chan struct{}, 1), trying: make(chan struct{}, 1), recs: load(c.Home), asked: map[string]*ask{}}
+	for _, t := range all() {
+		r := m.recs[t.Name]
+		if r == nil {
+			continue
+		}
+		if t.Of != "" && r.Failed != nil && r.Failed.Check == checkPlugin { // this agentyard may be another one
+			r.Failed, r.Next = nil, time.Time{}
+		}
+		if harness.Older(t.inUse(), t.BuiltIn.Version) || r.Failed != nil && r.Failed.With != "" && r.Failed.With != m.with(t) { // an update of agentyard knows of a newer one
 			r.Next = time.Time{}
 		}
 	}
-	return &Manager{c: c, wake: make(chan struct{}, 1), trying: make(chan struct{}, 1), recs: recs, asked: map[string]*ask{}}
+	return m
 }
 
 // Run looks at the harnesses that are due until ctx ends.
@@ -366,6 +402,9 @@ func (m *Manager) Run(ctx context.Context) {
 				break
 			}
 			m.look(ctx, name, a)
+			if _, plugin := harness.IsPlugin(name); plugin && ctx.Err() == nil {
+				m.discover(ctx)
+			}
 			if ctx.Err() != nil { // stopped in the middle: the next daemon's first thing
 				m.change(name, func(r *record) { r.Next = time.Time{} })
 			}
@@ -409,7 +448,7 @@ func (m *Manager) next() (string, *ask) {
 	}
 	for _, t := range all() {
 		name := t.Name
-		if _, ok := used[name]; ok && !m.c.Now().Before(m.rec(name).Next) {
+		if _, ok := used[name]; (ok || t.Of != "") && !m.c.Now().Before(m.rec(name).Next) {
 			m.doing = name
 			return name, nil
 		}
@@ -428,17 +467,29 @@ func (m *Manager) rec(name string) *record {
 }
 
 // change changes name's record, uses it and writes it.
-func (m *Manager) change(name string, f func(r *record)) {
+func (m *Manager) change(name string, f func(r *record)) { m.changeWith(name, f, "", nil) }
+
+// changeWith is change, of its partner's too if there's an other: they're used
+// together or not at all.
+func (m *Manager) changeWith(name string, f func(r *record), other string, g func(r *record)) {
 	t, _ := get(name)
 	was := t.inUse()
 	m.mu.Lock()
 	r := m.rec(name)
+	newest := r.Newest.Version
 	f(r)
-	r.apply(t)
-	b, err := json.MarshalIndent(m.recs, "", "  ")
-	if err == nil {
-		err = sys.WriteAtomic(filepath.Join(m.c.Home, File), append(b, '\n'), 0o600)
+	if other != "" {
+		g(m.rec(other))
 	}
+	r.apply(t)
+	if o, ok := partner(t); ok {
+		m.follow(t, o, t.inUse() != was || r.Newest.Version != newest)
+		if t.Of == "" { // its plugin may have changed too
+			t, _ = get(name)
+			r.apply(t)
+		}
+	}
+	err := m.write()
 	m.mu.Unlock()
 	if err != nil {
 		m.c.Log.Warn("couldn't write down which versions agents use", "error", err)
@@ -470,14 +521,19 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 	m.shown()
 	rel, err := in.Newest(ctx, m.c.Fetch)
 	if err == nil {
-		err = rel.Check()
+		err = in.check(rel)
 	}
 	if ctx.Err() != nil {
 		return
 	}
+	if held, ok := errors.AsType[*plugins.Held](err); ok {
+		m.change(name, func(r *record) { r.Looked, r.Next, r.Note = now, now.Add(in.every()), held.Why })
+		return
+	}
 	if err != nil {
 		next := lookEvery
-		if _, answered := errors.AsType[*StatusError](err); !answered {
+		_, answered := errors.AsType[*StatusError](err)
+		if _, page := errors.AsType[*pluginindex.StatusError](err); !answered && !page {
 			next = retryIn
 		}
 		m.c.Log.Info("couldn't look for a newer "+in.Label, "error", err)
@@ -491,7 +547,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		// Not again before a while: a try that takes this computer down isn't
 		// the first thing its next start does.
 		r.Newest, r.Looked, r.Next, r.Note = rel, now, now.Add(retryIn), ""
-		failed = r.Failed != nil && r.Failed.Version == rel.Version && !q.again
+		failed = r.Failed != nil && r.Failed.Version == rel.Version && !q.again && (r.Failed.With == "" || r.Failed.With == m.with(in))
 		_, passed = r.passed(in, rel.Version)
 		kept = r.Kept
 	})
@@ -502,18 +558,35 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		wait(in.every(), "")
 		return
 	}
+	if passed && in.Of != "" { // it may have been damaged since
+		_, err := m.install(ctx, q.report(), in, rel.Version)
+		passed = err == nil
+	}
 	if passed { // once is enough
 		m.change(name, func(r *record) { r.use(in, rel); r.Next = now.Add(in.every()) })
 		m.prune(name)
 		return
 	}
 	v := harness.Plain(rel.Version)
-	if why := m.c.Hold(name); why != "" {
+	why := ""
+	if prog, ok := partner(in); in.Of == "" {
+		why = m.c.Hold(name)
+	} else if ok && m.tries(prog) {
+		why = m.c.Hold(prog.Name)
+	}
+	if why != "" {
 		wait(retryIn, v+" waits: "+why)
 		return
 	}
-	bin, err := m.c.Install(ctx, q.report(), name, rel.Version)
+	bin, err := m.install(ctx, q.report(), in, rel.Version)
 	if ctx.Err() != nil {
+		return
+	}
+	if bad, ok := errors.AsType[*plugins.Bad](err); ok {
+		m.c.Log.Warn(in.Label+" "+v+" can't be used", "why", bad.Error())
+		m.change(name, func(r *record) {
+			r.Failed, r.Next = &Failed{Version: rel.Version, Check: checkPlugin, Why: bad.Error(), At: now}, now.Add(in.every())
+		})
 		return
 	}
 	if err != nil {
@@ -522,21 +595,45 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		return
 	}
 	q.report().Start(name, "trying "+in.Label+" "+v+" here"+how(in), nil)
-	res, err := m.try(ctx, in, bin)
+	res, err := m.try(ctx, in, rel.Version, bin)
 	if ctx.Err() != nil {
 		return
 	}
 	if err == nil && res.Failed != "" && !in.Sure {
 		// Is it the version, or this machine now? The one in use says.
 		var have Result
-		if bin, err = m.c.Install(ctx, q.report(), name, use); err == nil {
-			have, err = m.try(ctx, in, bin)
+		var old string
+		if old, err = m.install(ctx, q.report(), in, use); err == nil {
+			have, err = m.try(ctx, in, use, old)
 		}
 		if ctx.Err() != nil {
 			return
 		}
 		if err == nil && have.Failed != "" {
 			err = fmt.Errorf("%s doesn't pass here now either: %s: %s", harness.Plain(use), have.Failed, have.Why)
+		}
+	}
+	if err == nil && res.Failed != "" {
+		// A new program may need a new plugin, and a plugin a new program.
+		o, orel, two, ok, berr := m.both(ctx, q, in, rel, bin)
+		if ctx.Err() != nil {
+			return
+		}
+		if ok && berr == nil && two.Failed == "" {
+			m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks with "+o.Label+" "+orel.Version+": "+in.then(), "took", two.Took.Round(time.Second).String())
+			q.report().OK(name, in.Label+" "+v+" passed its checks here with "+o.Label+" "+harness.Plain(orel.Version)+": "+in.then(), nil)
+			m.changeWith(name, func(r *record) {
+				r.Failed, r.Next = nil, now.Add(in.every())
+				r.remember(rel)
+				r.use(in, rel)
+			}, o.Name, func(r *record) {
+				r.Failed, r.Newest, r.Looked, r.Next, r.Note = nil, orel, now, now.Add(o.every()), ""
+				r.remember(orel)
+				r.use(o, orel)
+			})
+			m.prune(name)
+			m.prune(o.Name)
+			return
 		}
 	}
 	switch {
@@ -551,7 +648,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 			if r.InUse.Version == "" { // the next agentyard may have rel built in
 				r.InUse = in.BuiltIn
 			}
-			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}, now.Add(in.every())
+			r.Failed, r.Next = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now, With: m.with(in)}, now.Add(in.every())
 		})
 	default:
 		m.c.Log.Info(in.Label+" "+rel.Version+" passed its checks: "+in.then(), "took", res.Took.Round(time.Second).String())
@@ -614,15 +711,15 @@ func (m *Manager) choose(name, version string) error {
 }
 
 // try tries a program, twice if it fails: a machine that's busy may be slow.
-func (m *Manager) try(ctx context.Context, t Tool, bin string) (Result, error) {
+func (m *Manager) try(ctx context.Context, t Tool, version, bin string) (Result, error) {
 	done, err := m.turn(ctx)
 	if err != nil {
 		return Result{}, err
 	}
 	defer done()
-	res, err := m.c.Try(ctx, t.Name, bin)
+	res, err := m.tryOnce(ctx, t, version, bin)
 	if ctx.Err() == nil && !t.Sure && (err != nil || res.Failed != "") {
-		res, err = m.c.Try(ctx, t.Name, bin)
+		res, err = m.tryOnce(ctx, t, version, bin)
 	}
 	return res, err
 }
@@ -643,7 +740,7 @@ func (m *Manager) turn(ctx context.Context) (done func(), err error) {
 // error says why no version of it works here.
 func (m *Manager) Get(ctx context.Context, name string, rep *progress.Reporter) error {
 	t, ok := get(name)
-	if !ok || t.Newest == nil {
+	if !ok || t.Newest == nil || t.Of != "" {
 		return fmt.Errorf("there's no %q for this computer", name)
 	}
 	m.mu.Lock()
@@ -678,7 +775,7 @@ func (m *Manager) Get(ctx context.Context, name string, rep *progress.Reporter) 
 				m.c.Log.Warn("the newest "+t.Label+" can't be used", "version", rel.Version, "check", res.Failed, "why", res.Why, "error", err)
 				if err == nil {
 					m.change(t.Name, func(r *record) {
-						r.Failed = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now}
+						r.Failed = &Failed{Version: rel.Version, Check: res.Failed, Why: res.Why, At: now, With: m.with(t)}
 					})
 				}
 				rep.Info(t.Name, "the newest "+t.Label+" doesn't work here: getting "+harness.Plain(use), nil)
@@ -700,21 +797,22 @@ func (m *Manager) Get(ctx context.Context, name string, rep *progress.Reporter) 
 }
 
 func (m *Manager) getOne(ctx context.Context, t Tool, version string, rep *progress.Reporter) (Result, error) {
-	bin, err := m.c.Install(ctx, rep, t.Name, version)
+	bin, err := m.install(ctx, rep, t, version)
 	if err != nil {
 		return Result{}, err
 	}
 	rep.Start(t.Name, "checking that "+t.Label+" "+harness.Plain(version)+" works here", nil)
-	return m.try(ctx, t, bin)
+	return m.try(ctx, t, version, bin)
 }
 
 // prune removes the versions of name that nothing uses.
 func (m *Manager) prune(name string) {
-	if m.c.Prune == nil {
+	t, ok := get(name)
+	if ok && t.Of != "" {
+		m.dropPlugins(t)
 		return
 	}
-	t, ok := get(name)
-	if !ok {
+	if m.c.Prune == nil || !ok {
 		return
 	}
 	m.mu.Lock()
@@ -739,6 +837,9 @@ func (m *Manager) Ask(name string) error {
 		return fmt.Errorf("no coding agent %q", name)
 	} else {
 		names[0] = t.Name
+		if p, ok := partner(t); ok && t.Of == "" {
+			names = append(names, p.Name)
+		}
 	}
 	for _, n := range names {
 		m.ask(n, true, nil)
@@ -781,6 +882,9 @@ func (m *Manager) First(ctx context.Context, name string, rep *progress.Reporter
 		return
 	}
 	rep.Info(name, "looking for the newest "+in.Label, nil)
+	if p, ok := partner(in); ok { // it's looked at first
+		m.ask(p.Name, false, nil)
+	}
 	q := m.ask(name, false, rep)
 	defer q.leave()
 	t := time.NewTimer(waitFor)
@@ -849,7 +953,7 @@ func (m *Manager) StartFailed(name, version, why string) string {
 			r.InUse, r.Before = to, harness.Release{}
 		}
 		r.Passed = slices.DeleteFunc(r.Passed, func(p harness.Release) bool { return p.Version == full })
-		r.Failed = &Failed{Version: full, Why: why, At: m.c.Now()}
+		r.Failed = &Failed{Version: full, Why: why, At: m.c.Now(), With: m.with(in)}
 	})
 	return to.Version
 }
@@ -891,27 +995,40 @@ func statuses(recs map[string]*record, used map[string][]string, busy func(strin
 		if r == nil {
 			r = &record{}
 		}
-		if _, ok := used[in.Name]; !ok && !r.Wanted || in.Newest == nil {
+		if _, ok := used[in.Name]; !ok && !r.Wanted || in.Newest == nil || in.Of != "" {
 			continue
 		}
-		s := Status{Harness: in.Name, Label: in.Label, Version: in.inUse(), State: Current, Note: r.Note, Looked: r.Looked, Kept: r.Kept, Choices: r.choices(in)}
-		if harness.Older(s.Version, r.Newest.Version) {
-			s.Newest = r.Newest.Version
-		}
-		switch {
-		case busy(in.Name):
-			s.State = Checking
-		case r.Kept:
-		case r.Failed != nil && harness.Older(s.Version, r.Failed.Version):
-			s.State, s.Failed = Refused, r.Failed
-		case r.Note != "":
-			s.State = Waiting
-		case s.Newest != "": // a try that was cut off
-			s.State, s.Note = Waiting, harness.Plain(s.Newest)+" is out: it's tried within the hour"
+		s := statusOf(in, r, busy(in.Name))
+		if p, ok := partner(in); ok {
+			r := recs[p.Name]
+			if r == nil {
+				r = &record{}
+			}
+			of := statusOf(p, r, busy(p.Name))
+			s.Plugin = &of
 		}
 		out = append(out, s)
 	}
 	return out
+}
+
+func statusOf(in Tool, r *record, busy bool) Status {
+	s := Status{Harness: in.Name, Label: in.Label, Version: in.inUse(), State: Current, Note: r.Note, Looked: r.Looked, Kept: r.Kept, Choices: r.choices(in)}
+	if harness.Older(s.Version, r.Newest.Version) {
+		s.Newest = r.Newest.Version
+	}
+	switch {
+	case busy:
+		s.State = Checking
+	case r.Kept:
+	case r.Failed != nil && harness.Older(s.Version, r.Failed.Version):
+		s.State, s.Failed = Refused, r.Failed
+	case r.Note != "":
+		s.State = Waiting
+	case s.Newest != "": // a try that was cut off
+		s.State, s.Note = Waiting, harness.Plain(s.Newest)+" is out: it's tried within the hour"
+	}
+	return s
 }
 
 // how says how t is tried.

@@ -10,6 +10,7 @@ import (
 	_ "github.com/guptap504/agentyard/internal/harness/copilot"
 	_ "github.com/guptap504/agentyard/internal/harness/opencode"
 	_ "github.com/guptap504/agentyard/internal/harness/pi"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/harness/scripts"
 )
 
@@ -25,7 +26,6 @@ func init() {
 		return
 	}
 	for _, a := range scripts.All() {
-		a.Others = harness.ByName
-		harness.Replace(a.Name(), a)
+		harness.Replace(a.Name(), plugins.Own(a.Name()))
 	}
 }

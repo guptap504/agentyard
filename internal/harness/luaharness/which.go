@@ -48,16 +48,31 @@ func (a *Adapter) Script() string {
 	return a.script
 }
 
+// Named is a, whose Script is called script.
+func (a *Adapter) Named(script string) *Adapter {
+	a.which.Do(func() { a.script = script })
+	return a
+}
+
 // Key names one script of a harness: its version, and the start of its
 // Fingerprint.
 func Key(version, fingerprint string) string { return version + "-" + fingerprint[:12] }
 
 // Fingerprint is the hash of a plugin's files, with their names.
 func Fingerprint(files map[string][]byte) string {
+	sums := map[string]string{}
+	for name, b := range files {
+		sum := sha256.Sum256(b)
+		sums[name] = hex.EncodeToString(sum[:])
+	}
+	return FingerprintOf(sums)
+}
+
+// FingerprintOf is Fingerprint of files by their SHA-256, in hex.
+func FingerprintOf(sums map[string]string) string {
 	h := sha256.New()
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		sum := sha256.Sum256(files[name])
-		fmt.Fprintf(h, "%s\x00%x\n", name, sum)
+	for _, name := range slices.Sorted(maps.Keys(sums)) {
+		fmt.Fprintf(h, "%s\x00%s\n", name, sums[name])
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

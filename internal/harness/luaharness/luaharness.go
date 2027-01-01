@@ -480,8 +480,8 @@ func errOf(v reflect.Value) error { err, _ := v.Interface().(error); return err 
 func (a *Adapter) Info() harness.Info {
 	a.Load()
 	in := a.static.Info
-	if in.Name == "" {
-		in.Name = a.name // its script can't be read: Load says why
+	if in.Name == "" { // its script can't be read: Load says why
+		in = harness.Info{Name: a.name, Label: a.name, Short: a.name, Binary: a.name, Rank: 1 << 20} // never the default
 	}
 	return in
 }

@@ -30,6 +30,11 @@ func (m *Manager) used() map[string][]string {
 			out[name] = nil
 		}
 	}
+	for name := range maps.Clone(out) { // with its plugin
+		if p, ok := partner(Tool{Name: name}); ok && out[p.Name] == nil {
+			out[p.Name] = nil
+		}
+	}
 	return out
 }
 
@@ -71,7 +76,7 @@ func (m *Manager) Available() []Status {
 func (m *Manager) Preinstall(ctx context.Context, name, version string) error {
 	t, ok := get(name)
 	have, can := m.can()[t.Name]
-	if !ok || !can || t.Newest == nil {
+	if !ok || !can || t.Newest == nil || t.Of != "" {
 		return fmt.Errorf("this computer can't have %q", name)
 	}
 	if have.Setup {
@@ -143,7 +148,7 @@ func (m *Manager) getNow(ctx context.Context, t Tool) error {
 // Remove takes name, which no agent needs, off this machine.
 func (m *Manager) Remove(ctx context.Context, name string) error {
 	t, ok := get(name)
-	if !ok || m.c.Remove == nil {
+	if !ok || m.c.Remove == nil || t.Of != "" {
 		return fmt.Errorf("there's no %q to remove", name)
 	}
 	name = t.Name

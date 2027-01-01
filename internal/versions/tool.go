@@ -2,9 +2,11 @@ package versions
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
 )
 
 // Tool is what's kept at its newest version that works here: each harness,
@@ -29,6 +31,22 @@ type Tool struct {
 	// End ends what a try that was killed may have left running, by its
 	// folder.
 	End func(ctx context.Context, dir string)
+	// Of is the harness that it's the plugin of (plugins.go). take has this
+	// process use a version of it, has says whether that's here.
+	Of   string
+	take func(version string) error
+	has  func(version string) bool
+}
+
+// check says what's wrong with a release that was read off the network.
+func (t Tool) check(rel harness.Release) error {
+	if t.Of != "" {
+		if !plugins.IsScript(rel.Version) {
+			return fmt.Errorf("%.80q is no version of a plugin", rel.Version)
+		}
+		return nil
+	}
+	return rel.Check()
 }
 
 var tools []Tool
@@ -44,6 +62,9 @@ func toolOf(a harness.Adapter) Tool {
 func all() []Tool {
 	var out []Tool
 	for _, a := range harness.All() {
+		if p, ok := pluginOf(a); ok { // first, so its program is tried with the newest
+			out = append(out, p)
+		}
 		out = append(out, toolOf(a))
 	}
 	return append(out, tools...)
@@ -55,9 +76,13 @@ func get(name string) (Tool, bool) {
 			return t, true
 		}
 	}
-	a, ok := harness.Get(name)
+	h, plugin := harness.IsPlugin(name)
+	a, ok := harness.Get(h)
 	if !ok {
 		return Tool{}, false
+	}
+	if plugin {
+		return pluginOf(a)
 	}
 	return toolOf(a), true
 }

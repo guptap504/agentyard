@@ -321,15 +321,15 @@ func (c *Core) TryConnector(name, id, source, tool string, input map[string]any)
 	return a.Tried, err
 }
 
-// FollowConnector calls changed each time one's text isn't what it was, as
-// when the user saves it in another editor, until stop.
+// FollowConnector calls changed with one's text as it is, and each time it
+// isn't what it was, as when the user saves it in another editor, until stop.
 func (c *Core) FollowConnector(name string, changed func(ConnectorText)) (stop func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	go crash.Keep(ctx, func() {
 		var last ConnectorText
 		for first := true; ; {
 			if now, err := c.ConnectorText(name); err == nil && ctx.Err() == nil {
-				if !first && now != last {
+				if first || now != last { // it may have changed since the caller read it
 					changed(now)
 				}
 				last, first = now, false

@@ -246,6 +246,21 @@ func TestLiveReload(t *testing.T) {
 	r.Until("the file's text", func() bool { return r.HasText("yesterday") && !r.HasText("Unsaved") && !r.HasText("Keep mine") })
 }
 
+// A file that's changed while its editor is closed is there as it is now.
+func TestChangedMeanwhile(t *testing.T) {
+	r := open(t)
+	edit(r, "GitHub", "github")
+	r.Click("All connectors")
+	r.Settle()
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
+		m.ConnectorTexts["github"] = strings.ReplaceAll(m.ConnectorTexts["github"], `"search"`, `"seek"`)
+	})
+	edit(r, "GitHub", "github")
+	r.Until("the file's text", func() bool { return r.HasText("seek") })
+	r.Hasnt("Unsaved")
+}
+
 func own(m *coretest.Mesh, name, text string) {
 	c, err := connectors.Load(context.Background(), text)
 	if err != nil {

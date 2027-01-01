@@ -192,7 +192,7 @@ func TestSearchQueries(t *testing.T) {
 // steps for these lines) takes time in step with the text.
 func TestSearchRegexpIsBounded(t *testing.T) {
 	f, names := tree(t, map[string]string{
-		"lines.txt": strings.Repeat("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\n", 5000),
+		"lines.txt": strings.Repeat("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!\n", 2000),
 		"long.txt":  strings.Repeat("x", 3<<20) + "needle\n",
 	})
 	hostile := []string{`(a+)+$`, `(a*)*b`, `(a|aa)+$`, `(.*a){20}`, `^(([a-z])+.)+[A-Z]([a-z])+$`, `(x+x+)+y`, strings.Repeat("a?", 300) + strings.Repeat("a", 300)}

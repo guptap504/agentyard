@@ -51,7 +51,7 @@ func (f *feature) sheet() {
 			}
 		}
 		return "the one you're at"
-	}, Body: each(f.details), Footer: each(f.actions)}.Sheet(open)
+	}, Of: a.HostSheet.Get, Body: each(f.details), Footer: each(f.actions)}.Sheet(open)
 }
 
 // at is the machine a sheet is asked for by id.

@@ -19,7 +19,6 @@ import (
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver/fake"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/sys"
@@ -156,7 +155,7 @@ func newLender(t *testing.T, consent bool) *lender {
 	}
 	l.codex(time.Now().Add(8 * time.Hour))
 	l.write("user-a/.local/share/opencode/auth.json", `{"openai":{"type":"api","key":"sk-fake-openai-of-a"},"anthropic":{"type":"api","key":"sk-ant-api03-fake-oc-of-a"}}`)
-	l.write("user-a/.gemini/"+agy.Settings, `{"modelProvider":"gemini"}`)
+	l.write("user-a/.gemini/"+"antigravity-cli/settings.json", `{"modelProvider":"gemini"}`)
 	os.MkdirAll(filepath.Join(tmp, "user-b"), 0o700)
 	projects, remote := "", ""
 	for _, h := range harness.Names() {

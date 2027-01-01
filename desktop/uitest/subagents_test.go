@@ -57,41 +57,50 @@ func wantTabs(t *testing.T, r *Rig, at string, want ...string) {
 	r.Until("its tabs", func() bool { ids, on := tabIDs(r); return slices.Equal(ids, want) && on == at })
 }
 
-// An agent and its subagents have one tab bar, whichever is on screen: each
-// subagent that runs has a tab, and its window isn't one of its agent's.
-func TestSubagentsShareTheTabs(t *testing.T) {
+// An agent's tabs are its own. A subagent's page has one, its own, and nothing
+// that adds another.
+func TestSubagentsTabs(t *testing.T) {
 	r := withSubs(t)
-	all := []string{"w-web", "sub:web/review", "sub:web/tests", "sh-web"}
 	r.Go("web")
-	wantTabs(t, r, "w-web", all...)
+	wantTabs(t, r, "w-web", "w-web", "sh-web")
+	r.Has("New shell, where web runs")
 	r.Shots("subagents-main")
 	r.ClickAgent("web/review")
-	wantTabs(t, r, "sub:web/review", all...)
+	wantTabs(t, r, "sub:web/review", "sub:web/review")
 	r.Until("its terminal", func() bool { return terminalOf(r) == "web/review w-web/review" })
 	r.Has("web/review")
+	r.Hasnt("New shell, where web runs")
+	if _, ok := r.Find("Close review"); ok {
+		t.Error("its only tab can be closed")
+	}
 	r.Shots("subagents-sub")
 
-	// The keys go through all of them, from either.
-	for i, id := range all {
-		r.Press(keys.WindowAt(i))
-		wantTabs(t, r, id, all...)
-	}
+	// The keys stay there, and say so.
+	r.Press(keys.WindowAt(0))
 	r.Press(keys.NextWindow)
-	wantTabs(t, r, "w-web", all...)
-	r.Press(keys.NextWindow)
-	wantTabs(t, r, "sub:web/review", all...)
-	if v := r.App.View.Peek(); v.Agent != "web/review" {
-		t.Errorf("on %+v", v)
-	}
-	// A move is kept from there too.
-	r.App.MoveTab("web/review", 1, 3)
 	r.Settle()
-	wantTabs(t, r, "sub:web/review", "w-web", "sub:web/tests", "sh-web", "sub:web/review")
-
-	// A shell, the canvas and the editor are the agent's.
+	r.Has("web/review has no other tab")
+	r.Press(keys.WindowAt(1))
+	r.Settle()
+	r.Has("web/review has no tab 2")
 	r.Press(keys.NewShell)
-	r.Until("a shell", func() bool { _, at := tabIDs(r); return strings.HasPrefix(at, "sh-") })
-	r.Called("Shell web")
+	r.Settle()
+	r.Has("A subagent has no shells of its own")
+	r.Press(keys.CloseWindow)
+	r.Settle()
+	r.Has("That's the agent's own window")
+	for _, call := range []string{"Shell web", "Stop web/review"} {
+		if r.Daemon.Called(call) {
+			t.Errorf("it did %s", call)
+		}
+	}
+	wantTabs(t, r, "sub:web/review", "sub:web/review")
+	r.App.MoveTab("web/review", 0, 1)
+	r.Settle()
+	r.Go("web")
+	wantTabs(t, r, "w-web", "w-web", "sh-web")
+
+	// The canvas and the editor are the agent's.
 	r.Go("web/review")
 	r.App.ShowPane("web/review", app.Canvas)
 	r.Settle()
@@ -104,41 +113,11 @@ func TestSubagentsShareTheTabs(t *testing.T) {
 	r.Until("the files", func() bool { return r.HasText("package.json") })
 }
 
-// Closing a subagent's tab stops it, after asking if it's at work, and leaves it
-// in the sidebar.
-func TestClosingASubagentsTab(t *testing.T) {
+func TestAStoppedSubagentsTab(t *testing.T) {
 	r := withSubs(t)
-	var asked native.Question
-	answer := 1
-	r.Sys.Answer = func(q native.Question) int { asked = q; return answer }
-	r.Go("web/review")
-	wantTabs(t, r, "sub:web/review", "w-web", "sub:web/review", "sub:web/tests", "sh-web")
-	r.Press(keys.CloseWindow)
-	r.Called("Stop web/review")
-	wantTabs(t, r, "w-web", "w-web", "sub:web/tests", "sh-web")
-	if asked.Message != "" {
-		t.Errorf("asked %q", asked.Message)
-	}
-	r.Row("web/review")
-
-	r.Click("Close tests")
-	r.Until("the question", func() bool { return strings.Contains(asked.Message, "web/tests") })
-	if r.Daemon.Called("Stop web/tests") {
-		t.Fatal("it was stopped with Cancel")
-	}
-	r.Settle()
-	wantTabs(t, r, "w-web", "w-web", "sub:web/tests", "sh-web") // it isn't shown, either
-	if r.Daemon.Called("Open web/tests") {
-		t.Error("closing it opened it")
-	}
-	answer = 0
-	r.Click("Close tests")
-	r.Until("the stop", func() bool { return r.Daemon.Called("Stop web/tests") })
-	wantTabs(t, r, "w-web", "w-web", "sh-web")
-
 	// One that's stopped has a tab while it's on screen, and its own page.
 	r.ClickAgent("web/docs")
-	wantTabs(t, r, "sub:web/docs", "w-web", "sub:web/docs", "sh-web")
+	wantTabs(t, r, "sub:web/docs", "sub:web/docs")
 	r.Until("its page", func() bool { return r.HasText("Start docs") })
 	r.Shots("subagents-stopped")
 	r.Click("Start docs")
@@ -269,7 +248,7 @@ func TestRemovingASubagent(t *testing.T) {
 	r.Click("Remove")
 	r.Called("Remove web/review")
 	r.Until("its agent", func() bool { return r.App.View.Peek().Agent == "web" })
-	wantTabs(t, r, "w-web", "w-web", "sub:web/tests", "sh-web")
+	wantTabs(t, r, "w-web", "w-web", "sh-web")
 }
 
 // What a whole agent has leaves subagents out.
@@ -288,9 +267,10 @@ func TestSubagentsAreLeftOut(t *testing.T) {
 // Closing a tab before the one on screen leaves that on screen, whether it goes
 // or the user keeps it: the tabs' control takes it for gone at once.
 func TestClosingATabBeforeTheOneShown(t *testing.T) {
-	for _, what := range []string{"Close tests", "Close review", "Close npm run dev"} {
+	for _, what := range []string{"Close Results", "Close npm run dev"} {
 		r := withSubs(t, Options{Width: 1900, Height: 840}) // every tab shows, in any font
 		r.Sys.Answer = func(q native.Question) int { return 1 }
+		r.App.ShowPane("web", app.Works)
 		r.App.ShowPane("web", app.Browser)
 		r.Settle()
 		r.Click(what)
@@ -365,8 +345,8 @@ func withInstances(t *testing.T, o ...Options) *Rig {
 func TestInstances(t *testing.T) {
 	r := withInstances(t)
 	r.Go("web")
-	all := []string{"w-web", "sub:web/report", "sub:web/report#2", "sh-web"}
-	wantTabs(t, r, "w-web", all...)
+	all := []string{"sub:web/report", "sub:web/report#2"}
+	wantTabs(t, r, "w-web", "w-web", "sh-web")
 	r.Shots("instances-main")
 	if got := r.Row("web/report").Description; !strings.HasSuffix(got, "\n2 of 3 working") {
 		t.Errorf("its row is %q", got)
@@ -385,6 +365,10 @@ func TestInstances(t *testing.T) {
 
 	// A click goes to the one that's on screen, and it's its row.
 	r.Go("web/report#2")
+	wantTabs(t, r, "sub:web/report#2", all...)
+	r.Press(keys.NextWindow)
+	wantTabs(t, r, "sub:web/report", all...)
+	r.Press(keys.WindowAt(1))
 	wantTabs(t, r, "sub:web/report#2", all...)
 	r.Until("its terminal", func() bool { return terminalOf(r) == "web/report#2 w-web/report#2" })
 	r.Shots("instances-second")
@@ -420,7 +404,7 @@ func TestStoppingInstances(t *testing.T) {
 	if !strings.Contains(asked.Message+asked.Detail, "The others go on") {
 		t.Errorf("asked %+v", asked)
 	}
-	wantTabs(t, r, "sub:web/report#2", "w-web", "sub:web/report#2", "sh-web")
+	wantTabs(t, r, "sub:web/report#2", "sub:web/report#2")
 	// The first is stopped: its row goes to the one that runs.
 	r.Go("billing")
 	r.ClickAgent("web/report")

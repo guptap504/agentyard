@@ -26,6 +26,9 @@ type Dialog struct {
 	// or something is under way; it may ask first and close it later. Nil
 	// closes it.
 	Keep func() bool
+	// Of is what a sheet is of, as an ID: a click beside it that has it be of
+	// another, as one in the list it belongs to, leaves it open.
+	Of func() string
 	// Body scrolls when it's taller than the window; Footer, the buttons,
 	// doesn't. Either may be nil. Body starts anew each time it opens.
 	Body, Footer func()
@@ -63,15 +66,25 @@ func (d Dialog) Show(open *ui.Signal[bool]) {
 // Sheet shows the dialog as a sheet at the window's right edge, beside what's
 // on screen: that stays as it is, to look at and to use, and a page makes room
 // for it (Page). It's for the details of one of a list, so that another can be
-// chosen while it's open. Escape closes it, unless what has the keyboard, as a
-// terminal, keeps that key.
+// chosen while it's open. A click beside it closes it (SheetsIn), and Escape,
+// unless what has the keyboard, as a terminal, keeps that key.
 func (d Dialog) Sheet(open *ui.Signal[bool]) {
-	d.guard(open)
 	w := d.Width
 	if w == 0 {
 		w = 520
 	}
 	p := track(open, w, true)
+	p.of = d.Of
+	if keep := d.Keep; keep != nil {
+		d.Keep = func() bool {
+			kept := keep()
+			if kept {
+				p.kept++
+			}
+			return kept
+		}
+	}
+	d.guard(open)
 	ui.Show(open.Get, func() {
 		ui.Shortcut(0, ui.KeyEscape, func() { open.Set(false) })
 		ui.Overlay(func() {

@@ -41,10 +41,8 @@ var allow = map[string][]string{
 // some harness does, not which.
 func TestHarnessNamesStayInScripts(t *testing.T) {
 	var names, toks, flags []string
-	adapters := map[string]bool{}
 	for _, a := range harness.All() {
 		in := a.Info()
-		adapters[in.Name] = true
 		names = append(names, in.Name, in.Label, in.Short, in.Binary)
 		toks = append(toks, in.Tokens...)
 		flags = append(flags, launchFlags(t, a)...)
@@ -80,9 +78,6 @@ func TestHarnessNamesStayInScripts(t *testing.T) {
 			case strings.HasPrefix(name, ".") || name == "node_modules" || name == "testdata" || name == "vendor" || name == "third_party" || name == "dist":
 				return filepath.SkipDir
 			case rel == "skeleton": // where the removed prototype was: e2e keeps its untracked fixture repos there
-				return filepath.SkipDir
-			}
-			if dir, ok := strings.CutPrefix(rel, "internal/harness/"); ok && (adapters[dir] || dir == "score") {
 				return filepath.SkipDir
 			}
 			return nil

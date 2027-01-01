@@ -39,7 +39,7 @@ func (x *sheet) changed() bool {
 // another, or closes it on a page: after asking, if it has changes.
 func (x *sheet) follow(to app.View) {
 	a := x.a
-	if app.MainOf(to.Agent) == x.agent || x.stays {
+	if app.MainOf(to.Agent) == x.agent || x.stays || kit.Clicking() { // a click closes it, and asks
 		return
 	}
 	move := func() {
@@ -58,23 +58,52 @@ func (x *sheet) follow(to app.View) {
 		return
 	}
 	x.stays = true // asked once
-	a.Confirm(app.Confirm{Title: "Discard the changes to " + x.agent + "'s settings?", Body: "They aren't saved. Cancel keeps its settings open, to go on with.", Action: "Discard", Danger: true, Run: move})
+	x.discard(move)
+}
+
+// discard asks before what isn't saved is let go.
+func (x *sheet) discard(do func()) {
+	x.a.Confirm(app.Confirm{Title: "Discard the changes to " + x.agent + "'s settings?", Body: "They aren't saved. Cancel keeps its settings open, to go on with.", Action: "Discard", Danger: true, Run: do})
 }
 
 // settings is the sheet, for whichever agent the app asks.
 func (v *view) settings() {
 	a := v.a
 	now := ui.NewSignal[*sheet](nil) // kept as it closes, for its way out
-	open := follow(func() bool { at := a.AgentSettings.Get(); return at != nil && !isSub(at.Agent) }, func(on bool) {
-		if !on {
-			a.AgentSettings.Set(nil)
-		}
-	})
+	open := ui.NewSignal(false)
 	ui.Watch(a.AgentSettings.Get, func(at, _ *app.AgentSettings) {
-		if at != nil && !isSub(at.Agent) {
+		on := at != nil && !isSub(at.Agent)
+		if on {
 			now.Set(newSheet(a, *at))
 		}
+		open.Set(on)
 	})
+	// asked is whether the app still asks for it: closed by its buttons, or for
+	// another agent, it isn't.
+	asked := func() bool {
+		x, at := now.Peek(), a.AgentSettings.Peek()
+		return x != nil && at != nil && at.Agent == x.agent
+	}
+	ui.Watch(open.Get, func(on, _ bool) {
+		if !on { // unless Keep opens it again at once
+			a.Post(func() {
+				if !open.Peek() && asked() {
+					a.AgentSettings.Set(nil)
+				}
+			})
+		}
+	})
+	sure := false
+	keep := func() bool {
+		if sure || !asked() || !now.Peek().changed() {
+			sure = false
+			return false
+		}
+		x := now.Peek()
+		x.stays = true // wherever the user goes meanwhile
+		x.discard(func() { sure = true; open.Set(false) })
+		return true
+	}
 	ui.Watch(a.View.Get, func(to, _ app.View) {
 		if x := now.Peek(); x != nil && a.AgentSettings.Peek() != nil {
 			x.follow(to)
@@ -89,7 +118,7 @@ func (v *view) settings() {
 			})
 		}
 	}
-	kit.Dialog{Title: "Agent settings", Width: 680,
+	kit.Dialog{Title: "Agent settings", Width: 680, Keep: keep,
 		Heading: with((*sheet).heading),
 		Body:    with((*sheet).body),
 		Pinned:  with((*sheet).pinned),

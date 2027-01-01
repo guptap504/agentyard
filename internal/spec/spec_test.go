@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/guptap504/agentyard/internal/testkit"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,8 +12,8 @@ import (
 	"testing"
 
 	"github.com/guptap504/agentyard/internal/config"
-	"github.com/guptap504/agentyard/internal/harness/agy"
 	toollayer "github.com/guptap504/agentyard/internal/layer"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // setup writes project folders (with optional .agentyard.yaml) under a temp
@@ -208,7 +207,7 @@ func TestWarnings(t *testing.T) {
 	if x := mustResolve(t, m, "x"); x.Toolchain.HarnessVersion != "2.1.358" || len(x.Warnings) != 0 {
 		t.Errorf("x = %s %v", x.Toolchain.HarnessVersion, x.Warnings)
 	}
-	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != agy.Version || len(y.Warnings) != 0 || !y.Auth.Default {
+	if y := mustResolve(t, m, "y"); y.Toolchain.HarnessVersion != version("agy") || len(y.Warnings) != 0 || !y.Auth.Default {
 		t.Errorf("y (agy) = %s %v %+v", y.Toolchain.HarnessVersion, y.Warnings, y.Auth)
 	}
 }

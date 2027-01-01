@@ -119,14 +119,7 @@ func paneID(p Pane) string { return "pane:" + string(p) }
 
 // Tabs are its tabs in the header's order: its own window, its open panes,
 // its shells, unless the user moved them.
-func (o Open) Tabs() []Tab { return o.tabs(nil) }
-
-// with are its Named tabs and those of its subagents, after its own window.
-func (o Open) with(subs []Tab) []Tab {
-	return slices.DeleteFunc(o.tabs(subs), func(t Tab) bool { return t.ID == "" })
-}
-
-func (o Open) tabs(subs []Tab) []Tab {
+func (o Open) Tabs() []Tab {
 	var out []Tab
 	panes := func() {
 		for _, p := range Panes {
@@ -140,13 +133,11 @@ func (o Open) tabs(subs []Tab) []Tab {
 		if len(o.Windows) == 0 {
 			out = append(out, Tab{})
 		}
-		out = append(out, subs...)
 		panes()
 	}
 	for i, w := range o.Windows {
 		out = append(out, Tab{ID: w.ID, Window: &w})
 		if i == own {
-			out = append(out, subs...)
 			panes()
 		}
 	}
@@ -232,8 +223,8 @@ func (a *App) took(s core.Snapshot) {
 	a.openMain(v.Agent)
 }
 
-// openMain opens the session of a subagent's main agent, whose tabs are in its
-// bar.
+// openMain opens the session of a subagent's main agent, whose ports and panes
+// are its own too.
 func (a *App) openMain(agent string) {
 	if main := MainOf(agent); main != agent {
 		if x := a.PeekAgent(main); x != nil {
@@ -637,10 +628,13 @@ func (a *App) ShowTab(agent string, t Tab) {
 	}
 }
 
-// MoveTab moves a tab to another place in an agent's Bar.
+// MoveTab moves a tab to another place in an agent's Bar; a subagent's stay.
 func (a *App) MoveTab(agent string, from, to int) {
+	if MainOf(agent) != agent {
+		return
+	}
 	bar := a.PeekBar(agent)
-	a.set(bar.Main, func(o *Open) {
+	a.set(agent, func(o *Open) {
 		var ids []string
 		for _, t := range bar.Tabs {
 			ids = append(ids, t.ID)
@@ -662,7 +656,7 @@ func (a *App) StepTab(by int) bool {
 	}
 	bar := a.PeekBar(agent)
 	tabs, at := bar.Tabs, bar.At
-	if len(a.PeekTabs(bar.Main).Windows) == 0 { // the main agent's page is one of them
+	if agent == MainOf(agent) && len(a.PeekTabs(agent).Windows) == 0 { // its page is one of them
 		tabs, at = append([]Tab{{}}, tabs...), at+1
 	}
 	if at < 0 || len(tabs) < 2 {
@@ -717,11 +711,14 @@ func (a *App) newShell(agent string) {
 }
 
 // CloseTab closes a tab: a shell ends, a pane hides (the editor asks first
-// if files aren't saved), and a subagent stops. An agent's own window stays.
+// if files aren't saved), and an instance of a subagent stops. An agent's own
+// window stays, and a subagent's.
 func (a *App) CloseTab(agent string, t Tab) {
 	agent = MainOf(agent)
 	if t.Sub != "" {
-		a.closeSub(t.Sub)
+		if len(a.PeekBar(t.Sub).Tabs) > 1 {
+			a.closeSub(t.Sub)
+		}
 		return
 	}
 	if t.Pane != "" {

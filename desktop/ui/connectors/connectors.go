@@ -524,7 +524,7 @@ func (v *view) sheet() {
 			})
 		}
 	}
-	kit.Dialog{Title: "Account", Width: 560,
+	kit.Dialog{Title: "Account", Width: 560, Of: v.at.Get,
 		Heading: of(func(x core.Connector) {
 			ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 				ui.Icon(icon.Plug).Style(kit.I16, kit.Muted)

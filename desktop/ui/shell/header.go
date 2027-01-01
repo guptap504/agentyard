@@ -89,8 +89,7 @@ func (sh *Shell) views() {
 var tabLook = s.Of(kit.Row, s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(6), s.Radius(8), s.FontSize(12), kit.Muted,
 	s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(kit.Accent), s.TextColor(s.Palette.Text)))
 
-// agentHeader is main's and its subagents': its tabs are all of theirs, the
-// rest is of the one on screen.
+// agentHeader is main's and its subagents', of the one on screen.
 func (sh *Shell) agentHeader(main string) {
 	a := sh.a
 	at := func() string {
@@ -114,7 +113,10 @@ func (sh *Shell) agentHeader(main string) {
 	})
 	ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(102), s.Gap(2)).Children(func() {
 		sh.tabs(main, at)
-		ui.Show(func() bool { x := a.Agent(main); return x != nil && x.Running && a.Tabs(main).Windows != nil }, func() {
+		ui.Show(func() bool {
+			x := a.Agent(main)
+			return at() == main && x != nil && x.Running && a.Tabs(main).Windows != nil
+		}, func() {
 			where := ""
 			if x := a.PeekAgent(main); x != nil {
 				if where = ", where " + x.Name + " runs"; app.Host(x.Card) != "" {
@@ -171,9 +173,12 @@ func (sh *Shell) panes(addr string) []paneItem {
 	return out
 }
 
-// paneMenu opens and closes them.
+// paneMenu opens and closes them. A subagent has none of its own.
 func (sh *Shell) paneMenu(addr string) []kit.MenuItem {
 	var out []kit.MenuItem
+	if app.MainOf(addr) != addr {
+		return nil
+	}
 	for _, p := range sh.panes(addr) {
 		word := "Open "
 		if p.open {
@@ -187,9 +192,9 @@ func (sh *Shell) paneMenu(addr string) []kit.MenuItem {
 	return out
 }
 
-// tabs are an agent's tabs, and its subagents': they can be dragged to another
-// place, and scroll sideways when there's no room. on is which of those agents
-// is on screen.
+// tabs are an agent's tabs, which can be dragged to another place, and scroll
+// sideways when there's no room; or those of a subagent of its, while on, which
+// of them is on screen, is that.
 func (sh *Shell) tabs(addr string, on func() string) {
 	a := sh.a
 	// The page of an agent that isn't running has no tab: with it on screen
@@ -217,7 +222,7 @@ func (sh *Shell) tabs(addr string, on func() string) {
 		}
 	})
 	tabs := ui.TabsBase(sel)
-	tabs.Reorder(func(from, to int) { a.MoveTab(addr, from, to) })
+	tabs.Reorder(func(from, to int) { a.MoveTab(ui.Untrack(on), from, to) })
 	tabs.OnClose(func(i int) {
 		// The control chooses the tab after it as if this one was gone, but it
 		// goes later, or stays: the user may be asked first. The bar says which
@@ -278,6 +283,8 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui
 		return ""
 	}
 	own := t.Window != nil && t.Window.Agent
+	// A subagent's only tab stays too: its menu stops it.
+	stays := func() bool { return own || t.Sub != "" && len(bar().Tabs) == 1 }
 	bell := func() bool {
 		if t.Sub != "" {
 			o := a.Tabs(t.Sub)
@@ -286,13 +293,16 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui
 		return a.Tabs(addr).Bell(id)
 	}
 	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
-	if !own {
-		el.Style(s.PaddingRight(6))
-	}
+	el.Style(s.Dynamic(func() s.Attr {
+		if stays() {
+			return s.Attr{}
+		}
+		return s.PaddingRight(6)
+	}))
 	el.OnPointer(func(e ui.PointerEvent) {
 		switch {
 		case e.Kind != ui.PointerRelease:
-		case e.Button == 2 && !own: // a middle click, as in a browser
+		case e.Button == 2 && !ui.Untrack(stays): // a middle click, as in a browser
 			a.CloseTab(addr, t)
 		case e.Button == 0 && ui.Untrack(shown):
 			kit.NextFrame(func() { a.ToView() }) // once; it's on screen already: what's typed next is for it
@@ -328,14 +338,14 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui
 			}
 			return a.Keys.Label(keys.WindowAt(i))
 		}).Style(s.FontSize(10), s.SingleLine(true), s.TextColor(kit.Muted70))
-		if !own {
+		ui.Show(func() bool { return !stays() }, func() {
 			tabs.CloseButton().Label("Close "+ui.Untrack(title)).Style(kit.Row, s.Justify(s.Center), s.Size(16, 16), s.Radius(4), s.GroupHover(s.Opacity(1)), s.Hover(s.Background(kit.Faint)), s.Dynamic(func() s.Attr {
 				if shown() {
 					return s.Opacity(1)
 				}
 				return s.Opacity(0)
 			})).Children(func() { ui.Icon(icon.X).Style(kit.I12) })
-		}
+		})
 		tabProgress(func() *wire.TabProgress { return info().Progress })
 	})
 	el.Tooltip(func() string {

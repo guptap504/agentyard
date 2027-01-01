@@ -10,7 +10,6 @@ import (
 
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/agy"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/testkit"
 )
@@ -37,13 +36,13 @@ func TestEnsureHostAgy(t *testing.T) {
 	m.onPath["agy"] = old
 	m.version[old] = "1.5.2\n"
 	p, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "agy")
-	if err != nil || len(m.installed) != 1 || m.installed[0] != agy.Version {
+	if err != nil || len(m.installed) != 1 || m.installed[0] != pinned("agy") {
 		t.Fatalf("%+v %v, installs %v", p, err, m.installed)
 	}
 	if p.Path != filepath.Join(BinDir(m.o.Home), "agy") || p.Version != "1.6.5" {
 		t.Errorf("%+v", p)
 	}
-	if r, _ := filepath.EvalSymlinks(p.Path); !strings.HasSuffix(r, filepath.Join(agy.HostDir(agy.Version), "agy")) {
+	if r, _ := filepath.EvalSymlinks(p.Path); !strings.HasSuffix(r, filepath.Join(harness.InstallDir("agy", pinned("agy")), "agy")) {
 		t.Errorf("links to %q", r)
 	}
 	man, _ := Load(m.o.Home)
@@ -68,7 +67,7 @@ func TestEnsureHostAgyUsesTheUsersOwn(t *testing.T) {
 	own := filepath.Join(t.TempDir(), "agy")
 	os.WriteFile(own, []byte("#!/bin/sh\n"), 0o755)
 	m.onPath["agy"] = own
-	m.version[own] = harness.Plain(agy.Version) + "\n"
+	m.version[own] = harness.Plain(pinned("agy")) + "\n"
 	if _, err := EnsureHostHarness(context.Background(), m.o, m.rep(), "agy"); err != nil || len(m.installed) != 0 {
 		t.Fatalf("%v, installs %v", err, m.installed)
 	}
@@ -85,33 +84,6 @@ func TestOlderThan(t *testing.T) {
 		if got := harness.Older(c.v, c.min); got != c.want {
 			t.Errorf("harness.Older(%q, %q) = %v", c.v, c.min, got)
 		}
-	}
-}
-
-// The pinned install is sha-checked for every platform agy has a build
-// for, and on Windows checks Google's signature too.
-func TestAgyHostScripts(t *testing.T) {
-	ins, _ := agy.Adapter{}.Install(harness.InstallInput{Version: agy.Version})
-	h := ins.Host
-	for _, pl := range []string{"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64"} {
-		a, ok := agy.Build(agy.Version, pl)
-		if !ok || !strings.Contains(h.Script, "u="+a.URL+" sha="+a.Sum) {
-			t.Errorf("%s: %v\n%s", pl, ok, h.Script)
-		}
-	}
-	for _, pl := range []string{"windows/amd64", "windows/arm64"} {
-		a, ok := agy.Build(agy.Version, pl)
-		if !ok || !strings.Contains(h.WinScript, a.Sum) {
-			t.Errorf("%s: %v", pl, ok)
-		}
-	}
-	for _, want := range []string{"Get-FileHash", "Get-AuthenticodeSignature", "O=Google LLC", "--gemini_dir"} {
-		if !strings.Contains(h.WinScript, want) {
-			t.Errorf("WinScript lacks %q", want)
-		}
-	}
-	if strings.Contains(h.Script, "sudo") || strings.Contains(h.WinScript, "RunAs") {
-		t.Error("a host install must never need root")
 	}
 }
 
@@ -218,4 +190,10 @@ func TestVersionsSideBySide(t *testing.T) {
 	if _, err := InstallVersion(context.Background(), m.o, m.rep(), "agy", "9.0.0-1"); err != nil || len(m.installed) != 3 {
 		t.Errorf("%v, installs %v", err, m.installed)
 	}
+}
+
+// pinned is the version of the harness name that agentyard installs by itself.
+func pinned(name string) string {
+	a, _ := harness.Get(name)
+	return a.Info().Version
 }

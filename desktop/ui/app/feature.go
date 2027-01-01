@@ -324,6 +324,8 @@ func (a *App) Do(act keys.Action) {
 			a.Hint(noAgent, a.Keys.Label(act)+" opens a shell where the agent on screen runs.")
 		case x.Kind == "worker":
 			a.Hint("A worker has no shells of its own", "Open one in its project's agent.")
+		case main != v.Agent:
+			a.Hint("A subagent has no shells of its own", "Open one in "+main+", whose folder it works in.")
 		case x.Running:
 			a.NewShell(v.Agent)
 		default:
@@ -335,7 +337,7 @@ func (a *App) Do(act keys.Action) {
 		switch {
 		case v.Kind != Agent || i < 0:
 			a.Hint("There's no tab to close here", "")
-		case tabs[i].Window != nil && tabs[i].Window.Agent:
+		case tabs[i].Window != nil && tabs[i].Window.Agent, tabs[i].Sub != "" && len(tabs) == 1:
 			a.Hint("That's the agent's own window", "Closing it would stop the agent: use Stop in its menu.")
 		default:
 			a.CloseTab(v.Agent, tabs[i])

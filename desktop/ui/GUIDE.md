@@ -15,7 +15,7 @@ Read your package's doc comment first: what it must provide, and the React files
 - An error shows where the user acted. Say what failed and what to do. No harness names: ask `core.Machine`. Isolation and the login's source are always shown.
 
 ## Dialogs, commands, keys
-- Forms: `kit.Dialog{…}.Show(open)` or `.Sheet(open)`. `Keep` guards what's typed.
+- Forms: `kit.Dialog{…}.Show(open)` or `.Sheet(open)`. `Keep` guards what's typed: a click beside a sheet closes it, so one with a form needs it. `Of` says what a sheet is of, where a click in its list may have it be of another.
 - Destructive: `a.Confirm(app.Confirm{Title, Body, Action, Danger: true, Run})`, the system's dialog; Cancel is the default.
 - Palette: `Feature.Commands`, with stable IDs. Menus: `Feature.AgentMenu`, `el.ContextMenu(kit.Menu(items))`.
 - A terminal and the editor keep Tab. The keyboard leaves them by `keys.Controls` (to the sidebar's button, the window's first stop of Tab) and by `keys.Notices` (to the messages in the corner): whatever can be pressed must be reached by Tab from one of those, which the crawler checks (`tabs` in `uitest/monkey/crawl_test.go`). What takes the keyboard takes it once: never after each frame.

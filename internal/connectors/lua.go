@@ -3,13 +3,10 @@ package connectors
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
-	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -20,18 +17,12 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/arnodel/golua/lib/base"
-	"github.com/arnodel/golua/lib/mathlib"
-	"github.com/arnodel/golua/lib/packagelib"
-	"github.com/arnodel/golua/lib/stringlib"
-	"github.com/arnodel/golua/lib/tablelib"
-	"github.com/arnodel/golua/lib/utf8lib"
 	rt "github.com/arnodel/golua/runtime"
+
+	"github.com/guptap504/agentyard/internal/luavm"
 )
 
-// What a script may take, each time it runs. The interpreter counts its steps
-// and its memory, so that a script that never ends, by mistake or on purpose,
-// is over in a moment, also inside a pattern search or a string that doubles.
+// What a script may take, each time it runs (luavm.Limits).
 const (
 	maxSteps    = 100_000_000
 	maxMemory   = 128 << 20
@@ -39,8 +30,6 @@ const (
 	maxRequests = 60
 	oneRequest  = 40 * time.Second
 	maxAnswer   = 10 << 20
-	maxDepth    = 60       // of tables in tables
-	maxValue    = 32 << 20 // of one value a script gives us
 	maxOut      = 60_000
 	maxErr      = 600
 )
@@ -48,7 +37,8 @@ const (
 // run is a script while it runs once: nothing of it stays.
 type run struct {
 	ctx      context.Context
-	r        *rt.Runtime
+	vm       *luavm.VM
+	r        *rt.Runtime // vm's
 	declared *Connector
 	tools    map[string]rt.Value // their run functions
 
@@ -79,17 +69,12 @@ type caller struct {
 }
 
 func newRun(ctx context.Context, by *caller) (*run, error) {
-	x := &run{ctx: ctx, r: rt.New(io.Discard), tools: map[string]rt.Value{}, chat: map[string]rt.Value{}}
+	vm := luavm.New()
+	x := &run{ctx: ctx, vm: vm, r: vm.R, tools: map[string]rt.Value{}, chat: map[string]rt.Value{}}
 	if by != nil {
 		x.c, x.tool, x.client, x.auth, x.secret, x.tried = by.c, by.tool, by.client, by.auth, by.secret, by.tried
 	}
-	for _, l := range []packagelib.Loader{packagelib.LibLoader, base.LibLoader, stringlib.LibLoader, tablelib.LibLoader, mathlib.LibLoader, utf8lib.LibLoader} {
-		l.Run(x.r)
-	}
 	env := x.r.GlobalEnv()
-	for _, name := range []string{"package", "require", "dofile", "loadfile", "load", "collectgarbage", "warn"} {
-		x.r.SetEnv(env, name, rt.NilValue)
-	}
 	x.def(env, "print", x.print)
 	x.def(env, "connector", x.connector)
 	x.def(env, "tool", x.addTool)
@@ -97,93 +82,7 @@ func newRun(ctx context.Context, by *caller) (*run, error) {
 	x.def(env, "key", signer(SignKey))
 	x.def(env, "oauth", signer(SignOAuth))
 	x.def(env, "google", google)
-	lib := func(name string, fns map[string]func([]any) (any, error)) {
-		t := rt.NewTable()
-		for n, f := range fns {
-			x.def(t, n, func(args []rt.Value) ([]rt.Value, error) {
-				in := make([]any, len(args))
-				for i, a := range args {
-					v, n, err := toGoSized(a)
-					if err != nil {
-						return nil, err
-					}
-					x.r.RequireCPU(uint64(n)) // reading it takes as long as it is
-					in[i] = v
-				}
-				out, err := f(in)
-				if err != nil {
-					return nil, err
-				}
-				return []rt.Value{x.toLua(out)}, nil
-			})
-		}
-		x.r.SetEnv(env, name, rt.TableValue(t))
-	}
-	lib("json", map[string]func([]any) (any, error){
-		"encode": func(in []any) (any, error) {
-			b, err := json.Marshal(arg(in, 0))
-			return string(b), err
-		},
-		"decode": func(in []any) (any, error) {
-			s, err := text(in, 0)
-			if err != nil {
-				return nil, err
-			}
-			return decodeJSON([]byte(s))
-		},
-		"list": func(in []any) (any, error) { // an empty table is an object; this one's a list
-			l, _ := arg(in, 0).([]any)
-			return slices.Concat([]any{}, l), nil
-		},
-	})
-	lib("base64", map[string]func([]any) (any, error){
-		"encode": func(in []any) (any, error) {
-			s, err := text(in, 0)
-			return base64.StdEncoding.EncodeToString([]byte(s)), err
-		},
-		"url": func(in []any) (any, error) {
-			s, err := text(in, 0)
-			return base64.RawURLEncoding.EncodeToString([]byte(s)), err
-		},
-		"decode": func(in []any) (any, error) { // of either kind
-			s, err := text(in, 0)
-			if err != nil {
-				return nil, err
-			}
-			s = strings.TrimRight(strings.NewReplacer("-", "+", "_", "/", "\n", "", "\r", "").Replace(s), "=")
-			b, err := base64.RawStdEncoding.DecodeString(s)
-			return string(b), err
-		},
-	})
-	lib("url", map[string]func([]any) (any, error){
-		"escape": func(in []any) (any, error) {
-			s, err := text(in, 0)
-			return url.PathEscape(s), err
-		},
-	})
-	lib("html", map[string]func([]any) (any, error){
-		"text": func(in []any) (any, error) {
-			s, err := text(in, 0)
-			return htmlText(s), err
-		},
-	})
-	lib("time", map[string]func([]any) (any, error){
-		"now":  func([]any) (any, error) { return time.Now().Format(time.RFC3339), nil },
-		"unix": func([]any) (any, error) { return time.Now().Unix(), nil },
-		"parse": func(in []any) (any, error) { // in seconds too, of 2027-01-01T10:00:00Z or an answer's date header
-			s, err := text(in, 0)
-			if err != nil {
-				return nil, err
-			}
-			t, err := time.Parse(time.RFC3339, s)
-			if err != nil {
-				if t, err = http.ParseTime(s); err != nil {
-					return nil, errors.New("that's no time")
-				}
-			}
-			return float64(t.UnixMilli()) / 1000, nil
-		},
-	})
+	x.vm.Common()
 	web := rt.NewTable()
 	for _, m := range []string{"get", "post", "put", "patch", "delete"} {
 		x.def(web, m, func(args []rt.Value) ([]rt.Value, error) { return x.http(strings.ToUpper(m), args) })
@@ -195,54 +94,25 @@ func newRun(ctx context.Context, by *caller) (*run, error) {
 
 // def gives the script a function of ours.
 func (x *run) def(t *rt.Table, name string, fn func([]rt.Value) ([]rt.Value, error)) {
-	f := x.r.SetEnvGoFunc(t, name, func(th *rt.Thread, c *rt.GoCont) (rt.Cont, error) {
-		th.RequireCPU(100)
-		out, err := fn(c.Etc())
-		if err != nil {
-			return nil, rt.NewError(rt.StringValue(err.Error()))
-		}
-		return c.PushingNext(th.Runtime, out...), nil
-	}, 0, true, rt.NoYieldAcross)
-	// Ours take from the script's memory what they give it (toLua), and reach
-	// only the hosts it declares, for as long as run.ctx lets them.
-	rt.SolemnlyDeclareCompliance(rt.ComplyCpuSafe|rt.ComplyMemSafe|rt.ComplyIoSafe|rt.ComplyTimeSafe, f)
+	x.vm.Def(t, name, fn)
 }
 
 // limited runs fn within the limits, and says what went wrong in it.
-func (x *run) limited(fn func(*rt.Thread) error) (err error) {
-	defer func() {
-		if p := recover(); p != nil {
-			err = fmt.Errorf("the script broke: %.300v", p)
-		}
-		if err != nil {
-			err = errors.New(clip(x.hide(err.Error()), maxErr))
-		}
-	}()
-	th := x.r.MainThread()
-	ctx, err := th.CallContext(rt.RuntimeContextDef{
-		HardLimits:    rt.RuntimeResources{Cpu: maxSteps, Memory: maxMemory, Millis: uint64(maxTime / time.Millisecond)},
-		RequiredFlags: rt.ComplyCpuSafe | rt.ComplyMemSafe | rt.ComplyIoSafe,
-	}, func() error { return fn(th) })
-	if ctx != nil && ctx.Status() == rt.StatusKilled {
-		return fmt.Errorf("the script was stopped: %v", err)
-	}
-	var le *rt.Error
-	if errors.As(err, &le) {
-		if s, ok := le.Value().ToString(); ok {
-			return errors.New(s)
-		}
+func (x *run) limited(fn func(*rt.Thread) error) error {
+	err := x.vm.Limited(luavm.Limits{Steps: maxSteps, Memory: maxMemory, Time: maxTime}, fn)
+	if err != nil {
+		err = errors.New(clip(x.hide(luavm.Text(err).Error()), maxErr))
 	}
 	return err
 }
 
 func (x *run) load(source string) error {
 	return x.limited(func(th *rt.Thread) error {
-		chunk, err := x.r.CompileAndLoadLuaChunk("connector", []byte(source), rt.TableValue(x.r.GlobalEnv()))
+		u, err := x.vm.Compile("connector", source)
 		if err != nil {
 			return err
 		}
-		_, err = rt.Call1(th, rt.FunctionValue(chunk))
-		return err
+		return x.vm.Run(th, u)
 	})
 }
 
@@ -418,28 +288,6 @@ func (x *run) addTool(args []rt.Value) ([]rt.Value, error) {
 	x.declared.Tools = append(x.declared.Tools, t)
 	x.tools[t.Name] = run
 	return nil, nil
-}
-
-// fields is what a table given to one of the functions above has, which may
-// be only these: a misspelt one is an error, not something left out.
-func fields(what string, args []rt.Value, names ...string) (map[string]any, error) {
-	if len(args) == 0 {
-		return nil, fmt.Errorf("%s { … } takes a table", what)
-	}
-	v, err := toGo(args[0])
-	if err != nil {
-		return nil, fmt.Errorf("%s: %v", what, err)
-	}
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("%s { … } takes a table with %s", what, strings.Join(names, ", "))
-	}
-	for _, k := range sortedKeys(m) {
-		if !slices.Contains(names, k) {
-			return nil, fmt.Errorf("%s has no %q: it has %s", what, k, strings.Join(names, ", "))
-		}
-	}
-	return m, nil
 }
 
 // signer is key { … } and oauth { … }.
@@ -717,218 +565,18 @@ func addValues(to url.Values, from map[string]any) {
 
 // ---- values, between Lua and Go
 
-func arg(in []any, i int) any {
-	if i < len(in) {
-		return in[i]
-	}
-	return nil
-}
-
-func text(in []any, i int) (string, error) {
-	switch v := arg(in, i).(type) {
-	case nil, map[string]any, []any:
-		return "", errors.New("it takes a text")
-	default:
-		return str(v), nil
-	}
-}
-
-func str(v any) string {
-	switch v := v.(type) {
-	case nil, map[string]any, []any:
-		return ""
-	case string:
-		return v
-	case float64:
-		if v == math.Trunc(v) && math.Abs(v) < 1<<53 {
-			return fmt.Sprint(int64(v))
-		}
-	}
-	return fmt.Sprint(v)
-}
-
-func strs(v any) []string {
-	switch v := v.(type) {
-	case string:
-		return []string{v}
-	case []any:
-		out := make([]string, len(v))
-		for i := range v {
-			out[i] = str(v[i])
-		}
-		return out
-	}
-	return nil
-}
-
-func decodeJSON(b []byte) (any, error) {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.UseNumber()
-	var v any
-	if err := d.Decode(&v); err != nil {
-		return nil, errors.New("that isn't JSON")
-	}
-	return v, nil
-}
-
-// listKey marks a list that's empty, which in Lua is any empty table.
-var listKey = rt.StringValue("__list")
-
-// toGo is a Lua value: a table with 1, 2, 3… is a list, any other a map.
-func toGo(v rt.Value) (any, error) {
-	got, _, err := toGoSized(v)
-	return got, err
-}
-
-// toGoSized also says how much it is.
-func toGoSized(v rt.Value) (any, int, error) {
-	var w walk
-	got, err := w.value(v, 0)
-	return got, w.size, err
-}
-
-// walk is one value read. A few tables that hold each other twice are, read
-// out, more than there's memory for, so what's read is counted.
-type walk struct{ size int }
-
-func (w *walk) value(v rt.Value, depth int) (any, error) {
-	if depth > maxDepth {
-		return nil, errors.New("tables in tables too deep, or a table in itself")
-	}
-	if w.size += 16; w.size > maxValue {
-		return nil, errors.New("that's too much at once")
-	}
-	if v.IsNil() {
-		return nil, nil
-	}
-	if b, ok := v.TryBool(); ok {
-		return b, nil
-	}
-	if n, ok := v.TryInt(); ok {
-		return n, nil
-	}
-	if f, ok := v.TryFloat(); ok {
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, errors.New("a number that isn't one")
-		}
-		return f, nil
-	}
-	if s, ok := v.TryString(); ok {
-		if w.size += len(s); w.size > maxValue {
-			return nil, errors.New("that's too much at once")
-		}
-		return s, nil
-	}
-	t, ok := v.TryTable()
-	if !ok {
-		return nil, fmt.Errorf("a %s can't leave the script", v.TypeName())
-	}
-	if n := t.Len(); n > 0 {
-		out := make([]any, 0, min(n, 1<<16))
-		for i := int64(1); i <= n; i++ {
-			x, err := w.value(t.Get(rt.IntValue(i)), depth+1)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, x)
-		}
-		return out, nil
-	}
-	if m := t.Metatable(); m != nil && !m.Get(listKey).IsNil() {
-		return []any{}, nil
-	}
-	out := map[string]any{}
-	for k, x, ok := t.Next(rt.NilValue); ok && !k.IsNil(); k, x, ok = t.Next(k) {
-		name, isName := k.TryString()
-		if !isName {
-			return nil, errors.New("a table has names, or 1, 2, 3…, not other keys")
-		}
-		y, err := w.value(x, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		out[name] = y
-	}
-	return out, nil
-}
-
-// toLua gives the script a value, out of its memory.
-func (x *run) toLua(v any) rt.Value { return luaOf(v, x.r) }
-
-func plainLua(v any) rt.Value { return luaOf(v, nil) }
-
-func luaOf(v any, r *rt.Runtime) rt.Value {
-	take := func(n int) {
-		if r != nil {
-			r.RequireCPU(1)
-			r.RequireBytes(n)
-		}
-	}
-	switch v := v.(type) {
-	case nil:
-		return rt.NilValue
-	case bool:
-		return rt.BoolValue(v)
-	case int64:
-		return rt.IntValue(v)
-	case float64:
-		return rt.FloatValue(v)
-	case json.Number:
-		if i, err := v.Int64(); err == nil {
-			return rt.IntValue(i)
-		}
-		f, _ := v.Float64()
-		return rt.FloatValue(f)
-	case string:
-		take(len(v))
-		return rt.StringValue(v)
-	case []any:
-		take(64 + 32*len(v))
-		t := rt.NewTable()
-		n := int64(0)
-		for _, y := range v {
-			if y == nil {
-				continue // a hole would end the list
-			}
-			n++
-			t.Set(rt.IntValue(n), luaOf(y, r))
-		}
-		if n == 0 {
-			m := rt.NewTable()
-			m.Set(listKey, rt.BoolValue(true))
-			t.SetMetatable(m)
-		}
-		return rt.TableValue(t)
-	case map[string]any:
-		take(64 + 64*len(v))
-		t := rt.NewTable()
-		for k, y := range v {
-			if y != nil {
-				take(len(k))
-				t.Set(rt.StringValue(k), luaOf(y, r))
-			}
-		}
-		return rt.TableValue(t)
-	}
-	return rt.StringValue(fmt.Sprint(v))
-}
-
-// ---- html
-
 var (
-	unseen  = regexp.MustCompile(`(?is)<!--.*?-->|<(script|style|head|title)\b.*?</(script|style|head|title)\s*>`)
-	breaks  = regexp.MustCompile(`(?i)<\s*(br|/p|/div|/tr|/li|/h[1-6]|/table|hr)\b[^>]*>`)
-	tags    = regexp.MustCompile(`(?s)<[^>]*>`)
-	spaces  = regexp.MustCompile(`[ \t\r\x{a0}]+`)
-	paraGap = regexp.MustCompile(`\n\s*\n\s*`)
+	arg        = luavm.Arg
+	text       = luavm.TextArg
+	str        = luavm.Str
+	strs       = luavm.Strs
+	fields     = luavm.Fields
+	toGo       = luavm.ToGo
+	toGoSized  = luavm.ToGoSized
+	plainLua   = luavm.PlainLua
+	decodeJSON = luavm.DecodeJSON
+	htmlText   = luavm.HTMLText
 )
 
-// htmlText is what a page or a mail says, without its looks.
-func htmlText(s string) string {
-	s = unseen.ReplaceAllString(s, " ")
-	s = strings.ReplaceAll(s, "\n", " ")
-	s = breaks.ReplaceAllString(s, "\n")
-	s = html.UnescapeString(tags.ReplaceAllString(s, ""))
-	s = spaces.ReplaceAllString(s, " ")
-	return strings.TrimSpace(paraGap.ReplaceAllString(strings.ReplaceAll(s, "\n ", "\n"), "\n\n"))
-}
+// toLua gives the script a value, out of its memory.
+func (x *run) toLua(v any) rt.Value { return x.vm.ToLua(v) }

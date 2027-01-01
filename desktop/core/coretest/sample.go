@@ -359,9 +359,9 @@ func sampleShelf() []versions.Shared {
 			out = append(out, versions.Shared{Plugin: p, Here: true})
 		}
 	}
-	return append(out, versions.Shared{Plugin: pluginindex.Plugin{Name: "quill", Title: "Quill", About: "A small coding agent for the terminal", Kind: pluginindex.Harness, Folder: "small_ones",
-		Harness: &pluginindex.HarnessSummary{Hosts: []string{"api.quill.example"}, Logins: []string{"~/.quill/auth.json", "$QUILL_KEY"}, Isolations: []string{harness.IsolationVM, harness.IsolationNone}}}},
-		versions.Shared{Plugin: pluginindex.Plugin{Name: "tomorrow", Title: "Tomorrow", About: "One that needs more of agentyard", Kind: pluginindex.Harness, Newer: true, Harness: &pluginindex.HarnessSummary{}}})
+	return append(out, versions.Shared{Name: "quill", Title: "Quill", About: "A small coding agent for the terminal", Kind: pluginindex.Harness, Folder: "small_ones",
+		Harness: &pluginindex.HarnessSummary{Hosts: []string{"api.quill.example"}, Logins: []string{"~/.quill/auth.json", "$QUILL_KEY"}, Isolations: []string{harness.IsolationVM, harness.IsolationNone}}},
+		versions.Shared{Name: "tomorrow", Title: "Tomorrow", About: "One that needs more of agentyard", Kind: pluginindex.Harness, Newer: true, Harness: &pluginindex.HarnessSummary{}})
 }
 
 func sampleAgentFiles() map[string]map[string][]byte {

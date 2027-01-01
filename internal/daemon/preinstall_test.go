@@ -90,7 +90,7 @@ func TestCanHave(t *testing.T) {
 			d.vmTool = func(context.Context, *progress.Reporter) (string, error) { return "", errors.New("unused") }
 		}
 		var out []string
-		for name, have := range d.canHave(m, so, devTools{so, ctr}) {
+		for name, have := range d.canHave(m, devTools{so, ctr}) {
 			if have.Here {
 				name += " here"
 			}

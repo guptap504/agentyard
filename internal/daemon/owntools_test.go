@@ -69,8 +69,8 @@ func TestOwnTools(t *testing.T) {
 		}
 		return "not in the list"
 	}
-	if s, c := state(setup.Smolvm), state("codex"); s != versions.Absent || c != versions.Absent {
-		t.Errorf("with a smolvm that's gone: smolvm %s, codex %s", s, c)
+	if s := state(setup.Smolvm); s != versions.Absent {
+		t.Errorf("with a smolvm that's gone: %s", s)
 	}
 	if d.ownTools(t.Context()) {
 		t.Error("smolvm couldn't be had")

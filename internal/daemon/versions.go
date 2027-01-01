@@ -73,7 +73,7 @@ func (d *Daemon) newVersions(sandboxes func() clean.Inputs, ctr *container.CLI) 
 			// Also with a record that's no longer right (a program that was
 			// removed): what this machine can have is the same.
 			man, _ := setup.Load(d.o.Dir)
-			out := d.canHave(man, so, dev)
+			out := d.canHave(man, dev)
 			if _, err := browsercheck.Program(); err == nil && setup.BrowserSupported() { // a machine without the app has no use for it
 				_, _, here := setup.BrowserInstalled(d.o.Dir)
 				out[setup.Browser] = versions.Have{Here: here, Free: true}
@@ -318,7 +318,7 @@ func (d *Daemon) tryHarness(ctx context.Context, name, bin string, a harness.Ada
 // canHave is what a machine that was set up as man can have of what's kept
 // at its newest version, besides the coding agents: what its kinds of
 // isolation run with.
-func (d *Daemon) canHave(man setup.Manifest, so setup.Options, dev devTools) map[string]versions.Have {
+func (d *Daemon) canHave(man setup.Manifest, dev devTools) map[string]versions.Have {
 	out := map[string]versions.Have{}
 	if man.Sandbox == setup.SandboxSmolvm && d.vmTool != nil {
 		out[setup.Smolvm] = versions.Have{Here: man.Smolvm != nil && setup.ToolPath(d.o.Dir, setup.Smolvm) != ""}

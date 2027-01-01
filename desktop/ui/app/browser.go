@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"net/url"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -206,6 +208,27 @@ func (a *App) Browse(agent, url string) {
 	agent = MainOf(agent)
 	a.ShowPane(agent, Browser)
 	a.OpenPage.Set(&OpenPage{agent, url})
+}
+
+// linkItems is what the menu of a link to a page has. Its page goes to the
+// browser of the first of agents that can have one.
+func (a *App) linkItems(link string, agents ...string) []kit.MenuItem {
+	if u, err := url.Parse(link); err != nil || u.Scheme != "http" && u.Scheme != "https" {
+		return nil
+	}
+	out := []kit.MenuItem{{Text: "Open in your browser", Run: func() { a.OpenLink(link) }}}
+	if i := slices.IndexFunc(agents, a.CanBrowse); i >= 0 {
+		out = append(out, kit.MenuItem{Text: BrowseLabel, Run: func() { a.Browse(agents[i], link) }})
+	}
+	return append(out, kit.MenuItem{Text: "Copy the link", Run: func() { a.Copy(link) }})
+}
+
+// LinkMenu is the menu of a link in Markdown (markdown.Options.LinkMenu) that
+// has to do with agents. A link that's no page's keeps the text's own menu.
+func (a *App) LinkMenu(agents ...string) func(*ui.Menu, string) {
+	return func(m *ui.Menu, link string) {
+		kit.Menu(func() []kit.MenuItem { return a.linkItems(link, agents...) })(m)
+	}
 }
 
 type noEngine struct{}

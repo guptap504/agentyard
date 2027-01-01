@@ -16,7 +16,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
@@ -31,13 +30,6 @@ func New(a *app.App) app.Feature {
 	v := &view{a: a, search: ui.NewSignal(""), open: ui.NewSignalFunc[map[string]bool](nil, nil), waited: map[string]bool{}, full: map[string]*app.Load[core.Task]{},
 		seen:  ui.NewSignal(core.Pref(a.Core, seenPref, time.Time{})),
 		draft: ui.NewSignal(""), to: ui.NewSignal(""), send: a.NewCall(), goal: ui.NewSignal("")}
-	v.md = &markdown.Options{PreserveLineBreaks: true, Theme: &markdown.Theme{FontSize: 14, CodeFont: kit.MonoFamily, Link: kit.Sky, LinkUnderline: true}, OnLink: func(url string) bool {
-		if strings.HasPrefix(url, "#") {
-			return false // a heading or a footnote of its own
-		}
-		a.OpenLink(url)
-		return true
-	}}
 	return app.Feature{Name: "messages", Screens: map[app.Kind]app.Screen{app.Messages: {Title: "Messages", Header: v.header, Body: v.body}}, News: v.news, Start: func() {
 		if v.seen.Peek().IsZero() { // the first start: what's old isn't news
 			v.saw()
@@ -48,7 +40,6 @@ func New(a *app.App) app.Feature {
 type view struct {
 	a    *app.App
 	seen *ui.Signal[time.Time] // when the user last looked here
-	md   *markdown.Options
 
 	search *ui.Signal[string]
 	tasks  *ui.Memo[tasks] // while the view shows

@@ -262,6 +262,7 @@ func (f *feature) markdown(r core.Result, v results.Version, text string) {
 			}
 			return picture(b)
 		},
+		LinkMenu: f.a.LinkMenu(r.Agent),
 		OnLink: func(link string) bool {
 			if frag, ok := strings.CutPrefix(link, "#"); ok {
 				page.ScrollToAnchor(frag)

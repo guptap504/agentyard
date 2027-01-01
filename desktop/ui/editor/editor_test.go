@@ -416,6 +416,42 @@ func TestPreview(t *testing.T) {
 	if got := r.Sys.Opened(); len(got) != 1 {
 		t.Errorf("opened %q", got)
 	}
+
+	// A right click on one that's a page's.
+	menu := func(text string) []string {
+		t.Helper()
+		at, ok := r.Find(text)
+		if !ok {
+			t.Fatalf("no %q", text)
+		}
+		r.RightClickAt(at.Center())
+		r.Settle()
+		var out []string
+		for _, p := range r.MenuPaths() {
+			out = append(out, strings.Join(p, " › "))
+		}
+		return out
+	}
+	want := []string{"Open in your browser", app.BrowseLabel, "Copy the link"}
+	if got := menu("a site"); !slices.Equal(got, want) {
+		t.Errorf("menu %q, want %q", got, want)
+	}
+	if err := r.ChooseMenuItem("Copy the link"); err != nil || r.Clipboard() != "https://example.com/x" {
+		t.Errorf("copied %q, %v", r.Clipboard(), err)
+	}
+	if got := menu("a file"); slices.Contains(got, want[0]) || slices.Contains(got, want[1]) {
+		t.Errorf("a file's menu %q", got)
+	}
+	menu("a site")
+	if err := r.ChooseMenuItem(app.BrowseLabel); err != nil {
+		t.Fatal(err)
+	}
+	r.Settle()
+	if x := r.App.OpenPage.Peek(); r.App.PeekTabs("web").Pane != app.Browser || x != nil && (x.Agent != "web" || x.URL != "https://example.com/x") {
+		t.Errorf("%+v in %v", x, r.App.PeekTabs("web").Pane)
+	}
+	r.App.ShowPane("web", app.Editor)
+	r.Settle()
 	r.Click("Edit")
 	r.Has("Ln 1, Col 1")
 }

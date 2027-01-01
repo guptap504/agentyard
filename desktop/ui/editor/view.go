@@ -471,7 +471,7 @@ func (x *session) preview(d *doc) {
 		kit.Scroll(func() {
 			ui.Row().Style(kit.Wide, s.Justify(s.Center), s.Padding(24)).Children(func() {
 				var page *markdown.ViewElement
-				page = markdown.View(func() string { return code.Text(text()) }, &markdown.Options{LinkColor: func(string) (s.Color, bool) { return kit.Sky, true }, OnLink: func(url string) bool {
+				page = markdown.View(func() string { return code.Text(text()) }, &markdown.Options{LinkColor: func(string) (s.Color, bool) { return kit.Sky, true }, LinkMenu: x.a.LinkMenu(x.agent), OnLink: func(url string) bool {
 					if frag, ok := strings.CutPrefix(url, "#"); ok {
 						page.ScrollToAnchor(frag)
 						return true

@@ -231,7 +231,7 @@ func (v *view) detail(id string) {
 				if m.plain {
 					kit.Long(kit.Visible(m.text), kit.Wide, s.FontSize(14), s.FontFeatures("liga=0,calt=0"))
 				} else {
-					v.markdown(m.text)
+					v.markdown(m.text, task.Peek().From, task.Peek().To)
 				}
 				if !m.whole {
 					ui.Text(func() string {
@@ -274,7 +274,7 @@ func (v *view) detail(id string) {
 				if r.on {
 					block("Reply", r.when, kit.Good, func() {
 						if r.summary != "" {
-							v.markdown(r.summary)
+							v.markdown(r.summary, task.Peek().To, task.Peek().From)
 						}
 						if r.breaking != "" {
 							kit.Long("Breaking: "+kit.Calm(r.breaking), s.FontSize(14), s.TextColor(kit.Red))
@@ -320,12 +320,20 @@ func (v *view) detail(id string) {
 	})
 }
 
+var look = &markdown.Theme{FontSize: 14, CodeFont: kit.MonoFamily, Link: kit.Sky, LinkUnderline: true}
+
 // markdown is a text of an agent's, laid out; as it is, when that would hold
-// the window up.
-func (v *view) markdown(text string) {
+// the window up. Its links are of agents.
+func (v *view) markdown(text string, agents ...string) {
 	text = kit.Calm(text)
 	if !heavy(text) {
-		markdown.View(text, v.md)
+		markdown.View(text, &markdown.Options{PreserveLineBreaks: true, Theme: look, LinkMenu: v.a.LinkMenu(agents...), OnLink: func(url string) bool {
+			if strings.HasPrefix(url, "#") {
+				return false // a heading or a footnote of its own
+			}
+			v.a.OpenLink(url)
+			return true
+		}})
 		return
 	}
 	ui.Text("Shown as plain text: it's too large to lay out.").Style(kit.Small)

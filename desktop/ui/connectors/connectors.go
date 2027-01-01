@@ -833,6 +833,7 @@ func (v *view) setup(text func() string) ui.Element {
 		// writer that this was read.
 		LinkColor: func(string) (s.Color, bool) { return kit.Sky, true },
 		OnLink:    func(url string) bool { v.a.OpenLink(url); return true },
+		LinkMenu:  v.a.LinkMenu(),
 	}).Style(kit.Wide, s.FontSize(13))
 }
 

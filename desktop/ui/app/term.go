@@ -1,7 +1,6 @@
 package app
 
 import (
-	"net/url"
 	"os"
 	pathpkg "path"
 	"regexp"
@@ -209,11 +208,8 @@ func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
 	usual := item("Usual", keys.TextUsual)
 	usual.Disabled = a.TermSize.Peek() == TermSize
 	var out []kit.MenuItem
-	if u, err := url.Parse(link); err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		out = append(out, kit.MenuItem{}, kit.MenuItem{Text: "Open in your browser", Run: func() { a.OpenLink(link) }})
-		if a.CanBrowse(agent) {
-			out = append(out, kit.MenuItem{Text: BrowseLabel, Run: func() { a.Browse(agent, link) }})
-		}
+	if l := a.linkItems(link, agent); len(l) > 0 {
+		out = append(append(out, kit.MenuItem{}), l...)
 	}
 	out = append(out, []kit.MenuItem{{}, item("Find…", keys.Find),
 		{Text: "Text Size", Items: []kit.MenuItem{

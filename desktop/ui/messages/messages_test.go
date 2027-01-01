@@ -233,6 +233,16 @@ func TestReply(t *testing.T) {
 	if !slices.ContainsFunc(append(r.Sys.Opened(), r.Daemon.Calls()...), func(x string) bool { return strings.Contains(x, "https://example.com/login") }) {
 		t.Errorf("the link didn't open: %q %q", r.Sys.Opened(), r.Daemon.Calls())
 	}
+	r.RightClickAt(ui.Point{X: at.X + 20, Y: at.Y + at.H/2})
+	r.Settle()
+	if err := r.ChooseMenuItem(app.BrowseLabel); err != nil {
+		t.Errorf("%v: %q", err, r.MenuPaths())
+	}
+	r.Settle()
+	to := m.Snap.Tasks[slices.IndexFunc(m.Snap.Tasks, func(x wire.Task) bool { return x.TaskID == "t-11" })].To
+	if r.App.PeekTabs(to).Pane != app.Browser {
+		t.Errorf("it isn't in the browser of %s, who wrote it", to)
+	}
 }
 
 func TestTraces(t *testing.T) {

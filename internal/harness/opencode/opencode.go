@@ -53,8 +53,6 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter is OpenCode's.
 type Adapter struct{}
 

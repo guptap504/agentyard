@@ -132,6 +132,10 @@ func TestGuestAnswers(t *testing.T) {
 	old := copilot.GitHubURL
 	copilot.GitHubURL = gh
 	t.Cleanup(func() { copilot.GitHubURL = old })
+	// The daemon's answers come from the registry, whose script asks GitHub itself.
+	reg, _ := harness.Get(copilot.Name)
+	harness.Replace(copilot.Name, copilot.Adapter{})
+	t.Cleanup(func() { harness.Replace(copilot.Name, reg) })
 
 	home := t.TempDir()
 	c := vmConfig(t, home, harness.AuthReuse)

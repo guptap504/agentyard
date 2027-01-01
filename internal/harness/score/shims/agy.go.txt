@@ -19,8 +19,6 @@ var lua = func() *luaharness.Adapter {
 	return a
 }()
 
-func init() { harness.Register(Adapter{}) }
-
 // Adapter asks the script.
 type Adapter struct{}
 

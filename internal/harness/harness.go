@@ -52,12 +52,12 @@ var (
 	adapters = map[string]Adapter{}
 )
 
-// Register adds an adapter (from its package's init). A second adapter
-// with the same name panics.
+// Register adds an adapter. A second adapter with the same name panics. One
+// that's a plugin isn't read for it (placed).
 func Register(a Adapter) {
+	_, n := place(a)
 	mu.Lock()
 	defer mu.Unlock()
-	n := a.Info().Name
 	if _, dup := adapters[n]; dup {
 		panic("harness: two adapters named " + n)
 	}

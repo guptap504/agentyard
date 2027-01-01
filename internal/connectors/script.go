@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -28,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/plaintext"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
 // Connector is what a script declares. A connector the user has is made of
@@ -190,7 +190,7 @@ func (c *Connector) check() error {
 		return errors.New("a connector names the hosts it calls: hosts = { \"api.example.com\" }")
 	}
 	for _, h := range c.Hosts {
-		if !hostRE.MatchString(h) || strings.Count(h, ".") < 1 && !loopback(h) || strings.HasPrefix(h, "*.") && strings.Count(h, ".") < 2 {
+		if !hostRE.MatchString(h) || strings.Count(h, ".") < 1 && !pluginindex.Loopback(h) || strings.HasPrefix(h, "*.") && strings.Count(h, ".") < 2 {
 			return fmt.Errorf("%q is no host: give a name such as api.example.com, or *.example.com, without https://", h)
 		}
 	}
@@ -294,17 +294,7 @@ func (c *Connector) allows(u *url.URL) error {
 }
 
 // secure is https, or this computer itself.
-func secure(u *url.URL) bool {
-	return u.Host != "" && (u.Scheme == "https" || u.Scheme == "http" && loopback(u.Host))
-}
-
-func loopback(host string) bool {
-	name, _, err := net.SplitHostPort(host)
-	if err != nil {
-		name = host
-	}
-	return name == "localhost" || name == "127.0.0.1"
-}
+func secure(u *url.URL) bool { return pluginindex.Secure(u) }
 
 // arguments checks what an agent gave a tool.
 func (t Tool) arguments(raw json.RawMessage) (map[string]any, error) {

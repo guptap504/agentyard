@@ -26,6 +26,7 @@
 
 connector {
   api = 6,
+  version = 1,
   kind = "harness",
   name = "codex",
   title = "Codex CLI",

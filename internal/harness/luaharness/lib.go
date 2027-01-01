@@ -511,13 +511,18 @@ func (x *instance) connector(args []rt.Value) ([]rt.Value, error) {
 	if x.declared != nil {
 		return nil, errors.New("a script declares one connector")
 	}
-	t, err := luavm.Fields("connector", args, "api", "kind", "name", "title", "about", "hosts", "reads")
+	t, err := luavm.Fields("connector", args, "api", "version", "kind", "name", "title", "about", "hosts", "reads")
 	if err != nil {
 		return nil, err
 	}
 	d := &Declared{API: 1, Name: luavm.Str(t["name"]), Title: luavm.Str(t["title"]), About: luavm.Str(t["about"]), Hosts: luavm.Strs(t["hosts"])}
 	if t["api"] != nil {
 		d.API, _ = strconv.Atoi(luavm.Str(t["api"]))
+	}
+	if t["version"] != nil {
+		if d.Version, _ = strconv.Atoi(luavm.Str(t["version"])); d.Version < 1 {
+			return nil, errors.New("version is a whole number from 1, which goes up with each change")
+		}
 	}
 	switch {
 	case t["kind"] != "harness":

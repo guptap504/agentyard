@@ -106,6 +106,9 @@ type Adapter struct {
 	checking sync.Once
 	shares   error
 
+	which  sync.Once
+	script string
+
 	mu   sync.Mutex
 	idle []*instance
 }
@@ -122,7 +125,9 @@ type static struct {
 
 // Declared is what a script says of itself before all else, for the user.
 type Declared struct {
-	API         int
+	API int
+	// Version goes up with each change of the plugin (0: it says none).
+	Version     int
 	Name, Title string
 	About       string
 	// Hosts are all that it, an agent's login and its installs go to.
@@ -181,16 +186,29 @@ func (a *Adapter) text() error {
 	return a.unread
 }
 
-var rankRE = regexp.MustCompile(`\brank = (\d{1,6}),`)
+// What stands in a script's text is read from there, with nothing compiled or
+// run; loading the script checks that it's what it gives.
+var (
+	rankRE    = regexp.MustCompile(`\brank = (\d{1,6}),`)
+	apiRE     = regexp.MustCompile(`\bapi = (\d{1,6})\b`)
+	versionRE = regexp.MustCompile(`\bversion = (\d{1,9})\b[^.]`)
+)
 
-// Place is its rank and name. The rank is read from the script's text, with
-// nothing compiled or run; load checks that it's the one the script gives.
-func (a *Adapter) Place() (int, string) {
+// said is the first number in the script's text that re finds (-1: none).
+func (a *Adapter) said(re *regexp.Regexp) int {
 	if a.text() == nil {
-		if m := rankRE.FindStringSubmatch(a.source); m != nil {
+		if m := re.FindStringSubmatch(a.source); m != nil {
 			n, _ := strconv.Atoi(m[1])
-			return n, a.name
+			return n
 		}
+	}
+	return -1
+}
+
+// Place is its rank and name.
+func (a *Adapter) Place() (int, string) {
+	if n := a.said(rankRE); n >= 0 {
+		return n, a.name
 	}
 	return a.Info().Rank, a.name
 }
@@ -208,6 +226,15 @@ func (a *Adapter) readScript() error {
 		return err
 	}
 	a.declared, a.first = *x.declared, x
+	for _, n := range []struct {
+		what      string
+		re        *regexp.Regexp
+		want, not int
+	}{{"api", apiRE, a.declared.API, 1}, {"version", versionRE, a.declared.Version, 0}} {
+		if got := a.said(n.re); n.want != n.not && got != n.want {
+			return fmt.Errorf("its %s is %d, but the first %s in the script is %d: write it once, as a number", n.what, n.want, n.what, got)
+		}
+	}
 	return a.declared.check(a.name)
 }
 
@@ -249,8 +276,8 @@ func (a *Adapter) load() error {
 	if err := a.declared.checkHosts(a.static.Auth); err != nil {
 		return err
 	}
-	if m := rankRE.FindStringSubmatch(a.source); m != nil && m[1] != strconv.Itoa(a.static.Info.Rank) {
-		return fmt.Errorf("info.rank is %d, but the first rank in the script is %s: write it once, as a number", a.static.Info.Rank, m[1])
+	if n := a.said(rankRE); n >= 0 && n != a.static.Info.Rank {
+		return fmt.Errorf("info.rank is %d, but the first rank in the script is %d: write it once, as a number", a.static.Info.Rank, n)
 	}
 	a.put(x)
 	return nil

@@ -18,6 +18,7 @@
 
 connector {
   api = 6,
+  version = 1,
   kind = "harness",
   name = "claude",
   title = "Claude Code",

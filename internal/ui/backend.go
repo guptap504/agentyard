@@ -371,8 +371,8 @@ type Machine struct {
 	// SharedLogin says of a harness why, with no sandbox, a login made in
 	// an agent's window isn't that agent's alone.
 	SharedLogin map[string]string
-	// Asks is how each harness that runs with no sandbox asks before it
-	// uses a tool there ("X asks before each tool that writes or runs").
+	// Asks is when each harness that runs with no sandbox asks the user
+	// there, if the agent's permissions aren't set ("X works in its auto mode…").
 	Asks map[string]string
 	// ProjectSettings is the default harness's project settings file.
 	ProjectSettings string
@@ -565,7 +565,7 @@ type Settings struct {
 	SSHKeys, SSHHosts []string
 	Ports             []string // "host:guest" or "port"
 	Instructions      string
-	Permissions       string   // "" (unset: skip) | skip | default | allow
+	Permissions       string   // "" (unset: skip in a sandbox, auto with none) | skip | auto | default | allow
 	Allow             []string // tool rules, for allow
 	MCP               []MCPServer
 

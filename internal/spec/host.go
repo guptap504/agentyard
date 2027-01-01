@@ -44,12 +44,13 @@ const (
 )
 
 // HostPermissions is an unisolated agent's permission mode when the spec
-// doesn't choose one: the harness asks before each tool use. Skipping
-// prompts is the VM default because the VM contains the agent; here
-// nothing does, so it takes an explicit permissions: { mode: skip }.
+// doesn't choose one: auto, where the harness works without asking and
+// stops at what looks risky. Skipping every prompt is the VM default because
+// the VM contains the agent; here nothing does, so that takes an explicit
+// permissions: skip.
 func HostPermissions(s *Spec) string {
 	if s.Sources["permissions"] == FromBuiltin {
-		return config.PermDefault
+		return config.PermAuto
 	}
 	return s.Permissions.Mode
 }

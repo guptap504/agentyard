@@ -48,12 +48,8 @@ func specMsg(s *spec.Spec, p *spec.Plan) string {
 	}
 	if p.Isolation == spec.IsolationNone {
 		perm := permissionsOf(s, p)
-		if perm == config.PermDefault {
-			who := s.Harness
-			if a := adapterOf(s); a != nil {
-				who = a.Info().Label
-			}
-			perm += ": " + who + " asks before each tool use (with no sandbox, skip needs permissions: skip in the spec)"
+		if a := adapterOf(s); a != nil && perm == config.PermAuto {
+			perm += ": " + a.Status().Text.Asks + " (permissions: skip in the spec: it never asks)"
 		}
 		return fmt.Sprintf("%s, %s, on this machine without a sandbox, permissions %s", s.Harness, model, perm)
 	}
@@ -282,7 +278,7 @@ type stateView struct {
 }
 
 // permissionsOf is the permission mode the plan runs with: an unisolated
-// agent asks unless its spec says skip (spec.HostPermissions).
+// agent's is auto unless its spec says another (spec.HostPermissions).
 func permissionsOf(s *spec.Spec, p *spec.Plan) string {
 	if p.Isolation == spec.IsolationNone {
 		return spec.HostPermissions(s)

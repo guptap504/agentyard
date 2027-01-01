@@ -22,7 +22,7 @@ func TestAdaptersSayEverything(t *testing.T) {
 		need("Info.Short", in.Short)
 		need("Info.Binary", in.Binary)
 		need("Info.Version", in.Version)
-		for _, mode := range []string{harness.PermDefault, harness.PermAllow, harness.PermSkip} {
+		for _, mode := range []string{harness.PermDefault, harness.PermAllow, harness.PermAuto, harness.PermSkip} {
 			need("Info.Permissions for "+mode, in.Permissions.Of(mode))
 		}
 		need("Context.Interrupt", a.Context().Interrupt)

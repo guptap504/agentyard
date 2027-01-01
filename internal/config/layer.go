@@ -108,12 +108,13 @@ const (
 
 // Permissions is the agent's permission setting.
 type Permissions struct {
-	Mode  string   `json:"mode"`            // PermSkip, PermDefault or PermAllow
+	Mode  string   `json:"mode"`            // PermSkip, PermAuto, PermDefault or PermAllow
 	Allow []string `json:"allow,omitempty"` // tool rules, for PermAllow
 }
 
 const (
-	PermSkip    = "skip"    // skip permission prompts (inside the VM)
+	PermSkip    = "skip"    // no permission prompts (the default in a sandbox)
+	PermAuto    = "auto"    // the harness decides what's worth asking about (the default with none)
 	PermDefault = "default" // the harness asks for each tool use
 	PermAllow   = "allow"   // like default, with these rules pre-approved
 )
@@ -412,15 +413,15 @@ func listField(get func(*Layer) *Opt[[]string]) func(*decoder, *yaml.Node, strin
 	}
 }
 
-// permissions: skip | default | { allow: [rule, …] }
+// permissions: skip | auto | default | { allow: [rule, …] }
 func parsePermissions(d *decoder, n *yaml.Node, w string, l *Layer) {
 	n = resolve(n)
 	if n.Kind == yaml.ScalarNode && !isNull(n) {
 		switch n.Value {
-		case PermSkip, PermDefault:
+		case PermSkip, PermAuto, PermDefault:
 			l.Permissions = some(Permissions{Mode: n.Value})
 		default:
-			d.errorf(n, "%s: %q is not one of skip, default, or a mapping {allow: [rules]}", w, n.Value)
+			d.errorf(n, "%s: %q is not one of skip, auto, default, or a mapping {allow: [rules]}", w, n.Value)
 		}
 		return
 	}
@@ -442,7 +443,7 @@ func parsePermissions(d *decoder, n *yaml.Node, w string, l *Layer) {
 		}
 	})
 	if isNull(n) || (ok && p.Allow == nil) {
-		d.errorf(n, "%s: expected skip, default, or {allow: [rules]}", w)
+		d.errorf(n, "%s: expected skip, auto, default, or {allow: [rules]}", w)
 		return
 	}
 	if ok {

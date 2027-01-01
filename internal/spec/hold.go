@@ -506,7 +506,7 @@ func mcpMap(v []NamedMCP) map[string]config.MCPServer {
 }
 
 // permRank orders the permission modes from the one that asks most.
-var permRank = map[string]int{config.PermDefault: 0, config.PermAllow: 1, config.PermSkip: 2}
+var permRank = map[string]int{config.PermDefault: 0, config.PermAllow: 1, config.PermAuto: 2, config.PermSkip: 3}
 
 // wider reports whether a lets the harness do more without asking than b:
 // a mode further from default, or allow with rules b lacks.
@@ -519,12 +519,12 @@ func wider(a, b config.Permissions) bool {
 }
 
 // holdPermissions: unset is skip in a sandbox, which contains the agent, and
-// default with none (HostPermissions), where the same skip widens a lot.
+// auto with none (HostPermissions), where the same skip widens a lot.
 func holdPermissions(h *holding, k repoKey) {
 	in, n := *h, len(h.changes)
 	if h.host && len(h.below) > 0 {
 		builtin := *h.below[len(h.below)-1]
-		builtin.Permissions.V = config.Permissions{Mode: config.PermDefault}
+		builtin.Permissions.V = config.Permissions{Mode: config.PermAuto}
 		h.below = append(slices.Clone(h.below[:len(h.below)-1]), &builtin)
 	}
 	holdValue(h, k, func(l *config.Layer) *config.Opt[config.Permissions] { return &l.Permissions }, wider, permWords)

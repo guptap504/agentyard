@@ -917,7 +917,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 	}
 	u.SSH = &sshCfg
 	switch s.Permissions {
-	case "", config.PermSkip, config.PermDefault:
+	case "", config.PermSkip, config.PermAuto, config.PermDefault:
 		u.Permissions = &config.Permissions{Mode: s.Permissions}
 	case config.PermAllow:
 		if len(s.Allow) == 0 {
@@ -925,7 +925,7 @@ func (b *uiBackend) SaveSettings(agent string, s ui.Settings) error {
 		}
 		u.Permissions = &config.Permissions{Mode: config.PermAllow, Allow: s.Allow}
 	default:
-		return fmt.Errorf("tools: %q is none of skip, default and allow", s.Permissions)
+		return fmt.Errorf("tools: %q is none of skip, auto, default and allow", s.Permissions)
 	}
 	mcp := map[string]config.MCPServer{}
 	for _, m := range s.MCP {

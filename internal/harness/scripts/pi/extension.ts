@@ -6,17 +6,22 @@
 //   - adds agentyard's brief (who this agent is, its peers) to the
 //     conversation with the next prompt, as context the user doesn't see;
 //   - when the agent's permissions say so, asks before a tool runs (pi has
-//     no permission prompts of its own).
+//     no permission prompts of its own), or only before it edits a file
+//     outside the project.
 //
 // Its timers never keep pi alive, and a hook that hangs is killed.
 import { spawn } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
+import { isAbsolute, join, relative, resolve } from "node:path";
 
 const AGENTYARD: string = __AGENTYARD__;
 const ASK: boolean = __ASK__;
+const AUTO: boolean = __AUTO__; // ask only about edits elsewhere
 const ALLOW: string[] = __ALLOW__;
 
 // Tools that only read: never asked about.
 const READS = new Set(["read", "grep", "find", "ls"]);
+const EDITS = new Set(["edit", "write"]);
 const HOOK_MS = 5000; // a hook run that takes longer is killed
 const START_MS = 30000; // session_start's: a busy machine is slowest then, and nothing else says it
 const BRIEF_MS = 3000; // how long a prompt waits for the brief
@@ -45,6 +50,20 @@ function allowed(name: string, input: any): boolean {
     if (glob(m[2], what)) return true;
   }
   return false;
+}
+
+// elsewhere reports whether an edit is to a file outside the project (and the
+// temporary folders): a help against mistakes, not a wall, as a command may
+// write anywhere.
+function elsewhere(name: string, input: any, project: string): boolean {
+  if (!EDITS.has(name.toLowerCase())) return false;
+  let to = String(input?.path ?? input?.file_path ?? "").replace(/^@/, "");
+  if (to === "~" || /^~[\\/]/.test(to)) to = join(homedir(), to.slice(1));
+  to = resolve(project, to);
+  return ![project, tmpdir(), "/tmp"].some((dir) => {
+    const rel = relative(dir, to);
+    return rel !== ".." && !/^\.\.[\\/]/.test(rel) && !isAbsolute(rel);
+  });
 }
 
 function summary(input: any): string {
@@ -157,6 +176,7 @@ export default function agentyard(pi: any) {
     pi.on("tool_call", async (ev: any, ctx: any) => {
       const name = String(ev?.toolName ?? "");
       if (READS.has(name.toLowerCase()) || name.startsWith("mcp__agentyard__") || allowed(name, ev?.input)) return;
+      if (AUTO && !elsewhere(name, ev?.input, String(ctx?.cwd ?? process.cwd()))) return;
       if (!ctx?.hasUI) return { block: true, reason: "agentyard: this agent asks before tools run, and there is no one to ask" };
       const ok = await ctx.ui.confirm(`Allow ${name}?`, summary(ev?.input));
       if (!ok) return { block: true, reason: "denied by the user" };

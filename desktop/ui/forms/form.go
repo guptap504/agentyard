@@ -896,9 +896,10 @@ func (f *Form) toolsTab() {
 			kit.Select(f.Permissions, "Tool use", func() []kit.Option {
 				d := kit.Option{Label: "Default: allow every tool", Detail: "the sandbox, its network allowlist and the checkpoints are the boundary", Icon: icon.Sparkles}
 				if f.iso() == "none" {
-					d.Label, d.Detail = "Default: ask", "with no isolation it asks before each tool use"
+					d.Label, d.Detail = "Default: auto", "it works without asking, and stops at what looks risky"
 				}
 				return []kit.Option{d,
+					{Value: "auto", Label: "Auto", Detail: "it works without asking, and stops at what looks risky", Icon: icon.Sparkles},
 					{Value: "skip", Label: "Allow every tool", Detail: "no prompts at all", Icon: icon.ShieldAlert},
 					{Value: "default", Label: "Ask for each tool", Detail: "it asks you before each tool use, in its window", Icon: icon.Hand},
 					{Value: "allow", Label: "Ask, except for some", Detail: "it asks, except for the tools you list", Icon: icon.ListChecks}}

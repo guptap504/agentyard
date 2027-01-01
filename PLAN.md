@@ -158,16 +158,16 @@ Every harness (Claude Code, agy, Codex, opencode, GitHub Copilot CLI, pi) is an 
 | Own login on the host | Keychain / file | OS keyring, file fallback; token file needs `"auth_method":"consumer"`; reuse needs `www.googleapis.com` | `~/.codex/auth.json` (plaintext); a placeholder access token with an empty refresh token works; refresh only on 401 | 2.x: `opencode.db` (SQLite, `credential` table) per provider, a key or a sign-in; 1.x: `auth.json`; under `$XDG_DATA_HOME/opencode` (default `~/.local/share/opencode`, Windows too) | Keychain service `copilot-cli`, `config.json` `authTokens`, or `gh auth token`; `gho_` token, no refresh | `auth.json` per provider, re-read on every request |
 | Swap needs | header token | header token | **WebSocket** upgrade to `chatgpt.com` / `api.openai.com` (falls back to HTTPS after 5 failures) | per provider | prefix-shaped placeholder (`gho_…`); the token is a full GitHub token, so the daemon answers `copilot_internal` itself and swaps only on the Copilot API host | per provider; prefix-shaped placeholders |
 
-**Permission modes.** `permissions: default` means what it means for Claude Code wherever the harness can express it: it asks before a shell command or a file edit, and reads without asking. Each adapter says what each mode makes its harness do (`Info.Permissions`, shown by `agentyard spec`):
+**Permission modes.** `permissions: default` means what it means for Claude Code wherever the harness can express it: it asks before a shell command or a file edit, and reads without asking. Each adapter says what each mode makes its harness do (`Info.Permissions`, shown by `agentyard spec`). Unset is `skip` in a sandbox and `auto` with none: the harness's own mode that asks least without being skip, a second model judging what's risky where it has one (the user's choice, 2027-01-01; it was `default`):
 
-| | default | allow (default plus the list) | skip |
-|---|---|---|---|
-| Claude Code | its default mode: asks before shell commands and edits; of agentyard's tools, messages, results, connectors, testing plugins and the canvas don't ask | the list as `permissions.allow` | `bypassPermissions` |
-| agy | Request Review: commands run in agy's own terminal sandbox (workspace, no network) without asking, ask to leave it (every command asks with no sandbox); web and MCP ask, agentyard's excepted | the list as `permissions.allow` (agy's ask and deny rules still come first) | `--dangerously-skip-permissions` |
-| Codex | `on-request` in its own `workspace-write` sandbox: commands and edits inside the workspace run, it asks to go outside (another folder, the network) | as default: no allow list agentyard can render, so the plan warns and the list isn't applied | `--dangerously-bypass-approvals-and-sandbox` |
-| opencode | rules in `opencode.json` (its build agent allows everything): ask for `shell`, `edit`, `write`, `execute`, `webfetch`; reads, searches and MCP tools don't ask. Never a rule for `*`: that would ask for `provider.use` too | then the list as allow rules (`action` or `action(resource)`), which win | `--auto` |
-| Copilot CLI | its own: asks before shell commands and writes; `--allow-tool agentyard` | each entry as `--allow-tool` | `--yolo` |
-| pi | no prompts of its own, so agentyard's extension asks before each tool that writes or runs | the listed tools run without asking | no questions |
+| | default | allow (default plus the list) | auto | skip |
+|---|---|---|---|---|
+| Claude Code | its default mode: asks before shell commands and edits; of agentyard's tools, messages, results, connectors, testing plugins and the canvas don't ask | the list as `permissions.allow` | its auto mode: works without asking, and a second model stops what looks risky; where auto mode isn't available it asks as by default | `bypassPermissions` |
+| agy | Request Review: commands run in agy's own terminal sandbox (workspace, no network) without asking, ask to leave it (every command asks with no sandbox); web and MCP ask, agentyard's excepted | the list as `permissions.allow` (agy's ask and deny rules still come first) | its Auto mode: edits and commands in its own terminal sandbox don't ask, a second model looks at a command that would leave it, and it asks before what can't be undone | `--dangerously-skip-permissions` |
+| Codex | `on-request` in its own `workspace-write` sandbox: commands and edits inside the workspace run, it asks to go outside (another folder, the network) | as default: no allow list agentyard can render, so the plan warns and the list isn't applied | the same sandbox, and Codex's automatic review (`approvals_reviewer = "auto_review"`) answers instead of you when it wants to go outside | `--dangerously-bypass-approvals-and-sandbox` |
+| opencode | rules in `opencode.json` (its build agent allows everything): ask for `shell`, `edit`, `write`, `execute`, `webfetch`; reads, searches and MCP tools don't ask. Never a rule for `*`: that would ask for `provider.use` too | then the list as allow rules (`action` or `action(resource)`), which win | OpenCode's own rules: all in the project's folder without asking; it asks before it goes to another folder | `--auto` |
+| Copilot CLI | its own: asks before shell commands and writes; `--allow-tool agentyard` | each entry as `--allow-tool` | assisted permissions: a second model approves what it judges safe, and it asks about the rest. A conversation that began in another mode keeps it: `/permissions` in its window changes it | `--yolo` |
+| pi | no prompts of its own, so agentyard's extension asks before each tool that writes or runs | the listed tools run without asking | works without asking; the extension asks before an edit of a file outside the project (commands don't ask) | no questions |
 
 Codex can't ask before every command the way Claude does: its `untrusted` policy is internal in 0.179 (config rejects it), so its default stays its own sandbox.
 
@@ -583,7 +583,7 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - `--append-system-prompt-file` (the spec's instructions; the repo's CLAUDE.md is still read).
     
     The guest commands find the agent's socket and state through `AGENTYARD_SOCK` and `AGENTYARD_STATE`.
-  - **Permissions:** Claude asks before each tool use, unless the spec itself sets `permissions: skip`. The built-in skip default assumes a VM.
+  - **Permissions:** `auto`, unless the spec itself sets another mode. The built-in skip default assumes a VM.
   - **Claude Code:** setup uses the one on the PATH or in `~/.local/bin`, else installs the version in use from Anthropic's published builds into `<home>/tools`, checked against their checksum. `runtime/bin/claude` links it, so a Rex server started without `~/.local/bin` on its PATH still finds it.
   - **The broker's path is unchanged:**
     - host drivers fill the VM, template and harness slots;
@@ -789,7 +789,7 @@ agent:
   harness: claude                  # claude | agy | codex | opencode | copilot | pi
   model: opus
   description: "Go/Postgres API service; owns the OpenAPI schema."   # → agent card
-  permissions: skip                # skip (default: the VM, egress allowlist and checkpoints are the boundary) | default | allow: [Bash(go test:*), …]
+  permissions: skip                # skip (default: the VM, egress allowlist and checkpoints are the boundary) | auto (default with no sandbox) | default | allow: [Bash(go test:*), …]
   session: resume                  # resume | fresh
   land: current                    # current (default; checkpoint + commit SHA in the reply) | branch (agentyard/<task>)
   instructions: |                  # extra system-prompt text for mesh work (CLAUDE.md is still read as usual)

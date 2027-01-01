@@ -48,8 +48,8 @@ func TestHostPlanRunsTheUsersClaudeInTheFolder(t *testing.T) {
 		"--settings " + filepath.Join(s.StateDir(dir), "host", "settings.json"),
 		"--mcp-config " + filepath.Join(s.StateDir(dir), "host", "mcp.json"),
 		"--append-system-prompt-file",
-		// No sandbox: Claude asks before each tool use unless the spec says skip.
-		"--permission-mode default",
+		// No sandbox: Claude's auto mode unless the spec says another.
+		"--permission-mode auto",
 		s.Path,
 	} {
 		if !strings.Contains(joined, want) {
@@ -78,7 +78,7 @@ func TestHostPlanRunsTheUsersClaudeInTheFolder(t *testing.T) {
 	if c := settings.Hooks["Stop"][0].Hooks[0].Command; c != "/opt/sm/agentyard guest hook Stop" {
 		t.Errorf("hook %q", c)
 	}
-	if settings.Permissions.DefaultMode != "default" || settings.Env != nil {
+	if settings.Permissions.DefaultMode != "auto" || settings.Env != nil {
 		t.Errorf("settings %+v", settings)
 	}
 }

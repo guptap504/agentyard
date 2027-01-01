@@ -482,6 +482,8 @@ local function planned_files(inp, cfg, mode)
     trustedWorkspaces = trusted, modelProvider = settings.modelProvider,
     permissions = { allow = join({ "mcp(" .. inp.agentyard.name .. "/*)" }, allows and inp.permissions.allow or nil) },
   }
+  -- agy's own default is auto, so the mode is always said. --dangerously-skip-permissions has none.
+  if inp.permissions.mode ~= "skip" then session.agentMode = inp.permissions.mode == "auto" and "auto" or "default" end
   local out = {
     { rel = SETTINGS, purpose = purpose, content = json.file(settings), merge = "keys" },
     { rel = SESSION, purpose = "agentyard's settings for the session (--settings, never saved): " .. inp.workdir .. " trusted, agentyard's MCP tools allowed", content = json.file(session), merge = "replace" },
@@ -924,6 +926,7 @@ harness {
     permissions = {
       default = "agy's Request Review: commands run in its own terminal sandbox (the workspace, no network) without asking, and it asks to run one outside it (every command asks where there's no sandbox); file access is the workspace; web and MCP tools ask, agentyard's excepted",
       allow = "Request Review, with the allow list as permissions.allow (agy's ask and deny rules still come first)",
+      auto = "agy's Auto mode: it edits and runs commands in its own terminal sandbox without asking, a second model looks at a command that would leave it, and it asks before what can't be undone (where Auto mode isn't available it asks as by default)",
       skip = "--dangerously-skip-permissions: it asks for nothing",
     },
     -- Gemini CLI, which the user may have too, reads skills there.
@@ -994,7 +997,7 @@ harness {
       first_run = "agy is up but waiting for you: on this account it's usually its sign-in or first-run screens, answered once in its window",
       first_run_hint = "agentyard attach %s and finish it there; the agent is ready as soon as agy shows its prompt",
       resume_hint = "agy --conversation=<id>, the id agy printed when it exited",
-      asks = "agy asks before each tool use",
+      asks = "agy works in its Auto mode: a second model looks at commands that leave its own sandbox, and it asks you before what can't be undone",
       no_login_hint = "log in with agy on the host once (agentyard reuses that login), or set auth: { agy: { api_key: keychain:<service> } }",
       up_by_status = "the harness is up (by its own status: agy fires SessionStart only with the first prompt of a new conversation)",
       auth_blocked = "blocked: agy is at its sign-in screen (no login in its state dir yet)",

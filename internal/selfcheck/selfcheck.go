@@ -211,7 +211,7 @@ func newWorld(ctx context.Context, o Options) (w *world, err error) {
 		})
 		return config.ParseMesh("mesh.yaml", text, user)
 	}
-	mesh, err := w.mesh(harness.PermDefault)
+	mesh, err := w.mesh(harness.PermAuto)
 	if err != nil {
 		return nil, err
 	}

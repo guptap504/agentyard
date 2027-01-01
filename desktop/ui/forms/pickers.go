@@ -108,8 +108,8 @@ func NoIsolation(m core.Machine, harness string, automatic bool) {
 	kit.Note(kit.Warn, icon.AlertTriangle, title,
 		"The agent runs as you: it can read and change everything your account can, on that machine and anywhere your account reaches.",
 		func() {
-			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "It asks before it uses tools"), ".")
-			ui.Text(asks + ", unless its permissions are set to skip.").Style(s.Opacity(0.9))
+			asks := strings.TrimSuffix(cmpOr(AsksOf(m, harness), "It works without asking, and stops at what looks risky"), ".")
+			ui.Text(asks + ". You can change that in its settings, under Tools.").Style(s.Opacity(0.9))
 			if automatic && len(Upgrades(m, false)) > 0 {
 				ui.Text("An administrator's command below would isolate it.").Style(s.FontWeight(s.Medium))
 			}

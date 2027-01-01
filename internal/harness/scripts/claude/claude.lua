@@ -279,7 +279,9 @@ end
 
 ---- Configure
 
-local function permission_mode(p) return p.mode == "skip" and "bypassPermissions" or "default" end
+local MODES = { skip = "bypassPermissions", auto = "auto" }
+
+local function permission_mode(p) return MODES[p.mode] or "default" end
 
 local function hook_command(exe, event) return exe .. " guest hook " .. event end
 
@@ -1061,6 +1063,7 @@ harness {
     permissions = {
       default = "Claude Code's default mode: it asks before a shell command or a file edit; reads, agentyard's messages to other agents, results and the canvas don't ask",
       allow = "the default mode, with the allow list as permissions.allow: those run without asking",
+      auto = "Claude Code's auto mode: it works without asking, and a second model stops what looks risky (where auto mode isn't available it asks as by default)",
       skip = "bypassPermissions: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, "CLAUDE_CODE_FORCE_WINDOWS_CREDMAN" },
@@ -1156,7 +1159,7 @@ harness {
       first_run = "claude is up but waiting for you: on this account it's usually Claude's first-run setup or login, answered once in its window",
       first_run_hint = "agentyard attach %s and finish it there; the agent is ready as soon as Claude starts its session",
       resume_hint = "claude --resume",
-      asks = "Claude asks before each tool use",
+      asks = "Claude works in its auto mode: it doesn't ask, and a second model stops what looks risky",
       no_login_hint = "log in to claude on the host once (agentyard reuses that login; it never logs in itself)",
     },
   },

@@ -136,4 +136,4 @@ func sameJSON(a, b any) bool {
 }
 
 // permRank orders the permission modes from the one that asks most.
-var permRank = map[string]int{config.PermDefault: 0, config.PermAllow: 1, config.PermSkip: 2}
+var permRank = map[string]int{config.PermDefault: 0, config.PermAllow: 1, config.PermAuto: 2, config.PermSkip: 3}

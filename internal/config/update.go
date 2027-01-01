@@ -54,7 +54,7 @@ type ProjectUpdate struct {
 	SSH          *SSH      // ssh: keys and hosts; no keys removes it
 	Ports        *[]string // ports: "host:guest" or "port", written as [a, b]
 	Instructions *string   // instructions: added to the agent's brief
-	// Permissions: skip | default, or allow with rules; Mode "" removes it.
+	// Permissions: skip | auto | default, or allow with rules; Mode "" removes it.
 	Permissions *Permissions
 	// MCP: agent-level MCP servers by name, on top of the repo's .mcp.json;
 	// empty removes mcp:.
@@ -448,7 +448,7 @@ func (u ProjectUpdate) apply(entry *yaml.Node) bool {
 		switch p.Mode {
 		case "":
 			changed = deleteMapKey(entry, "permissions") || changed
-		case PermSkip, PermDefault:
+		case PermSkip, PermAuto, PermDefault:
 			changed = setScalar(entry, "permissions", "!!str", p.Mode) || changed
 		default: // allow
 			m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}

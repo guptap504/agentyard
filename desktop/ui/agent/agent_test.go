@@ -1069,6 +1069,29 @@ func TestSettingsSecrets(t *testing.T) {
 	}
 }
 
+// With no isolation an agent runs in its harness's auto mode, and the form says
+// so. Chosen by hand, it's that in a sandbox too.
+func TestSettingsPermissions(t *testing.T) {
+	r := uitest.New(t, uitest.Options{Width: 1320, Height: 1000})
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		st := m.Settings["web"]
+		st.Isolation, st.Permissions = "none", ""
+		m.Settings["web"] = st
+	})
+	r.Choose("web", "Settings…")
+	r.Click("Tools & MCP")
+	r.Has("Default: auto")
+	r.Click("Tool use")
+	r.Shots("permissions")
+	r.Click("Auto")
+	r.Click("Save")
+	st := core.Settings{}
+	r.Daemon.Update(func(m *coretest.Mesh) { st = m.Settings["web"] })
+	if st.Permissions != "auto" {
+		t.Errorf("saved %q", st.Permissions)
+	}
+}
+
 // With no isolation folders aren't used: they're kept, and don't keep the
 // form from being saved. An empty row isn't a folder.
 func TestSettingsFolders(t *testing.T) {

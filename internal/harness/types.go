@@ -22,6 +22,7 @@ const (
 // Permission modes, as mesh.yaml spells them (config.Perm*).
 const (
 	PermSkip    = "skip"
+	PermAuto    = "auto"
 	PermDefault = "default"
 	PermAllow   = "allow"
 )
@@ -153,9 +154,11 @@ type CheckAnswer struct {
 // sentence each. Default is the same everywhere, as far as it can be:
 // it asks before running a shell command or editing a file, and reads
 // without asking; Allow is Default with the spec's allow list taking
-// those rules' place; Skip asks for nothing.
+// those rules' place; Auto is the harness's own mode that asks least without
+// being Skip, where a model judges what's risky if it has one; Skip asks for
+// nothing. A script that doesn't say what Auto is takes it for Default.
 type PermissionText struct {
-	Default, Allow, Skip string
+	Default, Allow, Auto, Skip string
 }
 
 // Of is the sentence for mode ("" for a mode it doesn't know).
@@ -165,6 +168,8 @@ func (p PermissionText) Of(mode string) string {
 		return p.Default
 	case PermAllow:
 		return p.Allow
+	case PermAuto:
+		return cmp.Or(p.Auto, p.Default)
 	case PermSkip:
 		return p.Skip
 	}
@@ -335,7 +340,7 @@ type Input struct {
 
 // Permissions is the spec's permission policy.
 type Permissions struct {
-	Mode  string // PermSkip, PermDefault or PermAllow
+	Mode  string // PermSkip, PermAuto, PermDefault or PermAllow
 	Allow []string
 }
 
@@ -1145,7 +1150,7 @@ type StatusText struct {
 	AuthBlocked, AuthBlockedHint string
 	// ResumeHint is how to open an older conversation.
 	ResumeHint string
-	// Asks is an unisolated agent that asks before each tool use.
+	// Asks is when an unisolated agent asks the user, in PermAuto.
 	Asks string
 	// NoLoginHint is what to do when there's no host login to reuse.
 	NoLoginHint string

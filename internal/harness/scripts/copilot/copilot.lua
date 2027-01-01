@@ -654,6 +654,7 @@ local function planned_files(inp, cfg, mode)
   local settings = {
     autoUpdate = false, banner = "never", remoteExport = false, memory = false, connectors = false,
     storeTokenPlaintext = true, ide = { autoConnect = false },
+    defaultPermissionMode = inp.permissions.mode == "auto" and "assisted" or "manual", -- --yolo goes before it
   }
   local purpose = "merged: self-update, banner, session export, memory, the account's Connectors and IDE auto-connect off, the token in plaintext"
   if inp.model ~= "" then
@@ -1012,6 +1013,7 @@ harness {
     permissions = {
       default = "Copilot CLI's own: it asks before a shell command or a file write, and agentyard's MCP tools are allowed (--allow-tool)",
       allow = "the default, with each allow-list entry as --allow-tool (Copilot's rule syntax, such as shell(git:*))",
+      auto = "Copilot's assisted permissions: a second model approves what it judges safe, and Copilot asks about the rest (a conversation that began in another mode keeps it: /permissions in its window changes it)",
       skip = "--yolo: it asks for nothing",
     },
     home_vars = { CONFIG_ENV, CACHE_ENV },
@@ -1091,7 +1093,7 @@ harness {
       first_run = "Copilot is up but waiting for you: on this account it's usually its sign-in (/login) or a folder-trust question, answered once in its window",
       first_run_hint = "agentyard attach %s and finish it there; the agent is ready as soon as Copilot shows its prompt",
       resume_hint = "copilot --resume, which lists the sessions in the agent's Copilot home",
-      asks = "Copilot asks before each tool use (agentyard's own tools are allowed)",
+      asks = "Copilot works with its assisted permissions: a second model approves what it judges safe, and it asks you about the rest",
       no_login_hint = "sign in with copilot (or gh auth login) on the host once: agentyard reuses that login; or set auth: { copilot: { api_key: keychain:<service> } }",
       auth_blocked = "blocked: Copilot asks to sign in (no login in its state dir yet)",
       auth_blocked_hint = "agentyard open %s and sign in once with /login (the login is kept in its state dir)",

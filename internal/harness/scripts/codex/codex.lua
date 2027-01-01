@@ -446,6 +446,8 @@ local function config(inp, hooks_path)
   if inp.permissions.mode == "skip" then approval, sandbox = "never", "danger-full-access" end
   return {
     approval_policy = approval,
+    -- Who answers those: the user, or a second model that looks at the risk.
+    approvals_reviewer = inp.permissions.mode == "auto" and "auto_review" or "user",
     sandbox_mode = sandbox,
     check_for_update_on_startup = false,
     cli_auth_credentials_store = "file",
@@ -478,6 +480,7 @@ local function planned_files(inp, cfg, home, mode)
   local hooks_path = inp.isolation == "none" and path.join(home, path.from_slash(HOOKS)) or path.slash(home, HOOKS)
   local perm = "asks on request, its own workspace-write sandbox"
   if inp.permissions.mode == "skip" then perm = "no approvals, no sandbox of its own" end
+  if inp.permissions.mode == "auto" then perm = "its own workspace-write sandbox, and its automatic review of what goes outside it" end
   local out = {
     { rel = CONFIG, purpose = "merged (Codex writes back into it): " .. perm .. "; updates, analytics, telemetry, its daemon and plugins off; " .. inp.workdir .. " trusted; MCP servers; agentyard's hooks trusted",
       content = toml.encode(config(inp, seen_at(inp, hooks_path))), merge = "keys" },
@@ -952,6 +955,7 @@ harness {
     permissions = {
       default = "approval on-request in Codex's own workspace-write sandbox: commands and edits inside the workspace run without asking, and it asks before going outside it (another folder, the network)",
       allow = "as default: Codex has no allow list agentyard can render, so the list isn't applied (the plan warns)",
+      auto = "default's sandbox, and Codex's own automatic review answers for you when it wants to go outside it",
       skip = "--dangerously-bypass-approvals-and-sandbox: it asks for nothing, and no sandbox of its own",
     },
     home_vars = { HOME },
@@ -1017,7 +1021,7 @@ harness {
       first_run = "codex is up but waiting for you: on this account it's usually its sign-in screen, or a review of a project's own hooks, answered once in its window",
       first_run_hint = "agentyard attach %s and finish it there; the agent is ready as soon as Codex shows its input box",
       resume_hint = "codex resume (a picker of this folder's sessions)",
-      asks = "Codex asks when a command needs more than its own sandbox gives",
+      asks = "Codex works without asking in its own sandbox, and a second model decides what may go outside it",
       no_login_hint = "sign in with codex on the host once (agentyard reuses that login), or set auth: { codex: { api_key: keychain:<service> } }",
       auth_blocked = "blocked: Codex is at its sign-in screen (no login in its state dir yet)",
       auth_blocked_hint = "agentyard open %s and sign in once with the device code (the login is kept in its state dir); for always-on agents set auth: { codex: { api_key: keychain:<service> } }",

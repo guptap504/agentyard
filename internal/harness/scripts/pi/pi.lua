@@ -675,9 +675,10 @@ local function planned_files(inp, dir, mode)
   end
 
   local asks = inp.permissions.mode ~= "skip"
+  local auto = inp.permissions.mode == "auto"
   local allow = inp.permissions.mode == "allow" and inp.permissions.allow or json.list {}
   local extension = text.fill(asset("extension.ts"), {
-    __AGENTYARD__ = json.encode(inp.agentyard.command[1]), __ASK__ = json.encode(asks), __ALLOW__ = json.encode(allow),
+    __AGENTYARD__ = json.encode(inp.agentyard.command[1]), __ASK__ = json.encode(asks), __AUTO__ = json.encode(auto), __ALLOW__ = json.encode(allow),
   })
 
   local out = {
@@ -686,7 +687,8 @@ local function planned_files(inp, dir, mode)
       purpose = "MCP servers: agentyard (its tools declared to the model, progress resets the hour's timeout) and the spec's" },
     { rel = EXTENSION, merge = merge("owned"), content = extension,
       purpose = "agentyard's extension: pi's events to agentyard, the brief into the conversation"
-        .. (asks and ", and a question before each tool that writes or runs (pi has no permission prompts)" or "") },
+        .. (auto and ", and a question before it changes a file outside the project (pi has no permission prompts)"
+          or asks and ", and a question before each tool that writes or runs (pi has no permission prompts)" or "") },
   }
   if inp.instructions ~= "" then
     table.insert(out, { rel = INSTRUCTIONS, merge = merge("owned"), content = HEADER .. inp.instructions,
@@ -928,6 +930,7 @@ harness {
     permissions = {
       default = "pi has no permission prompts, so agentyard's extension asks before each tool that writes or runs; reads and agentyard's tools don't ask",
       allow = "the default, except the tools the allow list names, which run without asking",
+      auto = "pi works without asking, and agentyard's extension asks before it edits a file outside the project's folder (its commands don't ask)",
       skip = "no questions: pi runs every tool",
     },
     home_vars = { HOME_ENV },
@@ -996,7 +999,7 @@ harness {
       first_run = "pi is up but waiting for you: on this account it's usually its project trust question or a sign-in, answered once in its window",
       first_run_hint = "agentyard attach %s and answer it there; the agent is ready as soon as pi shows its input box",
       resume_hint = "pi --resume (a picker), or pi --session <id>",
-      asks = "pi asks (through agentyard's extension) before each tool that writes or runs",
+      asks = "pi works without asking, and asks (through agentyard's extension) before it edits a file outside the project's folder",
       no_login_hint = "log in with pi on the host once (pi auth login anthropic; agentyard reuses that login), or set auth: { pi: { api_key: keychain:<service> } }",
       auth_blocked = "blocked: pi is at a sign-in screen",
       auth_blocked_hint = "agentyard open %s and sign in once (/login; the login is kept in its state dir); or set auth: { pi: { api_key: keychain:<service> } }",

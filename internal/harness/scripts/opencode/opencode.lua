@@ -845,6 +845,7 @@ end
 local function permissions(inp)
   local out = json.list {}
   if inp.permissions.mode == "skip" then return out end -- --auto approves all
+  if inp.permissions.mode == "auto" then return out end -- its own rules: all in the folder, and it asks before others
   for _, a in ipairs { "shell", "edit", "write", "execute", "webfetch" } do
     out[#out + 1] = { action = a, resource = "*", effect = "ask" }
   end
@@ -1208,6 +1209,7 @@ harness {
     permissions = {
       default = "it asks before a shell command, a file edit or write, code it runs (execute) and a web fetch; reads, searches and MCP tools don't ask (rules in opencode.json: OpenCode's own build agent allows everything)",
       allow = "default's rules, then the allow list as allow rules (action or action(resource)), which win",
+      auto = "OpenCode's own rules: it works in the project's folder without asking, and asks before it goes to another",
       skip = "--auto: it asks for nothing that isn't explicitly denied",
     },
     home_vars = { CONFIG_DIR, "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT" },
@@ -1288,7 +1290,7 @@ harness {
       first_run = "OpenCode is up but waiting for you: usually a sign-in (/connect) or a dialog, answered once in its window",
       first_run_hint = "agentyard attach %s and finish it there; the agent is ready as soon as OpenCode shows its input box",
       resume_hint = "opencode --session <id>, or /sessions in its window",
-      asks = "OpenCode asks before shell commands and edits",
+      asks = "OpenCode works in the project's folder without asking, and asks before it goes to another",
       no_login_hint = "sign in to the model's provider in OpenCode on the host, with a key or an account (opencode auth login; agentyard reuses it), set auth: { opencode: { api_key: keychain:<service> } }, or sign in inside the agent (/connect)",
       auth_blocked = "blocked: OpenCode has no login for its provider yet",
       auth_blocked_hint = "agentyard open %s and sign in once with /connect (the login is kept in its state dir), or set auth: { opencode: { api_key: keychain:<service> } }",

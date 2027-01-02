@@ -1,9 +1,9 @@
 package broker
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -27,9 +27,12 @@ func withPlugins(t *testing.T) (name string, use func(script string)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files[name+".lua"] = bytes.Replace(files[name+".lua"], []byte("version = 1,"), []byte("version = 2,"), 1)
+	files[name+".lua"] = regexp.MustCompile(`\bversion = \d+,`).ReplaceAll(files[name+".lua"], []byte("version = 99,"))
 	newer := luaharness.New(name, luaharness.MemFS(files))
 	plugin1, plugin2 = plugins.Own(name).Script(), newer.Script()
+	if hn.Plain(plugin2) != "99" {
+		t.Fatalf("the newer one is %s", plugin2)
+	}
 	all := map[string]hn.Adapter{plugin1: plugins.Own(name), plugin2: newer}
 	use = func(script string) { hn.Put(name, all[script]) }
 	hn.SetPast(func(n, script string) (hn.Adapter, bool) { return all[script], n == name && all[script] != nil })
@@ -160,7 +163,7 @@ func TestPluginDoesntStart(t *testing.T) {
 			said = e.Msg
 		}
 	}
-	if !strings.Contains(said, "doesn't start here with its plugin 2") || !strings.Contains(said, "agents go back to 1,") {
+	if !strings.Contains(said, "doesn't start here with its plugin 99") || !strings.Contains(said, "agents go back to "+hn.Plain(plugin1)+",") {
 		t.Errorf("said %q", said)
 	}
 }

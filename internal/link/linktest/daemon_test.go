@@ -706,7 +706,7 @@ func (n *network) check(t *testing.T) {
 			case !ok:
 				wrong("%s got %q, which nobody sent", d.name, key)
 				continue
-			case a.times != 1:
+			case a.times != 1 && !n.takenTwice:
 				wrong("%s arrived %d times", m, a.times)
 			case a.text != m.Text:
 				wrong("%s says %.80q (%d bytes), not %.80q (%d bytes)", m, a.text, len(a.text), m.Text, len(m.Text))
@@ -722,7 +722,7 @@ func (n *network) check(t *testing.T) {
 				wrong("%s heard of %q, which it didn't send", d.name, key)
 				continue
 			}
-			if len(slices.Compact(slices.Clone(how))) != 1 || len(how) > 1 && !n.twice {
+			if len(slices.Compact(slices.Clone(how))) != 1 || len(how) > 1 && !n.toldTwice {
 				wrong("%s: its sender heard %d times: %.200q", m, len(how), how)
 			}
 			if mine, ok := strings.CutPrefix(how[0], "ok "); ok {

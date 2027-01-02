@@ -175,7 +175,9 @@ type network struct {
 	at    map[string]*daemon
 	lines []*line
 	dials map[string]int
-	twice bool // a sender may hear the same again
+	// What check lets pass: a sender hears the same again, a message is
+	// taken again.
+	toldTwice, takenTwice bool
 	// fault is what's wrong with the nth line from one to another (from 0);
 	// nil: nothing.
 	fault func(from, to string, n int) fault

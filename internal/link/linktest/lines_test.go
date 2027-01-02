@@ -1,12 +1,14 @@
 package linktest
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -59,7 +61,7 @@ func TestSlowLine(t *testing.T) {
 	for i := range 20 {
 		b.task("a", fmt.Sprintf("t-%d", i), "small")
 	}
-	until(t, 4*time.Second, "what goes the other way", func() bool { b.book.mu.Lock(); defer b.book.mu.Unlock(); return len(b.said) == 20 })
+	until(t, 4*time.Second, "what goes the other way", func() bool { a.book.mu.Lock(); defer a.book.mu.Unlock(); return len(a.got) == 20 })
 	n.settle(t)
 	if took := time.Since(at); took < time.Duration(size)*time.Second/1_100_000 {
 		t.Errorf("%d bytes took only %s: the line isn't slow", size, took)
@@ -212,27 +214,28 @@ func TestStrangersAtTheSocket(t *testing.T) {
 	a.start()
 	linked(t, a, b)
 	at := time.Now()
+	var wg sync.WaitGroup
 	for _, says := range []string{
 		"", "\n", "GET / HTTP/1.1\r\nHost: x\r\n\r\n", "\x16\x03\x01\x02\x00\x01", `{"jsonrpc":"2.0","id":1,"method":"hel`,
 		"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"hello\"}\n", "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"task\",\"params\":{\"key\":\"task:t-1\",\"task_id\":\"t-1\",\"from\":\"x\",\"to\":\"y\"}}\n",
 		"CONNECT {}\r\nPING\r\nSUB > 1\r\n", "CONNECT {\"user\":\"a\",\"verbose\":true}\r\nPUB to.x.task 2\r\nhi\r\n", "PUB x 99999999999\r\n",
 		strings.Repeat("x", 20<<20), strings.Repeat("{}\n", 5000), strings.Repeat("[", 1<<20) + "\n",
 	} {
-		c, err := net.Dial("unix", link.SocketPath(b.dir))
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { c.Close() })
-		over := make(chan struct{})
-		go func() { io.Copy(io.Discard, c); close(over) }()
-		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		io.Copy(c, bytes.NewReader([]byte(says)))
-		select {
-		case <-over:
-		case <-time.After(8 * time.Second):
-			t.Errorf("one that said %.40q is still there", says)
-		}
+		wg.Go(func() {
+			c, err := net.Dial("unix", link.SocketPath(b.dir))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			c.SetDeadline(time.Now().Add(8 * time.Second))
+			wg.Go(func() { io.Copy(c, strings.NewReader(says)) })
+			if _, err := io.Copy(io.Discard, c); errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("one that said %.40q is still there", says)
+			}
+		})
 	}
+	wg.Wait()
 	a.task("b", "t-1", "hello")
 	b.task("a", "t-1", "hello")
 	n.settle(t)

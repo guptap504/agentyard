@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -148,7 +149,10 @@ func TestReceiverThatHangs(t *testing.T) {
 	}
 	b.task("a", "t-3", "the other way")
 	c.task("b", "t-4", "from another")
-	until(t, 10*time.Second, "what has nothing to do with it", func() bool { open, _ := n.open(); return len(open) == 3 })
+	until(t, 10*time.Second, "what has nothing to do with it", func() bool {
+		open, _ := n.open()
+		return !slices.ContainsFunc(open, func(s string) bool { return strings.Contains(s, "t-3") || strings.Contains(s, "t-4") })
+	})
 	for range 3 {
 		n.each("a", "b", (*line).cut)
 		time.Sleep(50 * time.Millisecond)

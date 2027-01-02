@@ -63,6 +63,9 @@ var flaws = map[string]string{
 	"damage that ends a link":           "with the outbox's page damaged the host has no link any more, and what's sent to it fails with \"no host under hosts:\"",
 	"damage that isn't told":            "the store has no checksums: a kept message that's damaged is lost, or changed, and nothing says so",
 	"told twice after a full disk":      "on a full disk an answered message can't be taken from the outbox, which isn't tried again: after the next start it's sent, and its sender told, once more",
+	"taken again on a full disk":        "a message whose answer can't be written is answered busy after it was handled: it's handled again each time it's sent, ten times a second",
+	"the clock put back":                "how long a line has been silent goes by the computer's clock: put back an hour, a dead line is noticed after an hour (-long)",
+	"forgotten after a week":            "what was answered is forgotten after 7 days by the computer's clock: a message whose answer was lost before that is handled again (-long)",
 	"TestAskedWhileItHangs":             "control, login and browse wait behind the tasks of their line: nothing is answered while the daemon is at one",
 	"TestStoppedWhileAtATask":           "Run returns while messages are still being handled: with the store closed their answers aren't kept, and they're handled again after the start",
 }

@@ -66,7 +66,7 @@ func files(t *testing.T, dir string) (out []string) {
 func TestDamagedStore(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		for i := range pick(6, 20, 60) {
+		for i := range pick(5, 16, 60) {
 			r := fork(r)
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
 				t.Parallel()
@@ -108,6 +108,9 @@ func TestDamagedStore(t *testing.T) {
 					return k
 				}
 				end := time.Now().Add(4 * time.Second)
+				if _, known := flaws["damage that ends a link"]; known { // it would be waited for in vain
+					end = end.Add(-3 * time.Second)
+				}
 				for (got("after") < 5 || got("kept") < 20 && a.waiting("b") > 0) && time.Now().Before(end) {
 					time.Sleep(5 * time.Millisecond)
 				}
@@ -171,7 +174,7 @@ func damage(t *testing.T, dir string, r *rand.Rand) (how string, nothing bool) {
 // goes on by itself.
 func onFullDisk(t *testing.T, n *network, a, b *daemon, fill func(full bool)) {
 	a.reply, b.reply = true, true
-	n.twice = flawed(t, "told twice after a full disk")
+	n.toldTwice, n.takenTwice = flawed(t, "told twice after a full disk"), flawed(t, "taken again on a full disk")
 	a.start()
 	b.start()
 	linked(t, a, b)

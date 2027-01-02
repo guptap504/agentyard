@@ -317,7 +317,10 @@ func Loopback(host string) bool {
 
 // Get gets what's at an address, which may be told from that of the index.
 // It's https, but for a server on this computer that has both.
-func Get(ctx context.Context, client *http.Client, index, at string, most int64) ([]byte, error) {
+func Get(ctx context.Context, home string, client *http.Client, index, at string, most int64) ([]byte, error) {
+	if IsSSH(index) {
+		return fromSSH(ctx, home, index, at, most)
+	}
 	base, err := url.Parse(index)
 	if err != nil || !Secure(base) {
 		return nil, fmt.Errorf("%q is no https:// address", index)

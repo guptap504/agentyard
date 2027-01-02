@@ -148,7 +148,7 @@ func (d *draft) load() {
 		return
 	}
 	var t core.ConnectorText
-	d.loading.Run(func() (err error) { t, err = d.v.a.Core.ConnectorText(d.name); return err }, func() {
+	d.loading.Run(func() (err error) { t, err = d.v.a.Core.ConnectorText("", d.name); return err }, func() {
 		_, lang := code.LanguageOf("a.lua", t.Source)
 		b := editor.NewBuffer(t.Source)
 		b.SetLanguage(lang)
@@ -226,7 +226,7 @@ func (d *draft) who() string {
 func (d *draft) check() {
 	at, text := d.st.Buffer.Version(), d.text()
 	as := ui.Untrack(d.who)
-	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector(d.name, as, text) }, func(c core.CheckedConnector, err error) {
+	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector("", d.name, as, text) }, func(c core.CheckedConnector, err error) {
 		if at != d.st.Buffer.Version() {
 			return // it was edited since: another check comes
 		}
@@ -280,7 +280,7 @@ func (d *draft) write() {
 	}
 	text := d.text()
 	var t core.ConnectorText
-	d.save.Run(func() (err error) { t, err = d.v.a.Core.SaveConnector(d.name, text); return err }, func() {
+	d.save.Run(func() (err error) { t, err = d.v.a.Core.SaveConnector("", d.name, text); return err }, func() {
 		d.file.Set(t)
 		d.theirs.Set(nil)
 		d.follow()
@@ -374,7 +374,7 @@ func (v *view) editor(name string) {
 	// another editor, or have an agent do it.
 	ui.Watch(func() bool { return v.onScreen() && d.ready.Get() }, func(on, _ bool) {
 		if on {
-			ui.OnCleanup(v.a.Core.FollowConnector(name, func(t core.ConnectorText) { v.a.Post(func() { d.found(t) }) }))
+			ui.OnCleanup(v.a.Core.FollowConnector("", name, func(t core.ConnectorText) { v.a.Post(func() { d.found(t) }) }))
 		}
 	})
 	ui.Watch(v.a.Dark.Get, func(dark, _ bool) {
@@ -554,7 +554,7 @@ func (d *draft) run() {
 			return err
 		}
 		var err error
-		got, err = d.v.a.Core.TryConnector(d.name, as, text, t.Name, in)
+		got, err = d.v.a.Core.TryConnector("", d.name, as, text, t.Name, in)
 		return err
 	}, func() { d.tried.Set(got) })
 }

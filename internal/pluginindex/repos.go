@@ -118,13 +118,13 @@ func Sources(home, kind, ours string) []string {
 
 var (
 	shortRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/\.?[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
-	errRepo = errors.New("give a repository on GitHub, such as acme/agentyard-plugins, the https:// address of a list (index.json), or a folder")
+	errRepo = errors.New("give a repository on GitHub, such as acme/agentyard-plugins, the ssh address of one on any server, such as git@github.com:acme/agentyard-plugins.git, the https:// address of a list (index.json), or a folder")
 )
 
 const gitHub = "https://github.com/"
 
-// Tidy is a repository as it's kept: https://github.com/owner/name, the address
-// of a list, or the full path of a folder.
+// Tidy is a repository as it's kept: https://github.com/owner/name, its ssh
+// address, the address of a list, or the full path of a folder.
 func Tidy(at string) (string, error) {
 	at = strings.TrimSpace(at)
 	if rest, ok := strings.CutPrefix(filepath.ToSlash(at), "~/"); ok {
@@ -137,8 +137,11 @@ func Tidy(at string) (string, error) {
 	if filepath.IsAbs(at) {
 		return filepath.Clean(at), nil
 	}
+	if IsSSH(at) {
+		return strings.TrimRight(at, "/"), nil
+	}
 	short := at
-	for _, p := range []string{gitHub, "http://github.com/", "https://www.github.com/", "www.github.com/", "github.com/", "git@github.com:", "ssh://git@github.com/"} {
+	for _, p := range []string{gitHub, "http://github.com/", "https://www.github.com/", "www.github.com/", "github.com/"} {
 		if rest, ok := strings.CutPrefix(at, p); ok { // what's after the name is a page of it
 			if f := strings.SplitN(rest, "/", 3); len(f) > 1 {
 				short = f[0] + "/" + f[1]
@@ -157,7 +160,8 @@ func Tidy(at string) (string, error) {
 }
 
 // ListOf is where the list of a repository is, as Tidy gives it: on GitHub, in
-// the branch that its job publishes to. A folder's is the folder.
+// the branch that its job publishes to. A folder's is the folder, and that of one
+// with an ssh address is in it (Get).
 func ListOf(at string) string {
 	if rest, ok := strings.CutPrefix(at, gitHub); ok && shortRE.MatchString(rest) {
 		return "https://raw.githubusercontent.com/" + rest + "/published/" + Name
@@ -169,6 +173,9 @@ func ListOf(at string) string {
 func Called(at string) string {
 	if filepath.IsAbs(at) {
 		return at
+	}
+	if IsSSH(at) {
+		return strings.TrimSuffix(strings.TrimPrefix(at, "ssh://"), ".git")
 	}
 	return strings.TrimPrefix(at, "https://")
 }
@@ -185,7 +192,7 @@ type Repo struct {
 // Explain says what to do about a repository whose list can't be got.
 func Explain(at string, err error) error {
 	if s, ok := errors.AsType[*StatusError](err); ok && strings.HasPrefix(s.Status, "404") && strings.HasPrefix(at, gitHub) {
-		return fmt.Errorf("%s has published no list, or is private. Its job on GitHub makes the list, in a branch named published: in a copy of agentyard's repository, turn on Actions and run it once. For a private one, give the folder of your clone", Called(at))
+		return fmt.Errorf("%s has published no list, or is private. Its job on GitHub makes the list, in a branch named published: in a copy of agentyard's repository, turn on Actions and run it once. For a private one, give its ssh address, git@github.com:%s.git", Called(at), strings.TrimPrefix(at, gitHub))
 	}
 	return fmt.Errorf("%s: %w", Called(at), err)
 }
@@ -221,6 +228,11 @@ func AddRepo(home, kind, ours, at string, check func(at string) error) error {
 // DropRepo has none come from at any more. What the user has from it stays.
 func DropRepo(home, kind, ours, at string) error {
 	return changeRepos(home, func(f *reposFile) error {
+		defer func() {
+			if !slices.Contains(f.Connectors.Own, at) && !slices.Contains(f.Harnesses.Own, at) {
+				dropClone(home, at)
+			}
+		}()
 		r := f.of(kind)
 		if at == ours {
 			r.NotOurs = true

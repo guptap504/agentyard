@@ -177,6 +177,7 @@ peers:
 		t.Errorf("newer versions on b, which looks: %v", err)
 	}
 	testHarnessesOverTheLink(t, ctx, a.d, b.d)
+	testConnectorsOverTheLink(t, ctx, a.d, b.d)
 	// The browser is for b's own user to install: no other host can, nor by
 	// asking for a version of it.
 	if err := a.d.control(ctx, "b", control.MethodInstallBrowser, struct{}{}, nil); err == nil || !strings.Contains(err.Error(), "unknown control method") {

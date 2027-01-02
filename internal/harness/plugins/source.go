@@ -89,7 +89,7 @@ func (s Source) List(ctx context.Context) (list []pluginindex.Plugin, broken []s
 		}
 		return list, broken, err
 	}
-	b, err := pluginindex.Get(ctx, s.client(), s.At, "", pluginindex.Most)
+	b, err := pluginindex.Get(ctx, base(), s.client(), s.At, "", pluginindex.Most)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -120,7 +120,7 @@ func (s Source) Files(ctx context.Context, p pluginindex.Plugin) (map[string][]b
 			return nil, fmt.Errorf("it has %d files, and may have %d", len(p.Files), maxFiles)
 		}
 		for _, f := range p.Files {
-			b, err := pluginindex.Get(ctx, s.client(), s.At, f.At, maxFile)
+			b, err := pluginindex.Get(ctx, base(), s.client(), s.At, f.At, maxFile)
 			if err != nil {
 				return nil, err
 			}

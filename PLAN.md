@@ -1616,10 +1616,10 @@ Found by trying all six harnesses with no login: Copilot, OpenCode and pi show t
 The user: "it is important for people to be able to point to their own plugins and harnesses repo". The environment variables did it only for who starts agentyard from a shell.
 
 - **Beside agentyard's own, not in place of it**: each kind has a list of repositories, asked at the same time, the user's first. The first that has a name gives it. agentyard's own can be turned off. Priorities or a choice for each plugin were left out: the order does it.
-- **What a repository is**: GitHub's `owner/name`, which is the list on its branch `published`, as the repositories' own workflow writes it, so a fork works as it is; an https `index.json`; or a folder. No private GitHub repositories: that needs a sign-in, and a clone does it.
+- **What a repository is**: GitHub's `owner/name`, which is the list on its branch `published`, as the repositories' own workflow writes it, so a fork works as it is; an https `index.json`; or a folder. Private ones came later, over ssh (below).
 - **Which one a plugin is from is part of what's in use** (`Plugin.From`, `Release.From`). Version numbers of two repositories say nothing about each other, so one from another repository is newer whatever its number. One that can't be reached keeps its place, by what it had: an hour without a network mustn't swap a company's harness for the public one.
 - **Harnesses move by themselves, after their try, and connectors when the user says so**, as their updates do.
-- **Linked machines** get the harnesses' repositories with the list, kept apart by who told them (`told` in `repos.json`), and never as their own choice. A machine that two computers dial asks both's.
+- **Linked machines** got the harnesses' repositories with the list. Since the machine pages (below) each has its own, and what it was told became that.
 - **Only the user's**: no agent's tool adds or removes one. An environment variable is still the one place for all, and the app then says so.
 
 ### NATS carries the messages (decided 2027-01-02)
@@ -1692,6 +1692,18 @@ In this order: timing on a fake clock, and starts that are interrupted; the codi
 - **Agents in one folder reserve the files they're about to change** (`files_reserve`, `files_release`), and are told who has one. All or nothing, 100 at most, and given back when the agent stops or has rested for 5 minutes. It's an agreement: nothing is blocked.
 - **"Working, silent":** an agent at work that no event came from for 15 minutes is marked, with the tool it's in if it's in one. Not while it waits for another agent's answer.
 - Both show for agents on other machines. Reserved files only on the machine of the agents' owner: file names say what somebody works on.
+
+### A page for each machine (agreed 2027-01-02)
+
+The user: a clearer picture of each machine, a Telegram bot on a server rather than the laptop so that no message is lost, and "why do scripts and repos need to be shared? a machine can have access to an internal repo with proprietary connectors."
+
+- **Settings are the app's own things. A machine has a page of its own**, opened in the sidebar: Overview, Coding agents, Connectors, Programs, Terminal. ☰ › Machines lists them all. No picker of machines on the page: the sidebar is that.
+- **Nothing is shared between machines:** versions, scripts, repositories and connected services are each machine's. Telling the others at each link-up is gone (`follow_harnesses`), and with it the question of whose choice was the last. What was chosen before stays on each machine, and repositories it was told of became its own. "Use on all machines" copies one choice once.
+- **The machine does it itself.** The app's daemon passes `harnesses` and `connectors` calls on over the link, for a machine that it dials; a machine that was dialled can't ask back. An older agentyard is said to need an update.
+- **Signing in to a service on another machine** uses the browser of the computer the user is at. The service sends it back to that computer's `127.0.0.1`, whose daemon passes the answer on. The sign-in's secret half (PKCE) and what comes of it never leave the machine the account is on.
+- **Private repositories over ssh:** the machine gets the branch `published` with its own key, from any git server. Git keeps it in a bare clone under `<home>/repos`: nothing is checked out, and no hook or filter of it can run. Every script is still checked against the list. ssh never asks (`BatchMode`): a server it doesn't know, or a key with a passphrase and no agent, is said in words, with what to do. agentyard sees no key. A GitHub app or a token was the other way: more to set up, and only for GitHub.
+- **The terminal** is a shell of the machine itself, in no agent, with tabs, and goes on when the app closes. It's the user's alone.
+- **Next: accounts that live anywhere.** An agent on any machine uses an account where it is: the call is made there, and the sign-in and the script stay there. Moving one is an action of its own.
 
 ---
 

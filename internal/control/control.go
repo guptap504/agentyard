@@ -1127,6 +1127,10 @@ func (c *Client) conn(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+// ErrCut is a daemon that went away with a call unanswered: it may have done
+// it or not.
+var ErrCut = errors.New("the daemon stopped, or restarted, before it answered")
+
 // ErrStuck is a daemon that takes connections and answers none: frozen, or
 // hung.
 var ErrStuck = errors.New("the agentyard daemon runs but doesn't answer: agentyard daemon restart (agents keep running)")
@@ -1204,7 +1208,7 @@ func (c *Client) request(ctx context.Context, method string, params, result any,
 			if method == "status" { // asked all the time, and nothing is done by it
 				return fmt.Errorf("the daemon stopped, or is restarting (%w)", err)
 			}
-			return fmt.Errorf("the daemon stopped, or restarted, before it answered: see whether that was done before you do it again (%s: %w)", method, err)
+			return fmt.Errorf("%w: see whether that was done before you do it again (%s: %w)", ErrCut, method, err)
 		}
 		if !m.IsResponse() {
 			var e progress.Event

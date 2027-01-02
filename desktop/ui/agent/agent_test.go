@@ -1222,6 +1222,19 @@ func TestOpeningOverARestart(t *testing.T) {
 	r.Daemon.Update(func(m *coretest.Mesh) { m.Windows["web"] = nil })
 	r.App.Ended("web", "")
 	r.Until("its session open again", func() bool { return n.Load() > 1 && r.Shell.Term() != nil })
+
+	// The daemon restarts while the agent opens, which isn't the agent's error.
+	r = uitest.New(t)
+	n.Store(0)
+	r.Daemon.Gate = func(_ context.Context, method string) error {
+		if method == "OpenRunning" && n.Add(1) == 1 {
+			return fmt.Errorf("%w: see (open: EOF)", core.ErrCut)
+		}
+		return nil
+	}
+	r.Go("web")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	r.Hasnt("before it answered")
 }
 
 // The connection drops and is back while the first opening is under way, which

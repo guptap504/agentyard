@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -389,6 +391,55 @@ func (b *Broker) noHookMissed(a *agent) bool {
 	return (err == nil || errors.Is(err, fs.ErrNotExist)) && len(late) == 0
 }
 
+// missedWithin is when the hooks that no daemon took are looked for again:
+// longer than one tries.
+const missedWithin = 5 * time.Second
+
+// hearMissed has an agent that was just adopted be in the state that its
+// missed hooks say, such as that of its start: they come by themselves only
+// with its next one, which may be when somebody types to it. They stay where
+// they are, and come then too. It reports whether there were any.
+func (b *Broker) hearMissed(a *agent) bool {
+	spool := filepath.Join(a.spec.StateDir(b.cfg.Dir), wire.SpoolName)
+	files := []string{spool}
+	late, _ := os.ReadDir(spool + wire.SpoolLate) // by name: the oldest first
+	for _, f := range late {
+		if strings.HasSuffix(f.Name(), ".jsonl") {
+			files = append(files, filepath.Join(spool+wire.SpoolLate, f.Name()))
+		}
+	}
+	var evs []hn.Event
+	for _, f := range files {
+		if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() || fi.Size() > maxMissed {
+			continue
+		}
+		text, _ := os.ReadFile(f)
+		for line := range bytes.Lines(text) {
+			var p wire.HookParams
+			if json.Unmarshal(line, &p) == nil {
+				evs = append(evs, p.Events...)
+			}
+		}
+	}
+	evs = slices.DeleteFunc(evs, func(e hn.Event) bool { return e.Kind == hn.SessionEnd }) // it runs
+	if len(evs) == 0 {
+		return false
+	}
+	b.mu.Lock()
+	now := b.clk.Now()
+	for _, e := range evs {
+		a.m.Apply(state.Event{Event: e, At: now})
+	}
+	st := a.m.State(now)
+	b.note(a.addr, progress.OpRecover, progress.StepRecover, "its hooks that no daemon took say "+string(st), map[string]any{"state": st, "hooks": len(evs)})
+	b.mu.Unlock()
+	b.kick(a)
+	return true
+}
+
+// maxMissed is more than a guest keeps of them.
+const maxMissed = 16 << 20
+
 // machineTimeout is how long a sandbox may take to be found while the daemon
 // starts, which answers nobody until every agent is matched.
 var machineTimeout = 5 * time.Second
@@ -670,6 +721,16 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			b.note(a.addr, progress.OpRecover, progress.StepRecover, "its last hook said "+string(rec.Last.State)+", and it has sent none since", map[string]any{"state": rec.Last.State})
 			b.mu.Unlock()
 			b.kick(a)
+		} else if !b.hearMissed(a) {
+			// One that was just being sent goes there once it isn't answered.
+			b.clk.AfterFunc(missedWithin, func() {
+				b.mu.Lock()
+				waits := a.block == blk && a.m.Reason(b.clk.Now()) == state.ReasonBrokerRestart
+				b.mu.Unlock()
+				if waits {
+					b.hearMissed(a)
+				}
+			})
 		}
 		b.adoptStatus(a, rex, blk)
 	}

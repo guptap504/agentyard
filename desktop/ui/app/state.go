@@ -496,8 +496,9 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			if err != nil {
 				o.Error = err.Error()
 				// The connection can be back before this answer is here, or
-				// break and return with no news of either.
-				if (o.cut || ofLink(err)) && o.again < 3 {
+				// break and return with no news of either. So can a daemon
+				// that restarts.
+				if (o.cut || ofLink(err) || errors.Is(err, core.ErrCut)) && o.again < 3 {
 					o.lost, o.again = true, o.again+1
 				}
 				return

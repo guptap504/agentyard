@@ -658,3 +658,71 @@ func TestAdoptedAsItsLastHookSaid(t *testing.T) {
 		})
 	}
 }
+
+// The hooks that no daemon took say what an adopted agent is at, such as the
+// one of its start, which came as the daemon was killed: no other comes until
+// somebody types to it. One that was just being sent counts once it's there.
+func TestAdoptedWithHooksMissed(t *testing.T) {
+	line := func(events ...string) string {
+		ad, _ := hn.Get("opencode")
+		var out strings.Builder
+		for _, e := range events {
+			ev, input, evs := ad.Events().Translate(e, json.RawMessage("{}"))
+			b, err := json.Marshal(wire.HookParams{Event: ev, Input: input, Events: evs, Replayed: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out.Write(append(b, '\n'))
+		}
+		return out.String()
+	}
+	for name, c := range map[string]struct {
+		spool, late string
+		after       bool // they're there only a moment after the daemon is
+		want        state.State
+	}{
+		"its start":                 {line("start"), "", false, state.Idle},
+		"its start a moment later": {line("start"), "", true, state.Idle},
+		"its start kept apart":     {"", line("start"), false, state.Idle},
+		"and a turn":                {line("start"), line("prompt", "tool.before"), false, state.Working},
+		"none":                      {"", "", false, state.Unknown},
+		"torn":                      {line("start")[:20], "", false, state.Unknown},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, withStore(), func(_ *harness, c *Config) { c.Store = &killStore{Store: c.Store} },
+				withMesh("projects:\n  backend: { path: $ROOT/backend, harness: opencode }\n"))
+			if err := h.b.Up("backend"); err != nil {
+				t.Fatal(err)
+			}
+			h.advance(time.Second)
+			spool := filepath.Join(h.b.agents["backend"].spec.StateDir(h.cfg.Dir), wire.SpoolName)
+			write := func() {
+				for f, text := range map[string]string{spool: c.spool, filepath.Join(spool+wire.SpoolLate, "1.jsonl"): c.late} {
+					if text == "" {
+						continue
+					}
+					if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(f, []byte(text), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			h.cfg.Store.(*killStore).Flush()
+			h.kill()
+			if !c.after {
+				write()
+			}
+			h.restartBroker()
+			if c.after {
+				write()
+				h.advance(missedWithin + time.Second)
+			}
+			live, _ := h.b.Live(t.Context())
+			if l := live["backend"]; l.State != c.want {
+				t.Errorf("%s (%s), want %s", l.State, l.StateReason, c.want)
+			}
+		})
+	}
+}

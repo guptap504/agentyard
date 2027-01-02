@@ -218,6 +218,9 @@ func (c *Core) Open(agent string) (Opened, error) { return c.open(agent, c.gui.O
 // stopped meanwhile.
 var ErrNotRunning = cli.ErrNotRunning
 
+// ErrCut is the daemon gone, or restarted, before it answered.
+var ErrCut = control.ErrCut
+
 // OpenRunning opens an agent that runs, with nobody asking: it starts neither
 // the agent nor a daemon. What was stopped on purpose stays stopped.
 func (c *Core) OpenRunning(agent string) (Opened, error) {

@@ -25,12 +25,12 @@ Read your package's doc comment first: what it must provide, and the React files
 ## Native first
 Use MyGo's own plugins and `docs/ui` components before writing one; name a new plugin in your report. Use native APIs through `a.Sys` (`native.System`), so that tests use its fake:
 - Pickers, save and confirmations are the system's; menus too. No tray icon, no start at login. One global shortcut only, the launcher's.
-- Links: `a.OpenLink`, http and https only. Any other scheme only from constants in our code.
-- Never `OpenPath`, `LaunchApp` or `LaunchExecutable` on a path from an agent's project: it could run a program. Reveal it in its folder instead.
+- Links and paths that an agent or a program wrote: `a.Follow(core.Link{Agent, Text, Dir}, core.Click)`, nothing else. It opens web pages, mail, files, folders and the editor, asks before another app's link, and says why when nothing opens. Say whose text it is: a path in a sandbox or on another machine isn't this computer's. A terminal's finds them by itself (`desktop/term`), a web view's go through `a.PageLink`, which asks first. `a.OpenLink` is for addresses of our own.
+- Never `OpenPath`, `LaunchApp` or `LaunchExecutable` outside `core/open.go`: it could run a program, which Follow shows in its folder instead.
 - `a.Sys` works on this machine only. For an agent elsewhere hide Reveal and the like (`app.Host(x.Card) != ""`); don't guess a local path.
 - Trash only where today's app deletes. No `mygo.Secrets`: logins and keys stay with the daemon and each harness.
 - Mac permissions: Screen Recording and Accessibility only, guided by `core.GuideMac` on the user's click.
-- Markdown from agents loads no remote images; its links go through `a.OpenLink`.
+- Markdown from agents loads no remote images; its links, and the paths in its code, go through `a.Markdown`, which completes its options.
 - Nothing runs while idle: no timers or animations that go on (`TestIdleDrawsNothing`).
 
 ## Examples to start from

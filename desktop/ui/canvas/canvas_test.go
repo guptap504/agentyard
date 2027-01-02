@@ -206,12 +206,24 @@ func TestLinksAskFirst(t *testing.T) {
 	if len(r.Sys.Opened()) != 1 || r.Sys.Opened()[0] != "https://example.com/" {
 		t.Errorf("opened %v", r.Sys.Opened())
 	}
-	for _, u := range []string{"file:///etc/passwd", "javascript:alert(1)", "agentyard://x"} {
+	// What a page can't be let do isn't asked about; a path and another app's
+	// link are, once.
+	r.Sys.Answer = func(native.Question) int { return 1 }
+	for i, u := range []string{"javascript:alert(1)", "data:text/html,x", "", "https://example.com/" + strings.Repeat("a", 3000), "file:///etc/passwd", "zoommtg://x"} {
 		w.Post("/link", `{"url":"`+u+`"}`)
 		r.Settle()
+		if want := 2 + max(0, i-3); len(r.Sys.Asked()) != want || len(r.Sys.Opened()) != 1 || len(r.Sys.OpenedPaths()) != 0 {
+			t.Errorf("%.40q: asked %v, opened %v", u, r.Sys.Asked(), r.Sys.Opened())
+		}
 	}
-	if len(r.Sys.Asked()) != 2 || len(r.Sys.Opened()) != 1 {
-		t.Errorf("asked %v, opened %v", r.Sys.Asked(), r.Sys.Opened())
+	if got := r.Sys.Asked()[2].Detail; got != "file:///etc/passwd" {
+		t.Errorf("asked about %q", got)
+	}
+	r.Sys.Answer = func(native.Question) int { return 0 }
+	w.Post("/link", `{"url":"zoommtg://x"}`)
+	r.Settle()
+	if got := r.Sys.Opened(); len(r.Sys.Asked()) != 5 || len(got) != 2 || got[1] != "zoommtg://x" {
+		t.Errorf("asked %v, opened %v", r.Sys.Asked(), got)
 	}
 }
 

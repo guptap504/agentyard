@@ -27,6 +27,7 @@ func New(parent func() *mygo.Window) System {
 type system struct{ parent func() *mygo.Window }
 
 func (system) OpenExternal(url string) error { return mygo.Shell.OpenExternal(url) }
+func (system) OpenPath(path string) error    { return mygo.Shell.OpenPath(path) }
 func (system) Reveal(path string) error      { return mygo.Shell.RevealItem(path) }
 func (system) FileIcon(path string, size int) ([]byte, error) {
 	return mygo.Shell.FileIcon(path, size)

@@ -968,7 +968,7 @@ func handle(ctx context.Context, d Daemon, w *wire.Writer, m *wire.Message) (any
 		return handleConnectors(ctx, d, m.DecodeParams)
 	case MethodCanvas:
 		return handleCanvas(ctx, d, m.DecodeParams)
-	case MethodFileList, MethodFileRead, MethodFileWrite, MethodFileStat, MethodFileNames, MethodFileSearch:
+	case MethodFileList, MethodFileRead, MethodFileWrite, MethodFileStat, MethodFilePart, MethodFileNames, MethodFileSearch:
 		return handleFiles(ctx, d, m.Method, m.DecodeParams)
 	case MethodKeys:
 		return handleKeys(ctx, d, m.DecodeParams)

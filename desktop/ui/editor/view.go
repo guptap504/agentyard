@@ -471,14 +471,13 @@ func (x *session) preview(d *doc) {
 		kit.Scroll(func() {
 			ui.Row().Style(kit.Wide, s.Justify(s.Center), s.Padding(24)).Children(func() {
 				var page *markdown.ViewElement
-				page = markdown.View(func() string { return code.Text(text()) }, &markdown.Options{LinkColor: func(string) (s.Color, bool) { return kit.Sky, true }, LinkMenu: x.a.LinkMenu(x.agent), OnLink: func(url string) bool {
-					if frag, ok := strings.CutPrefix(url, "#"); ok {
+				page = markdown.View(func() string { return code.Text(text()) }, x.a.Markdown(&markdown.Options{LinkColor: func(string) (s.Color, bool) { return kit.Sky, true }, OnLink: func(url string) bool {
+					frag, ok := strings.CutPrefix(url, "#")
+					if ok {
 						page.ScrollToAnchor(frag)
-						return true
 					}
-					x.a.OpenLink(url)
-					return true
-				}})
+					return ok
+				}}, core.Link{Agent: x.agent, Dir: path.Join("/workspace", path.Dir(d.path))}))
 				page.Style(kit.Grow, s.MaxWidth(760), s.FontSize(14))
 			})
 		}).Label("Preview of " + code.Name(d.path))

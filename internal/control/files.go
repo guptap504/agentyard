@@ -19,6 +19,7 @@ const (
 	MethodFileRead  = "file_read"  // FileParams → FileContent
 	MethodFileWrite = "file_write" // FileWriteParams → FileWritten
 	MethodFileStat  = "file_stat"  // FileParams → FileStat
+	MethodFilePart  = "file_part"  // FilePartParams → FilePart
 	MethodFileNames = "file_names" // FileParams → FileNames, Path unused
 	// FileSearchParams → FileFound: a text in the project's files, where
 	// they are. One with a session ends the search that the session asked
@@ -34,6 +35,14 @@ type FileParams struct {
 	Host  string `json:"host,omitempty"`
 	Agent string `json:"agent"`
 	Path  string `json:"path"`
+}
+
+// FilePartParams asks for the bytes of a file of any kind, from Off on, at most
+// Max (0: as many as a message takes, projectfs.MaxPart).
+type FilePartParams struct {
+	FileParams
+	Off int64 `json:"off,omitempty"`
+	Max int   `json:"max,omitempty"`
 }
 
 // FileWriteParams replaces a file's content. With Base, the file must
@@ -69,6 +78,7 @@ type (
 	FileList    = projectfs.List
 	FileStat    = projectfs.Stat
 	FileContent = projectfs.File
+	FilePart    = projectfs.Part
 	FileNames   = vcs.Names
 	FileQuery   = projectfs.Query
 	FileMatch   = projectfs.Match
@@ -82,6 +92,7 @@ type Filer interface {
 	FileRead(ctx context.Context, p FileParams) (FileContent, error)
 	FileWrite(ctx context.Context, p FileWriteParams) (FileWritten, error)
 	FileStat(ctx context.Context, p FileParams) (FileStat, error)
+	FilePart(ctx context.Context, p FilePartParams) (FilePart, error)
 	FileNames(ctx context.Context, p FileParams) (FileNames, error)
 	FileSearch(ctx context.Context, p FileSearchParams) (FileFound, error)
 }
@@ -97,6 +108,13 @@ func handleFiles(ctx context.Context, d Daemon, method string, decode func(any) 
 			return nil, err
 		}
 		return f.FileWrite(ctx, p)
+	}
+	if method == MethodFilePart {
+		var p FilePartParams
+		if err := decode(&p); err != nil {
+			return nil, err
+		}
+		return f.FilePart(ctx, p)
 	}
 	if method == MethodFileSearch {
 		var p FileSearchParams
@@ -146,6 +164,13 @@ func (c *Client) FileWrite(ctx context.Context, p FileWriteParams) (FileWritten,
 func (c *Client) FileStat(ctx context.Context, p FileParams) (FileStat, error) {
 	var r FileStat
 	err := c.call(ctx, MethodFileStat, p, &r)
+	return r, err
+}
+
+// FilePart reads some of a file's bytes (MethodFilePart).
+func (c *Client) FilePart(ctx context.Context, p FilePartParams) (FilePart, error) {
+	var r FilePart
+	err := c.call(ctx, MethodFilePart, p, &r)
 	return r, err
 }
 

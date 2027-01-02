@@ -15,6 +15,7 @@ type filer interface {
 	FileRead(ctx context.Context, p control.FileParams) (control.FileContent, error)
 	FileWrite(ctx context.Context, p control.FileWriteParams) (control.FileWritten, error)
 	FileStat(ctx context.Context, p control.FileParams) (control.FileStat, error)
+	FilePart(ctx context.Context, p control.FilePartParams) (control.FilePart, error)
 	FileNames(ctx context.Context, p control.FileParams) (control.FileNames, error)
 	FileSearch(ctx context.Context, p control.FileSearchParams) (control.FileFound, error)
 }
@@ -78,6 +79,15 @@ func (b *uiBackend) FileStat(ctx context.Context, agent, path string) (control.F
 		return control.FileStat{}, err
 	}
 	r, err := f.FileStat(ctx, p)
+	return r, older(err)
+}
+
+func (b *uiBackend) FilePart(ctx context.Context, agent, path string, off int64, most int) (control.FilePart, error) {
+	f, p, err := b.files(ctx, agent, path)
+	if err != nil {
+		return control.FilePart{}, err
+	}
+	r, err := f.FilePart(ctx, control.FilePartParams{FileParams: p, Off: off, Max: most})
 	return r, older(err)
 }
 

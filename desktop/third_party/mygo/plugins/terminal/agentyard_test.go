@@ -488,3 +488,51 @@ func TestRest(t *testing.T) {
 		t.Error("a terminal closed at rest still shows")
 	}
 }
+
+// TestLinkScreenHyperlink: an app that finds links in the text can tell a
+// hyperlink, whose address the built-in detection then opens.
+func TestLinkScreenHyperlink(t *testing.T) {
+	loadLib(t)
+	var opened, seen []string
+	var kept LinkScreen
+	term, err := New(Options{
+		Conn: newPipe(),
+		LinkAt: func(screen LinkScreen, col, row int) (Link, bool) {
+			kept = screen
+			at := screen.Hyperlink(col, row)
+			seen = append(seen, at)
+			if screen.Hyperlink(-1, 0)+screen.Hyperlink(0, 999)+screen.Hyperlink(999, 0) != "" {
+				t.Error("a cell out of the screen has a hyperlink")
+			}
+			return Link{Text: "the text", Spans: []LinkSpan{{Row: row, Col0: 0, Col1: 20}}}, at == ""
+		},
+		OpenLink: func(link string) bool { opened = append(opened, link); return true },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	tt := newTester(func() { show(term) }, 480, 200)
+	defer tt.Close()
+	term.Feed([]byte("\x1b]8;;https://example.com/real\x1b\\/tmp/other.png\x1b]8;;\x1b\\\r\n/tmp/plain.png"))
+	tt.Frame()
+	v := term.v
+	for row, want := range []string{"https://example.com/real", "the text"} {
+		opened = nil
+		p := ui.Point{X: float32(v.ox+3*v.cellW) / v.scale, Y: (float32(v.oy) + (float32(row)+0.5)*float32(v.cellH)) / v.scale}
+		tt.HoldModifiers(ui.Cmd)
+		tt.MoveTo(p)
+		tt.Press(p.X, p.Y)
+		tt.Release(p.X, p.Y)
+		tt.Frame()
+		if !slices.Equal(opened, []string{want}) {
+			t.Errorf("row %d opened %q, want %q", row, opened, want)
+		}
+	}
+	if !slices.Contains(seen, "https://example.com/real") || !slices.Contains(seen, "") {
+		t.Errorf("told %q", seen)
+	}
+	if kept.Hyperlink(3, 0) != "" {
+		t.Error("a screen kept after the call still answers")
+	}
+}

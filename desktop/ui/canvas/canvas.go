@@ -304,4 +304,4 @@ func (x *canvas) answer(w http.ResponseWriter, sc control.CanvasScene, err error
 	_ = json.NewEncoder(w).Encode(scene{sc.Scene, sc.Version}) // fails only once the page is gone
 }
 
-func (x *canvas) link(raw string) { x.a.PageLink(raw, &x.asking) }
+func (x *canvas) link(raw string) { x.a.PageLink(x.agent, raw, &x.asking) }

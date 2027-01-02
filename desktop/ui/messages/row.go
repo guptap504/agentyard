@@ -317,17 +317,11 @@ func (v *view) detail(id string) {
 var look = &markdown.Theme{FontSize: 14, CodeFont: kit.MonoFamily, Link: kit.Sky, LinkUnderline: true}
 
 // markdown is a text of an agent's, laid out; as it is, when that would hold
-// the window up. Its links are of agents.
-func (v *view) markdown(text string, agents ...string) {
+// the window up. from wrote it, to also.
+func (v *view) markdown(text, from string, also ...string) {
 	text = kit.Calm(text)
 	if !heavy(text) {
-		markdown.View(text, &markdown.Options{PreserveLineBreaks: true, Theme: look, LinkMenu: v.a.LinkMenu(agents...), OnLink: func(url string) bool {
-			if strings.HasPrefix(url, "#") {
-				return false // a heading or a footnote of its own
-			}
-			v.a.OpenLink(url)
-			return true
-		}})
+		markdown.View(text, v.a.Markdown(&markdown.Options{PreserveLineBreaks: true, Theme: look}, core.Link{Agent: from}, also...))
 		return
 	}
 	ui.Text("Shown as plain text: it's too large to lay out.").Style(kit.Small)

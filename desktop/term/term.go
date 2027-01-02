@@ -6,7 +6,7 @@
 //		Target: func(ctx context.Context) (term.Target, error) { … }, // where the window is now
 //		Dark:   true,
 //		AppKey: func(mods ui.Modifiers, key ui.Key) bool { … },        // the app's shortcuts first
-//		OnLink: func(url string) { … },                               // a link was ⌘-clicked
+//		OnLink: func(l term.Link) { … },                              // a link or a path was ⌘-clicked
 //	})
 //	…
 //	t.View().Focus() // in a view function: fills its box
@@ -26,7 +26,7 @@
 // (SetShown). Off screen a terminal goes on following its program.
 //
 // Methods are safe from any goroutine but View and Focus, which are the
-// main thread's. AppKey, OnLink, OnPath, OnFind, OnCopy, OnZoom and ContextMenu are
+// main thread's. AppKey, OnLink, OnFind, OnCopy, OnZoom and ContextMenu are
 // called on the main thread; OnTitle, OnState, OnBell and OnNotify one at a
 // time from a goroutine of the terminal: change signals there with
 // ui.Context.Post.
@@ -91,15 +91,11 @@ type Options struct {
 	// AppKey sees each key press first and says whether it was the app's:
 	// the program never gets those.
 	AppKey func(mods ui.Modifiers, key ui.Key) bool
-	// OnLink gets a web or mail link (http, https, mailto) that was
-	// ⌘-clicked (Ctrl elsewhere), for the app to open, or to ask first.
-	// Nil opens it in the browser. Any other scheme is never opened.
-	OnLink func(url string)
-	// OnPath gets a file path that was ⌘-clicked, as printed (a :line:col
-	// suffix too), and the program's folder ("" if unknown). The path is
-	// one of the program's machine, which a sandboxed or remote agent does
-	// not share: never open it on this one.
-	OnPath func(path, dir string)
+	// OnLink gets a link of any scheme or a path that was ⌘-clicked (Ctrl
+	// elsewhere), also in a program that takes the mouse. Nothing else opens
+	// it: a program can print anything. A path is one of the program's
+	// machine, which a sandboxed or remote agent does not share.
+	OnLink func(Link)
 	// OnTitle gets the program's title each time it changes.
 	OnTitle func(title string)
 	// OnState gets the connection's changes, with why for people when it
@@ -121,9 +117,9 @@ type Options struct {
 	// OnZoom gets the wheel with ⌘ (Ctrl elsewhere): steps up or down, for
 	// the app to change every terminal's size (SetFontSize).
 	OnZoom func(steps int)
-	// ContextMenu adds items after the terminal's own; link is the web link
-	// that was clicked, or "".
-	ContextMenu func(m *ui.Menu, link string)
+	// ContextMenu adds items after the terminal's own; the link is the one
+	// that was clicked, with Text "" for none.
+	ContextMenu func(m *ui.Menu, l Link)
 	// Typed sees what's typed into the window (rexattach.Typing.Keys).
 	Typed func(b []byte)
 
@@ -136,6 +132,8 @@ type Terminal struct {
 	o    Options
 	term *terminal.Terminal
 	el   ui.Element // the view (main thread)
+	// found is the last link that linkAt found (main thread).
+	found Link
 
 	cancel  context.CancelFunc
 	done    chan struct{}
@@ -189,7 +187,7 @@ func New(o Options) (*Terminal, error) {
 		Padding: terminal.Padding{X: 8, Y: 5}, Scrollback: scrollback, OptionAsAlt: true,
 		NoDefaultKeybinds: true, Keybinds: keybinds(runtime.GOOS), OnKey: t.key,
 		NoClipboardWrite: true, // until it shows: OSC 52 is the terminal on screen's alone
-		OpenLink:         t.open, ContextMenu: t.menu,
+		OpenLink:         t.open, LinkAt: t.linkAt, ContextMenu: t.menu,
 		OnTitle: t.setTitle, OnBell: o.OnBell, OnNotify: o.OnNotify,
 		OnZoom: func(z terminal.Zoom) bool {
 			if o.OnZoom != nil && z.Steps != 0 {

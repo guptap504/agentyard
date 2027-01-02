@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -584,11 +585,11 @@ func (w *world) terminal(s Step) bool {
 	case 2:
 		o.OnState(app.TermStatus{State: app.TermLive})
 	case 3:
-		o.OnLink(s.What)
+		o.OnLink(core.Link{Text: s.What, Or: []string{s.What + "x"}})
 	case 4:
-		o.OnPath(s.What, "/workspace")
+		o.OnLink(core.Link{Text: s.What, Dir: "/workspace"})
 	case 5:
-		o.OnPath("src/App.tsx:999999999999", "")
+		o.OnLink(core.Link{Text: "src/App.tsx:999999999999"})
 	case 6:
 		o.OnCopy()
 	case 7:

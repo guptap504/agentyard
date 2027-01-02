@@ -1244,6 +1244,29 @@ func (f *Fake) FileStat(ctx context.Context, agent, p string) (control.FileStat,
 	return f.stat(agent, p), nil
 }
 
+// FilePart reads the fake files; what other files' paths go through is a folder.
+func (f *Fake) FilePart(ctx context.Context, agent, p string, off int64, most int) (control.FilePart, error) {
+	if err := f.begin(ctx, "FilePart"); err != nil {
+		return control.FilePart{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := control.FilePart{Stat: f.stat(agent, p)}
+	for name := range f.Files[agent] {
+		if p == "" || strings.HasPrefix(name, p+"/") {
+			r.Exists, r.Dir = true, true
+			return r, nil
+		}
+	}
+	if most == 0 {
+		most = projectfs.MaxPart
+	}
+	rest := f.Files[agent][p]
+	rest = rest[min(int(off), len(rest)):]
+	r.Data = []byte(rest[:min(most, len(rest))])
+	return r, nil
+}
+
 func (f *Fake) GitStatus(ctx context.Context, agent string) (control.GitStatus, error) {
 	if err := f.begin(ctx, "GitStatus"); err != nil {
 		return control.GitStatus{}, err

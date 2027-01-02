@@ -723,13 +723,11 @@ func (v *view) client(at *sign) {
 
 // setup is the script's own words on what to do first.
 func (v *view) setup(text func() string) ui.Element {
-	return markdown.View(func() string { return code.Text(text()) }, &markdown.Options{
+	return markdown.View(func() string { return code.Text(text()) }, v.a.Markdown(&markdown.Options{
 		// No LoadImage: a picture from the network would tell the script's
 		// writer that this was read.
 		LinkColor: func(string) (s.Color, bool) { return kit.Sky, true },
-		OnLink:    func(url string) bool { v.a.OpenLink(url); return true },
-		LinkMenu:  v.a.LinkMenu(),
-	}).Style(kit.Wide, s.FontSize(13))
+	}, core.Link{})).Style(kit.Wide, s.FontSize(13))
 }
 
 // steps shows setup: open until the user is signed in, and there after.

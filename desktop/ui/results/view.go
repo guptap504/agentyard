@@ -247,7 +247,7 @@ func picture(b []byte) (*ui.Bitmap, error) {
 
 func (f *feature) markdown(r core.Result, v results.Version, text string) {
 	var page *markdown.ViewElement
-	opt := &markdown.Options{
+	opt := f.a.Markdown(&markdown.Options{
 		LinkColor: func(string) (s.Color, bool) { return kit.Sky, true },
 		// Only its own pictures: one from the network would tell its writer
 		// that this was read.
@@ -262,18 +262,22 @@ func (f *feature) markdown(r core.Result, v results.Version, text string) {
 			}
 			return picture(b)
 		},
-		LinkMenu: f.a.LinkMenu(r.Agent),
+		LinkMenu: func(m *ui.Menu, link string) {
+			if _, ok := beside(v, link); !ok {
+				f.a.LinkMenu(core.Link{Agent: r.Agent})(m, link)
+			}
+		},
 		OnLink: func(link string) bool {
 			if frag, ok := strings.CutPrefix(link, "#"); ok {
 				page.ScrollToAnchor(frag)
 			} else if i, ok := beside(v, link); ok {
 				f.saveFile(v.Files[i].Name, func() ([]byte, error) { return f.a.Core.ResultFile(r.ID, v.N, i) })
 			} else {
-				f.a.OpenLink(link)
+				return false
 			}
 			return true
 		},
-	}
+	}, core.Link{Agent: r.Agent})
 	kit.Page(func() {
 		ui.Row().Style(kit.Wide, s.Justify(s.Center), s.Padding(24)).Children(func() {
 			page = markdown.View(func() string { return code.Text(text) }, opt)
@@ -349,7 +353,7 @@ func (f *feature) page(r core.Result, v results.Version) {
 		var asking atomic.Bool
 		web, err := f.a.NewWeb(app.WebOptions{
 			Files: files{f.a.Core, r.ID, v}, Page: shows(v), Policy: Policy, Background: "#ffffff", Within: true, Handle: http.NotFoundHandler(),
-			OnLink: func(link string) { f.a.PageLink(link, &asking) },
+			OnLink: func(link string) { f.a.PageLink(r.Agent, link, &asking) },
 			OnGone: func(why string) { f.a.Post(func() { gone.Set(why) }) },
 		})
 		switch {

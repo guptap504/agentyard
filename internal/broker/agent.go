@@ -137,6 +137,7 @@ type agent struct {
 	signIn     string     // registry.Live.SignIn (SetOwnLogin)
 	loginEnded string     // registry.Live.LoginEnded (SetLoginEnded)
 	startFail  *startFail // why the last start failed (startfail.go); nil after a success
+	lastFail   *startFail // it too, kept when that's let go: for who asks just then
 	pumping    bool
 	again      bool
 

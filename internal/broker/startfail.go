@@ -258,7 +258,7 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		detail["retry_in_ms"], detail["attempt"] = f.retryIn.Milliseconds(), f.attempts
 		rep.Fail(step, fmt.Sprintf("start failed (retrying in %s): %v", waitText(f.retryIn), err), whole, f.hint, detail)
 	}
-	a.startFail = f
+	a.startFail, a.lastFail = f, f
 	if d != nil && a.inflight == d {
 		a.inflight = nil
 		b.enqueue(a, d, true)
@@ -507,10 +507,17 @@ func (b *Broker) RetryText(addr string) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a := b.agents[addr]
-	if a == nil || a.startFail == nil {
+	if a == nil {
 		return ""
 	}
-	switch f := a.startFail; {
+	f := a.startFail
+	if f == nil { // let go since (mayStart)
+		if f = a.lastFail; f == nil || f.hint == "" {
+			return "it tries again now"
+		}
+		return "it tries again now: " + f.hint
+	}
+	switch {
 	case f.step == progress.StepReady: // its harness ended at launch
 		return f.hint
 	case f.permanent && f.hint == "":
@@ -518,7 +525,7 @@ func (b *Broker) RetryText(addr string) string {
 	case f.permanent:
 		return "it isn't retried until that's fixed: " + f.hint
 	}
-	return "it tries again in " + waitText(a.startFail.retryIn) + "; agentyard log --agent " + addr
+	return "it tries again in " + waitText(f.retryIn) + "; agentyard log --agent " + addr
 }
 
 // waitText is a backoff for people: 30s, 1m, 2m30s.

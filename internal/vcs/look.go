@@ -444,7 +444,7 @@ func (b *branch) Read(ctx context.Context, rel string) (projectfs.File, error) {
 		if err := projectfs.Text(shown, data); err != nil {
 			return projectfs.File{}, err
 		}
-		return projectfs.File{Stat: projectfs.Stat{Path: shown, Exists: true, Size: o.size, ID: o.id}, Content: string(data)}, nil
+		return projectfs.File{Path: shown, Exists: true, Size: o.size, ID: o.id, Content: string(data)}, nil
 	case "tree":
 		return projectfs.File{}, fmt.Errorf("%s is a folder", shown)
 	case "missing":

@@ -19,7 +19,7 @@ func (w *world) sheet(host string) error {
 	if err := w.view("Machines"); err != nil {
 		return err
 	}
-	return w.click(want{Role: "button", Label: "Details of " + host})
+	return w.click(want{Role: "button", Label: "Open " + host})
 }
 
 // standsIn waits until the machine's page says that agents there use this

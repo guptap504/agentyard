@@ -1,6 +1,7 @@
 package editor_test
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -185,9 +186,7 @@ func TestLookAtWhatGoes(t *testing.T) {
 	set := func(fn func(l map[string]coretest.Look)) {
 		r.Daemon.Update(func(m *coretest.Mesh) {
 			now := map[string]coretest.Look{}
-			for k, v := range m.Looks["web"] {
-				now[k] = v
-			}
+			maps.Copy(now, m.Looks["web"])
 			fn(now)
 			m.Looks = map[string]map[string]coretest.Look{"web": now}
 		})
@@ -244,7 +243,7 @@ func TestLookOnAnOlderMachine(t *testing.T) {
 	r := open(t, uitest.Options{Mesh: calm(), Before: func(r *uitest.Rig) {
 		r.Daemon.Update(func(m *coretest.Mesh) {
 			m.Places = nil
-			m.Git["infra@devbox"] = control.GitStatus{Status: vcs.Status{Repo: true, Branch: "main"}}
+			m.Git["infra@devbox"] = control.GitStatus{Repo: true, Branch: "main"}
 		})
 	}})
 	command(r, "Look at another branch or worktree")

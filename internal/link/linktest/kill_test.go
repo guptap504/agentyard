@@ -238,8 +238,8 @@ type process struct {
 func processes(t *testing.T, plans map[string][]msg) (a, b *process) {
 	t.Helper()
 	dirs := map[string]string{"a": testkit.ShortDir(t), "b": testkit.ShortDir(t)}
-	a = &process{t: t, far: far{Name: "a", Dir: dirs["a"], Dirs: dirs, Hosts: []string{">b"}}}
-	b = &process{t: t, far: far{Name: "b", Dir: dirs["b"], Dirs: dirs, Hosts: []string{"a"}}}
+	a = &process{t: t, Name: "a", Dir: dirs["a"], Dirs: dirs, Hosts: []string{">b"}}
+	b = &process{t: t, Name: "b", Dir: dirs["b"], Dirs: dirs, Hosts: []string{"a"}}
 	for name, plan := range plans {
 		p, _ := json.Marshal(plan)
 		if err := os.WriteFile(filepath.Join(dirs[name], "plan"), p, 0o600); err != nil {

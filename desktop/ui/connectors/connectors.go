@@ -40,8 +40,8 @@ func whatTheyDo(host string) string {
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	f := &feature{a: a, of: map[string]*view{}, looks: looks{tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
-		side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}}
+	f := &feature{a: a, of: map[string]*view{}, tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
+		side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
 	f.on("") // Home says which of its want something
 	return app.Feature{Name: "connectors", Overlay: f.overlay, Asks: []app.Request{f.asks()},
 		MachinePages: map[app.Entry]func(string){app.Connectors: func(host string) { f.on(host).page() }},

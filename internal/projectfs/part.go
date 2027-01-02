@@ -40,7 +40,7 @@ func (f *FS) Part(rel string, off int64, most int) (Part, error) {
 	defer root.Close()
 	fi, err := root.Stat(real)
 	if errors.Is(err, fs.ErrNotExist) {
-		return Part{Stat: Stat{Path: shown}}, nil
+		return Part{Path: shown}, nil
 	}
 	if err != nil {
 		return Part{}, fmt.Errorf("%s: %v", shown, unwrapPath(err))

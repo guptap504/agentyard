@@ -481,8 +481,8 @@ func (d *doc) look() {
 	d.looks++
 	n := d.looks
 	in, more := st.Files, st.Truncated
-	p := control.GitDiffParams{Path: d.path}
-	p.Look = d.x.at.Look
+	p := control.GitDiffParams{Path: d.path,
+		Look: d.x.at.Look}
 	if strings.HasPrefix(p.Look, "refs/") { // a branch's: what it changed
 		in, more, p.Since = st.Since, st.SinceMore || st.NoBase != "", true
 	}

@@ -53,8 +53,8 @@ func (g *grid) each(t *testing.T, at string, fn func(col, row int)) {
 	t.Helper()
 	n := 0
 	for r, text := range g.rows {
-		if i := strings.Index(text, at); i >= 0 {
-			fn(len([]rune(text[:i])), r)
+		if before, _, ok := strings.Cut(text, at); ok {
+			fn(len([]rune(before)), r)
 			n++
 		}
 	}

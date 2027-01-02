@@ -392,7 +392,7 @@ func TestRefresherLoginLandsAsItLooks(t *testing.T) {
 	r := &Refresher{Home: t.TempDir()}
 	ends := time.Now().Add(time.Minute)
 	r.Source = sourceFunc(func(ctx context.Context) (Login, error) {
-		if _, err := ProjectTo(ctx, staticSource{Login{AccessToken: "sk-ant-oat01-fake", Meta: Meta{ExpiresAt: ends.UnixMilli(), Via: "laptop"}}}, r.store()); err != nil {
+		if _, err := ProjectTo(ctx, staticSource{Login{AccessToken: "sk-ant-oat01-fake", ExpiresAt: ends.UnixMilli(), Via: "laptop"}}, r.store()); err != nil {
 			t.Error(err)
 		}
 		return Login{}, ErrNoLogin

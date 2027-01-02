@@ -59,7 +59,7 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 	// A file that's no text, in parts, and what isn't one.
 	pic := []byte("\x89PNG\x00\xff\xfe and the rest")
 	os.WriteFile(filepath.Join(repo, "y", "pic.png"), pic, 0o644)
-	part := control.FilePartParams{FileParams: control.FileParams{Agent: "y@b", Path: "pic.png"}, Off: 4, Max: 3}
+	part := control.FilePartParams{Agent: "y@b", Path: "pic.png", Off: 4, Max: 3}
 	if r, err := a.FilePart(ctx, part); err != nil || string(r.Data) != "\x00\xff\xfe" || r.Size != int64(len(pic)) || r.Dir {
 		t.Errorf("a part: %+v %v", r, err)
 	}

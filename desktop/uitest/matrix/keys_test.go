@@ -80,7 +80,11 @@ func (w *world) view(title string) error {
 	} else if _, ok := see(nodes, head); ok {
 		return nil
 	}
-	if err := w.palettePick(title); err != nil {
+	pick := title
+	if title == "Peers" { // one of the settings' pages
+		pick = "Settings: " + title
+	}
+	if err := w.palettePick(pick); err != nil {
 		return err
 	}
 	_, err := w.find(head, 10*time.Second)

@@ -180,8 +180,8 @@ func (r *repo) show(sel selection) {
 		return
 	}
 	r.diff.Fetch(func() (control.GitDiff, error) {
-		p := control.GitDiffParams{Path: sel.Path, Orig: sel.Orig, Staged: sel.Staged, Since: sel.Since}
-		p.Look = r.at.Look
+		p := control.GitDiffParams{Path: sel.Path, Orig: sel.Orig, Staged: sel.Staged, Since: sel.Since,
+			Look: r.at.Look}
 		d, err := r.a.Core.GitDiff(r.agent, p)
 		return d, code.Error(err)
 	})

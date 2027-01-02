@@ -236,6 +236,7 @@ func TestFolder(t *testing.T) {
 // The user's own repositories come before one another in their order, and a
 // plugin of two is the first one's.
 func TestRepos(t *testing.T) {
+	t.Setenv("AGENTYARD_PLUGINS", "")
 	serve := func(text string) (repo, site, at string) {
 		repo, site = t.TempDir(), t.TempDir()
 		put(t, repo, "weather/weather.lua", text)
@@ -366,6 +367,7 @@ func TestDownload(t *testing.T) {
 // A private repository is asked with the machine's own ssh key. What's there
 // has to be what its list says, as anywhere.
 func TestRepoOverSSH(t *testing.T) {
+	t.Setenv("AGENTYARD_PLUGINS", "")
 	root, repo, site := testkit.SSHGit(t), t.TempDir(), t.TempDir()
 	const at = "git@git.acme.example:acme/connectors.git"
 	out := func(text string) {

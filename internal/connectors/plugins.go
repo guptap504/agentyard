@@ -247,7 +247,7 @@ func (s *Set) DropRepo(at string) error {
 }
 
 func (s *Set) download(ctx context.Context, index, at string, most int64) ([]byte, error) {
-	return pluginindex.Get(ctx, s.client, index, at, most)
+	return pluginindex.Get(ctx, s.home, s.client, index, at, most)
 }
 
 // plugin gets the script of one.

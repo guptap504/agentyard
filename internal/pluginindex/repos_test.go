@@ -18,7 +18,7 @@ func TestTidy(t *testing.T) {
 		"https://github.com/acme/my.plugins.git":           "https://github.com/acme/my.plugins",
 		"https://github.com/acme/plugins/tree/main/google": "https://github.com/acme/plugins",
 		"github.com/acme/plugins":                          "https://github.com/acme/plugins",
-		"git@github.com:acme/plugins.git":                  "https://github.com/acme/plugins",
+		"git@github.com:acme/plugins.git":                  "git@github.com:acme/plugins.git",
 		"https://plugins.acme.example/a/index.json":        "https://plugins.acme.example/a/index.json",
 		"http://localhost:8080/index.json":                 "http://localhost:8080/index.json",
 		dir + "/":                                          dir,

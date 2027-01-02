@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 const plugin = `connector { name = "weather", about = "Weather", hosts = { "weather.example" }, sign_in = key {}, setup = "Make a key." }
@@ -351,12 +353,71 @@ func TestReadIndex(t *testing.T) {
 func TestDownload(t *testing.T) {
 	s := Open(t.TempDir())
 	for _, at := range [][2]string{
-		{"http://example.com/index.json", ""}, {"file:///etc/index.json", ""}, {"git@example.com:x", ""},
+		{"http://example.com/index.json", ""}, {"file:///etc/index.json", ""},
 		{"https://example.com/index.json", "http://example.com/x"}, {"https://example.com/index.json", "file:///etc/passwd"},
 		{"https://example.com/index.json", "http://127.0.0.1:80/x"}, {"http://127.0.0.1:1/index.json", "http://127.0.0.1:2/x"},
 	} {
 		if _, err := s.download(t.Context(), at[0], at[1], 10); err == nil || !strings.Contains(err.Error(), "is no https:// address") {
 			t.Errorf("%q: %v", at, err)
 		}
+	}
+}
+
+// A private repository is asked with the machine's own ssh key. What's there
+// has to be what its list says, as anywhere.
+func TestRepoOverSSH(t *testing.T) {
+	root, repo, site := testkit.SSHGit(t), t.TempDir(), t.TempDir()
+	const at = "git@git.acme.example:acme/connectors.git"
+	out := func(text string) {
+		t.Helper()
+		put(t, repo, "weather/weather.lua", text)
+		publish(t, repo, site)
+		testkit.PublishDir(t, root, "acme/connectors.git", site)
+		if err := os.RemoveAll(filepath.Join(site, ".git")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := Open(t.TempDir())
+	if err := s.DropRepo(PluginsRepo); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.AddRepo(t.Context(), at); err == nil {
+		t.Error("added one that isn't there")
+	}
+	out(plugin + "-- one\n")
+	if err := s.AddRepo(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	if p := s.Plugins(t.Context(), true); p.Error != "" || len(p.List) != 1 || p.List[0].From != at {
+		t.Fatalf("%+v", p)
+	}
+	_, src, _, err := s.ReviewPlugin(t.Context(), "weather")
+	if err != nil || !strings.HasSuffix(src, "-- one\n") {
+		t.Fatalf("%q %v", src, err)
+	}
+	if _, _, err := s.Add(src, "weather"); err != nil {
+		t.Fatal(err)
+	}
+	out(plugin + "-- two\n")
+	s.Plugins(t.Context(), true)
+	if o := installed(t, s, "weather").Origin; !o.Update {
+		t.Errorf("%+v", o)
+	}
+	if _, src, _, err := s.ReviewPlugin(t.Context(), "weather"); err != nil || !strings.HasSuffix(src, "-- two\n") {
+		t.Errorf("%q %v", src, err)
+	}
+	all, err := filepath.Glob(filepath.Join(site, "files", "*.lua"))
+	if err != nil || len(all) == 0 {
+		t.Fatal(all, err)
+	}
+	for _, f := range all {
+		if err := os.WriteFile(f, []byte(plugin+"-- another\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testkit.PublishDir(t, root, "acme/connectors.git", site)
+	s.Plugins(t.Context(), true)
+	if _, _, _, err := s.ReviewPlugin(t.Context(), "weather"); err == nil || !strings.Contains(err.Error(), "isn't what the list says") {
+		t.Errorf("one that was changed since: %v", err)
 	}
 }

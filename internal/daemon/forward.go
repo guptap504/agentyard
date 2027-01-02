@@ -68,7 +68,9 @@ func (l *linkLocal) Login(ctx context.Context, host string, p link.LoginParams) 
 	self, h := d.Broker.Mesh().SelfName(), d.Broker.Mesh().Host(host)
 	a, ok := harness.Get(p.Harness)
 	switch {
-	case !ok || a.Auth().Host == nil && p.Agent == "":
+	case !ok: // each machine has its own, and a script says where a login is
+		return link.LoginResult{}, fmt.Errorf("agentyard on %s knows no %s login to forward: add %s to its coding agents too, on %s's page", self, p.Harness, p.Harness, self)
+	case a.Auth().Host == nil && p.Agent == "":
 		return link.LoginResult{}, fmt.Errorf("agentyard on %s knows no %s login to forward", self, p.Harness)
 	case h == nil || !h.ForwardLogin:
 		return link.LoginResult{}, fmt.Errorf("%s doesn't forward its logins to %s: turn it on for %s in the app (Machines), or set forward_login: true under hosts.%s in its mesh.yaml", self, host, host, host)

@@ -374,21 +374,20 @@ func (o orchAdmin) SetVersion(ctx context.Context, p wire.VersionParams) error {
 	if err := p.Check(); err != nil {
 		return err
 	}
-	if _, ok := harness.Get(p.Program); ok { // the same everywhere
-		switch {
-		case p.Remove:
-			return errors.New("the user adds and removes coding agents, in the app under Coding agents")
-		case p.Host != "":
-			return errors.New("a coding agent has the same version on all machines: leave host out")
-		}
-		return o.b.UseVersion(ctx, "", p.Program, p.Version)
-	}
-	if p.Remove {
-		return o.b.RemoveVersion(ctx, p.Host, p.Program)
-	}
+	_, agent := harness.Get(p.Program)
 	m, err := o.b.Machine(ctx, p.Host)
 	if err != nil {
 		return err
+	}
+	// That machine may have one of its own.
+	agent = agent || slices.ContainsFunc(m.Harnesses, func(h ui.Choice) bool { return h.ID == p.Program })
+	switch {
+	case agent && p.Remove:
+		return errors.New("the user adds and removes coding agents, in the app on the machine's page")
+	case agent:
+		return o.b.UseVersion(ctx, p.Host, p.Program, p.Version)
+	case p.Remove:
+		return o.b.RemoveVersion(ctx, p.Host, p.Program)
 	}
 	named := func(s versions.Status) bool { return s.Harness == p.Program }
 	switch {

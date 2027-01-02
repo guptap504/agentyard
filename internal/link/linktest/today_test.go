@@ -40,6 +40,13 @@ func quick(o *link.Options) {
 	o.HelloTimeout, o.SyncEvery = 500*time.Millisecond, 50*time.Millisecond
 }
 
+// steady is quick to retry only: what it takes for a dead line is one, also on
+// a busy computer. For a link that's to stay up.
+func steady(o *link.Options) {
+	quick(o)
+	o.Keepalive, o.Misses, o.HelloTimeout = time.Second, 3, 20*time.Second
+}
+
 // quickDead is when a quick link that went silent is given up at the latest,
 // and dead when one with the daemon's own times is.
 const (
@@ -59,6 +66,7 @@ var flaws = map[string]string{
 	"TestRenamed":                       "what's kept goes by the host's name in mesh.yaml: renamed, it's never sent, and its sender isn't told",
 	"TestBothDialAndAsk":                "of two hosts that dial each other only the one whose line stayed may open the other's agents; the other is told to give a url that it has",
 	"TestCardsListedSlowly":             "cards listed as the link comes up are sent after a newer list if they took longer: the other side keeps the old ones until something changes again",
+	"TestCardsWhenTheLineIsFull":        "a card's change that's dropped as the line is full counts as sent: the other side keeps the old card until it changes again",
 	"TestNothingIsLeftOfAStranger":      "a connection that hasn't said hello outlives the link, until its time to say so is up (20 s)",
 	"damage that ends a link":           "with the outbox's page damaged the host has no link any more, and what's sent to it fails with \"no host under hosts:\"",
 	"damage that isn't told":            "the store has no checksums: a kept message that's damaged is lost, or changed, and nothing says so",

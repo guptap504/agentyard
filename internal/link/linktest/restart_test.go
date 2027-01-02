@@ -13,6 +13,7 @@ func TestStopsAndStarts(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b := pair(t)
+		quickly(a, b)
 		a.reply, b.reply = true, true
 		n.faults(breaking(r, 10))
 		a.start()

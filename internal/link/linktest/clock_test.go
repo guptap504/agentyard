@@ -73,6 +73,7 @@ func TestWithTheClockOff(t *testing.T) {
 	for _, d := range []time.Duration{time.Hour, -time.Hour, 20 * 24 * time.Hour, -20 * 24 * time.Hour, 10 * time.Second, -10 * time.Second} {
 		t.Run(fmt.Sprint("a line that lives, ", d), func(t *testing.T) {
 			n, a, b := pair(t)
+			quickly(a, b)
 			b.reply = true
 			putClock(0)
 			b.start()
@@ -96,6 +97,7 @@ func TestWithTheClockOff(t *testing.T) {
 		})
 		t.Run(fmt.Sprint("a line that goes silent, ", d), func(t *testing.T) {
 			n, a, b := pair(t)
+			quickly(a, b)
 			putClock(0)
 			b.start()
 			a.start()
@@ -118,6 +120,7 @@ func TestWithTheClockOff(t *testing.T) {
 	// knows that it took it.
 	t.Run("an answer that's lost for long", func(t *testing.T) {
 		n, a, b := pair(t)
+		quickly(a, b)
 		putClock(0)
 		b.answer = func(string, string, string) error {
 			n.faults(func(string, string, int) fault { return fault{refuse: errors.New("no route")} })

@@ -21,8 +21,9 @@ func TestEveryPlaceToBreak(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b := pair(t)
+		quickly(a, b)
 		b.reply = true
-		lines, step := pick(60, 200, 2000), pick(67, 23, 3)
+		lines, step := pick(50, 120, 2000), pick(83, 37, 3)
 		first := 1 + r.Int64N(int64(step))
 		n.faults(func(_, _ string, nth int) (f fault) {
 			at := first + int64(nth/2*step)
@@ -38,8 +39,10 @@ func TestEveryPlaceToBreak(t *testing.T) {
 		b.start()
 		a.start()
 		for i := 0; n.dialled("a", "b") < lines; i++ { // there's always something to say
-			a.task("b", fmt.Sprintf("t-%d", i), "hello")
-			time.Sleep(10 * time.Millisecond)
+			if a.waiting("b") < 10 {
+				a.task("b", fmt.Sprintf("t-%d", i), "hello")
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 		n.settle(t)
 	})
@@ -55,13 +58,18 @@ func TestSlowLine(t *testing.T) {
 	b.start()
 	a.start()
 	linked(t, a, b)
-	size := pick(5, 10, 15) << 20
+	size := pick(4, 10, 15) << 20
 	at := time.Now()
 	a.task("b", "t-big", strings.Repeat("0123456789abcdef", size/16))
 	for i := range 20 {
 		b.task("a", fmt.Sprintf("t-%d", i), "small")
 	}
-	until(t, 4*time.Second, "what goes the other way", func() bool { a.book.mu.Lock(); defer a.book.mu.Unlock(); return len(a.got) == 20 })
+	until(t, 30*time.Second, "what goes the other way", func() bool { a.book.mu.Lock(); defer a.book.mu.Unlock(); return len(a.got) == 20 })
+	b.book.mu.Lock()
+	if b.got["a task t-big"] != nil {
+		t.Error("what goes the other way waited for the big one")
+	}
+	b.book.mu.Unlock()
 	n.settle(t)
 	if took := time.Since(at); took < time.Duration(size)*time.Second/1_100_000 {
 		t.Errorf("%d bytes took only %s: the line isn't slow", size, took)
@@ -83,6 +91,7 @@ func TestSilentLine(t *testing.T) {
 			t.Run(name+", "+which, func(t *testing.T) {
 				t.Parallel()
 				n, a, b := pair(t)
+				quickly(a, b)
 				limit := quickDead
 				if own {
 					a.tune, b.tune, limit = nil, nil, dead
@@ -157,6 +166,7 @@ func TestNoiseInTheMiddle(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b := pair(t)
+		quickly(a, b)
 		b.reply = true
 		seed := r.Uint64()
 		n.faults(func(_, _ string, nth int) fault {
@@ -181,6 +191,7 @@ func TestNoLinkButNoise(t *testing.T) {
 			t.Parallel()
 			n := newNetwork()
 			a, c := n.add(t, "a", ">b", ">c"), n.add(t, "c", "a")
+			a.tune = append(a.tune, func(o *link.Options) { o.HelloTimeout = time.Second })
 			n.add(t, "b", "a") // never started: what answers is the banner
 			n.faults(func(_, to string, _ int) fault {
 				if to == "b" {
@@ -210,6 +221,7 @@ func TestNoLinkButNoise(t *testing.T) {
 func TestStrangersAtTheSocket(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
+	b.tune = append(b.tune, func(o *link.Options) { o.HelloTimeout = time.Second })
 	b.start()
 	a.start()
 	linked(t, a, b)

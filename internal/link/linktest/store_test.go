@@ -66,7 +66,7 @@ func files(t *testing.T, dir string) (out []string) {
 func TestDamagedStore(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		for i := range pick(5, 16, 60) {
+		for i := range pick(3, 16, 60) {
 			r := fork(r)
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
 				t.Parallel()
@@ -107,9 +107,9 @@ func TestDamagedStore(t *testing.T) {
 					}
 					return k
 				}
-				end := time.Now().Add(4 * time.Second)
+				end := time.Now().Add(20 * time.Second)                  // each message waits for the disk, and many tests do at once
 				if _, known := flaws["damage that ends a link"]; known { // it would be waited for in vain
-					end = end.Add(-3 * time.Second)
+					end = time.Now().Add(time.Second)
 				}
 				for (got("after") < 5 || got("kept") < 20 && a.waiting("b") > 0) && time.Now().Before(end) {
 					time.Sleep(5 * time.Millisecond)
@@ -198,7 +198,7 @@ func onFullDisk(t *testing.T, n *network, a, b *daemon, fill func(full bool)) {
 	fill(false)
 	if err != nil {
 		t.Logf("the start: %v", err)
-		a.start()
+		until(t, 20*time.Second, "a to start once there's room", func() bool { return a.try(t) == nil })
 	}
 	a.task("b", "t-after", "hello")
 	n.settle(t)

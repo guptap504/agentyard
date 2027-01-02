@@ -20,7 +20,6 @@ import (
 func TestTheSizeCap(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
-	a.tune, b.tune = nil, nil
 	b.start()
 	a.start()
 	linked(t, a, b)
@@ -46,8 +45,25 @@ func TestTheSizeCap(t *testing.T) {
 		return false
 	}
 	lo, hi := link.MaxMessage-4096, link.MaxMessage+1
-	if !try(lo) || try(hi) {
+	if try(hi) || try(50<<20) {
 		t.Fatalf("the cap isn't about MaxMessage, %d", link.MaxMessage)
+	}
+	try(hi)
+	for what, err := range map[string]error{
+		"reply":  a.link().SendReply("b", link.ReplyParams{TaskID: "t-9", Status: "completed", Summary: strings.Repeat("x", 17<<20)}),
+		"cancel": a.link().SendCancel("b", "t-9", strings.Repeat("x", 17<<20)),
+	} {
+		if _, ok := errors.AsType[*link.ErrTooLarge](err); !ok {
+			t.Errorf("a %s of 17 MiB: %v", what, err)
+		}
+	}
+	a.task("b", "t-small", "hello")
+	n.settle(t)
+	if d := a.downs("b", at) + b.downs("a", at); d > 0 {
+		t.Errorf("the link went down %d times over what was refused", d)
+	}
+	if !try(lo) {
+		t.Fatalf("%d bytes weren't taken, and MaxMessage is %d", lo, link.MaxMessage)
 	}
 	for guess := link.MaxMessage - over; hi-lo > 1; guess++ {
 		mid := (lo + hi) / 2
@@ -60,9 +76,6 @@ func TestTheSizeCap(t *testing.T) {
 			hi = mid
 		}
 	}
-	if try(50 << 20) {
-		t.Error("50 MiB were taken")
-	}
 	// Six bytes each on the way: what counts is what's sent.
 	if err := send(a.link(), msg{"a", "b", "task", "t-esc", "web → api: " + strings.Repeat("\x01", link.MaxMessage/3)}); err != nil {
 		if _, ok := errors.AsType[*link.ErrTooLarge](err); !ok {
@@ -73,17 +86,6 @@ func TestTheSizeCap(t *testing.T) {
 		a.posts = append(a.posts, msg{"a", "b", "task", "t-esc", "web → api: " + strings.Repeat("\x01", link.MaxMessage/3)})
 	}
 	n.settle(t)
-	if d := a.downs("b", at) + b.downs("a", at); d > 0 {
-		t.Errorf("the link went down %d times", d)
-	}
-	for what, err := range map[string]error{
-		"reply":  a.link().SendReply("b", link.ReplyParams{TaskID: "t-9", Status: "completed", Summary: strings.Repeat("x", 17<<20)}),
-		"cancel": a.link().SendCancel("b", "t-9", strings.Repeat("x", 17<<20)),
-	} {
-		if _, ok := errors.AsType[*link.ErrTooLarge](err); !ok {
-			t.Errorf("a %s of 17 MiB: %v", what, err)
-		}
-	}
 	t.Logf("the largest text is %d bytes, %d under MaxMessage", lo, link.MaxMessage-lo)
 }
 

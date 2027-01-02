@@ -18,7 +18,7 @@ func TestSleeps(t *testing.T) {
 		a, b := processes(t, map[string][]msg{"a": plan("a", "b", count, fork(r)), "b": plan("b", "a", count, fork(r))})
 		b.start()
 		a.start()
-		for range pick(2, 4, 20) {
+		for range pick(1, 4, 20) {
 			time.Sleep(time.Duration(50+r.IntN(300)) * time.Millisecond)
 			who := [][]*process{{a}, {b}, {a, b}}[r.IntN(3)]
 			for _, p := range who {

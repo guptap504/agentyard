@@ -68,6 +68,7 @@ func TestLinesThatBreak(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b := pair(t)
+		quickly(a, b)
 		a.reply, b.reply = true, true
 		n.faults(breaking(r, pick(20, 50, 150)))
 		a.start()

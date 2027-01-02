@@ -59,6 +59,7 @@ func TestNothingIsLeft(t *testing.T) {
 	nothingLeft(t, 5*time.Second, func() {
 		for range pick(2, 4, 100) {
 			n, a, b := pair(t)
+			quickly(a, b)
 			b.reply = true
 			b.ask = func(ctx context.Context, _ string) (any, error) { <-ctx.Done(); return nil, ctx.Err() }
 			b.start()

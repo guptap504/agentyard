@@ -12,6 +12,9 @@ import (
 // A disk that's really full: one of 40 MB, in a file.
 func TestFullDisk(t *testing.T) {
 	t.Parallel()
+	if testing.Short() {
+		t.Skip("it takes a while to make a disk")
+	}
 	dir := testkit.ShortDir(t)
 	img, at := filepath.Join(dir, "disk.dmg"), filepath.Join(dir, "d")
 	if out, err := exec.Command("hdiutil", "create", "-size", "40m", "-fs", "APFS", "-volname", "linktest", img).CombinedOutput(); err != nil {

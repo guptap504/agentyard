@@ -2,8 +2,10 @@ package linktest
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,6 +19,7 @@ func TestHostsAreNotMixedUp(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b, c := three(t)
+		quickly(a, b, c)
 		a.reply, b.reply, c.reply = true, true, true
 		n.faults(breaking(r, pick(8, 25, 100)))
 		for _, d := range []*daemon{b, a, c} {
@@ -148,17 +151,22 @@ func TestRenamed(t *testing.T) {
 	a.setHosts(config.Host{Name: "devbox", URL: "ssh://b"})
 	b.setHosts(config.Host{Name: "mac", ID: a.id})
 	until(t, 10*time.Second, "the link under the new names", func() bool { return a.up("devbox") && b.up("mac") })
-	count := func(d *daemon, from string) (k int) {
+	// Some may have come by a last link under the old names.
+	count := func(d *daemon, was, is string) (k int) {
 		d.book.mu.Lock()
 		defer d.book.mu.Unlock()
 		for key := range d.got {
-			if strings.HasPrefix(key, from+" task ") {
+			if strings.HasPrefix(key, was+" task ") || strings.HasPrefix(key, is+" task ") {
 				k++
 			}
 		}
 		return k
 	}
-	until(t, 10*time.Second, "what was kept", func() bool { return count(b, "mac") == 5 && count(a, "devbox") == 5 })
+	until(t, 10*time.Second, "what was kept", func() bool { return count(b, "a", "mac") >= 5 && count(a, "b", "devbox") >= 5 })
+	until(t, 10*time.Second, "word of it", func() bool { return a.waiting("devbox") == 0 && b.waiting("mac") == 0 })
+	if x, y := count(b, "a", "mac"), count(a, "b", "devbox"); x != 5 || y != 5 {
+		t.Errorf("of 5 each %d and %d came", x, y)
+	}
 }
 
 // The same host links in again while the old line still seems good at the far
@@ -166,7 +174,7 @@ func TestRenamed(t *testing.T) {
 func TestTheSameHostTwice(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
-	b.tune = nil // it would wait 3 s for the old line
+	// b would wait 3 s for the old line
 	b.reply = true
 	b.start()
 	a.start()
@@ -185,6 +193,11 @@ func TestTheSameHostTwice(t *testing.T) {
 	}
 }
 
+// soonDead is for a steady link on lines that break, which would wait long.
+func soonDead(o *link.Options) {
+	o.Keepalive, o.Misses, o.HelloTimeout = 300*time.Millisecond, 4, time.Second
+}
+
 // Two that dial each other have one link each can count on: it stays up, and
 // all arrives once.
 func TestBothDial(t *testing.T) {
@@ -194,7 +207,8 @@ func TestBothDial(t *testing.T) {
 		a, b := n.add(t, "a", ">b"), n.add(t, "b", ">a")
 		a.hosts[0].ID, b.hosts[0].ID = b.id, a.id
 		a.reply, b.reply = true, true
-		n.faults(breaking(r, 10))
+		a.tune, b.tune = append(a.tune, soonDead), append(b.tune, soonDead)
+		n.faults(breaking(r, pick(3, 10, 30)))
 		a.start()
 		b.start()
 		ra, rb := fork(r), fork(r)
@@ -285,5 +299,41 @@ func TestProgressAndSteps(t *testing.T) {
 	}
 	if _, s := got(b); s != "[]" {
 		t.Errorf("b has steps of a host that dials it: %s", s)
+	}
+}
+
+// A trace is known by where it was made, through a host between: it's one's
+// own again when it comes back, and another's by the name it has here, or, if
+// it has none, by the host it came through.
+func TestTracesThatTravel(t *testing.T) {
+	t.Parallel()
+	_, a, b, c := three(t)
+	var mu sync.Mutex
+	got := map[string]string{}
+	for _, d := range []*daemon{a, b, c} {
+		d.raw = func(p any) {
+			if p, ok := p.(link.TaskParams); ok {
+				mu.Lock()
+				defer mu.Unlock()
+				got[d.name+" "+p.TaskID] = p.Trace.Local
+			}
+		}
+		d.start()
+	}
+	linked(t, a, b)
+	linked(t, c, b)
+	for _, x := range []struct {
+		from, to  *daemon
+		id, trace string
+	}{{a, b, "t-1", "tr-5"}, {b, c, "t-2", "tr-5@a"}, {b, a, "t-3", "tr-5@a"}, {b, a, "t-4", "tr-6@c"}, {b, a, "t-5", "tr-5"}} {
+		if err := x.from.link().SendTask(x.to.name, link.TaskParams{TaskID: x.id, From: "x", To: "y", Text: "z", Trace: link.Trace{Local: x.trace}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
+	until(t, 10*time.Second, "them", func() bool { return all() == 5 })
+	want := map[string]string{"b t-1": "tr-5@a", "c t-2": "tr-5@b", "a t-3": "tr-5", "a t-4": "tr-6@b", "a t-5": "tr-5@b"}
+	if !maps.Equal(got, want) {
+		t.Errorf("the traces are %v, and should be %v", got, want)
 	}
 }

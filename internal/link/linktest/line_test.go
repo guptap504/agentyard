@@ -41,7 +41,9 @@ type way struct {
 	ended     bool      // nothing more is written
 	gone      bool      // nothing more is read
 	void      bool      // nor does who writes notice
+	held      bool      // nothing comes through for now
 	onCut     func()
+	through   *atomic.Int64 // the network's
 }
 
 const pipeSize = 64 << 10
@@ -49,6 +51,7 @@ const pipeSize = 64 << 10
 func newWay(cut, mute int64, rate, chunk int) *way {
 	w := &way{cut: cut, mute: mute, rate: rate, chunk: chunk}
 	w.more = sync.NewCond(&w.mu)
+	w.next = time.Now()
 	return w
 }
 
@@ -79,7 +82,7 @@ func (w *way) Write(p []byte) (int, error) {
 
 func (w *way) Read(p []byte) (int, error) {
 	w.mu.Lock()
-	for !w.gone && !w.void && (len(w.buf) == 0 && !w.ended || w.mute > 0 && w.n >= w.mute) {
+	for !w.gone && !w.void && (w.held && !w.ended || len(w.buf) == 0 && !w.ended || w.mute > 0 && w.n >= w.mute) {
 		w.more.Wait()
 	}
 	if w.gone || w.void || len(w.buf) == 0 {
@@ -101,11 +104,14 @@ func (w *way) Read(p []byte) (int, error) {
 	copy(p, w.buf[:k])
 	w.buf = w.buf[k:]
 	w.n += int64(k)
+	if w.through != nil {
+		w.through.Add(int64(k))
+	}
 	cut := w.cut > 0 && w.n == w.cut
 	var wait time.Duration
 	if w.rate > 0 {
-		if now := time.Now(); w.next.Before(now) {
-			w.next = now
+		if late := time.Now().Add(-time.Second); w.next.Before(late) { // a late read is made up for
+			w.next = late
 		}
 		w.next = w.next.Add(time.Duration(k) * time.Second / time.Duration(w.rate))
 		wait = time.Until(w.next)
@@ -156,6 +162,16 @@ func (l *line) mute() {
 	}
 }
 
+// hold keeps what's in the line from coming through, until it's let go.
+func (l *line) hold(on bool) {
+	for _, w := range []*way{l.up, l.down} {
+		w.mu.Lock()
+		w.held = on
+		w.more.Broadcast()
+		w.mu.Unlock()
+	}
+}
+
 // lose has the line end for who dialled it, and the far end not know: it hears
 // nothing, and what it says goes nowhere.
 func (l *line) lose() {
@@ -175,6 +191,7 @@ type network struct {
 	at    map[string]*daemon
 	lines []*line
 	dials map[string]int
+	bytes atomic.Int64 // that came through all lines
 	// What check lets pass: a sender hears the same again, a message is
 	// taken again.
 	toldTwice, takenTwice bool
@@ -210,6 +227,7 @@ func (n *network) dialer(from string) link.DialFunc {
 		}
 		l := &line{from: from, to: to, up: newWay(f.cutUp, f.muteUp, f.rate, f.chunk), down: newWay(f.cutDown, f.muteDown, f.rate, f.chunk), over: make(chan struct{})}
 		l.up.onCut, l.down.onCut = l.cut, l.cut
+		l.up.through, l.down.through = &n.bytes, &n.bytes
 		n.mu.Lock()
 		n.lines = append(n.lines, l)
 		n.mu.Unlock()

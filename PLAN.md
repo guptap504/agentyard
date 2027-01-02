@@ -1594,6 +1594,33 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **idle_timeout:** an on-demand agent stopped at exactly 60 s.
   - **lead orchestrator:** it split one request into backend and frontend tasks, and both committed with passing tests (49 s).
 
+
+### NATS carries the messages (decided 2027-01-02)
+
+**Why:** NATS's message keeping is proven at a scale ours never will be, and a central agentyard server for several people is planned. Nobody else uses agentyard yet, so the wire changes at once: no old and new side by side.
+
+**Trial (nats-server 2.15.4, nats.go 1.56):** two daemons, each with a server of its own, one reaching the other through a pipe only. Killed at random about 420 times while 20,000 messages went: none lost, none twice, and in order with one in flight. No port open. A kept message costs 4 ms (synced to the disk), the server 68 ms at the start and 3 MB; the binary grows by 14 MB. It builds for Windows. Open: with about 5,000 waiting, catching up took 14 s and more.
+
+**What changes, and what doesn't**
+- `internal/bus` is new: the server inside the daemon, its store in `<home>/bus`, who may connect and what each may do.
+- `internal/link` keeps its name and what the daemon calls (`Manager`, `Local`), and is made anew on the bus: `proto.go`'s hello, versions and acks, `session.go`, `outbox.go` and `store.go` go.
+- `internal/broker` stays: when a message is typed into an agent, and that it arrived there, is agentyard's own. So are starting agents and everything else it does.
+- ssh stays what connects two machines: `agentyard link --stdio` pumps bytes into the daemon's link socket, whose connection is handed to the server (`InProcessConn`). Nothing listens on a port.
+
+**How it works**
+- Each daemon has a server. The daemon that dials is a client of the other's, over the pipe. It carries both ways: what its own server keeps for that host goes there, and what that one's keeps for it is fetched. Neither server needs the other to be there.
+- Names go by host id, not by what a mesh.yaml calls a host: `to.<host id>.<what>` is kept until it's handled (task, cancel, reply, kill, and the answer to each); `now.<host id>.<what>` isn't kept (progress, start steps) or is asked and answered (control, login, browse).
+- Kept messages have an id (`task:<id>`, as today). NATS drops one sent twice within its window, and the receiver knows those it has handled for good, as its database records them with what they did: the window alone isn't enough.
+- An answer (accepted as t-9; refused, and why) is a kept message too, so it survives both sides going away.
+- Agents' cards are a key-value bucket that the other side watches: the first look and every change, with no version numbers of ours.
+- **Logins never touch a stream or a bucket.** They're asked and answered only, so nothing of them is written to a disk.
+- A host may use only its own names: the server checks, not our code. Who it is comes from ssh, as today.
+- A message over the cap is refused where it's sent (the server's largest payload is set to the cap).
+
+**For the central server later:** the same names and the same bus, with the daemons as clients over TLS, a key for each machine, and an account for each team. Nothing now may assume that the two ends are one person's, or that there are only two.
+
+**Must hold:** nothing lost or doubled whoever dies when; a full disk or a broken store says so and never keeps the daemon from starting; a dead link is noticed in about 3 s; a computer that slept goes on; Windows, Linux and macOS alike.
+
 ---
 
 ## 11. Open decisions

@@ -102,7 +102,7 @@ func (d *removals) run(r *removal, here bool) {
 	r.state.Set(removing)
 	left := r.about.Peek()
 	app.Go(d.f.a, func() (struct{}, error) { _, err := d.f.a.Core.RemoveHost(r.name, here); return struct{}{}, err }, func(_ struct{}, err error) {
-		d.f.hosts.Reload()
+		defer d.f.hosts.Reload()
 		showing := d.now.Peek() == r && d.open.Peek()
 		if err != nil {
 			r.err.Set(err.Error())
@@ -113,7 +113,7 @@ func (d *removals) run(r *removal, here bool) {
 			return
 		}
 		d.drop(r)
-		delete(d.f.there, r.name)
+		d.f.left(r.name)
 		t := ui.Toast{ID: "remove:" + r.name, Type: "success", Title: r.name + " is removed"}
 		if here && left.Command != "" {
 			t.Description, t.Timeout = left.Space+" is still on it. To delete it, run there: "+left.Command, -1

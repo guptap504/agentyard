@@ -31,7 +31,7 @@ var permissions = []permission{
 	{native.Accessibility, "Accessibility", "clicking and typing in other apps", func(p core.MacPermissions) bool { return p.Accessibility }},
 }
 
-// mac is the fact of this computer's details about them; nothing off macOS.
+// mac is the fact of this computer's page about them; nothing off macOS.
 func (f *feature) mac() {
 	a := f.a
 	load := app.NewLoad(a, a.Core.MacPermissions)
@@ -40,7 +40,7 @@ func (f *feature) mac() {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop) // leaving the view closes the guide
 	ui.Show(func() bool { return load.Value.Get() != nil || load.Err.Get() != "" }, func() {
-		forms.Fact("Permissions", func() {
+		fact("Permissions", false, func() {
 			ui.Dynamic(func() {
 				if e := load.Err.Get(); e != "" {
 					ui.Text("Screen Recording and Accessibility couldn't be read: "+e).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()

@@ -1,6 +1,6 @@
 // Package programs is the versions of the programs agentyard looks after on a
-// machine, but for the coding agents, which have a page of their own: what
-// runs its agents, in Machines, and the browser, in the settings.
+// machine, but for the coding agents: what runs its agents, on the machine's
+// page, and the browser, in the settings.
 package programs
 
 import (
@@ -67,42 +67,26 @@ func (f *list) more() []versions.Status {
 // newer ones now. A menu stays on one version, or follows the newest. Below
 // them is what else the machine can have, to install before it's needed.
 func List(a *app.App, host string, m *forms.Machine, is func(name string) bool) {
-	newList(a, host, m, is).rows()
+	f := newList(a, host, m, is)
+	ui.Column().Style(kit.Wide, s.Gap(12)).Children(func() {
+		f.table()
+		ui.Show(func() bool { return len(f.used()) > 0 }, f.checkNow)
+		kit.ErrorBox(f.call.Err.Get)
+	})
 }
 
-// Show is a List under a line that says how they are, which opens it. Nothing
-// for a machine whose agentyard is too old to say.
-func Show(a *app.App, host string, m *forms.Machine, is func(name string) bool) {
-	f := newList(a, host, m, is)
-	open := ui.NewSignal(false)
-	ui.Show(func() bool { return len(f.used())+len(f.more()) > 0 }, func() {
-		forms.Fact("Versions", func() {
-			co := ui.CollapsibleBase(open)
-			line := func() string {
-				for _, v := range slices.Concat(f.used(), f.more()) {
-					if j := f.jobs.get(v); v.Doing != "" || j.call.Busy.Get() {
-						return v.Label + ": " + j.text(v)
-					}
-				}
-				t, _ := Line(f.used(), f.call.Busy.Get())
-				return t
-			}
-			co.Trigger.Label("Versions on "+where(host)).Style(kit.Row, s.Gap(6), s.MaxWidth(s.Percent(100)), s.Radius(6), s.AlignSelf(s.Start), s.Hover(s.Underline(true))).Children(func() {
-				ui.Text(line).Role(ui.RoleStatus).Style(kit.One, s.Dynamic(func() s.Attr {
-					if _, bad := Line(f.used(), f.call.Busy.Get()); bad {
-						return s.TextColor(kit.Amber)
-					}
-					return s.Of()
-				})).TooltipTruncated()
-				ui.Icon(icon.ChevronDown).Style(kit.I12, s.NoShrink(true))
-			})
-			co.Panel(func(p ui.Element) {
-				p.Style(kit.Wide, s.Padding(6, 0, 8, 0))
-				f.rows()
-			})
-			ui.Show(func() bool { return !open.Get() }, func() { kit.ErrorBox(f.call.Err.Get) })
-		})
+// Page is a List of what runs the agents of a machine, as its page has it.
+func Page(a *app.App, host string, m *forms.Machine) {
+	f := newList(a, host, m, Runs)
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(12)).Children(func() {
+		ui.Text("What runs the agents on "+where(host)+". agentyard keeps these programs up to date. Agents get a newer one at their next start.").Style(kit.Grow, kit.Small)
+		ui.Show(func() bool { return len(f.used()) > 0 }, f.checkNow)
 	})
+	kit.ErrorBox(f.call.Err.Get)
+	ui.Show(func() bool { return m.Loaded() && len(f.used())+len(f.more()) == 0 }, func() {
+		ui.Text("agentyard on " + where(host) + " is too old to say which programs it has: update it first.").Style(kit.Muted)
+	})
+	f.table()
 }
 
 func where(host string) string {
@@ -150,38 +134,56 @@ func Line(all []versions.Status, busy bool) (text string, bad bool) {
 	return kit.Plural(len(all), "program") + ", up to date", false
 }
 
-func (f *list) rows() {
+// How they are has a column of its own where there's room for it, and else
+// stands under the name.
+const stateFrom = 620
+
+var columns = []kit.Column{{Title: "Program"}, {Title: "In use", Width: 110, From: 480}, {Title: "State", From: stateFrom}, {Title: "Version", Width: 230}}
+
+func (f *list) table() {
 	key := func(v versions.Status) string {
 		return v.Harness + "\x00" + v.Version + v.Text() + strings.Join(v.Choices, " ") + strconv.FormatBool(v.Removable)
 	}
-	ui.Column().Style(kit.Wide, s.Gap(12)).Children(func() {
-		ui.For(f.used, key, func(v versions.Status) { f.row(v, true) })
-		ui.Show(func() bool { return len(f.used()) > 0 && len(f.more()) > 0 }, func() {
-			ui.Text("Not used here").Style(kit.Small)
+	ui.Show(func() bool { return len(f.used())+len(f.more()) > 0 }, func() {
+		t := ui.Column().Role(ui.RoleTable).Label("Programs").Style(kit.Wide, s.NoShrink(true), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(12), s.Overflow(s.Clip), s.FontSize(14))
+		size := t.Size()
+		t.Children(func() {
+			kit.Header(size, columns, func() float32 { return 8 })
+			ui.For(f.used, key, func(v versions.Status) { f.row(v, true, size) })
+			ui.Show(func() bool { return len(f.used()) > 0 && len(f.more()) > 0 }, func() {
+				ui.Text("Not used here").Style(kit.Wide, line, kit.Small, s.Padding(8, 16), s.Background(kit.AccentHalf))
+			})
+			ui.For(f.more, key, func(v versions.Status) { f.row(v, false, size) })
 		})
-		ui.For(f.more, key, func(v versions.Status) { f.row(v, false) })
-		ui.Show(func() bool { return len(f.used()) > 0 }, f.checkNow)
 	})
 }
 
-// row is one of them: its name over how it is, and beside them the menu of its
-// versions over what can be done with it. The menus stand under each other.
-func (f *list) row(v versions.Status, used bool) {
+var line = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
+
+// row is one of them: how it is, and the menu of its versions over what can be
+// done with it.
+func (f *list) row(v versions.Status, used bool, size ui.Reader[ui.Size]) {
 	job := f.jobs.get(v)
-	ui.Column().Style(kit.Wide, s.Gap(6)).Children(func() {
-		ui.Row().Style(kit.Wide, s.Gap(12), s.Align(s.Start)).Children(func() {
-			ui.Column().Style(kit.Grow, s.MinWidth(0), s.Gap(2)).Children(func() {
-				name := v.Label
-				if used && len(v.Choices) == 0 { // an agentyard that can't keep one
-					name += " " + v.Version
-				}
-				ui.Text(name)
-				f.status(v, used, job)
+	cells := []func(){
+		func() {
+			ui.Column().Style(kit.Wide, s.Gap(2)).Children(func() {
+				ui.Text(v.Label).Style(s.FontWeight(s.Medium))
+				ui.Show(func() bool { return size.Get().Width < stateFrom }, func() { f.status(v, used, job) })
 			})
-			if used && len(v.Choices) == 0 {
+		},
+		func() {
+			if used {
+				ui.Text(or(v.Version, "…")).Style(kit.Mono, s.FontSize(12), kit.One).TooltipTruncated()
+			} else {
+				ui.Text("no").Style(kit.Muted)
+			}
+		},
+		func() { f.status(v, used, job) },
+		func() {
+			if used && len(v.Choices) == 0 { // an agentyard that can't keep one
 				return
 			}
-			ui.Column().Style(s.Width(230), s.NoShrink(true), s.Gap(6)).Children(func() {
+			ui.Column().Style(kit.Wide, s.Gap(6)).Children(func() {
 				if used || v.State == versions.Idle && !v.Removable { // setup's: it's there already
 					f.version(v, job)
 				} else {
@@ -200,9 +202,23 @@ func (f *list) row(v versions.Status, used bool) {
 					}
 				})
 			})
+		},
+	}
+	ui.Column().Role(ui.RoleRow).Label(v.Label).Style(kit.Wide, line, s.Gap(6), s.Padding(10, 16)).Children(func() {
+		ui.Row().Style(kit.Row, kit.Wide, s.Gap(12)).Children(func() {
+			for i, c := range columns {
+				c.Cell(size, func(look s.Attr) { ui.Row().Role(ui.RoleCell).Style(kit.Row, look).Children(cells[i]) })
+			}
 		})
 		kit.ErrorBox(job.call.Err.Get)
 	})
+}
+
+func or(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // status is how it is.
@@ -223,14 +239,11 @@ func (f *list) status(v versions.Status, used bool, job *install) {
 }
 
 func (f *list) checkNow() {
-	ui.Column().Style(kit.Wide, s.Gap(6), s.Align(s.Start)).Children(func() {
-		b := kit.BusyButton(kit.Outline, kit.XS, icon.Update, "Check now", f.call.Busy, func() {
-			f.call.Run(func() error { _, err := f.a.Core.CheckVersions(f.host); return err }, func() { f.m.Reload() })
-		})
-		b.Label("Look for newer versions on " + where(f.host))
-		kit.Tip(b, "Newer ones are tried on that machine first. Agents get them at their next start or restart.", "")
-		kit.ErrorBox(f.call.Err.Get)
+	b := kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for updates", f.call.Busy, func() {
+		f.call.Run(func() error { _, err := f.a.Core.CheckVersions(f.host); return err }, func() { f.m.Reload() })
 	})
+	b.Label("Look for newer versions on "+where(f.host)).Style(s.NoShrink(true), s.AlignSelf(s.Start))
+	kit.Tip(b, "Newer ones are tried on that machine first. Agents get them at their next start or restart.", "")
 }
 
 // pick is the menu of the versions that could be installed, and install the

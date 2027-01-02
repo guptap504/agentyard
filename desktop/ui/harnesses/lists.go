@@ -7,12 +7,12 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
@@ -38,15 +38,15 @@ func key[T any](x T) string {
 	return string(b)
 }
 
-func (v *view) installed() (out []core.CodingAgent) {
-	for _, x := range v.all.Value.Get() {
+func (m *machine) installed() (out []core.CodingAgent) {
+	for _, x := range m.all.Value.Get() {
 		text, _ := wrong(x)
-		used := len(v.users(x.Name)) > 0
-		switch f := v.filters[tabInstalled].Get(); {
+		used := len(m.users(x.Name)) > 0
+		switch f := m.filters[tabInstalled].Get(); {
 		case f == shelf.Wrong && text == "", f == shelf.Used && !used, f == shelf.Idle && used:
 			continue
 		}
-		if shelf.Matches(v.find.Get(), x.Name, x.Label, x.About) {
+		if shelf.Matches(m.find.Get(), x.Name, x.Label, x.About) {
 			out = append(out, x)
 		}
 	}
@@ -64,17 +64,17 @@ func (v *view) installed() (out []core.CodingAgent) {
 }
 
 // left are those of all that filter leaves.
-func (v *view) left(filter string) []core.SharedAgent {
-	return slices.DeleteFunc(slices.Clone(v.shared.Value.Get().List), func(x core.SharedAgent) bool { return !shelf.Keeps(filter, v.has(x.Name)) })
+func (m *machine) left(filter string) []core.SharedAgent {
+	return slices.DeleteFunc(slices.Clone(m.shared.Value.Get().List), func(x core.SharedAgent) bool { return !shelf.Keeps(filter, m.has(x.Name)) })
 }
 
-func (v *view) has(name string) bool {
-	return slices.ContainsFunc(v.all.Value.Get(), func(x core.CodingAgent) bool { return x.Name == name })
+func (m *machine) has(name string) bool {
+	return slices.ContainsFunc(m.all.Value.Get(), func(x core.CodingAgent) bool { return x.Name == name })
 }
 
 // in is the folder that's open.
-func (v *view) in(filter string) string {
-	return shelf.Open(v.folder.Get(), v.find.Get(), foldersOf(v.left(filter)))
+func (m *machine) in(filter string) string {
+	return shelf.Open(m.folder.Get(), m.find.Get(), foldersOf(m.left(filter)))
 }
 
 func foldersOf(all []core.SharedAgent) (out []string) {
@@ -84,8 +84,8 @@ func foldersOf(all []core.SharedAgent) (out []string) {
 	return out
 }
 
-func (v *view) available(filter string) (out []entry) {
-	find, in, all := v.find.Get(), v.in(filter), v.left(filter)
+func (m *machine) available(filter string) (out []entry) {
+	find, in, all := m.find.Get(), m.in(filter), m.left(filter)
 	searching := strings.TrimSpace(find) != ""
 	if in == "" && !searching {
 		for _, f := range shelf.Folders(foldersOf(all)) {
@@ -93,7 +93,7 @@ func (v *view) available(filter string) (out []entry) {
 		}
 	}
 	for _, x := range all {
-		e := entry{Is: x, Have: v.has(x.Name)}
+		e := entry{Is: x, Have: m.has(x.Name)}
 		switch title := shelf.FolderTitle(x.Folder); {
 		case !searching && x.Folder == in:
 			out = append(out, e)
@@ -105,75 +105,77 @@ func (v *view) available(filter string) (out []entry) {
 	return out
 }
 
-func (v *view) tabs() {
-	filter := v.filters[tabAvailable]
-	here, there := ui.NewMemoFunc(v.installed, nil), ui.NewMemoFunc(func() []entry { return v.available(filter.Get()) }, nil)
-	ui.Watch(func() [2]string { return [2]string{v.find.Get(), v.filters[tabInstalled].Get()} }, func(_, _ [2]string) { v.pages[tabInstalled].Set(0) })
-	ui.Watch(func() [3]string { return [3]string{v.find.Get(), filter.Get(), v.in(filter.Get())} }, func(_, _ [3]string) { v.pages[tabAvailable].Set(0) })
-	ui.Watch(filter.Get, func(_, _ string) { v.folder.Set("") })
-	kit.SearchField(v.find, "Search the coding agents", "Search by name")
+func (m *machine) tabs() {
+	filter := m.filters[tabAvailable]
+	here, there := ui.NewMemoFunc(m.installed, nil), ui.NewMemoFunc(func() []entry { return m.available(filter.Get()) }, nil)
+	ui.Watch(func() [2]string { return [2]string{m.find.Get(), m.filters[tabInstalled].Get()} }, func(_, _ [2]string) { m.pages[tabInstalled].Set(0) })
+	ui.Watch(func() [3]string { return [3]string{m.find.Get(), filter.Get(), m.in(filter.Get())} }, func(_, _ [3]string) { m.pages[tabAvailable].Set(0) })
+	ui.Watch(filter.Get, func(_, _ string) { m.folder.Set("") })
+	ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
+		ui.Column().Style(kit.Grow, s.MinWidth(0)).Children(func() { kit.SearchField(m.find, "Search the coding agents", "Search by name") })
+		m.repos.Button()
+	})
 	page := func(body func()) func() {
 		return func() { ui.Column().Style(kit.Wide, s.Gap(12)).Children(body) }
 	}
-	kit.Tabs(v.tab, "Coding agents", []kit.Tab{
-		{Label: "Installed", Count: func() int { return len(here.Get()) }, View: page(func() { v.table(here.Get) }),
+	kit.Tabs(m.tab, "Coding agents", []kit.Tab{
+		{Label: "Installed", Count: func() int { return len(here.Get()) }, View: page(func() { m.table(here.Get) }),
 			Marked: "something's wrong with one", Mark: func() bool {
-				return slices.ContainsFunc(v.all.Value.Get(), func(x core.CodingAgent) bool { text, _ := wrong(x); return text != "" })
+				return slices.ContainsFunc(m.all.Value.Get(), func(x core.CodingAgent) bool { text, _ := wrong(x); return text != "" })
 			}},
 		{Label: "Available", Count: func() int {
-			if strings.TrimSpace(v.find.Get()) == "" {
-				return len(v.left(filter.Get())) // whatever folder is open
+			if strings.TrimSpace(m.find.Get()) == "" {
+				return len(m.left(filter.Get())) // whatever folder is open
 			}
 			return len(there.Get())
 		}, View: page(func() {
-			v.list(there.Get, filter, func(x core.SharedAgent) { v.adding.Set(&adding{SharedAgent: x}) })
+			m.list(there.Get, filter, func(x core.SharedAgent) { m.adding.Set(&adding{on: m, SharedAgent: x}) })
 		})},
 	})
 }
 
-// The table of those the user has. A row ends with its menu.
-var columns = []kit.Column{{Title: "Coding agent"}, {Title: "Status", Width: 130, From: 600}, {Title: "Agents", Width: 52, From: 680}, {Title: "Version", Width: 215}}
+// The table of those a machine has. A row ends with its menu.
+var columns = []kit.Column{{Title: "Coding agent"}, {Title: "Login", Width: 215, From: 620}, {Title: "Version", Width: 200}}
 
 const menuWidth = 28
 
-func (v *view) table(here func() []core.CodingAgent) {
-	shelf.Tools("Installed", func() string { return whatTheyAre }, v.filters[tabInstalled],
+func (m *machine) table(here func() []core.CodingAgent) {
+	shelf.Tools("Installed", func() string {
+		return "What agents on " + forms.Where(m.host) + " can be. They are its own: its versions, scripts and repositories. One's program is downloaded when an agent first needs it."
+	}, m.filters[tabInstalled],
 		[]kit.Option{{Value: shelf.All, Label: "All"}, {Value: shelf.Used, Label: "Used by agents"}, {Value: shelf.Idle, Label: "Not used"}, {Value: shelf.Wrong, Label: "With a problem"}}, func() {
-			kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for updates", v.look.Busy, func() { v.look.Run(func() error { return v.a.Core.LookForCodingAgents("") }, v.reload) })
+			kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for updates", m.look.Busy, func() { m.look.Run(func() error { return m.a.Core.LookForCodingAgents(m.host) }, m.reload) })
 		})
-	kit.ErrorBox(func() string { return cmp.Or(v.all.Err.Get(), v.look.Err.Get()) })
-	ui.Show(func() bool { return !v.all.Ready.Get() && v.all.Err.Get() == "" }, func() { kit.Spinner(18) })
-	none := func() bool { return len(v.all.Value.Get()) == 0 }
-	ui.Show(func() bool { return v.all.Ready.Get() && none() }, func() {
+	kit.ErrorBox(func() string { return cmp.Or(m.all.Err.Get(), m.look.Err.Get()) })
+	ui.Show(func() bool { return !m.all.Ready.Get() && m.all.Err.Get() == "" }, func() { kit.Spinner(18) })
+	none := func() bool { return len(m.all.Value.Get()) == 0 }
+	ui.Show(func() bool { return m.all.Ready.Get() && none() }, func() {
 		ui.Row().Style(kit.Row, s.Gap(10)).Children(func() {
 			ui.Text("You have none, so no agent can start.").Style(kit.Muted)
-			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
+			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { m.tab.Set(tabAvailable) })
 		})
 	})
-	shelf.Nothing("coding agent", v.find, v.filters[tabInstalled], func() bool { return !none() && len(here()) == 0 })
+	shelf.Nothing("coding agent", m.find, m.filters[tabInstalled], func() bool { return !none() && len(here()) == 0 })
 	around := ui.Column().Style(kit.Wide, s.FontSize(14))
 	size := around.Size()
 	around.Children(func() {
 		shelf.Pages[core.CodingAgent]{Title: "Installed", Head: func() { kit.Header(size, columns, func() float32 { return menuWidth + 12 }) },
-			Page: v.pages[tabInstalled], All: here, Key: key, Row: func(x core.CodingAgent, _ bool) { v.row(x, size) }}.Show()
+			Page: m.pages[tabInstalled], All: here, Key: key, Row: func(x core.CodingAgent, _ bool) { m.row(x, size) }}.Show()
 	})
 }
 
 // list is all there are that filter leaves (nil: those the user hasn't), each
 // that they haven't with a button that calls add.
-func (v *view) list(there func() []entry, filter *ui.Signal[string], add func(core.SharedAgent)) {
+func (m *machine) list(there func() []entry, filter *ui.Signal[string], add func(core.SharedAgent)) {
 	what := func() string {
-		return "Coding agents people share, from " + shelf.From(v.repos.All(), v.repos.Fixed()) + "."
+		return "Coding agents people share, from " + shelf.From(m.repos.All(), m.repos.Fixed()) + "."
 	}
 	buttons := func() {
-		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", v.pick).Disabled(v.do.Busy).Tooltip("A .lua file, with what's beside it in a folder of its name")
-		kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for new ones", v.shared.Busy, func() {
-			v.now.Store(true)
-			v.shared.Reload()
+		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", m.pick).Disabled(m.do.Busy).Tooltip("A .lua file, with what's beside it in a folder of its name")
+		kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for new ones", m.shared.Busy, func() {
+			m.now.Store(true)
+			m.shared.Reload()
 		})
-		if filter != nil {
-			v.repos.Button()
-		}
 	}
 	if filter != nil {
 		shelf.Tools("Available", what, filter, shelf.Available, buttons)
@@ -184,15 +186,15 @@ func (v *view) list(there func() []entry, filter *ui.Signal[string], add func(co
 			buttons()
 		})
 	}
-	kit.ErrorBox(func() string { return cmp.Or(v.shared.Err.Get(), v.shared.Value.Get().Error) }, 4)
-	ui.Show(func() bool { return !v.shared.Ready.Get() && v.shared.Err.Get() == "" }, func() { kit.Spinner(18) })
-	done := func() bool { return filter.Get() == shelf.New && len(v.left(shelf.New)) == 0 }
-	ui.Show(func() bool { return v.shared.Ready.Get() && done() && v.shared.Value.Get().Error == "" }, func() { ui.Text("You have all of them.").Style(kit.Muted) })
-	shelf.Nothing("coding agent", v.find, filter, func() bool { return v.shared.Ready.Get() && !done() && len(there()) == 0 })
-	shelf.Within(func() string { return v.in(filter.Get()) }, func() { v.folder.Set("") })
-	shelf.Pages[entry]{Title: "Available", Page: v.pages[tabAvailable], All: there, Key: key, Row: func(e entry, first bool) {
+	kit.ErrorBox(func() string { return cmp.Or(m.shared.Err.Get(), m.shared.Value.Get().Error) }, 4)
+	ui.Show(func() bool { return !m.shared.Ready.Get() && m.shared.Err.Get() == "" }, func() { kit.Spinner(18) })
+	done := func() bool { return filter.Get() == shelf.New && len(m.left(shelf.New)) == 0 }
+	ui.Show(func() bool { return m.shared.Ready.Get() && done() && m.shared.Value.Get().Error == "" }, func() { ui.Text("You have all of them.").Style(kit.Muted) })
+	shelf.Nothing("coding agent", m.find, filter, func() bool { return m.shared.Ready.Get() && !done() && len(there()) == 0 })
+	shelf.Within(func() string { return m.in(filter.Get()) }, func() { m.folder.Set("") })
+	shelf.Pages[entry]{Title: "Available", Page: m.pages[tabAvailable], All: there, Key: key, Row: func(e entry, first bool) {
 		if e.Folder != "" {
-			shelf.Folder(e.Folder, kit.Plural(e.Count, "coding agent"), first, func() { v.folder.Set(e.Folder) })
+			shelf.Folder(e.Folder, kit.Plural(e.Count, "coding agent"), first, func() { m.folder.Set(e.Folder) })
 			return
 		}
 		x := e.Is
@@ -210,52 +212,42 @@ func (v *view) list(there func() []entry, filter *ui.Signal[string], add func(co
 			case x.Newer:
 				ui.Text("Needs a newer agentyard").Style(kit.Small)
 			default:
-				kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { add(x) }).Label("Add " + x.Title).Disabled(v.add.Busy)
+				kit.Button(kit.Outline, kit.SM, icon.Plus, "Add", func() { add(x) }).Label("Add " + x.Title).Disabled(m.add.Busy)
 			}
 		})
 	}}.Show()
 }
 
-// row is one that the user has.
-func (v *view) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
+// row is one that the machine has.
+func (m *machine) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
 	bad, why := wrong(x)
 	cells := []func(){
 		func() {
 			ui.Column().Style(kit.Wide, s.MinWidth(0), s.Gap(1)).Children(func() {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
-					ui.Text(kit.Visible(x.Label)).Style(s.FontWeight(s.Medium), kit.One).TooltipTruncated()
+					ui.Text(kit.Visible(x.Label)).Style(s.FontWeight(s.Medium), kit.One).Tooltip(kit.Visible(x.About))
 					if x.Own {
 						kit.Badge(kit.Neutral, "Your version")
 					}
-					ui.Show(func() bool { return v.unsaved.Has(x.Name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
+					ui.Show(func() bool { return m.unsaved.Has(x.Name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
 				})
+				t := ui.Text(func() string { return how(x) + " · " + m.usedBy(x.Name) }).Role(ui.RoleStatus).Style(kit.Small, kit.One).TooltipTruncated()
 				switch said := more(x); {
 				case bad != "":
+					t.Style(s.TextColor(kit.Amber))
 					t := ui.Text(kit.Calm(bad)).Style(s.FontSize(12), s.TextColor(kit.Amber), s.MaxLines(3)).Selectable()
 					if why != "" {
 						kit.Tip(t, why, "")
 					}
 				case said != "":
 					ui.Text(kit.Calm(said)).Style(kit.Small, s.MaxLines(3)).Selectable()
-				default:
-					ui.Text(kit.Visible(x.About)).Style(kit.Small, kit.One).TooltipTruncated()
 				}
 			})
 		},
-		func() {
-			t := ui.Text(how(x)).Role(ui.RoleStatus).Style(s.FontSize(12), kit.One).TooltipTruncated()
-			if bad != "" {
-				t.Style(s.TextColor(kit.Amber))
-			} else {
-				t.Style(kit.Muted)
-			}
-		},
-		func() {
-			ui.Text(func() string { return strconv.Itoa(len(v.users(x.Name))) }).Style(s.FontSize(12), kit.Muted)
-		},
+		func() { m.login(x) },
 		func() {
 			if x.Broken == "" {
-				v.versionMenu(x)
+				m.versionMenu(x)
 			}
 		},
 	}
@@ -266,39 +258,80 @@ func (v *view) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
 			})
 		}
 		kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+x.Label, "", func() {}).Style(s.NoShrink(true)).Menu(kit.Menu(func() []kit.MenuItem {
-			out := []kit.MenuItem{{Text: "Edit its script", Run: func() { v.edit(x.Name) }}}
+			out := []kit.MenuItem{{Text: "Edit its script", Run: func() { m.edit(x.Name) }}}
 			if x.Own {
-				out = append(out, kit.MenuItem{Text: "Go back to the shared script…", Run: func() { v.restore(x.Name, x.Label) }})
+				out = append(out, kit.MenuItem{Text: "Go back to the shared script…", Run: func() { m.restore(x.Name, x.Label) }})
 			}
-			if by := ui.Untrack(func() []string { return v.users(x.Name) }); len(by) > 0 {
+			if m.a.Machines() > 1 {
+				out = append(out, kit.MenuItem{Text: "Use on all machines…", Run: func() { m.everywhere(x) }})
+			}
+			if by := ui.Untrack(func() []string { return m.users(x.Name) }); len(by) > 0 {
 				return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove: " + kit.Plural(len(by), "agent") + " would have to go first", Disabled: true})
 			}
-			return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove…", Danger: true, Run: func() { v.remove(x) }})
+			return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove…", Danger: true, Run: func() { m.remove(x) }})
 		}))
 	})
+}
+
+// usedBy says how many agents there are one.
+func (m *machine) usedBy(name string) string {
+	if n := len(m.users(name)); n > 0 {
+		return "used by " + kit.Plural(n, "agent")
+	}
+	return "no agents yet"
+}
+
+// login is the cell with whose login agents that are one use, and the way to
+// sign in where there's none.
+func (m *machine) login(x core.CodingAgent) {
+	ui.Dynamic(func() {
+		v := m.offers.Get()
+		l := forms.LoginOf(v, x.Name)
+		switch {
+		case !m.offers.Loaded() && m.offers.Err() == "":
+			ui.Text("…").Style(kit.Muted)
+			return
+		case !m.offers.Loaded() || l == nil:
+			ui.Text("not known").Style(kit.Small).Tooltip(m.offers.Err())
+			return
+		}
+		ic, colour, text := forms.LoginState(*l)
+		row := ui.Row().Style(kit.Row, kit.Wide, s.MinWidth(0), s.Gap(6)).Children(func() {
+			ui.Icon(ic).Style(kit.I14, s.NoShrink(true), s.TextColor(colour))
+			ui.Text(text).Style(kit.Small, kit.Grow, s.MinWidth(0), s.MaxLines(2)).TooltipTruncated()
+			forms.SignIn(m.a, m.offers, v, *l)
+		})
+		if tip := forms.LoginTip(*l); tip != "" {
+			kit.Tip(row, tip, "")
+		}
+	})
+}
+
+// kept is the version that one stays on, "" for the newest that works.
+func kept(x core.CodingAgent) string {
+	if x.Wanted == "" && x.Program.Kept {
+		return x.Program.Version
+	}
+	return x.Wanted
 }
 
 // other is the choice of a version that has to be typed.
 const other = "\x00other"
 
-// versionMenu chooses the version that agents are on, on all machines.
-func (v *view) versionMenu(x core.CodingAgent) {
-	p := x.Program
-	now := x.Wanted
-	if now == "" && p.Kept {
-		now = p.Version
-	}
+// versionMenu chooses the version that the machine's agents are on.
+func (m *machine) versionMenu(x core.CodingAgent) {
+	p, now := x.Program, kept(x)
 	pick := ui.NewSignal(now)
-	back := func() { v.a.Post(func() { pick.Set(now) }) }
+	back := func() { m.a.Post(func() { pick.Set(now) }) }
 	ui.Watch(pick.Get, func(to, _ string) {
 		switch to {
 		case now:
 		case other:
 			back()
-			v.asking.Set(&x)
+			m.asking.Set(&asking{m, x})
 		default:
-			v.act(func() error {
-				err := v.a.Core.SetCodingAgent("", x.Name, to)
+			m.act(func() error {
+				err := m.a.Core.SetCodingAgent(m.host, x.Name, to)
 				if err != nil {
 					back()
 				}

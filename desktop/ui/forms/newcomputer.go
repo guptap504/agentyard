@@ -96,30 +96,48 @@ func NewComputer(a *app.App, m *Machine) {
 func Logins(a *app.App, at *Machine, m core.Machine) {
 	ui.Column().Role(ui.RoleList).Label("Logins").Style(kit.Wide, s.Gap(6)).Children(func() {
 		for _, l := range m.Logins {
-			ic, colour := icon.MinusCircle, s.Palette.TextMuted
-			text := "no login yet"
-			switch {
-			case l.Here:
-				ic, colour, text = icon.CheckCircle2, kit.Green, cmpOr(l.Detail, "a login agents reuse")
-			case !l.Known:
-				ic, text = icon.CircleHelp, cmpOr(l.Detail, "not known")
-			case l.Forwarding:
-				ic, colour, text = icon.Send, kit.Sky, cmpOr(l.Detail, "uses "+l.ForwardFrom+"'s login")
-			case len(l.Optional) > 0:
-				text = "no login yet; its free models work without one"
-			}
+			ic, colour, text := LoginState(l)
 			row := ui.Row().Role(ui.RoleListItem).Style(kit.Wide)
 			row.Children(func() {
 				ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(0)).Children(func() { line(ic, colour, HarnessName(m, l.Harness)+": "+text) })
-				if on := signInAt(m); l.Known && !l.Here && !l.Forwarding && (on == m.Host || !l.CanForward) {
-					kit.Button(kit.Ghost, kit.XS, icon.Login, "Sign in…", func() { a.SignInTo(l.Harness, on, at.Reload) }).Label("Sign in to " + HarnessName(m, l.Harness))
-				}
+				SignIn(a, at, m, l)
 			})
-			if tip := strings.TrimSpace(l.Detail + "\n" + l.More); !l.Here && tip != "" { // where it looked, for each place
+			if tip := LoginTip(l); tip != "" {
 				kit.Tip(row, tip, "")
 			}
 		}
 	})
+}
+
+// LoginState is how a machine's login is, with its icon.
+func LoginState(l core.Login) (ic *ui.SVG, colour s.Color, text string) {
+	switch {
+	case l.Here:
+		return icon.CheckCircle2, kit.Green, cmpOr(l.Detail, "a login agents reuse")
+	case !l.Known:
+		return icon.CircleHelp, s.Palette.TextMuted, cmpOr(l.Detail, "not known")
+	case l.Forwarding:
+		return icon.Send, kit.Sky, cmpOr(l.Detail, "uses "+l.ForwardFrom+"'s login")
+	case len(l.Optional) > 0:
+		return icon.MinusCircle, s.Palette.TextMuted, "no login yet; its free models work without one"
+	}
+	return icon.MinusCircle, s.Palette.TextMuted, "no login yet"
+}
+
+// LoginTip is where a login that isn't there was looked for, "" nothing.
+func LoginTip(l core.Login) string {
+	if l.Here {
+		return ""
+	}
+	return strings.TrimSpace(l.Detail + "\n" + l.More)
+}
+
+// SignIn is the button that signs in where a machine has no login, of m, what
+// at offers now. Nothing where there is one, or another is used.
+func SignIn(a *app.App, at *Machine, m core.Machine, l core.Login) {
+	if on := signInAt(m); l.Known && !l.Here && !l.Forwarding && (on == m.Host || !l.CanForward) {
+		kit.Button(kit.Ghost, kit.XS, icon.Login, "Sign in…", func() { a.SignInTo(l.Harness, on, at.Reload) }).Label("Sign in to " + HarnessName(m, l.Harness))
+	}
 }
 
 // Containment says what contains agents on a machine by default, plainly

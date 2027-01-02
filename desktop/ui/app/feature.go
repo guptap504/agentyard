@@ -21,6 +21,9 @@ type Feature struct {
 
 	// Screens are the views it draws, but for an agent's.
 	Screens map[Kind]Screen
+	// MachinePages are the entries of a machine's page that it draws, of the
+	// machine host ("" this computer).
+	MachinePages map[Entry]func(host string)
 	// Panes are the tabs it adds to an agent.
 	Panes map[Pane]PaneOf
 
@@ -162,18 +165,42 @@ type AppView struct {
 }
 
 // AppViews are they.
-var AppViews = []AppView{{Kind: Home, Title: "Home", Key: keys.ViewHome}, {Kind: Results, Title: "Results", Key: keys.ViewResults}, {Kind: Messages, Title: "Messages", Key: keys.ViewMessages}, {Kind: Scheduled, Title: "Scheduled"}, {Kind: Activity, Title: "Activity"}}
+var AppViews = []AppView{{Kind: Home, Title: "Home", Key: keys.ViewHome}, {Kind: Results, Title: "Results", Key: keys.ViewResults}, {Kind: Messages, Title: "Messages", Key: keys.ViewMessages}, {Kind: Scheduled, Title: "Scheduled"}, {Kind: Activity, Title: "Activity"}, {Kind: Machines, Title: "Machines"}}
 
-// SettingViews are the sections of the settings. Each is a view of its own,
-// beside a list of them all.
+// SettingViews are the sections of the settings, which are the app's own. Each
+// is a view of its own, beside a list of them all.
 var SettingViews = []AppView{
 	{General, "General", "", icon.SlidersHorizontal, "appearance theme awake launcher browser chromium ad blocker path backup"},
-	{CodingAgents, "Coding agents", "", icon.Harness, "harness versions install add update cli model"},
-	{Connectors, "Connectors", "", icon.Plug, "services mail gmail github issues sign in mcp tools integrations"},
-	{Machines, "Machines", "", icon.Machine, "hosts ssh remote smolvm gvisor rex versions"},
 	{Peers, "Peers", "", icon.Peers, "who may message whom links"},
 	{Updates, "Updates", "", icon.Update, "version new install"},
 	{Background, "Background process", "", icon.Power, "daemon restart pause delivery stop"},
+}
+
+// MachineView is an entry of a machine's page.
+type MachineView struct {
+	Entry Entry
+	Title string
+	Icon  *ui.SVG
+	Words string // what else finds it in the palette
+}
+
+// MachineViews are they, in the order of the list beside them.
+var MachineViews = []MachineView{
+	{Overview, "Overview", icon.SlidersHorizontal, "host state isolation logins update remove"},
+	{CodingAgents, "Coding agents", icon.Harness, "harness versions install add update cli model login"},
+	{Connectors, "Connectors", icon.Plug, "services mail gmail github issues sign in mcp tools integrations accounts"},
+	{Programs, "Programs", icon.Isolation, "smolvm gvisor rex dev containers versions"},
+	{Shells, "Terminal", icon.SquareTerminal, "shell command line ssh"},
+}
+
+// MachinePage is an entry of a machine's page, by the feature that draws it.
+func (a *App) MachinePage(p Entry) (feature string, view func(host string)) {
+	for _, f := range a.Features {
+		if fn := f.MachinePages[p]; fn != nil {
+			return f.Name, fn
+		}
+	}
+	return "", func(string) {}
 }
 
 // Setting says whether it's one of the settings' sections.

@@ -18,9 +18,11 @@ import (
 	"slices"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/signin"
@@ -326,4 +328,18 @@ func secretText(text string) bool {
 	}
 	_, pass := u.User.Password()
 	return pass
+}
+
+// Unread says why a part of a machine's page, what, couldn't be read, and what
+// to do about it. It's read again once the machine is linked anew, as after an
+// update.
+func Unread(a *app.App, host, what, err string, again func()) {
+	if host != "" && strings.Contains(err, "is older than this one") {
+		kit.Note(kit.Warn, icon.TriangleAlert, "agentyard on "+host+" is older than on this computer", "Update it, and its "+what+" show here by themselves. Its agents keep running.", func() {
+			kit.Button(kit.Outline, kit.SM, icon.Update, "Update "+host, func() { a.AddMachine.Set(&app.AddMachine{Name: host, Update: true}) }).Style(s.AlignSelf(s.Start))
+		})
+		return
+	}
+	kit.ErrorBox(func() string { return "The " + what + " on " + Where(host) + " couldn't be read: " + err })
+	kit.Button(kit.Outline, kit.SM, icon.RefreshCw, "Try again", again).Style(s.AlignSelf(s.Start))
 }

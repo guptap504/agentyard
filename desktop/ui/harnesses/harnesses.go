@@ -1,10 +1,13 @@
-// Package harnesses is the coding agents that the user's agents can be: those
-// they have, each with the one version it has on all their machines, those
-// there are to add, and the scripts agentyard runs them by.
+// Package harnesses is the coding agents that the agents on a machine can be:
+// those it has, each with its version and login there, those there are to add,
+// and the scripts agentyard runs them by. It's a part of the machine's page:
+// nothing of it is shared with another, unless the user copies a choice to all.
 package harnesses
 
 import (
 	"cmp"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -14,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
@@ -22,40 +26,43 @@ import (
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-const whatTheyAre = "What your agents can be. One's program is downloaded when an agent first needs it. The version is for all your machines, from an agent's next start."
-
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, all: app.NewLoad(a, func() ([]core.CodingAgent, error) { return a.Core.CodingAgents("") }),
+	v := &view{a: a, of: map[string]*machine{},
 		tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
-		adding: ui.NewSignal[*adding](nil), add: a.NewCall(), do: a.NewCall(), look: a.NewCall(),
-		asking: ui.NewSignal[*core.CodingAgent](nil), version: ui.NewSignal(""), set: a.NewCall(),
-		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
-	v.shared = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf("", v.now.Swap(false)) })
-	v.repos = shelf.Repos{Kind: "coding agent", Example: "acme/agentyard-harnesses",
-		Description: "Where coding agents and their updates come from, on all your machines. If two have the same one, the upper one's is used. Their scripts run as you, and update by themselves: add only a repository you trust. A folder is for this computer alone.",
-		All:         func() []pluginindex.Repo { return v.shared.Value.Get().Repos },
+		adding: ui.NewSignal[*adding](nil), add: a.NewCall(), asking: ui.NewSignal[*asking](nil), version: ui.NewSignal(""), set: a.NewCall()}
+	v.repos = shelf.Repos{Kind: "coding agent", Example: "acme/agentyard-harnesses", Host: func() string { return v.here().host },
+		Description: "Where the coding agents of this machine and their updates come from. If two have the same one, the upper one's is used. Their scripts run as you, and update by themselves: add only a repository you trust.",
+		All:         func() []pluginindex.Repo { return v.here().shared.Value.Get().Repos },
 		Fixed: func() string {
-			if l := v.shared.Value.Get(); l.Fixed {
+			if l := v.here().shared.Value.Get(); l.Fixed {
 				return l.From
 			}
 			return ""
 		},
-		Add: func(at string) error { return a.Core.AddAgentRepo("", at) }, Drop: func(at string) error { return a.Core.DropAgentRepo("", at) }, Then: v.reload}.New(a)
+		Add: func(at string) error { return a.Core.AddAgentRepo(v.repoHost, at) }, Drop: func(at string) error { return a.Core.DropAgentRepo(v.repoHost, at) },
+		Everywhere: a.Core.AgentRepoEverywhere, Then: func() { ui.Untrack(v.here).reload() }}.New(a)
 	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking), v.repos.Asks()},
-		Screens: map[app.Kind]app.Screen{app.CodingAgents: {Title: "Coding agents", Header: v.header, Body: v.body}},
+		MachinePages: map[app.Entry]func(string){app.CodingAgents: func(host string) { v.on(host).page() }},
 		Commands: func() []app.Command {
 			var out []app.Command
-			for _, x := range v.all.Value.Peek() {
-				out = append(out, app.Command{ID: "coding-agent-edit:" + x.Name, Group: "agentyard", Title: "Edit the script of " + kit.Visible(x.Label), Words: x.Name + " harness lua", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
+			for _, m := range v.machines() {
+				at := ""
+				if m.host != "" {
+					at = " on " + m.host
+				}
+				for _, x := range m.all.Value.Peek() {
+					out = append(out, app.Command{ID: "coding-agent-edit:" + x.Name + at, Group: "agentyard", Title: "Edit the script of " + kit.Visible(x.Label) + at, Words: x.Name + " harness lua", Icon: icon.PencilLine, Run: func() { m.edit(x.Name) }})
+				}
 			}
 			return out
 		},
 		Keys: v.keys(),
 		Problems: func() (out []app.Note) {
-			for _, x := range v.all.Value.Get() {
+			m := v.on("")
+			for _, x := range m.all.Value.Get() {
 				if x.Broken != "" {
-					out = append(out, app.Note{ID: "coding-agent:" + x.Name, Icon: icon.Harness, Title: kit.Visible(x.Label) + " can't be used", Detail: kit.Calm(x.Broken), Action: "Open", Run: v.open})
+					out = append(out, app.Note{ID: "coding-agent:" + x.Name, Icon: icon.Harness, Title: kit.Visible(x.Label) + " can't be used", Detail: kit.Calm(x.Broken), Action: "Open", Run: m.open})
 				}
 			}
 			return out
@@ -66,12 +73,12 @@ func New(a *app.App) app.Feature {
 }
 
 type view struct {
-	a      *app.App
-	all    *app.Load[[]core.CodingAgent]
-	shared *app.Load[core.AgentShelf] // all there are
-	repos  *shelf.Repos               // where they're from
-	now    atomic.Bool                // its next look is for newer ones, however old the last is
+	a        *app.App
+	of       map[string]*machine // by name, those that were looked at
+	repos    *shelf.Repos        // where a machine's are from
+	repoHost string              // whose that dialog is, for its calls
 
+	// What the page shows stays as the user goes to another machine's.
 	tab     *ui.Signal[int]
 	find    *ui.Signal[string] // in both
 	folder  *ui.Signal[string] // that's open, of all there are, "" none
@@ -80,78 +87,120 @@ type view struct {
 
 	adding *ui.Signal[*adding] // one to look at before it's added
 	add    *app.Call
-	do     *app.Call // what a row does
-	look   *app.Call // for newer ones
 
-	asking  *ui.Signal[*core.CodingAgent] // whose version is typed
+	asking  *ui.Signal[*asking] // whose version is typed
 	version *ui.Signal[string]
 	set     *app.Call
+}
+
+// machine is one machine's coding agents.
+type machine struct {
+	*view
+	host   string // "" this computer
+	all    *app.Load[[]core.CodingAgent]
+	shared *app.Load[core.AgentShelf] // all there are
+	now    atomic.Bool                // its next look is for newer ones, however old the last is
+	offers *forms.Machine             // its logins
+	do     *app.Call                  // what a row does
+	look   *app.Call                  // for newer ones
 
 	editing *ui.Signal[string] // whose script is in the editor, "" none
 	drafts  map[string]*draft  // by name; they outlive the window
 	unsaved *ui.Set[string]    // by name
 }
 
-func (v *view) open() {
-	v.editing.Set("")
-	v.a.Show(app.View{Kind: app.CodingAgents})
+// asking is a coding agent whose version is asked for.
+type asking struct {
+	on *machine
+	core.CodingAgent
 }
 
-func (v *view) onScreen() bool { return v.a.View.Get().Kind == app.CodingAgents }
-
-func (v *view) reload() {
-	v.all.Reload()
-	v.shared.Reload()
+// on is the machine of that name.
+func (v *view) on(host string) *machine {
+	m := v.of[host]
+	if m == nil {
+		m = &machine{view: v, host: host, offers: forms.NewMachine(v.a), do: v.a.NewCall(), look: v.a.NewCall(), editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
+		m.all = app.NewLoad(v.a, func() ([]core.CodingAgent, error) { return v.a.Core.CodingAgents(host) })
+		m.shared = app.NewLoad(v.a, func() (core.AgentShelf, error) { return v.a.Core.AgentShelf(host, m.now.Swap(false)) })
+		v.of[host] = m
+	}
+	return m
 }
 
-func (v *view) header() {
-	ui.DynamicOn(v.editing.Get, func(name string) {
-		if name != "" {
-			v.editHeader(name)
-			return
-		}
-		ui.Text("Coding agents").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true), s.NoShrink(true))
-		ui.Text("what your agents can be").Style(kit.One, kit.Grow, kit.Small)
-	})
+// here is the machine whose page is on screen.
+func (v *view) here() *machine { return v.on(v.a.View.Get().Host) }
+
+// machines are those that were looked at, this computer first.
+func (v *view) machines() (out []*machine) {
+	for _, host := range slices.Sorted(maps.Keys(v.of)) {
+		out = append(out, v.of[host])
+	}
+	return out
+}
+
+func (m *machine) open() {
+	m.editing.Set("")
+	m.a.ShowMachine(m.host, app.CodingAgents)
+}
+
+// shown is the machine whose coding agents are on screen, or nil.
+func (v *view) shown() *machine {
+	if at := v.a.View.Get(); at.Kind == app.Machine && at.Entry == app.CodingAgents {
+		return v.on(at.Host)
+	}
+	return nil
+}
+
+func (m *machine) onScreen() bool { return m.shown() == m }
+
+func (m *machine) reload() {
+	m.all.Reload()
+	m.shared.Reload()
 }
 
 // follow is how often the list is read again while one of it is being tried.
 const follow = 2 * time.Second
 
-func (v *view) body() {
-	ui.Watch(v.onScreen, func(on, _ bool) {
-		if on {
-			v.reload()
-			return
+func (m *machine) page() {
+	forms.Now(func() {
+		m.reload()
+		if m.offers.Ready() {
+			m.offers.Reload()
+		} else {
+			m.offers.At(m.host)
 		}
-		v.do.Err.Set("")
-		v.look.Err.Set("")
-		v.find.Set("")
 	})
 	ui.Watch(func() bool {
-		return v.onScreen() && !v.all.Busy.Get() && slices.ContainsFunc(v.all.Value.Get(), checking)
+		return m.onScreen() && !m.all.Busy.Get() && slices.ContainsFunc(m.all.Value.Get(), checking)
 	}, func(on, _ bool) {
 		if on {
 			time.AfterFunc(follow, func() {
-				v.a.Post(func() {
-					if ui.Untrack(v.onScreen) {
-						v.all.Reload()
+				m.a.Post(func() {
+					if ui.Untrack(m.onScreen) {
+						m.all.Reload()
 					}
 				})
 			})
 		}
 	})
-	ui.DynamicOn(v.editing.Get, func(name string) {
+	ui.DynamicOn(m.editing.Get, func(name string) {
 		if name != "" {
-			v.editor(name)
+			m.editor(name)
 			return
 		}
-		kit.Page(func() {
-			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-				ui.Column().Style(kit.Wide, s.MaxWidth(960), s.Gap(12)).Children(func() {
-					kit.ErrorBox(v.do.Err.Get)
-					v.tabs()
-				})
+		kit.PageOf(960, 12, func() {
+			ui.DynamicOn(func() string {
+				if m.all.Ready.Get() {
+					return ""
+				}
+				return m.all.Err.Get()
+			}, func(err string) {
+				if err != "" {
+					forms.Unread(m.a, m.host, "coding agents", err, m.reload)
+					return
+				}
+				kit.ErrorBox(m.do.Err.Get)
+				m.tabs()
 			})
 		})
 	})
@@ -210,10 +259,10 @@ func more(x core.CodingAgent) string {
 	return ""
 }
 
-// users are the agents that are one.
-func (v *view) users(name string) (out []string) {
-	for _, x := range app.Whole(v.a.Snap.Get().Agents) {
-		if x.Harness == name {
+// users are the agents there that are one.
+func (m *machine) users(name string) (out []string) {
+	for _, x := range app.Whole(m.a.Snap.Get().Agents) {
+		if x.Harness == name && app.Host(x.Card) == m.host {
 			out = append(out, x.Address)
 		}
 	}
@@ -221,30 +270,51 @@ func (v *view) users(name string) (out []string) {
 }
 
 // act is something a row does, after which the lists are read again.
-func (v *view) act(do func() error) {
-	v.do.Run(do, v.reload)
+func (m *machine) act(do func() error) {
+	m.do.Run(do, m.reload)
 }
 
-func (v *view) restore(name, label string) {
-	v.a.Confirm(app.Confirm{Title: "Go back to the shared script of " + label + "?", Body: "Yours is deleted, and the newest shared one is used from your agents' next start, on all your machines.", Action: "Go back", Danger: true, Run: func() {
-		v.do.Run(func() error { return v.a.Core.RestoreCodingAgent("", name) }, func() {
-			v.forget(name)
-			v.reload()
+func (m *machine) restore(name, label string) {
+	m.a.Confirm(app.Confirm{Title: "Go back to the shared script of " + label + "?", Body: "Yours is deleted, and the newest shared one is used from your agents' next start.", Action: "Go back", Danger: true, Run: func() {
+		m.do.Run(func() error { return m.a.Core.RestoreCodingAgent(m.host, name) }, func() {
+			m.forget(name)
+			m.reload()
 		})
 	}})
 }
 
-func (v *view) remove(x core.CodingAgent) {
-	body := "Its program is deleted from this computer. Your sign-in to it stays. You can add it again."
+func (m *machine) remove(x core.CodingAgent) {
+	body := "Its program is deleted from " + forms.Where(m.host) + ". Your sign-in to it stays. You can add it again."
 	if x.Own {
-		body = "Its program is deleted from this computer, and the script you wrote for it. Your sign-in to it stays."
+		body = "Its program is deleted from " + forms.Where(m.host) + ", and the script you wrote for it. Your sign-in to it stays."
 	}
-	v.a.Confirm(app.Confirm{Title: "Remove " + x.Label + "?", Body: body, Action: "Remove", Danger: true, Run: func() {
-		v.do.Run(func() error { return v.a.Core.RemoveCodingAgent("", x.Name) }, func() {
-			v.forget(x.Name)
-			v.reload()
+	m.a.Confirm(app.Confirm{Title: "Remove " + x.Label + "?", Body: body, Action: "Remove", Danger: true, Run: func() {
+		m.do.Run(func() error { return m.a.Core.RemoveCodingAgent(m.host, x.Name) }, func() {
+			m.forget(x.Name)
+			m.reload()
 		})
 	}})
+}
+
+// everywhere copies what the machine has of one to all the others, once.
+func (m *machine) everywhere(x core.CodingAgent) {
+	what := "the newest version that works"
+	if v := kept(x); v != "" {
+		what = "version " + harness.Plain(v)
+	}
+	if x.Own {
+		what += ", with your script"
+	}
+	m.a.Confirm(app.Confirm{Title: "Use " + x.Label + " like this on all machines?", Action: "Use on all machines",
+		Body: "Every machine gets it as it is on " + forms.Where(m.host) + ": " + what + ". This takes the place of the version, and of a script of yours, that it has there now. You can change each machine again later.",
+		Run: func() {
+			m.do.Run(func() error {
+				if err := m.a.Core.CodingAgentEverywhere(m.host, x.Name); err != nil {
+					return fmt.Errorf("%s isn't the same on all machines. It couldn't be set on:\n%w", x.Label, err)
+				}
+				return nil
+			}, func() { m.a.Hint(x.Label+" is now the same on all machines", "") })
+		}})
 }
 
 // ---- its dialogs
@@ -252,6 +322,7 @@ func (v *view) remove(x core.CodingAgent) {
 // adding is one that the user looks at before it's added: of the shelf, or
 // from a file.
 type adding struct {
+	on *machine
 	core.SharedAgent
 	script   *core.AgentScript // from a file
 	replaces bool
@@ -259,18 +330,18 @@ type adding struct {
 }
 
 // pick asks for a script.
-func (v *view) pick() {
+func (m *machine) pick() {
 	var x *core.AgentScript
-	v.do.Run(func() error {
-		files, err := v.a.Sys.PickFiles("A coding agent's script, a .lua file", "", false)
+	m.do.Run(func() error {
+		files, err := m.a.Sys.PickFiles("A coding agent's script, a .lua file", "", false)
 		if err != nil || len(files) == 0 {
 			return err
 		}
-		x, err = v.a.Core.ReadCodingAgent("", files[0])
+		x, err = m.a.Core.ReadCodingAgent(m.host, files[0])
 		return err
 	}, func() {
 		if x != nil {
-			v.adding.Set(&adding{SharedAgent: x.Shared, script: x, replaces: x.Replaces})
+			m.adding.Set(&adding{on: m, SharedAgent: x.Shared, script: x, replaces: x.Replaces})
 		}
 	})
 }
@@ -278,7 +349,18 @@ func (v *view) pick() {
 func (v *view) overlay() {
 	ui.Watch(func() bool { return v.a.View.Get().Kind == app.Home && v.a.Snap.Get().Daemon != nil }, func(on, _ bool) {
 		if on { // Home says which can't be used
-			v.all.Reload()
+			v.on("").all.Reload()
+		}
+	})
+	ui.Watch(v.shown, func(m, was *machine) {
+		if m != nil {
+			v.repoHost = m.host
+		}
+		if was != nil { // its errors are said, and its search is over
+			was.do.Err.Set("")
+			was.look.Err.Set("")
+			v.find.Set("")
+			v.folder.Set("")
 		}
 	})
 	v.moreDialog()
@@ -302,13 +384,13 @@ func (v *view) addDialog() {
 		}
 		v.add.Run(func() error {
 			if x.script != nil {
-				return v.a.Core.SaveCodingAgent("", x.Name, x.script.Files)
+				return v.a.Core.SaveCodingAgent(x.on.host, x.Name, x.script.Files)
 			}
-			return v.a.Core.AddCodingAgent("", x.Name)
+			return v.a.Core.AddCodingAgent(x.on.host, x.Name)
 		}, func() {
 			v.adding.Set(nil)
 			if x.script != nil {
-				v.forget(x.Name) // it isn't what was being edited
+				x.on.forget(x.Name) // it isn't what was being edited
 			}
 			if x.then != nil {
 				x.then(x.Name)
@@ -316,7 +398,7 @@ func (v *view) addDialog() {
 				v.tab.Set(tabInstalled)
 				v.find.Set("")
 			}
-			v.reload()
+			x.on.reload()
 		})
 	}
 	kit.Dialog{Title: "Add this coding agent?", Icon: icon.Harness, Width: 560, Description: "Its program is downloaded when an agent first needs it, not now.",
@@ -360,7 +442,7 @@ func (v *view) review(x *adding) {
 		return
 	}
 	if x.replaces {
-		kit.Note(kit.Warn, icon.AlertTriangle, "You have a coding agent "+x.Name, "This script takes the place of its own, on all your machines. Your agents use it from their next start.")
+		kit.Note(kit.Warn, icon.AlertTriangle, "There is a coding agent "+x.Name+" already", "This script takes the place of its own. Your agents use it from their next start.")
 	}
 	if x.script != nil {
 		kit.Note(kit.Warn, icon.AlertTriangle, "Add it only if you trust who wrote it", "Its script says which program agentyard downloads and how it's started. Without isolation, that runs as you.")
@@ -401,9 +483,9 @@ func (v *view) versionDialog() {
 		if x == nil || to == "" {
 			return
 		}
-		v.set.Run(func() error { return v.a.Core.SetCodingAgent("", x.Name, to) }, func() {
+		v.set.Run(func() error { return v.a.Core.SetCodingAgent(x.on.host, x.Name, to) }, func() {
 			v.asking.Set(nil)
-			v.reload()
+			x.on.reload()
 		})
 	}
 	kit.Dialog{Title: "Another version", TitleOf: func() string {
@@ -411,7 +493,7 @@ func (v *view) versionDialog() {
 			return "Another version of " + x.Label
 		}
 		return "Another version"
-	}, Icon: icon.Harness, Description: "It's tried on each machine first. Your agents use it from their next start once it passed, and stay on it.",
+	}, Icon: icon.Harness, Description: "It's tried on that machine first. Your agents use it from their next start once it passed, and stay on it.",
 		Body: func() {
 			kit.Field{Label: "Version", Hint: "As its publisher numbers it."}.Show(func() { kit.TextField(v.version, "Version", "1.2.3").OnSubmit(take) })
 		},
@@ -432,17 +514,25 @@ func (v *view) moreDialog() {
 			v.find.Set("")
 		}
 	})
+	to := func() *machine { // whose form it's over
+		if q := v.a.MoreAgents.Peek(); q != nil {
+			return v.on(q.Host)
+		}
+		return v.on("")
+	}
 	ui.Watch(shown.Get, func(on, _ bool) {
 		if on {
-			v.reload()
+			to().reload()
 		}
 	})
 	kit.Dialog{Title: "More coding agents", Icon: icon.Harness, Width: 640, Height: 560,
 		Body: func() {
+			m := to()
 			kit.SearchField(v.find, "Search the coding agents", "Search by name")
-			there := ui.NewMemoFunc(func() []entry { return v.available(shelf.New) }, nil)
-			v.list(there.Get, nil, func(x core.SharedAgent) {
-				v.adding.Set(&adding{SharedAgent: x, then: func(name string) {
+			kit.ErrorBox(m.do.Err.Get)
+			there := ui.NewMemoFunc(func() []entry { return m.available(shelf.New) }, nil)
+			m.list(there.Get, nil, func(x core.SharedAgent) {
+				v.adding.Set(&adding{on: m, SharedAgent: x, then: func(name string) {
 					if m := v.a.MoreAgents.Peek(); m != nil {
 						shown.Set(false)
 						m.Then(name)

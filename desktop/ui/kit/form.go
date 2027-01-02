@@ -472,3 +472,38 @@ func PickChips(v *ui.Signal[[]string], label string, opts func() []string) ui.El
 		})
 	})
 }
+
+// SideItem is a page that a SideList goes to.
+type SideItem struct {
+	Title string
+	Icon  *ui.SVG
+	On    func() bool // it's the one on screen
+	Go    func()
+}
+
+// SideList is the list of pages beside the one on screen: their icons alone
+// where room, that of both, is too little.
+func SideList(label string, room ui.Reader[ui.Size], items []SideItem) {
+	const least = 640
+	wide := func() bool { w := room.Get().Width; return w == 0 || w >= least }
+	ui.Column().Role(ui.RoleNavigation).Label(label).Style(s.NoShrink(true), s.Height(s.Fill), s.Gap(2), s.Padding(12, 8), s.BorderWidth(0, 1, 0, 0), s.BorderColor(Hairline), s.Dynamic(func() s.Attr {
+		if wide() {
+			return s.Width(196)
+		}
+		return s.Width(49)
+	})).Children(func() {
+		for _, v := range items {
+			ui.ButtonBase().Label(v.Title).Checked(v.On).OnClick(v.Go).
+				Style(Row, Wide, s.Justify(s.Start), s.NoShrink(true), s.Height(32), s.Gap(8), s.Padding(0, 9), s.Radius(8), Muted,
+					s.Hover(s.Background(AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(Accent), s.TextColor(s.Palette.Text))).Children(func() {
+				ui.Icon(v.Icon).Style(I14)
+				ui.Show(wide, func() { ui.Text(v.Title).Style(One) })
+			}).Tooltip(func() string {
+				if wide() {
+					return ""
+				}
+				return v.Title
+			})
+		}
+	})
+}

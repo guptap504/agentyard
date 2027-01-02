@@ -82,6 +82,7 @@ func (sh *Shell) commands() []app.Command {
 	add("messages", "Messages", "tasks approvals inbox a2a", icon.Messages, keys.ViewMessages, func() { a.Show(app.View{Kind: app.Messages}) })
 	add("scheduled", "Scheduled", "tasks repeat recurring cron daily weekly every timer automation", icon.Repeat, "", func() { a.Show(app.View{Kind: app.Scheduled}) })
 	add("activity", "Activity", "events log progress audit network", icon.Activity, "", func() { a.Show(app.View{Kind: app.Activity}) })
+	add("machines", "Machines", "hosts ssh remote computers servers list", icon.Machine, "", func() { a.Show(app.View{Kind: app.Machines}) })
 	side := "Show the sidebar"
 	if a.Sidebar.Peek() {
 		side = "Hide the sidebar"

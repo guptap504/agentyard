@@ -16,7 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/programs"
 )
 
-// The details beside the list leave it less room.
+// A narrow window leaves it less room.
 var columns = []kit.Column{{Title: "Machine"}, {Title: "State"}, {Title: "Agents", Width: 110, From: 480}, {Title: "Isolation", Width: 130, From: 640}, {Title: "agentyard", Width: 110, From: 780}}
 
 // The room of a row's buttons, beside its columns: all of them where the list
@@ -69,16 +69,10 @@ func (f *feature) matches(h core.Host, q string) bool {
 }
 
 func (f *feature) row(h core.Host, size ui.Reader[ui.Size], room func() float32) {
-	m, id, name := f.follow(h.Name), or(h.Name, app.ThisComputer), called(h)
-	open := func() bool { return f.a.HostSheet.Get() == id }
-	details := func() { f.a.HostSheet.Set(id) }
+	m, name := f.follow(h.Name), called(h)
 	cells := []func(){
 		func() {
-			ic := icon.Machine
-			if h.Name == "" {
-				ic = icon.ThisComputer
-			}
-			ui.Icon(ic).Style(kit.I16, kit.Muted, s.NoShrink(true))
+			ui.Icon(iconOf(h.Name)).Style(kit.I16, kit.Muted, s.NoShrink(true))
 			ui.Column().Style(kit.Grow, s.MinWidth(0), s.Align(s.Start)).Children(func() {
 				ui.Text(name).Style(kit.One, s.MaxWidth(s.Percent(100)), s.FontWeight(s.Medium)).TooltipTruncated()
 				if h.Name != "" {
@@ -147,19 +141,8 @@ func (f *feature) row(h core.Host, size ui.Reader[ui.Size], room func() float32)
 			})
 		},
 	}
-	ui.Row().Role(ui.RoleRow).Label(name).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 8, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
-		if open() {
-			return s.Background(kit.Accent)
-		}
-		return s.Of()
-	})).ContextMenu(kit.Menu(func() []kit.MenuItem { return f.menu(h, details) })).Children(func() {
-		ui.ButtonBase().Label("Details of "+name).Expanded(open).OnClick(func() {
-			if ui.Untrack(open) {
-				f.a.HostSheet.Set("")
-			} else {
-				details()
-			}
-		}).Style(kit.Row, kit.Grow, s.MinWidth(0), s.MinHeight(52), s.Justify(s.Start), s.Gap(12), s.Padding(6, 0, 6, 16)).Children(func() {
+	ui.Row().Role(ui.RoleRow).Label(name).Style(kit.Row, kit.Wide, s.NoShrink(true), s.Padding(0, 8, 0, 0), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border), s.Hover(s.Background(kit.AccentHalf))).ContextMenu(kit.Menu(func() []kit.MenuItem { return f.rowMenu(h) })).Children(func() {
+		ui.ButtonBase().Label("Details of "+name).OnClick(func() { f.a.ShowMachine(h.Name, app.Overview) }).Style(kit.Row, kit.Grow, s.MinWidth(0), s.MinHeight(52), s.Justify(s.Start), s.Gap(12), s.Padding(6, 0, 6, 16)).Children(func() {
 			for i, c := range columns {
 				c.Cell(size, func(look s.Attr) {
 					ui.Row().Role(ui.RoleCell).Style(kit.Row, look, s.Gap(10), s.TextAlign(s.Start)).Children(cells[i])
@@ -168,7 +151,7 @@ func (f *feature) row(h core.Host, size ui.Reader[ui.Size], room func() float32)
 		})
 		ui.Row().Style(kit.Row, s.NoShrink(true), s.Justify(s.End), s.Gap(4), s.Dynamic(func() s.Attr { return s.Width(room()) })).Children(func() {
 			ui.Show(func() bool { return room() == actionsWidth }, func() { f.quick(h) })
-			kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+name, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem { return f.menu(h, details) }))
+			kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+name, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem { return f.rowMenu(h) }))
 		})
 	})
 }
@@ -189,9 +172,14 @@ func (f *feature) quick(h core.Host) {
 	}
 }
 
-// menu is a row's: what its buttons do, and the rest.
-func (f *feature) menu(h core.Host, details func()) []kit.MenuItem {
-	out := []kit.MenuItem{{Text: "Details", Run: details}}
+// rowMenu is a row's: its machine's page, and that page's menu.
+func (f *feature) rowMenu(h core.Host) []kit.MenuItem {
+	return append([]kit.MenuItem{{Text: "Details", Run: func() { f.a.ShowMachine(h.Name, app.Overview) }}}, f.menu(h)...)
+}
+
+// menu is what can be done with a machine.
+func (f *feature) menu(h core.Host) []kit.MenuItem {
+	var out []kit.MenuItem
 	if h.Name == "" {
 		up, do := f.a.NextUpdate()
 		return append(out, kit.MenuItem{Text: "Add an agent…", Run: func() { f.a.AddProject.Set(&app.AddProject{}) }}, kit.MenuItem{Text: up, Run: do})
@@ -201,11 +189,15 @@ func (f *feature) menu(h core.Host, details func()) []kit.MenuItem {
 		out = append(out, kit.MenuItem{Text: "Add a project…", Disabled: !up, Run: func() { f.a.AddProject.Set(&app.AddProject{Host: h.Name}) }},
 			kit.MenuItem{Text: "Update", Disabled: going, Run: func() { f.update(h) }})
 	}
-	return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove…", Danger: true, Disabled: busy, Run: func() { f.remove(h) }})
+	word := "Remove…"
+	if going {
+		word = "Removing…" // its dialog says how far it is
+	}
+	return append(out, kit.MenuItem{}, kit.MenuItem{Text: word, Danger: true, Disabled: busy, Run: func() { f.remove(h) }})
 }
 
 // issue is the one thing that's most worth knowing about a machine besides
-// its state, in a line; its details have the rest. "" when all is well.
+// its state, in a line; its page has the rest. "" when all is well.
 func (f *feature) issue(h core.Host, m *forms.Machine) (s.Color, string) {
 	muted := s.Palette.TextMuted
 	if h.Name == "" {

@@ -155,7 +155,8 @@ func (sh *Shell) small(ic *ui.SVG, label, chord string, fn func()) {
 	kit.IconButton(kit.XS, ic, label, chord, fn).Style(smallAct)
 }
 
-// group is a machine: its name with what can be done there, and its agents.
+// group is a machine: its name, which opens its page, with what can be done
+// there, and its agents.
 func (sh *Shell) group(host string) {
 	a := sh.a
 	list := func() []string {
@@ -171,7 +172,13 @@ func (sh *Shell) group(host string) {
 		return nil
 	}
 	ui.Column().Role(ui.RoleGroup).Label(orThis(host)).Style(kit.Wide, s.NoShrink(true), s.PaddingBottom(8)).Children(func() {
-		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 8), s.Gap(6), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70)).Children(func() {
+		here := func() bool { v := a.View.Get(); return v.Kind == app.Machine && v.Host == host }
+		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 0), s.Gap(6), s.Radius(8), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70), s.Dynamic(func() s.Attr {
+			if here() {
+				return s.Background(kit.SidebarAccent)
+			}
+			return s.Attr{}
+		})).Children(func() {
 			ic := icon.ThisComputer
 			if host != "" {
 				ic = icon.Machine
@@ -185,7 +192,8 @@ func (sh *Shell) group(host string) {
 				c, _ := at()
 				return s.TextColor(c)
 			})
-			ui.Row().Style(kit.Row, kit.Grow, s.Gap(6), colour).Children(func() {
+			open := func() { a.ShowMachine(host, "") }
+			ui.ButtonBase().Label("Open "+orThis(host)).Checked(here).OnClick(open).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Height(s.Fill), s.PaddingLeft(8), s.Gap(6), s.Radius(8), s.Hover(s.Background(kit.SidebarAccent)), colour).Children(func() {
 				ui.Icon(ic).Style(kit.I14)
 				ui.Text(orThis(host)).Style(kit.One)
 			}).Tooltip(func() string {
@@ -200,15 +208,15 @@ func (sh *Shell) group(host string) {
 			ui.Dynamic(func() {
 				for _, l := range a.Snap.Get().Links {
 					if l.Host == host && l.Outdated {
-						kit.IconButton(kit.XS, icon.TriangleAlert, host+" runs another agentyard than this app: update it", "", func() { a.HostSheet.Set(host) }).
+						kit.IconButton(kit.XS, icon.TriangleAlert, host+" runs another agentyard than this app: update it", "", func() { a.ShowMachine(host, app.Overview) }).
 							Style(smallAct, s.TextColor(kit.Amber))
 					}
 				}
 			})
+			sh.small(icon.Settings2, orThis(host)+": details", "", open)
 			if host == "" {
 				sh.small(icon.Plus, "Add an agent", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
 			} else {
-				sh.small(icon.Settings2, host+": details", "", func() { a.HostSheet.Set(host) })
 				sh.small(icon.Plus, "Add an agent on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 			}
 		})

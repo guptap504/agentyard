@@ -187,6 +187,9 @@ func (d *adding) asked(q *app.AddMachine) {
 		d.job.Set(j)
 		return
 	}
+	if h, ok := ui.Untrack(func() core.Host { return d.f.at(q.Name) }), q.Update && q.Target == ""; ok {
+		q = &app.AddMachine{Name: h.Name, Target: h.Target, SSHArgs: h.SSHArgs, Update: true}
+	}
 	if q.Update && q.Name != "" && q.Target != "" {
 		d.job.Set(d.f.run(q.Name, q.Target, q.SSHArgs, q.Space, true))
 		return
@@ -425,7 +428,7 @@ func (d *adding) progress(j *job) {
 		next()
 		ui.OnCleanup(func() { tick.Stop(); next = func() {} })
 		ui.Text(func() string { return forms.Took(now.Get().Sub(j.began)) + " so far" }).Style(kit.Small)
-		ui.Text("You can close this: it goes on, and Machines shows how far it is. Quitting agentyard stops it; running it again carries on where it was.").Style(kit.Small)
+		ui.Text("You can close this: it goes on, and the page of the machine shows how far it is. Quitting agentyard stops it; running it again carries on where it was.").Style(kit.Small)
 	})
 	ui.Dynamic(func() {
 		switch j.state.Get() {

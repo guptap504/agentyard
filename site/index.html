@@ -420,6 +420,172 @@
           opacity: 0;
         }
       }
+      /* how it's built: the hero's picture, with what is inside */
+      .arch {
+        max-width: 1120px;
+        margin-top: 44px;
+        padding: 22px;
+      }
+      #tech .lead {
+        text-wrap: balance;
+      }
+      .arch .tall {
+        display: none;
+      }
+      .arch .wall {
+        fill: none;
+        stroke: rgba(232, 230, 225, 0.18);
+        stroke-width: 1.5;
+      }
+      .arch .box {
+        fill: none;
+        stroke: #ecebe6;
+        stroke-width: 2;
+      }
+      .arch .inner {
+        fill: none;
+        stroke: rgba(232, 230, 225, 0.22);
+        stroke-width: 1.2;
+        stroke-dasharray: 4 5;
+      }
+      .arch .bar {
+        fill: #181b21;
+        stroke: rgba(232, 230, 225, 0.2);
+        stroke-width: 1.5;
+      }
+      .arch .pane {
+        fill: #0b0c0e;
+        stroke: rgba(232, 230, 225, 0.18);
+        stroke-width: 1.2;
+      }
+      .arch .faint {
+        fill: rgba(232, 230, 225, 0.16);
+      }
+      .arch .thin {
+        fill: none;
+        stroke: rgba(232, 230, 225, 0.35);
+        stroke-width: 1.5;
+      }
+      .arch .wire {
+        fill: none;
+        stroke: #f5a524;
+        stroke-width: 2;
+        stroke-dasharray: 6 7;
+        opacity: 0.85;
+      }
+      .arch .held {
+        fill: none;
+        stroke: #868b95;
+        stroke-width: 2;
+        stroke-dasharray: 2 5;
+      }
+      .arch .real {
+        fill: none;
+        stroke: #7ee2a8;
+        stroke-width: 2;
+        stroke-dasharray: 6 7;
+        opacity: 0.8;
+      }
+      .arch .tube {
+        fill: none;
+        stroke: #aeb2ba;
+        stroke-width: 30;
+      }
+      .arch .tube + .tube {
+        stroke: #0b0c0e;
+        stroke-width: 26;
+      }
+      .arch .t-ok {
+        font-size: 11.5px;
+        fill: var(--ok);
+      }
+      .arch .m-task {
+        fill: #ffc062;
+      }
+      .arch .m-reply {
+        fill: #6fd3e6;
+      }
+      .arch .m-held {
+        fill: #0b0c0e;
+        stroke: #aeb2ba;
+        stroke-width: 2;
+      }
+      .arch .m-real {
+        fill: #7ee2a8;
+      }
+      /* One round takes 12 s: a task goes over, its agent asks its model, the reply comes back. */
+      .arch .go {
+        offset-rotate: 0deg;
+        opacity: 0;
+        animation: arch-far 12s cubic-bezier(0.45, 0, 0.4, 1) infinite;
+      }
+      .arch .ask {
+        animation-name: arch-near;
+        animation-timing-function: ease-in-out;
+      }
+      .arch .swap-now {
+        fill: rgba(126, 226, 168, 0.14);
+        stroke: #7ee2a8;
+        stroke-width: 1.5;
+        opacity: 0;
+        animation: arch-swap 12s linear infinite;
+      }
+      .arch .caret {
+        fill: #f5a524;
+        animation: arch-caret 1.1s steps(1) infinite;
+      }
+      @keyframes arch-far {
+        0% {
+          offset-distance: 0%;
+          opacity: 0;
+        }
+        2% {
+          opacity: 1;
+        }
+        33% {
+          offset-distance: 100%;
+          opacity: 1;
+        }
+        35%,
+        100% {
+          offset-distance: 100%;
+          opacity: 0;
+        }
+      }
+      @keyframes arch-near {
+        0% {
+          offset-distance: 0%;
+          opacity: 0;
+        }
+        1.5% {
+          opacity: 1;
+        }
+        9% {
+          offset-distance: 100%;
+          opacity: 1;
+        }
+        10%,
+        100% {
+          offset-distance: 100%;
+          opacity: 0;
+        }
+      }
+      @keyframes arch-swap {
+        0%,
+        8%,
+        100% {
+          opacity: 0;
+        }
+        2%,
+        4% {
+          opacity: 1;
+        }
+      }
+      @keyframes arch-caret {
+        50% {
+          opacity: 0;
+        }
+      }
       .three {
         display: grid;
         grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -773,6 +939,18 @@
         color: var(--text);
       }
 
+      @media (max-width: 940px) {
+        .arch {
+          max-width: 480px;
+          padding: 10px;
+        }
+        .arch .wide {
+          display: none;
+        }
+        .arch .tall {
+          display: block;
+        }
+      }
       @media (max-width: 900px) {
         .features,
         .downloads {
@@ -802,6 +980,12 @@
         .yard svg {
           min-width: 620px;
         }
+        .arch {
+          padding: 8px;
+        }
+        .arch svg {
+          min-width: 0;
+        }
         .swap {
           flex-direction: column;
         }
@@ -816,6 +1000,19 @@
         .packet {
           animation: none;
           opacity: 0;
+        }
+        .arch .go {
+          animation: none;
+          offset-distance: 50%;
+          opacity: 1;
+        }
+        .arch .go.again,
+        .arch .swap-now {
+          animation: none;
+          opacity: 0;
+        }
+        .arch .caret {
+          animation: none;
         }
         .btn {
           transition: none;
@@ -895,6 +1092,7 @@
         <nav class="nav-links" aria-label="Primary">
           <a href="#features" class="hide-sm">Features</a>
           <a href="#app" class="hide-sm">The app</a>
+          <a href="#tech" class="hide-sm">How it's built</a>
           <a href="#security" class="hide-sm">Security</a>
           <a href="https://github.com/guptap504/agentyard/wiki" target="_blank" rel="noopener noreferrer" class="hide-sm">Docs</a>
           <a href="https://github.com/guptap504/agentyard" target="_blank" rel="noopener noreferrer" class="hide-sm">GitHub</a>
@@ -1100,6 +1298,151 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
 <span class="p">agentyard attach frontend</span></pre>
             </div>
           </div>
+        </div>
+      </section>
+
+      <section id="tech" aria-labelledby="tech-title">
+        <div class="container">
+          <div class="center">
+            <p class="eyebrow">How it's built</p>
+            <h2 id="tech-title">One task, there and back.</h2>
+            <p class="lead">Claude Code, Codex, Antigravity, OpenCode, Copilot and pi run as they are. agentyard is what's around them.</p>
+          </div>
+          <figure class="yard arch">
+            <svg class="wide" viewBox="0 0 1080 612" role="img" aria-labelledby="arch-title">
+              <title id="arch-title">
+                How agentyard is built. On your computer, the app (MyGo, Ghostty's terminal, Chromium) talks to agentyard, one Go program with SQLite. Rex keeps the agents' terminals. Each agent is in its own box: Claude Code in a microVM, Codex in a dev container, and on another machine OpenCode in gVisor. A task goes from the first agent through agentyard, over NATS inside ssh, to the agent on the other machine, and its reply comes back. Requests to the models leave a box with a placeholder, and a login proxy outside the box adds your login.
+              </title>
+              <!-- two machines -->
+              <rect class="wall" x="6" y="8" width="596" height="508" rx="22" /><rect class="wall" x="722" y="112" width="352" height="404" rx="22" />
+              <svg x="34" y="26" width="20" height="20" color="#ecebe6"><use href="#i-computer" /></svg><text x="64" y="41" class="t-head">Your computer</text>
+              <svg x="750" y="132" width="20" height="20" color="#ecebe6"><use href="#i-machine" /></svg><text x="780" y="147" class="t-head">devbox</text><text x="840" y="147" class="t-dim">another machine</text>
+              <!-- the app -->
+              <rect class="pane" x="34" y="58" width="540" height="82" rx="10" />
+              <path class="thin" stroke-opacity=".5" d="M154 58 V 140 M404 58 V 140" />
+              <rect x="46" y="72" width="8" height="8" rx="2" fill="#f5a524" opacity="1" /><rect class="faint" x="60" y="73" width="44" height="6" rx="3" />
+              <rect x="46" y="85" width="8" height="8" rx="2" fill="#f5a524" opacity="0.55" /><rect class="faint" x="60" y="86" width="32" height="6" rx="3" />
+              <rect x="46" y="98" width="8" height="8" rx="2" fill="#f5a524" opacity="0.55" /><rect class="faint" x="60" y="99" width="38" height="6" rx="3" />
+              <path d="M168 73 l4 4 l-4 4" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <rect class="faint" x="180" y="74" width="112.5" height="6" rx="3" /><rect class="faint" x="168" y="87" width="165" height="6" rx="3" />
+              <rect class="caret" x="168" y="99" width="7" height="11" rx="1" />
+              <rect class="faint" x="416" y="71" width="146" height="11" rx="5.5" /><rect class="faint" x="416" y="89" width="58.4" height="21" rx="3" /><rect class="faint" x="486.08" y="91" width="73" height="5" rx="2.5" /><rect class="faint" x="486.08" y="102" width="49.64" height="5" rx="2.5" />
+              <text x="46" y="129" class="t-tag">MyGo</text>
+              <text x="168" y="129" class="t-tag">Ghostty</text>
+              <text x="416" y="129" class="t-tag">Chromium</text>
+              <path class="thin" d="M304 140 V 174" />
+              <!-- what runs between: lines first, then what they pass behind -->
+              <path class="wire" d="M84 222 V 332 M372 222 V 332 M798 222 V 332" />
+              <path class="held" d="M84 392 V 466 M372 392 V 466 M798 392 V 466" />
+              <path class="real" d="M84 494 V 560 M372 494 V 560 M798 494 V 560" />
+              <rect class="bar" x="34" y="174" width="540" height="62" rx="12" />
+              <rect class="bar" x="750" y="174" width="296" height="62" rx="12" />
+              <svg x="50" y="186" width="16" height="16" color="#f5a524"><use href="#i-yard" /></svg><text x="76" y="199" class="t-name">agentyard</text><text x="558" y="199" class="t-dim" text-anchor="end">Go · SQLite · MCP · A2A</text>
+              <svg x="766" y="186" width="16" height="16" color="#f5a524"><use href="#i-yard" /></svg><text x="792" y="199" class="t-name">agentyard</text>
+              <!-- NATS, inside ssh -->
+              <path class="tube" d="M574 219 H 750" /><path class="tube" d="M573 219 H 751" />
+              <path class="wire" d="M50 219 H 1030" />
+              <text x="662" y="193" class="t-link" text-anchor="middle">NATS</text><text x="662" y="255" class="t-tag" text-anchor="middle">inside ssh</text>
+              <!-- a task, its reply, and requests to the models -->
+              <rect class="m-task go" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M84 340 V 219 H 798 V 340'); animation-delay: 0s" />
+              <rect class="m-reply go again" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M798 340 V 219 H 84 V 340'); animation-delay: 7s" />
+              <rect class="m-held go ask" width="11" height="11" rx="3" x="-5.5" y="-5.5" style="offset-path: path('M372 372 V 474'); animation-delay: 1.4s" />
+              <rect class="m-real go ask" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M372 486 V 566'); animation-delay: 2.7s" />
+              <rect class="m-held go ask" width="11" height="11" rx="3" x="-5.5" y="-5.5" style="offset-path: path('M798 372 V 474'); animation-delay: 4.3s" />
+              <rect class="m-real go ask" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M798 486 V 566'); animation-delay: 5.6s" />
+              <rect class="m-held go ask again" width="11" height="11" rx="3" x="-5.5" y="-5.5" style="offset-path: path('M84 372 V 474'); animation-delay: 11.2s" />
+              <rect class="m-real go ask again" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M84 486 V 566'); animation-delay: 12.5s" />
+              <!-- Rex holds the sessions -->
+              <rect class="bar" x="34" y="254" width="540" height="34" rx="10" />
+              <rect class="bar" x="750" y="254" width="296" height="34" rx="10" />
+              <svg x="50" y="263" width="16" height="16" color="#ecebe6"><use href="#i-window" /></svg><text x="76" y="276" class="t-name">Rex</text><text x="558" y="276" class="t-dim" text-anchor="end">keeps their terminals running</text>
+              <svg x="766" y="263" width="16" height="16" color="#ecebe6"><use href="#i-window" /></svg><text x="792" y="276" class="t-name">Rex</text>
+              <!-- the agents, each in its box -->
+              <rect class="box" x="34" y="306" width="258" height="126" rx="16" />
+              <rect class="inner" x="42" y="314" width="242" height="110" rx="10" />
+              <use href="#agent" x="84" y="374" />
+              <text x="130" y="350" class="t-name">web</text><text x="130" y="370" class="t-dim">Claude Code</text><rect x="130" y="384" width="80.9" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="137" y="388" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg><text x="156" y="399" class="t-tag">microVM</text>
+              <rect class="box" x="322" y="306" width="252" height="126" rx="16" />
+              <rect class="inner" x="330" y="314" width="236" height="110" rx="10" />
+              <use href="#agent" x="372" y="374" />
+              <text x="418" y="350" class="t-name">api</text><text x="418" y="370" class="t-dim">Codex</text><rect x="418" y="384" width="121.1" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="425" y="388" width="14" height="14" color="#aeb2ba"><use href="#i-container" /></svg><text x="444" y="399" class="t-tag">dev container</text>
+              <rect class="box" x="750" y="306" width="296" height="126" rx="16" />
+              <rect class="inner" x="758" y="314" width="280" height="110" rx="10" />
+              <use href="#agent" x="798" y="374" />
+              <text x="844" y="350" class="t-name">trainer</text><text x="844" y="370" class="t-dim">OpenCode</text><rect x="844" y="384" width="74.2" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="851" y="388" width="14" height="14" color="#aeb2ba"><use href="#i-gvisor" /></svg><text x="870" y="399" class="t-tag">gVisor</text>
+              <!-- the login proxy -->
+              <rect class="bar" x="34" y="462" width="540" height="34" rx="10" />
+              <rect class="bar" x="750" y="462" width="296" height="34" rx="10" />
+              <rect class="swap-now" x="34" y="462" width="540" height="34" rx="10" style="animation-delay: 2.4s" /><rect class="swap-now" x="750" y="462" width="296" height="34" rx="10" style="animation-delay: 5.3s" />
+              <svg x="50" y="471" width="16" height="16" color="#7ee2a8"><use href="#i-cred" /></svg><text x="76" y="484" class="t-name">Login proxy</text><text x="558" y="484" class="t-dim" text-anchor="end">adds your login</text>
+              <svg x="766" y="471" width="16" height="16" color="#7ee2a8"><use href="#i-cred" /></svg><text x="792" y="484" class="t-name">Login proxy</text>
+              <!-- outside -->
+              <rect class="bar" x="34" y="562" width="1012" height="40" rx="12" /><text x="540" y="587" class="t-head" text-anchor="middle">The models</text>
+              <!-- what the colours say -->
+              <rect class="m-task" x="752" y="30" width="12" height="12" rx="3" /><text x="774" y="40" class="t-dim">a task</text>
+              <rect class="m-reply" x="752" y="58" width="12" height="12" rx="3" /><text x="774" y="68" class="t-dim">its reply</text>
+              <rect class="m-held" x="872" y="30" width="12" height="12" rx="3" /><text x="894" y="40" class="t-dim">a placeholder</text>
+              <rect class="m-real" x="872" y="58" width="12" height="12" rx="3" /><text x="894" y="68" class="t-dim">your login</text>
+            </svg>
+            <!-- the same, upright, for narrow screens -->
+            <svg class="tall" viewBox="0 0 360 892" role="img" aria-labelledby="arch-title-tall">
+              <title id="arch-title-tall">
+                How agentyard is built. On your computer, the app (MyGo, Ghostty's terminal, Chromium) talks to agentyard, one Go program with SQLite. Rex keeps the agents' terminals. Each agent is in its own box: Claude Code in a microVM, Codex in a dev container, and on another machine OpenCode in gVisor. A task goes from the first agent through agentyard, over NATS inside ssh, to the agent on the other machine, and its reply comes back. Requests to the models leave a box with a placeholder, and a login proxy outside the box adds your login.
+              </title>
+              <rect class="wall" x="4" y="4" width="308" height="478" rx="20" /><rect class="wall" x="4" y="574" width="308" height="282" rx="20" />
+              <svg x="18" y="18" width="18" height="18" color="#ecebe6"><use href="#i-computer" /></svg><text x="44" y="32" class="t-head">Your computer</text>
+              <svg x="18" y="588" width="18" height="18" color="#ecebe6"><use href="#i-machine" /></svg><text x="44" y="602" class="t-head">devbox</text><text x="102" y="602" class="t-dim">another machine</text>
+              <rect class="pane" x="18" y="48" width="280" height="82" rx="10" />
+              <path class="thin" stroke-opacity=".5" d="M94 48 V 130 M204 48 V 130" />
+              <rect x="30" y="62" width="8" height="8" rx="2" fill="#f5a524" opacity="1" /><rect class="faint" x="44" y="63" width="36" height="6" rx="3" />
+              <rect x="30" y="75" width="8" height="8" rx="2" fill="#f5a524" opacity="0.55" /><rect class="faint" x="44" y="76" width="32" height="6" rx="3" />
+              <rect x="30" y="88" width="8" height="8" rx="2" fill="#f5a524" opacity="0.55" /><rect class="faint" x="44" y="89" width="36" height="6" rx="3" />
+              <path d="M108 63 l4 4 l-4 4" fill="none" stroke="#f5a524" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+              <rect class="faint" x="120" y="64" width="49.5" height="6" rx="3" /><rect class="faint" x="108" y="77" width="72.6" height="6" rx="3" />
+              <rect class="caret" x="108" y="89" width="7" height="11" rx="1" />
+              <rect class="faint" x="216" y="61" width="70" height="11" rx="5.5" /><rect class="faint" x="216" y="79" width="28" height="21" rx="3" /><rect class="faint" x="249.6" y="81" width="35" height="5" rx="2.5" /><rect class="faint" x="249.6" y="92" width="23.8" height="5" rx="2.5" />
+              <text x="30" y="119" class="t-tag">MyGo</text>
+              <text x="108" y="119" class="t-tag">Ghostty</text>
+              <text x="216" y="119" class="t-tag">Chromium</text>
+              <path class="thin" d="M158 130 V 148" />
+              <path class="wire" d="M85 192 V 290 M231 192 V 290 M70 662 V 770" />
+              <path class="held" d="M85 400 V 430 M231 400 V 430" /><path class="real" d="M85 460 V 512 M231 460 V 512" />
+              <rect class="bar" x="18" y="148" width="280" height="58" rx="12" /><rect class="bar" x="18" y="618" width="280" height="58" rx="12" />
+              <svg x="30" y="158" width="16" height="16" color="#f5a524"><use href="#i-yard" /></svg><text x="53" y="171" class="t-name">agentyard</text><text x="287" y="171" class="t-tag" text-anchor="end">Go · SQLite · MCP</text>
+              <svg x="30" y="628" width="16" height="16" color="#f5a524"><use href="#i-yard" /></svg><text x="53" y="641" class="t-name">agentyard</text>
+              <path class="tube" d="M298 190 H 323 Q337 190 337 204 V 646 Q337 660 323 660 H 298" /><path class="tube" d="M298 190 H 323 Q337 190 337 204 V 646 Q337 660 323 660 H 298" />
+              <path class="wire" d="M30 190 H 323 Q337 190 337 204 V 646 Q337 660 323 660 H 30" />
+              <rect class="m-task go" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M85 300 V 190 H 323 Q337 190 337 204 V 646 Q337 660 323 660 H 70 V 776'); animation-delay: 0s" />
+              <rect class="m-reply go again" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M70 776 V 660 H 323 Q337 660 337 646 V 204 Q337 190 323 190 H 85 V 300'); animation-delay: 7s" />
+              <rect class="m-held go ask" width="11" height="11" rx="3" x="-5.5" y="-5.5" style="offset-path: path('M231 380 V 438'); animation-delay: 1.4s" />
+              <rect class="m-real go ask" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M231 452 V 518'); animation-delay: 2.7s" />
+              <rect class="m-held go ask again" width="11" height="11" rx="3" x="-5.5" y="-5.5" style="offset-path: path('M85 380 V 438'); animation-delay: 11.2s" />
+              <rect class="m-real go ask again" width="12" height="12" rx="3" x="-6" y="-6" style="offset-path: path('M85 452 V 518'); animation-delay: 12.5s" />
+              <rect x="313" y="276" width="46" height="22" rx="11" fill="#0b0c0e" stroke="#f5a524" stroke-width="1.5" /><text x="336" y="291" class="t-link" text-anchor="middle">NATS</text>
+              <rect x="313" y="306" width="46" height="22" rx="11" fill="#0b0c0e" stroke="#aeb2ba" stroke-width="1.5" /><text x="336" y="321" class="t-tag" text-anchor="middle">ssh</text>
+              <rect class="bar" x="18" y="222" width="280" height="32" rx="10" /><rect class="bar" x="18" y="692" width="280" height="32" rx="10" />
+              <svg x="30" y="230" width="16" height="16" color="#ecebe6"><use href="#i-window" /></svg><text x="53" y="243" class="t-name">Rex</text><text x="287" y="243" class="t-tag" text-anchor="end">keeps the terminals</text>
+              <svg x="30" y="700" width="16" height="16" color="#ecebe6"><use href="#i-window" /></svg><text x="53" y="713" class="t-name">Rex</text>
+              <rect class="box" x="18" y="270" width="134" height="138" rx="16" />
+              <rect class="inner" x="26" y="278" width="118" height="122" rx="10" />
+              <use href="#agent" transform="translate(85 318) scale(.8)" />
+              <text x="85" y="354" class="t-name" text-anchor="middle">web</text><text x="85" y="370" class="t-dim" text-anchor="middle">Claude Code</text><rect x="44.55" y="377" width="80.9" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="51.55" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg><text x="70.55" y="392" class="t-tag">microVM</text>
+              <rect class="box" x="164" y="270" width="134" height="138" rx="16" />
+              <rect class="inner" x="172" y="278" width="118" height="122" rx="10" />
+              <use href="#agent" transform="translate(231 318) scale(.8)" />
+              <text x="231" y="354" class="t-name" text-anchor="middle">api</text><text x="231" y="370" class="t-dim" text-anchor="middle">Codex</text><rect x="183.85" y="377" width="94.3" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="190.85" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-container" /></svg><text x="209.85" y="392" class="t-tag">container</text>
+              <rect class="box" x="18" y="740" width="280" height="102" rx="16" />
+              <rect class="inner" x="26" y="748" width="264" height="86" rx="10" />
+              <use href="#agent" transform="translate(70 800) scale(.9)" /><text x="116" y="776" class="t-name">trainer</text><text x="116" y="793" class="t-dim">OpenCode</text><rect x="116" y="802" width="74.2" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="123" y="806" width="14" height="14" color="#aeb2ba"><use href="#i-gvisor" /></svg><text x="142" y="817" class="t-tag">gVisor</text>
+              <rect class="bar" x="18" y="428" width="280" height="34" rx="10" /><rect class="swap-now" x="18" y="428" width="280" height="34" rx="10" style="animation-delay: 2.4s" />
+              <svg x="30" y="437" width="16" height="16" color="#7ee2a8"><use href="#i-cred" /></svg><text x="53" y="450" class="t-name">Login proxy</text><text x="287" y="450" class="t-tag" text-anchor="end">adds your login</text>
+              <rect class="bar" x="18" y="512" width="280" height="36" rx="12" /><text x="158" y="535" class="t-head" text-anchor="middle">The models</text>
+              <rect class="m-task" x="8" y="874" width="11" height="11" rx="3" /><text x="25" y="884" class="t-tag">task</text>
+              <rect class="m-reply" x="76" y="874" width="11" height="11" rx="3" /><text x="93" y="884" class="t-tag">reply</text>
+              <rect class="m-held" x="150" y="874" width="11" height="11" rx="3" /><text x="167" y="884" class="t-tag">placeholder</text>
+              <rect class="m-real" x="262" y="874" width="11" height="11" rx="3" /><text x="279" y="884" class="t-tag">your login</text>
+            </svg>
+          </figure>
         </div>
       </section>
 

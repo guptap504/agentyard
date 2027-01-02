@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +72,7 @@ func TestFollowFromATerminal(t *testing.T) {
 		{"web", core.Link{Text: pic}, "open a picture.png", ""},
 		{"web", core.Link{Text: dir}, "open " + filepath.Base(dir), ""},
 		{"web", core.Link{Text: pic + "x", Or: []string{dir + "/no", pic}}, "open a picture.png", ""},
-		{"web", core.Link{Text: tool}, map[bool]string{true: "show run.command", false: "open run.command"}[runtime.GOOS == "darwin"], map[bool]string{true: "run.command could run something"}[runtime.GOOS == "darwin"]},
+		{"web", core.Link{Text: tool}, "show run.command", "run.command could run something"},
 		{"web", core.Link{Text: dir + "/gone.png", Or: []string{dir + "/too"}}, "", "That isn't there"},
 		{"web", core.Link{Text: "https://example.com/a"}, "link https://example.com/a", ""},
 		{"web", core.Link{Text: "localhost:5173/x"}, "link http://localhost:5173/x", ""},
@@ -85,7 +84,7 @@ func TestFollowFromATerminal(t *testing.T) {
 	} {
 		r.Go(c.agent)
 		r.Showing().Options.OnLink(c.link)
-		if got := did(); got != c.want && !(runtime.GOOS == "linux" && c.link.Text == tool) {
+		if got := did(); got != c.want {
 			t.Errorf("%s: %s: %s, want %s", c.agent, c.link.Text, got, c.want)
 		}
 		if c.says != "" {

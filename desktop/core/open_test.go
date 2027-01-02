@@ -267,7 +267,7 @@ func TestFollowElsewhere(t *testing.T) {
 		{"api", "/data/../etc/hosts", "", Click, "note That's in api's VM"},
 		{"api", "/peers/web/w.png", "", Click, "open " + webs},
 
-		{"infra@devbox", same, "", Click, "note That's on devbox"},
+		{"infra@devbox", filepath.ToSlash(same), "", Click, "note That's on devbox"},
 		{"infra@devbox", "~/tmp/pic.png", "", Click, "note That's on devbox"},
 		{"infra@devbox", "plan.md", "", Click, "edit infra@devbox plan.md "},
 		{"infra@devbox", "/home/ann/code/infra/plan.md:2", "", Click, "edit infra@devbox plan.md ||"},

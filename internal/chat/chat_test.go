@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/guptap504/agentyard/internal/broker"
@@ -24,6 +24,7 @@ import (
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/sys"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/vcs"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -31,6 +32,17 @@ import (
 var htmlStyle = style{escape, [2]string{"<b>", "</b>"}, [2]string{"<code>", "</code>"}, [2]string{"<pre>", "</pre>"}}
 
 const mostText = 3600
+
+// clocked runs a test on a clock of its own: it goes on by itself once all
+// wait, so a slow machine has the time it needs. The clock begins in 2000,
+// before there was a Discord to number its messages by it.
+func clocked(t *testing.T, fn func(t *testing.T)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)))
+		fn(t)
+	})
+}
 
 const (
 	key     = "123:abc"
@@ -76,13 +88,14 @@ type server struct {
 	commands int
 	polls    int
 	fights   int
+	via      http.RoundTripper
 }
 
 func newServer(t *testing.T) (*server, string) {
 	s := &server{t: t, topics: true, n: 100, threads: 500, gone: map[int]bool{}, refuse: map[string]string{}, bot: 9}
-	h := httptest.NewServer(http.HandlerFunc(s.serve))
-	t.Cleanup(h.Close)
-	return s, h.URL
+	n := testkit.NewNet(t)
+	s.via = n.Transport()
+	return s, n.Serve(t, http.HandlerFunc(s.serve))
 }
 
 func (s *server) serve(w http.ResponseWriter, r *http.Request) {
@@ -404,7 +417,7 @@ func newRig(t *testing.T, wait time.Duration, pair bool) *rig {
 	r := &rig{T: t, tg: tg, y: y, set: set, id: id}
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Home: t.TempDir(), Wait: max(wait, 1), Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		svc := Start(ctx, Config{Set: set, Agents: y, Computer: "Mac", Home: t.TempDir(), Wait: max(wait, 1), Every: 10 * time.Millisecond, Via: tg.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		r.svc, r.end = svc, func() { cancel(); svc.Wait() }
 	}
 	r.start()
@@ -445,7 +458,9 @@ func (r *rig) info() connectors.TalkInfo {
 }
 
 // Only who opens the link is listened to, once.
-func TestPairing(t *testing.T) {
+func TestPairing(t *testing.T) { clocked(t, testPairing) }
+
+func testPairing(t *testing.T) {
 	r := newRig(t, 0, false)
 	r.tg.write(someone, "@web hello")
 	r.quiet()
@@ -487,7 +502,9 @@ func TestPairing(t *testing.T) {
 	}
 }
 
-func TestWriting(t *testing.T) {
+func TestWriting(t *testing.T) { clocked(t, testWriting) }
+
+func testWriting(t *testing.T) {
 	r := newRig(t, 0, true)
 	sent := func(want ...string) {
 		t.Helper()
@@ -575,7 +592,9 @@ func (r *rig) until2(text string) (int, map[string]any) {
 	return r.tg.find(text)
 }
 
-func TestPrompts(t *testing.T) {
+func TestPrompts(t *testing.T) { clocked(t, testPrompts) }
+
+func testPrompts(t *testing.T) {
 	r := newRig(t, 0, true)
 	block := func(lines ...string) {
 		r.y.do(func() { r.y.screen = lines; r.y.live["web"] = registry.Live{State: state.Blocked} })
@@ -630,7 +649,9 @@ func TestPrompts(t *testing.T) {
 	}
 }
 
-func TestApprovals(t *testing.T) {
+func TestApprovals(t *testing.T) { clocked(t, testApprovals) }
+
+func testApprovals(t *testing.T) {
 	r := newRig(t, 0, true)
 	ask := func(id, from, to, text string) {
 		r.y.do(func() {
@@ -684,7 +705,9 @@ func TestApprovals(t *testing.T) {
 }
 
 // With "act" off it only tells, whatever is pressed or written.
-func TestOnlyTells(t *testing.T) {
+func TestOnlyTells(t *testing.T) { clocked(t, testOnlyTells) }
+
+func testOnlyTells(t *testing.T) {
 	r := newRig(t, 0, true)
 	if err := r.set.SetTalk(r.id, connectors.Talk{Agents: []string{"web"}, Tell: true}); err != nil {
 		t.Fatal(err)
@@ -712,7 +735,9 @@ func TestOnlyTells(t *testing.T) {
 
 // A prompt answered at the computer soon enough isn't told. One that waits
 // is, and it's known after a restart.
-func TestWaitsAndRestarts(t *testing.T) {
+func TestWaitsAndRestarts(t *testing.T) { clocked(t, testWaitsAndRestarts) }
+
+func testWaitsAndRestarts(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond, true)
 	time.Sleep(2500 * time.Millisecond) // who has just written there is told at once
 	r.y.do(func() { r.y.screen = []string{"Sure?"}; r.y.live["web"] = registry.Live{State: state.Blocked} })
@@ -745,7 +770,9 @@ func TestWaitsAndRestarts(t *testing.T) {
 	r.says("web goes on")
 }
 
-func TestTrouble(t *testing.T) {
+func TestTrouble(t *testing.T) { clocked(t, testTrouble) }
+
+func testTrouble(t *testing.T) {
 	r := newRig(t, 0, true)
 	refuse := func(method, with string) {
 		r.tg.mu.Lock()
@@ -778,16 +805,18 @@ func TestTrouble(t *testing.T) {
 	if strings.Contains(string(b), key) {
 		t.Error("the key is told")
 	}
-	if _, err := newLine(t.Context(), connectors.Chat{Key: key, Source: script(t, "telegram", "http://127.0.0.1:1", "api.telegram.org")}).Open(t.Context()); err == nil || strings.Contains(err.Error(), "abc") {
+	if _, err := newLine(t.Context(), connectors.Chat{Key: key, Source: script(t, "telegram", "http://127.0.0.1:1", "api.telegram.org")}, r.tg.via).Open(t.Context()); err == nil || strings.Contains(err.Error(), "abc") {
 		t.Errorf("%v", err)
 	}
-	if _, err := newLine(t.Context(), connectors.Chat{Key: "1:x", Source: r.svc.room(r.id).chat().Source}).Open(t.Context()); err == nil || !strings.Contains(err.Error(), "doesn't know the bot's key") {
+	if _, err := newLine(t.Context(), connectors.Chat{Key: "1:x", Source: r.svc.room(r.id).chat().Source}, r.tg.via).Open(t.Context()); err == nil || !strings.Contains(err.Error(), "doesn't know the bot's key") {
 		t.Errorf("%v", err)
 	}
 }
 
 // Another bot's key, or the connector's end, ends who it listened to.
-func TestAnotherBot(t *testing.T) {
+func TestAnotherBot(t *testing.T) { clocked(t, testAnotherBot) }
+
+func testAnotherBot(t *testing.T) {
 	r := newRig(t, 0, true)
 	for range 20 {
 		r.tg.write(mine, "/status")
@@ -813,7 +842,9 @@ func TestAnotherBot(t *testing.T) {
 	}
 }
 
-func TestBetween(t *testing.T) {
+func TestBetween(t *testing.T) { clocked(t, testBetween) }
+
+func testBetween(t *testing.T) {
 	r := newRig(t, 0, true)
 	add := func(id, text string) {
 		r.y.do(func() {
@@ -873,7 +904,9 @@ func TestText(t *testing.T) {
 }
 
 // What's about an agent is in its topic.
-func TestTopics(t *testing.T) {
+func TestTopics(t *testing.T) { clocked(t, testTopics) }
+
+func testTopics(t *testing.T) {
 	r := newRig(t, 0, true)
 	r.until("topics", func() bool { return strings.Count(r.tg.all(), "What you write here goes to") == 4 })
 	if n := r.info().Note; n != "" {

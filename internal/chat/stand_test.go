@@ -47,7 +47,7 @@ func newBox(t *testing.T) *box {
 	b := &box{rig: r, home: t.TempDir(), y: &yard{live: map[string]registry.Live{"far": {State: state.Idle}, "other": {State: state.Idle}}}}
 	b.begin = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		b.svc = Start(ctx, Config{Set: connectors.Open(b.home), Home: b.home, Agents: b.y, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		b.svc = Start(ctx, Config{Set: connectors.Open(b.home), Home: b.home, Agents: b.y, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: r.tg.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		b.end = func() { cancel(); b.svc.Wait() }
 	}
 	b.begin()
@@ -56,7 +56,7 @@ func newBox(t *testing.T) *box {
 	home := t.TempDir()
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: r.set, Home: home, Agents: r.y, Computer: "Mac", Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		svc := Start(ctx, Config{Set: r.set, Home: home, Agents: r.y, Computer: "Mac", Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: r.tg.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Hand: func(_ context.Context, host string, s Stand) (Stood, error) {
 				b.mu.Lock()
 				slow := b.slow
@@ -126,7 +126,9 @@ func (b *box) sentTo(y *yard, want ...string) {
 }
 
 // The computer goes away in the middle of things, and comes back.
-func TestStandIn(t *testing.T) {
+func TestStandIn(t *testing.T) { clocked(t, testStandIn) }
+
+func testStandIn(t *testing.T) {
 	b := newBox(t)
 	b.quiet()
 	if b.listens() || b.tg.fights > 0 {
@@ -220,7 +222,9 @@ func TestStandIn(t *testing.T) {
 }
 
 // What box did isn't lost when its answer is, nor when it restarts.
-func TestStandInLost(t *testing.T) {
+func TestStandInLost(t *testing.T) { clocked(t, testStandInLost) }
+
+func testStandInLost(t *testing.T) {
 	b := newBox(t)
 	b.rig.end()
 	b.until("box listens", b.listens)
@@ -250,7 +254,9 @@ func TestStandInLost(t *testing.T) {
 
 // The link is down, but the computer isn't away: it listens, box lets go, and
 // each thing is done once.
-func TestStandInApart(t *testing.T) {
+func TestStandInApart(t *testing.T) { clocked(t, testStandInApart) }
+
+func testStandInApart(t *testing.T) {
 	b := newBox(t)
 	b.set(func() { b.cut = true })
 	b.until("box tries", func() bool { b.tg.mu.Lock(); defer b.tg.mu.Unlock(); return b.tg.fights > 0 })
@@ -268,7 +274,9 @@ func TestStandInApart(t *testing.T) {
 
 // Nobody stands by once the user says so, for good and with the key gone,
 // also if it couldn't be told at once.
-func TestStandInEnds(t *testing.T) {
+func TestStandInEnds(t *testing.T) { clocked(t, testStandInEnds) }
+
+func testStandInEnds(t *testing.T) {
 	b := newBox(t)
 	files := func() []string {
 		l, _ := filepath.Glob(filepath.Join(b.home, "secrets", "stand-*"))
@@ -300,7 +308,9 @@ func TestStandInEnds(t *testing.T) {
 
 // The bot is removed while what it knows is on its way to the other machine,
 // and gets there last.
-func TestStandInEndsLate(t *testing.T) {
+func TestStandInEndsLate(t *testing.T) { clocked(t, testStandInEndsLate) }
+
+func testStandInEndsLate(t *testing.T) {
 	b := newBox(t)
 	files := func() int {
 		l, _ := filepath.Glob(filepath.Join(b.home, "secrets", "stand-*"))
@@ -351,7 +361,9 @@ func TestJoin(t *testing.T) {
 	}
 }
 
-func TestCommands(t *testing.T) {
+func TestCommands(t *testing.T) { clocked(t, testCommands) }
+
+func testCommands(t *testing.T) {
 	r := newRig(t, 0, true)
 	ask := func(text, answer string) (int, map[string]any) {
 		t.Helper()
@@ -430,7 +442,9 @@ func TestCommands(t *testing.T) {
 }
 
 // What another machine holds for the user is told, and survives its silence.
-func TestHeldAfar(t *testing.T) {
+func TestHeldAfar(t *testing.T) { clocked(t, testHeldAfar) }
+
+func testHeldAfar(t *testing.T) {
 	r := newRig(t, 0, true)
 	r.y.do(func() {
 		r.y.tasks = append(r.y.tasks, wire.Task{TaskID: "t-3@box", From: "web", To: "far@box", Status: wire.TaskAwaitingApproval, Held: "approval", Message: "ship it"})
@@ -461,7 +475,9 @@ func TestHeldAfar(t *testing.T) {
 }
 
 // What both keep for one agent is passed on once, by whoever can first.
-func TestStandInPassesOnce(t *testing.T) {
+func TestStandInPassesOnce(t *testing.T) { clocked(t, testStandInPassesOnce) }
+
+func testStandInPassesOnce(t *testing.T) {
 	b := newBox(t)
 	b.rig.y.do(func() {
 		b.rig.y.live["far@box"] = registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown}

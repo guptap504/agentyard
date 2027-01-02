@@ -121,7 +121,7 @@ const (
 )
 
 func newRoom(s *Service, c connectors.Chat, p pairing) *room {
-	r := &room{s: s, id: c.ID, at: c, p: p, line: newLine(s.ctx, c), done: make(chan struct{}), wake: make(chan struct{}, 1), first: map[string]time.Time{}, d: s.c.Agents, back: make(chan back)}
+	r := &room{s: s, id: c.ID, at: c, p: p, line: newLine(s.ctx, c, s.c.Via), done: make(chan struct{}), wake: make(chan struct{}, 1), first: map[string]time.Time{}, d: s.c.Agents, back: make(chan back)}
 	return r
 }
 

@@ -143,8 +143,9 @@ type Bot struct {
 	size int
 }
 
-// NewBot is the chat of a script.
-func NewBot(ctx context.Context, source, key, second string) (*Bot, error) {
+// NewBot is the chat of a script. via carries what it says to the service, nil
+// for the network (a test has one of its own).
+func NewBot(ctx context.Context, source, key, second string, via http.RoundTripper) (*Bot, error) {
 	c, err := Load(ctx, source)
 	if err != nil {
 		return nil, err
@@ -152,7 +153,7 @@ func NewBot(ctx context.Context, source, key, second string) (*Bot, error) {
 	if c.Chat != ChatOwn {
 		return nil, fmt.Errorf("%s has no chat", c.Title)
 	}
-	return &Bot{c: c, key: key, second: second, client: &http.Client{}, kept: map[string]json.RawMessage{}}, nil
+	return &Bot{c: c, key: key, second: second, client: &http.Client{Transport: via}, kept: map[string]json.RawMessage{}}, nil
 }
 
 // Title is the service's name.
@@ -253,7 +254,7 @@ func (b *Bot) Connect(ctx context.Context, hear func(any), end func(error)) (sto
 	}
 	first, cancel := context.WithTimeout(ctx, oneRequest)
 	defer cancel()
-	c, _, err := websocket.Dial(first, at.String(), &websocket.DialOptions{HTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
+	c, _, err := websocket.Dial(first, at.String(), &websocket.DialOptions{HTTPClient: &http.Client{Transport: b.client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}})
 	if err != nil {
 		if ue, ok := errors.AsType[*url.Error](err); ok {
 			err = ue.Err // without the address, which may have a ticket in it

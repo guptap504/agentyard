@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -72,6 +73,8 @@ type Config struct {
 	// Gone is how long a computer is silent before the machine that stands
 	// in for it listens.
 	Gone time.Duration
+	// Via carries what's said to the services, nil for the network.
+	Via http.RoundTripper
 }
 
 // Service runs every chat that's set up.
@@ -238,7 +241,7 @@ func (s *Service) Pair(ctx context.Context, id string) (Invite, error) {
 	if i < 0 {
 		return Invite{}, errors.New("sign in to it first")
 	}
-	who, err := newLine(s.ctx, chats[i]).Open(ctx)
+	who, err := newLine(s.ctx, chats[i], s.c.Via).Open(ctx)
 	if err != nil {
 		return Invite{}, err
 	}

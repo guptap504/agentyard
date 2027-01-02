@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -54,6 +54,7 @@ type place struct {
 	roles    []map[string]any
 	channels []map[string]any
 	written  []map[string]any // the user's
+	via      http.RoundTripper
 }
 
 func (p *place) send(v any) {
@@ -137,9 +138,9 @@ func newDiscord(t *testing.T) *discord {
 	d := &discord{T: t, refuse: map[string]int{}, gone: map[string]bool{}}
 	d.roles = []map[string]any{}
 	d.channels = []map[string]any{{"id": dcMain, "type": 0, "name": "general"}, {"id": "1002", "type": 0, "name": "others"}}
-	h := httptest.NewServer(d)
-	d.url = h.URL
-	t.Cleanup(func() { d.drop(); h.Close() })
+	n := testkit.NewNet(t)
+	d.via, d.url = n.Transport(), n.Serve(t, d)
+	t.Cleanup(d.drop)
 	return d
 }
 
@@ -376,9 +377,9 @@ func (s *slack) ts() string {
 
 func newSlack(t *testing.T) *slack {
 	s := &slack{place{T: t, refuse: map[string]int{}, gone: map[string]bool{}}}
-	h := httptest.NewServer(s)
-	s.url = h.URL
-	t.Cleanup(func() { s.drop(); h.Close() })
+	n := testkit.NewNet(t)
+	s.via, s.url = n.Transport(), n.Serve(t, s)
+	t.Cleanup(s.drop)
 	return s
 }
 
@@ -567,7 +568,7 @@ type wired struct {
 // both runs a test over each service.
 func both(t *testing.T, fn func(*wired)) {
 	for _, name := range []string{"discord", "slack"} {
-		t.Run(name, func(t *testing.T) { t.Parallel(); fn(newWired(t, name)) })
+		t.Run(name, func(t *testing.T) { t.Parallel(); clocked(t, func(t *testing.T) { fn(newWired(t, name)) }) })
 	}
 }
 
@@ -600,7 +601,7 @@ func newWired(t *testing.T, name string) *wired {
 	home := t.TempDir()
 	w.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: w.set, Agents: w.y, Computer: "Mac", Home: home, Wait: 1, Every: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		svc := Start(ctx, Config{Set: w.set, Agents: w.y, Computer: "Mac", Home: home, Wait: 1, Every: 10 * time.Millisecond, Via: w.p.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		w.svc, w.end = svc, func() { cancel(); svc.Wait() }
 	}
 	w.start()
@@ -734,7 +735,9 @@ func TestWiredPairing(t *testing.T) {
 }
 
 // A connection is kept by a heartbeat as often as Discord wants one.
-func TestDiscordBeats(t *testing.T) {
+func TestDiscordBeats(t *testing.T) { clocked(t, testDiscordBeats) }
+
+func testDiscordBeats(t *testing.T) {
 	w := newWired(t, "discord")
 	d := w.on.(*discord)
 	d.do(func() { d.beat = 300 })
@@ -913,14 +916,14 @@ func TestWiredStandsIn(t *testing.T) {
 		const gone = time.Second
 		box := &yard{live: map[string]registry.Live{"far": {State: state.Idle}}}
 		ctx, cancel := context.WithCancel(context.Background())
-		b := Start(ctx, Config{Set: connectors.Open(w.TempDir()), Home: w.TempDir(), Agents: box, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		b := Start(ctx, Config{Set: connectors.Open(w.TempDir()), Home: w.TempDir(), Agents: box, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: w.p.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		w.Cleanup(func() { cancel(); b.Wait() })
 		var mu sync.Mutex
 		cut := false
 		home := w.TempDir()
 		w.start = func() {
 			ctx, cancel := context.WithCancel(context.Background())
-			svc := Start(ctx, Config{Set: w.set, Agents: w.y, Computer: "Mac", Home: home, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			svc := Start(ctx, Config{Set: w.set, Agents: w.y, Computer: "Mac", Home: home, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: w.p.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Hand: func(_ context.Context, _ string, s Stand) (Stood, error) {
 					mu.Lock()
 					defer mu.Unlock()
@@ -985,7 +988,7 @@ func TestWiredStandsInAlone(t *testing.T) {
 		box := &yard{live: map[string]registry.Live{"far": {State: state.Idle}}}
 		ctx, cancel := context.WithCancel(context.Background())
 		const gone = 300 * time.Millisecond
-		b := Start(ctx, Config{Set: connectors.Open(w.TempDir()), Home: w.TempDir(), Agents: box, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		b := Start(ctx, Config{Set: connectors.Open(w.TempDir()), Home: w.TempDir(), Agents: box, Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: w.p.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		w.Cleanup(func() { cancel(); b.Wait() })
 		c.Talk.Agents = append(c.Talk.Agents, "far@box")
 		at, err := json.Marshal(kept{Bot: map[string]string{"/": "9", "!": "T1-UBOT"}[w.slash], User: c.Talk.User.ID + " " + c.Talk.User.Bot, Next: r.next(w)})
@@ -1012,7 +1015,9 @@ func (r *room) next(w *wired) spot {
 
 // Discord has real names to tag, commands with suggestions, and others on the
 // server.
-func TestDiscordOwn(t *testing.T) {
+func TestDiscordOwn(t *testing.T) { clocked(t, testDiscordOwn) }
+
+func testDiscordOwn(t *testing.T) {
 	w := newWired(t, "discord")
 	d := w.on.(*discord)
 	w.pair()
@@ -1080,7 +1085,9 @@ func TestDiscordOwn(t *testing.T) {
 }
 
 // Somebody tags an agent while the roles are still being made.
-func TestDiscordTaggedAtOnce(t *testing.T) {
+func TestDiscordTaggedAtOnce(t *testing.T) { clocked(t, testDiscordTaggedAtOnce) }
+
+func testDiscordTaggedAtOnce(t *testing.T) {
 	w := newWired(t, "discord")
 	d := w.on.(*discord)
 	w.pair()
@@ -1098,7 +1105,9 @@ func TestDiscordTaggedAtOnce(t *testing.T) {
 	w.sent("secret: hi")
 }
 
-func TestSlackOwn(t *testing.T) {
+func TestSlackOwn(t *testing.T) { clocked(t, testSlackOwn) }
+
+func testSlackOwn(t *testing.T) {
 	w := newWired(t, "slack")
 	s := w.on.(*slack)
 	w.pair()

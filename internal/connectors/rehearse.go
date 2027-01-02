@@ -341,7 +341,7 @@ func RehearseChat(ctx context.Context, path string, try ChatTry, answers []Answe
 	if c.Second != nil {
 		second = standIn2
 	}
-	b, err := NewBot(ctx, src, standIn, second)
+	b, err := NewBot(ctx, src, standIn, second, nil)
 	if err != nil {
 		return nil, err
 	}

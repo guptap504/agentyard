@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
@@ -171,7 +172,13 @@ func (v *view) tabs() {
 			v.pages[0].Set(page)
 		}
 	})
-	kit.SearchField(v.find, "Search the connectors", "Search by name, account or tool")
+	ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.Gap(8)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(300)).Children(func() {
+			kit.SearchField(v.find, "Search the connectors", "Search by name, account or tool")
+		})
+		kit.Button(kit.Outline, kit.SM, icon.Plus, "Add account…", func() { v.picking.Set(true) }).Style(s.NoShrink(true))
+		v.repos.Button()
+	})
 	page := func(body func()) func() {
 		return func() { ui.Column().Style(kit.Wide, s.Gap(12)).Children(body) }
 	}
@@ -201,9 +208,9 @@ func (v *view) wentWrong() {
 	kit.ErrorBox(func() string { return cmp.Or(v.plugins.Err.Get(), v.plugins.Value.Get().Error) }, 4)
 }
 
-// list is what's on this computer.
+// list is what's on the machine.
 func (v *view) list(here func() []entry) {
-	shelf.Tools("Installed", func() string { return whatTheyDo }, v.filters[tabInstalled],
+	shelf.Tools("Installed", func() string { return whatTheyDo(v.host) }, v.filters[tabInstalled],
 		[]kit.Option{{Value: shelf.All, Label: "All"}, {Value: shelf.Wrong, Label: "Updates and problems"}}, func() { v.refresh("Look for updates") })
 	kit.ErrorBox(v.all.Err.Get)
 	v.wentWrong()
@@ -211,7 +218,7 @@ func (v *view) list(here func() []entry) {
 	none := func() bool { return len(v.all.Value.Get().Plugins) == 0 }
 	ui.Show(func() bool { return v.all.Ready.Get() && none() }, func() {
 		ui.Row().Style(kit.Row, s.Gap(10)).Children(func() {
-			ui.Text("You have none yet. Add one that's available, or an MCP server.").Style(kit.Muted)
+			ui.Text("No accounts live on " + forms.Where(v.host) + " yet. Add one that's available, or an MCP server.").Style(kit.Muted)
 			kit.Button(kit.Outline, kit.SM, nil, "See what's available", func() { v.tab.Set(tabAvailable) })
 		})
 	})
@@ -222,11 +229,10 @@ func (v *view) list(here func() []entry) {
 // shared is the plugins people share, in folders.
 func (v *view) shared(there func() []entry) {
 	shelf.Tools("Available", func() string {
-		return "Connectors people share, from " + shelf.From(v.repos.All(), v.repos.Fixed()) + ". Adding one copies it here. It changes only when you choose Update."
+		return "Connectors people share, from " + shelf.From(v.repos.All(), v.repos.Fixed()) + ". Adding one copies it to " + forms.Where(v.host) + ". It changes only when you choose Update."
 	}, v.filters[tabAvailable], shelf.Available, func() {
-		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", v.pick).Disabled(v.add.Busy).Tooltip("A .lua file somebody gave you")
+		v.own(kit.SM)
 		v.refresh("Look for new ones")
-		v.repos.Button()
 	})
 	v.wentWrong()
 	ui.Show(func() bool { return !v.plugins.Ready.Get() && v.plugins.Err.Get() == "" }, func() { kit.Spinner(18) })
@@ -265,7 +271,7 @@ func (v *view) entry(e entry, first bool) {
 	}
 }
 
-// here is a plugin that's on this computer, with its accounts under it.
+// here is a plugin that's on the machine, with its accounts under it.
 func (v *view) here(x core.ConnectorPlugin, accounts []account) {
 	ui.Column().Style(kit.Wide, shelf.Box).Children(func() {
 		shelf.Row("The connector", x.Title, true, func() {
@@ -301,6 +307,9 @@ func (v *view) here(x core.ConnectorPlugin, accounts []account) {
 				out := []kit.MenuItem{{Text: "Edit its script", Run: func() { v.edit(x.Name) }}}
 				if x.Changed {
 					out = append(out, kit.MenuItem{Text: "Go back to the shared version…", Run: func() { v.goBack(x) }})
+				}
+				if x.Broken == "" && v.a.Machines() > 1 {
+					out = append(out, kit.MenuItem{Text: "Use on all machines…", Run: func() { v.toAll(x) }})
 				}
 				return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove the connector…", Danger: true, Run: func() { v.removePlugin(x) }})
 			}))

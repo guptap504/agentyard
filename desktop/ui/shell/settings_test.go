@@ -49,10 +49,10 @@ func TestSettingsNarrow(t *testing.T) {
 	if nav, ok := r.AccessByRole(ui.RoleNavigation, "Settings"); !ok || nav.Bounds.W > 60 {
 		t.Errorf("the list is %+v", nav.Bounds)
 	}
-	r.Click("Machines")
+	r.Click("Updates")
 	r.Settle()
-	if got := r.App.View.Peek().Kind; got != app.Machines {
+	if got := r.App.View.Peek().Kind; got != app.Updates {
 		t.Errorf("on %s", got)
 	}
-	r.Shots("settings-narrow-machines")
+	r.Shots("settings-narrow-updates")
 }

@@ -173,7 +173,7 @@ func (sh *Shell) group(host string) {
 	}
 	ui.Column().Role(ui.RoleGroup).Label(orThis(host)).Style(kit.Wide, s.NoShrink(true), s.PaddingBottom(8)).Children(func() {
 		here := func() bool { v := a.View.Get(); return v.Kind == app.Machine && v.Host == host }
-		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 0), s.Gap(6), s.Radius(8), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70), s.Dynamic(func() s.Attr {
+		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 0), s.Gap(6), s.Radius(8), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70), s.Hover(s.Background(kit.SidebarAccent)), s.Dynamic(func() s.Attr {
 			if here() {
 				return s.Background(kit.SidebarAccent)
 			}
@@ -193,7 +193,7 @@ func (sh *Shell) group(host string) {
 				return s.TextColor(c)
 			})
 			open := func() { a.ShowMachine(host, "") }
-			ui.ButtonBase().Label("Open "+orThis(host)).Checked(here).OnClick(open).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Height(s.Fill), s.PaddingLeft(8), s.Gap(6), s.Radius(8), s.Hover(s.Background(kit.SidebarAccent)), colour).Children(func() {
+			ui.ButtonBase().Label("Open "+orThis(host)).Checked(here).OnClick(open).Style(kit.Row, kit.Grow, s.Justify(s.Start), s.Height(s.Fill), s.PaddingLeft(8), s.Gap(6), s.Radius(8), colour).Children(func() {
 				ui.Icon(ic).Style(kit.I14)
 				ui.Text(orThis(host)).Style(kit.One)
 			}).Tooltip(func() string {

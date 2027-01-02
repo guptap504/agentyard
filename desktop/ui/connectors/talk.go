@@ -60,7 +60,7 @@ func (v *view) talk(x core.Connector) {
 		t := ui.Untrack(now)
 		t.Agents = slices.Clone(t.Agents)
 		fn(&t)
-		v.letting.Run(func() error { return v.a.Core.SetTalk("", id, t) }, v.all.Reload)
+		v.letting.Run(func() error { return v.a.Core.SetTalk(v.host, id, t) }, v.all.Reload)
 	}
 	ui.Show(of(v, id, func(x core.Connector) bool { return x.Signed }), func() {
 		kit.Section(nil, "Chat with your agents", "Write to your agents in "+x.Title+", and hear there when one needs you. It listens to your account alone.", func() {
@@ -82,7 +82,7 @@ func (v *view) talk(x core.Connector) {
 						return who + "."
 					}).Style(kit.Small, kit.Grow)
 					kit.Button(kit.Outline, kit.SM, nil, "Disconnect", func() {
-						v.letting.Run(func() error { return v.a.Core.UnpairTalk("", id) }, v.all.Reload)
+						v.letting.Run(func() error { return v.a.Core.UnpairTalk(v.host, id) }, v.all.Reload)
 					}).Disabled(v.letting.Busy)
 				})
 			})
@@ -120,7 +120,9 @@ func (v *view) talk(x core.Connector) {
 						ui.Text(func() string { return kit.Calm(v.got(id).Talk.Note) }).Style(kit.Small, s.TextColor(kit.Amber))
 					})
 					on(func(t *core.Talk) *bool { return &t.Between }, "Show what agents send each other", "")
-					v.standby(id, now, change)
+					if v.host == "" {
+						v.standby(id, now, change)
+					}
 				})
 			})
 		})
@@ -194,7 +196,7 @@ func (v *view) connect(x core.Connector, at *pair) {
 	ui.Show(func() bool { return !at.call.Busy.Get() }, func() {
 		kit.Button(kit.Default, kit.SM, icon.Messages, "Connect your "+x.Title+" account…", func() {
 			at.call.Run(func() error {
-				return v.a.Core.PairTalk("", id, func(in core.Invite) { v.a.Post(func() { at.in.Set(in) }) })
+				return v.a.Core.PairTalk(v.host, id, func(in core.Invite) { v.a.Post(func() { at.in.Set(in) }) })
 			}, v.all.Reload)
 		}).Style(s.AlignSelf(s.Start))
 	})
@@ -215,7 +217,7 @@ func (v *view) connect(x core.Connector, at *pair) {
 			ui.Text("Waiting for you").Style(kit.Small, kit.Grow)
 			kit.Button(kit.Outline, kit.SM, icon.Copy, "Copy the link", func() { v.a.Copy(at.in.Peek().URL) }).Disabled(func() bool { return at.in.Get().URL == "" })
 			kit.Button(kit.Ghost, kit.SM, nil, "Stop", func() {
-				v.letting.Run(func() error { return v.a.Core.UnpairTalk("", id) }, v.all.Reload)
+				v.letting.Run(func() error { return v.a.Core.UnpairTalk(v.host, id) }, v.all.Reload)
 			})
 		})
 	})
@@ -264,7 +266,7 @@ func (v *view) talkDialog() {
 				t.Agents = append(t.Agents, x.Address)
 			}
 		}
-		v.setTalk.Run(func() error { return v.a.Core.SetTalk("", id, t) }, func() {
+		v.setTalk.Run(func() error { return v.a.Core.SetTalk(v.host, id, t) }, func() {
 			open.Set(false)
 			v.all.Reload()
 		})

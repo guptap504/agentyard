@@ -119,6 +119,9 @@ func (f *feature) page() {
 	row.Children(func() {
 		kit.SideList("The page of "+called(core.Host{Name: host}), size, all)
 		ui.Column().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
+			ui.Show(func() bool { return f.hosts.Err.Get() != "" }, func() {
+				ui.Column().Style(kit.Wide, s.NoShrink(true), s.Padding(16, 24, 0, 24)).Children(f.unlisted)
+			})
 			ui.DynamicOn(func() app.Entry {
 				if v := a.View.Get(); v.Kind == app.Machine && v.Host == host {
 					last = v.Entry
@@ -201,13 +204,13 @@ func (f *feature) answer(m *forms.Machine, host string, then func()) {
 
 // fact is a line of a machine's card. The first has no line above it.
 func fact(name string, first bool, fn func()) {
-	row := ui.Row().Style(kit.Wide, s.Align(s.Center), s.NoShrink(true), s.Gap(12), s.MinHeight(44), s.Padding(8, 16), s.FontSize(14))
+	row := ui.Row().Style(kit.Wide, s.Align(s.Start), s.NoShrink(true), s.Gap(12), s.Padding(8, 16), s.FontSize(14))
 	if !first {
 		row.Style(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 	}
 	row.Children(func() {
-		ui.Text(name).Style(s.Width(96), s.NoShrink(true), kit.Muted)
-		ui.Row().Style(kit.Row, kit.Grow, s.MinWidth(0), s.Gap(8)).Children(fn)
+		ui.Row().Style(kit.Row, s.Width(96), s.MinHeight(28), s.NoShrink(true), kit.Muted).Children(func() { ui.Text(name) })
+		ui.Row().Style(kit.Row, kit.Grow, s.MinHeight(28), s.MinWidth(0), s.Gap(8)).Children(fn)
 	})
 }
 
@@ -217,7 +220,6 @@ func (f *feature) overview(host string) {
 	now := func() core.Host { return f.at(host) } // its logins and agents change while it's open
 	up := func() bool { return f.up(host) }
 	kit.PageOf(pageWidth, 16, func() {
-		f.unlisted()
 		ui.For(func() []*job {
 			return slices.DeleteFunc(slices.Clone(f.jobs.Get()), func(j *job) bool { return j.name != host })
 		}, func(j *job) *job { return j }, f.jobCard)
@@ -242,12 +244,12 @@ func (f *feature) overview(host string) {
 				fact("Programs", false, func() {
 					ui.Dynamic(func() {
 						text, bad := programs.Line(f.looksAfter(host, m), false)
-						t := ui.Text(text).Style(kit.One, s.Shrink(1), s.MinWidth(0)).TooltipTruncated()
+						t := ui.Text(text).Style(kit.One, kit.Grow, s.MinWidth(0)).TooltipTruncated()
 						if bad {
 							t.Style(s.TextColor(kit.Amber))
 						}
 					})
-					forms.LinkButton("See them", func() { a.ShowMachine(host, app.Programs) }).Label("See the programs")
+					forms.LinkButton("See them", func() { a.ShowMachine(host, app.Programs) }).Label("See the programs").Style(s.AlignSelf(s.Center), s.NoShrink(true))
 				})
 			})
 			if host == "" {

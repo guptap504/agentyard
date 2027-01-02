@@ -91,6 +91,7 @@ func (f *feature) run(name, target string, args []string, space string, update b
 		}
 		f.drop(old)
 	}
+	delete(f.gones, name)
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &job{name: name, target: target, args: args, space: space, update: update, state: ui.NewSignal(running), steps: ui.NewSignalFunc(forms.Steps(nil), nil),
 		err: ui.NewSignal(""), machine: forms.NewMachine(f.a), began: time.Now(), cancel: cancel}

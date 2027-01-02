@@ -16,6 +16,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/connectors"
@@ -25,7 +26,7 @@ import (
 func open(t *testing.T) *uitest.Rig {
 	t.Helper()
 	r := uitest.New(t)
-	r.App.Show(app.View{Kind: app.Connectors})
+	r.App.ShowMachine("", app.Connectors)
 	r.Until("the connectors", func() bool { return r.HasText("Gmail") && r.HasText("GitHub") })
 	r.Settle()
 	for { // the toasts, which a page ends above
@@ -102,7 +103,7 @@ func TestGoogle(t *testing.T) {
 		t.Errorf("opened %q", o)
 	}
 	r.Until("signed in", func() bool {
-		return r.HasText("You're signed in. The sign-in stays on this computer, in agentyard's folder.")
+		return r.HasText("You're signed in. The sign-in stays on " + forms.Here() + ", in agentyard's folder.")
 	})
 }
 
@@ -124,6 +125,17 @@ func click(r *uitest.Rig, label string) {
 	r.Click(label)
 }
 
+// addOwn picks a way to add a connector that nobody shares.
+func addOwn(r *uitest.Rig, item string) {
+	r.T.Helper()
+	tab(r, "Available")
+	click(r, "Add your own")
+	if err := r.ChooseMenuItem(item); err != nil {
+		r.T.Fatal(err)
+	}
+	r.Settle()
+}
+
 const weather = `connector { name = "weather", title = "Weather", about = "What it's like outside", hosts = { "api.weather.example" }, setup = "Nothing to **do**" }
 tool { name = "now", access = "read", posts = true, about = "The weather now", run = function() end }`
 
@@ -131,20 +143,20 @@ func TestAddAScript(t *testing.T) {
 	r := open(t)
 	tab(r, "Available")
 	r.Sys.Files = []string{write(t, "bad.lua", `connector {`)}
-	click(r, "From a file…")
+	addOwn(r, "From a file…")
 	r.Until("why not", func() bool { return strings.Contains(strings.Join(r.Texts(), " "), "connector:1") })
 	r.Sys.Files = nil // the picker was cancelled
-	click(r, "From a file…")
+	addOwn(r, "From a file…")
 	r.Has("Issue tracker")
 
 	r.Sys.Files = []string{write(t, "weather.lua", weather)}
-	click(r, "From a file…")
+	addOwn(r, "From a file…")
 	r.Until("the review", func() bool { return r.HasText("Add this connector?") })
 	r.Has("It calls api.weather.example.", "The weather now (Its script says that it only reads, though it sends with POST.)", "How to set it up")
 	r.Shots("connectors-review")
 	r.Click("Cancel")
 	r.Hasnt("Weather")
-	click(r, "From a file…")
+	addOwn(r, "From a file…")
 	r.Until("the review", func() bool { return r.HasText("Add this connector?") })
 	r.Fill("Account name", "GitHub")
 	r.Click("Add")
@@ -238,7 +250,7 @@ func TestLiveReload(t *testing.T) {
 	r.Daemon.Update(func(m *coretest.Mesh) { own(m, "weather", weather) })
 	r.App.Show(app.View{Kind: app.Home})
 	r.Settle()
-	r.App.Show(app.View{Kind: app.Connectors})
+	r.App.ShowMachine("", app.Connectors)
 	r.Until("it", func() bool { return r.HasText("Weather") })
 	edit(r, "Weather", "weather")
 	r.Has("now")
@@ -395,7 +407,9 @@ func TestPlugins(t *testing.T) {
 		m.PluginsNewer = map[string]bool{"tracker": true}
 	})
 	click(r, "Look for updates")
-	r.Until("none", func() bool { return r.HasText("You have none yet. Add one that's available, or an MCP server.") })
+	r.Until("none", func() bool {
+		return r.HasText("No accounts live on " + forms.Here() + " yet. Add one that's available, or an MCP server.")
+	})
 	r.Shots("connectors-empty")
 	click(r, "See what's available")
 	r.Has("the list of connectors couldn't be got: example.com didn't answer in time", "Issues in the team's tracker", "Needs a newer agentyard")
@@ -407,7 +421,7 @@ func TestPlugins(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	r := open(t)
-	r.Click("Write a connector…")
+	addOwn(r, "Write a connector…")
 	r.Fill("Name", "gmail")
 	r.Click("Create")
 	r.Until("why not", func() bool { return r.HasText("there's a connector named gmail already") })
@@ -654,7 +668,7 @@ func TestManyInstalled(t *testing.T) {
 	})
 	r.App.Show(app.View{Kind: app.Home})
 	r.Settle()
-	r.App.Show(app.View{Kind: app.Connectors})
+	r.App.ShowMachine("", app.Connectors)
 	r.Until("the first page", func() bool { return r.HasText("1–10 of 14") })
 	r.Hasnt("Mine 11")
 	click(r, "Add account for Mine 03")
@@ -693,7 +707,7 @@ func TestServer(t *testing.T) {
 			m.ServerTools = append(m.ServerTools, connectors.Tool{Name: fmt.Sprintf("issues.%02d", i), About: "Does it.\n\nMuch more.", Write: i%2 == 0})
 		}
 	})
-	r.Click("Add an MCP server…")
+	addOwn(r, "Add an MCP server…")
 	if !r.Off("Continue") {
 		t.Error("there's no address")
 	}
@@ -728,13 +742,13 @@ func TestServer(t *testing.T) {
 
 	// Its address again is for another login.
 	r.App.Palette.Set(false)
-	r.Click("Add an MCP server…")
+	addOwn(r, "Add an MCP server…")
 	r.Fill("Address", "https://mcp.linear.app/mcp")
 	r.Click("Continue")
 	r.Until("a second", func() bool { return r.HasText("Add an account for Linear") })
 	r.Click("Cancel")
 
-	r.Click("Add an MCP server…")
+	addOwn(r, "Add an MCP server…")
 	r.Fill("Address", "https://mcp.other.example/mcp")
 	r.Click("How you sign in")
 	r.Click("With a key or token")
@@ -750,7 +764,7 @@ func TestServer(t *testing.T) {
 func TestRepos(t *testing.T) {
 	r := open(t)
 	tab(r, "Available")
-	r.Has("Connectors people share, from github.com/guptap504/agentyard-plugins. Adding one copies it here.")
+	r.Has("Connectors people share, from github.com/guptap504/agentyard-plugins. Adding one copies it to " + forms.Here() + ".")
 	click(r, "Repositories…")
 	r.Has("Where the connectors under Available come from.", "agentyard's own")
 	r.Shots("connectors-repos-first")

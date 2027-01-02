@@ -83,12 +83,13 @@ func TestSheetFollowsTheAgent(t *testing.T) {
 // the keyboard: the tab beside it stays.
 func TestSheetsKeys(t *testing.T) {
 	r := New(t)
-	r.Show(app.Machines)
-	r.App.HostSheet.Set("devbox")
+	r.Machine("", app.Connectors)
+	r.Click("GitHub")
 	r.Settle()
+	r.Has("create_issue")
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
-	if r.App.HostSheet.Peek() != "" {
+	if r.HasText("create_issue") {
 		t.Error("Escape left it open")
 	}
 	r.Go("web")
@@ -207,27 +208,22 @@ func TestClickBesideASheet(t *testing.T) {
 // closes it.
 func TestClickInASheetsList(t *testing.T) {
 	r := New(t, Options{Width: 1500, Height: 900})
-	r.Show(app.Machines)
-	r.Settle()
-	row := func(name string) ui.Point {
+	r.Machine("", app.Connectors)
+	opens := func(name, want string) {
 		t.Helper()
-		return center(r, "Details of "+name)
+		row, _ := r.AccessByRole(ui.RoleButton, name)
+		r.ClickAt(ui.Point{X: row.Bounds.X + 40, Y: row.Bounds.Center().Y}) // the rest of it is under the sheet
+		r.Settle()
+		for _, x := range []string{"GitHub", "Gmail"} {
+			b, _ := r.AccessByRole(ui.RoleButton, x)
+			if b.Expanded != (x == want) {
+				t.Fatalf("a click on %s: %s is open: %v", name, x, b.Expanded)
+			}
+		}
 	}
-	r.ClickAt(row("devbox"))
-	r.Settle()
-	if r.App.HostSheet.Peek() != "devbox" {
-		t.Fatalf("it's of %q", r.App.HostSheet.Peek())
-	}
-	r.ClickAt(row("This computer"))
-	r.Settle()
-	if r.App.HostSheet.Peek() != app.ThisComputer {
-		t.Fatalf("it's of %q", r.App.HostSheet.Peek())
-	}
-	r.ClickAt(row("This computer"))
-	r.Settle()
-	if got := r.App.HostSheet.Peek(); got != "" {
-		t.Errorf("the same row left that of %q", got)
-	}
+	opens("GitHub", "GitHub")
+	opens("Gmail", "Gmail")
+	opens("Gmail", "")
 }
 
 func center(r *Rig, name string) ui.Point {

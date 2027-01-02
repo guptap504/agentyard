@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -271,7 +272,7 @@ func (m *machine) named(name string) core.CodingAgent {
 	return core.CodingAgent{Name: name, Label: name}
 }
 
-func (m *machine) editHeader(name string) {
+func (m *machine) editBar(name string) {
 	d := m.draft(name)
 	kit.IconButton(kit.SM, icon.ArrowLeft, "All coding agents", m.a.Keys.Label(keys.CloseWindow), func() { m.editing.Set("") })
 	ui.Text(func() string { return "The script of " + m.named(name).Label }).Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.One)
@@ -322,7 +323,7 @@ func (m *machine) editor(name string) {
 			return
 		}
 		ui.Column().Style(kit.Fill).Children(func() {
-			m.editHeader(name)
+			kit.Bar(func() { m.editBar(name) })
 			kit.Strip(kit.Info, func() {
 				ui.Text(func() string {
 					if m.named(name).Own {

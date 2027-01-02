@@ -3,7 +3,8 @@
 Read your package's doc comment first: what it must provide, and the React files it replaces. Keep today's words and behaviour. Then `core/core.go`, `ui/app/feature.go` and `ui/kit`.
 
 ## A feature
-- One package, one constructor, `New(a *app.App) app.Feature`, listed in `ui/features`. Edit only your package. Features never import each other: they reach each other through the request signals in `app.App` (`AddProject`, `AgentSettings`, `HostSheet`…). A dialog opens on its signal and sets it back as it closes.
+- One package, one constructor, `New(a *app.App) app.Feature`, listed in `ui/features`. Edit only your package. Features never import each other: they reach each other through the request signals in `app.App` (`AddProject`, `AgentSettings`, `AddMachine`…). A dialog opens on its signal and sets it back as it closes.
+- A machine's page (`app.ShowMachine`) is made of entries (`app.MachineViews`), each drawn by the feature that has it in `MachinePages`, for the machine it's given ("" this computer). What one machine has is never another's: keep its state by machine.
 - If `core`, `kit`, `app` or `shell` lacks something, add it there small, with a test; others use those files too.
 - Forms shared by `add` and `agent` go in `ui/forms`, which `add`'s author makes.
 

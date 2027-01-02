@@ -157,7 +157,7 @@ func TestRemoveInBackground(t *testing.T) {
 // print, asked about once, and only while nothing of ours is there.
 func TestSpaceSheet(t *testing.T) {
 	r := rig(t, spaced)
-	r.App.HostSheet.Set("devbox")
+	r.App.ShowMachine("devbox", app.Overview)
 	r.Settle()
 	r.Has("Everything of yours there is in "+ours, "Its owner's own agentyard is left alone.", "Use studio's logins", "The login that's on the machine belongs to its owner")
 	r.Shots("machine-sheet-space")
@@ -172,11 +172,11 @@ func TestSpaceSheet(t *testing.T) {
 		}
 	}
 	r = rig(t, with("infra@devbox"))
-	r.App.HostSheet.Set("devbox")
+	r.App.ShowMachine("devbox", app.Overview)
 	r.Settle()
 	r.Hasnt("Also there")
 	r = rig(t, with())
-	r.App.HostSheet.Set("devbox")
+	r.App.ShowMachine("devbox", app.Overview)
 	r.Settle()
 	r.Has("Also there: the folder of Ann's Mac, last used today.")
 	r.Hasnt("Work")

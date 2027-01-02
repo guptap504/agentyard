@@ -1,12 +1,15 @@
 // Package connectors is the services the user connects for their agents, such
 // as mail and issues: signing in to each, what each agent may do with it, and
 // the plugins they're made of: scripts, each added once the user saw what it
-// can do. One plugin is as many connectors as the user has logins for it.
+// can do. One plugin is as many connectors as the user has logins for it. It's
+// a part of a machine's page: each machine has its own, which work while it's
+// on, and nothing of it is shared with another.
 package connectors
 
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
@@ -25,45 +29,48 @@ import (
 	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
-const whatTheyDo = "Services your agents can use, such as your mail or issues. You sign in here, once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it. With several accounts at one service, add each of them."
+// whatTheyDo says what accounts are, and where a machine's are.
+func whatTheyDo(host string) string {
+	t := "Accounts that live here. They work while this computer is on."
+	if host != "" {
+		t = "Accounts that live on " + host + ". They work while " + host + " is on, also when this computer is off."
+	}
+	return t + " You sign in once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it."
+}
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, func() (core.Connectors, error) { return a.Core.Connectors("") }), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
-		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
-		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
-		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
-		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
-	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins("", v.now.Swap(false)) })
-	v.repos = shelf.Repos{Kind: "connector", Example: "acme/agentyard-plugins",
-		Description: "Where the connectors under Available come from. If two have one of the same name, the upper one's is used. What you added stays when you remove its repository.",
-		All:         func() []pluginindex.Repo { return v.plugins.Value.Get().Repos },
-		Fixed: func() string {
-			if p := v.plugins.Value.Get(); p.Fixed {
-				return p.From
-			}
-			return ""
-		},
-		Add: func(at string) error { return a.Core.AddPluginRepo("", at) }, Drop: func(at string) error { return a.Core.DropPluginRepo("", at) }, Then: func() { v.plugins.Reload(); v.all.Reload() }}.New(a)
-	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at), v.repos.Asks()},
-		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
+	f := &feature{a: a, of: map[string]*view{}, looks: looks{tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
+		side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}}
+	f.on("") // Home says which of its want something
+	return app.Feature{Name: "connectors", Overlay: f.overlay, Asks: []app.Request{f.asks()},
+		MachinePages: map[app.Entry]func(string){app.Connectors: func(host string) { f.on(host).page() }},
 		Commands: func() []app.Command {
+			own := func() *view { return f.on(ui.Untrack(f.host)) }
 			out := []app.Command{
-				{ID: "connector-server", Group: "agentyard", Title: "Add an MCP server…", Words: "new connector url remote http oauth sign in", Icon: icon.Globe, Run: func() { v.open(); v.serving.Set(true) }},
-				{ID: "connector-new", Group: "agentyard", Title: "Write a connector…", Words: "new plugin lua script develop", Icon: icon.Plug, Run: func() { v.open(); v.naming.Set(true) }}}
-			for _, x := range v.all.Value.Peek().Plugins {
-				out = append(out, app.Command{ID: "connector-edit:" + x.Name, Group: "agentyard", Title: "Edit the connector " + kit.Visible(x.Title), Words: x.Name + " plugin lua script", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
+				{ID: "connector-server", Group: "agentyard", Title: "Add an MCP server…", Words: "new connector url remote http oauth sign in", Icon: icon.Globe, Run: func() { v := own(); v.open(); v.serving.Set(true) }},
+				{ID: "connector-new", Group: "agentyard", Title: "Write a connector…", Words: "new plugin lua script develop", Icon: icon.Plug, Run: func() { v := own(); v.open(); v.naming.Set(true) }}}
+			for _, v := range f.views() {
+				at := ""
+				if v.host != "" {
+					at = " on " + v.host
+				}
+				for _, x := range v.all.Value.Peek().Plugins {
+					out = append(out, app.Command{ID: "connector-edit:" + x.Name + at, Group: "agentyard", Title: "Edit the connector " + kit.Visible(x.Title) + at, Words: x.Name + " plugin lua script", Icon: icon.PencilLine, Run: func() { v.edit(x.Name) }})
+				}
 			}
 			return out
 		},
-		Keys: v.keys(),
+		Keys: f.keys(),
 		AgentMenu: func(agent string) []kit.MenuItem {
-			if x := a.PeekAgent(agent); x == nil || app.Host(x.Card) != "" {
+			x := a.PeekAgent(agent)
+			if x == nil {
 				return nil
 			}
-			return []kit.MenuItem{{Text: "Connectors", Run: v.open}}
+			return []kit.MenuItem{{Text: "Connectors", Run: f.on(app.Host(x.Card)).open}}
 		},
 		Problems: func() (out []app.Note) {
+			v := f.on("")
 			for _, x := range v.all.Value.Get().All {
 				if st := state(x); st[0] == "warn" {
 					out = append(out, app.Note{ID: "connector:" + x.ID, Icon: icon.Plug, Title: kit.Visible(x.Called) + ": " + strings.ToLower(st[1][:1]) + st[1][1:], Detail: kit.Calm(cmp.Or(x.Broken, x.Error, x.Trouble, talkTrouble(x))), Action: "Open", Run: func() {
@@ -74,13 +81,99 @@ func New(a *app.App) app.Feature {
 			}
 			return out
 		},
-		Unsaved: v.unsavedFiles,
-		Quit:    v.quit,
+		Unsaved: f.unsavedFiles,
+		Quit:    f.quit,
 	}
 }
 
+type feature struct {
+	a  *app.App
+	of map[string]*view // by machine, those that were looked at
+	looks
+}
+
+// looks is what the page shows, which stays as the user goes to another
+// machine's.
+type looks struct {
+	tab     *ui.Signal[int]    // tabInstalled, …
+	find    *ui.Signal[string] // in both
+	folder  *ui.Signal[string] // of theirs that's open, "" none
+	pages   [2]*ui.Signal[int]
+	filters [2]*ui.Signal[string] // of those that are here, and of the others
+	side    *ui.Signal[float32]   // how wide the part to try one in is
+}
+
+// on is the machine's of that name, "" this computer's.
+func (f *feature) on(host string) *view {
+	if v := f.of[host]; v != nil {
+		return v
+	}
+	a := f.a
+	v := &view{a: a, host: host, looks: f.looks, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, func() (core.Connectors, error) { return a.Core.Connectors(host) }), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
+		picking: ui.NewSignal(false), findNew: ui.NewSignal(""), serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(),
+		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
+		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
+		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
+	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins(host, v.now.Swap(false)) })
+	v.repos = shelf.Repos{Kind: "connector", Example: "acme/agentyard-plugins", Host: func() string { return host },
+		Description: "Where the connectors under Available come from. If two have one of the same name, the upper one's is used. What you added stays when you remove its repository.",
+		All:         func() []pluginindex.Repo { return v.plugins.Value.Get().Repos },
+		Fixed: func() string {
+			if p := v.plugins.Value.Get(); p.Fixed {
+				return p.From
+			}
+			return ""
+		},
+		Add: func(at string) error { return a.Core.AddPluginRepo(host, at) }, Drop: func(at string) error { return a.Core.DropPluginRepo(host, at) },
+		Everywhere: a.Core.PluginRepoEverywhere, Then: v.reload}.New(a)
+	f.of[host] = v
+	return v
+}
+
+// views are those that were looked at, this computer's first.
+func (f *feature) views() (out []*view) {
+	for _, host := range slices.Sorted(maps.Keys(f.of)) {
+		out = append(out, f.of[host])
+	}
+	return out
+}
+
+// host is the machine whose page is on screen, else this computer.
+func (f *feature) host() string { return f.a.View.Get().Host }
+
+// asks are what's open of the machine on screen.
+func (f *feature) asks() app.Request {
+	return app.Request{
+		Asked: func() bool {
+			return slices.ContainsFunc(f.on(f.host()).asks(), func(r app.Request) bool { return r.Asked() })
+		},
+		Take: func() (again func()) {
+			for _, r := range f.on(ui.Untrack(f.host)).asks() {
+				if fn := r.Take(); fn != nil {
+					was := again
+					again = func() {
+						if was != nil {
+							was()
+						}
+						fn()
+					}
+				}
+			}
+			return again
+		},
+	}
+}
+
+func (v *view) asks() []app.Request {
+	return []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.picking), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at), v.repos.Asks()}
+}
+
+// view is one machine's.
 type view struct {
-	a       *app.App
+	a    *app.App
+	host string // "" this computer
+	looks
+
 	at      *ui.Signal[string]                // the ID of the one that's open, in the sheet
 	adding  *ui.Signal[*core.ConnectorScript] // a script to look at before it's added
 	naming  *ui.Signal[bool]                  // a new one's name is asked for
@@ -103,11 +196,8 @@ type view struct {
 	how     *ui.Signal[string] // how it's signed in to, "" to find out
 	serve   *app.Call
 
-	tab     *ui.Signal[int]    // tabInstalled, …
-	find    *ui.Signal[string] // in all three
-	folder  *ui.Signal[string] // of theirs that's open, "" none
-	pages   [2]*ui.Signal[int]
-	filters [2]*ui.Signal[string] // of those that are here, and of the others
+	picking *ui.Signal[bool] // what the new account is of is asked for
+	findNew *ui.Signal[string]
 
 	choosing  *ui.Signal[string]                // the connector whose agents are chosen, by ID
 	chosen    *ui.Signal[map[string]lua.Access] // what each may, until it's saved
@@ -126,7 +216,6 @@ type view struct {
 	editing *ui.Signal[string] // the plugin in the editor, "" none
 	drafts  map[string]*draft  // by name; they outlive the window
 	unsaved *ui.Set[string]
-	side    *ui.Signal[float32] // how wide the part to try it in is
 }
 
 // calling is a connector that gets a name: another of plugin, or the one id.
@@ -148,42 +237,35 @@ func (v *view) sign(id string) *sign {
 
 func (v *view) open() {
 	v.editing.Set("")
-	v.a.Show(app.View{Kind: app.Connectors})
+	v.a.ShowMachine(v.host, app.Connectors)
 }
 
-func (v *view) onScreen() bool { return v.a.View.Get().Kind == app.Connectors }
-
-func (v *view) header() {
-	ui.DynamicOn(v.editing.Get, func(name string) {
-		if name != "" {
-			v.editHeader(name)
-			return
-		}
-		ui.Text("Connectors").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), s.SingleLine(true), s.NoShrink(true))
-		ui.Text("services your agents can use").Style(kit.One, kit.Grow, kit.Small)
-		kit.Button(kit.Outline, kit.SM, icon.Globe, "Add an MCP server…", func() { v.serving.Set(true) }).Tooltip("A service that has an MCP server on the web")
-		kit.Button(kit.Outline, kit.SM, icon.Plus, "Write a connector…", func() { v.naming.Set(true) })
-	})
+func (v *view) onScreen() bool {
+	at := v.a.View.Get()
+	return at.Kind == app.Machine && at.Entry == app.Connectors && at.Host == v.host
 }
 
-func (v *view) body() {
-	ui.Watch(v.onScreen, func(on, _ bool) {
-		if on {
-			v.all.Reload()
-			v.plugins.Reload()
-			return
-		}
-		v.at.Set("")
-		v.letting.Err.Set("")
-		v.add.Err.Set("")
-		v.find.Set("")
-		for _, x := range v.signing { // what's typed is secret: it doesn't stay
-			x.key.Set("")
-			x.id.Set("")
-			x.secret.Set("")
-			x.call.Err.Set("")
-		}
-	})
+func (v *view) reload() {
+	v.plugins.Reload()
+	v.all.Reload()
+}
+
+// gone is done as the user goes elsewhere.
+func (v *view) gone() {
+	v.at.Set("")
+	v.letting.Err.Set("")
+	v.add.Err.Set("")
+	v.find.Set("")
+	for _, x := range v.signing { // what's typed is secret: it doesn't stay
+		x.key.Set("")
+		x.id.Set("")
+		x.secret.Set("")
+		x.call.Err.Set("")
+	}
+}
+
+func (v *view) page() {
+	forms.Now(v.reload)
 	ui.Watch(v.plugins.Busy.Get, func(busy, was bool) {
 		if was && !busy {
 			v.all.Reload()
@@ -194,32 +276,55 @@ func (v *view) body() {
 			v.editor(name)
 			return
 		}
-		kit.Page(func() {
-			ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-				ui.Column().Style(kit.Wide, s.MaxWidth(768), s.Gap(12)).Children(func() {
-					kit.ErrorBox(func() string {
-						if v.at.Get() != "" {
-							return v.add.Err.Get() // the sheet has the other
-						}
-						return v.add.Err.Get() + v.letting.Err.Get()
-					})
-					v.tabs()
+		kit.PageOf(960, 12, func() {
+			ui.DynamicOn(func() string {
+				if v.all.Ready.Get() {
+					return ""
+				}
+				return v.all.Err.Get()
+			}, func(err string) {
+				if err != "" {
+					forms.Unread(v.a, v.host, "connectors", err, v.reload)
+					return
+				}
+				kit.ErrorBox(func() string {
+					if v.at.Get() != "" {
+						return v.add.Err.Get() // the sheet has the other
+					}
+					return v.add.Err.Get() + v.letting.Err.Get()
 				})
+				v.tabs()
 			})
 		})
 	})
+}
+
+// overlay is the dialogs of the machine whose page is on screen.
+func (f *feature) overlay() {
+	// Home says which want something.
+	ui.Watch(func() bool { return f.a.View.Get().Kind == app.Home && f.a.Snap.Get().Daemon != nil }, func(on, _ bool) {
+		if on {
+			f.on("").all.Reload()
+		}
+	})
+	ui.Watch(func() *view {
+		if v := f.on(f.host()); v.onScreen() {
+			return v
+		}
+		return nil
+	}, func(_, was *view) {
+		if was != nil {
+			was.gone()
+		}
+	})
+	ui.DynamicOn(f.host, func(host string) { f.on(host).overlay() })
 }
 
 // overlay is the dialogs: a script to look at before it's added, the name of
 // a new one, and a connector's.
 func (v *view) overlay() {
 	v.repos.Show()
-	// Home says which want something.
-	ui.Watch(func() bool { return v.a.View.Get().Kind == app.Home && v.a.Snap.Get().Daemon != nil }, func(on, _ bool) {
-		if on {
-			v.all.Reload()
-		}
-	})
+	v.newDialog()
 	shown := kit.Bind(func() bool { return v.adding.Get() != nil }, func(on bool) {
 		if !on {
 			v.adding.Set(nil)
@@ -236,7 +341,7 @@ func (v *view) overlay() {
 			called = "" // it's the same accounts'
 		}
 		var id string
-		v.add.Run(func() (err error) { id, err = v.a.Core.AddPlugin("", x.Source, called); return err }, func() {
+		v.add.Run(func() (err error) { id, err = v.a.Core.AddPlugin(v.host, x.Source, called); return err }, func() {
 			v.adding.Set(nil)
 			v.called.Set("")
 			v.all.Reload()
@@ -291,7 +396,7 @@ func (v *view) overlay() {
 		if name == "" || v.create.Busy.Peek() {
 			return
 		}
-		v.create.Run(func() error { return v.a.Core.NewPlugin("", name) }, func() {
+		v.create.Run(func() error { return v.a.Core.NewPlugin(v.host, name) }, func() {
 			v.naming.Set(false)
 			v.all.Reload()
 			v.edit(name)
@@ -335,9 +440,9 @@ func (v *view) overlay() {
 		id := x.id
 		v.call.Run(func() (err error) {
 			if x.id != "" {
-				return v.a.Core.RenameConnector("", x.id, called)
+				return v.a.Core.RenameConnector(v.host, x.id, called)
 			}
-			id, err = v.a.Core.MakeConnector("", x.plugin, called)
+			id, err = v.a.Core.MakeConnector(v.host, x.plugin, called)
 			return err
 		}, func() {
 			asked.Set(false)
@@ -424,7 +529,7 @@ func (v *view) pick() {
 		if err != nil || len(files) == 0 {
 			return err
 		}
-		x, err = v.a.Core.ReadConnector("", files[0])
+		x, err = v.a.Core.ReadConnector(v.host, files[0])
 		return err
 	}, func() { v.ask(x) })
 }
@@ -439,7 +544,7 @@ func (v *view) ask(x *core.ConnectorScript) {
 // look reads a plugin, for the user to see before they take it.
 func (v *view) look(name string) {
 	var x *core.ConnectorScript
-	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin("", name); return err }, func() { v.ask(x) })
+	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin(v.host, name); return err }, func() { v.ask(x) })
 }
 
 // of follows a part of the connector id.
@@ -582,7 +687,7 @@ func (v *view) remove(x core.Connector) {
 	if x.Sign.Kind != lua.SignNone && x.Broken == "" {
 		body = "Your sign-in for it is deleted here. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector("", x.ID) }, func() {
+	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector(v.host, x.ID) }, func() {
 		delete(v.signing, x.ID)
 		if v.at.Peek() == x.ID {
 			v.at.Set("")
@@ -605,11 +710,22 @@ func (v *view) removePlugin(x core.ConnectorPlugin) {
 	default:
 		body = "Its accounts " + names(x.Used) + " go with it, and your sign-ins for them: no agent can use them any more. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove the connector " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin("", x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Remove the connector " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin(v.host, x.Name) }, func() { v.forget(x.Name) })
 }
 
 func (v *view) goBack(x core.ConnectorPlugin) {
-	v.confirm(app.Confirm{Title: "Go back to the shared " + x.Title + "?", Body: "Your version of its script is deleted, and the newest shared one is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin("", x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Go back to the shared " + x.Title + "?", Body: "Your version of its script is deleted, and the newest shared one is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin(v.host, x.Name) }, func() { v.forget(x.Name) })
+}
+
+// toAll copies a connector as it is here to all the other machines, once.
+func (v *view) toAll(x core.ConnectorPlugin) {
+	what := "Every machine gets this connector as it is on " + forms.Where(v.host) + ". It takes the place of the one of the same name that it has there now."
+	v.confirm(app.Confirm{Title: "Use " + x.Title + " on all machines?", Action: "Use on all machines", Body: what + " Accounts aren't copied: you add them on each machine."}, func() error {
+		if err := v.a.Core.PluginEverywhere(v.host, x.Name); err != nil {
+			return fmt.Errorf("%s isn't the same on all machines. It couldn't be set on:\n%w", x.Title, err)
+		}
+		return nil
+	}, func() { v.a.Hint(x.Title+" is now the same on all machines", "") })
 }
 
 func (v *view) confirm(q app.Confirm, do func() error, then func()) {
@@ -637,13 +753,13 @@ func (v *view) signIn(id string) {
 		})
 		v.all.Reload()
 	}
-	out := func() { v.letting.Run(func() error { return v.a.Core.SignOutConnector("", id) }, v.all.Reload) }
+	out := func() { v.letting.Run(func() error { return v.a.Core.SignOutConnector(v.host, id) }, v.all.Reload) }
 	kit.Section(nil, "Sign-in", "", func() {
 		type is struct{ signed, app bool }
 		ui.DynamicOn(of(v, id, func(x core.Connector) is { return is{x.Signed, x.App} }), func(now is) {
 			if now.signed {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
-					ui.Text("You're signed in. The sign-in stays on this computer, in agentyard's folder.").Style(kit.Small, kit.Grow)
+					ui.Text("You're signed in. The sign-in stays on "+forms.Where(v.host)+", in agentyard's folder.").Style(kit.Small, kit.Grow)
 					kit.Button(kit.Outline, kit.SM, nil, "Sign out", out).Disabled(v.letting.Busy)
 				})
 				return
@@ -660,7 +776,7 @@ func (v *view) signIn(id string) {
 						ui.Column().Style(kit.Grow).Children(func() { kit.TextField(at.key, "Key", "").Password(true) })
 						kit.BusyButton(kit.Default, kit.MD, nil, "Save", at.call.Busy, func() {
 							key, second := at.key.Peek(), at.second.Peek()
-							run(func() error { return v.a.Core.SetConnectorKey("", id, key, second) })
+							run(func() error { return v.a.Core.SetConnectorKey(v.host, id, key, second) })
 						}).Disabled(func() bool { return at.call.Busy.Get() || strings.TrimSpace(at.key.Get()) == "" })
 					})
 				})
@@ -701,7 +817,7 @@ func (v *view) signIn(id string) {
 				})
 				kit.BusyButton(kit.Default, kit.MD, nil, "Sign in", at.call.Busy, func() {
 					client, secret := at.id.Peek(), at.secret.Peek()
-					run(func() error { return v.a.Core.SignInConnector("", id, client, secret) })
+					run(func() error { return v.a.Core.SignInConnector(v.host, id, client, secret) })
 				}).Disabled(func() bool {
 					return at.call.Busy.Get() || strings.TrimSpace(at.id.Get()) == "" && !now.app && x.Sign.Register == ""
 				})

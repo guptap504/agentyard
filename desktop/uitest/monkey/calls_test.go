@@ -71,7 +71,7 @@ func TestToolchains(t *testing.T) {
 // Forwarding a login both ways, failing, and while it's under way.
 func TestForwardLogin(t *testing.T) {
 	r := rig(t, 1320, 1200, nil)
-	r.App.HostSheet.Set("devbox")
+	r.App.ShowMachine("devbox", app.Overview)
 	r.Settle()
 	forward := "Use " + here(r) + "'s logins"
 	r.ScrollTo(forward)
@@ -80,7 +80,7 @@ func TestForwardLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, host := range []string{"", "devbox"} { // closed while it goes on
-		r.App.HostSheet.Set(host)
+		r.App.ShowMachine(host, app.Overview)
 		r.App.Drain()
 		r.Frame()
 	}

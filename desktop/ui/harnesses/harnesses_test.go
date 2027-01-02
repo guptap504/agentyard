@@ -25,7 +25,7 @@ func open(t *testing.T, change ...func(*coretest.Mesh)) *uitest.Rig {
 		fn(m)
 	}
 	r := uitest.New(t, uitest.Options{Mesh: m})
-	r.App.Show(app.View{Kind: app.CodingAgents})
+	r.App.ShowMachine("", app.CodingAgents)
 	r.Until("the coding agents", func() bool { return r.HasText("Look for updates") && r.HasText(label(0)) })
 	r.Settle()
 	for { // the toasts, which a page ends above
@@ -344,4 +344,50 @@ func TestRepos(t *testing.T) {
 	r.Click("Remove github.com/acme/harnesses")
 	r.Until("it's gone", func() bool { return !r.HasText("github.com/acme/harnesses") })
 	r.Called("DropAgentRepo https://github.com/acme/harnesses")
+}
+
+// A script in the editor is one machine's: what isn't saved there isn't another
+// one's, and each keeps its own.
+func TestDraftsPerMachine(t *testing.T) {
+	path := script(t, "mine")
+	lua, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := open(t, func(m *coretest.Mesh) {
+		m.CodingAgents = append(m.CodingAgents, versions.Listed{Name: "mine", Label: "The mine", Any: true, Program: versions.Status{Harness: "mine", Version: "1.0.0", State: versions.Current, Choices: []string{"1.0.0"}}})
+		m.AgentFiles["mine"] = map[string][]byte{"mine.lua": lua, "hook.js": []byte("// here\n")}
+		m.On = map[string]coretest.Own{"devbox": {CodingAgents: m.CodingAgents, AgentFiles: map[string]map[string][]byte{"mine": {"mine.lua": lua, "hook.js": []byte("// there\n")}}}}
+	})
+	edit := func() {
+		t.Helper()
+		more(r, "The mine", "Edit its script")
+		r.Until("its files", func() bool { return r.HasText("hook.js") && r.HasText("No mistakes found") })
+		r.Click("hook.js")
+		r.Settle()
+	}
+	edit()
+	r.Type("x")
+	r.Until("unsaved", func() bool { return r.HasText("Unsaved") })
+	r.Machine("devbox", app.CodingAgents)
+	r.Until("its list", func() bool { return r.HasText("The mine") })
+	r.Hasnt("Unsaved")
+	edit()
+	r.Hasnt("Unsaved")
+	r.Type("y")
+	r.Until("unsaved there too", func() bool { return r.HasText("Unsaved") })
+	r.Click("Save")
+	r.Settle()
+	r.Called("SaveCodingAgent devbox mine hook.js mine.lua")
+	r.Hasnt("Unsaved")
+	r.Machine("", app.CodingAgents)
+	r.Has("The script of The mine", "Unsaved")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		if got := string(m.On["devbox"].AgentFiles["mine"]["hook.js"]); !strings.Contains(got, "y") || !strings.Contains(got, "there") {
+			t.Errorf("devbox has %q", got)
+		}
+		if got := string(m.AgentFiles["mine"]["hook.js"]); got != "// here\n" {
+			t.Errorf("this computer has %q", got)
+		}
+	})
 }

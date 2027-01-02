@@ -112,7 +112,7 @@ func (m *machine) tabs() {
 	ui.Watch(func() [3]string { return [3]string{m.find.Get(), filter.Get(), m.in(filter.Get())} }, func(_, _ [3]string) { m.pages[tabAvailable].Set(0) })
 	ui.Watch(filter.Get, func(_, _ string) { m.folder.Set("") })
 	ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
-		ui.Column().Style(kit.Grow, s.MinWidth(0)).Children(func() { kit.SearchField(m.find, "Search the coding agents", "Search by name") })
+		ui.Column().Style(kit.Grow, s.MinWidth(200)).Children(func() { kit.SearchField(m.find, "Search the coding agents", "Search by name") })
 		m.repos.Button()
 	})
 	page := func(body func()) func() {
@@ -134,8 +134,12 @@ func (m *machine) tabs() {
 	})
 }
 
+// loginFrom is the room from which the login has a column of its own; with less
+// it's under the name.
+const loginFrom = 620
+
 // The table of those a machine has. A row ends with its menu.
-var columns = []kit.Column{{Title: "Coding agent"}, {Title: "Login", Width: 215, From: 620}, {Title: "Version", Width: 200}}
+var columns = []kit.Column{{Title: "Coding agent"}, {Title: "Login", Width: 215, From: loginFrom}, {Title: "Version", Width: 200}}
 
 const menuWidth = 28
 
@@ -231,7 +235,7 @@ func (m *machine) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
 					}
 					ui.Show(func() bool { return m.unsaved.Has(x.Name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
 				})
-				t := ui.Text(func() string { return how(x) + " · " + m.usedBy(x.Name) }).Role(ui.RoleStatus).Style(kit.Small, kit.One).TooltipTruncated()
+				t := ui.Text(func() string { return how(x) + " · " + m.usedBy(x.Name) }).Role(ui.RoleStatus).Style(kit.Small, s.MaxLines(2)).TooltipTruncated()
 				switch said := more(x); {
 				case bad != "":
 					t.Style(s.TextColor(kit.Amber))
@@ -242,6 +246,7 @@ func (m *machine) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
 				case said != "":
 					ui.Text(kit.Calm(said)).Style(kit.Small, s.MaxLines(3)).Selectable()
 				}
+				ui.Show(func() bool { return size.Get().Width < loginFrom }, func() { m.login(x) })
 			})
 		},
 		func() { m.login(x) },
@@ -296,9 +301,9 @@ func (m *machine) login(x core.CodingAgent) {
 			return
 		}
 		ic, colour, text := forms.LoginState(*l)
-		row := ui.Row().Style(kit.Row, kit.Wide, s.MinWidth(0), s.Gap(6)).Children(func() {
+		row := ui.Row().Style(kit.Row, kit.Wide, s.Wrap(true), s.MinWidth(0), s.Gap(6)).Children(func() {
 			ui.Icon(ic).Style(kit.I14, s.NoShrink(true), s.TextColor(colour))
-			ui.Text(text).Style(kit.Small, kit.Grow, s.MinWidth(0), s.MaxLines(2)).TooltipTruncated()
+			ui.Text(text).Style(kit.Small, kit.Grow, s.MinWidth(80), s.MaxLines(2)).TooltipTruncated()
 			forms.SignIn(m.a, m.offers, v, *l)
 		})
 		if tip := forms.LoginTip(*l); tip != "" {

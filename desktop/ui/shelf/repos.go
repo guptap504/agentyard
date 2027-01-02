@@ -19,13 +19,13 @@ type Repos struct {
 	Kind        string // as "connector"
 	Description string
 	Host        func() string // the machine, "" this computer; it's followed
-	Example     string // of a repository on GitHub
+	Example     string        // of a repository on GitHub
 	All         func() []pluginindex.Repo
 	Fixed       func() string // where all comes from whatever the user chose, "" usually
 	Add, Drop   func(at string) error
 	// Everywhere has all machines use the one at, nil if they can't be told.
 	Everywhere func(at string) error
-	Then        func() // once that's done
+	Then       func() // once that's done
 
 	a   *app.App
 	on  *ui.Signal[bool]
@@ -65,11 +65,13 @@ func (r *Repos) folder() {
 }
 
 // local says that a repository is a folder on its machine.
-func local(at string) bool { return filepath.IsAbs(at) || strings.HasPrefix(at, "/") }
+func local(at string) bool { return !web(at) && !pluginindex.IsSSH(at) }
+
+func web(at string) bool { return strings.HasPrefix(at, "https://") }
 
 // menu is what else can be done with one.
 func (r *Repos) menu(x pluginindex.Repo) (out []kit.MenuItem) {
-	if !local(x.At) || ui.Untrack(r.Host) == "" {
+	if web(x.At) || local(x.At) && ui.Untrack(r.Host) == "" {
 		out = append(out, kit.MenuItem{Text: "Open it", Run: func() { r.open(x.At) }})
 	}
 	if r.Everywhere != nil && !x.Off && !local(x.At) && r.a.Machines() > 1 {
@@ -81,7 +83,7 @@ func (r *Repos) menu(x pluginindex.Repo) (out []kit.MenuItem) {
 }
 
 func (r *Repos) open(at string) {
-	if filepath.IsAbs(at) {
+	if local(at) {
 		r.a.Act("Showing the folder", func() error { return r.a.Sys.Reveal(at) })
 		return
 	}
@@ -98,6 +100,9 @@ func Called(at string) string {
 		return filepath.Base(at)
 	}
 	name := pluginindex.Called(at)
+	if pluginindex.IsSSH(at) {
+		return name[strings.LastIndexAny(name, ":@")+1:]
+	}
 	if rest, ok := strings.CutPrefix(name, "github.com/"); ok {
 		return rest
 	}
@@ -171,7 +176,7 @@ func (r *Repos) Show() {
 					if h := r.Host(); h != "" {
 						where = h + ", by its full path"
 					}
-					return "One on GitHub, the https:// address of its list (index.json), or a folder on " + where + "."
+					return "One on GitHub, the ssh address of a private one (git@…), the https:// address of its list (index.json), or a folder on " + where + "."
 				}}.Show(func() {
 					ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
 						ui.Column().Style(kit.Grow, s.MinWidth(0)).Children(func() {

@@ -447,3 +447,8 @@ func Toaster(second func(id string) (label string, run, open func()), quiet func
 		})
 	})
 }
+
+// Bar is a line of buttons over a part of the window, such as an editor.
+func Bar(fn func()) {
+	ui.Row().Style(Row, Wide, s.NoShrink(true), s.Height(44), s.Gap(8), s.Padding(0, 12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(Hairline)).Children(fn)
+}

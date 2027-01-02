@@ -366,21 +366,23 @@ func (a *App) leave(to View) {
 	if to.Kind.Setting() {
 		a.setting = to.Kind
 	}
-	if v := a.View.Peek(); v != to && !(v.Kind.Setting() && to.Kind.Setting()) && !(v.Kind == Machine && to.Kind == Machine) {
+	if v := a.View.Peek(); v != to && !(v.Kind.Setting() && to.Kind.Setting()) && !(v.Kind == Machine && to.Kind == Machine) && !a.gone(v) {
 		a.last = v
 	}
 }
 
 // Back goes to the agent or view before; false if there's none any more.
 func (a *App) Back() bool {
-	gone := func(host string) bool {
-		return host != "" && !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == host })
-	}
-	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil || a.last.Kind == Machine && gone(a.last.Host) {
+	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil || a.gone(a.last) {
 		return false
 	}
 	a.Show(a.last)
 	return true
+}
+
+// gone says that v is the page of a machine that was removed.
+func (a *App) gone(v View) bool {
+	return v.Kind == Machine && v.Host != "" && !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == v.Host })
 }
 
 // Target is a place in the app that something outside its window goes to: a

@@ -409,6 +409,22 @@ func (a *App) ToggleSidebar() {
 	core.SetPref(a.Core, "sidebar", on)
 }
 
+// KeepSidebarWidth remembers the one chosen.
+func (a *App) KeepSidebarWidth() { core.SetPref(a.Core, "sidebar-width", a.SidebarWidth.Peek()) }
+
+// SidebarLimits are the sidebar's and what's beside it, whose header has the
+// window's buttons too where they're on the right. Read it in a binding.
+func (a *App) SidebarLimits() ui.SplitLimits {
+	return ui.SplitLimits{FirstMin: SidebarMin, FirstMax: SidebarMax, SecondMin: besideSidebar + a.ctx.TitleBar().Get().Right}
+}
+
+// SidebarAt is how wide the sidebar is while it shows: as the user chose, or
+// less in a window without the room. Read it in a binding.
+func (a *App) SidebarAt() float32 {
+	room := a.ctx.Size().Get().Width - 1 - a.SidebarLimits().SecondMin
+	return max(SidebarMin, min(a.SidebarWidth.Get(), room))
+}
+
 // SetTheme takes system, light or dark; SetTermDark keeps terminals dark in
 // a light window.
 func (a *App) SetTheme(t string) {

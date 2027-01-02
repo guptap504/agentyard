@@ -25,7 +25,7 @@ var BackupName = backup.Name
 // carried are the choices of prefs.json that go in a backup. The others are
 // where the user was, on this computer: stay.
 var (
-	carried = []string{"theme", "sidebar", "terminal-dark", "terminal-size", "launcher", "keep-awake", "keep-awake-lid",
+	carried = []string{"theme", "sidebar", "sidebar-width", "terminal-dark", "terminal-size", "launcher", "keep-awake", "keep-awake-lid",
 		"diff-unified", "diff-wrap", "editor-minimap", "editor-wrap", "editor-side"}
 	// joined are kept by agent: what this computer has stays, and the others of
 	// the backup come to it.

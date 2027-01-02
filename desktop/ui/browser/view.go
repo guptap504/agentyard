@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"strings"
 
@@ -63,7 +64,7 @@ func (b *browser) view(agent string) {
 			return
 		}
 		was = on
-		by := app.SidebarWidth + 1
+		by := int(math.Round(float64(ui.Untrack(b.a.SidebarAt)))) + 1
 		if on {
 			by = -by
 		}

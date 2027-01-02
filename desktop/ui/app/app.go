@@ -24,8 +24,14 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// SidebarWidth is the sidebar's, while it shows; a line is beside it.
-const SidebarWidth = 256
+// How wide the sidebar is unless the user changed it, and how narrow and how
+// wide it gets; a line is beside it. What's beside that keeps besideSidebar,
+// which the editor and the browser need for their two parts.
+const (
+	SidebarUsual, SidebarMin, SidebarMax float32 = 256, 224, 480
+
+	besideSidebar = 500
+)
 
 // Options is what an App is made with.
 type Options struct {
@@ -86,12 +92,14 @@ type App struct {
 	TermDark *ui.Signal[bool]    // the terminal stays dark in a light window
 	TermSize *ui.Signal[float32] // every terminal's text size (ZoomTerm)
 	// Term is the terminal on screen, nil on a pane, a page or another view.
-	Term     *ui.Signal[*Term]
-	Sidebar  *ui.Signal[bool]            // the sidebar shows
-	Folded   *ui.Signal[map[string]bool] // the agents whose subagents are folded away there; Fold sets it
-	Awake    *ui.Signal[core.AwakeChanged]
-	Update   *ui.Signal[core.UpdateInfo] // the self-updater, sooner than the snapshot has it
-	Launcher *ui.Signal[LauncherPrefs]
+	Term    *ui.Signal[*Term]
+	Sidebar *ui.Signal[bool] // the sidebar shows
+	// SidebarWidth is the one the user chose; SidebarAt is what it has.
+	SidebarWidth *ui.Signal[float32]
+	Folded       *ui.Signal[map[string]bool] // the agents whose subagents are folded away there; Fold sets it
+	Awake        *ui.Signal[core.AwakeChanged]
+	Update       *ui.Signal[core.UpdateInfo] // the self-updater, sooner than the snapshot has it
+	Launcher     *ui.Signal[LauncherPrefs]
 	// Recording: the settings record the launcher's shortcut, so nothing
 	// may hold it. LauncherError is why it couldn't be taken.
 	Recording     *ui.Signal[bool]
@@ -251,7 +259,7 @@ func New(o Options) *App {
 		Snap: always(c.Now()), Loaded: ui.NewSignal(false), Progress: always[[]progress.Event](nil),
 		View: ui.NewSignal(View{Kind: Home}), agents: always(map[string]Open{}), Task: ui.NewSignal(""),
 		NewResults: func() int { return 0 }, Recent: always(core.Pref[[]string](c, recentPref, nil)), Dark: ui.NewSignal(false), Theme: ui.NewSignal(""), TermDark: ui.NewSignal(false), TermSize: ui.NewSignal(TermSize), Term: ui.NewSignal[*Term](nil), OpenFile: ui.NewSignal[*OpenFile](nil), OpenPage: ui.NewSignal[*OpenPage](nil),
-		Sidebar: ui.NewSignal(true), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
+		Sidebar: ui.NewSignal(true), SidebarWidth: ui.NewSignal(SidebarUsual), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), MoreAgents: ui.NewSignal[*MoreAgents](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
@@ -281,6 +289,7 @@ func (a *App) readPrefs() {
 	a.TermDark.Set(core.Pref(c, "terminal-dark", false))
 	a.TermSize.Set(min(MaxTermSize, max(MinTermSize, core.Pref(c, "terminal-size", TermSize))))
 	a.Sidebar.Set(core.Pref(c, "sidebar", true))
+	a.SidebarWidth.Set(min(SidebarMax, max(SidebarMin, core.Pref(c, "sidebar-width", SidebarUsual))))
 	a.Launcher.Set(core.Pref(c, "launcher", LauncherPrefs{On: true, Keys: "Alt+Shift+Space"}))
 }
 

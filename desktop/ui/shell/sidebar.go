@@ -24,26 +24,62 @@ var (
 	// The sidebar slides out to the left: its clip narrows as it moves by
 	// its width.
 	slide    = &ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond}, Size: true, Pose: true}
-	sideClip = s.Of(s.Direction(s.Horizontal), s.Width(app.SidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip), ui.Animate(slide))
-	sideBox  = s.Of(s.Width(app.SidebarWidth), s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 8, 8, 8), ui.Animate(slide))
+	sideClip = s.Of(s.Direction(s.Horizontal), s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip))
+	sideBox  = s.Of(s.NoShrink(true), s.Height(s.Fill), s.Padding(0, 8, 8, 8))
 	menuItem = s.Of(kit.Row, kit.Wide, s.Height(36), s.NoShrink(true), s.Padding(0, 8), s.Gap(8), s.Radius(8), s.FontSize(14), s.Hover(s.Background(kit.SidebarAccent)))
 	smallAct = s.Of(s.Size(20, 20), s.Radius(6), s.Hover(s.Background(kit.SidebarAccent)))
 )
 
+// slides is a style that depends on the sidebar's width: it moves smoothly as
+// the sidebar shows or hides, and at once as its edge is dragged.
+func (sh *Shell) slides(at func(wide float32) s.Attr) s.Attr {
+	was := ui.Untrack(sh.wide.Get)
+	return s.Dynamic(func() s.Attr {
+		now := sh.wide.Get()
+		if now != was {
+			was = now
+			return at(now)
+		}
+		return s.Of(at(now), ui.Animate(slide))
+	})
+}
+
+// sidebarEdge is where the sidebar's width is changed: its handle is the one
+// between other panes, a ui.Split's. The sidebar slides, so it can't be a pane
+// of one: this one has nothing in its panes, and is there only where its
+// handle is.
+func (sh *Shell) sidebarEdge() {
+	a := sh.a
+	const handle = 8
+	ui.Watch(a.SidebarWidth.Get, func(w, was float32) {
+		if was != 0 && w != was {
+			a.KeepSidebarWidth()
+		}
+	})
+	size := ui.Current().Size()
+	none := func() {}
+	sp := ui.Split(a.SidebarWidth, none, none).Gap(1).Handle(handle).Reset(app.SidebarUsual).Label("Sidebar width")
+	ui.Effect(func() { sp.Limits(a.SidebarLimits()) })
+	sh.edge = sp.Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Right(0), s.Top(0), s.Bottom(0), s.Dynamic(func() s.Attr {
+		left := sh.wide.Get() - (handle-1)/2.0
+		return s.ClipInset(s.Inset{Left: left, Right: size.Get().Width - left - handle})
+	})).Hidden(func() bool { return !a.Sidebar.Get() })
+}
+
 func (sh *Shell) sidebar(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
 	hidden := func() bool { return !a.Sidebar.Get() }
-	sh.side = ui.Row().Style(s.Dynamic(func() s.Attr {
+	sh.side = ui.Row().Style(sideClip, sh.slides(func(wide float32) s.Attr {
 		if hidden() {
-			return s.Of(sideClip, s.Width(0))
+			return s.Width(0)
 		}
-		return sideClip
+		return s.Width(wide)
 	})).AccessHidden(hidden).IgnoreInput(hidden).Children(func() {
-		ui.Column().Role(ui.RoleNavigation).Label("Agents").Style(s.Dynamic(func() s.Attr {
+		ui.Column().Role(ui.RoleNavigation).Label("Agents").Style(sideBox, sh.slides(func(wide float32) s.Attr {
 			if hidden() {
-				return s.Of(sideBox, s.X(-app.SidebarWidth))
+				return s.Of(s.Width(wide), s.X(-wide))
 			}
-			return sideBox
+			return s.Width(wide)
 		})).Children(func() {
 			sh.sidebarTop(bar)
 			kit.Tip(ui.ButtonBase().Label("Home").Style(menuItem, s.Justify(s.Start), s.Margin(0, 0, 4, 0), s.Dynamic(func() s.Attr {

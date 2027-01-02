@@ -1287,7 +1287,11 @@ func TestSidebarSlides(t *testing.T) {
 	r := browse(t)
 	five(r)
 	p := r.Engine.Live()[len(r.Engine.Live())-1]
-	for _, want := range []string{"slide 257", "slide -257"} {
+	for i, want := range []string{"slide 257", "slide -257", "slide 401", "slide -401"} {
+		if i == 2 { // the user has it wider
+			r.App.SidebarWidth.Set(400)
+			r.Settle()
+		}
 		r.App.ToggleSidebar()
 		r.Settle()
 		var got []string

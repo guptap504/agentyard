@@ -34,7 +34,8 @@ type Shell struct {
 	files *files // the project last gone through by name
 	text  *texts // and the one last searched for a text
 	// The window's own parts, for the keyboard (toControls).
-	side, head, toggle ui.Element
+	side, edge, head, toggle ui.Element
+	wide                     *ui.Memo[float32] // the sidebar, while it shows
 }
 
 // tab is one of an agent's tabs that has a view: a window or a pane.
@@ -124,11 +125,13 @@ func (sh *Shell) window() {
 	})
 	bar := c.TitleBar()
 	a.ToControls = sh.toControls
+	sh.wide = ui.NewMemo(a.SidebarAt)
 	sh.sidebarToggle(bar) // the first stop of Tab, and of the keyboard's way out of a terminal (toControls)
 	view := ui.Row()
 	kit.SheetsIn(view)
 	view.Style(kit.Fill, s.Align(s.Stretch)).Children(func() {
 		a.Part("The sidebar", app.RoomSection, func() { sh.sidebar(bar) })
+		sh.sidebarEdge()
 		ui.Column().Style(kit.Grow, s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
 			a.Part("The window's header", app.RoomLine, func() { sh.header(bar) })
 			a.Part("The view", app.RoomFill, sh.main)
@@ -343,7 +346,7 @@ func (sh *Shell) Term() *app.Term {
 func (sh *Shell) toControls() {
 	a := sh.a
 	out := ui.Untrack(func() bool {
-		return sh.side.FocusWithin() || sh.head.FocusWithin() || sh.toggle.Focused()
+		return sh.side.FocusWithin() || sh.edge.FocusWithin() || sh.head.FocusWithin() || sh.toggle.Focused()
 	})
 	switch {
 	case kit.DialogOpen() || ui.Untrack(a.Picking): // it has the keyboard, and Tab
@@ -356,9 +359,9 @@ func (sh *Shell) toControls() {
 
 func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 	a := sh.a
-	at := func() s.Attr {
+	at := func(wide float32) s.Attr {
 		if a.Sidebar.Get() {
-			return s.X(app.SidebarWidth - 36)
+			return s.X(wide - 36)
 		}
 		return s.X(barStart(bar.Get()))
 	}
@@ -368,7 +371,7 @@ func (sh *Shell) sidebarToggle(bar ui.Reader[ui.TitleBar]) {
 			label = "Hide the sidebar"
 		}
 		sh.toggle = kit.IconButton(kit.SM, icon.PanelLeft, label, a.Keys.Label(keys.ToggleSidebar), a.ToggleSidebar).
-			Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Top((barHeight-28)/2), ui.Animate(slide), s.Dynamic(at)).Blur(sh.behind) // made first, drawn over the rest
+			Style(s.Position(s.Absolute), s.ZIndex(1), s.Left(0), s.Top((barHeight-28)/2), sh.slides(at)).Blur(sh.behind) // made first, drawn over the rest
 	})
 }
 

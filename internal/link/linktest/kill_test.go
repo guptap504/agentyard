@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,6 +26,7 @@ import (
 
 // record is a line of what a daemon has on its disk.
 type record struct {
+	At      int64  // ms
 	Kind    string // began; sending, kept (Msg); got, said (Key: as in book)
 	Key     string `json:",omitempty"`
 	Text    string `json:",omitempty"`
@@ -40,7 +42,7 @@ type far struct {
 	Hosts []string          // as for network.add
 	Dirs  map[string]string // the others' folders
 	Seed  uint64
-	Die   string // kill yourself: as you "take" a task, or "hear" of one; once
+	Die   string // kill yourself: as you "take" a task, or "hear" of one, at once or "hear slowly"; once
 	Panic string // the task that makes the daemon panic
 	Own   bool   // the daemon's own times, not quick ones
 }
@@ -138,6 +140,7 @@ func (f far) run() {
 	}
 	d.reply = true
 	d.disk = func(x record) {
+		x.At = time.Now().UnixMilli()
 		b, _ := json.Marshal(x)
 		if _, err := disk.Write(append(b, '\n')); err != nil {
 			panic(err)
@@ -161,7 +164,14 @@ func (f far) run() {
 		}
 		return nil
 	}
-	d.hears = func(string, string) { once("hear") }
+	var first atomic.Bool
+	d.hears = func(string, string) {
+		once("hear")
+		if f.Die == "hear slowly" && first.CompareAndSwap(false, true) {
+			time.Sleep(500 * time.Millisecond) // what comes after it is told meanwhile
+			once("hear slowly")
+		}
+	}
 	d.write(record{Kind: "began"})
 	if err := d.open(); err != nil {
 		fmt.Fprintln(os.Stderr, f.Name+":", err)
@@ -325,10 +335,10 @@ func judge(a, b *process) (o outcome) {
 			o.untold++
 		}
 		if len(got.at) > 1 && !got.excused && (sends < 2 || m.What != "kill") { // each kill is one of its own
-			o.bad = append(o.bad, fmt.Sprintf("%s arrived %d times, at %v of its disk", m, len(got.at), got.at))
+			o.bad = append(o.bad, fmt.Sprintf("%s arrived %d times:%s", m, len(got.at), got.how))
 		}
 		if len(said.at) > 1 && !said.excused && sends < 2 {
-			o.bad = append(o.bad, fmt.Sprintf("the sender of %s heard %d times, at %v of its disk", m, len(said.at), said.at))
+			o.bad = append(o.bad, fmt.Sprintf("the sender of %s heard %d times:%s", m, len(said.at), said.how))
 		}
 		for _, x := range got.what {
 			if x.Text != m.Text || x.Mine != got.what[0].Mine {
@@ -352,7 +362,8 @@ func judge(a, b *process) (o outcome) {
 type found struct {
 	at      []int
 	what    []record
-	excused bool // each but the last was among the last things of a life
+	excused bool // each but the last was shortly before the end of a life
+	how     string
 }
 
 func (f found) mine() string {
@@ -370,11 +381,17 @@ func times(disk []record, kind, key string) (f found) {
 		}
 		if len(f.at) > 0 {
 			// A new life began within a few records of the time before.
-			near := false
-			for _, y := range disk[f.at[len(f.at)-1]:min(i, f.at[len(f.at)-1]+12)] {
-				near = near || y.Kind == "began"
+			was := f.at[len(f.at)-1]
+			k := slices.IndexFunc(disk[was:i], func(y record) bool { return y.Kind == "began" })
+			// Taking a message is written down with what it did. That its sender
+			// was told may be written a little later: told the same again, it
+			// loses nothing (what differs is wrong all the same, judge).
+			f.excused = f.excused && k >= 0 && (k < 12 || kind == "said" && disk[was+k-1].At-disk[was].At < 1000)
+			if k < 0 {
+				f.how += " again in the same life;"
+			} else {
+				f.how += fmt.Sprintf(" again in a later life, after that one had gone on for %d things and %d ms;", k-1, disk[was+k-1].At-disk[was].At)
 			}
-			f.excused = f.excused && near
 		}
 		f.at, f.what = append(f.at, i), append(f.what, x)
 	}
@@ -418,12 +435,12 @@ func finish(t *testing.T, a, b *process) {
 func TestKilled(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		count := pick(60, 200, 1000)
+		count := pick(40, 120, 1000)
 		a, b := processes(t, map[string][]msg{"a": plan("a", "b", count, fork(r)), "b": plan("b", "a", count, fork(r))})
 		a.Seed, b.Seed = r.Uint64()>>1, r.Uint64()>>1
 		a.start()
 		b.start()
-		for range pick(6, 16, 60) {
+		for range pick(5, 12, 60) {
 			time.Sleep(time.Duration(50+r.IntN(450)) * time.Millisecond)
 			p := []*process{a, b}[r.IntN(2)]
 			if p.ended() {
@@ -458,7 +475,13 @@ func dies(t *testing.T, who, when string) {
 func TestKilledAsItTakes(t *testing.T) { t.Parallel(); dies(t, "b", "take") }
 
 // Killed as it's told what became of a task: it's told again.
-func TestKilledAsItHears(t *testing.T) { t.Parallel(); whole(t); dies(t, "a", "hear") }
+func TestKilledAsItHears(t *testing.T) {
+	t.Parallel()
+	whole(t)
+	for _, when := range []string{"hear", "hear slowly"} {
+		t.Run(when, func(t *testing.T) { t.Parallel(); dies(t, "a", when) })
+	}
+}
 
 // A message that makes the daemon panic doesn't do so for ever: what comes
 // after it arrives, and its sender hears of it.

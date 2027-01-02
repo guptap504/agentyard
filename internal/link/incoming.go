@@ -35,15 +35,14 @@ func (m *Manager) kept(s *session, msg *nats.Msg) {
 		return
 	}
 	defer m.busy.Done()
-	p := m.peer(s.peer)
-	if p == nil {
-		s.answer(msg, nil, m.noLonger(s))
-		return
-	}
 	// One at a time: an older session may still be at the one that comes
-	// again now.
-	p.doing.Lock()
-	defer p.doing.Unlock()
+	// again now, and have the host by the name it had before.
+	doing := m.doingFor(s.id)
+	doing.Lock()
+	defer doing.Unlock()
+	if m.peer(s.peer) == nil {
+		return // removed, or renamed: the session ends, and it's sent again on the next one
+	}
 	a, err := m.handle(s, what(msg), msg.Data)
 	s.answer(msg, a, err)
 }

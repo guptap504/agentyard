@@ -521,16 +521,23 @@ func (l diskLocal) Reply(host string, p ReplyParams) error {
 	return l.exec(`INSERT INTO replied (id, n) VALUES (?, 1) ON CONFLICT (id) DO UPDATE SET n = n + 1`, p.TaskID)
 }
 
+// openChildDB opens a daemon's database, which the test reads too: of two that
+// make it at the same moment one may fail, which the daemon never has.
 func openChildDB(dir string) *sql.DB {
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "audit.db"))+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)")
-	if err == nil {
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(filepath.Join(dir, "audit.db"))+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)")
+		if err != nil {
+			panic(err)
+		}
 		db.SetMaxOpenConns(1)
-		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS ran (id TEXT PRIMARY KEY, n INTEGER); CREATE TABLE IF NOT EXISTS replied (id TEXT PRIMARY KEY, n INTEGER); CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY)`)
+		if _, err = db.Exec(`CREATE TABLE IF NOT EXISTS ran (id TEXT PRIMARY KEY, n INTEGER); CREATE TABLE IF NOT EXISTS replied (id TEXT PRIMARY KEY, n INTEGER); CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY)`); err == nil {
+			return db
+		}
+		db.Close()
+		if time.Now().After(end) {
+			panic(err)
+		}
 	}
-	if err != nil {
-		panic(err)
-	}
-	return db
 }
 
 func child(dir string) {

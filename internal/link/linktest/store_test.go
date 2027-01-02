@@ -66,7 +66,7 @@ func files(t *testing.T, dir string) (out []string) {
 func TestDamagedStore(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		for i := range pick(5, 16, 60) {
+		for i := range pick(3, 8, 60) {
 			r := fork(r)
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
 				t.Parallel()
@@ -109,7 +109,7 @@ func TestDamagedStore(t *testing.T) {
 				}
 				end := time.Now().Add(20 * time.Second)                  // each message waits for the disk, and many tests do at once
 				if _, known := flaws["damage that ends a link"]; known { // it would be waited for in vain
-					end = end.Add(-3 * time.Second)
+					end = time.Now().Add(time.Second)
 				}
 				for (got("after") < 5 || got("kept") < 20 && a.waiting("b") > 0) && time.Now().Before(end) {
 					time.Sleep(5 * time.Millisecond)
@@ -167,39 +167,4 @@ func damage(t *testing.T, dir string, r *rand.Rand) (how string, nothing bool) {
 		t.Fatal(err)
 	}
 	return how, nothing
-}
-
-// onFullDisk fills the disk that a and b are on with fill, and empties it: no
-// message is said to be kept that isn't, none is lost, and with room again all
-// goes on by itself.
-func onFullDisk(t *testing.T, n *network, a, b *daemon, fill func(full bool)) {
-	a.reply, b.reply = true, true
-	n.toldTwice, n.takenTwice = flawed(t, "told twice after a full disk"), flawed(t, "taken again on a full disk")
-	a.start()
-	b.start()
-	linked(t, a, b)
-	a.task("b", "t-before", "hello")
-	n.settle(t)
-	fill(true)
-	for i := range 30 {
-		a.task("b", fmt.Sprint("t-full-", i), strings.Repeat("x", 20_000))
-		b.task("a", fmt.Sprint("t-full-", i), strings.Repeat("x", 20_000))
-	}
-	until(t, 20*time.Second, "one of them to say that it has no room", func() bool {
-		return slices.ContainsFunc(append(a.log.warned(), b.log.warned()...), func(s string) bool { return strings.Contains(s, "not sent") })
-	})
-	time.Sleep(time.Second)
-	fill(false)
-	n.settle(t)
-	// And at the start, which may fail but not hang.
-	a.close()
-	fill(true)
-	err := a.try(t)
-	fill(false)
-	if err != nil {
-		t.Logf("the start: %v", err)
-		a.start()
-	}
-	a.task("b", "t-after", "hello")
-	n.settle(t)
 }

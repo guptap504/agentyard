@@ -67,7 +67,8 @@ type outgoing struct {
 	size    int64 // of items
 	flying  int
 	flyingB int64
-	done    map[uint64]time.Time // answered, and still in the queue
+	telling map[string]*item     // by key: answered, and their sender is being told
+	done    map[uint64]time.Time // their sender knows, and they're still in the queue
 	resends int64
 
 	trim chan struct{}
@@ -117,7 +118,7 @@ func (h *itemHeap) Pop() any {
 
 func newOutgoing(b *bus.Bus, host string, window int, log *slog.Logger) *outgoing {
 	o := &outgoing{host: host, window: window, log: log, b: b, q: b.Queue(host), items: map[int]*item{}, byKey: map[string]*item{}, lanes: map[string]*item{},
-		done: map[uint64]time.Time{}, trim: make(chan struct{}, 1), end: make(chan struct{})}
+		telling: map[string]*item{}, done: map[uint64]time.Time{}, trim: make(chan struct{}, 1), end: make(chan struct{})}
 	o.change = sync.NewCond(&o.mu)
 	return o
 }
@@ -212,6 +213,8 @@ func (o *outgoing) load() error {
 		case it != nil && lost[key] != nil:
 			it.seq = k.Seq
 			delete(lost, key)
+		case o.telling[key] != nil:
+			o.telling[key].seq = k.Seq
 		case it != nil || o.loaded:
 			// There twice, answered, or one whose sender was told that it
 			// couldn't be kept.
@@ -417,7 +420,9 @@ func (m *Manager) answered(s *session, msg *nats.Msg) {
 	o.finish(it, a)
 }
 
-// finish lets go of a message that's answered, and then tells its sender.
+// finish lets go of a message that's answered, and tells its sender. It stays
+// on the disk until the sender knows: should the daemon die before, it's sent,
+// and answered, again.
 func (o *outgoing) finish(it *item, a answer) {
 	o.mu.Lock()
 	if o.items[it.n] != it {
@@ -430,8 +435,9 @@ func (o *outgoing) finish(it *item, a answer) {
 		delete(o.lanes, it.lane())
 	}
 	o.size -= int64(it.size)
-	if a.Error == nil || a.Error.Code != codeLost {
-		o.done[it.seq] = time.Now()
+	lost := a.Error != nil && a.Error.Code == codeLost
+	if !lost {
+		o.telling[it.key] = it
 	}
 	for _, x := range it.after {
 		if x.before--; x.before == 0 {
@@ -451,6 +457,14 @@ func (o *outgoing) finish(it *item, a answer) {
 		o.failed(it.method, params, a.Error)
 	} else {
 		o.acked(it.method, params, a.Result)
+	}
+	if !lost {
+		o.mu.Lock()
+		if o.telling[it.key] == it {
+			delete(o.telling, it.key)
+		}
+		o.done[it.seq] = time.Now()
+		o.mu.Unlock()
 	}
 	o.kickTrim()
 }
@@ -504,6 +518,9 @@ func (o *outgoing) drop(after time.Duration) {
 	o.mu.Lock()
 	before := o.seq + 1
 	for _, it := range o.items {
+		before = min(before, it.seq)
+	}
+	for _, it := range o.telling {
 		before = min(before, it.seq)
 	}
 	var also []uint64

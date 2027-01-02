@@ -44,6 +44,13 @@ func quick(o *link.Options) {
 	o.HelloTimeout, o.SyncEvery = 500*time.Millisecond, 50*time.Millisecond
 }
 
+// steady is quick to retry only: what it takes for a dead line is one, also on
+// a busy computer. For a link that's to stay up.
+func steady(o *link.Options) {
+	quick(o)
+	o.Keepalive, o.Misses, o.HelloTimeout = time.Second, 3, 20*time.Second
+}
+
 // quickDead is when a quick link that went silent is given up at the latest,
 // and dead when one with the daemon's own times is.
 const (

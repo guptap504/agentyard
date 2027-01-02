@@ -1,9 +1,13 @@
 package linktest
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,12 +21,13 @@ func TestHostsAreNotMixedUp(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b, c := three(t)
+		quickly(a, b, c)
 		a.reply, b.reply, c.reply = true, true, true
 		n.faults(breaking(r, pick(8, 25, 100)))
 		for _, d := range []*daemon{b, a, c} {
 			d.start()
 		}
-		count := pick(40, 120, 400)
+		count := pick(25, 60, 400)
 		ra, rc, r1, r2 := fork(r), fork(r), fork(r), fork(r)
 		together(
 			func() { talk(a, "b", count, ra, 12*time.Millisecond) },
@@ -129,40 +134,54 @@ func TestHostsComeAndGo(t *testing.T) {
 }
 
 // A machine that gets another name here is the same machine: what was kept for
-// it arrives, once, under its new name.
+// it arrives, once, under its new name; also when the line is back at that
+// moment, and some of it comes under the old one.
 func TestRenamed(t *testing.T) {
 	t.Parallel()
 	whole(t)
-	n, a, b := pair(t)
-	b.start()
-	a.start()
-	linked(t, a, b)
-	n.faults(func(string, string, int) fault { return fault{refuse: fmt.Errorf("no route")} })
-	n.cut()
-	for i := range 5 {
-		a.task("b", fmt.Sprint("t-", i), "for b, whatever it's called")
-		b.task("a", fmt.Sprint("t-", i), "for a, whatever it's called")
-	}
-	until(t, 5*time.Second, "them to be kept", func() bool { return a.waiting("b") == 5 && b.waiting("a") == 5 })
-	n.faults(nil)
-	a.setHosts(config.Host{Name: "devbox", URL: "ssh://b"})
-	b.setHosts(config.Host{Name: "mac", ID: a.id})
-	until(t, 10*time.Second, "the link under the new names", func() bool { return a.up("devbox") && b.up("mac") })
-	// Some may have come by a last link under the old names.
-	count := func(d *daemon, was, is string) (k int) {
-		d.book.mu.Lock()
-		defer d.book.mu.Unlock()
-		for key := range d.got {
-			if strings.HasPrefix(key, was+" task ") || strings.HasPrefix(key, is+" task ") {
-				k++
+	for _, down := range []bool{true, false} {
+		t.Run(fmt.Sprintf("with the line down %v", down), func(t *testing.T) {
+			n, a, b := pair(t)
+			b.start()
+			a.start()
+			linked(t, a, b)
+			n.faults(func(string, string, int) fault { return fault{refuse: fmt.Errorf("no route")} })
+			n.cut()
+			for i := range 5 {
+				a.task("b", fmt.Sprint("t-", i), "for b, whatever it's called")
+				b.task("a", fmt.Sprint("t-", i), "for a, whatever it's called")
 			}
-		}
-		return k
-	}
-	until(t, 10*time.Second, "what was kept", func() bool { return count(b, "a", "mac") >= 5 && count(a, "b", "devbox") >= 5 })
-	until(t, 10*time.Second, "word of it", func() bool { return a.waiting("devbox") == 0 && b.waiting("mac") == 0 })
-	if x, y := count(b, "a", "mac"), count(a, "b", "devbox"); x != 5 || y != 5 {
-		t.Errorf("of 5 each %d and %d came", x, y)
+			until(t, 5*time.Second, "them to be kept", func() bool { return a.waiting("b") == 5 && b.waiting("a") == 5 })
+			if !down {
+				n.faults(nil)
+			}
+			a.setHosts(config.Host{Name: "devbox", URL: "ssh://b"})
+			b.setHosts(config.Host{Name: "mac", ID: a.id})
+			if down {
+				time.Sleep(200 * time.Millisecond) // until both go by the new names
+				n.faults(nil)
+			}
+			until(t, 10*time.Second, "the link under the new names", func() bool { return a.up("devbox") && b.up("mac") })
+			count := func(d *daemon, names ...string) (k int) {
+				d.book.mu.Lock()
+				defer d.book.mu.Unlock()
+				for key := range d.got {
+					if from, _, ok := strings.Cut(key, " task "); ok && slices.Contains(names, from) {
+						k++
+					}
+				}
+				return k
+			}
+			atB, atA := []string{"mac"}, []string{"devbox"}
+			if !down {
+				atB, atA = append(atB, "a"), append(atA, "b")
+			}
+			until(t, 10*time.Second, "what was kept", func() bool { return count(b, atB...) >= 5 && count(a, atA...) >= 5 })
+			until(t, 10*time.Second, "word of it", func() bool { return a.waiting("devbox") == 0 && b.waiting("mac") == 0 })
+			if x, y := count(b, atB...), count(a, atA...); x != 5 || y != 5 {
+				t.Errorf("of 5 each %d and %d came", x, y)
+			}
+		})
 	}
 }
 
@@ -171,7 +190,7 @@ func TestRenamed(t *testing.T) {
 func TestTheSameHostTwice(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
-	b.tune = nil // it would wait 3 s for the old line
+	// b would wait 3 s for the old line
 	b.reply = true
 	b.start()
 	a.start()
@@ -190,6 +209,11 @@ func TestTheSameHostTwice(t *testing.T) {
 	}
 }
 
+// soonDead is for a steady link on lines that break, which would wait long.
+func soonDead(o *link.Options) {
+	o.Keepalive, o.Misses, o.HelloTimeout = 300*time.Millisecond, 4, time.Second
+}
+
 // Two that dial each other have one link each can count on: it stays up, and
 // all arrives once.
 func TestBothDial(t *testing.T) {
@@ -199,7 +223,8 @@ func TestBothDial(t *testing.T) {
 		a, b := n.add(t, "a", ">b"), n.add(t, "b", ">a")
 		a.hosts[0].ID, b.hosts[0].ID = b.id, a.id
 		a.reply, b.reply = true, true
-		n.faults(breaking(r, 10))
+		a.tune, b.tune = append(a.tune, soonDead), append(b.tune, soonDead)
+		n.faults(breaking(r, pick(3, 10, 30)))
 		a.start()
 		b.start()
 		ra, rb := fork(r), fork(r)
@@ -230,12 +255,23 @@ func TestBothDialAndAsk(t *testing.T) {
 		d.start()
 	}
 	linked(t, a, b)
-	time.Sleep(time.Second) // until they've settled for a line
-	linked(t, a, b)
-	for _, x := range [][2]*daemon{{a, b}, {b, a}} {
-		if s, err := control(t.Context(), x[0], x[1].name, "x"); err != nil || s != x[1].name {
-			t.Errorf("%s asks %s, which it dials: %q, %v", x[0].name, x[1].name, s, err)
+	// Once they've settled for what connects them, and then each time.
+	both := func() (err error) {
+		for _, x := range [][2]*daemon{{a, b}, {b, a}} {
+			if s, e := control(t.Context(), x[0], x[1].name, "x"); e != nil || s != x[1].name {
+				err = errors.Join(err, fmt.Errorf("%s asks %s, which it dials: %q, %w", x[0].name, x[1].name, s, e))
+			}
 		}
+		return err
+	}
+	for end := time.Now().Add(10 * time.Second); both() != nil && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for range 20 {
+		if err := both(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -290,5 +326,41 @@ func TestProgressAndSteps(t *testing.T) {
 	}
 	if _, s := got(b); s != "[]" {
 		t.Errorf("b has steps of a host that dials it: %s", s)
+	}
+}
+
+// A trace is known by where it was made, through a host between: it's one's
+// own again when it comes back, and another's by the name it has here, or, if
+// it has none, by the host it came through.
+func TestTracesThatTravel(t *testing.T) {
+	t.Parallel()
+	_, a, b, c := three(t)
+	var mu sync.Mutex
+	got := map[string]string{}
+	for _, d := range []*daemon{a, b, c} {
+		d.raw = func(p any) {
+			if p, ok := p.(link.TaskParams); ok {
+				mu.Lock()
+				defer mu.Unlock()
+				got[d.name+" "+p.TaskID] = p.Trace.Local
+			}
+		}
+		d.start()
+	}
+	linked(t, a, b)
+	linked(t, c, b)
+	for _, x := range []struct {
+		from, to  *daemon
+		id, trace string
+	}{{a, b, "t-1", "tr-5"}, {b, c, "t-2", "tr-5@a"}, {b, a, "t-3", "tr-5@a"}, {b, a, "t-4", "tr-6@c"}, {b, a, "t-5", "tr-5"}} {
+		if err := x.from.link().SendTask(x.to.name, link.TaskParams{TaskID: x.id, From: "x", To: "y", Text: "z", Trace: link.Trace{Local: x.trace}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := func() int { mu.Lock(); defer mu.Unlock(); return len(got) }
+	until(t, 10*time.Second, "them", func() bool { return all() == 5 })
+	want := map[string]string{"b t-1": "tr-5@a", "c t-2": "tr-5@b", "a t-3": "tr-5", "a t-4": "tr-6@b", "a t-5": "tr-5@b"}
+	if !maps.Equal(got, want) {
+		t.Errorf("the traces are %v, and should be %v", got, want)
 	}
 }

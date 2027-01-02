@@ -792,6 +792,17 @@ func TestControlOnlyFromTheDialer(t *testing.T) {
 	if _, err := p.b.Control(context.Background(), "a", ControlParams{Method: "open"}); err == nil || !strings.Contains(err.Error(), "dialled in") {
 		t.Errorf("b → a control: %v", err)
 	}
+	// Who's asked sees to it too, for one that asks all the same.
+	for _, x := range []struct {
+		from *Manager
+		to   string
+		what string
+	}{{p.b, "a", methodControl}, {p.b, "a", methodForwards}, {p.a, "b", methodLogin}, {p.a, "b", methodBrowse}} {
+		_, err := x.from.current(x.from.peer(x.to)).call(t.Context(), x.what, map[string]any{})
+		if we, ok := errors.AsType[*wire.Error](err); !ok || we.Code != CodeRefused {
+			t.Errorf("%s of %s, by the wrong one: %v", x.what, x.to, err)
+		}
+	}
 }
 
 func TestProgressAndKill(t *testing.T) {

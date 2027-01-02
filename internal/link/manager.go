@@ -147,6 +147,11 @@ type Manager struct {
 	busy  sync.WaitGroup // what's at Local
 	peers map[string]*peer
 	ids   map[string]string // host name → host id, as last seen
+	// doing is held for a host id while one of its kept messages is at Local.
+	doing map[string]*sync.Mutex
+	// leaving are the queues, by host name, of hosts just removed from
+	// mesh.yaml, each closed once nothing is done with it any more.
+	leaving map[string]chan struct{}
 	// strangers are the connections that haven't said hello.
 	strangers map[io.Closer]bool
 }
@@ -177,8 +182,6 @@ type peer struct {
 	telling sync.Mutex // told
 	told    bool       // Local knows the link as up
 
-	doing sync.Mutex // one of its kept messages is at Local
-
 	cards      sync.Mutex // one change at a time goes out, and these are as last sent on sentOn
 	sentOn     *session
 	sent       map[string]string
@@ -206,7 +209,7 @@ func New(o Options) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("link: %w", err)
 	}
-	return &Manager{o: o, hostID: id, nc: nc, peers: map[string]*peer{}, ids: ids, strangers: map[io.Closer]bool{}, cardsKick: make(chan struct{}, 1)}, nil
+	return &Manager{o: o, hostID: id, nc: nc, peers: map[string]*peer{}, ids: ids, doing: map[string]*sync.Mutex{}, leaving: map[string]chan struct{}{}, strangers: map[io.Closer]bool{}, cardsKick: make(chan struct{}, 1)}, nil
 }
 
 // HostID is this home's host id.
@@ -323,8 +326,10 @@ func (m *Manager) sync(ctx context.Context) {
 			p.stop = nil
 		}
 		if !ok {
-			s := p.cur
+			s, gone := p.cur, make(chan struct{})
+			m.leaving[name] = gone
 			go func() {
+				defer close(gone)
 				if s != nil && m.weDial(p, s) { // what it has of our logins goes with it
 					s.tellForwards(func() bool { return false })
 				}
@@ -375,6 +380,15 @@ func (m *Manager) Retry() {
 	}
 }
 
+func (m *Manager) doingFor(id string) *sync.Mutex {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.doing[id] == nil {
+		m.doing[id] = &sync.Mutex{}
+	}
+	return m.doing[id]
+}
+
 func (m *Manager) peer(name string) *peer {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -398,17 +412,35 @@ func (m *Manager) live(p *peer) *session {
 // that the host dialled is dialled once as well (hello.Linked).
 func (m *Manager) dialLoop(ctx context.Context, p *peer) {
 	attempt := 0
-	var shown *session
+	var shown *session // the last one on which it was seen to
+	shows := 0
 	for {
 		if s := m.current(p); s != nil && s != shown && !m.weDial(p, s) {
-			shown = s
-			_, _ = m.dialOnce(ctx, p)
-			continue
-		}
-		if s := m.live(p); s != nil {
+			// The host may not have taken the link for up yet, and then says to
+			// dial again. One that can't be dialled isn't tried for ever.
+			_, err := m.dialOnce(ctx, p)
+			if shows++; err == nil || errors.Is(err, errLinked) || shows >= maxShows {
+				shown, shows = s, 0
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return
+			case <-s.ctx.Done():
+			case <-time.After(backoff(shows, m.o.BackoffBase, m.o.BackoffMax)):
+			}
+			continue
+		}
+		if s := m.live(p); s != nil {
+			ready := s.ready // it's about to be up: then it's seen to, above
+			if m.current(p) == s {
+				ready = nil
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ready:
+				continue
 			case <-s.ctx.Done():
 			}
 			m.ended(p, s)
@@ -442,6 +474,10 @@ func (m *Manager) dialLoop(ctx context.Context, p *peer) {
 		}
 	}
 }
+
+// maxShows is how often a host that dialled us is dialled while that link is
+// up.
+const maxShows = 5
 
 func (m *Manager) setErr(p *peer, err error) {
 	m.mu.Lock()
@@ -511,11 +547,11 @@ func (m *Manager) register(p *peer, s *session) error {
 			_ = m.o.Store.pinHost(p.name, s.id)
 		}
 		m.settle(p)
-		m.adopt(p, s)
 		if m.weDial(p, s) {
 			s.tellForwards(func() bool { return m.o.Local.Forwards(p.name) })
 		}
 		m.sendCards(p)
+		m.adopt(p, s)
 	}()
 	return nil
 }
@@ -526,9 +562,13 @@ func (m *Manager) adopt(p *peer, s *session) {
 	for _, name := range m.o.Bus.Queues() {
 		m.mu.Lock()
 		was := m.ids[name] == s.id && m.peers[name] == nil && !m.over
+		gone := m.leaving[name]
 		m.mu.Unlock()
 		if !was {
 			continue
+		}
+		if gone != nil {
+			<-gone // what's answered is off it then
 		}
 		q := m.o.Bus.Queue(name)
 		list, err := q.List()

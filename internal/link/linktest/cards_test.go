@@ -117,6 +117,7 @@ func TestCards(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
 		n, a, b, c := three(t)
+		quickly(a, b, c)
 		shelves := map[*daemon]*shelf{}
 		for _, d := range []*daemon{a, b, c} {
 			s := &shelf{}
@@ -191,4 +192,35 @@ func TestCardsListedSlowly(t *testing.T) {
 	b.link().CardsChanged()
 	time.Sleep(500 * time.Millisecond)
 	n.shared(t, a, b, s)
+}
+
+// A card changes while the line is full, so that what isn't kept is dropped:
+// the other side has it once there's room, without another change.
+func TestCardsWhenTheLineIsFull(t *testing.T) {
+	t.Parallel()
+	whole(t)
+	n, a, b := pair(t)
+	s := &shelf{cards: map[string]map[string]int{"a": {"web": 1, "api": 1}}}
+	b.shares = s.show
+	b.start()
+	a.start()
+	linked(t, a, b)
+	n.shared(t, a, b, s)
+	n.each("", "", func(l *line) { l.hold(true) })
+	sent := 0
+	for sent < 50_000 && b.link().SendProgress("a", link.ProgressParams{TaskID: "t-1", Message: strings.Repeat("x", 1000)}) {
+		sent++
+	}
+	s.mu.Lock()
+	s.cards["a"]["web"] = 2
+	s.mu.Unlock()
+	b.link().CardsChanged()
+	time.Sleep(200 * time.Millisecond)
+	n.each("", "", func(l *line) { l.hold(false) })
+	time.Sleep(500 * time.Millisecond)
+	b.link().CardsChanged() // as the daemon says every few seconds
+	n.shared(t, a, b, s)
+	if sent == 50_000 {
+		t.Log("the line never filled")
+	}
 }

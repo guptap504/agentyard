@@ -143,7 +143,7 @@ func TestReceiverThatHangs(t *testing.T) {
 	a.post(msg{"a", "b", "cancel", "t-1", "too long"})
 	a.task("b", "t-2", "and another")
 	<-entered
-	time.Sleep(3 * quickDead)
+	time.Sleep(time.Duration(pick(1, 5, 5)) * time.Second)
 	if k := a.downs("b", at) + b.downs("a", at); k > 0 {
 		t.Errorf("the link went down %d times while b was at it", k)
 	}

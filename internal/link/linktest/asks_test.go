@@ -140,6 +140,7 @@ func TestWhoMayAsk(t *testing.T) {
 func TestAskedInVain(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
+	quickly(a, b)
 	gate := make(chan struct{})
 	var in, out atomic.Int64
 	hang := func(ctx context.Context, what string) (any, error) {

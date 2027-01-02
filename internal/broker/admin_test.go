@@ -112,7 +112,7 @@ func TestOrchestratorOfNoProjects(t *testing.T) {
 			t.Errorf("its brief lacks %q:\n%s", want, res.Stdout)
 		}
 	}
-	if strings.Contains(res.Stdout, "no one to delegate to") {
+	if strings.Contains(res.Stdout, "You have no peers") {
 		t.Errorf("its brief says it's no use:\n%s", res.Stdout)
 	}
 	if s := fmt.Sprint(h.mustCall("lead", wire.MethodStatus, nil)); !strings.Contains(s, "frontend") || !strings.Contains(s, "infra") {

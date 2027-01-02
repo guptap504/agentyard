@@ -40,6 +40,8 @@ func shape(at string, t reflect.Type, param bool, out *[]string) {
 			}
 			shape(p, f.Type, param, out)
 		}
+	case reflect.Pointer: // one that may be left out
+		shape(at, t.Elem(), param, out)
 	case reflect.Slice:
 		shape(at+"[]", t.Elem(), param, out)
 	case reflect.String, reflect.Bool:

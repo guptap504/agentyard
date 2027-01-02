@@ -149,6 +149,12 @@ type Agent struct {
 	Queued  int      `json:"queued,omitempty"`
 	// Awaits: it's waiting for this many of its subagents.
 	Awaits int `json:"awaits,omitempty"`
+	// Silent: it's at work, and has said nothing since then for so long that
+	// it may be stuck.
+	Silent *Silent `json:"silent,omitempty"`
+	// Reserved are the files it's changing, which the others in its folder
+	// leave alone.
+	Reserved []Reserved `json:"reserved,omitempty"`
 	// Instances is how many tasks a subagent works on at once, if more than one,
 	// and Working how many it does. Each further one that runs is an agent of
 	// its own, whose InstanceOf is the subagent: tasks are sent to that.
@@ -156,6 +162,20 @@ type Agent struct {
 	Working    int      `json:"instances_working,omitempty"`
 	InstanceOf string   `json:"instance_of,omitempty"`
 	Peers      []string `json:"peers,omitempty"` // whom it may send tasks to
+}
+
+// Silent is since when an agent has said nothing, and the tool it was in then,
+// if that's known.
+type Silent struct {
+	Since time.Time `json:"since"`
+	Tool  string    `json:"tool,omitempty"`
+}
+
+// Reserved is a file or folder: a path in the agent's folder, or a full one.
+type Reserved struct {
+	Path  string    `json:"path"`
+	Why   string    `json:"why,omitempty"`
+	Since time.Time `json:"since"`
 }
 
 // Machine is another computer linked to the one connected to.

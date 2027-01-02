@@ -136,6 +136,12 @@ func (c *clientBackend) read(ctx context.Context) (clientapi.State, error) {
 		if k.Inbox != nil {
 			a.Queued = k.Inbox.Total()
 		}
+		if k.Silent != nil {
+			a.Silent = &clientapi.Silent{Since: k.Silent.Since, Tool: k.Silent.Tool}
+		}
+		for _, r := range k.Reserved {
+			a.Reserved = append(a.Reserved, clientapi.Reserved{Path: r.Path, Why: r.Why, Since: r.Since})
+		}
 		out.Agents = append(out.Agents, a)
 	}
 	for _, t := range s.Tasks {

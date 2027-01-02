@@ -104,9 +104,12 @@ func (o orchAdmin) Inspect(ctx context.Context, agent string) (any, error) {
 		wg.Go(func() { tab, tabErr = o.ReadTab(ctx, wire.TabParams{Agent: agent, Lines: 20}) })
 		wg.Go(func() { st, portErr = o.b.TabState(ctx, agent) })
 	}
-	wg.Go(func() { out.Activity, logErr = o.activity(ctx, []string{agent}, 10) })
+	wg.Go(func() { out.Activity, logErr = o.activity(ctx, []string{agent}, 10, "port_opened", "port_closed") })
 	wg.Wait()
-	out.Terminal, out.Tabs, out.Ports = tab.Lines, tab.Tabs, st.Ports
+	out.Terminal, out.Tabs = tab.Lines, tab.Tabs
+	// Those of the other windows in its session are theirs: a test run there
+	// may open dozens.
+	out.Ports = slices.DeleteFunc(slices.Clone(st.Ports), func(p wire.Port) bool { return p.Other })
 	for _, m := range []struct {
 		what string
 		err  error
@@ -162,7 +165,7 @@ func (o orchAdmin) Activity(ctx context.Context, agents []string, limit int) (an
 	return map[string]any{"activity": a}, err
 }
 
-func (o orchAdmin) activity(ctx context.Context, agents []string, limit int) ([]activityAt, error) {
+func (o orchAdmin) activity(ctx context.Context, agents []string, limit int, without ...string) ([]activityAt, error) {
 	of := 0 // every entry, to find limit of the agents'
 	if agents == nil {
 		of = limit
@@ -171,6 +174,9 @@ func (o orchAdmin) activity(ctx context.Context, agents []string, limit int) ([]
 	out := []activityAt{}
 	for _, l := range slices.Backward(lines) {
 		if agents != nil && !slices.Contains(agents, l.Agent) && !slices.Contains(agents, config.FirstOf(l.Agent)) {
+			continue
+		}
+		if slices.Contains(without, l.Kind) {
 			continue
 		}
 		if out = append(out, activityAt{At: l.At, Agent: l.Who, Task: l.Task, What: cut(l.What, 300)}); len(out) == limit {

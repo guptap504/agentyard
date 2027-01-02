@@ -426,6 +426,7 @@
         margin-top: 44px;
         padding: 22px;
       }
+      #tech h2,
       #tech .lead {
         text-wrap: balance;
       }
@@ -498,6 +499,9 @@
       .arch .t-ok {
         font-size: 11.5px;
         fill: var(--ok);
+      }
+      .arch .t-key {
+        fill: var(--text-soft);
       }
       .arch .m-task {
         fill: #ffc062;
@@ -950,6 +954,18 @@
         .arch .tall {
           display: block;
         }
+        .arch .t-tag {
+          font-size: 12px;
+        }
+        .arch .t-dim,
+        .arch .t-key {
+          font-size: 13px;
+        }
+      }
+      @media (max-width: 400px) {
+        .arch {
+          margin-inline: -14px;
+        }
       }
       @media (max-width: 900px) {
         .features,
@@ -981,7 +997,7 @@
           min-width: 620px;
         }
         .arch {
-          padding: 8px;
+          padding: 6px;
         }
         .arch svg {
           min-width: 0;
@@ -1385,7 +1401,7 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
               <rect class="m-real" x="872" y="58" width="12" height="12" rx="3" /><text x="894" y="68" class="t-dim">your login</text>
             </svg>
             <!-- the same, upright, for narrow screens -->
-            <svg class="tall" viewBox="0 0 360 892" role="img" aria-labelledby="arch-title-tall">
+            <svg class="tall" viewBox="0 0 360 922" role="img" aria-labelledby="arch-title-tall">
               <title id="arch-title-tall">
                 How agentyard is built. On your computer, the app (MyGo, Ghostty's terminal, Chromium) talks to agentyard, one Go program with SQLite. Rex keeps the agents' terminals. Each agent is in its own box: Claude Code in a microVM, Codex in a dev container, and on another machine OpenCode in gVisor. A task goes from the first agent through agentyard, over NATS inside ssh, to the agent on the other machine, and its reply comes back. Requests to the models leave a box with a placeholder, and a login proxy outside the box adds your login.
               </title>
@@ -1426,21 +1442,21 @@ frontend  project  <span class="ok">idle</span>   local  claude   0      backend
               <rect class="box" x="18" y="270" width="134" height="138" rx="16" />
               <rect class="inner" x="26" y="278" width="118" height="122" rx="10" />
               <use href="#agent" transform="translate(85 318) scale(.8)" />
-              <text x="85" y="354" class="t-name" text-anchor="middle">web</text><text x="85" y="370" class="t-dim" text-anchor="middle">Claude Code</text><rect x="44.55" y="377" width="80.9" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="51.55" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg><text x="70.55" y="392" class="t-tag">microVM</text>
+              <text x="85" y="354" class="t-name" text-anchor="middle">web</text><text x="85" y="370" class="t-dim" text-anchor="middle">Claude Code</text><rect x="42.45" y="377" width="85.1" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="49.45" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-vm" /></svg><text x="68.45" y="392" class="t-tag">microVM</text>
               <rect class="box" x="164" y="270" width="134" height="138" rx="16" />
               <rect class="inner" x="172" y="278" width="118" height="122" rx="10" />
               <use href="#agent" transform="translate(231 318) scale(.8)" />
-              <text x="231" y="354" class="t-name" text-anchor="middle">api</text><text x="231" y="370" class="t-dim" text-anchor="middle">Codex</text><rect x="183.85" y="377" width="94.3" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="190.85" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-container" /></svg><text x="209.85" y="392" class="t-tag">container</text>
+              <text x="231" y="354" class="t-name" text-anchor="middle">api</text><text x="231" y="370" class="t-dim" text-anchor="middle">Codex</text><rect x="181.15" y="377" width="99.7" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="188.15" y="381" width="14" height="14" color="#aeb2ba"><use href="#i-container" /></svg><text x="207.15" y="392" class="t-tag">container</text>
               <rect class="box" x="18" y="740" width="280" height="102" rx="16" />
               <rect class="inner" x="26" y="748" width="264" height="86" rx="10" />
-              <use href="#agent" transform="translate(70 800) scale(.9)" /><text x="116" y="776" class="t-name">trainer</text><text x="116" y="793" class="t-dim">OpenCode</text><rect x="116" y="802" width="74.2" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="123" y="806" width="14" height="14" color="#aeb2ba"><use href="#i-gvisor" /></svg><text x="142" y="817" class="t-tag">gVisor</text>
+              <use href="#agent" transform="translate(70 800) scale(.9)" /><text x="116" y="776" class="t-name">trainer</text><text x="116" y="793" class="t-dim">OpenCode</text><rect x="116" y="802" width="77.8" height="22" rx="7" fill="#181b21" stroke="rgba(232,230,225,0.18)" /><svg x="123" y="806" width="14" height="14" color="#aeb2ba"><use href="#i-gvisor" /></svg><text x="142" y="817" class="t-tag">gVisor</text>
               <rect class="bar" x="18" y="428" width="280" height="34" rx="10" /><rect class="swap-now" x="18" y="428" width="280" height="34" rx="10" style="animation-delay: 2.4s" />
               <svg x="30" y="437" width="16" height="16" color="#7ee2a8"><use href="#i-cred" /></svg><text x="53" y="450" class="t-name">Login proxy</text><text x="287" y="450" class="t-tag" text-anchor="end">adds your login</text>
               <rect class="bar" x="18" y="512" width="280" height="36" rx="12" /><text x="158" y="535" class="t-head" text-anchor="middle">The models</text>
-              <rect class="m-task" x="8" y="874" width="11" height="11" rx="3" /><text x="25" y="884" class="t-tag">task</text>
-              <rect class="m-reply" x="76" y="874" width="11" height="11" rx="3" /><text x="93" y="884" class="t-tag">reply</text>
-              <rect class="m-held" x="150" y="874" width="11" height="11" rx="3" /><text x="167" y="884" class="t-tag">placeholder</text>
-              <rect class="m-real" x="262" y="874" width="11" height="11" rx="3" /><text x="279" y="884" class="t-tag">your login</text>
+              <rect class="m-task" x="18" y="874" width="13" height="13" rx="3" /><text x="41" y="885" class="t-key">a task</text>
+              <rect class="m-reply" x="18" y="900" width="13" height="13" rx="3" /><text x="41" y="911" class="t-key">its reply</text>
+              <rect class="m-held" x="158" y="874" width="13" height="13" rx="3" /><text x="181" y="885" class="t-key">a placeholder</text>
+              <rect class="m-real" x="158" y="900" width="13" height="13" rx="3" /><text x="181" y="911" class="t-key">your login</text>
             </svg>
           </figure>
         </div>

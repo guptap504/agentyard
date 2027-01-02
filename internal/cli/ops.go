@@ -524,7 +524,7 @@ func runReset(ctx context.Context, args []string, env Env) error {
 func wipeState(dir string) error {
 	root, rel := spec.StateRoot(dir)
 	if rel == "." {
-		return os.RemoveAll(dir)
+		return disk.Gone(func() error { return os.RemoveAll(dir) })
 	}
 	r, err := os.OpenRoot(root)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -533,7 +533,7 @@ func wipeState(dir string) error {
 		return err
 	}
 	defer r.Close()
-	return r.RemoveAll(rel)
+	return disk.Gone(func() error { return r.RemoveAll(rel) })
 }
 
 // gvisorCLI is the gVisor driver for commands that run without the

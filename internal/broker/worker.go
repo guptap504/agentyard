@@ -892,7 +892,7 @@ func removeUnder(dir, home string) error {
 	if !underDir(dir, home) {
 		return fmt.Errorf("refusing to remove %s: it isn't under %s", dir, home)
 	}
-	return os.RemoveAll(dir)
+	return disk.Gone(func() error { return os.RemoveAll(dir) })
 }
 
 func errString(err error) string {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/rexhome"
 	"github.com/guptap504/agentyard/internal/setup"
@@ -388,18 +389,10 @@ func purgeHome(env Env) error {
 		}
 		return fmt.Errorf("not removing %s: it has none of an agentyard home's files", dir)
 	}
-	// A program that has just exited may still hold a file for a moment
-	// on Windows (sharing violations), so a failure is tried again.
-	for range purgeTries - 1 {
-		if err := os.RemoveAll(dir); err == nil {
-			return nil
-		}
-		time.Sleep(purgeRetry)
-	}
-	return os.RemoveAll(dir)
+	return disk.Gone(func() error { return os.RemoveAll(dir) })
 }
 
-// purgeTries and purgeRetry bound purgeHome's tries: about 5 s in all.
+// purgeTries and purgeRetry bound removeTree's tries: about 5 s in all.
 var (
 	purgeTries = 20
 	purgeRetry = 250 * time.Millisecond

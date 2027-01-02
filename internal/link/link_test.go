@@ -12,6 +12,7 @@ import (
 	"math/rand/v2"
 	"net"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -902,8 +903,9 @@ func TestStdio(t *testing.T) {
 		if code != 0 || out2.String() != "\necho:hello" {
 			t.Errorf("pump: exit %d, %q", code, out2.String())
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pump didn't end when the daemon closed")
+	case <-time.After(30 * time.Second): // it was seen on GitHub's Windows, twice
+		b := make([]byte, 1<<20)
+		t.Fatalf("the pump didn't end when the daemon closed; it wrote %q\n%s", out2.String(), b[:runtime.Stack(b, true)])
 	}
 	pw.Close()
 

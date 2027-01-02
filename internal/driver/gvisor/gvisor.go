@@ -89,6 +89,7 @@ func (c *CLI) runsc(ctx context.Context, name string, args ...string) ([]byte, e
 
 func run(ctx context.Context, argv []string, stdin io.Reader, line func(string)) ([]byte, error) {
 	cmd := sys.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = 10 * time.Second // what it started may outlive it, and hold its output
 	cmd.Stdin = stdin
 	var out, errb bytes.Buffer
 	// Pipes, never files: the sentry writes at its own offset (P16).

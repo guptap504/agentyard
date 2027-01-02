@@ -597,6 +597,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	}
 	if exists {
 		b.closeDead(ctx, rex, session, p.Rex.Window, "")
+		b.closeLeft(ctx, a, rex, session, p.Rex.Window)
 	}
 	// Starting from here: on a warm VM the harness's SessionStart (with
 	// its tty) can arrive before the launch command returns.
@@ -657,6 +658,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	}
 	done()
 	if err != nil {
+		b.closeLeftSoon(a)
 		return
 	}
 	rdetail := map[string]any{"session": p.Rex.Session, "session_id": blk.SessionID, "window": p.Rex.Window, "block": blk.ID, "new_session": !exists}

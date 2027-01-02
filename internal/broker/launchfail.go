@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
@@ -424,4 +425,60 @@ func (b *Broker) closeDead(ctx context.Context, rex driver.Rex, session, window,
 			_ = rex.CloseBlock(ctx, session, w.Blocks[0])
 		}
 	}
+}
+
+// closeLeft closes the windows named window in which a's harness runs and
+// nobody knows of it: Rex made one after its answer had been given up
+// (launchWithin), or the daemon that asked for it was killed just then. The
+// next start would run the harness a second time beside it, in one
+// conversation. A tab that a person named so stays. Called without the lock,
+// while a has no window and isn't getting one.
+func (b *Broker) closeLeft(ctx context.Context, a *agent, rex driver.Rex, session, window string) {
+	wins, err := rex.Layout(ctx, session)
+	if err != nil {
+		return
+	}
+	for _, w := range wins {
+		if w.Label != window || len(w.Blocks) != 1 {
+			continue
+		}
+		blk := w.Blocks[0]
+		b.mu.Lock()
+		known := b.byBlock[blk] != nil || a.deadLaunch.ID == blk || slices.ContainsFunc(b.crew(a), func(o *agent) bool {
+			return o.tabs[blk] != "" || o.opened[blk] != "" || o.tabCmd[blk] != ""
+		})
+		b.mu.Unlock()
+		if known {
+			continue
+		}
+		if p, err := rex.Process(ctx, session, blk); err != nil || !p.Started || p.Shell || p.Exited {
+			continue
+		}
+		detail := map[string]any{"session": session, "block": blk}
+		if err := rex.CloseBlock(ctx, session, blk); err != nil {
+			detail["error"] = err.Error()
+		}
+		b.mu.Lock()
+		b.audit(audit.Entry{Kind: "left_window_closed", Agent: a.addr, Detail: detail})
+		b.mu.Unlock()
+	}
+}
+
+// closeLeftSoon is closeLeft for a launch that failed, whose window may be
+// there, or may yet come.
+func (b *Broker) closeLeftSoon(a *agent) {
+	look := func() {
+		b.mu.Lock()
+		if b.closed || a.spawning || a.block.ID != "" || a.spec == nil || a.spec.RexInVM() {
+			b.mu.Unlock()
+			return
+		}
+		rex, label, window := b.rexOf(a), a.spec.RexSession(), a.spec.RexWindow()
+		b.mu.Unlock()
+		if session, ok, err := rex.FindSession(b.ctx, label); err == nil && ok {
+			b.closeLeft(b.ctx, a, rex, session, window)
+		}
+	}
+	b.clk.AfterFunc(0, look)
+	b.clk.AfterFunc(launchWithin, look)
 }

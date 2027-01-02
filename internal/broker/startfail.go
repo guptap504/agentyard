@@ -132,9 +132,12 @@ func classify(step string, err error) (permanent bool, reason state.Reason) {
 		return true, state.ReasonNoFolder
 	}
 	msg := strings.ToLower(err.Error())
-	transient := ofNetwork(err)
+	transient := false
 	for _, m := range transientMarks {
 		transient = transient || strings.Contains(msg, m)
+	}
+	if ofNetwork(err) {
+		return false, "" // at whatever step
 	}
 	switch step {
 	case progress.StepSpec, progress.StepWorkspace:

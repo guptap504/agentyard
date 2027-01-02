@@ -77,15 +77,18 @@ func (w *startWatch) stop() { w.over.Store(true) }
 // watchStart watches the start that rep reports, which cancel ends.
 func (b *Broker) watchStart(rep *progress.Reporter, cancel context.CancelCauseFunc) *startWatch {
 	w := &startWatch{}
-	moved, at := rep.Moved(), b.clk.Now()
+	moved, last, quiet := rep.Moved(), b.clk.Now(), time.Duration(0)
 	var look func()
 	look = func() {
 		if w.over.Load() {
 			return
 		}
 		now := b.clk.Now()
+		// Not all the time since the last look: a computer that slept wasn't
+		// waiting for it.
+		quiet, last = quiet+min(now.Sub(last), 2*watchEvery), now
 		if n := rep.Moved(); n != moved {
-			moved, at = n, now
+			moved, quiet = n, 0
 		}
 		step, limit := rep.Current(), quietStart
 		switch {
@@ -94,7 +97,7 @@ func (b *Broker) watchStart(rep *progress.Reporter, cancel context.CancelCauseFu
 		case strings.HasPrefix(step, progress.StepTemplate):
 			limit = quietBuild
 		}
-		if quiet := now.Sub(at); quiet >= limit {
+		if quiet >= limit {
 			cancel(&hungError{step, quiet})
 			return
 		}

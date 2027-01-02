@@ -631,6 +631,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		a.spawnPrint = ""
 		if rec.Starting && !rec.StoppedByUser && a.worker == nil {
 			a.cutShort = true
+			b.closeLeftSoon(a)
 			b.note(a.addr, progress.OpRecover, progress.StepRecover, cutShort, nil)
 		}
 	}

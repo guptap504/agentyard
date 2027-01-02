@@ -166,7 +166,16 @@ func (b *Broker) finishStop(addr, vm, session string) error {
 		}
 		b.mu.Lock()
 		with = addrs(b.crewUp(a))
+		// Started again since it stopped: the sandbox is that start's now.
+		// (It was stopped under it, and the agent was up with none.)
+		again := b.agents[addr] == a && (a.block.ID != "" || a.spawnCancel != nil)
+		if again {
+			b.audit(audit.Entry{Kind: "stop_overtaken", Agent: addr, Detail: map[string]any{"vm": vm}})
+		}
 		b.mu.Unlock()
+		if again {
+			return nil
+		}
 	}
 	if !host && with == "" { // an unisolated agent has no VM to stop
 		ran, err = b.stopVM(a.spec, vm)
@@ -281,6 +290,7 @@ func (b *Broker) dropEmptySession(addr, session string, errs *[]error, parts *[]
 		return false
 	}
 	b.closeDead(b.ctx, rex, session, window, keep)
+	b.closeLeft(b.ctx, a, rex, session, window)
 	n, werr := rex.Windows(b.ctx, session)
 	switch {
 	case errors.Is(werr, driver.ErrNoBlock): // gone already

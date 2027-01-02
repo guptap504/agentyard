@@ -17,7 +17,6 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	"github.com/guptap504/agentyard/internal/harness"
-	"github.com/guptap504/agentyard/internal/harness/plugins"
 )
 
 const (
@@ -163,21 +162,18 @@ func (v *view) table(here func() []core.CodingAgent) {
 // list is all there are that filter leaves (nil: those the user hasn't), each
 // that they haven't with a button that calls add.
 func (v *view) list(there func() []entry, filter *ui.Signal[string], add func(core.SharedAgent)) {
-	from := func() string { return cmp.Or(v.shared.Value.Get().From, plugins.Repo) }
-	what := func() string { return "Coding agents people share, in " + strings.TrimPrefix(from(), "https://") + "." }
+	what := func() string {
+		return "Coding agents people share, from " + shelf.From(v.repos.All(), v.repos.Fixed()) + "."
+	}
 	buttons := func() {
 		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", v.pick).Disabled(v.do.Busy).Tooltip("A .lua file, with what's beside it in a folder of its name")
 		kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for new ones", v.shared.Busy, func() {
 			v.now.Store(true)
 			v.shared.Reload()
 		})
-		kit.IconButton(kit.SM, icon.ExternalLink, "Where they're shared", "", func() {
-			if at := ui.Untrack(from); strings.HasPrefix(at, "https://") {
-				v.a.OpenLink(at)
-			} else {
-				v.a.Act("Showing the coding agents", func() error { return v.a.Sys.Reveal(at) })
-			}
-		})
+		if filter != nil {
+			v.repos.Button()
+		}
 	}
 	if filter != nil {
 		shelf.Tools("Available", what, filter, shelf.Available, buttons)
@@ -203,6 +199,9 @@ func (v *view) list(there func() []entry, filter *ui.Signal[string], add func(co
 		shelf.Row("The coding agent", x.Title, first, func() { ui.Text(kit.Visible(x.About)).Style(kit.Small) }, func() {
 			if e.In != "" {
 				kit.Badge(kit.Neutral, e.In)
+			}
+			if x.From != "" {
+				kit.Badge(kit.Neutral, shelf.Called(x.From))
 			}
 		}, func() {
 			switch {

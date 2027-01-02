@@ -95,7 +95,8 @@ func register(recs map[string]*record, have map[string]bool) {
 // agentyard's own. So does one that's older than agentyard's own, unless the
 // user chose it.
 func (r *record) take(t Tool) {
-	if r.InUse.Version != "" && !r.Kept && harness.Older(r.InUse.Version, t.BuiltIn.Version) {
+	defer func() { plugins.Came(t.Of, r.InUse.From) }()
+	if r.InUse.Version != "" && r.InUse.From == "" && !r.Kept && harness.Older(r.InUse.Version, t.BuiltIn.Version) {
 		r.remember(r.InUse)
 		r.InUse = harness.Release{}
 	}
@@ -107,7 +108,7 @@ func (r *record) take(t Tool) {
 		try := slices.Clone(r.Worked)
 		slices.Reverse(try)
 		for _, v := range append(try, r.choices(t)...) {
-			if rel, ok := r.passed(t, v); ok && v != use && !harness.Older(v, t.BuiltIn.Version) && t.take(v) == nil {
+			if rel, ok := r.passed(t, v); ok && v != use && (rel.From != "" || !harness.Older(v, t.BuiltIn.Version)) && t.take(v) == nil {
 				r.InUse = rel
 				return
 			}
@@ -197,9 +198,10 @@ func (m *Manager) both(ctx context.Context, q *ask, t Tool, rel harness.Release,
 		err = o.check(orel)
 	}
 	m.mu.Lock()
-	kept := m.rec(o.Name).Kept
+	of := m.rec(o.Name)
+	kept, newer := of.Kept, of.newer(o, orel)
 	m.mu.Unlock()
-	if err != nil || kept || !harness.Older(o.inUse(), orel.Version) {
+	if err != nil || kept || !newer {
 		return o, orel, res, false, nil // what it's tried with isn't what's wrong with it
 	}
 	var obin string
@@ -236,7 +238,7 @@ func (m *Manager) with(t Tool) string {
 	if !ok {
 		return ""
 	}
-	if r := m.recs[o.Name]; r != nil && harness.Older(o.inUse(), r.Newest.Version) {
+	if r := m.recs[o.Name]; r != nil && r.newer(o, r.Newest) {
 		return r.Newest.Version
 	}
 	return o.inUse()
@@ -247,7 +249,7 @@ func (m *Manager) with(t Tool) string {
 // a newer version of it. Callers hold mu.
 func (m *Manager) follow(t, o Tool, changed bool) {
 	r := m.rec(o.Name)
-	if changed && (r.Failed != nil && r.Failed.With != "" && r.Failed.With != m.with(o) || harness.Older(o.inUse(), o.BuiltIn.Version)) {
+	if changed && (r.Failed != nil && r.Failed.With != "" && r.Failed.With != m.with(o) || r.outdated(o)) {
 		r.Next = r.Looked
 	}
 	r.apply(o) // it may not run with the version it had

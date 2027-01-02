@@ -693,6 +693,11 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		if l.d.versions == nil {
 			return nil, errors.New("agentyard isn't set up there yet")
 		}
+		if c.Repos != nil { // first: what's chosen may be from there
+			if err := l.d.versions.FollowRepos(host, *c.Repos); err != nil {
+				l.d.log.Warn("links: where "+host+"'s coding agents come from can't be kept", "host", host, "error", err.Error())
+			}
+		}
 		return struct{}{}, l.d.versions.Follow(ctx, c.Choices)
 	case control.MethodModels:
 		var mp control.ModelsParams

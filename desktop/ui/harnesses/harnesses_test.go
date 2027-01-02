@@ -311,3 +311,40 @@ func TestEdit(t *testing.T) {
 	r.Called("RestoreCodingAgent mine")
 	r.Until("the list", func() bool { return r.HasText("Look for updates") })
 }
+
+// Coding agents of a repository of the user's.
+func TestRepos(t *testing.T) {
+	r := open(t)
+	r.Click("Available")
+	r.Settle()
+	r.Has("Coding agents people share, from github.com/guptap504/agentyard-harnesses.")
+	r.Click("Repositories…")
+	r.Settle()
+	r.Has("Their scripts run as you, and update by themselves: add only a repository you trust.")
+	r.Click("Repository")
+	r.Type("https://github.com/acme/harnesses/tree/main")
+	r.Key(0, ui.KeyEnter)
+	r.Until("it's there", func() bool { return r.HasText("github.com/acme/harnesses") })
+	r.Called("AddAgentRepo https://github.com/acme/harnesses/tree/main")
+	r.Shots("coding-agents-repos")
+	r.Click("Close")
+	r.Settle()
+	r.Has("from github.com/acme/harnesses and github.com/guptap504/agentyard-harnesses.")
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range m.AgentShelf {
+			m.AgentShelf[i].From = "https://github.com/acme/harnesses"
+		}
+	})
+	r.Click("Look for new ones")
+	r.Until("where they're from", func() bool { return r.HasText("acme/harnesses") })
+	r.Shots("coding-agents-from-elsewhere")
+	r.Click("Add pi")
+	r.Until("where it's from", func() bool { return r.HasText("From github.com/acme/harnesses") })
+	r.Click("Cancel")
+	r.Settle()
+	r.Click("Repositories…")
+	r.Settle()
+	r.Click("Remove github.com/acme/harnesses")
+	r.Until("it's gone", func() bool { return !r.HasText("github.com/acme/harnesses") })
+	r.Called("DropAgentRepo https://github.com/acme/harnesses")
+}

@@ -23,6 +23,9 @@ type Release struct {
 	// Build is what else its builds' names have after the version, for a
 	// publisher that has it there.
 	Build string `json:"build,omitempty"`
+	// From is the repository of a plugin that isn't from agentyard's own. Its
+	// number says nothing beside one of another.
+	From string `json:"from,omitempty"`
 }
 
 // ArtifactsOf are an adapter's pinned builds, for its Info.

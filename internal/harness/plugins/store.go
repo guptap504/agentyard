@@ -190,6 +190,18 @@ func Use(h string) {
 	})
 }
 
+// came is the repository that the plugin in use of each harness is from.
+var came sync.Map
+
+// Came says that name's is from the repository from, "" for agentyard's own.
+func Came(name, from string) { came.Store(name, from) }
+
+func cameFrom(name string) string {
+	from, _ := came.Load(name)
+	s, _ := from.(string)
+	return s
+}
+
 func base() string {
 	if h := home.Load(); h != nil {
 		return *h

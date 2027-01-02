@@ -148,6 +148,10 @@ func TestClickedPathOpens(t *testing.T) {
 	}
 	p := ui.Point{X: at.Bounds.X + 80, Y: at.Bounds.Y + 16}
 	r.Until("the file at its line", func() bool {
+		if r.HasText("Open files") { // the editor is there, and a click would be one on it
+			r.Frame()
+			return r.HasText("Ln 300, Col 1")
+		}
 		r.HoldModifiers(mod)
 		r.MoveTo(p)
 		r.Frame()

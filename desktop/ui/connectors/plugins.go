@@ -221,19 +221,12 @@ func (v *view) list(here func() []entry) {
 
 // shared is the plugins people share, in folders.
 func (v *view) shared(there func() []entry) {
-	from := func() string { return cmp.Or(v.plugins.Value.Get().From, lua.PluginsRepo) }
 	shelf.Tools("Available", func() string {
-		return "Connectors people share, in " + strings.TrimPrefix(from(), "https://") + ". Adding one copies it here. It changes only when you choose Update."
+		return "Connectors people share, from " + shelf.From(v.repos.All(), v.repos.Fixed()) + ". Adding one copies it here. It changes only when you choose Update."
 	}, v.filters[tabAvailable], shelf.Available, func() {
 		kit.Button(kit.Outline, kit.SM, icon.FolderOpen, "From a file…", v.pick).Disabled(v.add.Busy).Tooltip("A .lua file somebody gave you")
 		v.refresh("Look for new ones")
-		kit.IconButton(kit.SM, icon.ExternalLink, "Where they're shared", "", func() {
-			if at := v.plugins.Value.Peek().From; at == "" || strings.HasPrefix(at, "https://") {
-				v.a.OpenLink(cmp.Or(at, lua.PluginsRepo))
-			} else {
-				v.a.Act("Showing the connectors", func() error { return v.a.Sys.Reveal(at) })
-			}
-		})
+		v.repos.Button()
 	})
 	v.wentWrong()
 	ui.Show(func() bool { return !v.plugins.Ready.Get() && v.plugins.Err.Get() == "" }, func() { kit.Spinner(18) })
@@ -253,6 +246,9 @@ func (v *view) entry(e entry, first bool) {
 		}, func() {
 			if e.In != "" {
 				kit.Badge(kit.Neutral, e.In)
+			}
+			if x.From != "" {
+				kit.Badge(kit.Neutral, shelf.Called(x.From))
 			}
 		}, func() {
 			switch {

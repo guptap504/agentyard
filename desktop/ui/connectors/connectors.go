@@ -22,6 +22,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	lua "github.com/guptap504/agentyard/internal/connectors"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
 const whatTheyDo = "Services your agents can use, such as your mail or issues. You sign in here, once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it. With several accounts at one service, add each of them."
@@ -34,7 +35,17 @@ func New(a *app.App) app.Feature {
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
 	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins(v.now.Swap(false)) })
-	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at)},
+	v.repos = shelf.Repos{Kind: "connector", Example: "acme/agentyard-plugins",
+		Description: "Where the connectors under Available come from. If two have one of the same name, the upper one's is used. What you added stays when you remove its repository.",
+		All:         func() []pluginindex.Repo { return v.plugins.Value.Get().Repos },
+		Fixed: func() string {
+			if p := v.plugins.Value.Get(); p.Fixed {
+				return p.From
+			}
+			return ""
+		},
+		Add: a.Core.AddPluginRepo, Drop: a.Core.DropPluginRepo, Then: func() { v.plugins.Reload(); v.all.Reload() }}.New(a)
+	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at), v.repos.Asks()},
 		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
 			out := []app.Command{
@@ -79,6 +90,7 @@ type view struct {
 	call    *app.Call
 	all     *app.Load[core.Connectors]
 	plugins *app.Load[core.Plugins] // what people share
+	repos   *shelf.Repos            // where that's from
 	goTo    *ui.Signal[string]      // the ID of one to scroll to
 	now     atomic.Bool             // its next look is for newer ones, however old the last is
 	signing map[string]*sign        // by ID
@@ -201,6 +213,7 @@ func (v *view) body() {
 // overlay is the dialogs: a script to look at before it's added, the name of
 // a new one, and a connector's.
 func (v *view) overlay() {
+	v.repos.Show()
 	// Home says which want something.
 	ui.Watch(func() bool { return v.a.View.Get().Kind == app.Home && v.a.Snap.Get().Daemon != nil }, func(on, _ bool) {
 		if on {

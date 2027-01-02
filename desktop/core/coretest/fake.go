@@ -27,6 +27,7 @@ import (
 	"github.com/guptap504/agentyard/internal/detect"
 	scripts "github.com/guptap504/agentyard/internal/harness/plugins"
 	"github.com/guptap504/agentyard/internal/macperm"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/projectfs"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -87,6 +88,10 @@ type Mesh struct {
 	Taken          map[string]string
 	Plugins        map[string]string
 	PluginsError   string
+	PluginFrom     map[string]string // the repository of those that aren't from agentyard's own
+	PluginRepos    pluginindex.Repos // where else they're from, and AgentRepos the coding agents
+	AgentRepos     pluginindex.Repos
+	ReposFixed     string          // where both come from, as the environment says, "" it says nothing
 	PluginsNewer   map[string]bool // those that need a newer agentyard
 	PluginFolders  map[string]string
 	ServerTools    []connectors.Tool // what each MCP server has, once it's signed in to
@@ -1023,17 +1028,24 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		a.Plugins = &connectors.Plugins{From: connectors.PluginsRepo, Error: f.Mesh.PluginsError}
+		a.Plugins = &connectors.Plugins{From: connectors.PluginsRepo, Repos: f.Mesh.PluginRepos.All(connectors.PluginsRepo, nil), Error: f.Mesh.PluginsError}
+		if at := f.Mesh.ReposFixed; at != "" {
+			a.Plugins.From, a.Plugins.Fixed, a.Plugins.Repos = at, true, nil
+		}
 		for _, name := range slices.Sorted(maps.Keys(f.Mesh.Plugins)) {
 			c, err := connectors.Load(ctx, f.Mesh.Plugins[name])
 			if err != nil {
 				a.Plugins.Broken = append(a.Plugins.Broken, name+": "+err.Error())
 				continue
 			}
-			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name], Folder: f.Mesh.PluginFolders[name],
+			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name], Folder: f.Mesh.PluginFolders[name], From: f.Mesh.PluginFrom[name],
 				Connector: &connectors.Summary{Hosts: c.Hosts, MCP: c.MCP, Sign: c.Sign.Kind, Tools: summaries(c.Tools)}})
 		}
 		return a, nil
+	case control.ConnectorsFrom:
+		return a, f.do(ctx, "AddPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, true) })
+	case control.ConnectorsNotFrom:
+		return a, f.do(ctx, "DropPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, false) })
 	case control.ConnectorsReview:
 		if e := see("ReadConnector", func(m *Mesh) {
 			if p.Source == "" {
@@ -1834,6 +1846,22 @@ func (f *Fake) AdBlockerInstalled() (dir string, ok bool) {
 	return "", false
 }
 
+// setRepo adds or removes a repository, without a look at it.
+func setRepo(r *pluginindex.Repos, ours, at string, on bool) error {
+	at, err := pluginindex.Tidy(at)
+	switch {
+	case err != nil:
+		return err
+	case at == ours:
+		r.NotOurs = !on
+	case on:
+		r.Own = append(slices.Clone(r.Own), at)
+	default:
+		r.Own = slices.DeleteFunc(slices.Clone(r.Own), func(x string) bool { return x == at })
+	}
+	return nil
+}
+
 // Harnesses is as the daemon's, but it gets nothing.
 func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a control.HarnessesAnswer, err error) {
 	see := func(name string, fn func(m *Mesh) error) error {
@@ -1868,7 +1896,10 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 		return a, see("CodingAgentsAway", func(m *Mesh) error { a.Away = slices.Clone(m.AgentsAway); return nil })
 	case control.HarnessesLibrary:
 		look := func(m *Mesh) error {
-			a.Library = &versions.Library{From: scripts.Repo, List: slices.Clone(m.AgentShelf), Error: m.AgentShelfError}
+			a.Library = &versions.Library{From: scripts.Repo, Repos: m.AgentRepos.All(scripts.Repo, nil), List: slices.Clone(m.AgentShelf), Error: m.AgentShelfError}
+			if at := m.ReposFixed; at != "" {
+				a.Library.From, a.Library.Fixed, a.Library.Repos = at, true, nil
+			}
 			return nil
 		}
 		if p.Now {
@@ -1884,6 +1915,10 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 			on(m, m.AgentShelf[i])
 			return nil
 		})
+	case control.HarnessesFrom:
+		return a, f.do(ctx, "AddAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, true) })
+	case control.HarnessesNotFrom:
+		return a, f.do(ctx, "DropAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, false) })
 	case control.HarnessesRemove:
 		return a, f.do(ctx, "RemoveCodingAgent", p.Name, func(m *Mesh) error {
 			m.CodingAgents = slices.DeleteFunc(slices.Clone(m.CodingAgents), func(x versions.Listed) bool { return x.Name == p.Name })

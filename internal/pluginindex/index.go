@@ -74,8 +74,10 @@ type Plugin struct {
 	// Harness is the same of a coding agent.
 	Harness *HarnessSummary `json:"harness,omitempty"`
 
-	// Newer: this agentyard is too old for it. It isn't in the index.
-	Newer bool `json:"newer,omitempty"`
+	// Newer: this agentyard is too old for it. It isn't in the index, nor is
+	// From, the repository it's from if that isn't agentyard's own.
+	Newer bool   `json:"newer,omitempty"`
+	From  string `json:"from,omitempty"`
 }
 
 // File is one of a plugin's.
@@ -170,7 +172,7 @@ func Read(b []byte, kind, of string, api int) (list []Plugin, broken []string, e
 		var p Plugin
 		err := json.Unmarshal(raw, &p)
 		_, ok := p.Script()
-		p.Name, p.Newer = is.Name, p.API > api
+		p.Name, p.Newer, p.From = is.Name, p.API > api, ""
 		switch {
 		case !nameRE.MatchString(is.Name):
 			broken = append(broken, "one has no name that can be used")

@@ -196,11 +196,29 @@ func (r *record) releases() []harness.Release {
 	return slices.DeleteFunc(all, func(rel harness.Release) bool { return rel.Version == "" })
 }
 
+// newer reports whether rel is newer than what's in use of t. A plugin from
+// another repository than that is, whatever its number.
+func (r *record) newer(t Tool, rel harness.Release) bool {
+	use := t.inUse()
+	return rel.Version != "" && rel.Version != use && (t.Of != "" && rel.From != r.InUse.From || harness.Older(use, rel.Version))
+}
+
+// outdated reports whether what's in use is older than what agentyard comes with.
+func (r *record) outdated(t Tool) bool {
+	return r.InUse.From == "" && harness.Older(t.inUse(), t.BuiltIn.Version)
+}
+
+// same reports whether two versions of t are one. Of a plugin, each script is
+// one of its own.
+func (t Tool) same(a, b string) bool {
+	return a == b || t.Of == "" && harness.Plain(a) == harness.Plain(b)
+}
+
 // passed is version, if it passed here or was in use, and hasn't failed
 // since. The one built into agentyard is, until another one is in use: a
 // later agentyard's is tried like any other.
 func (r *record) passed(t Tool, version string) (harness.Release, bool) {
-	if version == "" || harness.Older(version, t.Min) || r.Failed != nil && harness.Plain(r.Failed.Version) == harness.Plain(version) || t.has != nil && !t.has(version) {
+	if version == "" || harness.Older(version, t.Min) || r.Failed != nil && t.same(r.Failed.Version, version) || t.has != nil && !t.has(version) {
 		return harness.Release{}, false
 	}
 	known := append([]harness.Release{r.InUse, r.Before}, r.Passed...)
@@ -208,7 +226,7 @@ func (r *record) passed(t Tool, version string) (harness.Release, bool) {
 		known = append(known, t.BuiltIn)
 	}
 	for _, rel := range known {
-		if rel.Version != "" && harness.Plain(rel.Version) == harness.Plain(version) {
+		if rel.Version != "" && t.same(rel.Version, version) {
 			return rel, true
 		}
 	}
@@ -228,12 +246,12 @@ func (r *record) lastWorking(t Tool, version string) (harness.Release, bool) {
 	try := slices.Clone(r.Worked)
 	slices.Reverse(try)
 	for _, v := range append(try, r.choices(t)...) {
-		if rel, ok := r.passed(t, v); ok && harness.Plain(v) != harness.Plain(version) {
+		if rel, ok := r.passed(t, v); ok && !t.same(v, version) {
 			return rel, true
 		}
 	}
 	b := t.BuiltIn
-	return b, b.Version != "" && harness.Plain(b.Version) != harness.Plain(version) && (r.Failed == nil || r.Failed.Version != b.Version)
+	return b, b.Version != "" && !t.same(b.Version, version) && (r.Failed == nil || r.Failed.Version != b.Version)
 }
 
 // choices are the versions that the user can have agents use, the newest
@@ -403,7 +421,7 @@ func New(c Config) *Manager {
 		if t.Of != "" && r.Failed != nil && r.Failed.Check == checkPlugin { // this agentyard may be another one
 			r.Failed, r.Next = nil, time.Time{}
 		}
-		if harness.Older(t.inUse(), t.BuiltIn.Version) || r.Failed != nil && r.Failed.With != "" && r.Failed.With != m.with(t) { // an update of agentyard knows of a newer one
+		if r.outdated(t) || r.Failed != nil && r.Failed.With != "" && r.Failed.With != m.with(t) { // an update of agentyard knows of a newer one
 			r.Next = time.Time{}
 		}
 	}
@@ -572,7 +590,7 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		return
 	}
 	use := in.inUse()
-	failed, kept, passed := false, false, false
+	failed, kept, passed, newer := false, false, false, false
 	m.change(name, func(r *record) {
 		// Not again before a while: a try that takes this computer down isn't
 		// the first thing its next start does.
@@ -585,14 +603,18 @@ func (m *Manager) look(ctx context.Context, name string, q *ask) {
 		failed = r.Failed != nil && r.Failed.Version == rel.Version && !q.again && (r.Failed.With == "" || r.Failed.With == m.with(in))
 		_, passed = r.passed(in, rel.Version)
 		kept = r.Kept
-		if r.Failed != nil && r.Failed.Version != rel.Version && !harness.Older(use, rel.Version) {
+		if r.InUse.Version == rel.Version {
+			r.InUse.From = rel.From
+		}
+		newer = r.newer(in, rel)
+		if r.Failed != nil && r.Failed.Version != rel.Version && !newer {
 			r.Failed = nil // it was taken back: what's in use is the newest again
 		}
 	})
 	wait := func(next time.Duration, note string) {
 		m.change(name, func(r *record) { r.Next, r.Note = now.Add(next), note })
 	}
-	if want == nil && (failed || kept || !harness.Older(use, rel.Version)) {
+	if want == nil && (failed || kept || !newer) {
 		wait(in.every(), "")
 		return
 	}
@@ -1065,7 +1087,7 @@ func statuses(recs map[string]*record, used map[string][]string, busy func(strin
 
 func statusOf(in Tool, r *record, busy bool) Status {
 	s := Status{Harness: in.Name, Label: in.Label, Version: in.inUse(), State: Current, Note: r.Note, Looked: r.Looked, Kept: r.Kept, Choices: r.choices(in)}
-	if harness.Older(s.Version, r.Newest.Version) {
+	if r.newer(in, r.Newest) {
 		s.Newest = r.Newest.Version
 	}
 	if r.Want != nil {
@@ -1079,7 +1101,7 @@ func statusOf(in Tool, r *record, busy bool) Status {
 	case r.Failed != nil && r.Failed.Chosen:
 		s.State, s.Failed = Refused, r.Failed
 	case r.Kept:
-	case r.Failed != nil && harness.Older(s.Version, r.Failed.Version):
+	case r.Failed != nil && (in.Of != "" && s.Version != r.Failed.Version || harness.Older(s.Version, r.Failed.Version)):
 		s.State, s.Failed = Refused, r.Failed
 	case r.Note != "":
 		s.State = Waiting

@@ -9,6 +9,8 @@ import (
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/harness/plugins"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
@@ -23,9 +25,10 @@ func testHarnessesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 		harness.Keep(name, false)
 	})
 	defer func() { a.versions, b.versions = wasA, wasB }()
+	homeA, homeB := t.TempDir(), t.TempDir()
 	none := func() map[string][]string { return nil }
-	a.versions = versions.New(versions.Config{Home: t.TempDir(), Log: a.log, Agents: none})
-	b.versions = versions.New(versions.Config{Home: t.TempDir(), Log: b.log, Agents: none})
+	a.versions = versions.New(versions.Config{Home: homeA, Log: a.log, Agents: none})
+	b.versions = versions.New(versions.Config{Home: homeB, Log: b.log, Agents: none})
 	d, _ := harness.Get(name)
 	v := d.Info().Version
 
@@ -44,6 +47,22 @@ func testHarnessesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 		t.Fatal(err)
 	}
 	waitUntil(t, "b follows the newest again", 10*time.Second, func() bool { return of(b).Version == nil })
+
+	// Where they come from goes along, without the folders.
+	const theirs = "https://plugins.invalid/index.json"
+	for _, x := range []struct {
+		is   string
+		own  []string
+		want []string
+	}{{"b asks a's repository too", []string{theirs, t.TempDir()}, []string{theirs, plugins.Repo}}, {"b doesn't any more", nil, []string{plugins.Repo}}} {
+		if err := pluginindex.SetRepos(homeA, pluginindex.Harness, pluginindex.Repos{Own: x.own}); err != nil {
+			t.Fatal(err)
+		}
+		a.tellHarnesses()
+		waitUntil(t, x.is, 10*time.Second, func() bool {
+			return slices.Equal(pluginindex.Sources(homeB, pluginindex.Harness, plugins.Repo), x.want)
+		})
+	}
 
 	if _, err := b.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesVersion, Name: name, Version: v}); err != nil {
 		t.Fatal(err)

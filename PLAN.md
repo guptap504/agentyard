@@ -1603,6 +1603,17 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **lead orchestrator:** it split one request into backend and frontend tasks, and both committed with passing tests (49 s).
 
 
+### Repositories of the user's own (2027-01-02)
+
+The user: "it is important for people to be able to point to their own plugins and harnesses repo". The environment variables did it only for who starts agentyard from a shell.
+
+- **Beside agentyard's own, not in place of it**: each kind has a list of repositories, asked at the same time, the user's first. The first that has a name gives it. agentyard's own can be turned off. Priorities or a choice for each plugin were left out: the order does it.
+- **What a repository is**: GitHub's `owner/name`, which is the list on its branch `published`, as the repositories' own workflow writes it, so a fork works as it is; an https `index.json`; or a folder. No private GitHub repositories: that needs a sign-in, and a clone does it.
+- **Which one a plugin is from is part of what's in use** (`Plugin.From`, `Release.From`). Version numbers of two repositories say nothing about each other, so one from another repository is newer whatever its number. One that can't be reached keeps its place, by what it had: an hour without a network mustn't swap a company's harness for the public one.
+- **Harnesses move by themselves, after their try, and connectors when the user says so**, as their updates do.
+- **Linked machines** get the harnesses' repositories with the list, kept apart by who told them (`told` in `repos.json`), and never as their own choice. A machine that two computers dial asks both's.
+- **Only the user's**: no agent's tool adds or removes one. An environment variable is still the one place for all, and the app then says so.
+
 ### NATS carries the messages (decided 2027-01-02)
 
 **Why:** NATS's message keeping is proven at a scale ours never will be, and a central agentyard server for several people is planned. Nobody else uses agentyard yet, so the wire changes at once: no old and new side by side.

@@ -10,7 +10,7 @@ They're made in [agentyard-harnesses](https://github.com/guptap504/agentyard-har
 - `internal/harness/luaharness` runs them: it makes a `harness.Adapter` of a script. What a script can't do yet becomes a function or a field there that any harness could use.
 - `internal/harness/all` puts them in the registry, which all other code asks.
 
-To run agentyard with the plugins of a clone, start it with `AGENTYARD_HARNESSES=<the clone's whole path>`.
+To run agentyard with the plugins of a clone, add the folder in the app (**Coding agents › Available › Repositories…**), or start it with `AGENTYARD_HARNESSES=<the clone's whole path>`, which then is the only place they come from.
 
 ## The ones a user has
 
@@ -32,10 +32,16 @@ The public repository `agentyard-harnesses` has a folder for each harness. Its C
 go run ./internal/harness/publish <clone> <folder>   # what the CI runs: checks them all and writes what's published
 make harnesses                                       # the published ones into agentyard's own copy
 make harnesses FROM=<clone>                          # or those of a folder
-AGENTYARD_HARNESSES=<clone, or an address>           # a daemon that gets its plugins from there, to work on one
+AGENTYARD_HARNESSES=<clone, or an address>           # a daemon that gets its plugins from there alone, to work on one
 ```
 
-`publish` refuses a plugin whose files changed while its version didn't, one whose version went down, and one that disappeared. With a folder in `AGENTYARD_HARNESSES`, each change counts as a newer one, so the version can wait until it's published.
+`publish` refuses a plugin whose files changed while its version didn't, one whose version went down, and one that disappeared. With a folder, each change counts as a newer one, so the version can wait until it's published.
+
+**Repositories of the user's own** (`internal/pluginindex/repos.go`, `<home>/repos.json`; connectors have theirs in the same file) come before agentyard's, in the order they were added, and agentyard's can be turned off. They're on GitHub, which has its list on the branch `published`, an https address of an `index.json`, or a folder.
+
+- A harness is the first one's that has it. One from another repository than the one in use counts as newer, whatever its number, and is tried like any other. So adding a repository moves a harness to it, and removing it moves it back.
+- If the repository that the plugin in use came from can't be asked, it isn't replaced by another's.
+- A linked machine is told the repositories with the list of harnesses. It asks those too, after its own. Folders aren't sent.
 
 **One is checked before it's anything else**: the API it needs, the hash of each file, that it loads and has every function of a harness, that it names nothing of another harness's (its program, its files, its hosts), and that a new harness doesn't put itself before the one new agents have by default.
 

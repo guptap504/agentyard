@@ -165,9 +165,10 @@ func TestPlugins(t *testing.T) {
 	if _, _, _, err := s.ReviewPlugin(t.Context(), "weather"); err == nil || !strings.Contains(err.Error(), "isn't what the list says") {
 		t.Errorf("%v", err)
 	}
-	// Those from elsewhere have nothing to do with it.
+	// Another place that has it is where it's from, then. What the user wrote
+	// stays theirs.
 	t.Setenv("AGENTYARD_PLUGINS", repo)
-	is(Origin{})
+	is(Origin{Plugin: true, Changed: true})
 	if err := s.RemovePlugin("weather"); err != nil {
 		t.Fatal(err)
 	}
@@ -226,6 +227,89 @@ func TestFolder(t *testing.T) {
 	}
 	t.Setenv("AGENTYARD_PLUGINS", filepath.Join(repo, "gone"))
 	if p := s.Plugins(t.Context(), false); p.Error == "" {
+		t.Errorf("%+v", p)
+	}
+}
+
+// The user's own repositories come before one another in their order, and a
+// plugin of two is the first one's.
+func TestRepos(t *testing.T) {
+	serve := func(text string) (repo, site, at string) {
+		repo, site = t.TempDir(), t.TempDir()
+		put(t, repo, "weather/weather.lua", text)
+		publish(t, repo, site)
+		srv := httptest.NewServer(http.FileServer(http.Dir(site)))
+		t.Cleanup(srv.Close)
+		return repo, site, srv.URL + "/" + indexFile
+	}
+	s := Open(t.TempDir())
+	if err := s.DropRepo(PluginsRepo); err != nil { // no test asks it
+		t.Fatal(err)
+	}
+	if p := s.Plugins(t.Context(), true); len(p.List) != 0 || p.Error != "" || len(p.Repos) != 1 || !p.Repos[0].Ours || !p.Repos[0].Off {
+		t.Errorf("%+v", p)
+	}
+	_, _, first := serve(plugin + "-- first\n")
+	_, site, second := serve(plugin + "-- second\n")
+	for _, at := range []string{second, first} {
+		if err := s.AddRepo(t.Context(), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for at, want := range map[string]string{second: "there already", strings.Replace(first, indexFile, "no.json", 1): "404", t.TempDir(): "has no connector", "": "give a repository", "http://example.com/index.json": "give a repository"} {
+		if err := s.AddRepo(t.Context(), at); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", at, err)
+		}
+	}
+	p := s.Plugins(t.Context(), false)
+	if p.Error != "" || len(p.List) != 1 || p.List[0].From != second || len(p.Repos) != 3 || p.Repos[0].At != second || p.Repos[0].Has != 1 || !p.Repos[2].Off {
+		t.Fatalf("%+v", p)
+	}
+	_, src, _, err := s.ReviewPlugin(t.Context(), "weather")
+	if err != nil || src != plugin+"-- second\n" {
+		t.Fatal(src, err)
+	}
+	if _, _, err := s.Add(src, "weather"); err != nil {
+		t.Fatal(err)
+	}
+	is := func(want Origin) {
+		t.Helper()
+		if got := installed(t, s, "weather").Origin; got != want {
+			t.Errorf("%+v, not %+v", got, want)
+		}
+	}
+	is(Origin{Plugin: true})
+	// One that's away keeps its place, by what it had, and the other goes on.
+	if err := os.Rename(filepath.Join(site, indexFile), filepath.Join(site, "away")); err != nil {
+		t.Fatal(err)
+	}
+	p = s.Plugins(t.Context(), true)
+	if !strings.Contains(p.Error, "404") || p.Repos[0].Error == "" || p.Repos[1].Error != "" || p.List[0].From != second {
+		t.Errorf("%+v", p)
+	}
+	is(Origin{Plugin: true})
+	// Without it, the next one's takes its place once the user says so.
+	if err := s.DropRepo(second); err != nil {
+		t.Fatal(err)
+	}
+	if p = s.Plugins(t.Context(), false); p.Error != "" || p.List[0].From != first {
+		t.Errorf("%+v", p)
+	}
+	is(Origin{Plugin: true, Update: true})
+	if x, _ := s.Script("weather"); x.Source != src {
+		t.Error("it was changed without the user")
+	}
+	if err := s.DropRepo(second); err == nil {
+		t.Error("removed twice")
+	}
+	if b, _ := os.ReadFile(s.gotFile()); strings.Contains(string(b), second) {
+		t.Error("the list of a repository that was left is kept")
+	}
+	t.Setenv("AGENTYARD_PLUGINS", first)
+	if err := s.AddRepo(t.Context(), second); err != errFixed {
+		t.Error(err)
+	}
+	if p := s.Plugins(t.Context(), false); !p.Fixed || p.From != first || p.Repos != nil {
 		t.Errorf("%+v", p)
 	}
 }

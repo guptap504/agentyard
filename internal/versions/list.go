@@ -465,16 +465,18 @@ type Shared struct {
 
 // Library is what there is, with what's on the list already.
 type Library struct {
-	From  string   `json:"from"`
-	List  []Shared `json:"list"`
-	Error string   `json:"error,omitempty"` // why there may be more
+	From  string             `json:"from"`            // what they're from, if Fixed
+	Fixed bool               `json:"fixed,omitempty"` // by AGENTYARD_HARNESSES
+	Repos []pluginindex.Repo `json:"repos,omitempty"`
+	List  []Shared           `json:"list"`
+	Error string             `json:"error,omitempty"` // why there may be more
 }
 
 // Library lists what's published, and what agentyard comes with. now looks again even if that was just done.
 func (m *Manager) Library(ctx context.Context, now bool) Library {
 	out := Library{From: plugins.Repo, List: []Shared{}}
-	if at := plugins.From(); at.At != plugins.Index {
-		out.From = at.At
+	if at, fixed := plugins.From(); fixed {
+		out.From, out.Fixed = at[0].At, true
 	}
 	if now {
 		plugins.Forget()
@@ -483,15 +485,19 @@ func (m *Manager) Library(ctx context.Context, now bool) Library {
 	if l, err := plugins.Look(ctx); err != nil {
 		out.Error = err.Error()
 	} else {
-		all, out.Error = l.List(), strings.Join(l.Broken(), "\n")
+		all, out.Error, out.Repos = l.List(), strings.Join(l.Broken(), "\n"), l.Repos()
+	}
+	repos, _ := pluginindex.ReposOf(m.c.Home, pluginindex.Harness)
+	if !out.Fixed {
+		out.Repos = repos.All(plugins.Repo, out.Repos)
 	}
 	for _, p := range plugins.Shipped() {
-		if !slices.ContainsFunc(all, func(x pluginindex.Plugin) bool { return x.Name == p.Name }) {
+		if (out.Fixed || !repos.NotOurs) && !slices.ContainsFunc(all, func(x pluginindex.Plugin) bool { return x.Name == p.Name }) {
 			all = append(all, p)
 		}
 	}
 	for _, p := range all {
-		out.List = append(out.List, Shared{p, plugins.Own(p.Name) != nil})
+		out.List = append(out.List, Shared{p, plugins.Own(p.Name) != nil && p.From == ""})
 	}
 	slices.SortFunc(out.List, func(a, b Shared) int {
 		return cmp.Or(cmp.Compare(strings.ToLower(a.Title), strings.ToLower(b.Title)), cmp.Compare(a.Name, b.Name))
@@ -603,4 +609,68 @@ func (m *Manager) followOne(ctx context.Context, c Choice) error {
 		return err
 	}
 	return m.want(t, *c.Version, c.At)
+}
+
+// errFixed: the environment says where plugins are from.
+var errFixed = errors.New("agentyard was started with " + plugins.EnvFrom + ", which says where coding agents come from: start it without that first")
+
+// AddRepo has coding agents come from the repository at too, or from
+// agentyard's own again.
+func (m *Manager) AddRepo(ctx context.Context, at string) error {
+	if _, fixed := plugins.From(); fixed {
+		return errFixed
+	}
+	err := pluginindex.AddRepo(m.c.Home, pluginindex.Harness, plugins.Repo, at, func(at string) error {
+		list, broken, err := plugins.Source{At: pluginindex.ListOf(at), Repo: at}.List(ctx)
+		if err != nil {
+			return pluginindex.Explain(at, err)
+		}
+		if len(list) == 0 {
+			return errors.New(strings.Join(append([]string{pluginindex.Called(at) + " has no coding agent"}, broken...), "\n"))
+		}
+		return nil
+	})
+	if err == nil {
+		m.elsewhere()
+	}
+	return err
+}
+
+// DropRepo has none come from it any more. One that the user has from it stays
+// as it is, or is another repository's if that has it too.
+func (m *Manager) DropRepo(at string) error {
+	if _, fixed := plugins.From(); fixed {
+		return errFixed
+	}
+	err := pluginindex.DropRepo(m.c.Home, pluginindex.Harness, plugins.Repo, at)
+	if err == nil {
+		m.elsewhere()
+	}
+	return err
+}
+
+// Repos are those the user chose, for the machines this one dials.
+func (m *Manager) Repos() (pluginindex.Repos, error) {
+	return pluginindex.ReposOf(m.c.Home, pluginindex.Harness)
+}
+
+// FollowRepos has coding agents come from where those of the computer from do,
+// besides where they come from here.
+func (m *Manager) FollowRepos(from string, r pluginindex.Repos) error {
+	changed, err := pluginindex.TellRepos(m.c.Home, from, r)
+	if changed && err == nil {
+		m.elsewhere()
+	}
+	return err
+}
+
+// elsewhere looks at once at what the repositories there are now have.
+func (m *Manager) elsewhere() {
+	plugins.Forget()
+	for _, n := range harness.Names() {
+		if m.has(n) {
+			m.ask(harness.PluginOf(n), false, nil)
+		}
+	}
+	m.shown()
 }

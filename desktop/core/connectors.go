@@ -182,6 +182,16 @@ func (c *Core) Plugins(now bool) (Plugins, error) {
 	return *a.Plugins, nil
 }
 
+// AddPluginRepo has plugins come from the repository at too, or agentyard's own
+// again, and DropPluginRepo not any more.
+func (c *Core) AddPluginRepo(at string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsFrom, Repo: at})
+}
+
+func (c *Core) DropPluginRepo(at string) error {
+	return c.connector(control.ConnectorsParams{Action: control.ConnectorsNotFrom, Repo: at})
+}
+
 // ReadPlugin is ReadConnector of a plugin.
 func (c *Core) ReadPlugin(name string) (*ConnectorScript, error) {
 	a, err := c.b.Connectors(c.ctx, control.ConnectorsParams{Action: control.ConnectorsReview, Name: name})

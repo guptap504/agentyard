@@ -92,6 +92,10 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 	case control.ConnectorsPlugins:
 		x := set.Plugins(ctx, p.Now)
 		a.Plugins = &x
+	case control.ConnectorsFrom:
+		err = set.AddRepo(ctx, p.Repo)
+	case control.ConnectorsNotFrom:
+		err = set.DropRepo(p.Repo)
 	case control.ConnectorsAdd:
 		if a.Script, a.ID, err = set.Add(p.Source, p.Called); err == nil {
 			set.RefreshAll(ctx, a.Script.Name)

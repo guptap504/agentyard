@@ -18,6 +18,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
@@ -31,7 +32,17 @@ func New(a *app.App) app.Feature {
 		asking: ui.NewSignal[*core.CodingAgent](nil), version: ui.NewSignal(""), set: a.NewCall(),
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
 	v.shared = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf(v.now.Swap(false)) })
-	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking)},
+	v.repos = shelf.Repos{Kind: "coding agent", Example: "acme/agentyard-harnesses",
+		Description: "Where coding agents and their updates come from, on all your machines. If two have the same one, the upper one's is used. Their scripts run as you, and update by themselves: add only a repository you trust. A folder is for this computer alone.",
+		All:         func() []pluginindex.Repo { return v.shared.Value.Get().Repos },
+		Fixed: func() string {
+			if l := v.shared.Value.Get(); l.Fixed {
+				return l.From
+			}
+			return ""
+		},
+		Add: a.Core.AddAgentRepo, Drop: a.Core.DropAgentRepo, Then: v.reload}.New(a)
+	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking), v.repos.Asks()},
 		Screens: map[app.Kind]app.Screen{app.CodingAgents: {Title: "Coding agents", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
 			var out []app.Command
@@ -59,6 +70,7 @@ type view struct {
 	all    *app.Load[[]core.CodingAgent]
 	away   *app.Load[[]core.AgentAway] // those that are another elsewhere
 	shared *app.Load[core.AgentShelf]  // all there are
+	repos  *shelf.Repos                // where they're from
 	now    atomic.Bool                 // its next look is for newer ones, however old the last is
 
 	tab     *ui.Signal[int]
@@ -273,6 +285,7 @@ func (v *view) overlay() {
 	})
 	v.moreDialog()
 	v.addDialog()
+	v.repos.Show()
 	v.versionDialog()
 }
 
@@ -339,6 +352,9 @@ func (v *view) review(x *adding) {
 		ui.Text(kit.Visible(x.Title)).Style(s.FontSize(14), s.FontWeight(s.Medium))
 		if x.About != "" {
 			ui.Text(kit.Visible(x.About)).Style(kit.Small)
+		}
+		if x.From != "" {
+			ui.Text("From " + pluginindex.Called(x.From)).Style(kit.Small)
 		}
 	})
 	if x.script != nil && x.script.Problem != "" {

@@ -744,3 +744,57 @@ func TestServer(t *testing.T) {
 	r.Click("Add")
 	r.Until("a key", func() bool { return r.HasText("Key") && !r.HasText("Add this connector?") })
 }
+
+// The repositories that connectors come from: the user's own beside
+// agentyard's.
+func TestRepos(t *testing.T) {
+	r := open(t)
+	tab(r, "Available")
+	r.Has("Connectors people share, from github.com/guptap504/agentyard-plugins. Adding one copies it here.")
+	click(r, "Repositories…")
+	r.Has("Where the connectors under Available come from.", "agentyard's own")
+	r.Shots("connectors-repos-first")
+	add := func(at string) {
+		t.Helper()
+		click(r, "Repository")
+		r.Type(at)
+		r.Key(0, ui.KeyEnter)
+	}
+	add("acme")
+	r.Until("it says what's wrong with it", func() bool { return r.HasText("give a repository on GitHub") })
+	r.Hasnt("github.com/acme")
+	click(r, "Repository")
+	r.Key(0, ui.KeyEnd)
+	r.Type("/plugins")
+	click(r, "Add")
+	r.Until("it's there", func() bool { return r.HasText("github.com/acme/plugins") })
+	r.Called("AddPluginRepo acme/plugins")
+	r.Hasnt("give a repository on GitHub")
+	click(r, "Turn off github.com/guptap504/agentyard-plugins")
+	r.Until("ours is off", func() bool { return r.HasText("Turned off") })
+	r.Shots("connectors-repos")
+	click(r, "Remove github.com/acme/plugins")
+	r.Until("it's gone", func() bool { return !r.HasText("github.com/acme/plugins") })
+	click(r, "Close")
+	r.Has("from no repository: choose one under Repositories.")
+	click(r, "Repositories…")
+	click(r, "Turn on github.com/guptap504/agentyard-plugins")
+	r.Until("ours is back", func() bool { return !r.HasText("Turned off") })
+
+	// What comes from elsewhere says so.
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		m.PluginRepos.Own = []string{"https://github.com/acme/plugins"}
+		m.PluginFrom = map[string]string{"tracker": "https://github.com/acme/plugins"}
+	})
+	click(r, "Close")
+	click(r, "Look for new ones")
+	r.Until("its repository", func() bool { return r.HasText("acme/plugins") })
+	r.Shots("connectors-from-elsewhere")
+
+	r.Daemon.Update(func(m *coretest.Mesh) { m.ReposFixed = "/work/plugins" })
+	click(r, "Look for new ones")
+	r.Until("it's fixed", func() bool { return r.HasText("Connectors people share, from /work/plugins.") })
+	click(r, "Repositories…")
+	r.Has("agentyard was started with an environment variable that has them all come from /work/plugins.")
+	r.Hasnt("Add a repository")
+}

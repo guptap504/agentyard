@@ -25,7 +25,7 @@ func (b *uiBackend) Harnesses(ctx context.Context, p control.HarnessesParams) (c
 		err = errors.New(old)
 	}
 	switch p.Action {
-	case control.HarnessesAdd, control.HarnessesRemove, control.HarnessesVersion, control.HarnessesWrite, control.HarnessesRestore:
+	case control.HarnessesAdd, control.HarnessesRemove, control.HarnessesVersion, control.HarnessesWrite, control.HarnessesRestore, control.HarnessesFrom, control.HarnessesNotFrom:
 		versions.Load(b.env.dir()) // what the app itself goes by
 	}
 	return a, err

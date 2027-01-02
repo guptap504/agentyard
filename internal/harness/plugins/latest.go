@@ -16,37 +16,68 @@ import (
 	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
-// Latest is what the source has now.
-type Latest struct {
+// Latest is what the sources have now, in their order.
+type Latest struct{ parts []part }
+
+// part is one source's.
+type part struct {
 	from   Source
 	list   []pluginindex.Plugin
 	broken []string
+	err    error // it couldn't be asked
 }
 
-// The list is asked for once for all harnesses that are looked at together.
+// The lists are asked for once for all harnesses that are looked at together.
 var looked struct {
 	sync.Mutex
 	at   time.Time
-	from string
+	from []Source
 	last *Latest
 }
 
 const lookedFor = time.Minute
 
-// Look asks the source in use, unless it just was.
+// Look asks the sources in use, unless they just were. It's an error if none
+// of them answers.
 func Look(ctx context.Context) (*Latest, error) {
-	from := From()
+	from, _ := From()
 	looked.Lock()
 	defer looked.Unlock()
-	if l := looked.last; l != nil && !from.Local() && looked.from == from.At && time.Since(looked.at).Abs() < lookedFor {
+	local := slices.ContainsFunc(from, Source.Local)
+	if l := looked.last; l != nil && !local && slices.Equal(looked.from, from) && time.Since(looked.at).Abs() < lookedFor {
 		return l, nil
 	}
-	list, broken, err := from.List(ctx)
-	if err != nil {
-		return nil, err
+	l := &Latest{parts: make([]part, len(from))}
+	var wg sync.WaitGroup
+	for i, s := range from {
+		wg.Go(func() {
+			list, broken, err := s.List(ctx)
+			l.parts[i] = part{s, list, broken, err}
+		})
 	}
-	looked.last, looked.from, looked.at = &Latest{from, list, broken}, from.At, time.Now()
-	return looked.last, nil
+	wg.Wait()
+	var errs []error
+	for _, p := range l.parts {
+		if p.err != nil {
+			errs = append(errs, p.why())
+		}
+	}
+	if len(errs) > 0 && len(errs) == len(from) {
+		return nil, errors.Join(errs...)
+	}
+	looked.last, looked.from, looked.at = l, from, time.Now()
+	if len(errs) > 0 {
+		looked.last = nil // it's asked again
+	}
+	return l, nil
+}
+
+// why is its error, with what it's of if that isn't agentyard's own.
+func (p part) why() error {
+	if p.from.Repo == "" {
+		return p.err
+	}
+	return pluginindex.Explain(p.from.Repo, p.err)
 }
 
 // Forget has the next Look ask again.
@@ -56,19 +87,45 @@ func Forget() {
 	looked.last = nil
 }
 
-// List is all it has. What a clone's say of themselves is read for it.
-func (l *Latest) List() []pluginindex.Plugin {
-	if !l.from.Local() {
-		return l.list
-	}
-	out := slices.Clone(l.list)
-	all, _, _ := readFolder(l.from.At)
-	for i := range out {
-		for _, o := range all {
-			if o.entry.Name == out[i].Name && !out[i].Newer {
-				describe(&out[i], o.adapter)
-			}
+// List is all there are, each once. What a clone's say of themselves is read
+// for it.
+func (l *Latest) List() (out []pluginindex.Plugin) {
+	seen := map[string]bool{}
+	for _, part := range l.parts {
+		var all []*one
+		if part.from.Local() {
+			all, _, _ = readFolder(part.from.At)
 		}
+		for _, p := range part.list {
+			if seen[p.Name] {
+				continue
+			}
+			seen[p.Name] = true
+			for _, o := range all {
+				if o.entry.Name == p.Name && !p.Newer {
+					describe(&p, o.adapter)
+				}
+			}
+			p.From = part.from.Repo
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Repos says how it goes with each source.
+func (l *Latest) Repos() (out []pluginindex.Repo) {
+	for _, p := range l.parts {
+		r := pluginindex.Repo{At: p.from.Repo, Has: len(p.list)}
+		if r.At == "" {
+			r.At, r.Ours = Repo, true
+		}
+		if p.err != nil {
+			r.Error = p.why().Error()
+		} else {
+			r.Error = strings.Join(p.broken, "\n")
+		}
+		out = append(out, r)
 	}
 	return out
 }
@@ -118,43 +175,61 @@ func Says(a *luaharness.Adapter) (about string, s pluginindex.HarnessSummary) {
 	return d.About, s
 }
 
-// Names are the harnesses it has a plugin of that can be used here.
+// Names are the harnesses there's a plugin of that can be used here.
 func (l *Latest) Names() (out []string) {
-	for _, p := range l.list {
-		if !p.Newer {
-			out = append(out, p.Name)
+	for _, part := range l.parts {
+		for _, p := range part.list {
+			if !p.Newer && !slices.Contains(out, p.Name) {
+				out = append(out, p.Name)
+			}
 		}
 	}
 	return out
 }
 
-// Broken says what's wrong with those that can't be used.
-func (l *Latest) Broken() []string { return l.broken }
+// Broken says what's wrong with those that can't be used, and with the sources.
+func (l *Latest) Broken() (out []string) {
+	for _, p := range l.parts {
+		out = append(out, p.broken...)
+		if p.err != nil {
+			out = append(out, p.why().Error())
+		}
+	}
+	return out
+}
 
 // Held is why there's a newer one that can't be had yet.
 type Held struct{ Why string }
 
 func (e *Held) Error() string { return e.Why }
 
-// Of is the plugin of name it has, as a version to keep (no version: none).
+// Of is the plugin of name there is, as a version to keep (no version: none).
 func (l *Latest) Of(name string) (harness.Release, error) {
-	for _, p := range l.list {
-		if p.Name != name {
+	for _, part := range l.parts {
+		if part.err != nil {
+			if part.from.Repo == cameFrom(name) { // another's isn't taken for it
+				return harness.Release{}, part.why()
+			}
 			continue
 		}
-		if p.Newer {
-			return harness.Release{}, &Held{fmt.Sprintf("version %d needs a newer agentyard", p.Version)}
+		for _, p := range part.list {
+			if p.Name != name {
+				continue
+			}
+			if p.Newer {
+				return harness.Release{}, &Held{fmt.Sprintf("version %d needs a newer agentyard", p.Version)}
+			}
+			fp := fingerprint(p)
+			rel := harness.Release{Version: luaharness.Key(strconv.Itoa(p.Version), fp), Sums: map[string]string{"files": fp}, From: part.from.Repo}
+			if part.from.Local() {
+				rel.Version = part.worked(p, fp)
+			}
+			return rel, nil
 		}
-		fp := fingerprint(p)
-		rel := harness.Release{Version: luaharness.Key(strconv.Itoa(p.Version), fp), Sums: map[string]string{"files": fp}}
-		if l.from.Local() {
-			rel.Version = l.worked(p, fp)
-		}
-		return rel, nil
-	}
-	for _, b := range l.broken {
-		if after, ok := strings.CutPrefix(b, name+": "); ok {
-			return harness.Release{}, &Held{"the newest can't be used: " + after}
+		for _, b := range part.broken {
+			if after, ok := strings.CutPrefix(b, name+": "); ok {
+				return harness.Release{}, &Held{"the newest can't be used: " + after}
+			}
 		}
 	}
 	return harness.Release{}, nil
@@ -162,7 +237,7 @@ func (l *Latest) Of(name string) (harness.Release, error) {
 
 // worked names a plugin of a folder that's being worked on: one that changed
 // is a newer one, though it still says the same version.
-func (l *Latest) worked(p pluginindex.Plugin, fp string) string {
+func (l *part) worked(p pluginindex.Plugin, fp string) string {
 	key := luaharness.Key(strconv.Itoa(p.Version), fp)
 	a, ok := harness.Get(p.Name)
 	if !ok {
@@ -242,23 +317,25 @@ func Made(name string, files map[string][]byte, key func(version int) string) (*
 // Get gets the script named version of name into h, and checks that it's one
 // that can be used beside the harnesses there are. Nothing uses it yet.
 func (l *Latest) Get(ctx context.Context, h, name, version string) (*luaharness.Adapter, error) {
-	for _, p := range l.list {
-		fp := fingerprint(p)
-		if p.Name != name || !strings.HasSuffix(version, "-"+fp[:12]) {
-			continue
+	for _, part := range l.parts {
+		for _, p := range part.list {
+			fp := fingerprint(p)
+			if p.Name != name || !strings.HasSuffix(version, "-"+fp[:12]) {
+				continue
+			}
+			files, err := part.from.Files(ctx, p)
+			if err != nil {
+				return nil, err
+			}
+			a, err := Made(name, files, func(v int) string { return version })
+			if err != nil {
+				return nil, err
+			}
+			if v := a.Version(); v != p.Version {
+				return nil, &Bad{fmt.Errorf("its script says version %d, and the list %d", v, p.Version)}
+			}
+			return a, Keep(h, name, version, files)
 		}
-		files, err := l.from.Files(ctx, p)
-		if err != nil {
-			return nil, err
-		}
-		a, err := Made(name, files, func(v int) string { return version })
-		if err != nil {
-			return nil, err
-		}
-		if v := a.Version(); v != p.Version {
-			return nil, &Bad{fmt.Errorf("its script says version %d, and the list %d", v, p.Version)}
-		}
-		return a, Keep(h, name, version, files)
 	}
 	// One from before: it's here, or it can't be had.
 	return Open(h, name, version)

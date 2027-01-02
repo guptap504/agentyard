@@ -32,6 +32,8 @@ const (
 	ConnectorsPair    = "pair"     // URL is for the user to open in the chat's app, and Code for them to write there as How says: who does is the one ID listens to
 	ConnectorsUnpair  = "unpair"   // ID listens to nobody
 	ConnectorsPlugins = "plugins"  // what others share: Plugins, looked for again with Now
+	ConnectorsFrom    = "from"     // they come from the repository Repo too
+	ConnectorsNotFrom = "not_from" // or not any more
 
 	ConnectorsNew   = "new"   // write a plugin named Name, to start from, and a connector of it
 	ConnectorsText  = "text"  // the Text of Name
@@ -57,6 +59,7 @@ type ConnectorsParams struct {
 	Input        json.RawMessage   `json:"input,omitempty"`
 	Now          bool              `json:"now,omitempty"`
 	URL          string            `json:"url,omitempty"` // an MCP server's
+	Repo         string            `json:"repo,omitempty"`
 	How          string            `json:"how,omitempty"`
 	Talk         *connectors.Talk  `json:"talk,omitempty"`
 }

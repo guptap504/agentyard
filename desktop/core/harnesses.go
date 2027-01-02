@@ -122,3 +122,13 @@ func (c *Core) SaveCodingAgent(name string, files map[string][]byte) error {
 func (c *Core) RestoreCodingAgent(name string) error {
 	return c.harnesses(control.HarnessesParams{Action: control.HarnessesRestore, Name: name})
 }
+
+// AddAgentRepo has coding agents come from the repository at too, or
+// agentyard's own again, and DropAgentRepo not any more.
+func (c *Core) AddAgentRepo(at string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesFrom, Repo: at})
+}
+
+func (c *Core) DropAgentRepo(at string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesNotFrom, Repo: at})
+}

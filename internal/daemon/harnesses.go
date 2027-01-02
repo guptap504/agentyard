@@ -36,7 +36,7 @@ func (d *Daemon) Harnesses(ctx context.Context, p control.HarnessesParams) (a co
 		return a, errors.New("agentyard isn't set up here yet")
 	}
 	switch p.Action {
-	case control.HarnessesAdd, control.HarnessesVersion, control.HarnessesWrite, control.HarnessesRestore:
+	case control.HarnessesAdd, control.HarnessesVersion, control.HarnessesWrite, control.HarnessesRestore, control.HarnessesFrom, control.HarnessesNotFrom:
 		defer func() {
 			if err == nil {
 				d.tellHarnesses()
@@ -68,6 +68,10 @@ func (d *Daemon) Harnesses(ctx context.Context, p control.HarnessesParams) (a co
 		err = m.Restore(ctx, p.Name)
 	case control.HarnessesAway:
 		a.Away = d.harnessesAway(ctx)
+	case control.HarnessesFrom:
+		err = m.AddRepo(ctx, p.Repo)
+	case control.HarnessesNotFrom:
+		err = m.DropRepo(p.Repo)
 	default:
 		err = fmt.Errorf("unknown harnesses action %q", p.Action)
 	}
@@ -106,7 +110,11 @@ func (d *Daemon) tellHarnessesTo(host string) {
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, farTry)
 	defer cancel()
-	err := d.control(ctx, host, control.MethodFollowHarnesses, control.HarnessChoices{Choices: d.versions.Choices()}, nil)
+	say := control.HarnessChoices{Choices: d.versions.Choices()}
+	if r, err := d.versions.Repos(); err == nil {
+		say.Repos = &r
+	}
+	err := d.control(ctx, host, control.MethodFollowHarnesses, say, nil)
 	if err != nil && ctx.Err() == nil && !isUnknownMethod(err) { // an older one goes on by itself
 		d.log.Warn("links: "+host+" can't have all the coding agents as they are here", "host", host, "error", err.Error())
 	}

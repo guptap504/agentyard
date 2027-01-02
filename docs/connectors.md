@@ -54,7 +54,7 @@ In the app, the script is called a connector, and each login in it an account. *
 
 It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a connector too: **Add account** lets agents use it.
 
-To give it to somebody else, send them the file: **From a file…**, under **Available**, shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Available**.
+To give it to somebody else, send them the file: **From a file…**, under **Available**, shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Available**. For your own company or group, publish a repository of your own, such as a fork of that one, which they add under **Available › Repositories…**.
 
 ## An MCP server instead
 

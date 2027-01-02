@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
@@ -14,17 +15,19 @@ const MethodHarnesses = "harnesses"
 
 // Harnesses actions.
 const (
-	HarnessesList    = "list"    // Installed
-	HarnessesLibrary = "library" // what there is to add: Library, looked for again with Now
-	HarnessesAdd     = "add"     // the one named Name
-	HarnessesRemove  = "remove"  // Name, which no agent is
-	HarnessesVersion = "version" // agents that are Name stay on Version, "" for the newest that works
-	HarnessesLook    = "look"    // look for newer ones of all of them now
-	HarnessesReview  = "review"  // what Files are, as Name: Review
-	HarnessesFiles   = "files"   // those of Name's script: Files
-	HarnessesWrite   = "write"   // Files are Name's from now on, added if it isn't here
-	HarnessesRestore = "restore" // Name is the shared one again
-	HarnessesAway    = "away"    // how the other machines do with them: Away
+	HarnessesList    = "list"     // Installed
+	HarnessesLibrary = "library"  // what there is to add: Library, looked for again with Now
+	HarnessesAdd     = "add"      // the one named Name
+	HarnessesRemove  = "remove"   // Name, which no agent is
+	HarnessesVersion = "version"  // agents that are Name stay on Version, "" for the newest that works
+	HarnessesLook    = "look"     // look for newer ones of all of them now
+	HarnessesReview  = "review"   // what Files are, as Name: Review
+	HarnessesFiles   = "files"    // those of Name's script: Files
+	HarnessesWrite   = "write"    // Files are Name's from now on, added if it isn't here
+	HarnessesRestore = "restore"  // Name is the shared one again
+	HarnessesAway    = "away"     // how the other machines do with them: Away
+	HarnessesFrom    = "from"     // they come from the repository Repo too
+	HarnessesNotFrom = "not_from" // or not any more
 )
 
 // MethodFollowHarnesses is what a machine is told that the user's computer
@@ -34,6 +37,8 @@ const MethodFollowHarnesses = "follow_harnesses"
 // HarnessChoices are those of the computer that says them.
 type HarnessChoices struct {
 	Choices []versions.Choice `json:"choices"`
+	// Repos are the repositories they come from there (nil: an older one).
+	Repos *pluginindex.Repos `json:"repos,omitempty"`
 }
 
 // HarnessesParams is one harnesses call.
@@ -41,6 +46,7 @@ type HarnessesParams struct {
 	Action  string            `json:"action"`
 	Name    string            `json:"name,omitempty"`
 	Version string            `json:"version,omitempty"`
+	Repo    string            `json:"repo,omitempty"`
 	Files   map[string][]byte `json:"files,omitempty"`
 	Now     bool              `json:"now,omitempty"`
 }

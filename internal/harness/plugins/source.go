@@ -32,7 +32,8 @@ const (
 	Index = "https://raw.githubusercontent.com/guptap504/agentyard-harnesses/published/" + pluginindex.Name
 
 	// EnvFrom is another address of the list, or a folder: one's own clone of
-	// the repository, to work on a plugin.
+	// the repository, to work on a plugin. Nothing is got from elsewhere then,
+	// whichever repositories the user chose (pluginindex.Repos).
 	EnvFrom = "AGENTYARD_HARNESSES"
 )
 
@@ -45,15 +46,24 @@ const (
 // the repository.
 type Source struct {
 	At     string
+	Repo   string       // the repository, as the user gave it ("": agentyard's own)
 	Client *http.Client // nil: a plain one
 }
 
-// From is the source in use.
-func From() Source {
+// From are the sources in use, in their order: what's in several is the first
+// one's. fixed says that EnvFrom names it.
+func From() (all []Source, fixed bool) {
 	if at := strings.TrimSpace(os.Getenv(EnvFrom)); at != "" {
-		return Source{At: at}
+		return []Source{{At: at}}, true
 	}
-	return Source{At: Index}
+	for _, at := range pluginindex.Sources(base(), pluginindex.Harness, Repo) {
+		if at == Repo {
+			all = append(all, Source{At: Index})
+		} else {
+			all = append(all, Source{At: pluginindex.ListOf(at), Repo: at})
+		}
+	}
+	return all, false
 }
 
 // Local reports whether it's a folder.

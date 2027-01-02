@@ -326,7 +326,7 @@ func TestSetKeeps(t *testing.T) {
 // AGENTYARD_PLUGINS is the folder of a clone, as in that repository's CI.
 func shared(t *testing.T, name string) *Set {
 	t.Helper()
-	if _, local := pluginsFrom(); !local {
+	if at := os.Getenv("AGENTYARD_PLUGINS"); !filepath.IsAbs(at) {
 		t.Skip("AGENTYARD_PLUGINS isn't the folder of a clone")
 	}
 	s := Open(t.TempDir())

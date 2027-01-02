@@ -123,9 +123,14 @@ func Hook(ctx context.Context, o HookOptions) {
 		}
 	}
 	sock := envOr(o.Getenv, "AGENTYARD_SOCK", DefaultSock)
+	state := envOr(o.Getenv, "AGENTYARD_STATE", DefaultState)
 	if _, err := os.Stat(sock); err != nil {
-		debug("no agent socket: %v", err) // not in an agentyard VM: nothing to report to
-		return
+		// A daemon that ends takes its agents' sockets with it, so one that
+		// restarts leaves none for a moment: the hook is kept for the next.
+		if _, serr := os.Stat(state); serr != nil {
+			debug("no agent socket, and no state folder: %v", err) // not an agent of agentyard's: nobody to report to
+			return
+		}
 	}
 	tty := controllingTTY
 	if o.TTY != nil {
@@ -135,7 +140,7 @@ func Hook(ctx context.Context, o HookOptions) {
 
 	// Hold the spool for the whole run, so hooks stay in order. Give up on
 	// it halfway through the budget rather than lose the hook.
-	path := filepath.Join(envOr(o.Getenv, "AGENTYARD_STATE", DefaultState), SpoolName)
+	path := filepath.Join(state, SpoolName)
 	sp, spErr := openSpool(path, start.Add(budget/2))
 	if err := spErr; err != nil {
 		debug("spool unavailable, sending unordered: %v", err)

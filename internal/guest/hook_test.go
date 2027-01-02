@@ -321,14 +321,32 @@ func TestHookTimeLimits(t *testing.T) {
 	})
 }
 
-func TestHookNoSocketDoesNothing(t *testing.T) {
-	e := newHookEnv(t) // no broker, no socket file: not in an agentyard VM
+func TestHookOutsideAgentyardDoesNothing(t *testing.T) {
+	e := newHookEnv(t) // no broker, no socket file, no state folder: not an agent
+	e.state = filepath.Join(e.dir, "none")
 	out, took := e.run("Stop", "{}")
 	if out != "" || took > 50*time.Millisecond {
 		t.Errorf("stdout %q after %s", out, took)
 	}
-	if _, err := os.Stat(filepath.Join(e.state, SpoolName)); err == nil {
-		t.Error("spooled with no socket at all")
+	if _, err := os.Stat(e.state); err == nil {
+		t.Error("it made a state folder")
+	}
+}
+
+// A daemon that ends in order takes the agents' sockets with it: what an agent
+// says before the next one is there isn't lost.
+func TestHookKeptWhileTheDaemonRestarts(t *testing.T) {
+	e := newHookEnv(t)
+	if out, took := e.run("SessionStart", `{"hook_event_name":"SessionStart","source":"startup"}`); out != "" || took > 300*time.Millisecond {
+		t.Errorf("stdout %q after %s", out, took)
+	}
+	if got := spoolEvents(e.spool()); !slices.Equal(got, []string{"SessionStart"}) {
+		t.Fatalf("kept %v", got)
+	}
+	b := newFakeBroker(t, e.dir)
+	e.run("Stop", `{"hook_event_name":"Stop"}`)
+	if got := b.hookEvents(); !slices.Equal(got, []string{"SessionStart(r)", "Stop"}) {
+		t.Errorf("the next daemon got %v", got)
 	}
 }
 

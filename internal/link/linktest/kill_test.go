@@ -25,6 +25,7 @@ import (
 
 // record is a line of what a daemon has on its disk.
 type record struct {
+	At      int64  // ms
 	Kind    string // began; sending, kept (Msg); got, said (Key: as in book)
 	Key     string `json:",omitempty"`
 	Text    string `json:",omitempty"`
@@ -138,6 +139,7 @@ func (f far) run() {
 	}
 	d.reply = true
 	d.disk = func(x record) {
+		x.At = time.Now().UnixMilli()
 		b, _ := json.Marshal(x)
 		if _, err := disk.Write(append(b, '\n')); err != nil {
 			panic(err)
@@ -325,10 +327,10 @@ func judge(a, b *process) (o outcome) {
 			o.untold++
 		}
 		if len(got.at) > 1 && !got.excused && (sends < 2 || m.What != "kill") { // each kill is one of its own
-			o.bad = append(o.bad, fmt.Sprintf("%s arrived %d times, at %v of its disk", m, len(got.at), got.at))
+			o.bad = append(o.bad, fmt.Sprintf("%s arrived %d times:%s", m, len(got.at), got.how))
 		}
 		if len(said.at) > 1 && !said.excused && sends < 2 {
-			o.bad = append(o.bad, fmt.Sprintf("the sender of %s heard %d times, at %v of its disk", m, len(said.at), said.at))
+			o.bad = append(o.bad, fmt.Sprintf("the sender of %s heard %d times:%s", m, len(said.at), said.how))
 		}
 		for _, x := range got.what {
 			if x.Text != m.Text || x.Mine != got.what[0].Mine {
@@ -352,7 +354,8 @@ func judge(a, b *process) (o outcome) {
 type found struct {
 	at      []int
 	what    []record
-	excused bool // each but the last was among the last things of a life
+	excused bool // each but the last was shortly before the end of a life
+	how     string
 }
 
 func (f found) mine() string {
@@ -370,11 +373,17 @@ func times(disk []record, kind, key string) (f found) {
 		}
 		if len(f.at) > 0 {
 			// A new life began within a few records of the time before.
-			near := false
-			for _, y := range disk[f.at[len(f.at)-1]:min(i, f.at[len(f.at)-1]+12)] {
-				near = near || y.Kind == "began"
+			was := f.at[len(f.at)-1]
+			k := slices.IndexFunc(disk[was:i], func(y record) bool { return y.Kind == "began" })
+			// Taking a message is written down with what it did. That its sender
+			// was told may be written a little later: told the same again, it
+			// loses nothing (what differs is wrong all the same, judge).
+			f.excused = f.excused && k >= 0 && (k < 12 || kind == "said" && disk[was+k-1].At-disk[was].At < 1000)
+			if k < 0 {
+				f.how += " again in the same life;"
+			} else {
+				f.how += fmt.Sprintf(" again in a later life, after that one had gone on for %d things and %d ms;", k-1, disk[was+k-1].At-disk[was].At)
 			}
-			f.excused = f.excused && near
 		}
 		f.at, f.what = append(f.at, i), append(f.what, x)
 	}

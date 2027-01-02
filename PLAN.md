@@ -1631,8 +1631,32 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 **Not covered:** the receiver's database waits for `fsync`, which on a Mac isn't the disk itself: a power cut in just that moment can lose what it had answered.
 
 **For the central server later:** the same names and the same bus, with the daemons as clients over TLS, a key for each machine, and an account for each team. Nothing now may assume that the two ends are one person's, or that there are only two.
+- **One program with NATS inside, and daemons as plain clients** that queue in their own server while it's away. Not leaf nodes: in the trial they caught up in 42 s where clients took 5, and took three times the memory.
+- **A key for each machine,** checked by our own Go code. The company's sign-in (OIDC) adds a machine, for that key only, and is asked for again every so often: OIDC doesn't say when somebody leaves.
+- **The server checks which machine may send what to which;** which agent may message which stays with both daemons (`peers`), as a daemon speaks for all of its agents. Only the server's own program may make readers of a stream: NATS doesn't check where they deliver.
+- **One message on its way at a time** for each receiver keeps the order, and is fast enough (1,000 waiting: 5 to 6 s after the server is back). Ids there begin with the sender's, as the senders share a stream. Cards stay in memory.
+- **Messages are signed from its first day,** with sender, receiver, kind and id outside the body, so that sealing them can come later. Until then whoever runs the server can read them. Logins are lent over ssh only, never through it.
+- **One machine with a backup first,** three when a customer asks (a leader lost: 50 to 75 ms without one).
+- Measured with 30 daemons and 300 agents: 55 MB. Not tried: slow networks, days of running, three servers apart, a real company's sign-in.
 
 **Must hold:** nothing lost or doubled whoever dies when; a full disk or a broken store says so and never keeps the daemon from starting; a dead link is noticed in about 3 s; a computer that slept goes on; Windows, Linux and macOS alike.
+
+### Reliability tests (agreed 2027-01-01)
+
+In this order: timing on a fake clock, and starts that are interrupted; the coding agents' screens against the stand-in model; fuzzing what a harness's script is given; TLA+ models of message delivery and of the standby. Not Lean, nor Bombadil.
+
+**Interrupted starts:** an agent is never left in "starting", and never "stopped" or "unknown" while it runs. Every step of a start is cut by a stop, a restart, a second start, the daemon ending or being killed, its sandbox or Rex dying, and all at once: on stand-ins for every isolation (`TestInterruptedStarts`), and for real (`TestStartCuts` in `desktop/uitest/matrix`). Found so far, by the real ones:
+- **The daemon killed as the start's hook came:** the agent stayed unknown. What no daemon took is read from its spool when it's adopted.
+- **The app's "open" cut off by a restart** wasn't made again.
+- **A folder that a shell still wrote to** couldn't be deleted. It's renamed first, so that nothing finds it.
+- **Started again while a stop was still ending its start:** it stayed stopped.
+- **A hook in the daemon's first moments:** the agents' sockets were open before the records were read, so it overwrote its agent's, which then counted as stopped; a message sent then got an older one's id. The records are read first now.
+
+### Who changes what, and who has gone quiet (from pi-mesh, built 2027-01-02)
+
+- **Agents in one folder reserve the files they're about to change** (`files_reserve`, `files_release`), and are told who has one. All or nothing, 100 at most, and given back when the agent stops or has rested for 5 minutes. It's an agreement: nothing is blocked.
+- **"Working, silent":** an agent at work that no event came from for 15 minutes is marked, with the tool it's in if it's in one. Not while it waits for another agent's answer.
+- Both show for agents on other machines. Reserved files only on the machine of the agents' owner: file names say what somebody works on.
 
 ---
 

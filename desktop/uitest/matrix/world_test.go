@@ -451,6 +451,9 @@ func (w *world) nothingRuns() {
 		}
 		var left []string
 		for _, p := range all {
+			if strings.Contains(p.Command, " --manpath ") {
+				continue // a new fish writes its completions once, beside what started it
+			}
 			if p.PID != os.Getpid() && p.Parent != os.Getpid() && ours(p.Command) {
 				left = append(left, fmt.Sprintf("%d %s", p.PID, w.safe(p.Command, 160)))
 			}

@@ -263,8 +263,11 @@ func script(of harness.Check, peers []string) mockmodel.Script {
 			t = append(t, mockmodel.Turn{Status: s, Text: fmt.Sprintf("mockfront refuses with %d", s), Match: fmt.Sprintf("refuse-%d", s)})
 		}
 	}
+	for range 500 { // agents that are started over and over are each asked
+		t = append(t, mockmodel.Say("pong one").On("ping-one"))
+	}
 	for range 20 {
-		t = append(t, mockmodel.Say("pong one").On("ping-one"), mockmodel.Say("42").On("19 plus 23"),
+		t = append(t, mockmodel.Say("42").On("19 plus 23"),
 			mockmodel.Say("slow one").On("slow-one").After(6*time.Second),
 			mockmodel.Call("a2a_list_peers", args(map[string]any{})).On("peers-please"), mockmodel.Say("peers listed").On("peers-please"))
 		for _, p := range peers {

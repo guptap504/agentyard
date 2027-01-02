@@ -25,7 +25,9 @@ import (
 //	  -c:v libx264 -preset veryslow -crf 21 -tune animation -movflags +faststart -map_metadata -1 -an demo.mp4
 //
 // The app is an end-to-end build; for a picture of 1600×1020 its fake screen
-// (third_party/mygo/internal/fake, Surface.Scale) was built at 1.25.
+// (third_party/mygo/internal/fake, Surface.Scale) was built at 1.25, and with
+// no room for Windows' buttons in the title bar (TitleBarRoom, Right: 0), as
+// the picture has none.
 // AGENTYARD_VIDEO_TOOLS has the rex and opencode to use: nothing is downloaded.
 func TestVideo(t *testing.T) {
 	out, tools := os.Getenv("AGENTYARD_VIDEO"), os.Getenv("AGENTYARD_VIDEO_TOOLS")
@@ -98,16 +100,21 @@ peers:
 	w.keepOpenCode(tools)
 	w.open()
 	w.pass.Store(false)
-	for _, a := range []string{"web", "api", "trainer"} {
+	// review too: one that starts for a task may ask OpenCode's own free model,
+	// if the task is there before its login is.
+	for _, a := range []string{"web", "api", "trainer", "web/review"} {
 		if b, err := w.ay("up", a); err != nil {
 			w.picture("failed")
 			t.Fatal(err, b)
 		}
 	}
-	for _, a := range []string{"api", "trainer", "web"} {
+	for _, a := range []string{"web/review", "api", "trainer", "web"} {
 		if _, err := w.ready(cell{Name: a, Harness: "opencode"}, 2*time.Minute); err != nil {
 			w.picture("failed")
 			t.Fatal(err)
+		}
+		if a == "web/review" {
+			continue // the video doesn't open it
 		}
 		if err := w.show(a); err != nil { // its terminal is drawn once
 			w.picture("failed")
@@ -126,6 +133,9 @@ peers:
 	stop()
 	if err != nil {
 		t.Error(err)
+	}
+	if n := mm.Remaining(); n > 0 { // somebody failed, and the picture shows it
+		t.Errorf("%d of the script's turns weren't said: not a take to use", n)
 	}
 }
 

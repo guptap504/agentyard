@@ -186,6 +186,9 @@ func (sh *Shell) main() {
 			term.Focus()
 			return true
 		}
+		if t.id == "" {
+			return a.FocusPage()
+		}
 		p := a.PaneOf(t.pane)
 		if t.pane == "" || p == nil || p.Focus == nil {
 			return false
@@ -331,6 +334,7 @@ func (sh *Shell) SetFront(on bool) {
 	for _, t := range sh.terms {
 		t.SetFront(on)
 	}
+	sh.a.PageFront(on)
 }
 
 // Term is the terminal on screen, or nil.

@@ -709,6 +709,19 @@ func (r *Rex) Destroys() []string {
 	return append([]string(nil), r.destroys...)
 }
 
+// Labelled are the IDs of the sessions whose label begins with prefix.
+func (r *Rex) Labelled(_ context.Context, prefix string) ([]string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, s := range r.sessions {
+		if !s.removed && strings.HasPrefix(s.label, prefix) {
+			out = append(out, s.id)
+		}
+	}
+	return out, nil
+}
+
 // Sessions lists the labels of the sessions that exist.
 func (r *Rex) Sessions() []string {
 	r.mu.Lock()
@@ -921,6 +934,7 @@ func (r *Rex) Process(_ context.Context, _, block string) (driver.Proc, error) {
 	} else if len(b.argv) > 0 && !b.shell {
 		p.Program = b.argv[0]
 	}
+	p.Dir = b.local
 	p.Foreground, p.ForegroundSelf = b.foreground, b.foreground == ""
 	if p.ForegroundSelf {
 		p.Foreground = p.Program

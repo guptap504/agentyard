@@ -35,6 +35,10 @@ const CheckSession = "agentyard_check"
 // read it or type into it.
 const SignInSession = "agentyard_signin_"
 
+// ShellsSession begins the label of the session with the machine's own shells
+// (…_<the server's instance>): the user's, never an agent's.
+const ShellsSession = "agentyard_shells_"
+
 // Dir is where the home's Rex server keeps everything.
 func Dir(home string) string { return filepath.Join(home, "rex") }
 

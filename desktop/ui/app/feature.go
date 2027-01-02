@@ -267,6 +267,9 @@ func (a *App) Do(act keys.Action) {
 			return
 		}
 	}
+	if a.pageDoes(act) {
+		return
+	}
 	for _, f := range a.Features {
 		if fn := f.Keys[act]; fn != nil && fn() {
 			return

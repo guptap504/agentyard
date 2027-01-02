@@ -34,6 +34,7 @@ import (
 	"github.com/guptap504/agentyard/internal/clean"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/crash"
 	"github.com/guptap504/agentyard/internal/creds"
 	"github.com/guptap504/agentyard/internal/driver"
 	"github.com/guptap504/agentyard/internal/driver/container"
@@ -203,6 +204,7 @@ type Daemon struct {
 	hostEnv      *creds.Host
 	loginCheck   *creds.HostLoginCheck
 	signins      signIns
+	shells       shells          // this machine's own (shells.go)
 	hostLogin    loginCache      // hostLogins, for a while
 	unisolated   bool            // no sandbox: agents run on the host as the user (setup.SandboxNone)
 	refreshing   map[string]bool // per harness: its login refresh loop runs
@@ -687,6 +689,7 @@ func Run(ctx context.Context, o Options) error {
 		go d.keepOwnTools(ctx)
 		go d.keepFresh(ctx, templates)
 	}
+	crash.Go(func() { d.findShells(ctx) })
 	if o.Drivers == nil || o.CheckLogins {
 		go d.oldSignIns(ctx)
 		go d.watchLogins(ctx)

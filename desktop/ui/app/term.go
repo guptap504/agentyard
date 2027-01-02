@@ -110,62 +110,82 @@ type Term struct {
 
 // NewTerminal makes the terminal of an agent's window.
 func (a *App) NewTerminal(agent, window string) *Term {
-	t := &Term{Agent: agent, Window: window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal(""), Unsent: ui.NewSignal(TermUnsent{})}
-	t.Terminal = a.opts.Terminal(TerminalOptions{
+	return a.terminal(&Term{Agent: agent, Window: window}, TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.Attach(agent, window) },
-		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
-		Key: a.Key,
-		OnState: func(s TermStatus) {
-			a.Post(func() {
-				t.Shown = t.Shown || s.State == TermLive
-				t.Status.Set(s)
-				if s.State == TermEnded {
-					a.Ended(agent, window)
-				}
-			})
-		},
-		OnFind:   t.Found.Set,
-		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
-		OnLink:   func(l core.Link) { l.Agent = agent; a.Follow(l, core.Click) },
-		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnHover:  t.Link.Set,
-		OnZoom:   a.ZoomTerm,
-		Menu:     func(l core.Link) []kit.MenuItem { l.Agent = agent; return a.termMenu(window, l) },
-	})
-	t.SetFront(a.Core.Front())
-	return t
+		Key:    a.Key,
+		OnLink: func(l core.Link) { l.Agent = agent; a.Follow(l, core.Click) },
+		Menu:   func(l core.Link) []kit.MenuItem { l.Agent = agent; return a.termMenu(window, l) },
+	}, func() { a.Ended(agent, window) })
 }
 
 // SignInTerminal makes the terminal of a harness's sign-in. No agent has it:
 // it's in no list of windows, and what's typed there is told to nobody.
 func (a *App) SignInTerminal(run core.SignInRun) *Term {
-	t := &Term{Window: run.Window, Status: ui.NewSignal(TermStatus{}), Found: ui.NewSignal(TermFind{}), Copies: ui.NewSignal(0), Link: ui.NewSignal(""), Unsent: ui.NewSignal(TermUnsent{})}
-	t.Terminal = a.opts.Terminal(TerminalOptions{
+	return a.terminal(&Term{Window: run.Window}, TerminalOptions{
 		Attach: func() (core.Attach, error) { return a.Core.SignInAttach(run) },
-		Dark:   a.TermIsDark(), Size: a.TermSize.Peek(),
 		// Every key is the sign-in's, Esc too, but the one that leaves it.
 		Key: func(mods ui.Modifiers, key ui.Key) bool {
 			return a.Keys.ActionOf(mods, key) == keys.CloseWindow && a.Key(mods, key)
 		},
-		OnState: func(s TermStatus) {
-			a.Post(func() {
-				t.Shown = t.Shown || s.State == TermLive
-				t.Status.Set(s)
-			})
-		},
-		OnFind:   t.Found.Set,
-		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
-		OnLink: func(l core.Link) {
-			if run.Host != "" && core.IsPath(l.Text) {
-				a.Hint("That's on "+run.Host, "It can't be opened from here: "+l.Text)
-				return
+		OnLink: a.linkOn(run.Host),
+	}, nil)
+}
+
+// MachineTerminal makes the terminal of one of a machine's own shells, which
+// no agent has either. ended runs once its window is gone, and changed as
+// something else may have come to run in it: both on the main thread.
+func (a *App) MachineTerminal(host, window string, ended, changed func()) *Term {
+	return a.terminal(&Term{Window: window}, TerminalOptions{
+		Attach: func() (core.Attach, error) { return a.Core.MachineShellAttach(host, window) },
+		Key: func(mods ui.Modifiers, key ui.Key) bool {
+			if a.Key(mods, key) {
+				return true
 			}
-			a.Follow(l, core.Click)
+			changed()
+			return false
 		},
-		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnHover: t.Link.Set,
-		OnZoom:  a.ZoomTerm,
-	})
+		OnTitle: func(string) { a.Post(changed) },
+		OnLink:  a.linkOn(host),
+		Menu: func(l core.Link) []kit.MenuItem {
+			if host != "" && core.IsPath(l.Text) { // this computer's file of that name is another
+				l = core.Link{}
+			}
+			return append(a.textMenu(l), a.MenuItem("New Shell", keys.NewShell), a.MenuItem("Close Shell", keys.CloseWindow))
+		},
+	}, ended)
+}
+
+// linkOn follows a link in a terminal that's no agent's, on host.
+func (a *App) linkOn(host string) func(core.Link) {
+	return func(l core.Link) {
+		if host != "" && core.IsPath(l.Text) {
+			a.Hint("That's on "+host, "It can't be opened from here: "+l.Text)
+			return
+		}
+		a.Follow(l, core.Click)
+	}
+}
+
+// terminal makes t with o and what every one has.
+func (a *App) terminal(t *Term, o TerminalOptions, ended func()) *Term {
+	t.Status, t.Found, t.Copies = ui.NewSignal(TermStatus{}), ui.NewSignal(TermFind{}), ui.NewSignal(0)
+	t.Link, t.Unsent = ui.NewSignal(""), ui.NewSignal(TermUnsent{})
+	o.Dark, o.Size = a.TermIsDark(), a.TermSize.Peek()
+	o.OnState = func(s TermStatus) {
+		a.Post(func() {
+			t.Shown = t.Shown || s.State == TermLive
+			t.Status.Set(s)
+			if s.State == TermEnded && ended != nil {
+				ended()
+			}
+		})
+	}
+	o.OnFind = t.Found.Set
+	o.OnUnsent = func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) }
+	o.OnCopy = func() { t.Copies.Set(t.Copies.Peek() + 1) }
+	o.OnHover = t.Link.Set
+	o.OnZoom = a.ZoomTerm
+	t.Terminal = a.opts.Terminal(o)
 	t.SetFront(a.Core.Front())
 	return t
 }
@@ -194,31 +214,30 @@ func (a *App) ZoomTerm(steps int) {
 	}
 }
 
-// termMenu is what a terminal's context menu has after Copy, Paste, Select
-// All and Clear.
-// link is the one that was clicked, of the agent whose terminal it is.
-func (a *App) termMenu(window string, link core.Link) []kit.MenuItem {
-	agent := link.Agent
-	item := func(text string, act keys.Action) kit.MenuItem {
-		mods, key := a.Keys.Of(act)
-		return kit.MenuItem{Text: text, Mods: mods, Key: key, Run: func() { a.Do(act) }}
-	}
-	usual := item("Usual", keys.TextUsual)
+// textMenu is what every terminal's context menu has after Copy, Paste,
+// Select All and Clear. link is the one that was clicked.
+func (a *App) textMenu(link core.Link) []kit.MenuItem {
+	usual := a.MenuItem("Usual", keys.TextUsual)
 	usual.Disabled = a.TermSize.Peek() == TermSize
 	var out []kit.MenuItem
 	if l := a.linkItems(link); len(l) > 0 {
 		out = append(append(out, kit.MenuItem{}), l...)
 	}
-	out = append(out, []kit.MenuItem{{}, item("Find…", keys.Find),
+	return append(out, []kit.MenuItem{{}, a.MenuItem("Find…", keys.Find),
 		{Text: "Text Size", Items: []kit.MenuItem{
-			item("Larger", keys.TextLarger), item("Smaller", keys.TextSmaller), usual,
+			a.MenuItem("Larger", keys.TextLarger), a.MenuItem("Smaller", keys.TextSmaller), usual,
 		}}, {}}...)
+}
+
+// termMenu is that of an agent's terminal, whose link it is.
+func (a *App) termMenu(window string, link core.Link) []kit.MenuItem {
+	agent, out := link.Agent, a.textMenu(link)
 	if x := a.PeekAgent(agent); x != nil && x.Kind != "worker" && MainOf(agent) == agent { // a subagent has none of its own
-		out = append(out, item("New Shell", keys.NewShell))
+		out = append(out, a.MenuItem("New Shell", keys.NewShell))
 	}
 	for _, t := range a.PeekTabs(agent).Tabs() {
 		if t.ID == window && t.Window != nil && !t.Window.Agent {
-			out = append(out, item("Close Shell", keys.CloseWindow))
+			out = append(out, a.MenuItem("Close Shell", keys.CloseWindow))
 		}
 	}
 	return out

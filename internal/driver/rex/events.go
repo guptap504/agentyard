@@ -50,6 +50,7 @@ type procDesc struct {
 	Name   string `json:"name"`
 	Argv0  string `json:"argv0"`
 	Script string `json:"script"`
+	Cwd    string `json:"cwd"`
 }
 
 func (p procDesc) label() string { return driver.ProcessLabel(p.Script, p.Argv0, p.Name) }

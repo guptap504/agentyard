@@ -54,6 +54,8 @@ type Sessions interface {
 	// that doesn't answer is ended, with the terminals on it.
 	CheckWay(ctx context.Context, t cli.Target) error
 	SignInTarget(ctx context.Context, r control.SignInRun) (cli.Target, error)
+	// ShellsTarget is where a machine's own shells are.
+	ShellsTarget(ctx context.Context, r control.MachineShells) (cli.Target, error)
 	CloseWindow(ctx context.Context, t cli.Target, window string) error
 	Shell(ctx context.Context, agent string) (string, error)
 	Close()
@@ -103,8 +105,9 @@ type Core struct {
 	linkUp     map[string]bool // by host, as last read; guarded by refreshing
 
 	mu      sync.Mutex
-	targets map[string]cli.Target // open agents' sessions, by agent
-	looking map[string]bool       // the hosts whose terminals' way is looked at, and whether they're up by now (lookAtWays)
+	targets map[string]cli.Target    // open agents' sessions, by agent
+	shells  map[string]MachineShells // the machines' own, by host, as last heard
+	looking map[string]bool          // the hosts whose terminals' way is looked at, and whether they're up by now (lookAtWays)
 	plans   map[string]ui.AddPlan
 	marked  map[[2]string]bool // the files (agent, path) read with a byte order mark
 	// The search of a project's files under way (FileSearch), and this
@@ -157,7 +160,7 @@ func New(o Options) *Core {
 	}
 	c := &Core{
 		opts: o, b: o.Backend, gui: o.Sessions, sys: o.System, ctx: ctx, cancel: cancel,
-		targets: map[string]cli.Target{}, looking: map[string]bool{}, linkUp: map[string]bool{}, plans: map[string]ui.AddPlan{},
+		targets: map[string]cli.Target{}, shells: map[string]MachineShells{}, looking: map[string]bool{}, linkUp: map[string]bool{}, plans: map[string]ui.AddPlan{},
 		states: map[string]state.State{}, unseen: map[string]bool{}, held: map[string]bool{},
 		wake: make(chan struct{}, 1), retry: make(chan struct{}, 1), started: make(chan struct{}),
 	}

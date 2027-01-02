@@ -253,6 +253,21 @@ func (g *GUI) SignInTarget(ctx context.Context, r control.SignInRun) (Target, er
 	return Target{Addr: addr, SessionID: r.SessionID, Session: r.Session, Agent: r.Window}, nil
 }
 
+// ShellsTarget is where a machine's own shells are: here, or on that machine,
+// over ssh.
+func (g *GUI) ShellsTarget(ctx context.Context, r control.MachineShells) (Target, error) {
+	return g.Reach(ctx, ShellsWay(r))
+}
+
+// ShellsWay is ShellsTarget without going there: for CheckWay.
+func ShellsWay(r control.MachineShells) Target {
+	t := Target{Addr: r.RexServer, SessionID: r.SessionID, Session: r.Session}
+	if r.Host != "" {
+		t.host, t.remote = r.Host, r.RexServer
+	}
+	return t
+}
+
 // CloseWindow closes one of the session's windows, a shell's or another
 // tab's, ending what runs in it. The agent's own window isn't one: closing
 // it would stop the agent (agentyard stop does that, saying so).

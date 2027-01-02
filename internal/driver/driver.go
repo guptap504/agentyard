@@ -24,6 +24,10 @@ import (
 // apart.
 var ErrNoBlock = errors.New("rex: no such block or session")
 
+// ErrWindowGone is NewWindow's for a program that ended at once, and its
+// window with it.
+var ErrWindowGone = errors.New("its window is gone")
+
 // Machine is what smolvm reports about one VM.
 type Machine struct {
 	Name    string
@@ -138,6 +142,8 @@ type Proc struct {
 	Shell  bool
 	Exited bool
 	Code   int // its exit code, once Exited (-1 for a signal)
+	// Dir is the folder on this machine of the program in front ("" unknown).
+	Dir string
 }
 
 // Window is one window of a session, with its blocks.

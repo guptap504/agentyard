@@ -31,7 +31,10 @@ type hostAgents struct {
 // PeerAgents: host, which this one dials, has these agents.
 func (l *linkLocal) PeerAgents(host string, names []string, all bool) {
 	l.d.saidAgents.Store(host, hostAgents{names, all})
-	go l.d.followAgents(host) // it writes a file, and the link goes on
+	go func() { // it writes a file, and the link goes on
+		l.d.followAgents(host)
+		l.d.tellAgents()
+	}()
 }
 
 // followAgents has mesh.yaml list the agents of host as host said last.

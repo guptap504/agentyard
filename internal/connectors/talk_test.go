@@ -87,12 +87,21 @@ func TestTalkIsKept(t *testing.T) {
 		}
 	}
 	// An agent that's gone is no longer heard of; one of another machine may
-	// only be away.
-	if err := s.Keep(func(a string) bool { return a == "api" }); err != nil {
+	// only be away, unless that machine says it's gone.
+	if err := s.Keep(func(a string) bool { return a == "api" || a == "far@box" }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.KeepFar([]string{"laptop"}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.Talk(a); !slices.Equal(got.Agents, []string{"api", "far@box"}) || got.User == nil {
 		t.Errorf("%+v", got)
+	}
+	if err := s.KeepFar([]string{"box"}, []string{"other@box"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Talk(a); !slices.Equal(got.Agents, []string{"api"}) {
+		t.Errorf("gone on its machine: %+v", got.Agents)
 	}
 	l, _ := s.List()
 	if len(l) != 2 || l[0].Talk == nil || l[0].Talk.User.ID != "7" || l[1].Talk.User != nil {

@@ -215,7 +215,8 @@ func (s *Set) Forget(agent string) error {
 	return s.Keep(func(a string) bool { return a != agent })
 }
 
-// Keep takes it away from every agent that isn't here.
+// Keep takes it away from every agent that isn't here. here is asked of those
+// on other machines too: web@laptop.
 func (s *Set) Keep(here func(agent string) bool) error {
 	if err := s.keepTalk(here); err != nil {
 		return err
@@ -243,6 +244,7 @@ func (s *Set) Keep(here func(agent string) bool) error {
 // Usable is a connector as an agent sees it: only the tools it may use.
 type Usable struct {
 	Connector string       `json:"connector"`         // the user's name for it
+	On        string       `json:"on,omitempty"`      // the machine it's on, if that's another
 	Service   string       `json:"service,omitempty"` // what it is, if that's another
 	About     string       `json:"about,omitempty"`
 	Tools     []UsableTool `json:"tools"`
@@ -366,6 +368,8 @@ type Call struct {
 	Script string `json:"script,omitempty"`
 	// ID is the connector's that it was checked for.
 	ID string `json:"id,omitempty"`
+	// On is the machine it lives on, if that's another.
+	On string `json:"on,omitempty"`
 
 	Title string `json:"-"` // the connector's, for the user
 	About string `json:"-"` // what the tool does, its first line

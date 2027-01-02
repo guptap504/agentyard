@@ -24,6 +24,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/bus"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -200,6 +201,10 @@ func (f *fakeLocal) PeerAgents(host string, names []string, all bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.has = append(f.has, fmt.Sprint(host, " ", names, " ", all))
+}
+
+func (f *fakeLocal) Account(_ context.Context, host string, owner bool, c connectors.FarCall) (connectors.FarAnswer, error) {
+	return connectors.FarAnswer{Text: fmt.Sprint(c.What, " for ", c.Agent, " of ", host, ", owner ", owner)}, nil
 }
 
 func (f *fakeLocal) LinkChanged(host string, up bool) {

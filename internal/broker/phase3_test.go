@@ -190,7 +190,7 @@ func TestScratchSpawn(t *testing.T) {
 		t.Error("its session, which others share, replaces plain tabs")
 	}
 	brief := h.briefOf("notes")
-	for _, want := range []string{"you are `notes`, a scratch agent", "You have no project", "no one to delegate to"} {
+	for _, want := range []string{"you are `notes`, a scratch agent", "You have no project", "You have no peers", "You may have subagents", "are tasks for you", "a2a_reply(task_id", "a2a_get_task"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("its brief lacks %q:\n%s", want, brief)
 		}

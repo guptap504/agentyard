@@ -112,7 +112,7 @@ func TestOrchestratorOfNoProjects(t *testing.T) {
 			t.Errorf("its brief lacks %q:\n%s", want, res.Stdout)
 		}
 	}
-	if strings.Contains(res.Stdout, "no one to delegate to") {
+	if strings.Contains(res.Stdout, "You have no peers") {
 		t.Errorf("its brief says it's no use:\n%s", res.Stdout)
 	}
 	if s := fmt.Sprint(h.mustCall("lead", wire.MethodStatus, nil)); !strings.Contains(s, "frontend") || !strings.Contains(s, "infra") {
@@ -397,7 +397,7 @@ func TestAdminAddAgent(t *testing.T) {
 		{wire.MethodAddAgent, map[string]any{"kind": "orchestrator", "name": "boss", "coordinates": []string{"backend", "infra"}}, "add orchestrator boss, in a sandbox of its own, which may manage backend, infra (start", []string{"add orchestrator backend,infra"}},
 		{wire.MethodAddProject, map[string]any{"path": h.root + "/docs"}, "add project docs at", []string{"add project " + h.root + "/docs", "link lead docs true"}},
 		{wire.MethodSetVersion, map[string]any{"program": "smolvm", "version": "2.1.0", "host": "devbox"}, "keep smolvm at 2.1.0 on devbox", []string{"version keep smolvm at 2.1.0 on devbox"}},
-		{wire.MethodSetVersion, map[string]any{"program": "claude", "version": "2.1.0"}, "keep claude at 2.1.0 on all machines", []string{"version keep claude at 2.1.0 on all machines"}},
+		{wire.MethodSetVersion, map[string]any{"program": "claude", "version": "2.1.0"}, "keep claude at 2.1.0 on this machine", []string{"version keep claude at 2.1.0 on this machine"}},
 		{wire.MethodSetVersion, map[string]any{"program": "smolvm"}, "have smolvm at the newest version that works on this machine", []string{"version have smolvm at the newest version that works on this machine"}},
 		{wire.MethodRemoveProject, map[string]any{"agent": "infra", "purge": true}, "remove infra and delete its VM", []string{"remove infra purge=true"}},
 	} {

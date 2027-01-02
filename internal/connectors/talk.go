@@ -200,10 +200,9 @@ func (s *Set) DropTalkState(id string) {
 }
 
 // keepTalk leaves out this computer's agents that are gone: another of such a
-// name starts as one nobody writes to from outside. One on another machine
-// stays: this one may not know of it now.
+// name starts as one nobody writes to from outside.
 func (s *Set) keepTalk(here func(agent string) bool) error {
-	gone := func(a string) bool { return !strings.Contains(a, "@") && !here(a) }
+	gone := func(a string) bool { return !here(a) }
 	all, err := s.talks()
 	if err != nil {
 		return err

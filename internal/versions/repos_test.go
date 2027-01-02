@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness/plugins"
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // A coding agent that's in two repositories is the first one's, whichever has
@@ -88,4 +89,32 @@ func TestRepos(t *testing.T) {
 			t.Errorf("%+v", f)
 		}
 	})
+}
+
+// Coding agents come from a private repository too, with the machine's own ssh
+// key.
+func TestRepoOverSSH(t *testing.T) {
+	root := testkit.SSHGit(t)
+	s := newShelf(t, "secret")
+	t.Setenv(plugins.EnvFrom, "")
+	const at = "ssh://git@git.acme.example:2222/acme/harnesses"
+	if err := s.m.DropRepo(plugins.Repo); err != nil {
+		t.Fatal(err)
+	}
+	site := t.TempDir()
+	if _, err := plugins.Publish(s.from, site); err != nil {
+		t.Fatal(err)
+	}
+	testkit.PublishDir(t, root, "acme/harnesses", site)
+	if err := s.m.AddRepo(t.Context(), at); err != nil {
+		t.Fatal(err)
+	}
+	l := s.m.Library(t.Context(), true)
+	if l.Error != "" || len(l.List) != 1 || l.List[0].Name != s.name || l.List[0].From != at {
+		t.Fatalf("%+v", l)
+	}
+	all, _ := plugins.From()
+	if files, err := all[0].Files(t.Context(), l.List[0].Plugin); err != nil || len(files) != 1 {
+		t.Errorf("%v %v", files, err)
+	}
 }

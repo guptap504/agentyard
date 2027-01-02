@@ -55,6 +55,7 @@ const (
 	methodControl  = "control"  // ? from the dialer only: open or shell an agent's session here
 	methodLogin    = "login"    // ? to the dialer only: a login of its, or an agent's API key kept there (forward_login)
 	methodBrowse   = "browse"   // ? to the dialer only: its app does an agent's browser tool
+	methodAccount  = "account"  // ? both ways: what an agent may do with an account that lives there
 	methodForwards = "forwards" // ? from the dialer only: whether it forwards its logins here
 )
 

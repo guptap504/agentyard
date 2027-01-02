@@ -266,7 +266,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFilePart, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodHeld, control.MethodChatStand, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults, control.MethodSchedules, control.MethodMachineShells:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFilePart, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodHeld, control.MethodChatStand, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults, control.MethodSchedules, control.MethodHarnesses, control.MethodConnectors, control.MethodMachineShells:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -696,6 +696,16 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, errors.New("that's for the computer you're at to do")
 		}
 		return l.d.Harnesses(ctx, hp)
+	case control.MethodConnectors:
+		var cp control.ConnectorsParams
+		if err := json.Unmarshal(p.Params, &cp); err != nil {
+			return nil, err
+		}
+		if cp.Host = ""; cp.Action == control.ConnectorsEverywhere {
+			return nil, errors.New("that's for the computer you're at to do")
+		}
+		cp.Linked = true
+		return l.d.Connectors(ctx, cp)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {
@@ -917,6 +927,7 @@ func (l *linkLocal) LinkChanged(host string, up bool) {
 	l.d.Broker.RemoteLinkChanged(host, up)
 	l.d.markUsed(up)
 	if up {
+		go l.d.tellAgents()
 		l.d.lookAtForwarded() // it may have what agents here wait for
 	}
 }

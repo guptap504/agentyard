@@ -148,6 +148,7 @@ func (d *Daemon) ReloadConfig() {
 	}
 	if mgr := d.links.Load(); mgr != nil {
 		go mgr.ForwardsChanged() // hosts.<h>.forward_login may have
+		go d.tellAgents()
 	}
 }
 

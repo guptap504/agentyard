@@ -10,7 +10,7 @@ They're made in [agentyard-harnesses](https://github.com/guptap504/agentyard-har
 - `internal/harness/luaharness` runs them: it makes a `harness.Adapter` of a script. What a script can't do yet becomes a function or a field there that any harness could use.
 - `internal/harness/all` puts them in the registry, which all other code asks.
 
-To run agentyard with the plugins of a clone, add the folder in the app (**Coding agents › Available › Repositories…**), or start it with `AGENTYARD_HARNESSES=<the clone's whole path>`, which then is the only place they come from.
+To run agentyard with the plugins of a clone, add the folder in the app (the machine's page, **Coding agents › Repositories…**), or start it with `AGENTYARD_HARNESSES=<the clone's whole path>`, which then is the only place they come from.
 
 ## The ones a user has
 
@@ -18,11 +18,11 @@ There can be many more harnesses than anyone wants, so agentyard only looks afte
 
 **Being on the list is having the plugin.** Its program is downloaded when an agent first needs it.
 
-**A version is for all machines.** The list, which version of the program to stay on, and the user's own scripts go from the app's agentyard to each machine it's linked to, when the link comes up and at each change. The last change wins, by its time. What only the other machine has stays there, and a removal isn't sent. Each machine still gets and tries its programs itself, so one may be behind; the app says which, and why.
+**Each machine has its own.** The list, which version of a program to stay on, the user's own scripts and the repositories belong to one machine. The app on the user's computer shows and changes another machine's over the link (`control.HarnessesParams.Host`), and that machine does it itself: it gets, tries and keeps its own. **Use on all machines** copies one choice to the others once (`Choice`, `Take`); each is on its own again from then on. To lend another machine a login, this computer needs the coding agent too, since its script says where the login is.
 
 **A script of the user's own** (made in the app, or from a file) is used in place of the shared one until they go back to that. Updates of the shared one don't reach it.
 
-Only the user adds, edits and removes them: no agent has a tool for it. An orchestrator may ask for a version, which waits for the user's approval. In the app it's the page **Coding agents** (`desktop/ui/harnesses`), made of the same parts as the connectors' (`desktop/ui/shelf`).
+Only the user adds, edits and removes them: no agent has a tool for it. An orchestrator may ask for a version, which waits for the user's approval. In the app it's **Coding agents** on a machine's page (`desktop/ui/harnesses`), made of the same parts as the connectors' (`desktop/ui/shelf`).
 
 ## How a machine gets them
 
@@ -37,11 +37,11 @@ AGENTYARD_HARNESSES=<clone, or an address>           # a daemon that gets its pl
 
 `publish` refuses a plugin whose files changed while its version didn't, one whose version went down, and one that disappeared. With a folder, each change counts as a newer one, so the version can wait until it's published.
 
-**Repositories of the user's own** (`internal/pluginindex/repos.go`, `<home>/repos.json`; connectors have theirs in the same file) come before agentyard's, in the order they were added, and agentyard's can be turned off. They're on GitHub, which has its list on the branch `published`, an https address of an `index.json`, or a folder.
+**Repositories of the user's own** (`internal/pluginindex/repos.go`, `<home>/repos.json`; connectors have theirs in the same file) come before agentyard's, in the order they were added, and agentyard's can be turned off. They're on GitHub, which has its list on the branch `published`, an https address of an `index.json`, a folder, or an ssh address (`git@github.com:acme/harnesses.git`, on any git server). With that one the machine gets the branch `published` by git, with its own ssh key, so the repository can be private (`internal/pluginindex/ssh.go`). Its job has to make that branch, as the public repository's does (`go run ./internal/harness/publish <clone> <out>`).
 
 - A harness is the first one's that has it. One from another repository than the one in use counts as newer, whatever its number, and is tried like any other. So adding a repository moves a harness to it, and removing it moves it back.
 - If the repository that the plugin in use came from can't be asked, it isn't replaced by another's.
-- A linked machine is told the repositories with the list of harnesses. It asks those too, after its own. Folders aren't sent.
+- They're that machine's alone, and it asks them itself.
 
 **One is checked before it's anything else**: the API it needs, the hash of each file, that it loads and has every function of a harness, that it names nothing of another harness's (its program, its files, its hosts), and that a new harness doesn't put itself before the one new agents have by default.
 

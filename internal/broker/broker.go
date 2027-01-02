@@ -21,6 +21,7 @@ import (
 	"net"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -168,6 +169,10 @@ type Config struct {
 
 	// Browse has the user's app do an agent's browser tool (nil: none can).
 	Browse func(ctx context.Context, c wire.BrowseCall) (wire.BrowseAnswer, error)
+
+	// Far is an agent's use of accounts that live on other machines (nil:
+	// there are none).
+	Far func(ctx context.Context, c connectors.FarCall) (connectors.FarAnswer, error)
 
 	VM  driver.VM
 	Rex driver.Rex
@@ -353,7 +358,7 @@ func New(cfg Config) (*Broker, error) {
 	}
 	// An agent removed while agentyard was off leaves nothing to the next of
 	// its name.
-	if err := b.connectors.Keep(func(agent string) bool { return b.agents[agent] != nil }); err != nil {
+	if err := b.connectors.Keep(func(agent string) bool { return strings.Contains(agent, "@") || b.agents[agent] != nil }); err != nil {
 		b.audit(audit.Entry{Kind: "connectors_kept", Detail: map[string]any{"error": err.Error()}})
 	}
 	// What listens in a sandbox, from its relay (tabstate.go).

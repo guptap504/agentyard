@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/link"
 	"github.com/guptap504/agentyard/internal/listen"
 	"github.com/guptap504/agentyard/internal/testkit"
@@ -356,6 +357,10 @@ func (l *local) PeerAgents(host string, names []string, _ bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.agents[host] = names
+}
+
+func (l *local) Account(context.Context, string, bool, connectors.FarCall) (connectors.FarAnswer, error) {
+	return connectors.FarAnswer{}, nil
 }
 
 func (l *local) LinkChanged(host string, up bool) {

@@ -475,20 +475,21 @@ func (b *Broker) about(a *agent) string {
 	case orch:
 		w.WriteString(" You have no projects yet. When the user wants work done in one, agentyard_status shows the projects agentyard has: agentyard_link from you to one makes it yours, and agentyard_add_agent adds a new one: a project in a folder, or a scratch agent with none.")
 	default:
-		w.WriteString(" You have no peers, so there's no one to delegate to.")
-		return w.String()
+		w.WriteString(" You have no peers now: no agent of another project to send work to. The user can link you with some, and you're told then.")
 	}
-	if orch {
+	switch {
+	case len(peers) == 0 && len(subs) == 0 && !orch:
+	case orch:
 		w.WriteString(" Plan across the projects, then delegate each change to its project's agent with a2a_send_task (peer, message), saying exactly what you need. When pieces of work are independent, send them in parallel: several a2a_send_task calls at once, or wait=false, in which case each reply is typed into your pane as a message when it arrives. When every reply is in, check the results against what you asked (ask an agent to show you, if you need to see code) and summarise them for the user." +
 			" The replies carry a summary, a commit, and any deviations or breaking changes: read those first.")
-	} else {
+	default:
 		w.WriteString(" When your work needs a change in a peer's project, don't make it or work around it yourself: delegate it with the a2a_send_task tool (peer, message), saying exactly what you need. Use it too whenever the user asks you to ask, tell or check with a peer, or a question is best answered by the peer that owns that code. It waits for the reply by default; the reply carries a summary, a commit, and any deviations or breaking changes: read those first.")
 	}
 	if orch {
 		w.WriteString(" You also manage agentyard for the user. Your projects are yours to run: agentyard_start, agentyard_stop and agentyard_restart (agent, reason) start, stop and restart their agents (and stop and restart you), and agentyard_read_tab, agentyard_open_tab and agentyard_close_tab read, open and close their tabs and yours. You may also change agentyard itself: agentyard_add_agent (a project in a folder, a scratch agent with no folder, or an orchestrator), agentyard_add_subagent (one more agent inside yours or a project's, at once) and agentyard_remove_agent, agentyard_get_settings and agentyard_set_settings, agentyard_link and agentyard_unlink (who may send tasks to whom; a link from you to a project makes it yours), agentyard_pause and agentyard_resume (delivery), and agentyard_set_version (the coding agents' and tools' versions). agentyard_machine shows what a machine has: isolation levels, coding agents, their logins, versions and models. agentyard_status shows every agent, which are yours, what each may send to, and who waits for the user. To see how one of yours is doing, agentyard_inspect shows its state, tasks, terminal and last events in one look; agentyard_tasks and agentyard_activity show the tasks and the log of all of yours. Look before you ask an agent how far it is, and tell the user when one is blocked or failed." +
 			" Give every change a reason: the user sees it in agentyard's Activity, under your name. Deleting an agent's VM and history, a restart that replaces a VM, a new agent, another version of a program, a link beyond your projects, and a settings change that widens what an agent may reach or do (even one it asked you for) wait for the user's approval: the call returns a task id, and the result is typed in later. You can't change your own settings, nor add machines, sign in or restart the daemon; ask the user for those.")
 	}
-	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
+	w.WriteString(" Messages that start with `[a2a · from <agent> · task <id>]` are tasks for you, from another agent or the user: do the work, then call a2a_reply(task_id, summary, artifacts) once. `[a2a reply · …]` messages are replies to tasks you sent, and `[a2a cancel · …]` cancels a task you have." +
 		" agentyard task ids look like t-N. a2a_get_task with no id lists your open tasks, a2a_check_inbox shows full message bodies, a2a_list_peers shows peers' live state, and a2a_cancel_task stops a task you sent.")
 	return w.String()
 }

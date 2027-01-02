@@ -281,6 +281,11 @@ func (w *world) hello(c cell) (string, error) {
 			note = "typed again: its window wasn't on screen yet"
 			_ = w.types(c.addr(), "ping-one", "Enter")
 		}
+		// What looked typed was an older one's, drawn late.
+		if note == "Enter had to be pressed twice" && time.Since(start) > 20*time.Second && w.askedModel(from, " key=") == "" {
+			note = "typed again: the first got lost"
+			_ = w.types(c.addr(), "ping-one", "Enter")
+		}
 		// A restarted one shows its old answers too, so it must have asked.
 		return strings.Contains(s, "pong one") && w.askedModel(from, " key=") != "", tail(s, 500) + "; providers were asked:\n" + tail(w.log(from), 800)
 	})

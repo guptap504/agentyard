@@ -79,7 +79,8 @@ var cuts = []struct {
 }{
 	{"stopped", func(x *cutter) error { return x.stopped() }, func(x *cutter) error { x.up(); return nil }},
 	{"stopped, started at once", func(x *cutter) error { return x.ay("stop", x.c.Name) }, func(x *cutter) error { x.up(); return nil }},
-	{"restarted", func(x *cutter) error { go func() { _, _ = x.w.ay("restart", x.c.Name) }(); return nil }, nil},
+	// Waited for: till it has begun the old one is idle, and would get what's typed.
+	{"restarted", func(x *cutter) error { _, _ = x.w.ay("restart", x.c.Name); return nil }, nil},
 	{"started twice", func(x *cutter) error { x.up(); x.up(); return nil }, nil},
 	{"agentyard restarts", func(x *cutter) error { return x.ay("daemon", "restart") }, nil},
 	{"agentyard is killed", func(x *cutter) error { return x.killed() }, nil},
@@ -230,7 +231,11 @@ func (x *cutter) well(long time.Duration) (string, error) {
 		return note, err
 	}
 	note += fmt.Sprintf(", %.0f s", time.Since(began).Seconds())
-	if _, err := x.w.hello(x.c); err != nil {
+	said, err := x.w.hello(x.c)
+	if said != "" {
+		note += ", " + said
+	}
+	if err != nil {
 		return note, err
 	}
 	if n := len(x.w.inRex(x.c.Name)); n != 1 {

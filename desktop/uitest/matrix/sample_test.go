@@ -233,6 +233,8 @@ func (w *world) whose() (map[int]string, []proc, error) {
 			is[p.PID] = "rex"
 		case strings.Contains(p.Command, "_boot-vm"):
 			is[p.PID] = "vm"
+		case strings.HasPrefix(p.Command, "runsc-"): // gVisor's own, which nothing of ours is the parent of
+			is[p.PID] = "sandbox"
 		case strings.Contains(p.Command, " events"):
 			is[p.PID] = "other,rex events" // the daemon's own clients
 		case in:

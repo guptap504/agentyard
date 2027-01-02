@@ -461,7 +461,7 @@ func (w *world) nothingRuns() {
 		return len(left) == 0, strings.Join(left, "; ")
 	})
 	if err != nil {
-		w.t.Error("after Stop agentyard…: ", err)
+		w.t.Error("after agentyard was stopped or killed: ", err)
 	}
 }
 

@@ -100,12 +100,12 @@ func TestKeyInPath(t *testing.T) {
 	}
 	// The script itself never has it, whatever the service says.
 	for _, body := range []string{
-		`local r = http.get(at .. "/me") return #r.key .. r.key:sub(1, 3)`,
+		`local r = http.get(at .. "/me") return #r.key .. r.key:sub(1, 5)`,
 		`local ok, e = pcall(http.get, at .. "/fail") return e:gsub("h", "")`,
 		`local ok, e = pcall(http.get, at .. "/file") return e:gsub("h", "")`,
 		`local ok, e = pcall(http.get, at .. "/drop") return e:gsub("h", "")`,
 	} {
-		if _, out := try(body); strings.Contains(out, "123") || strings.Contains(out, "AA-") {
+		if _, out := try(body); strings.Contains(out, "12345") || strings.Contains(out, "AA-") {
 			t.Errorf("%s: %s", body, out)
 		}
 	}

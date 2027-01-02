@@ -263,13 +263,13 @@ func TestTake(t *testing.T) {
 		if c, err = s.m.Choice(s.name); err != nil || len(c.Files) != 1 {
 			t.Fatalf("%+v %v", c, err)
 		}
-		take(c)
-		if c, err := there.Choice(s.name); err != nil || len(c.Files) != 1 {
-			t.Errorf("%+v %v", c, err)
-		}
-		take(Choice{Name: s.name})
-		if c, err := there.Choice(s.name); err != nil || c.Files != nil {
-			t.Errorf("%+v %v", c, err)
+		for _, x := range []Choice{{Name: s.name}, c, {Name: s.name}} {
+			if err := s.m.Take(t.Context(), x); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := s.m.Choice(s.name); err != nil || len(got.Files) != len(x.Files) {
+				t.Errorf("%+v %v", got, err)
+			}
 		}
 
 		bad := release("../x")

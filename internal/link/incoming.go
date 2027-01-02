@@ -11,6 +11,17 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+// begin is the start of something at Local, and says whether it may: not any
+// more once the link stops, which waits for what has begun.
+func (m *Manager) begin() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.over {
+		m.busy.Add(1)
+	}
+	return !m.over
+}
+
 // kept does what a message that its sender keeps asks for, once: one that
 // comes again gets the answer it got before. It has come from the host
 // that's linked, by its name, which the server saw to.
@@ -20,6 +31,10 @@ func (m *Manager) kept(s *session, msg *nats.Msg) {
 	case <-s.ctx.Done():
 		return
 	}
+	if !m.begin() {
+		return
+	}
+	defer m.busy.Done()
 	p := m.peer(s.peer)
 	if p == nil {
 		s.answer(msg, nil, m.noLonger(s))
@@ -36,6 +51,10 @@ func (m *Manager) kept(s *session, msg *nats.Msg) {
 func (m *Manager) noLonger(s *session) error {
 	return &wire.Error{Code: CodeUnknownHost, Message: "this host no longer has " + s.peer + " under hosts:"}
 }
+
+// maxTries is how often a message is begun: one that the daemon dies of
+// would keep it from all others.
+const maxTries = 3
 
 // handle answers a kept message. What it answers is remembered first; an
 // error is that it isn't done, and to be sent again.
@@ -58,8 +77,17 @@ func (m *Manager) handle(s *session, method string, params json.RawMessage) (ans
 		}
 		return *was, nil
 	}
+	n, err := m.o.Store.trying(s.id, k.Key)
+	if err != nil {
+		return answer{}, &wire.Error{Code: CodeBusy, Message: "journal: " + err.Error()}
+	}
 	var result any = struct{}{}
+	if n > maxTries {
+		err = Refused("the daemon here died %d times as it was at this %s: it isn't tried again", n-1, method)
+		method = ""
+	}
 	switch method {
+	case "": // refused
 	case MethodTask:
 		var p TaskParams
 		if err = json.Unmarshal(params, &p); err == nil {
@@ -92,6 +120,7 @@ func (m *Manager) handle(s *session, method string, params json.RawMessage) (ans
 			we = &wire.Error{Code: CodeRefused, Message: err.Error()}
 		}
 		if Retryable(we) {
+			m.o.Store.notNow(s.id, k.Key)
 			return answer{}, we
 		}
 		a = answer{Error: we}
@@ -104,6 +133,10 @@ func (m *Manager) handle(s *session, method string, params json.RawMessage) (ans
 
 // now does what a message for now says.
 func (m *Manager) now(s *session, msg *nats.Msg) {
+	if !m.begin() {
+		return
+	}
+	defer m.busy.Done()
 	p := m.peer(s.peer)
 	if p == nil {
 		s.answer(msg, nil, m.noLonger(s))
@@ -145,12 +178,12 @@ func (m *Manager) now(s *session, msg *nats.Msg) {
 		// Only from a host we dial: its agents are ours. A host that dials
 		// us is someone whose agents we only peer with.
 		var sp StepParams
-		if s.dialed && json.Unmarshal(msg.Data, &sp) == nil {
+		if m.weDial(p, s) && json.Unmarshal(msg.Data, &sp) == nil {
 			m.o.Local.Step(s.peer, sp)
 		}
 	case methodForwards:
 		var fp ForwardsParams
-		if s.dialed {
+		if !m.theyDial(p, s) {
 			s.answer(msg, nil, Refused("%s dials %s, not the other way round", m.o.Self(), s.peer))
 		} else if err := json.Unmarshal(msg.Data, &fp); err != nil {
 			s.answer(msg, nil, err)
@@ -159,19 +192,19 @@ func (m *Manager) now(s *session, msg *nats.Msg) {
 			s.answer(msg, struct{}{}, nil)
 		}
 	case methodControl:
-		if s.dialed {
+		if !m.theyDial(p, s) {
 			s.answer(msg, nil, Refused("%s takes open and shell only from a host that dials in to it (it dialled %s)", m.o.Self(), s.peer))
 			return
 		}
 		ask(m, s, msg, controlWait, m.o.Local.Control)
 	case methodLogin:
-		if !s.dialed {
+		if !m.weDial(p, s) {
 			s.answer(msg, nil, Refused("%s forwards a login only to a host it dials itself, and %s dialled in", m.o.Self(), s.peer))
 			return
 		}
 		ask(m, s, msg, 30*time.Second, m.o.Local.Login)
 	case methodBrowse:
-		if !s.dialed {
+		if !m.weDial(p, s) {
 			s.answer(msg, nil, Refused("%s has a browser only for a host it dials itself, and %s dialled in", m.o.Self(), s.peer))
 			return
 		}
@@ -195,7 +228,11 @@ func ask[P, R any](m *Manager, s *session, msg *nats.Msg, within time.Duration, 
 		s.answer(msg, nil, &wire.Error{Code: wire.CodeInvalidParams, Message: err.Error()})
 		return
 	}
+	if !m.begin() {
+		return
+	}
 	go func() {
+		defer m.busy.Done()
 		ctx, cancel := context.WithTimeout(s.ctx, within)
 		defer cancel()
 		res, err := f(ctx, s.peer, p)

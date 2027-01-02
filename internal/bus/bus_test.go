@@ -188,6 +188,10 @@ func TestDamagedStore(t *testing.T) {
 		"what the stream is": {func(dir string) error {
 			return os.WriteFile(filepath.Join(dir, stream, "meta.inf"), []byte("garbage"), 0o600)
 		}, 20},
+		"its file gone": {func(dir string) error { return os.Remove(filepath.Join(dir, stream, "msgs", "1.blk")) }, 0},
+		"its file emptied": {func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, stream, "msgs", "1.blk"), nil, 0o600)
+		}, 0},
 		"a file in its place": {func(dir string) error {
 			return errors.Join(os.RemoveAll(dir), os.WriteFile(dir, []byte("x"), 0o600))
 		}, 0},

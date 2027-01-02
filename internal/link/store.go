@@ -26,6 +26,12 @@ CREATE TABLE IF NOT EXISTS link_seen (
 	at      TEXT NOT NULL,
 	PRIMARY KEY (peer, key)
 );
+CREATE TABLE IF NOT EXISTS link_trying (
+	peer TEXT NOT NULL,
+	key  TEXT NOT NULL,
+	n    INTEGER NOT NULL,
+	PRIMARY KEY (peer, key)
+);
 CREATE TABLE IF NOT EXISTS link_hosts (
 	name    TEXT PRIMARY KEY,
 	host_id TEXT NOT NULL,
@@ -80,14 +86,38 @@ func (st *Store) seen(id, key string) (*answer, error) {
 	return &answer{Result: res}, nil
 }
 
+// trying is that the message is begun, and says how often it has been. That
+// is more than once only if the daemon died each time before remember or
+// notNow.
+func (st *Store) trying(id, key string) (n int, err error) {
+	err = st.db.QueryRow(`INSERT INTO link_trying (peer, key, n) VALUES (?, ?, 1) ON CONFLICT (peer, key) DO UPDATE SET n = n + 1 RETURNING n`, id, key).Scan(&n)
+	return n, err
+}
+
+// notNow is that it wasn't done, and comes again.
+func (st *Store) notNow(id, key string) {
+	_, _ = st.db.Exec(`DELETE FROM link_trying WHERE peer = ? AND key = ?`, id, key)
+}
+
+// remember keeps the answer to a message.
 func (st *Store) remember(id, key string, a answer) error {
 	code, msg := 0, ""
 	if a.Error != nil {
 		code, msg = a.Error.Code, a.Error.Message
 	}
-	_, err := st.db.Exec(`INSERT OR REPLACE INTO link_seen (peer, key, result, code, message, at) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, key, []byte(a.Result), code, msg, time.Now().UTC().Format(time.RFC3339Nano))
-	return err
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // after Commit it does nothing
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO link_seen (peer, key, result, code, message, at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, key, []byte(a.Result), code, msg, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM link_trying WHERE peer = ? AND key = ?`, id, key); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (st *Store) hostIDs() (map[string]string, error) {

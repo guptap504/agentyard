@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"slices"
@@ -142,9 +143,12 @@ type Manager struct {
 	opening   sync.Mutex // one hello at a time
 
 	mu    sync.Mutex
-	over  bool // Run ended: no session starts any more
+	over  bool           // Run ended: no session starts any more
+	busy  sync.WaitGroup // what's at Local
 	peers map[string]*peer
 	ids   map[string]string // host name → host id, as last seen
+	// strangers are the connections that haven't said hello.
+	strangers map[io.Closer]bool
 }
 
 // peer is one host. Guarded by Manager.mu, where nothing else is said.
@@ -162,6 +166,11 @@ type peer struct {
 	sessions int
 	stop     context.CancelFunc // its dial loop; nil when it doesn't dial
 	wake     chan struct{}
+
+	// Of two that dial each other only one's link stays, and still each may
+	// ask the other for what a dialer may: of the host with this id we know
+	// that we reached it by dialling, and it us.
+	reachedID, dialsInID string
 
 	in map[string]Card // the host's cards
 
@@ -197,7 +206,7 @@ func New(o Options) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("link: %w", err)
 	}
-	return &Manager{o: o, hostID: id, nc: nc, peers: map[string]*peer{}, ids: ids, cardsKick: make(chan struct{}, 1)}, nil
+	return &Manager{o: o, hostID: id, nc: nc, peers: map[string]*peer{}, ids: ids, strangers: map[io.Closer]bool{}, cardsKick: make(chan struct{}, 1)}, nil
 }
 
 // HostID is this home's host id.
@@ -221,12 +230,65 @@ func (m *Manager) Run(ctx context.Context) {
 	m.mu.Lock()
 	m.over = true
 	peers := slices.Collect(maps.Values(m.peers))
+	for c := range m.strangers {
+		c.Close()
+	}
 	m.mu.Unlock()
 	for _, p := range peers {
 		m.hangUp(p, errStopping)
+	}
+	// What's being done is done to its end, or it would be done again.
+	done := make(chan struct{})
+	go func() { m.busy.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(stopWait):
+		m.o.Log.Warn("link: stopped while a message was still being handled")
+	}
+	for _, p := range peers {
 		p.out.stop()
 	}
 	m.nc.Close()
+}
+
+// stopWait is how long Run waits at its end for what has begun.
+const stopWait = 10 * time.Second
+
+// dialled is whether this host dials the one at the other end of s, a
+// session of p, be s its dialling; dialsIn the other way round. Callers hold
+// Manager.mu.
+func (p *peer) dialled(s *session) bool { return s.dialed || p.reachedID == s.id }
+func (p *peer) dialsIn(s *session) bool { return !s.dialed || p.dialsInID == s.id }
+
+func (m *Manager) weDial(p *peer, s *session) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return p.dialled(s)
+}
+
+func (m *Manager) theyDial(p *peer, s *session) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return p.dialsIn(s)
+}
+
+// reached is that the host with id answered our dialling, and dialledIn that
+// it dialled us. What each is then to know of the other is sent.
+func (m *Manager) reached(p *peer, id string) {
+	m.mu.Lock()
+	p.reachedID = id
+	s := p.cur
+	m.mu.Unlock()
+	if s != nil {
+		go s.tellForwards(func() bool { return m.o.Local.Forwards(p.name) })
+	}
+}
+
+func (m *Manager) dialledIn(p *peer, id string) {
+	m.mu.Lock()
+	p.dialsInID = id
+	m.mu.Unlock()
+	m.CardsChanged()
 }
 
 // hangUp closes p's sessions.
@@ -263,7 +325,7 @@ func (m *Manager) sync(ctx context.Context) {
 		if !ok {
 			s := p.cur
 			go func() {
-				if s != nil && s.dialed { // what it has of our logins goes with it
+				if s != nil && m.weDial(p, s) { // what it has of our logins goes with it
 					s.tellForwards(func() bool { return false })
 				}
 				m.hangUp(p, fmt.Errorf("%s was removed from hosts:", name))
@@ -285,7 +347,7 @@ func (m *Manager) sync(ctx context.Context) {
 		out.failed = func(method string, params json.RawMessage, e *wire.Error) { m.o.Local.Failed(name, method, params, e) }
 		p := &peer{name: name, cfg: h, out: out, wake: make(chan struct{}, 1), since: time.Now()}
 		m.peers[name] = p
-		go out.start()
+		out.start()
 		m.startDial(ctx, p)
 	}
 }
@@ -332,10 +394,17 @@ func (m *Manager) live(p *peer) *session {
 }
 
 // dialLoop keeps a link to the host up: dial when no session (from either
-// side) is up, the first retry after a drop at once, then backing off.
+// side) is up, the first retry after a drop at once, then backing off. One
+// that the host dialled is dialled once as well (hello.Linked).
 func (m *Manager) dialLoop(ctx context.Context, p *peer) {
 	attempt := 0
+	var shown *session
 	for {
+		if s := m.current(p); s != nil && s != shown && !m.weDial(p, s) {
+			shown = s
+			_, _ = m.dialOnce(ctx, p)
+			continue
+		}
 		if s := m.live(p); s != nil {
 			select {
 			case <-ctx.Done():
@@ -389,6 +458,9 @@ func (m *Manager) setErr(p *peer, err error) {
 func (m *Manager) register(p *peer, s *session) error {
 	m.mu.Lock()
 	old := p.cur
+	if !s.dialed {
+		p.dialsInID = s.id
+	}
 	switch {
 	case m.over:
 		m.mu.Unlock()
@@ -439,12 +511,41 @@ func (m *Manager) register(p *peer, s *session) error {
 			_ = m.o.Store.pinHost(p.name, s.id)
 		}
 		m.settle(p)
-		if s.dialed {
+		m.adopt(p, s)
+		if m.weDial(p, s) {
 			s.tellForwards(func() bool { return m.o.Local.Forwards(p.name) })
 		}
 		m.sendCards(p)
 	}()
 	return nil
+}
+
+// adopt takes over what was kept for p under another name, which mesh.yaml
+// had for it before.
+func (m *Manager) adopt(p *peer, s *session) {
+	for _, name := range m.o.Bus.Queues() {
+		m.mu.Lock()
+		was := m.ids[name] == s.id && m.peers[name] == nil && !m.over
+		m.mu.Unlock()
+		if !was {
+			continue
+		}
+		q := m.o.Bus.Queue(name)
+		list, err := q.List()
+		for _, k := range list {
+			var params json.RawMessage
+			if params, err = q.Get(k.Seq); err == nil && params != nil {
+				err = p.out.put(k.Header[hdrKey], k.What, k.Header[hdrTask], k.Header[hdrTrace], params)
+			}
+			if err != nil {
+				break
+			}
+		}
+		if err == nil { // else at the next link
+			err = q.Delete()
+		}
+		m.o.Log.Info("link: what was kept for "+name+" goes to "+p.name, "host", p.name, "messages", len(list), "error", err)
+	}
 }
 
 // ended lets go of a session that has ended.
@@ -553,7 +654,7 @@ func (m *Manager) SendSteps(p StepParams) {
 	m.mu.Lock()
 	var to []*session
 	for _, pr := range m.peers {
-		if s := pr.cur; s != nil && !s.dialed {
+		if s := pr.cur; s != nil && pr.dialsIn(s) {
 			to = append(to, s)
 		}
 	}
@@ -580,7 +681,7 @@ func (m *Manager) Control(ctx context.Context, host string, p ControlParams) (js
 			why = " (" + why + ")"
 		}
 		return nil, fmt.Errorf("the link to %s is down%s; agentyard keeps trying to connect", host, why)
-	case !s.dialed:
+	case !m.weDial(pr, s):
 		return nil, fmt.Errorf("%s dialled in to this host, and a host only takes open and shell from the host that dials it: give %s a url under hosts: here", host, host)
 	}
 	res, err := s.call(ctx, methodControl, p)
@@ -682,8 +783,8 @@ func (m *Manager) cardsLoop(ctx context.Context) {
 }
 
 // outCards is what we share with p now, in wire form.
-func (m *Manager) outCards(p *peer, s *session) []Card {
-	cards := m.o.Local.Cards(p.name, !s.dialed)
+func (m *Manager) outCards(p *peer, owner bool) []Card {
+	cards := m.o.Local.Cards(p.name, owner)
 	for i := range cards {
 		c := &cards[i]
 		if c.Trace != nil {
@@ -709,10 +810,10 @@ func (m *Manager) outCards(p *peer, s *session) []Card {
 	return cards
 }
 
-// outAgents are the names of our agents for the other end of s, if that is
-// this host's own user.
-func (m *Manager) outAgents(s *session) []string {
-	if s.dialed {
+// outAgents are the names of our agents for a host that's this host's own
+// user.
+func (m *Manager) outAgents(owner bool) []string {
+	if !owner {
 		return nil
 	}
 	names := append([]string{}, m.o.Local.Agents()...)
@@ -729,7 +830,8 @@ func (m *Manager) sendCards(p *peer) {
 	if s == nil {
 		return
 	}
-	cards, agents := m.outCards(p, s), m.outAgents(s)
+	owner := m.theyDial(p, s)
+	cards, agents := m.outCards(p, owner), m.outAgents(owner)
 	now := map[string]string{}
 	same := p.sentOn == s && slices.Equal(p.sentAgents, agents) && len(p.sent) == len(cards)
 	for _, c := range cards {
@@ -786,9 +888,11 @@ func (m *Manager) takeCards(p *peer, s *session, c cardSet) {
 		p.in[card.Name] = card
 	}
 	cards := m.inCards(p)
+	dials := p.cfg.Dials()
 	m.mu.Unlock()
 	m.o.Local.PeerCards(p.name, cards)
-	if !s.dialed {
+	// One that links in says them once it knows that we dial it too.
+	if !s.dialed && (!dials || c.Agents == nil) {
 		return
 	}
 	names, all := c.Agents, c.Agents != nil
@@ -869,8 +973,8 @@ func (m *Manager) Login(ctx context.Context, only string, lp LoginParams) (Login
 	var cands []*session
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(m.peers)) {
-		if s := m.peers[name].cur; s != nil && !s.dialed && (only == "" || only == name) {
-			cands, names = append(cands, s), append(names, name)
+		if p := m.peers[name]; p.cur != nil && p.dialsIn(p.cur) && (only == "" || only == name) {
+			cands, names = append(cands, p.cur), append(names, name)
 		}
 	}
 	m.mu.Unlock()
@@ -920,7 +1024,7 @@ func (m *Manager) Browse(ctx context.Context, first string, c wire.BrowseCall) (
 	m.mu.Lock()
 	in := map[string]*session{}
 	for name, p := range m.peers {
-		if s := p.cur; s != nil && !s.dialed {
+		if s := p.cur; s != nil && p.dialsIn(s) {
 			in[name] = s
 		}
 	}
@@ -961,7 +1065,7 @@ func (m *Manager) ForwardsChanged() {
 	m.mu.Lock()
 	to := map[string]*session{}
 	for name, p := range m.peers {
-		if s := p.cur; s != nil && s.dialed {
+		if s := p.cur; s != nil && p.dialled(s) {
 			to[name] = s
 		}
 	}

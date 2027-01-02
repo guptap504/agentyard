@@ -2,6 +2,7 @@ package link
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -50,7 +51,11 @@ func (m *Manager) dialOnce(ctx context.Context, p *peer) (time.Duration, error) 
 }
 
 // open does the dialer's part of the opening.
+// Is it linked already, it only shows that it can dial, and there's none.
 func (m *Manager) open(ctx context.Context, p *peer, cfg config.Host, conn Conn) (s *session, err error) {
+	heard := &counter{r: conn}
+	br, in := lines(heard)
+	wired := newWired(conn, br)
 	ctx, cancel := context.WithTimeoutCause(ctx, m.o.HelloTimeout, fmt.Errorf("no hello answer from %s within %s", p.name, m.o.HelloTimeout))
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
@@ -62,22 +67,20 @@ func (m *Manager) open(ctx context.Context, p *peer, cfg config.Host, conn Conn)
 		if s != nil {
 			s.close(err)
 		}
-		conn.Close()
+		wired.Close()
 		if ctx.Err() != nil {
 			err = context.Cause(ctx)
 		}
 	}()
 
-	heard := &counter{r: conn}
-	br, in := lines(heard)
-	wired := newWired(conn, br)
-	h := hello{Proto: Proto, HostID: m.hostID, Name: cmp.Or(cfg.As, m.o.Self()), As: p.name, Computer: m.o.ID(), Build: m.o.Build}
-	if req, err := wire.NewRequest(1, methodHello, h); err != nil {
+	id := randHex(8) // so that nothing else can pass for its answer
+	h := hello{Proto: Proto, HostID: m.hostID, Name: cmp.Or(cfg.As, m.o.Self()), As: p.name, Computer: m.o.ID(), Linked: m.live(p) != nil, Build: m.o.Build}
+	if req, err := wire.NewRequest(id, methodHello, h); err != nil {
 		return nil, err
 	} else if err := wire.NewWriter(wired).Send(req); err != nil {
 		return nil, err
 	}
-	w, err := readWelcome(in, p.name, conn)
+	w, err := readWelcome(in, asJSON(id), p.name, conn)
 	if err != nil {
 		return nil, err
 	}
@@ -88,6 +91,9 @@ func (m *Manager) open(ctx context.Context, p *peer, cfg config.Host, conn Conn)
 		return nil, fmt.Errorf("%s speaks link protocol %d, and this agentyard %d: run the same agentyard version on both", p.name, w.Proto, Proto)
 	case !bus.ValidID(w.HostID):
 		return nil, fmt.Errorf("%s says it's %q, which can't be a host id", p.name, w.HostID)
+	case h.Linked:
+		m.reached(p, w.HostID)
+		return nil, errLinked
 	}
 
 	nc, err := bus.Dial(wired, m.hostID, w.Ticket)
@@ -105,7 +111,10 @@ func (m *Manager) open(ctx context.Context, p *peer, cfg config.Host, conn Conn)
 	}
 	// It takes the link for up with this, and we with its answer.
 	if _, err := s.call(ctx, methodUp, struct{}{}); err != nil {
-		return s, refusal(p.name, err)
+		if err = refusal(p.name, err); errors.Is(err, errLinked) {
+			m.reached(p, w.HostID)
+		}
+		return s, err
 	}
 	return s, m.register(p, s)
 }
@@ -127,7 +136,7 @@ var errLinked = errors.New("linked already")
 
 // readWelcome waits for the answer to our hello, past what the other end's
 // login shell prints.
-func readWelcome(in *wire.Reader, name string, conn Conn) (w welcome, err error) {
+func readWelcome(in *wire.Reader, id json.RawMessage, name string, conn Conn) (w welcome, err error) {
 	noise := 0
 	for {
 		msg, err := in.Next()
@@ -155,7 +164,7 @@ func readWelcome(in *wire.Reader, name string, conn Conn) (w welcome, err error)
 			var p LinkErrorParams
 			_ = msg.DecodeParams(&p)
 			return w, fmt.Errorf("%s: %s", name, p.Message)
-		case !msg.IsResponse():
+		case !msg.IsResponse() || !bytes.Equal(msg.ID, id):
 			continue
 		case msg.Error != nil:
 			return w, refusal(name, msg.Error)
@@ -168,6 +177,23 @@ var errGone = errors.New("the other end closed the link")
 
 func noiseError(name string, n int) error {
 	return fmt.Errorf("%s answers, but not as agentyard does (%d lines of something else): does its shell's startup file print or start something? ssh there with the command true prints nothing when it's right", name, n)
+}
+
+// meet takes note of a connection that hasn't said hello, to be closed when
+// the link stops.
+func (m *Manager) meet(c io.Closer) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.over {
+		m.strangers[c] = true
+	}
+	return !m.over
+}
+
+func (m *Manager) met(c io.Closer) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.strangers, c)
 }
 
 // Serve takes the links other hosts open (through `agentyard link --stdio`
@@ -194,6 +220,10 @@ func (m *Manager) Accept(c io.ReadWriteCloser) {
 }
 
 func (m *Manager) accept(c io.ReadWriteCloser) error {
+	if !m.meet(c) {
+		return errStopping
+	}
+	defer m.met(c)
 	t := time.AfterFunc(m.o.HelloTimeout, func() { c.Close() })
 	defer t.Stop()
 	heard := &counter{r: c}
@@ -237,6 +267,11 @@ func (m *Manager) accept(c io.ReadWriteCloser) error {
 	res, err := wire.NewResult(msg.ID, w)
 	if err == nil {
 		err = out.Send(res)
+	}
+	if s == nil {
+		t.Reset(time.Second)
+		_, _ = io.Copy(io.Discard, br)
+		return errLinked
 	}
 	if err != nil {
 		s.close(err)
@@ -286,6 +321,14 @@ func (m *Manager) welcome(h hello, heard *counter, c io.Closer) (*session, *welc
 	if p == nil {
 		return nil, nil, &wire.Error{Code: CodeUnknownHost, Message: fmt.Sprintf("%s has no host named %q in its mesh.yaml: add `%s: {}` under hosts: there (or set self: on the dialing host to the name %s knows it by)", self, h.Name, h.Name, self)}
 	}
+	w := &welcome{Proto: Proto, HostID: m.hostID, Name: self, Build: m.o.Build}
+	if h.Linked {
+		if s := m.live(p); s == nil || s.id != h.HostID {
+			return nil, nil, &wire.Error{Code: CodeBusy, Message: "not linked: dial again"}
+		}
+		m.dialledIn(p, h.HostID)
+		return nil, w, nil
+	}
 	conn, ticket, leave, err := m.o.Bus.Join(h.HostID, m.hostID)
 	if err != nil {
 		return nil, nil, err
@@ -316,7 +359,8 @@ func (m *Manager) welcome(h hello, heard *counter, c io.Closer) (*session, *welc
 		s.close(err)
 		return nil, nil, err
 	}
-	return s, &welcome{Proto: Proto, HostID: m.hostID, Name: self, Ticket: ticket, Build: m.o.Build}, nil
+	w.Ticket = ticket
+	return s, w, nil
 }
 
 // dialer is the host a hello is from: by its computer's id, else by its

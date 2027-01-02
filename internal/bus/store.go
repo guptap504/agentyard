@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -129,6 +130,7 @@ func (b *Bus) enable() error {
 			return err
 		}
 	}
+	had := b.counted()
 	before := b.dir + ".before"
 	if _, err := os.Stat(before); err != nil { // else it's of a start that was cut short itself
 		part := before + ".new"
@@ -150,8 +152,35 @@ func (b *Bus) enable() error {
 		_ = b.srv.ShutdownJetStream()
 		return err
 	}
-	b.setAsideIfCut(before)
+	b.compare(before, had)
 	return nil
+}
+
+// countFile has how many messages each stream had as the daemon stopped. A
+// file of theirs that's gone altogether shows in nothing else.
+func (b *Bus) countFile() string { return filepath.Join(b.dir, "stopped.json") }
+
+// counted is what's in it. It's read once: from here on it isn't so.
+func (b *Bus) counted() (had map[string]uint64) {
+	if raw, err := os.ReadFile(b.countFile()); err == nil {
+		_ = json.Unmarshal(raw, &had) // damaged itself: there's no telling
+	}
+	_ = os.Remove(b.countFile())
+	return had
+}
+
+func (b *Bus) count() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	has := map[string]uint64{}
+	all := b.js.ListStreams(ctx)
+	for st := range all.Info() {
+		has[st.Config.Name] = st.State.Msgs
+	}
+	if all.Err() == nil {
+		raw, _ := json.Marshal(has)
+		_ = os.WriteFile(b.countFile(), raw, 0o600)
+	}
 }
 
 // blocks is where the server has the messages of each stream.
@@ -164,11 +193,13 @@ func (b *Bus) closeStore() {
 	close(b.stop)
 	<-b.over
 	b.sm.Lock()
-	defer b.sm.Unlock()
-	if b.trouble == nil {
-		close(b.down)
-	}
+	was := b.trouble
 	b.trouble = errors.New("agentyard is shutting down")
+	b.sm.Unlock()
+	if was == nil {
+		close(b.down)
+		b.count()
+	}
 }
 
 // mind opens the store again after trouble.
@@ -216,14 +247,11 @@ func (b *Bus) writable() error {
 	return errors.Join(err, f.Sync(), f.Close())
 }
 
-// setAsideIfCut keeps before, a copy of the store, if the store has less
-// than it: a stream that isn't there, or a file that was cut off. Otherwise
-// it's deleted.
-func (b *Bus) setAsideIfCut(before string) {
-	if _, err := os.Stat(before); err != nil {
-		return
-	}
-	if !b.cut(before) {
+// compare keeps before, a copy of the store, if the store has less than it,
+// or than had: a stream that isn't there, messages, or a file that was cut
+// off. Otherwise it's deleted.
+func (b *Bus) compare(before string, had map[string]uint64) {
+	if !b.fewer(had) && !b.cut(before) {
 		if err := os.RemoveAll(before); err != nil {
 			b.log.Warn("bus: a copy of the store is left", "copy", before, "error", err.Error())
 		}
@@ -234,6 +262,18 @@ func (b *Bus) setAsideIfCut(before string) {
 		aside = before
 	}
 	b.log.Error("bus: the store of the messages kept for other machines was damaged, and some may be lost: the damaged one is set aside", "damaged", aside)
+}
+
+func (b *Bus) fewer(had map[string]uint64) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), answerWait)
+	defer cancel()
+	for name, n := range had {
+		st, err := b.js.Stream(ctx, name)
+		if n > 0 && (errors.Is(err, jetstream.ErrStreamNotFound) || err == nil && st.CachedInfo().State.Msgs < n) {
+			return true
+		}
+	}
+	return false
 }
 
 func (b *Bus) cut(before string) bool {

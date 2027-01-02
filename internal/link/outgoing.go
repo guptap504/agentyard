@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -121,18 +122,14 @@ func newOutgoing(b *bus.Bus, host string, window int, log *slog.Logger) *outgoin
 	return o
 }
 
-// start reads what the queue has, and begins to send it.
+// start begins to read what the queue has, and to send it.
 func (o *outgoing) start() {
-	o.putting.Lock()
-	err := o.load()
-	o.putting.Unlock()
-	if err != nil {
-		o.log.Warn("link: the messages kept for "+o.host+" can't be read now", "error", err.Error())
-	}
 	o.all.Go(o.send)
 	o.all.Go(o.tidy)
 }
 
+// stop ends it. What's answered is then off the disk, or its sender would be
+// told again after the next start.
 func (o *outgoing) stop() {
 	o.mu.Lock()
 	o.over, o.s = true, nil
@@ -389,6 +386,10 @@ const (
 
 // answered takes the answer to one of ours.
 func (m *Manager) answered(s *session, msg *nats.Msg) {
+	if !m.begin() {
+		return
+	}
+	defer m.busy.Done()
 	p := m.peer(s.peer)
 	n, err := strconv.Atoi(what(msg))
 	if p == nil || err != nil {
@@ -473,56 +474,59 @@ const (
 // tidy takes the answered messages off the disk, and reads the queue again
 // after the store was opened again.
 func (o *outgoing) tidy() {
+	o.stale()
 	t := time.NewTicker(stragglersAfter / 2)
 	defer t.Stop()
 	for {
 		select {
 		case <-o.end:
+			o.drop(0)
 			return
 		case <-o.trim:
 			select {
 			case <-o.end:
+				o.drop(0)
 				return
 			case <-time.After(tidyEvery):
 			}
 		case <-t.C:
 		}
-		if o.stale() {
-			continue
+		if !o.stale() {
+			o.drop(stragglersAfter)
 		}
-		o.mu.Lock()
-		before := o.seq + 1
-		for _, it := range o.items {
-			before = min(before, it.seq)
+	}
+}
+
+// drop takes the answered messages off the disk: those before all that
+// aren't, and of the others those answered that long ago. It's tried again
+// if it fails.
+func (o *outgoing) drop(after time.Duration) {
+	o.mu.Lock()
+	before := o.seq + 1
+	for _, it := range o.items {
+		before = min(before, it.seq)
+	}
+	var also []uint64
+	some := false
+	for seq, at := range o.done {
+		some = some || seq < before
+		if seq > before && time.Since(at) >= after {
+			also = append(also, seq)
 		}
-		var also []uint64
-		some := false
-		for seq, at := range o.done {
-			some = some || seq < before
-			if seq > before && time.Since(at) > stragglersAfter {
-				also = append(also, seq)
-			}
-		}
-		o.mu.Unlock()
-		if !some {
-			before = 0
-		}
-		if !some && len(also) == 0 {
-			continue
-		}
-		if err := o.q.Drop(before, also); err != nil {
-			continue // again at the next tick
-		}
-		o.mu.Lock()
-		for seq := range o.done {
-			if seq < before {
-				delete(o.done, seq)
-			}
-		}
-		for _, seq := range also {
+	}
+	o.mu.Unlock()
+	if !some {
+		before = 0
+	}
+	if !some && len(also) == 0 || o.q.Drop(before, also) != nil {
+		return
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for seq := range o.done {
+		if seq < before || slices.Contains(also, seq) {
 			delete(o.done, seq)
 		}
-		o.mu.Unlock()
 	}
 }
 
@@ -534,7 +538,14 @@ func (o *outgoing) stale() bool {
 	if o.loaded && !o.q.Reopened() {
 		return false
 	}
-	return o.b.Trouble() != nil || o.load() != nil
+	if o.b.Trouble() != nil {
+		return true
+	}
+	if err := o.load(); err != nil {
+		o.log.Warn("link: the messages kept for "+o.host+" can't be read now", "error", err.Error())
+		return true
+	}
+	return false
 }
 
 // waiting is how many messages aren't answered, and since when the oldest.

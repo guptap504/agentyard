@@ -137,6 +137,26 @@ func (q *Queue) Put(what string, header map[string]string, data []byte) (seq uin
 	return seq, err
 }
 
+// Queues are the hosts that messages were kept for, and maybe still are.
+func (b *Bus) Queues() (hosts []string) {
+	if b.Trouble() != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), answerWait)
+	defer cancel()
+	for name := range b.js.StreamNames(ctx).Name() {
+		if host, ok := strings.CutPrefix(name, "out-"); ok {
+			hosts = append(hosts, host)
+		}
+	}
+	return hosts
+}
+
+// Delete takes the queue off the disk, with what's in it.
+func (q *Queue) Delete() error {
+	return q.do(false, func(ctx context.Context, _ jetstream.Stream) error { return q.b.js.DeleteStream(ctx, q.stream()) })
+}
+
 // List is what's kept, in order. Its places are good until the store is
 // opened again.
 func (q *Queue) List() (out []Kept, err error) {

@@ -92,6 +92,9 @@ type hello struct {
 	// Computer is the dialer's id (config.ID), which tells it from another
 	// computer of the same name; HostID is its database's.
 	Computer string `json:"computer,omitempty"`
+	// Linked: the two are linked by the other's dialling. This is only to
+	// show that it can dial too, and so may ask for what a dialer may.
+	Linked bool `json:"linked,omitempty"`
 	Build
 }
 

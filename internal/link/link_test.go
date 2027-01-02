@@ -771,7 +771,10 @@ func TestNewestHelloWins(t *testing.T) {
 	p := newPair(t, nil, nil)
 	p.up(t)
 	first := p.b.current(p.b.peer("a"))
-	// a second session from a (a half-open old one b hasn't noticed).
+	// a second session from a, which knows that the old one is no more.
+	p.a.mu.Lock()
+	p.a.peers["b"].cur = nil
+	p.a.mu.Unlock()
 	go p.a.dialOnce(context.Background(), p.a.peer("b"))
 	waitUntil(t, 5*time.Second, "the old session closed", func() bool { return first.ctx.Err() != nil })
 	if !strings.Contains(first.why().Error(), "superseded") {

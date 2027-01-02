@@ -26,7 +26,7 @@ import (
 
 type view struct {
 	a     *app.App
-	find  finder
+	find  app.Finder
 	rates map[string]*progress.Rate // each download's speed, by agent and step
 	speed map[string]float64
 	began map[string]time.Time // when a step under way was heard of, by agent, step and text
@@ -36,8 +36,7 @@ type view struct {
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{}, began: map[string]time.Time{}, removing: ui.NewSignal[*removal](nil),
-		find: finder{open: ui.NewSignal(false), text: ui.NewSignal(""), again: ui.NewSignal(0)}}
+	v := &view{a: a, rates: map[string]*progress.Rate{}, speed: map[string]float64{}, began: map[string]time.Time{}, removing: ui.NewSignal[*removal](nil), find: app.NewFinder()}
 	return app.Feature{
 		Name:       "agent",
 		Asks:       []app.Request{app.Asked(v.removing)},
@@ -86,14 +85,14 @@ func New(a *app.App) app.Feature {
 			return out
 		},
 		Overlay: func() {
-			v.find.follow(a)
+			v.find.Follow(a.Term.Get)
 			v.settings()
 			v.subs()
 			v.repoSpec()
 			v.signIn()
 			v.removeDialog()
 		},
-		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.show(a) }},
+		Keys: map[keys.Action]func() bool{keys.Find: func() bool { return v.find.Show(a.Term.Peek()) }},
 		Start: func() {
 			app.On(a, func(e core.Progress) { v.rate(e.Event) })
 		},

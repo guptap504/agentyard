@@ -151,7 +151,9 @@ type Mesh struct {
 	SignIns map[string]*control.SignInRun
 	// Removals is what removing each agent takes with it.
 	Removals map[string]ui.Removal
-	Seen     string // where logins are, as last written (SignInSeen)
+	// OwnShells are the machines' own, by host ("": this one).
+	OwnShells map[string][]control.MachineShell
+	Seen      string // where logins are, as last written (SignInSeen)
 	// Dir is a user's home folder on the disk whose .agentyard the settings
 	// that are backed up and imported are in; "": they can't be.
 	Dir string
@@ -482,6 +484,49 @@ func (f *Fake) RepoAnswer(ctx context.Context, agent string, allow bool, shown [
 		return nil
 	})
 	return r, err
+}
+
+// MachineShells has the calls "MachineShells open devbox" and "MachineShells
+// close devbox w"; a look isn't one of Calls.
+func (f *Fake) MachineShells(ctx context.Context, p control.MachineShellsParams) (control.MachineShells, error) {
+	r := control.MachineShells{RexServer: "unix:///rex.sock", Session: "shells"}
+	do := func(m *Mesh) error {
+		all := slices.Clone(m.OwnShells[p.Host])
+		switch p.Action {
+		case control.ShellsOpen:
+			f.shells++
+			r.Opened = fmt.Sprintf("ms-%d", f.shells)
+			label := "shell"
+			for i := 2; slices.ContainsFunc(all, func(x control.MachineShell) bool { return x.Label == label }); i++ {
+				label = fmt.Sprintf("shell %d", i)
+			}
+			all = append(all, control.MachineShell{Window: r.Opened, Label: label})
+		case control.ShellsClose:
+			all = slices.DeleteFunc(all, func(x control.MachineShell) bool { return x.Window == p.Window })
+		}
+		if m.OwnShells == nil {
+			m.OwnShells = map[string][]control.MachineShell{}
+		}
+		m.OwnShells[p.Host] = all
+		if r.Shells = slices.Clone(all); len(all) > 0 {
+			r.SessionID = "s-shells-" + p.Host
+		}
+		return nil
+	}
+	if p.Action != control.ShellsList {
+		err := f.do(ctx, "MachineShells", strings.Join(strings.Fields(p.Action+" "+p.Host+" "+p.Window), " "), do)
+		return r, err
+	}
+	if err := f.begin(ctx, "MachineShells"); err != nil {
+		return r, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return r, do(f.Mesh)
+}
+
+func (f *Fake) ShellsTarget(ctx context.Context, r control.MachineShells) (cli.Target, error) {
+	return cli.ShellsWay(r), f.begin(ctx, "ShellsTarget")
 }
 
 func (f *Fake) SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error) {

@@ -358,6 +358,25 @@ func (b *uiBackend) SignIn(ctx context.Context, p control.SignInParams) (control
 	return signInOf(ctx, src, p)
 }
 
+func (b *uiBackend) MachineShells(ctx context.Context, p control.MachineShellsParams) (control.MachineShells, error) {
+	src, err := b.env.Dial(ctx, b.env.dir())
+	if errors.Is(err, registry.ErrNoDaemon) {
+		return control.MachineShells{}, errors.New("agentyard's background process isn't running: start it, and the terminal opens")
+	}
+	if err != nil {
+		return control.MachineShells{}, err
+	}
+	s, ok := src.(control.MachineSheller)
+	if !ok {
+		return control.MachineShells{}, ui.ErrOlderShells
+	}
+	r, err := s.MachineShells(ctx, p)
+	if err != nil && strings.Contains(err.Error(), "unknown method") {
+		err = ui.ErrOlderShells
+	}
+	return r, err
+}
+
 func (b *uiBackend) OwnLogin(agent, harness string) error {
 	agent = config.MainOf(agent) // a subagent has its login
 	if host, name, ok := b.remoteEntry(agent); ok {

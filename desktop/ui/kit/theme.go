@@ -233,3 +233,7 @@ func inverted(src image.Image) image.Image {
 	}
 	return out
 }
+
+// TabLook is a terminal's tab.
+var TabLook = s.Of(Row, s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(6), s.Radius(8), s.FontSize(12), Muted,
+	s.Hover(s.Background(AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(Accent), s.TextColor(s.Palette.Text)))

@@ -95,12 +95,14 @@ func (r *signRex) DestroySession(ctx context.Context, sid string) error {
 	return nil
 }
 
-func (r *signRex) Labelled(context.Context, string) ([]string, error) {
+func (r *signRex) Labelled(_ context.Context, prefix string) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []string
 	for id := range r.procs {
-		out = append(out, id)
+		if strings.HasPrefix(id, prefix) {
+			out = append(out, id)
+		}
 	}
 	return out, nil
 }

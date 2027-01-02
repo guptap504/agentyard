@@ -56,6 +56,9 @@ type Backend interface {
 	// terminal of its own (SignInTerminal shows it). An older daemon:
 	// ErrOlderSignIn.
 	SignIn(ctx context.Context, p control.SignInParams) (control.SignInResult, error)
+	// MachineShells lists, opens or closes the shells of a machine itself,
+	// which are no agent's. An older daemon: ErrOlderShells.
+	MachineShells(ctx context.Context, p control.MachineShellsParams) (control.MachineShells, error)
 	// OwnLogin has agent sign in to harness itself, in its window, from its
 	// next start: auth.<harness>.mode login in its mesh.yaml.
 	OwnLogin(agent, harness string) error
@@ -634,6 +637,9 @@ type MCPServer struct {
 
 // ErrOlderSignIn is a daemon from before sign-ins.
 var ErrOlderSignIn = errors.New("the running daemon is older than this agentyard and can't sign in: restart it (agentyard daemon restart; agents keep running)")
+
+// ErrOlderShells is a daemon from before machines had shells of their own.
+var ErrOlderShells = errors.New("the running daemon is older than this agentyard and opens no terminal: restart it (agentyard daemon restart; agents keep running)")
 
 // Removal is what removing an agent takes with it.
 type Removal struct {

@@ -33,6 +33,7 @@ package rex
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -424,7 +425,7 @@ func (d *Driver) sessionOfWindow(ctx context.Context, target, window string) (st
 			}
 		}
 	}
-	return "", fmt.Errorf("rex: window %s not found in session %q", window, target)
+	return "", fmt.Errorf("rex: window %s not found in session %q: %w", window, target, driver.ErrWindowGone)
 }
 
 func flagValue(argv []string, names ...string) string {
@@ -895,6 +896,7 @@ type procInfo struct {
 		Name  string `json:"name"`
 		Path  string `json:"path"`
 		Argv0 string `json:"argv0"`
+		Cwd   string `json:"cwd"`
 	} `json:"child"`
 	Foreground *procDesc  `json:"foreground"`
 	Ancestors  []procDesc `json:"ancestors"`
@@ -914,11 +916,11 @@ func (d *Driver) Process(ctx context.Context, sessionID, block string) (driver.P
 		out.Code = p.LastExit.Code
 	}
 	if c := p.Child; c != nil && c.Name != "" {
-		out.Started, out.Program, out.PID = true, c.Name, c.PID
+		out.Started, out.Program, out.PID, out.Dir = true, c.Name, c.PID, c.Cwd
 		out.Shell = c.Name == "login" || strings.HasPrefix(c.Argv0, "-")
 	}
 	if f := p.Foreground; f != nil {
-		out.Foreground = f.label()
+		out.Foreground, out.Dir = f.label(), cmp.Or(f.Cwd, out.Dir)
 		child := -1 // unknown: only a login shell or login(1) above it is its own
 		if p.Child != nil {
 			child = p.Child.PID

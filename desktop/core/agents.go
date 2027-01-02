@@ -372,15 +372,24 @@ func (c *Core) lookAtWays(links []control.LinkInfo) {
 			c.mu.Unlock()
 			continue
 		}
-		for agent, t := range c.targets {
-			if strings.HasSuffix(agent, "@"+l.Host) {
-				c.looking[l.Host] = l.Up
-				crash.Go(func() { c.lookAtWay(l.Host, t) })
-				break
-			}
+		if t, ok := c.targetOn(l.Host); ok {
+			c.looking[l.Host] = l.Up
+			crash.Go(func() { c.lookAtWay(l.Host, t) })
 		}
 		c.mu.Unlock()
 	}
+}
+
+// targetOn is a session on host that the app was told of: an agent's, or that
+// of the machine's own shells. c.mu is held.
+func (c *Core) targetOn(host string) (cli.Target, bool) {
+	for agent, t := range c.targets {
+		if strings.HasSuffix(agent, "@"+host) {
+			return t, true
+		}
+	}
+	r, ok := c.shells[host]
+	return cli.ShellsWay(r), ok
 }
 
 func (c *Core) lookAtWay(host string, t cli.Target) {

@@ -152,6 +152,7 @@ type App struct {
 	ToControls func()
 
 	ctx     *ui.Context // the main window's; nil while it's closed
+	pages   []*OnPage   // what takes the keys on a page (Take)
 	toasts  []ui.Toast  // waiting for one
 	mu      sync.Mutex
 	queue   []func()

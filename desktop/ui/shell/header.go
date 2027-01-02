@@ -86,9 +86,6 @@ func (sh *Shell) views() {
 	})
 }
 
-var tabLook = s.Of(kit.Row, s.Height(28), s.NoShrink(true), s.Padding(0, 10), s.Gap(6), s.Radius(8), s.FontSize(12), kit.Muted,
-	s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text)), s.Checked(s.Background(kit.Accent), s.TextColor(s.Palette.Text)))
-
 // agentHeader is main's and its subagents', of the one on screen.
 func (sh *Shell) agentHeader(main string) {
 	a := sh.a
@@ -292,7 +289,7 @@ func (sh *Shell) tab(addr, id string, tabs *ui.TabsParts, bar func() app.Bar) ui
 		}
 		return a.Tabs(addr).Bell(id)
 	}
-	el := tabs.Tab().Group().Label(title).Style(tabLook, s.Position(s.Relative))
+	el := tabs.Tab().Group().Label(title).Style(kit.TabLook, s.Position(s.Relative))
 	el.Style(s.Dynamic(func() s.Attr {
 		if stays() {
 			return s.Attr{}

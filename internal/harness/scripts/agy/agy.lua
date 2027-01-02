@@ -487,7 +487,21 @@ local function planned_files(inp, cfg, mode)
     permissions = { allow = join({ "mcp(" .. inp.agentyard.name .. "/*)" }, allows and inp.permissions.allow or nil) },
   }
   -- agy's own default is auto, so the mode is always said. --dangerously-skip-permissions has none.
-  if inp.permissions.mode ~= "skip" then session.agentMode = inp.permissions.mode == "auto" and "auto" or "default" end
+  -- Since agy 1.5.7, Default ("Request Review") is agentMode "" (not "default",
+  -- which --settings rejects) with toolPermission "request-review", plus ask rules
+  -- for write_file/edit_file so in-workspace file changes ask too (toolPermission
+  -- "strict" would also ask on mcp(agentyard/*) and read_file).
+  if inp.permissions.mode == "auto" then
+    session.agentMode = "auto"
+  elseif inp.permissions.mode ~= "skip" then
+    session.agentMode = ""
+    session.toolPermission = "request-review"
+    local ask = {}
+    local allow = allows and inp.permissions.allow or {}
+    if not has(allow, "write_file(*)") and not has(allow, "write_file") then table.insert(ask, "write_file(*)") end
+    if not has(allow, "edit_file(*)") and not has(allow, "edit_file") then table.insert(ask, "edit_file(*)") end
+    if #ask > 0 then session.permissions.ask = ask end
+  end
   local out = {
     { rel = SETTINGS, purpose = purpose, content = json.file(settings), merge = "keys" },
     { rel = SESSION, purpose = "agentyard's settings for the session (--settings, never saved): " .. inp.workdir .. " trusted, agentyard's MCP tools allowed", content = json.file(session), merge = "replace" },
@@ -718,7 +732,7 @@ local function parse(b)
     if not raw then return nil, err.new("the host agy login isn't valid base64 after go-keyring-base64:") end
   end
   local v, e = json.read(raw, RECORD)
-  if e then return nil, err.new("the host agy login isn't the expected JSON: " .. err.text(e)) end
+  if e then return nil, err.new("the host agy login isn't the expected JSON") end
   local t = v and v.token
   if not t or not t.access_token or t.access_token:is("") then
     return nil, err.no_login("no access token in the host agy login")

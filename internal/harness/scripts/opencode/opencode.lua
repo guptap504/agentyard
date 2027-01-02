@@ -443,6 +443,15 @@ end
 -- The methods 2.x gives the sign-ins it imports from 1.x.
 local LEGACY_METHODS = { openai = "chatgpt-browser", ["github-copilot"] = "device", opencode = "device", xai = "device" }
 
+-- looks_secret reports whether a map key from auth.json looks like a token
+-- rather than a provider name (a provider id is a short slug or a URL).
+local function looks_secret(s)
+  if re.match([[(?:^|[^A-Za-z0-9])(?:sk-|sk_|ya29\.|gh[opusr]_|github_pat_|AIza|xai-|gsk_|xox[abprs]-|eyJ|csk-|fw_|hf_)[A-Za-z0-9_.-]{12,}]], s) then
+    return true
+  end
+  return #s >= 36 and not text.contains(s, "://") and re.match([[^[A-Za-z0-9+/=_.~-]+$]], s)
+end
+
 local function read_legacy(at)
   local b, e = try(files.read, at)
   if not b then return nil, err.new("reading the host's OpenCode logins (" .. at .. "): " .. err.text(e)) end
@@ -451,9 +460,12 @@ local function read_legacy(at)
   if e then return nil, err.new("the host's OpenCode " .. at .. " isn't the expected JSON: " .. err.text(e)) end
   local out = {}
   for _, id in ipairs(keys(m)) do
-    local c = decode((id:gsub("/+$", "")), m[id], at)
-    if c and c.type == "oauth" and c.method == "" then c.method = LEGACY_METHODS[c.integration] or "oauth" end
-    out[#out + 1] = c
+    local name = (id:gsub("/+$", ""))
+    if name ~= "" and not looks_secret(name) then
+      local c = decode(name, m[id], at)
+      if c and c.type == "oauth" and c.method == "" then c.method = LEGACY_METHODS[c.integration] or "oauth" end
+      out[#out + 1] = c
+    end
   end
   return out
 end
@@ -474,8 +486,11 @@ local function read_db(at)
   end
   local out = {}
   for _, r in ipairs(rows) do
-    local c = decode(plain(r[1]) or "", r[2], at)
-    if c then c.id, out[#out + 1] = plain(r[3]) or "", c end
+    local id = plain(r[1])
+    if id and id ~= "" then
+      local c = decode(id, r[2], at)
+      if c then c.id, out[#out + 1] = plain(r[3]) or "", c end
+    end
   end
   return out
 end

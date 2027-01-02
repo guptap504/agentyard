@@ -26,7 +26,7 @@
 
 connector {
   api = 6,
-  version = 1,
+  version = 2,
   kind = "harness",
   name = "codex",
   title = "Codex CLI",
@@ -879,7 +879,8 @@ end
 local function title(t)
   t = text.trim(t)
   if t == "" then return "", false end
-  if text.starts(t, "[ ! ]") then return "blocked/permission", true end
+  -- Codex blinks the approval prefix between "[ ! ]" and "[ . ]" (or "[   ]").
+  if text.starts(t, "[ ! ]") or text.starts(t, "[ . ]") or text.starts(t, "[   ]") then return "blocked/permission", true end
   if re.match("^[\\x{2800}-\\x{28ff}]", t) then
     if not text.contains(t, " | ") then return "", false end
     return "working", true

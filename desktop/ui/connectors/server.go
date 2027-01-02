@@ -29,7 +29,7 @@ func (v *view) serverDialog() {
 			return
 		}
 		var x *core.ConnectorScript
-		v.serve.Run(func() (err error) { x, err = v.a.Core.ReadServer(at, how); return err }, func() {
+		v.serve.Run(func() (err error) { x, err = v.a.Core.ReadServer("", at, how); return err }, func() {
 			if !v.serving.Peek() {
 				return // closed meanwhile
 			}
@@ -158,7 +158,7 @@ func (v *view) server(x core.Connector) {
 		ui.Show(in, func() {
 			kit.BusyButton(kit.Outline, kit.XS, icon.RefreshCw, "Look again", v.sign(x.ID).look.Busy, func() {
 				// How it went is in what the list says of it.
-				v.sign(x.ID).look.Run(func() error { return v.a.Core.LookAgain(x.ID) }, nil)
+				v.sign(x.ID).look.Run(func() error { return v.a.Core.LookAgain("", x.ID) }, nil)
 			})
 		})
 	})

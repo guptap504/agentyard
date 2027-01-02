@@ -266,7 +266,7 @@ func (d *Daemon) control(ctx context.Context, host, method string, params, resul
 		return err
 	}
 	switch method {
-	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFilePart, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodHeld, control.MethodChatStand, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults, control.MethodSchedules:
+	case control.MethodTabState, control.MethodFileStat, control.MethodFileList, control.MethodFileRead, control.MethodFilePart, control.MethodFileNames, control.MethodFileSearch, control.MethodKeys, control.MethodPrompt, control.MethodHeld, control.MethodChatStand, control.MethodGitStatus, control.MethodGitDiff, control.MethodSignIn, control.MethodCheck, control.MethodResults, control.MethodSchedules, control.MethodHarnesses, control.MethodConnectors:
 		// On every tab's change; an open file's stat, every second or two;
 		// and your keys, a few times a second while you type, as a search.
 		d.log.Debug("links: asking "+host+" to "+method, "host", host)
@@ -694,6 +694,15 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return nil, errors.New("that's for the computer you're at to do")
 		}
 		return l.d.Harnesses(ctx, hp)
+	case control.MethodConnectors:
+		var cp control.ConnectorsParams
+		if err := json.Unmarshal(p.Params, &cp); err != nil {
+			return nil, err
+		}
+		if cp.Host = ""; cp.Action == control.ConnectorsEverywhere {
+			return nil, errors.New("that's for the computer you're at to do")
+		}
+		return l.d.Connectors(ctx, cp)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {

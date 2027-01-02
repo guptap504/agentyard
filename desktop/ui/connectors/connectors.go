@@ -29,12 +29,12 @@ const whatTheyDo = "Services your agents can use, such as your mail or issues. Y
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, a.Core.Connectors), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
+	v := &view{a: a, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, func() (core.Connectors, error) { return a.Core.Connectors("") }), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
 		serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(), tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string](), side: ui.NewSignal(core.Pref[float32](a.Core, sidePref, sideWidth))}
-	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins(v.now.Swap(false)) })
+	v.plugins = app.NewLoad(a, func() (core.Plugins, error) { return a.Core.Plugins("", v.now.Swap(false)) })
 	v.repos = shelf.Repos{Kind: "connector", Example: "acme/agentyard-plugins",
 		Description: "Where the connectors under Available come from. If two have one of the same name, the upper one's is used. What you added stays when you remove its repository.",
 		All:         func() []pluginindex.Repo { return v.plugins.Value.Get().Repos },
@@ -44,7 +44,7 @@ func New(a *app.App) app.Feature {
 			}
 			return ""
 		},
-		Add: a.Core.AddPluginRepo, Drop: a.Core.DropPluginRepo, Then: func() { v.plugins.Reload(); v.all.Reload() }}.New(a)
+		Add: func(at string) error { return a.Core.AddPluginRepo("", at) }, Drop: func(at string) error { return a.Core.DropPluginRepo("", at) }, Then: func() { v.plugins.Reload(); v.all.Reload() }}.New(a)
 	return app.Feature{Name: "connectors", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.naming), app.Asked(v.calling), app.Asked(v.serving), app.Asked(v.choosing), app.Asked(v.talking), app.Asked(v.at), v.repos.Asks()},
 		Screens: map[app.Kind]app.Screen{app.Connectors: {Title: "Connectors", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
@@ -236,7 +236,7 @@ func (v *view) overlay() {
 			called = "" // it's the same accounts'
 		}
 		var id string
-		v.add.Run(func() (err error) { id, err = v.a.Core.AddPlugin(x.Source, called); return err }, func() {
+		v.add.Run(func() (err error) { id, err = v.a.Core.AddPlugin("", x.Source, called); return err }, func() {
 			v.adding.Set(nil)
 			v.called.Set("")
 			v.all.Reload()
@@ -291,7 +291,7 @@ func (v *view) overlay() {
 		if name == "" || v.create.Busy.Peek() {
 			return
 		}
-		v.create.Run(func() error { return v.a.Core.NewPlugin(name) }, func() {
+		v.create.Run(func() error { return v.a.Core.NewPlugin("", name) }, func() {
 			v.naming.Set(false)
 			v.all.Reload()
 			v.edit(name)
@@ -335,9 +335,9 @@ func (v *view) overlay() {
 		id := x.id
 		v.call.Run(func() (err error) {
 			if x.id != "" {
-				return v.a.Core.RenameConnector(x.id, called)
+				return v.a.Core.RenameConnector("", x.id, called)
 			}
-			id, err = v.a.Core.MakeConnector(x.plugin, called)
+			id, err = v.a.Core.MakeConnector("", x.plugin, called)
 			return err
 		}, func() {
 			asked.Set(false)
@@ -424,7 +424,7 @@ func (v *view) pick() {
 		if err != nil || len(files) == 0 {
 			return err
 		}
-		x, err = v.a.Core.ReadConnector(files[0])
+		x, err = v.a.Core.ReadConnector("", files[0])
 		return err
 	}, func() { v.ask(x) })
 }
@@ -439,7 +439,7 @@ func (v *view) ask(x *core.ConnectorScript) {
 // look reads a plugin, for the user to see before they take it.
 func (v *view) look(name string) {
 	var x *core.ConnectorScript
-	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin(name); return err }, func() { v.ask(x) })
+	v.add.Run(func() (err error) { x, err = v.a.Core.ReadPlugin("", name); return err }, func() { v.ask(x) })
 }
 
 // of follows a part of the connector id.
@@ -582,7 +582,7 @@ func (v *view) remove(x core.Connector) {
 	if x.Sign.Kind != lua.SignNone && x.Broken == "" {
 		body = "Your sign-in for it is deleted here. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector(x.ID) }, func() {
+	v.confirm(app.Confirm{Title: "Remove " + x.Called + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemoveConnector("", x.ID) }, func() {
 		delete(v.signing, x.ID)
 		if v.at.Peek() == x.ID {
 			v.at.Set("")
@@ -605,11 +605,11 @@ func (v *view) removePlugin(x core.ConnectorPlugin) {
 	default:
 		body = "Its accounts " + names(x.Used) + " go with it, and your sign-ins for them: no agent can use them any more. " + body
 	}
-	v.confirm(app.Confirm{Title: "Remove the connector " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin(x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Remove the connector " + x.Title + "?", Body: body, Action: "Remove", Danger: true}, func() error { return v.a.Core.RemovePlugin("", x.Name) }, func() { v.forget(x.Name) })
 }
 
 func (v *view) goBack(x core.ConnectorPlugin) {
-	v.confirm(app.Confirm{Title: "Go back to the shared " + x.Title + "?", Body: "Your version of its script is deleted, and the newest shared one is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin(x.Name) }, func() { v.forget(x.Name) })
+	v.confirm(app.Confirm{Title: "Go back to the shared " + x.Title + "?", Body: "Your version of its script is deleted, and the newest shared one is used. Your sign-ins and what agents may do stay.", Action: "Go back", Danger: true}, func() error { return v.a.Core.RestorePlugin("", x.Name) }, func() { v.forget(x.Name) })
 }
 
 func (v *view) confirm(q app.Confirm, do func() error, then func()) {
@@ -637,7 +637,7 @@ func (v *view) signIn(id string) {
 		})
 		v.all.Reload()
 	}
-	out := func() { v.letting.Run(func() error { return v.a.Core.SignOutConnector(id) }, v.all.Reload) }
+	out := func() { v.letting.Run(func() error { return v.a.Core.SignOutConnector("", id) }, v.all.Reload) }
 	kit.Section(nil, "Sign-in", "", func() {
 		type is struct{ signed, app bool }
 		ui.DynamicOn(of(v, id, func(x core.Connector) is { return is{x.Signed, x.App} }), func(now is) {
@@ -660,7 +660,7 @@ func (v *view) signIn(id string) {
 						ui.Column().Style(kit.Grow).Children(func() { kit.TextField(at.key, "Key", "").Password(true) })
 						kit.BusyButton(kit.Default, kit.MD, nil, "Save", at.call.Busy, func() {
 							key, second := at.key.Peek(), at.second.Peek()
-							run(func() error { return v.a.Core.SetConnectorKey(id, key, second) })
+							run(func() error { return v.a.Core.SetConnectorKey("", id, key, second) })
 						}).Disabled(func() bool { return at.call.Busy.Get() || strings.TrimSpace(at.key.Get()) == "" })
 					})
 				})
@@ -701,7 +701,7 @@ func (v *view) signIn(id string) {
 				})
 				kit.BusyButton(kit.Default, kit.MD, nil, "Sign in", at.call.Busy, func() {
 					client, secret := at.id.Peek(), at.secret.Peek()
-					run(func() error { return v.a.Core.SignInConnector(id, client, secret) })
+					run(func() error { return v.a.Core.SignInConnector("", id, client, secret) })
 				}).Disabled(func() bool {
 					return at.call.Busy.Get() || strings.TrimSpace(at.id.Get()) == "" && !now.app && x.Sign.Register == ""
 				})

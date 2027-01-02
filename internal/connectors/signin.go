@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -129,36 +130,50 @@ func (s *Set) SetKey(id, key, second string) error {
 
 // signing is a sign-in that waits for the user's browser.
 type signing struct {
+	ctx  context.Context
 	stop context.CancelFunc
 	err  string // what the last one ended with
 	busy bool
+	back func(url.Values) error // does with what it came back with
 }
 
-const signInFor = 10 * time.Minute
+// SignInFor is how long a sign-in waits for the browser.
+const SignInFor = 10 * time.Minute
 
 // SignIn starts signing in with the user's own app at the service, and gives
 // the address for their browser. It comes back to this computer, and Info
 // says how it went. client and secret "" are those of the last time.
 func (s *Set) SignIn(id, client, secret string) (string, error) {
-	m, c, err := s.with(id)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	to, err := s.SignInFrom(id, client, secret, "http://"+ln.Addr().String())
+	if err != nil {
+		ln.Close()
+		return "", err
+	}
+	s.mu.Lock()
+	ctx := s.signing[id].ctx
+	s.mu.Unlock()
+	go Receive(ctx, ln, func(q url.Values) (string, error) { return s.Back(id, q) })
+	return to, nil
+}
+
+// SignInFrom is SignIn where the browser comes back to another computer, the
+// one the user is at: what comes to back there is for Back.
+func (s *Set) SignInFrom(id, client, secret, back string) (string, error) {
+	_, c, err := s.with(id)
 	if err != nil {
 		return "", err
 	}
 	if c.Sign.Kind != SignOAuth {
 		return "", fmt.Errorf("%s has no sign-in of this kind", c.Title)
 	}
-	client, secret = strings.TrimSpace(client), strings.TrimSpace(secret)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return "", err
+	if u, err := url.Parse(back); err != nil || u.Scheme != "http" || net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback() {
+		return "", errors.New("a sign-in comes back to the computer that the browser is on")
 	}
-	started := false
-	defer func() {
-		if !started {
-			ln.Close()
-		}
-	}()
-	back := "http://" + ln.Addr().String()
+	client, secret = strings.TrimSpace(client), strings.TrimSpace(secret)
 	s.mu.Lock()
 	h := s.held(id, c)
 	s.mu.Unlock()
@@ -188,66 +203,29 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 	if at := s.signing[id]; at != nil && at.stop != nil {
 		at.stop()
 	}
-	started = true
 	conf := oauthConf(c, h)
 	conf.RedirectURL = back
-	ctx, stop := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), signInFor)
-	at := &signing{stop: stop, busy: true}
+	ctx, stop := context.WithTimeout(context.WithValue(context.Background(), oauth2.HTTPClient, s.client), SignInFor)
+	at := &signing{ctx: ctx, stop: stop, busy: true}
 	s.signing[id] = at
 	state, verifier := oauth2.GenerateVerifier(), oauth2.GenerateVerifier()
 	opts := []oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}
 	for _, k := range sortedKeys(c.Sign.Params) {
 		opts = append(opts, oauth2.SetAuthURLParam(k, c.Sign.Params[k]))
 	}
-
-	who := called(m.Name, c.Title)
 	done := make(chan error, 1)
-	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		if r.Method != http.MethodGet || r.URL.Path != "/" || q.Get("state") != state {
-			http.NotFound(w, r) // not the answer to what we asked
-			return
+	var once sync.Once
+	at.back = func(q url.Values) error {
+		if q.Get("state") != state {
+			return ErrNotAsked
 		}
-		err := func() error {
-			if e := q.Get("error"); e != "" {
-				if e == "access_denied" {
-					return errors.New("you said no to it, or this account isn't allowed to use the app")
-				}
-				return fmt.Errorf("%s said %q", c.Title, clip(oneLine(e+" "+q.Get("error_description")), 200))
-			}
-			opts := []oauth2.AuthCodeOption{oauth2.VerifierOption(verifier)}
-			if r := c.Sign.Params["resource"]; r != "" { // both want it
-				opts = append(opts, oauth2.SetAuthURLParam("resource", r))
-			}
-			tok, err := conf.Exchange(ctx, q.Get("code"), opts...)
-			if err != nil {
-				return errors.New(oauthSays(err))
-			}
-			if err := granted(c, tok); err != nil {
-				return err
-			}
-			h.Tok, h.Ended = tok, false
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.signing[id] != at {
-				return errors.New("it was cancelled")
-			}
-			return s.hold(id, c, h)
-		}()
-		title, text := "Signed in", "agentyard can use "+who+" now. You can close this page."
-		if err != nil {
-			title, text = "Not signed in", "agentyard couldn't sign in to "+who+": "+err.Error()+". Go back to agentyard to try again."
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Referrer-Policy", "no-referrer")
-		fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>%s</title><body style="font:16px system-ui;max-width:32em;margin:20vh auto;padding:0 1em"><h1 style="font-size:1.4em">%s</h1><p>%s</p>`,
-			title, title, html.EscapeString(text))
-		select {
-		case done <- err:
-		default:
-		}
-	})}
-	go func() { _ = srv.Serve(ln) }()
+		err := ErrNotAsked // it came back before
+		once.Do(func() {
+			err = s.signed(ctx, id, at, c, conf, h, verifier, q)
+			done <- err
+		})
+		return err
+	}
 	go func() {
 		var err error
 		select {
@@ -260,10 +238,6 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 			_ = s.Refresh(ctx, id) // the list says how it went
 			cancel()
 		}
-		end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = srv.Shutdown(end) // the page is on its way
-		cancel()
-		_ = srv.Close()
 		stop()
 		s.mu.Lock()
 		at.busy, at.stop = false, nil
@@ -273,6 +247,88 @@ func (s *Set) SignIn(id, client, secret string) (string, error) {
 		s.mu.Unlock()
 	}()
 	return conf.AuthCodeURL(state, opts...), nil
+}
+
+// signed keeps the sign-in that the browser came back with.
+func (s *Set) signed(ctx context.Context, id string, at *signing, c *Connector, conf *oauth2.Config, h held, verifier string, q url.Values) error {
+	if e := q.Get("error"); e != "" {
+		if e == "access_denied" {
+			return errors.New("you said no to it, or this account isn't allowed to use the app")
+		}
+		return fmt.Errorf("%s said %q", c.Title, clip(oneLine(e+" "+q.Get("error_description")), 200))
+	}
+	opts := []oauth2.AuthCodeOption{oauth2.VerifierOption(verifier)}
+	if r := c.Sign.Params["resource"]; r != "" { // both want it
+		opts = append(opts, oauth2.SetAuthURLParam("resource", r))
+	}
+	tok, err := conf.Exchange(ctx, q.Get("code"), opts...)
+	if err != nil {
+		return errors.New(oauthSays(err))
+	}
+	if err := granted(c, tok); err != nil {
+		return err
+	}
+	h.Tok, h.Ended = tok, false
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.signing[id] != at {
+		return errors.New("it was cancelled")
+	}
+	return s.hold(id, c, h)
+}
+
+// ErrNotAsked is an answer to something that no sign-in asked.
+var ErrNotAsked = errors.New("no sign-in waits for this")
+
+// Back is what the user's browser came back with from the sign-in of id. It
+// gives what the user calls that.
+func (s *Set) Back(id string, q url.Values) (who string, err error) {
+	s.mu.Lock()
+	at := s.signing[id]
+	s.mu.Unlock()
+	if at == nil || at.back == nil {
+		return "", ErrNotAsked
+	}
+	if m, c, err := s.with(id); err == nil {
+		who = called(m.Name, c.Title)
+	}
+	return who, at.back(q)
+}
+
+// Receive waits on ln for the user's browser to come back from a sign-in, until
+// ctx ends. back does with what it says, and the browser shows how that went.
+func Receive(ctx context.Context, ln net.Listener, back func(url.Values) (who string, err error)) {
+	done := make(chan struct{})
+	var once sync.Once
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/" || r.URL.Query().Get("state") == "" {
+			http.NotFound(w, r)
+			return
+		}
+		who, err := back(r.URL.Query())
+		if err != nil && strings.Contains(err.Error(), ErrNotAsked.Error()) { // or another machine's
+			http.NotFound(w, r)
+			return
+		}
+		title, text := "Signed in", "agentyard can use "+who+" now. You can close this page."
+		if err != nil {
+			title, text = "Not signed in", "agentyard couldn't sign in to "+cmp.Or(who, "it")+": "+err.Error()+". Go back to agentyard to try again."
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		fmt.Fprintf(w, `<!doctype html><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><title>%s</title><body style="font:16px system-ui;max-width:32em;margin:20vh auto;padding:0 1em"><h1 style="font-size:1.4em">%s</h1><p>%s</p>`,
+			title, title, html.EscapeString(text))
+		once.Do(func() { close(done) })
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	end, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(end) // the page is on its way
+	_ = srv.Close()
 }
 
 // granted checks that the user left nothing unticked that the connector

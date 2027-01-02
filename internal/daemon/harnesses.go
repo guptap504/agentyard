@@ -97,39 +97,55 @@ func review(name string, files map[string][]byte) *control.HarnessReview {
 	return out
 }
 
-// harnessesFor is how long another machine may take: it may get a script or
-// two.
-const harnessesFor = 2 * time.Minute
+// farFor is how long another machine may take: it may get a script or two.
+const farFor = 2 * time.Minute
 
 // harnessesOn has the daemon on host do it.
 func (d *Daemon) harnessesOn(ctx context.Context, host string, p control.HarnessesParams) (a control.HarnessesAnswer, err error) {
-	ctx, cancel := context.WithTimeout(ctx, harnessesFor)
+	ctx, cancel := context.WithTimeout(ctx, farFor)
 	defer cancel()
 	p.Host = ""
-	if err := d.control(ctx, host, control.MethodHarnesses, p, &a); err != nil {
-		if strings.Contains(err.Error(), "unknown control method") || strings.Contains(err.Error(), "unknown harnesses action") {
-			err = fmt.Errorf("%s's agentyard is older than this one: update it on its page first", host)
-		}
-		return a, err
+	err = d.control(ctx, host, control.MethodHarnesses, p, &a)
+	return a, tooOld(host, err)
+}
+
+// tooOld is err, in the words for one that says that host's agentyard can't do
+// it yet.
+func tooOld(host string, err error) error {
+	if err != nil && (strings.Contains(err.Error(), "unknown control method") || strings.Contains(err.Error(), "unknown harnesses action") || strings.Contains(err.Error(), "unknown connectors action")) {
+		return fmt.Errorf("%s's agentyard is older than this one: update it on its page first", host)
 	}
-	return a, nil
+	return err
 }
 
 // harnessesEverywhere has this machine and those it dials do with a coding
-// agent as one of them does, or get them from a repository too. Its error is of
-// all that couldn't.
+// agent as one of them does, or get them from a repository too.
 func (d *Daemon) harnessesEverywhere(ctx context.Context, p control.HarnessesParams) error {
-	do := control.HarnessesParams{Action: control.HarnessesFrom, Repo: p.Repo}
-	if p.Name != "" {
-		a, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesChoice, Host: p.Host, Name: p.Name})
-		if err != nil {
-			return err
-		}
-		do = control.HarnessesParams{Action: control.HarnessesTake, Choice: a.Choice}
+	if p.Repo != "" {
+		return d.everywhere("-", func(host string) error {
+			_, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesFrom, Host: host, Repo: p.Repo})
+			return unlessThere(err)
+		})
 	}
-	self := d.Broker.Mesh().SelfName()
+	a, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesChoice, Host: p.Host, Name: p.Name})
+	if err != nil {
+		return err
+	}
+	return d.everywhere(p.Host, func(host string) error {
+		_, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesTake, Host: host, Choice: a.Choice})
+		return err
+	})
+}
+
+// everywhere does fn for this machine ("") and those it dials, at once, but not
+// for the one named but. Its error is of all that couldn't.
+func (d *Daemon) everywhere(but string, fn func(host string) error) error {
+	mesh := d.Broker.Mesh()
+	if but == mesh.SelfName() {
+		but = ""
+	}
 	on := []string{""}
-	for _, h := range d.Broker.Mesh().Hosts {
+	for _, h := range mesh.Hosts {
 		if h.URL != "" {
 			on = append(on, h.Name)
 		}
@@ -137,21 +153,24 @@ func (d *Daemon) harnessesEverywhere(ctx context.Context, p control.HarnessesPar
 	errs := make([]error, len(on))
 	var wg sync.WaitGroup
 	for i, host := range on {
-		if p.Name != "" && (host == p.Host || host == "" && p.Host == self) {
+		if host == but {
 			continue
 		}
 		wg.Go(func() {
-			do := do
-			do.Host = host
-			_, err := d.Harnesses(ctx, do)
-			if err != nil && p.Repo != "" && strings.Contains(err.Error(), pluginindex.ErrThere) {
-				err = nil // that's what was asked for
-			}
-			if err != nil {
+			if err := fn(host); err != nil {
 				errs[i] = fmt.Errorf("%s: %w", cmp.Or(host, "this computer"), err)
 			}
 		})
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// unlessThere is err, of adding a repository, unless it's there: that's what was
+// asked for.
+func unlessThere(err error) error {
+	if err != nil && strings.Contains(err.Error(), pluginindex.ErrThere) {
+		return nil
+	}
+	return err
 }

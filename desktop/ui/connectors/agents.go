@@ -127,7 +127,7 @@ func (v *view) agentsDialog() {
 				change[x.Address] = now[x.Address]
 			}
 		}
-		v.choose.Run(func() error { return v.a.Core.LetAll(id, change) }, func() {
+		v.choose.Run(func() error { return v.a.Core.LetAll("", id, change) }, func() {
 			open.Set(false)
 		})
 	}

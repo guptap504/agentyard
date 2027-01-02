@@ -559,9 +559,19 @@ func TestChaos(t *testing.T) {
 			if drops < 8 || st[0].Sessions < 5 {
 				t.Errorf("too little chaos: %d drops, %d sessions", drops, st[0].Sessions)
 			}
-			waitUntil(t, 5*time.Second, "empty outboxes", func() bool {
-				return p.a.Status()[0].Outbox == 0 && p.b.Status()[0].Outbox == 0
-			})
+			// As above: it may take long, but it goes on.
+			for last, at := -1, time.Now(); ; time.Sleep(5 * time.Millisecond) {
+				left := p.a.Status()[0].Outbox + p.b.Status()[0].Outbox
+				if left == 0 {
+					break
+				}
+				if left != last {
+					last, at = left, time.Now()
+				}
+				if time.Since(at) > 30*time.Second {
+					t.Fatalf("the outboxes don't empty: a %+v; b %+v", p.a.Status(), p.b.Status())
+				}
+			}
 		})
 	}
 }

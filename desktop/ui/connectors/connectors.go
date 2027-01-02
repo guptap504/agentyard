@@ -31,9 +31,9 @@ import (
 
 // whatTheyDo says what accounts are, and where a machine's are.
 func whatTheyDo(host string) string {
-	t := "Accounts that live here. They work while this computer is on."
+	t := "Accounts that live here. They work while this computer is on, for agents on any machine."
 	if host != "" {
-		t = "Accounts that live on " + host + ". They work while " + host + " is on, also when this computer is off."
+		t = "Accounts that live on " + host + ". They work while " + host + " is on, for agents on any machine."
 	}
 	return t + " You sign in once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it."
 }
@@ -109,7 +109,7 @@ func (f *feature) on(host string) *view {
 		return v
 	}
 	a := f.a
-	v := &view{a: a, host: host, looks: f.looks, at: ui.NewSignal(""), goTo: ui.NewSignal(""), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, func() (core.Connectors, error) { return a.Core.Connectors(host) }), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
+	v := &view{a: a, host: host, looks: f.looks, at: ui.NewSignal(""), goTo: ui.NewSignal(""), moving: ui.NewSignal(""), moveTo: ui.NewSignal(nowhere), move: a.NewCall(), adding: ui.NewSignal[*core.ConnectorScript](nil), naming: ui.NewSignal(false), name: ui.NewSignal(""), called: ui.NewSignal(""), calling: ui.NewSignal[*calling](nil), call: a.NewCall(), all: app.NewLoad(a, func() (core.Connectors, error) { return a.Core.Connectors(host) }), signing: map[string]*sign{}, letting: a.NewCall(), add: a.NewCall(), create: a.NewCall(),
 		picking: ui.NewSignal(false), findNew: ui.NewSignal(""), serving: ui.NewSignal(false), url: ui.NewSignal(""), how: ui.NewSignal(""), serve: a.NewCall(),
 		choosing: ui.NewSignal(""), chosen: ui.NewSignalFunc(map[string]lua.Access{}, maps.Equal), findAgent: ui.NewSignal(""), fresh: ui.NewSignal(string(lua.Read)), choose: a.NewCall(),
 		talking: ui.NewSignal(""), talkers: ui.NewSet[string](), findTalk: ui.NewSignal(""), setTalk: a.NewCall(), pairs: map[string]*pair{},
@@ -126,6 +126,14 @@ func (f *feature) on(host string) *view {
 		},
 		Add: func(at string) error { return a.Core.AddPluginRepo(host, at) }, Drop: func(at string) error { return a.Core.DropPluginRepo(host, at) },
 		Everywhere: a.Core.PluginRepoEverywhere, Then: v.reload}.New(a)
+	v.moved = func(to, id string) {
+		v.at.Set("") // its sheet
+		v.all.Reload()
+		there := f.on(to)
+		there.all.Reload()
+		there.open()
+		there.show(id)
+	}
 	f.of[host] = v
 	return v
 }
@@ -185,8 +193,12 @@ type view struct {
 	plugins *app.Load[core.Plugins] // what people share
 	repos   *shelf.Repos            // where that's from
 	goTo    *ui.Signal[string]      // the ID of one to scroll to
-	now     atomic.Bool             // its next look is for newer ones, however old the last is
-	signing map[string]*sign        // by ID
+	moving  *ui.Signal[string]      // the ID of one to have on another machine
+	moveTo  *ui.Signal[string]      // which that is
+	move    *app.Call
+	moved   func(to, id string)
+	now     atomic.Bool      // its next look is for newer ones, however old the last is
+	signing map[string]*sign // by ID
 	letting *app.Call
 	add     *app.Call
 	create  *app.Call
@@ -474,6 +486,7 @@ func (v *view) overlay() {
 	v.sheet()
 	v.serverDialog()
 	v.agentsDialog()
+	v.moveDialog()
 	v.talkDialog()
 }
 

@@ -1080,6 +1080,40 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			a.ID, err = m.makeConnector(p.Name, p.Called)
 			return err
 		})
+	case control.ConnectorsMove:
+		return a, f.do(ctx, "MoveConnector", strings.TrimSpace(p.Host+" "+p.ID+" to "+p.To), func(all *Mesh) error {
+			var x connectors.Info
+			text := ""
+			if err := all.at(p.Host, func(m *Mesh) error {
+				i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == p.ID })
+				if i < 0 {
+					return errors.New("that account isn't there any more")
+				}
+				x = m.Connectors[i]
+				text = m.ConnectorTexts[x.Name]
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := all.at(p.To, func(m *Mesh) error {
+				if err := m.nameTaken("", x.Called); err != nil {
+					return err
+				}
+				if m.ConnectorTexts = maps.Clone(m.ConnectorTexts); m.ConnectorTexts == nil {
+					m.ConnectorTexts = map[string]string{}
+				}
+				m.ConnectorTexts[x.Name] = text
+				m.Connectors = append(slices.Clone(m.Connectors), x)
+				a.ID = x.ID
+				return nil
+			}); err != nil {
+				return err
+			}
+			return all.at(p.Host, func(m *Mesh) error {
+				drop(m, func(x connectors.Info) bool { return x.ID == p.ID })
+				return nil
+			})
+		})
 	case control.ConnectorsRename:
 		return a, do("RenameConnector", p.ID+" "+p.Called, func(m *Mesh) error {
 			if err := m.nameTaken(p.ID, p.Called); err != nil {

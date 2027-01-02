@@ -342,7 +342,7 @@ func TestFortyMachines(t *testing.T) {
 	onPage(r, "node-20", app.Connectors)
 }
 
-// The connectors of another machine are its own, with its agents, and no
+// The connectors of another machine are its own, for all agents, and with no
 // standby: that's for accounts on this computer.
 func TestConnectorsOfAnotherMachine(t *testing.T) {
 	r := New(t, Options{Mesh: fleet(0), Height: 1000})
@@ -351,7 +351,7 @@ func TestConnectorsOfAnotherMachine(t *testing.T) {
 	r.Until("there are none", func() bool {
 		return r.HasText("No accounts live on devbox yet. Add one that's available, or an MCP server.")
 	})
-	r.Has("Accounts that live on devbox. They work while devbox is on, also when this computer is off. You sign in once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it.")
+	r.Has("Accounts that live on devbox. They work while devbox is on, for agents on any machine. You sign in once, and agentyard makes the calls: no agent gets the sign-in. Each agent can use only what you turn on for it.")
 	r.Shots("page-connectors-none")
 	r.Click("Add account…")
 	r.Has("Add an account on devbox")
@@ -365,8 +365,8 @@ func TestConnectorsOfAnotherMachine(t *testing.T) {
 	r.ScrollTo("Choose agents…")
 	r.Click("Choose agents…")
 	r.Until("its agents", func() bool { return r.HasText("infra@devbox") })
-	if g, ok := r.AccessByRole(ui.RoleGroup, "Agents on devbox"); !ok || g.Bounds.H == 0 {
-		t.Error("no list of devbox's agents")
+	if a, b := r.Texts(), "infra@devbox"; slices.Index(a[slices.Index(a, "Agents that may use GitHub"):], b) > slices.Index(a[slices.Index(a, "Agents that may use GitHub"):], "docs") {
+		t.Error("its own aren't first")
 	}
 	r.Click("infra@devbox")
 	r.Shots("page-connectors-agents")

@@ -352,14 +352,14 @@ func (v *view) account(a account) {
 			ui.Icon(icon.ChevronRight).Style(kit.I16, kit.Muted)
 		})
 		kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+a.Called, "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
-			return []kit.MenuItem{
-				{Text: "Rename…", Run: func() {
-					v.called.Set(a.Called)
-					v.calling.Set(&calling{id: id, was: a.Called})
-				}},
-				{},
-				{Text: "Remove the account…", Danger: true, Run: func() { v.remove(v.peek(id)) }},
+			out := []kit.MenuItem{{Text: "Rename…", Run: func() {
+				v.called.Set(a.Called)
+				v.calling.Set(&calling{id: id, was: a.Called})
+			}}}
+			if len(ui.Untrack(v.elsewhere)) > 0 {
+				out = append(out, kit.MenuItem{Text: "Move to another machine…", Run: func() { v.askWhere(id) }})
 			}
+			return append(out, kit.MenuItem{}, kit.MenuItem{Text: "Remove the account…", Danger: true, Run: func() { v.remove(v.peek(id)) }})
 		}))
 	})
 	scroll := func() {

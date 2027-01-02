@@ -26,6 +26,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/desktop/ui/machineterm"
 	"github.com/guptap504/agentyard/internal/control"
 	agent "github.com/guptap504/agentyard/internal/state"
 )
@@ -39,12 +40,13 @@ type feature struct {
 	offer map[string]*forms.Machine // what each offers, by name
 	there map[string]bool           // machines whose agents log in there: the user's answer
 	gones map[string]bool           // those removed here: the user knows
+	terms *machineterm.View
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
 	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), offer: map[string]*forms.Machine{}, there: map[string]bool{}, gones: map[string]bool{}}
-	f.add, f.gone = newAdding(f), newRemovals(f)
+	f.add, f.gone, f.terms = newAdding(f), newRemovals(f), machineterm.New(a)
 	return app.Feature{
 		Name:         "machines",
 		Screens:      map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}, app.Machine: {Title: "Machine", Header: f.pageHeader, Body: f.page}},

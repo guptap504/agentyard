@@ -526,9 +526,10 @@ func TestChooseAgents(t *testing.T) {
 	click(r, "Choose agents…")
 	there := func(who string) bool { _, ok := r.AccessByRole(ui.RoleCheckBox, who); return ok }
 	r.Until("the agents", func() bool { return r.HasText("Agents that may use GitHub") && there("docs") && there("many-03") })
-	if there("infra@devbox") {
-		t.Error("one on another machine can be chosen")
+	if !there("infra@devbox") {
+		t.Error("one on another machine can't be chosen")
 	}
+	r.Has("Those on other machines use it on " + forms.Here() + ", so it has to be on.")
 	r.Hasnt("docs may")
 	r.Shots("connectors-agents")
 	// An open menu stays, whatever the agents do meanwhile.
@@ -811,4 +812,45 @@ func TestRepos(t *testing.T) {
 	click(r, "Repositories…")
 	r.Has("agentyard was started with an environment variable that has them all come from /work/plugins.")
 	r.Hasnt("Add a repository")
+}
+
+// An account goes to another machine, and the user with it.
+func TestMoveAccount(t *testing.T) {
+	r := open(t)
+	menu(r, "GitHub", "Move to another machine…")
+	r.Until("the dialog", func() bool { return r.HasText("Move GitHub") })
+	r.Shots("connectors-move") // the only other machine is chosen
+	r.Daemon.Fail("MoveConnector", errors.New("its sign-in was renewed just then, so it stays where it was: try again"))
+	r.Click("Move")
+	r.Until("why not", func() bool { return r.HasText("try again") })
+	r.Daemon.Fail("MoveConnector", nil)
+	r.Click("Move")
+	r.Called("MoveConnector github to devbox")
+	r.Until("its new page", func() bool {
+		return r.HasText("Accounts that live on devbox.") && r.HasText("GitHub") && !r.HasText("Move GitHub")
+	})
+	r.Machine("", app.Connectors)
+	r.Until("gone here", func() bool { return !r.HasText("The account GitHub") && !r.HasText("More for GitHub") })
+}
+
+// With several machines one has to be chosen, and one that isn't linked can't be.
+func TestMoveAccountWhere(t *testing.T) {
+	r := open(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		x := m.Snap.Links[0]
+		x.Host, x.Up = "far", false
+		m.Snap.Links = append(slices.Clone(m.Snap.Links), x)
+	})
+	r.Until("the machine", func() bool { return r.HasText("Open far") })
+	menu(r, "GitHub", "Move to another machine…")
+	r.Until("the dialog", func() bool { return r.HasText("Move GitHub") && r.HasText("Choose one…") })
+	r.Click("Move")
+	r.Click("Machine")
+	r.Until("why not", func() bool { return r.HasText("It isn't linked now.") })
+	r.Click("devbox")
+	r.Click("Move")
+	r.Called("MoveConnector github to devbox")
+	if n := strings.Count(strings.Join(r.Daemon.Calls(), "\n"), "MoveConnector"); n != 1 {
+		t.Errorf("moved %d times", n)
+	}
 }

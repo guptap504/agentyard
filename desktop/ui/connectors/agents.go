@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,14 +20,14 @@ import (
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
-// near are the machine's agents, by name: only they can use its accounts.
-func (v *view) near() []core.Agent {
-	out := slices.DeleteFunc(app.Whole(v.a.Snap.Get().Agents), func(x core.Agent) bool { return app.Host(x.Card) != v.host })
+// agentsOf are the agents that may be given an account, by name: the machine's own first.
+func (v *view) agentsOf() []core.Agent {
+	out := slices.Clone(app.Whole(v.a.Snap.Get().Agents))
 	slices.SortFunc(out, func(a, b core.Agent) int {
-		if a.Address < b.Address {
-			return -1
+		if x, y := app.Host(a.Card) == v.host, app.Host(b.Card) == v.host; x != y {
+			return map[bool]int{true: -1, false: 1}[x]
 		}
-		return 1
+		return strings.Compare(a.Address, b.Address)
 	})
 	return out
 }
@@ -38,7 +39,7 @@ var may = map[lua.Access]string{lua.Read: "read only", lua.Ask: "asks you to cha
 func (v *view) who(id string, n int) string {
 	has := v.got(id).Access
 	var who []string
-	for _, x := range v.near() {
+	for _, x := range v.agentsOf() {
 		if a := has[x.Address]; a != lua.None {
 			who = append(who, x.Address+" ("+may[a]+")")
 		}
@@ -65,7 +66,7 @@ func (v *view) agents(x core.Connector) {
 			}).Style(kit.Small, kit.Grow)
 			kit.Button(kit.Outline, kit.SM, icon.Agent, "Choose agents…", func() {
 				has := map[string]lua.Access{}
-				for _, x := range ui.Untrack(v.near) {
+				for _, x := range ui.Untrack(v.agentsOf) {
 					if a := v.peek(id).Access[x.Address]; a != lua.None {
 						has[x.Address] = a
 					}
@@ -88,7 +89,7 @@ func (v *view) agentsDialog() {
 	})
 	shown := func() []core.Agent {
 		find := v.findAgent.Get()
-		out := slices.DeleteFunc(v.near(), func(x core.Agent) bool {
+		out := slices.DeleteFunc(v.agentsOf(), func(x core.Agent) bool {
 			about := ""
 			if x.Description != nil {
 				about = *x.Description
@@ -123,7 +124,7 @@ func (v *view) agentsDialog() {
 			return
 		}
 		was, now, change := v.peek(id).Access, v.chosen.Peek(), map[string]lua.Access{}
-		for _, x := range ui.Untrack(v.near) {
+		for _, x := range ui.Untrack(v.agentsOf) {
 			if was[x.Address] != now[x.Address] {
 				change[x.Address] = now[x.Address]
 			}
@@ -154,7 +155,7 @@ func (v *view) agentsDialog() {
 		DescriptionOf: func() string {
 			t := "It applies as you save; nothing has to restart."
 			if slices.ContainsFunc(v.a.Snap.Get().Agents, func(x core.Agent) bool { return app.Host(x.Card) != v.host }) {
-				t += " Only agents on " + forms.Where(v.host) + " can use it, as the account lives there."
+				t += " Those on other machines use it on " + forms.Where(v.host) + ", so it has to be on."
 			}
 			return t
 		},
@@ -165,7 +166,7 @@ func (v *view) agentsDialog() {
 				ui.Row().Style(kit.Row, kit.Wide, s.Gap(8)).Children(func() {
 					ui.Text(func() string {
 						n := 0
-						all := v.near()
+						all := v.agentsOf()
 						for _, x := range all {
 							if v.chosen.Get()[x.Address] != lua.None {
 								n++
@@ -197,13 +198,13 @@ func (v *view) agentsDialog() {
 		Body: func() {
 			ui.Show(func() bool { return len(shown()) == 0 }, func() {
 				ui.Text(func() string {
-					if len(v.near()) == 0 {
-						return "There are no agents on " + forms.Where(v.host) + " yet."
+					if len(v.agentsOf()) == 0 {
+						return "There are no agents yet."
 					}
 					return "No agent matches."
 				}).Style(kit.Muted, s.FontSize(14))
 			})
-			ui.Column().Role(ui.RoleGroup).Label("Agents on "+forms.Where(v.host)).Style(kit.Wide, s.Gap(2)).Children(func() {
+			ui.Column().Role(ui.RoleGroup).Label("All agents").Style(kit.Wide, s.Gap(2)).Children(func() {
 				// By what a row shows: agents change all the time, and a row
 				// made anew would close its menu.
 				type row struct{ who, about string }

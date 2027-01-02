@@ -172,7 +172,7 @@ func (f *feature) part(host string, at app.Entry) {
 
 // shells is the terminal on the machine itself.
 func (f *feature) shells(host string) {
-	kit.PageOf(pageWidth, 12, func() { ui.Text("A terminal on " + forms.Where(host) + " opens here.").Style(kit.Muted) })
+	ui.Column().Style(kit.Fill, s.Padding(12, 16, 16, 16)).Children(func() { f.terms.Page(func() string { return host }) })
 }
 
 // programs are what the machine's agents are run with.

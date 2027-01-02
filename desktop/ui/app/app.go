@@ -110,7 +110,6 @@ type App struct {
 	// other.
 	AddProject     *ui.Signal[*AddProject]      // add
 	AddMachine     *ui.Signal[*AddMachine]      // machines
-	HostSheet      *ui.Signal[string]           // machines: a machine's details, by its name or ThisComputer
 	RemoveMachine  *ui.Signal[string]           // machines: asks before it removes one, by its name
 	AgentSettings  *ui.Signal[*AgentSettings]   // agent: also a subagent's, by its address
 	MoreAgents     *ui.Signal[*MoreAgents]      // to add another coding agent, from a form
@@ -186,15 +185,15 @@ const (
 	KindLead    = string(spec.KindOrchestrator)
 )
 
-// ThisComputer is this computer in App.HostSheet: no machine can be named so.
-const ThisComputer = "this computer"
-
-// MoreAgents opens what there is to add of the coding agents. Then gets the
-// name of the one the user added.
-type MoreAgents struct{ Then func(name string) }
+// MoreAgents opens what there is to add of the coding agents on a machine
+// ("" this one). Then gets the name of the one the user added.
+type MoreAgents struct {
+	Host string
+	Then func(name string)
+}
 
 // AddMachine opens the add-a-machine dialog with what to fill in. Update:
-// set up again a machine that's there.
+// set up again a machine that's there, for which its name will do.
 type AddMachine struct {
 	Name, Target string
 	SSHArgs      []string
@@ -266,7 +265,7 @@ func New(o Options) *App {
 		Sidebar: ui.NewSignal(true), SidebarWidth: ui.NewSignal(SidebarUsual), Awake: ui.NewSignal(core.AwakeChanged{Mode: c.KeepAwakeMode(), Reason: c.Awake(), Closed: c.KeepAwakeClosed()}),
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
-		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), MoreAgents: ui.NewSignal[*MoreAgents](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
+		RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), MoreAgents: ui.NewSignal[*MoreAgents](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
 		Shortcuts: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false), Branches: ui.NewSignal(false), places: always(map[string]Place{}),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}

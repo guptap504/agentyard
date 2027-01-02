@@ -103,25 +103,30 @@ type Mesh struct {
 	AgentShelf      []versions.Shared
 	AgentShelfError string
 	AgentFiles      map[string]map[string][]byte
-	ResultFiles     map[string][]byte // by "id/version/file"
-	NoResults       map[string]string // why a machine's can't be read
-	NoSchedules     map[string]string // the same
-	Settings        map[string]ui.Settings
-	Subs            map[string]config.SubagentFields // each subagent's own settings
-	NoShellStart    bool                             // the daemon is from before start commands
-	Machines        map[string]ui.Machine            // "" is this one
-	Hosts           []ui.Host
-	HostRemovals    map[string]ui.HostRemoval // what removing a machine would delete
-	Targets         []ui.SSHTarget
-	DaemonLog       string // agentyardd.log, for a report
-	Lines           []ui.LogLine
-	Mac             *macperm.Status
-	SSH             sshagent.Status
-	SetupNeeded     bool
-	Models          []ui.Choice
-	NewVersions     map[string][]versions.Status // what looking for newer harnesses on a machine finds
-	Folders         map[string]ui.Dirs           // by path
-	HostSteps       []progress.Event             // what AddHost reports, before it waits where Hold says
+	// On are the other machines' own: nothing of it is shared. One that isn't
+	// in it has this one's coding agents, and nothing else. Older are those
+	// whose agentyard can't be asked for any of it.
+	On           map[string]Own
+	Older        map[string]bool
+	ResultFiles  map[string][]byte // by "id/version/file"
+	NoResults    map[string]string // why a machine's can't be read
+	NoSchedules  map[string]string // the same
+	Settings     map[string]ui.Settings
+	Subs         map[string]config.SubagentFields // each subagent's own settings
+	NoShellStart bool                             // the daemon is from before start commands
+	Machines     map[string]ui.Machine            // "" is this one
+	Hosts        []ui.Host
+	HostRemovals map[string]ui.HostRemoval // what removing a machine would delete
+	Targets      []ui.SSHTarget
+	DaemonLog    string // agentyardd.log, for a report
+	Lines        []ui.LogLine
+	Mac          *macperm.Status
+	SSH          sshagent.Status
+	SetupNeeded  bool
+	Models       []ui.Choice
+	NewVersions  map[string][]versions.Status // what looking for newer harnesses on a machine finds
+	Folders      map[string]ui.Dirs           // by path
+	HostSteps    []progress.Event             // what AddHost reports, before it waits where Hold says
 	// Browser is the version of the browser that's installed ("": none), and
 	// BrowserSteps what InstallBrowser says, before it waits where Hold says.
 	Browser      string
@@ -821,6 +826,101 @@ func (f *Fake) Results(ctx context.Context, p control.ResultsParams) (a control.
 	}
 }
 
+// Own is what each machine has of its own; this computer's is in Mesh itself.
+type Own struct {
+	Connectors     []connectors.Info
+	ConnectorTexts map[string]string
+	Taken          map[string]string
+	PluginRepos    pluginindex.Repos
+	AgentRepos     pluginindex.Repos
+	CodingAgents   []versions.Listed
+	AgentFiles     map[string]map[string][]byte
+}
+
+func (m *Mesh) own() Own {
+	return Own{m.Connectors, m.ConnectorTexts, m.Taken, m.PluginRepos, m.AgentRepos, m.CodingAgents, m.AgentFiles}
+}
+
+func (m *Mesh) setOwn(o Own) {
+	m.Connectors, m.ConnectorTexts, m.Taken, m.PluginRepos, m.AgentRepos, m.CodingAgents, m.AgentFiles = o.Connectors, o.ConnectorTexts, o.Taken, o.PluginRepos, o.AgentRepos, o.CodingAgents, o.AgentFiles
+}
+
+// at has fn see a machine's own as if it were this computer's, and change it.
+func (m *Mesh) at(host string, fn func(*Mesh) error) error {
+	if host == "" {
+		return fn(m)
+	}
+	l, ok := control.LinkInfo{}, false
+	for _, x := range m.Snap.Links {
+		if x.Host == host {
+			l, ok = x, true
+		}
+	}
+	switch {
+	case !ok || !l.Up:
+		return fmt.Errorf("%s isn't linked now", host)
+	case m.Older[host]:
+		return fmt.Errorf("%s's agentyard is older than this one: update it on its page first", host)
+	}
+	here := m.own()
+	o, ok := m.On[host]
+	if !ok {
+		o.CodingAgents = slices.Clone(m.CodingAgents)
+	}
+	m.setOwn(o)
+	err := fn(m)
+	o = m.own()
+	m.setOwn(here)
+	if m.On = maps.Clone(m.On); m.On == nil {
+		m.On = map[string]Own{}
+	}
+	m.On[host] = o
+	return err
+}
+
+// everywhere has every machine that this one dials, and this one, do fn; the
+// error is a line for each that couldn't, as the daemon's.
+func (m *Mesh) everywhere(but string, fn func(*Mesh) error) error {
+	hosts := []string{""}
+	for _, l := range m.Snap.Links {
+		if l.Dials {
+			hosts = append(hosts, l.Host)
+		}
+	}
+	var errs []error
+	for _, host := range hosts {
+		if host == but {
+			continue
+		}
+		if err := m.at(host, fn); err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", cmp.Or(host, "this computer"), err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// on is see and do of a machine's own: looking, and changing something, which
+// is recorded with the machine's name before what's changed.
+func (f *Fake) on(ctx context.Context, host string) (see func(string, func(*Mesh) error) error, do func(string, string, func(*Mesh) error) error) {
+	see = func(name string, fn func(*Mesh) error) error {
+		if err := f.begin(ctx, name); err != nil {
+			return err
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.Mesh.at(host, fn)
+	}
+	do = func(name, what string, fn func(*Mesh) error) error {
+		return f.do(ctx, name, strings.TrimSpace(host+" "+what), func(m *Mesh) error {
+			if fn == nil {
+				fn = func(*Mesh) error { return nil }
+			}
+			return m.at(host, fn)
+		})
+	}
+	return see, do
+}
+
 // connectors are the user's, with what their scripts say now.
 func (m *Mesh) connectors() []connectors.Info {
 	out := slices.Clone(m.Connectors)
@@ -906,8 +1006,9 @@ func (m *Mesh) makeConnector(plugin, called string) (id string, err error) {
 
 // Connectors is as the daemon's, but it calls no service.
 func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
+	look, do := f.on(ctx, p.Host)
 	change := func(name, args string, fn func(*connectors.Info)) error {
-		return f.do(ctx, name, args, func(m *Mesh) error {
+		return do(name, args, func(m *Mesh) error {
 			m.Connectors = slices.Clone(m.Connectors)
 			i := slices.IndexFunc(m.Connectors, func(x connectors.Info) bool { return x.ID == p.ID })
 			if i < 0 {
@@ -917,15 +1018,8 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			return nil
 		})
 	}
-	// see looks, under the lock.
 	see := func(name string, fn func(m *Mesh)) error {
-		if err := f.begin(ctx, name); err != nil {
-			return err
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		fn(f.Mesh)
-		return nil
+		return look(name, func(m *Mesh) error { fn(m); return nil })
 	}
 	drop := func(m *Mesh, is func(connectors.Info) bool) {
 		m.Connectors = slices.DeleteFunc(slices.Clone(m.Connectors), is)
@@ -982,12 +1076,12 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			x.Talk = &t
 		})
 	case control.ConnectorsMake:
-		return a, f.do(ctx, "MakeConnector", p.Name+" "+p.Called, func(m *Mesh) (err error) {
+		return a, do("MakeConnector", p.Name+" "+p.Called, func(m *Mesh) (err error) {
 			a.ID, err = m.makeConnector(p.Name, p.Called)
 			return err
 		})
 	case control.ConnectorsRename:
-		return a, f.do(ctx, "RenameConnector", p.ID+" "+p.Called, func(m *Mesh) error {
+		return a, do("RenameConnector", p.ID+" "+p.Called, func(m *Mesh) error {
 			if err := m.nameTaken(p.ID, p.Called); err != nil {
 				return err
 			}
@@ -1000,12 +1094,12 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			return nil
 		})
 	case control.ConnectorsRemove:
-		return a, f.do(ctx, "RemoveConnector", p.ID, func(m *Mesh) error {
+		return a, do("RemoveConnector", p.ID, func(m *Mesh) error {
 			drop(m, func(x connectors.Info) bool { return x.ID == p.ID })
 			return nil
 		})
 	case control.ConnectorsDrop:
-		return a, f.do(ctx, "RemovePlugin", p.Name, func(m *Mesh) error {
+		return a, do("RemovePlugin", p.Name, func(m *Mesh) error {
 			drop(m, func(x connectors.Info) bool { return x.Name == p.Name })
 			m.ConnectorTexts = maps.Clone(m.ConnectorTexts)
 			delete(m.ConnectorTexts, p.Name)
@@ -1017,13 +1111,13 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		}
 		return a, err
 	case control.ConnectorsSave:
-		return a, f.do(ctx, "SaveConnector", p.Name, func(m *Mesh) (err error) {
+		return a, do("SaveConnector", p.Name, func(m *Mesh) (err error) {
 			m.setScript(p.Name, p.Source)
 			a, err = m.connectorText(p.Name)
 			return err
 		})
 	case control.ConnectorsNew:
-		return a, f.do(ctx, "NewPlugin", p.Name, func(m *Mesh) error {
+		return a, do("NewPlugin", p.Name, func(m *Mesh) error {
 			if _, ok := m.ConnectorTexts[p.Name]; ok {
 				return fmt.Errorf("there's a connector named %s already", p.Name)
 			}
@@ -1052,7 +1146,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 			}
 		})
 	case control.ConnectorsTry:
-		if err := f.do(ctx, "TryConnector", p.Name+" "+p.ID+" "+p.Tool+" "+string(p.Input), func(*Mesh) error { return nil }); err != nil {
+		if err := do("TryConnector", p.Name+" "+p.ID+" "+p.Tool+" "+string(p.Input), func(*Mesh) error { return nil }); err != nil {
 			return a, err
 		}
 		f.mu.Lock()
@@ -1062,34 +1156,50 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		}
 		return a, nil
 	case control.ConnectorsPlugins:
-		if p.Now {
-			err = f.do(ctx, "LookForPlugins", "", func(*Mesh) error { return nil })
-		} else {
-			err = f.begin(ctx, "Plugins")
-		}
-		if err != nil {
-			return a, err
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		a.Plugins = &connectors.Plugins{From: connectors.PluginsRepo, Repos: f.Mesh.PluginRepos.All(connectors.PluginsRepo, nil), Error: f.Mesh.PluginsError}
-		if at := f.Mesh.ReposFixed; at != "" {
-			a.Plugins.From, a.Plugins.Fixed, a.Plugins.Repos = at, true, nil
-		}
-		for _, name := range slices.Sorted(maps.Keys(f.Mesh.Plugins)) {
-			c, err := connectors.Load(ctx, f.Mesh.Plugins[name])
-			if err != nil {
-				a.Plugins.Broken = append(a.Plugins.Broken, name+": "+err.Error())
-				continue
+		list := func(m *Mesh) error {
+			a.Plugins = &connectors.Plugins{From: connectors.PluginsRepo, Repos: m.PluginRepos.All(connectors.PluginsRepo, nil), Error: m.PluginsError}
+			if at := m.ReposFixed; at != "" {
+				a.Plugins.From, a.Plugins.Fixed, a.Plugins.Repos = at, true, nil
 			}
-			a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: f.Mesh.PluginsNewer[name], Folder: f.Mesh.PluginFolders[name], From: f.Mesh.PluginFrom[name],
-				Connector: &connectors.Summary{Hosts: c.Hosts, MCP: c.MCP, Sign: c.Sign.Kind, Tools: summaries(c.Tools)}})
+			for _, name := range slices.Sorted(maps.Keys(m.Plugins)) {
+				c, err := connectors.Load(ctx, m.Plugins[name])
+				if err != nil {
+					a.Plugins.Broken = append(a.Plugins.Broken, name+": "+err.Error())
+					continue
+				}
+				a.Plugins.List = append(a.Plugins.List, connectors.Plugin{Name: c.Name, Kind: connectors.KindConnector, API: c.API, Title: c.Title, About: c.About, Newer: m.PluginsNewer[name], Folder: m.PluginFolders[name], From: m.PluginFrom[name],
+					Connector: &connectors.Summary{Hosts: c.Hosts, MCP: c.MCP, Sign: c.Sign.Kind, Tools: summaries(c.Tools)}})
+			}
+			return nil
 		}
-		return a, nil
+		if p.Now {
+			return a, do("LookForPlugins", "", list)
+		}
+		return a, look("Plugins", list)
 	case control.ConnectorsFrom:
-		return a, f.do(ctx, "AddPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, true) })
+		return a, do("AddPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, true) })
 	case control.ConnectorsNotFrom:
-		return a, f.do(ctx, "DropPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, false) })
+		return a, do("DropPluginRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, false) })
+	case control.ConnectorsEverywhere:
+		if p.Repo != "" {
+			return a, f.do(ctx, "PluginRepoEverywhere", p.Repo, func(m *Mesh) error {
+				return m.everywhere("-", func(m *Mesh) error { return setRepo(&m.PluginRepos, connectors.PluginsRepo, p.Repo, true) })
+			})
+		}
+		return a, f.do(ctx, "PluginEverywhere", strings.TrimSpace(p.Host+" "+p.Name), func(m *Mesh) error {
+			var text, was string
+			if err := m.at(p.Host, func(m *Mesh) error { text, was = m.ConnectorTexts[p.Name], m.Taken[p.Name]; return nil }); err != nil {
+				return err
+			}
+			return m.everywhere(p.Host, func(m *Mesh) error {
+				m.setScript(p.Name, text)
+				if m.Taken = maps.Clone(m.Taken); m.Taken == nil {
+					m.Taken = map[string]string{}
+				}
+				m.Taken[p.Name] = was
+				return nil
+			})
+		})
 	case control.ConnectorsReview:
 		if e := see("ReadConnector", func(m *Mesh) {
 			if p.Source == "" {
@@ -1104,7 +1214,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		}
 		return a, err
 	case control.ConnectorsServer:
-		if err := f.do(ctx, "ReadServer", strings.TrimSpace(p.URL+" "+p.How), func(*Mesh) error { return nil }); err != nil {
+		if err := do("ReadServer", strings.TrimSpace(p.URL+" "+p.How), func(*Mesh) error { return nil }); err != nil {
 			return a, err
 		}
 		u, err := url.Parse(p.URL)
@@ -1133,7 +1243,7 @@ func (f *Fake) Connectors(ctx context.Context, p control.ConnectorsParams) (a co
 		if err != nil {
 			return a, err
 		}
-		return a, f.do(ctx, "AddPlugin", strings.TrimSpace(c.Name+" "+p.Called), func(m *Mesh) (err error) {
+		return a, do("AddPlugin", strings.TrimSpace(c.Name+" "+p.Called), func(m *Mesh) (err error) {
 			if p.Called != "" {
 				if a.ID, err = m.makeConnector(c.Name, p.Called); err != nil {
 					return err
@@ -1908,14 +2018,7 @@ func setRepo(r *pluginindex.Repos, ours, at string, on bool) error {
 
 // Harnesses is as the daemon's, but it gets nothing.
 func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a control.HarnessesAnswer, err error) {
-	see := func(name string, fn func(m *Mesh) error) error {
-		if err := f.begin(ctx, name); err != nil {
-			return err
-		}
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		return fn(f.Mesh)
-	}
+	see, do := f.on(ctx, p.Host)
 	// one changes the one that's named.
 	one := func(fn func(*Mesh, *versions.Listed)) func(*Mesh) error {
 		return func(m *Mesh) error {
@@ -1937,7 +2040,21 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 	case control.HarnessesList:
 		return a, see("CodingAgents", func(m *Mesh) error { a.Installed = slices.Clone(m.CodingAgents); return nil })
 	case control.HarnessesEverywhere:
-		return a, f.do(ctx, "CodingAgentEverywhere", strings.TrimSpace(p.Name+" "+p.Repo), nil)
+		if p.Repo != "" {
+			return a, f.do(ctx, "AgentRepoEverywhere", p.Repo, func(m *Mesh) error {
+				return m.everywhere("-", func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, true) })
+			})
+		}
+		return a, f.do(ctx, "CodingAgentEverywhere", strings.TrimSpace(p.Host+" "+p.Name), func(m *Mesh) error {
+			var is versions.Listed
+			if err := m.at(p.Host, one(func(_ *Mesh, x *versions.Listed) { is = *x })); err != nil {
+				return err
+			}
+			return m.everywhere(p.Host, func(m *Mesh) error {
+				m.CodingAgents = append(slices.DeleteFunc(slices.Clone(m.CodingAgents), func(x versions.Listed) bool { return x.Name == is.Name }), is)
+				return nil
+			})
+		})
 	case control.HarnessesLibrary:
 		look := func(m *Mesh) error {
 			a.Library = &versions.Library{From: scripts.Repo, Repos: m.AgentRepos.All(scripts.Repo, nil), List: slices.Clone(m.AgentShelf), Error: m.AgentShelfError}
@@ -1947,11 +2064,11 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 			return nil
 		}
 		if p.Now {
-			return a, f.do(ctx, "LookAtAgentShelf", "", look)
+			return a, do("LookAtAgentShelf", "", look)
 		}
 		return a, see("AgentShelf", look)
 	case control.HarnessesAdd:
-		return a, f.do(ctx, "AddCodingAgent", p.Name, func(m *Mesh) error {
+		return a, do("AddCodingAgent", p.Name, func(m *Mesh) error {
 			i := slices.IndexFunc(m.AgentShelf, func(x versions.Shared) bool { return x.Name == p.Name })
 			if i < 0 {
 				return fmt.Errorf("nobody shares a coding agent %q", p.Name)
@@ -1960,16 +2077,16 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 			return nil
 		})
 	case control.HarnessesFrom:
-		return a, f.do(ctx, "AddAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, true) })
+		return a, do("AddAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, true) })
 	case control.HarnessesNotFrom:
-		return a, f.do(ctx, "DropAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, false) })
+		return a, do("DropAgentRepo", p.Repo, func(m *Mesh) error { return setRepo(&m.AgentRepos, scripts.Repo, p.Repo, false) })
 	case control.HarnessesRemove:
-		return a, f.do(ctx, "RemoveCodingAgent", p.Name, func(m *Mesh) error {
+		return a, do("RemoveCodingAgent", p.Name, func(m *Mesh) error {
 			m.CodingAgents = slices.DeleteFunc(slices.Clone(m.CodingAgents), func(x versions.Listed) bool { return x.Name == p.Name })
 			return nil
 		})
 	case control.HarnessesVersion:
-		return a, f.do(ctx, "SetCodingAgent", strings.TrimSpace(p.Name+" "+p.Version), one(func(_ *Mesh, x *versions.Listed) {
+		return a, do("SetCodingAgent", strings.TrimSpace(p.Name+" "+p.Version), one(func(_ *Mesh, x *versions.Listed) {
 			v := &x.Program
 			v.Kept, v.State, v.Newest, v.Failed = p.Version != "", versions.Current, "", nil
 			if v.Version = cmp.Or(p.Version, v.Choices[0]); !slices.Contains(v.Choices, v.Version) {
@@ -1977,7 +2094,7 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 			}
 		}))
 	case control.HarnessesLook:
-		return a, f.do(ctx, "LookForCodingAgents", "", nil)
+		return a, do("LookForCodingAgents", "", nil)
 	case control.HarnessesReview:
 		return a, see("CheckCodingAgent", func(m *Mesh) error {
 			a.Review = &control.HarnessReview{Replaces: slices.ContainsFunc(m.CodingAgents, func(x versions.Listed) bool { return x.Name == p.Name })}
@@ -1993,7 +2110,7 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 	case control.HarnessesFiles:
 		return a, see("CodingAgentFiles", func(m *Mesh) error { a.Files = maps.Clone(m.AgentFiles[p.Name]); return nil })
 	case control.HarnessesWrite:
-		return a, f.do(ctx, "SaveCodingAgent", p.Name+" "+strings.Join(slices.Sorted(maps.Keys(p.Files)), " "), func(m *Mesh) error {
+		return a, do("SaveCodingAgent", p.Name+" "+strings.Join(slices.Sorted(maps.Keys(p.Files)), " "), func(m *Mesh) error {
 			x, err := scripts.Made(p.Name, p.Files, func(int) string { return "1" })
 			if err != nil {
 				return err
@@ -2008,7 +2125,7 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 			return one(func(_ *Mesh, x *versions.Listed) { x.Own, x.Broken = true, "" })(m)
 		})
 	case control.HarnessesRestore:
-		return a, f.do(ctx, "RestoreCodingAgent", p.Name, one(func(_ *Mesh, x *versions.Listed) { x.Own = false }))
+		return a, do("RestoreCodingAgent", p.Name, one(func(_ *Mesh, x *versions.Listed) { x.Own = false }))
 	}
 	return a, fmt.Errorf("unknown harnesses action %q", p.Action)
 }

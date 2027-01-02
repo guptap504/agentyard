@@ -31,7 +31,7 @@ var permissions = []permission{
 	{native.Accessibility, "Accessibility", "clicking and typing in other apps", func(p core.MacPermissions) bool { return p.Accessibility }},
 }
 
-// mac is the fact of this computer's details about them; nothing off macOS.
+// mac is the fact of this computer's page about them; nothing off macOS.
 func (f *feature) mac() {
 	a := f.a
 	load := app.NewLoad(a, a.Core.MacPermissions)
@@ -40,37 +40,39 @@ func (f *feature) mac() {
 	ctx, stop := context.WithCancel(context.Background())
 	ui.OnCleanup(stop) // leaving the view closes the guide
 	ui.Show(func() bool { return load.Value.Get() != nil || load.Err.Get() != "" }, func() {
-		forms.Fact("Permissions", func() {
-			ui.Dynamic(func() {
-				if e := load.Err.Get(); e != "" {
-					ui.Text("Screen Recording and Accessibility couldn't be read: "+e).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()
-				}
-				p := load.Value.Get()
-				if p == nil {
-					return
-				}
-				name := or(p.Name, "the app")
-				text, on := summary(*p)
-				co := ui.CollapsibleBase(open)
-				co.Trigger.Label(text).Style(kit.Row, s.Gap(6), s.Radius(6), kit.Muted, s.Hover(s.TextColor(s.Palette.Text))).Children(func() {
-					if on {
-						ui.Icon(icon.ShieldCheck).Style(kit.I14, s.TextColor(kit.Green))
-					} else {
-						ui.Icon(icon.ShieldAlert).Style(kit.I14, s.TextColor(kit.Amber))
+		fact("Permissions", false, func() {
+			ui.Column().Style(kit.Wide, s.Align(s.Start)).Children(func() {
+				ui.Dynamic(func() {
+					if e := load.Err.Get(); e != "" {
+						ui.Text("Screen Recording and Accessibility couldn't be read: "+e).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()
 					}
-					ui.Text(text).Style(s.Shrink(1), s.MinWidth(0))
-					ui.Icon(icon.ChevronDown).Style(kit.I12)
-				})
-				co.Panel(func(el ui.Element) {
-					el.Style(kit.Wide, s.Gap(10), s.Padding(8, 0, 0, 0))
-					ui.Text(who(*p, name)).Style(kit.Small).Selectable()
-					if p.Error != "" {
-						ui.Text(p.Error).Style(s.FontSize(12), s.TextColor(kit.Red)).Selectable()
+					p := load.Value.Get()
+					if p == nil {
+						return
 					}
-					if p.App != "" {
-						f.grant(ctx, *p, name, load, byHand, guide)
-					}
-					kit.Note(kit.Warn, icon.ShieldAlert, "", "Once on, every agent without isolation, and anything else "+name+" runs, can see your screen or control your Mac.")
+					name := or(p.Name, "the app")
+					text, on := summary(*p)
+					co := ui.CollapsibleBase(open)
+					co.Trigger.Label(text).Style(kit.Row, s.Gap(6), s.Radius(6), kit.Muted, s.Hover(s.TextColor(s.Palette.Text))).Children(func() {
+						if on {
+							ui.Icon(icon.ShieldCheck).Style(kit.I14, s.TextColor(kit.Green))
+						} else {
+							ui.Icon(icon.ShieldAlert).Style(kit.I14, s.TextColor(kit.Amber))
+						}
+						ui.Text(text).Style(s.Shrink(1), s.MinWidth(0))
+						ui.Icon(icon.ChevronDown).Style(kit.I12)
+					})
+					co.Panel(func(el ui.Element) {
+						el.Style(kit.Wide, s.Gap(10), s.Padding(8, 0, 0, 0))
+						ui.Text(who(*p, name)).Style(kit.Small).Selectable()
+						if p.Error != "" {
+							ui.Text(p.Error).Style(s.FontSize(12), s.TextColor(kit.Red)).Selectable()
+						}
+						if p.App != "" {
+							f.grant(ctx, *p, name, load, byHand, guide)
+						}
+						kit.Note(kit.Warn, icon.ShieldAlert, "", "Once on, every agent without isolation, and anything else "+name+" runs, can see your screen or control your Mac.")
+					})
 				})
 			})
 		})

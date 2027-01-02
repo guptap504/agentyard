@@ -156,7 +156,7 @@ func TestProblemsOfTheFeatures(t *testing.T) {
 	r.Has("devbox isn't linked", "connection refused", "the sign-in ran out")
 	r.Click("Open: Gmail: sign in again")
 	r.Settle()
-	if v := r.App.View.Peek(); v.Kind != app.Connectors {
+	if v := r.App.View.Peek(); v.Entry != app.Connectors {
 		t.Errorf("went to %+v", v)
 	}
 	if _, ok := r.AccessByRole(ui.RoleDialog, "Account"); !ok {

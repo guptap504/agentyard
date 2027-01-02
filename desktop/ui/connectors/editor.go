@@ -27,12 +27,18 @@ const (
 	guide     = "https://github.com/guptap504/agentyard/blob/main/docs/connectors.md"
 	sidePref  = "connector-side"
 	sideWidth = 400
-	// scripts is what these files are called where files are named by their
-	// agent (App.Unsaved, recovery): no agent's name has a space.
-	scripts = "connector scripts"
 	// checkAfter is how long the user stopped typing for a text to be read.
 	checkAfter = 250 * time.Millisecond
 )
+
+// scripts is what a machine's are called where files are named by their agent
+// (App.Unsaved, recovery): no agent's name has a space.
+func (v *view) scripts() string {
+	if v.host == "" {
+		return "connector scripts"
+	}
+	return "connector scripts on " + v.host
+}
 
 // draft is a plugin's script in the editor, and how trying it went. It's checked as
 // it's typed; only saving gives it to agents.
@@ -63,7 +69,7 @@ type draft struct {
 
 // edit puts one in the editor.
 func (v *view) edit(name string) {
-	v.a.Show(app.View{Kind: app.Connectors})
+	v.a.ShowMachine(v.host, app.Connectors)
 	v.editing.Set(name)
 }
 
@@ -89,48 +95,50 @@ func (v *view) forget(name string) {
 	}
 }
 
-func (v *view) unsavedFiles() map[string][]string {
-	var out []string
-	for _, name := range v.unsaved.PeekKeys() {
-		out = append(out, name+".lua")
+func (f *feature) unsavedFiles() map[string][]string {
+	all := map[string][]string{}
+	for _, v := range f.views() {
+		for _, name := range slices.Sorted(slices.Values(v.unsaved.PeekKeys())) {
+			all[v.scripts()] = append(all[v.scripts()], name+".lua")
+		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	slices.Sort(out)
-	return map[string][]string{scripts: out}
+	return all
 }
 
-func (v *view) quit(ending bool) {
-	for _, d := range v.drafts {
-		if ending {
-			d.copy.Flush()
-		} else {
-			d.copy.Drop()
+func (f *feature) quit(ending bool) {
+	for _, v := range f.views() {
+		for _, d := range v.drafts {
+			if ending {
+				d.copy.Flush()
+			} else {
+				d.copy.Drop()
+			}
 		}
 	}
 }
 
 // current is the draft on screen, or nil.
-func (v *view) current() *draft {
-	if v.a.View.Peek().Kind != app.Connectors {
+func (f *feature) current() *draft {
+	v := f.on(ui.Untrack(f.host))
+	if !ui.Untrack(v.onScreen) {
 		return nil
 	}
 	return v.drafts[v.editing.Peek()]
 }
 
-func (v *view) keys() map[keys.Action]func() bool {
+func (f *feature) keys() map[keys.Action]func() bool {
 	back := func() bool {
-		if v.current() == nil {
+		d := f.current()
+		if d == nil {
 			return false
 		}
-		v.editing.Set("")
+		d.v.editing.Set("")
 		return true
 	}
 	return map[keys.Action]func() bool{
 		keys.Back: back, keys.CloseWindow: back,
 		keys.Find: func() bool {
-			d := v.current()
+			d := f.current()
 			if d == nil || d.st == nil {
 				return false
 			}
@@ -148,7 +156,7 @@ func (d *draft) load() {
 		return
 	}
 	var t core.ConnectorText
-	d.loading.Run(func() (err error) { t, err = d.v.a.Core.ConnectorText("", d.name); return err }, func() {
+	d.loading.Run(func() (err error) { t, err = d.v.a.Core.ConnectorText(d.v.host, d.name); return err }, func() {
 		_, lang := code.LanguageOf("a.lua", t.Source)
 		b := editor.NewBuffer(t.Source)
 		b.SetLanguage(lang)
@@ -204,7 +212,7 @@ func (d *draft) follow() {
 	}
 	d.v.unsaved.Add(d.name)
 	d.copy.Put(func() recovery.Copy {
-		return recovery.Copy{Agent: scripts, Path: d.name + ".lua", Base: recovery.Hash(saved), Text: []byte(text)}
+		return recovery.Copy{Agent: d.v.scripts(), Path: d.name + ".lua", Base: recovery.Hash(saved), Text: []byte(text)}
 	})
 }
 
@@ -226,7 +234,7 @@ func (d *draft) who() string {
 func (d *draft) check() {
 	at, text := d.st.Buffer.Version(), d.text()
 	as := ui.Untrack(d.who)
-	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector("", d.name, as, text) }, func(c core.CheckedConnector, err error) {
+	app.Go(d.v.a, func() (core.CheckedConnector, error) { return d.v.a.Core.CheckConnector(d.v.host, d.name, as, text) }, func(c core.CheckedConnector, err error) {
 		if at != d.st.Buffer.Version() {
 			return // it was edited since: another check comes
 		}
@@ -280,7 +288,7 @@ func (d *draft) write() {
 	}
 	text := d.text()
 	var t core.ConnectorText
-	d.save.Run(func() (err error) { t, err = d.v.a.Core.SaveConnector("", d.name, text); return err }, func() {
+	d.save.Run(func() (err error) { t, err = d.v.a.Core.SaveConnector(d.v.host, d.name, text); return err }, func() {
 		d.file.Set(t)
 		d.theirs.Set(nil)
 		d.follow()
@@ -313,9 +321,9 @@ func (d *draft) put(text string) {
 	d.edited()
 }
 
-// ---- its header and the view
+// ---- its bar and the view
 
-func (v *view) editHeader(name string) {
+func (v *view) editBar(name string) {
 	d := v.draft(name)
 	kit.IconButton(kit.SM, icon.ArrowLeft, "All connectors", v.a.Keys.Label(keys.CloseWindow), func() { v.editing.Set("") })
 	ui.Text(name+".lua").Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.One)
@@ -337,7 +345,7 @@ func (v *view) editHeader(name string) {
 		f := d.file.Peek()
 		out := []kit.MenuItem{
 			{Text: "How to write one", Run: func() { v.a.OpenLink(guide) }},
-			{Text: "Show the file in its folder", Disabled: f.Path == "", Run: func() { v.a.Act("Showing the file", func() error { return v.a.Sys.Reveal(f.Path) }) }},
+			{Text: "Show the file in its folder", Disabled: f.Path == "" || v.host != "", Run: func() { v.a.Act("Showing the file", func() error { return v.a.Sys.Reveal(f.Path) }) }},
 			{Text: "Sign-in and agents", Run: func() { v.show(ui.Untrack(d.who)); v.editing.Set("") }},
 		}
 		if v.unsaved.PeekHas(name) {
@@ -374,7 +382,7 @@ func (v *view) editor(name string) {
 	// another editor, or have an agent do it.
 	ui.Watch(func() bool { return v.onScreen() && d.ready.Get() }, func(on, _ bool) {
 		if on {
-			ui.OnCleanup(v.a.Core.FollowConnector("", name, func(t core.ConnectorText) { v.a.Post(func() { d.found(t) }) }))
+			ui.OnCleanup(v.a.Core.FollowConnector(v.host, name, func(t core.ConnectorText) { v.a.Post(func() { d.found(t) }) }))
 		}
 	})
 	ui.Watch(v.a.Dark.Get, func(dark, _ bool) {
@@ -394,6 +402,13 @@ func (v *view) editor(name string) {
 			core.SetPref(v.a.Core, sidePref, w)
 		}
 	})
+	ui.Column().Style(kit.Fill).Children(func() {
+		kit.Bar(func() { v.editBar(name) })
+		v.script(d)
+	})
+}
+
+func (v *view) script(d *draft) {
 	ui.DynamicOn(d.ready.Get, func(ready bool) {
 		if !ready {
 			ui.Column().Style(kit.Fill, s.Padding(24), s.Gap(12)).Children(func() {
@@ -554,7 +569,7 @@ func (d *draft) run() {
 			return err
 		}
 		var err error
-		got, err = d.v.a.Core.TryConnector("", d.name, as, text, t.Name, in)
+		got, err = d.v.a.Core.TryConnector(d.v.host, d.name, as, text, t.Name, in)
 		return err
 	}, func() { d.tried.Set(got) })
 }

@@ -671,6 +671,12 @@ func (w *world) calm() error {
 		at := v.layers[m-1].Box
 		return fmt.Errorf("Escape doesn't close %s", v.where(max(at, 0)))
 	}
+	if w.App.Recording.Peek() { // the next keys would be the launcher's
+		w.Key(0, ui.KeyEscape)
+		if err := w.settle(); err != nil {
+			return err
+		}
+	}
 	m, k := w.App.Keys.Of(keys.Palette)
 	w.Key(m, k)
 	if !w.App.Palette.Peek() {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/desktop/core/coretest"
+	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/uitest"
 	"github.com/guptap504/agentyard/internal/connectors"
 )
@@ -28,7 +29,7 @@ func TestTalk(t *testing.T) {
 	r := open(t)
 	withBot(r)
 	r.Show("home")
-	r.Show("connectors")
+	r.Machine("", app.Connectors)
 	r.Until("the bot", func() bool { return r.HasText("Work bot") })
 	r.Click("Work bot")
 	r.Hasnt("Chat with your agents") // not before it's signed in
@@ -101,7 +102,7 @@ tool { name = "x", about = "x", run = no }`
 		m.Connectors = append(m.Connectors[:len(m.Connectors):len(m.Connectors)], connectors.Info{ID: "chatter", Called: "Day bot", Name: "chatter"})
 	})
 	r.Show("home")
-	r.Show("connectors")
+	r.Machine("", app.Connectors)
 	r.Until("the bot", func() bool { return r.HasText("Day bot") })
 	r.Click("Day bot")
 	r.Has("You can chat with your agents through it. What you write and approve there passes through this script, so use one you trust.")
@@ -149,7 +150,8 @@ tool { name = "x", about = "x", run = no }`
 	r.Until("connected", func() bool { return r.HasText("Connected to Robin") })
 	change(func(x *connectors.TalkInfo) { x.User, x.Lacks = nil, "App-level token" })
 	r.Show("home")
-	r.Show("connectors")
+	r.Machine("", app.Connectors)
+	r.Click("Day bot") // leaving closed it
 	r.Until("it lacks one", func() bool {
 		return r.HasText("To chat, it needs the App-level token too. Sign out above, and paste both.")
 	})

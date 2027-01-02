@@ -11,6 +11,7 @@ import (
 
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -29,23 +30,34 @@ const (
 	Scheduled Kind = "scheduled"
 	Activity  Kind = "activity"
 	Peers     Kind = "peers"
-	Machines  Kind = "machines"
-	// Connectors are the services agents use, and their editor.
-	Connectors Kind = "connectors"
-	// CodingAgents are what agents can be, and the editor of their scripts.
-	CodingAgents Kind = "coding-agents"
+	Machines  Kind = "machines" // all of them
+	Machine   Kind = "machine"  // one of them, at an Entry
 
-	// The app's own settings, with the four above (SettingViews).
+	// The app's own settings, with Peers (SettingViews).
 	General    Kind = "general"
 	Updates    Kind = "updates"
 	Background Kind = "background" // the daemon
 )
 
-// View is what's on screen: a view, and with Kind Agent, whose.
+// View is what's on screen: a view, with Kind Agent, whose, and with Kind
+// Machine, which ("" this computer) and where on its page.
 type View struct {
 	Kind  Kind
 	Agent string
+	Host  string
+	Entry Entry
 }
+
+// Entry is a part of a machine's page, in its list (MachineViews).
+type Entry string
+
+const (
+	Overview     Entry = "overview"
+	CodingAgents Entry = "coding-agents" // what agents there can be, and the editor of their scripts
+	Connectors   Entry = "connectors"    // the services agents use, and their editor
+	Programs     Entry = "programs"      // what agents there are run with
+	Shells       Entry = "terminal"      // on the machine itself
+)
 
 // Pane is one of an agent's tabs that isn't a window: closing it only hides
 // it.
@@ -186,7 +198,7 @@ func (a *App) took(s core.Snapshot) {
 	if !a.Loaded.Peek() && a.View.Peek() == (View{Kind: Home}) && a.last == (View{}) {
 		// It opens on the agent it was left on.
 		if last := core.Pref(a.Core, "last-agent", ""); last != "" && s.Agent(last) != nil {
-			a.Show(View{Agent, last})
+			a.Show(View{Kind: Agent, Agent: last})
 			a.last = View{}
 		}
 	}
@@ -258,7 +270,7 @@ func (a *App) regain(agent string) {
 		return
 	}
 	a.set(agent, func(o *Open) { o.Error, o.lost = "", false })
-	if x.Running && a.View.Peek() == (View{Agent, agent}) {
+	if x.Running && a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 		a.openRun(agent, "")
 	}
 }
@@ -332,30 +344,45 @@ func (a *App) Show(v View) {
 }
 
 // ShowAgent goes to an agent, on the tab it was on.
-func (a *App) ShowAgent(agent string) { a.Show(View{Agent, agent}) }
+func (a *App) ShowAgent(agent string) { a.Show(View{Kind: Agent, Agent: agent}) }
 
 // ShowSettings goes to the settings, where they were left.
 func (a *App) ShowSettings() { a.Show(View{Kind: cmp.Or(a.setting, General)}) }
 
+// ShowMachine goes to a machine's page ("" this computer's), at an entry of
+// it. At "" it's the one that's on screen of another machine, or the first.
+func (a *App) ShowMachine(host string, at Entry) {
+	if v := a.View.Peek(); at == "" && v.Kind == Machine {
+		at = v.Entry
+	}
+	a.Show(View{Kind: Machine, Host: host, Entry: cmp.Or(at, Overview)})
+}
+
 // leave keeps the view on screen as the one to go back to: moving between
-// one agent's tabs isn't leaving it, nor is moving within the settings.
+// one agent's tabs isn't leaving it, nor is moving within the settings or the
+// machines' pages.
 func (a *App) leave(to View) {
 	core.SetPref(a.Core, "last-agent", to.Agent)
 	if to.Kind.Setting() {
 		a.setting = to.Kind
 	}
-	if v := a.View.Peek(); v != to && !(v.Kind.Setting() && to.Kind.Setting()) {
+	if v := a.View.Peek(); v != to && !(v.Kind.Setting() && to.Kind.Setting()) && !(v.Kind == Machine && to.Kind == Machine) && !a.gone(v) {
 		a.last = v
 	}
 }
 
 // Back goes to the agent or view before; false if there's none any more.
 func (a *App) Back() bool {
-	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil {
+	if a.last == (View{}) || a.last.Kind == Agent && a.PeekAgent(a.last.Agent) == nil || a.gone(a.last) {
 		return false
 	}
 	a.Show(a.last)
 	return true
+}
+
+// gone says that v is the page of a machine that was removed.
+func (a *App) gone(v View) bool {
+	return v.Kind == Machine && v.Host != "" && !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == v.Host })
 }
 
 // Target is a place in the app that something outside its window goes to: a
@@ -464,7 +491,7 @@ func (a *App) start(agent, window string) {
 // its editor or canvas, or under a shell's terminal: its own window went, and
 // the session it's opened in again by itself has others.
 func (a *App) cantOpen(agent string, err error) {
-	if a.PeekTabs(agent).Shown() != "" && a.View.Peek() == (View{Agent, agent}) {
+	if a.PeekTabs(agent).Shown() != "" && a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 		a.Fail("Opening "+agent, err)
 	}
 }
@@ -507,7 +534,7 @@ func (a *App) openLater(agent, window string, err error) {
 			return
 		}
 		a.set(agent, func(o *Open) { o.Error = "" }) // gone from the screen, it's opened as it's shown
-		if a.View.Peek() == (View{Agent, agent}) {
+		if a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 			a.openRun(agent, window)
 		}
 	})
@@ -575,7 +602,7 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			// Stopped and started again at once, it runs for all the app
 			// heard, and no news of it comes.
 			a.after(time.Second, func() {
-				if x := a.PeekAgent(agent); x != nil && a.View.Peek() == (View{Agent, agent}) {
+				if x := a.PeekAgent(agent); x != nil && a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 					a.openRunning(x)
 				}
 			})
@@ -623,7 +650,7 @@ func (a *App) restart(agent string) {
 			active = "" // its window is a new one
 			a.AgentEnded(agent, true)
 		}
-		if was && a.View.Peek() == (View{Agent, agent}) {
+		if was && a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 			a.openRun(agent, active) // it was just started, was stopped since, or runs on as it was
 		}
 	})
@@ -633,15 +660,15 @@ func (a *App) restart(agent string) {
 // if need be.
 func (a *App) ShowWindow(agent, window string) {
 	if a.PeekTabs(agent).Windows == nil {
-		a.leave(View{Agent, agent})
+		a.leave(View{Kind: Agent, Agent: agent})
 		a.set(agent, func(o *Open) { o.Pane = "" })
-		a.View.Set(View{Agent, agent})
+		a.View.Set(View{Kind: Agent, Agent: agent})
 		a.Core.Viewing(agent)
 		a.open(agent, window)
 		return
 	}
 	a.set(agent, func(o *Open) { o.Active, o.Pane = window, "" })
-	a.Show(View{Agent, agent})
+	a.Show(View{Kind: Agent, Agent: agent})
 }
 
 // ShowPane opens an agent's canvas or editor and puts it on screen. A
@@ -653,7 +680,7 @@ func (a *App) ShowPane(agent string, p Pane) {
 	}
 	a.openPane(agent, p)
 	a.set(agent, func(o *Open) { o.Pane = p })
-	a.Show(View{Agent, agent})
+	a.Show(View{Kind: Agent, Agent: agent})
 }
 
 // Beside opens a pane among an agent's tabs, and leaves what's on screen.
@@ -684,7 +711,7 @@ func (a *App) ShowTab(agent string, t Tab) {
 		a.ShowWindow(agent, t.ID)
 	default:
 		a.set(agent, func(o *Open) { o.Pane = "" })
-		a.Show(View{Agent, agent})
+		a.Show(View{Kind: Agent, Agent: agent})
 	}
 }
 

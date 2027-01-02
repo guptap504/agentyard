@@ -244,10 +244,14 @@ func Alone(detail string, fn func()) {
 }
 
 // Settings is a Page of sections, one under the other.
-func Settings(fn func()) {
+func Settings(fn func()) { PageOf(640, 28, fn) }
+
+// PageOf is a Page whose content is in the middle, at most that wide, with gap
+// between its parts.
+func PageOf(width, gap float32, fn func()) {
 	Page(func() {
 		ui.Column().Style(Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-			ui.Column().Style(Wide, s.MaxWidth(640), s.Gap(28)).Children(fn)
+			ui.Column().Style(Wide, s.MaxWidth(width), s.Gap(gap)).Children(fn)
 		})
 	})
 }
@@ -442,4 +446,9 @@ func Toaster(second func(id string) (label string, run, open func()), quiet func
 			ToastCloses(n.id) // or another took its place
 		})
 	})
+}
+
+// Bar is a line of buttons over a part of the window, such as an editor.
+func Bar(fn func()) {
+	ui.Row().Style(Row, Wide, s.NoShrink(true), s.Height(44), s.Gap(8), s.Padding(0, 12), s.BorderWidth(0, 0, 1, 0), s.BorderColor(Hairline)).Children(fn)
 }

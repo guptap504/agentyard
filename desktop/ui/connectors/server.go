@@ -29,7 +29,7 @@ func (v *view) serverDialog() {
 			return
 		}
 		var x *core.ConnectorScript
-		v.serve.Run(func() (err error) { x, err = v.a.Core.ReadServer("", at, how); return err }, func() {
+		v.serve.Run(func() (err error) { x, err = v.a.Core.ReadServer(v.host, at, how); return err }, func() {
 			if !v.serving.Peek() {
 				return // closed meanwhile
 			}
@@ -42,7 +42,7 @@ func (v *view) serverDialog() {
 		})
 	}
 	kit.Dialog{Title: "Add an MCP server", Icon: icon.Globe, Width: 520,
-		Description: "One on the web, at an address. You sign in to it here, once, and choose which agents may use it. One that's a program goes in an agent's settings, under MCP servers.",
+		Description: "One on the web, at an address. You sign in to it once, and choose which agents may use it. One that's a program goes in an agent's settings, under MCP servers.",
 		Body: func() {
 			kit.Field{Label: "Address", Hint: "As the service gives it, such as https://mcp.linear.app/mcp."}.Show(func() {
 				kit.TextField(v.url, "Address", "https://mcp.example.com/mcp").OnSubmit(find).AutoFocus()
@@ -158,7 +158,7 @@ func (v *view) server(x core.Connector) {
 		ui.Show(in, func() {
 			kit.BusyButton(kit.Outline, kit.XS, icon.RefreshCw, "Look again", v.sign(x.ID).look.Busy, func() {
 				// How it went is in what the list says of it.
-				v.sign(x.ID).look.Run(func() error { return v.a.Core.LookAgain("", x.ID) }, nil)
+				v.sign(x.ID).look.Run(func() error { return v.a.Core.LookAgain(v.host, x.ID) }, nil)
 			})
 		})
 	})

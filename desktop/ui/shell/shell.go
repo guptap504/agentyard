@@ -238,7 +238,7 @@ func (sh *Shell) main() {
 		page.Style(kit.Fill, s.Align(s.Stretch)).Hidden(func() bool { return shown().id != "" }).Children(func() {
 			ui.Show(func() bool { return a.View.Get().Kind.Setting() }, func() { sh.settings(page.Size()) })
 			ui.Column().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Height(s.Fill)).Children(func() {
-				ui.DynamicOn(a.View.Get, func(v app.View) {
+				ui.DynamicOn(sh.place, func(v app.View) {
 					for _, f := range a.Features {
 						if v.Kind == app.Agent && f.AgentPage != nil {
 							a.Part("The agent's page", app.RoomFill, func() { f.AgentPage(v.Agent) })
@@ -253,6 +253,23 @@ func (sh *Shell) main() {
 			agent(app.RoomCorner, func(f app.Feature) func(string) { return f.AgentOver })
 		})
 	})
+}
+
+// place is the view on screen, without where on its page a machine is: that
+// has a list of its own, which stays.
+func (sh *Shell) place() app.View {
+	v := sh.a.View.Get()
+	v.Entry = ""
+	return v
+}
+
+// settings is the list of the settings' sections, beside the one on screen.
+func (sh *Shell) settings(room ui.Reader[ui.Size]) {
+	var all []kit.SideItem
+	for _, v := range app.SettingViews {
+		all = append(all, kit.SideItem{Title: v.Title, Icon: v.Icon, On: func() bool { return sh.a.View.Get().Kind == v.Kind }, Go: func() { sh.a.Show(app.View{Kind: v.Kind}) }})
+	}
+	kit.SideList("Settings", room, all)
 }
 
 // shownTab is the tab on screen, with no id when that's a page or a view.

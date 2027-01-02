@@ -77,9 +77,9 @@ func (f *Form) isolation(folder string, contained bool) {
 // left with no sandbox there.
 func automatic(v core.Machine, last string) string {
 	if v.Chose != "" {
-		return "The default you chose for " + Where(v.Host) + ", in Settings › Machines."
+		return "The default you chose for " + Where(v.Host) + ", on its page."
 	}
-	return "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". You can choose another default in Settings › Machines."
+	return "The strongest " + Where(v.Host) + " has: a smolvm microVM, else a gVisor sandbox" + last + ". You can choose another default on its page."
 }
 
 // waiting is a machine that hasn't answered, or couldn't.
@@ -554,7 +554,7 @@ func (f *Form) harness() {
 				return
 			}
 			f.a.Post(func() { pick.Set(f.Harness.Peek()) })
-			f.a.MoreAgents.Set(&app.MoreAgents{Then: func(name string) {
+			f.a.MoreAgents.Set(&app.MoreAgents{Host: f.Machine.Host(), Then: func(name string) {
 				f.Harness.Set(name)
 				f.Machine.Reload()
 			}})

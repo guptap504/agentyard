@@ -12,15 +12,16 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/app"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/desktop/ui/shelf"
 	lua "github.com/guptap504/agentyard/internal/connectors"
 )
 
-// near are this computer's agents, by name.
+// near are the machine's agents, by name: only they can use its accounts.
 func (v *view) near() []core.Agent {
-	out := slices.DeleteFunc(app.Whole(v.a.Snap.Get().Agents), func(x core.Agent) bool { return app.Host(x.Card) != "" })
+	out := slices.DeleteFunc(app.Whole(v.a.Snap.Get().Agents), func(x core.Agent) bool { return app.Host(x.Card) != v.host })
 	slices.SortFunc(out, func(a, b core.Agent) int {
 		if a.Address < b.Address {
 			return -1
@@ -127,7 +128,7 @@ func (v *view) agentsDialog() {
 				change[x.Address] = now[x.Address]
 			}
 		}
-		v.choose.Run(func() error { return v.a.Core.LetAll("", id, change) }, func() {
+		v.choose.Run(func() error { return v.a.Core.LetAll(v.host, id, change) }, func() {
 			open.Set(false)
 		})
 	}
@@ -152,8 +153,8 @@ func (v *view) agentsDialog() {
 		},
 		DescriptionOf: func() string {
 			t := "It applies as you save; nothing has to restart."
-			if slices.ContainsFunc(v.a.Snap.Get().Agents, func(x core.Agent) bool { return app.Host(x.Card) != "" }) {
-				t += " Agents on other machines can't use connectors yet."
+			if slices.ContainsFunc(v.a.Snap.Get().Agents, func(x core.Agent) bool { return app.Host(x.Card) != v.host }) {
+				t += " Only agents on " + forms.Where(v.host) + " can use it, as the account lives there."
 			}
 			return t
 		},
@@ -197,12 +198,12 @@ func (v *view) agentsDialog() {
 			ui.Show(func() bool { return len(shown()) == 0 }, func() {
 				ui.Text(func() string {
 					if len(v.near()) == 0 {
-						return "There are no agents on this computer yet."
+						return "There are no agents on " + forms.Where(v.host) + " yet."
 					}
 					return "No agent matches."
 				}).Style(kit.Muted, s.FontSize(14))
 			})
-			ui.Column().Role(ui.RoleGroup).Label("Agents on this computer").Style(kit.Wide, s.Gap(2)).Children(func() {
+			ui.Column().Role(ui.RoleGroup).Label("Agents on "+forms.Where(v.host)).Style(kit.Wide, s.Gap(2)).Children(func() {
 				// By what a row shows: agents change all the time, and a row
 				// made anew would close its menu.
 				type row struct{ who, about string }

@@ -13,16 +13,19 @@ import (
 	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
-// Repos is the dialog with the repositories that what's available comes from:
-// agentyard's own, and those the user added.
+// Repos is the dialog with the repositories that what's available on a machine
+// comes from: agentyard's own, and those the user added.
 type Repos struct {
 	Kind        string // as "connector"
 	Description string
-	Example     string // of a repository on GitHub
+	Host        func() string // the machine, "" this computer; it's followed
+	Example     string        // of a repository on GitHub
 	All         func() []pluginindex.Repo
 	Fixed       func() string // where all comes from whatever the user chose, "" usually
 	Add, Drop   func(at string) error
-	Then        func() // once that's done
+	// Everywhere has all machines use the one at, nil if they can't be told.
+	Everywhere func(at string) error
+	Then       func() // once that's done
 
 	a   *app.App
 	on  *ui.Signal[bool]
@@ -39,10 +42,13 @@ func (r Repos) New(a *app.App) *Repos {
 // Asks has the app show it alone.
 func (r *Repos) Asks() app.Request { return app.Asked(r.on) }
 
-func (r *Repos) change(do func(string) error, at string) {
+func (r *Repos) change(do func(string) error, at string, then ...func()) {
 	r.set.Run(func() error { return do(at) }, func() {
 		r.at.Set("")
 		r.Then()
+		for _, fn := range then {
+			fn()
+		}
 	})
 }
 
@@ -58,8 +64,26 @@ func (r *Repos) folder() {
 	})
 }
 
+// local says that a repository is a folder on its machine.
+func local(at string) bool { return !web(at) && !pluginindex.IsSSH(at) }
+
+func web(at string) bool { return strings.HasPrefix(at, "https://") }
+
+// menu is what else can be done with one.
+func (r *Repos) menu(x pluginindex.Repo) (out []kit.MenuItem) {
+	if web(x.At) || local(x.At) && ui.Untrack(r.Host) == "" {
+		out = append(out, kit.MenuItem{Text: "Open it", Run: func() { r.open(x.At) }})
+	}
+	if r.Everywhere != nil && !x.Off && !local(x.At) && r.a.Machines() > 1 {
+		out = append(out, kit.MenuItem{Text: "Use on all machines", Run: func() {
+			r.change(r.Everywhere, x.At, func() { r.a.Hint("All your machines use "+pluginindex.Called(x.At), "") })
+		}})
+	}
+	return out
+}
+
 func (r *Repos) open(at string) {
-	if filepath.IsAbs(at) {
+	if local(at) {
 		r.a.Act("Showing the folder", func() error { return r.a.Sys.Reveal(at) })
 		return
 	}
@@ -76,6 +100,9 @@ func Called(at string) string {
 		return filepath.Base(at)
 	}
 	name := pluginindex.Called(at)
+	if pluginindex.IsSSH(at) {
+		return name[strings.LastIndexAny(name, ":@")+1:]
+	}
 	if rest, ok := strings.CutPrefix(name, "github.com/"); ok {
 		return rest
 	}
@@ -144,12 +171,20 @@ func (r *Repos) Show() {
 						return out
 					}, func(x item) string { return x.At }, func(x item) { r.row(x.Repo, x.first) })
 				})
-				kit.Field{Label: "Add a repository", Hint: "One on GitHub, the https:// address of its list (index.json), or a folder on this computer."}.Show(func() {
+				kit.Field{Label: "Add a repository", HintOf: func() string {
+					where := "this computer"
+					if h := r.Host(); h != "" {
+						where = h + ", by its full path"
+					}
+					return "One on GitHub, the ssh address of a private one (git@…), the https:// address of its list (index.json), or a folder on " + where + "."
+				}}.Show(func() {
 					ui.Row().Style(kit.Row, kit.Wide, s.Gap(6)).Children(func() {
 						ui.Column().Style(kit.Grow, s.MinWidth(0)).Children(func() {
 							kit.TextField(r.at, "Repository", r.Example).OnSubmit(add)
 						})
-						kit.Button(kit.Outline, kit.MD, icon.FolderOpen, "Folder…", r.folder).Disabled(r.set.Busy.Get)
+						ui.Show(func() bool { return r.Host() == "" }, func() {
+							kit.Button(kit.Outline, kit.MD, icon.FolderOpen, "Folder…", r.folder).Disabled(r.set.Busy.Get)
+						})
 						kit.BusyButton(kit.Default, kit.MD, nil, "Add", r.set.Busy, add).Disabled(func() bool { return r.set.Busy.Get() || strings.TrimSpace(r.at.Get()) == "" })
 					})
 				})
@@ -175,7 +210,9 @@ func (r *Repos) row(x pluginindex.Repo, first bool) {
 			kit.Badge(kit.Neutral, "agentyard's own")
 		}
 	}, func() {
-		kit.IconButton(kit.SM, icon.ExternalLink, "Open "+pluginindex.Called(x.At), "", func() { r.open(x.At) })
+		if len(r.menu(x)) > 0 {
+			kit.IconButton(kit.SM, icon.MoreHorizontal, "More for "+pluginindex.Called(x.At), "", func() {}).Menu(kit.Menu(func() []kit.MenuItem { return r.menu(x) })).Disabled(r.set.Busy.Get)
+		}
 		switch {
 		case x.Off:
 			kit.Button(kit.Outline, kit.SM, nil, "Turn on", func() { r.change(r.Add, x.At) }).Label("Turn on " + pluginindex.Called(x.At)).Disabled(r.set.Busy.Get)

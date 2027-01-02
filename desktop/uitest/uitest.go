@@ -345,6 +345,13 @@ func (r *Rig) Show(k app.Kind) {
 	r.Settle()
 }
 
+// Machine shows a machine's page ("" this computer's) at an entry of it.
+func (r *Rig) Machine(host string, at app.Entry) {
+	r.T.Helper()
+	r.App.ShowMachine(host, at)
+	r.Settle()
+}
+
 // Has fails the test unless each text is on screen.
 func (r *Rig) Has(texts ...string) {
 	r.T.Helper()

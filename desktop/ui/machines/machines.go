@@ -3,8 +3,9 @@
 //
 //   - The list (table.go) has a row for each: whether it's linked, what's
 //     wrong, its agents, isolation and agentyard, and what's done most.
-//   - A machine's details (sheet.go) are beside the list: all there is to know
-//     and set of one.
+//   - A machine's page (page.go) has all there is to know and set of one, in
+//     parts beside a list of them; some are other features'
+//     (app.Feature.MachinePages).
 //   - Setting a machine up, and updating one, is a job (job.go): it belongs to
 //     the feature, not to its dialog, so closing that leaves it running.
 //   - Setting up is as the user there: never root. What needs an administrator
@@ -37,19 +38,21 @@ type feature struct {
 	gone  *removals
 	offer map[string]*forms.Machine // what each offers, by name
 	there map[string]bool           // machines whose agents log in there: the user's answer
+	gones map[string]bool           // those removed here: the user knows
 }
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), offer: map[string]*forms.Machine{}, there: map[string]bool{}}
+	f := &feature{a: a, hosts: app.NewLoad(a, a.Core.Hosts), jobs: ui.NewSignalFunc([]*job(nil), nil), offer: map[string]*forms.Machine{}, there: map[string]bool{}, gones: map[string]bool{}}
 	f.add, f.gone = newAdding(f), newRemovals(f)
 	return app.Feature{
-		Name:    "machines",
-		Screens: map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}},
-		Overlay: func() { f.add.dialog(); f.gone.dialog(); f.sheet() },
+		Name:         "machines",
+		Screens:      map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}, app.Machine: {Title: "Machine", Header: f.pageHeader, Body: f.page}},
+		MachinePages: map[app.Entry]func(string){app.Overview: f.overview, app.Programs: f.programs, app.Shells: f.shells},
+		Overlay:      func() { f.add.dialog(); f.gone.dialog() },
 		Problems: func() (out []app.Note) {
 			for _, l := range a.Snap.Get().Links {
-				show := func() { a.Show(app.View{Kind: app.Machines}); a.HostSheet.Set(l.Host) }
+				show := func() { a.ShowMachine(l.Host, app.Overview) }
 				switch {
 				case !l.Up && l.Dials:
 					out = append(out, app.Note{ID: "link:" + l.Host, Icon: icon.Machine, Title: l.Host + " isn't linked", Detail: kit.Calm(l.LastError), At: l.Since, Action: "Open", Run: show})
@@ -74,7 +77,14 @@ func New(a *app.App) app.Feature {
 			})
 		},
 		Commands: func() []app.Command {
-			return []app.Command{{ID: "add-machine", Group: "agentyard", Title: "Add a machine…", Words: "host ssh remote", Icon: icon.AddMachine, Run: f.open}}
+			out := []app.Command{{ID: "add-machine", Group: "agentyard", Title: "Add a machine…", Words: "host ssh remote", Icon: icon.AddMachine, Run: f.open}}
+			for _, g := range app.Groups(a.Snap.Peek()) {
+				for _, v := range app.MachineViews {
+					out = append(out, app.Command{ID: "machine:" + g.Host + ":" + string(v.Entry), Group: "Machines", Title: called(core.Host{Name: g.Host}) + ": " + v.Title, Words: "machine " + v.Words, Icon: v.Icon,
+						Run: func() { a.ShowMachine(g.Host, v.Entry) }})
+				}
+			}
+			return out
 		},
 	}
 }
@@ -86,8 +96,9 @@ func (f *feature) header() {
 	ui.Text("where agents run: this computer, and others over ssh").Style(kit.One, kit.Grow, kit.Small)
 }
 
-func (f *feature) view() {
-	// One was added, removed, or linked in: the list may differ.
+// follows reads the list of machines again as one is added, removed or linked
+// in. Call it in a view.
+func (f *feature) follows() {
 	ui.Watch(func() string {
 		var names []string
 		for _, l := range f.a.Snap.Get().Links {
@@ -95,27 +106,32 @@ func (f *feature) view() {
 		}
 		return strings.Join(names, ",")
 	}, func(string, string) { f.hosts.Reload() })
-	kit.Page(func() {
-		ui.Column().Style(kit.Wide, s.Align(s.Center), s.Padding(24)).Children(func() {
-			ui.Column().Style(kit.Wide, s.MaxWidth(1080), s.Gap(12)).Children(func() {
-				kit.ErrorBox(func() string {
-					if e := f.hosts.Err.Get(); e != "" {
-						return "The list of machines couldn't be read: " + e
-					}
-					return ""
-				})
-				ui.For(f.jobs, func(j *job) *job { return j }, f.jobCard)
-				f.list()
-				ui.Show(func() bool { return f.hosts.Ready.Get() && len(f.hosts.Value.Get()) == 0 }, func() {
-					kit.Empty("machines", "No other machines yet",
-						"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add › Machine… is in the menu at the top right.")
-				})
-			})
+}
+
+func (f *feature) view() {
+	f.follows()
+	kit.PageOf(1080, 12, func() {
+		f.unlisted()
+		ui.For(f.jobs, func(j *job) *job { return j }, f.jobCard)
+		f.list()
+		ui.Show(func() bool { return f.hosts.Ready.Get() && len(f.hosts.Value.Get()) == 0 }, func() {
+			kit.Empty("machines", "No other machines yet",
+				"Add a dev box, a cloud VM or a server you can ssh to. agentyard sets it up as your user there, with no root, and agents on either machine can then work with each other. Add › Machine… is in the menu at the top right.")
 		})
 	})
 }
 
-// of is what a machine ("" this one) offers, one for its row and its details.
+// unlisted says why the list of machines isn't what it is now.
+func (f *feature) unlisted() {
+	kit.ErrorBox(func() string {
+		if e := f.hosts.Err.Get(); e != "" {
+			return "The list of machines couldn't be read: " + e
+		}
+		return ""
+	})
+}
+
+// of is what a machine ("" this one) offers, one for its row and its page.
 func (f *feature) of(host string) *forms.Machine {
 	if f.offer[host] == nil {
 		f.offer[host] = forms.NewMachine(f.a)
@@ -151,27 +167,6 @@ func (f *feature) follow(host string) *forms.Machine {
 func (f *feature) up(host string) bool {
 	l, _ := f.link(host)
 	return host == "" || l.Up
-}
-
-// offers are the facts a machine gives of itself.
-func (f *feature) offers(m *forms.Machine, version func() string) {
-	forms.Fact("Platform", func() { ui.Text(func() string { return or(m.Get().Platform, "…") }) })
-	forms.Fact("Isolation", func() {
-		ui.Dynamic(func() {
-			v := m.Get()
-			switch {
-			case m.Loaded() && v.Default == "none":
-				ui.Text("None: agents run as you, unless one is set otherwise").Style(s.TextColor(kit.Amber))
-			case m.Loaded():
-				ui.Text(forms.IsolationName(v, v.Default))
-			case m.Err() != "":
-				ui.Text("couldn't be read: "+m.Err()).Style(kit.Wide, s.TextColor(kit.Red)).Selectable()
-			default:
-				ui.Text("…")
-			}
-		})
-	})
-	forms.Fact("agentyard", func() { ui.Text(func() string { return or(version(), "…") }).Style(kit.Mono, s.FontSize(12)) })
 }
 
 // stronger says what would isolate the machine's agents better, or "".
@@ -249,22 +244,6 @@ func (f *feature) agentsOn(h core.Host) (all, known []string, running int) {
 	return all, known, running
 }
 
-func (f *feature) agents(h core.Host) {
-	ui.Dynamic(func() {
-		all, known, _ := f.agentsOn(h)
-		if len(all) == 0 {
-			ui.Text("none yet").Style(kit.Muted)
-			return
-		}
-		ui.Row().Style(kit.Row, s.Wrap(true), s.Gap(4)).Children(func() {
-			for _, x := range all {
-				ui.ButtonBase().Label("Show "+x).Disabled(!slices.Contains(known, x)).OnClick(func() { f.a.ShowAgent(x) }).
-					Style(kit.Mono, s.FontSize(12), s.Padding(2, 6), s.Radius(8), s.Background(kit.Accent), s.Hover(s.Opacity(0.8))).Children(func() { ui.Text(x) })
-			}
-		})
-	})
-}
-
 func (f *feature) remove(h core.Host) {
 	if h.Space != "" {
 		f.a.RemoveMachine.Set(h.Name)
@@ -286,10 +265,16 @@ func (f *feature) remove(h core.Host) {
 		Body: "This computer stops linking to " + h.Name + ", and " + file + " forgets it" + gone + ". Nothing changes on " + h.Name + ": its agentyard, agents and files stay there." + copies + " Add it again any time.",
 		Run: func() {
 			f.a.Act("Removing "+h.Name, func() error { _, err := f.a.Core.RemoveHost(h.Name, false); return err }, func() {
-				delete(f.there, h.Name)
+				f.left(h.Name)
 				f.hosts.Reload()
 			})
 		}})
+}
+
+// left notes that a machine was removed here.
+func (f *feature) left(name string) {
+	delete(f.there, name)
+	f.gones[name] = true
 }
 
 // ---- words

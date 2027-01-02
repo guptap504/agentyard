@@ -55,3 +55,14 @@ func (a *App) used(agent string) {
 		core.SetPref(a.Core, recentPref, now)
 	}
 }
+
+// Machines is how many the user has that this computer can ask, with itself.
+func (a *App) Machines() int {
+	n := 1
+	for _, l := range a.Snap.Peek().Links {
+		if l.Dials {
+			n++
+		}
+	}
+	return n
+}

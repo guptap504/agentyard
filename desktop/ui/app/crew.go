@@ -131,12 +131,12 @@ func barOf(s core.Snapshot, main Open, view View) Bar {
 
 // Bar is the tab bar over agent as it is while that's on screen. It follows it.
 func (a *App) Bar(agent string) Bar {
-	return barOf(a.Snap.Get(), a.Tabs(MainOf(agent)), View{Agent, agent})
+	return barOf(a.Snap.Get(), a.Tabs(MainOf(agent)), View{Kind: Agent, Agent: agent})
 }
 
 // PeekBar is Bar outside a binding.
 func (a *App) PeekBar(agent string) Bar {
-	return barOf(a.Snap.Peek(), a.PeekTabs(MainOf(agent)), View{Agent, agent})
+	return barOf(a.Snap.Peek(), a.PeekTabs(MainOf(agent)), View{Kind: Agent, Agent: agent})
 }
 
 // closeSub stops an instance of a subagent, which closes its tab. One at work is
@@ -144,7 +144,7 @@ func (a *App) PeekBar(agent string) Bar {
 func (a *App) closeSub(agent string) {
 	x := a.PeekAgent(agent)
 	stop := func() {
-		if a.View.Peek() == (View{Agent, agent}) {
+		if a.View.Peek() == (View{Kind: Agent, Agent: agent}) {
 			for _, t := range a.PeekBar(agent).Tabs {
 				if t.Sub != agent {
 					a.ShowAgent(t.Sub)

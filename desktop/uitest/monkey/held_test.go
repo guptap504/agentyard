@@ -53,7 +53,7 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.Settle()
 		},
 		"connectors": func(r *uitest.Rig) { // and its editor
-			r.App.Show(app.View{Kind: app.Connectors})
+			r.App.ShowMachine("", app.Connectors)
 			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
 			r.ScrollTo("More for the connector GitHub")
 			r.Click("More for the connector GitHub")
@@ -65,7 +65,7 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 			r.Settle()
 		},
 		"connector, in its editor": func(r *uitest.Rig) {
-			r.App.Show(app.View{Kind: app.Connectors})
+			r.App.ShowMachine("", app.Connectors)
 			r.Until("the connectors", func() bool { return r.HasText("Gmail") })
 			r.ScrollTo("More for the connector GitHub")
 			r.Click("More for the connector GitHub")
@@ -117,7 +117,12 @@ func TestClosedWindowIsLetGo(t *testing.T) {
 		"activity":        func(r *uitest.Rig) { r.Show(app.Activity) },
 		"peers":           func(r *uitest.Rig) { r.Show(app.Peers) },
 		"machines":        func(r *uitest.Rig) { r.Show(app.Machines) },
-		"machine":         func(r *uitest.Rig) { r.App.HostSheet.Set("devbox"); r.Settle(); r.App.HostSheet.Set(""); r.Settle() },
+		"machine": func(r *uitest.Rig) {
+			r.App.ShowMachine("devbox", app.Overview)
+			r.Settle()
+			r.App.Show(app.View{Kind: app.Machines})
+			r.Settle()
+		},
 		"add machine": func(r *uitest.Rig) {
 			r.App.AddMachine.Set(&app.AddMachine{})
 			r.Settle()

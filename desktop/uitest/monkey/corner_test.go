@@ -386,7 +386,7 @@ func TestSheetInALowWindow(t *testing.T) {
 	for i := range 4 {
 		r.App.Toast(ui.Toast{ID: fmt.Sprint(i), Title: "Something", Description: strings.Repeat("happened ", 20), Timeout: -1})
 	}
-	r.App.HostSheet.Set("devbox")
+	r.App.ShowMachine("devbox", app.Overview)
 	r.Settle()
 	clean(t, r, "the sheet")
 }

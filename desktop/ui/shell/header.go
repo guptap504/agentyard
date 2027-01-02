@@ -35,7 +35,7 @@ func (sh *Shell) header(bar ui.Reader[ui.TitleBar]) {
 			return s.Width(barStart(bar.Get()) + 28 - 4)
 		}))
 		// An agent and its subagents have one header, with their tabs.
-		ui.DynamicOn(func() app.View { v := a.View.Get(); return app.View{Kind: v.Kind, Agent: app.MainOf(v.Agent)} }, func(v app.View) {
+		ui.DynamicOn(func() app.View { v := sh.place(); v.Agent = app.MainOf(v.Agent); return v }, func(v app.View) {
 			if v.Kind == app.Agent {
 				a.Part("The agent's header", app.RoomLine, func() { sh.agentHeader(v.Agent) })
 				return

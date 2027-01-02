@@ -13,6 +13,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/recovery"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
+	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -22,9 +23,6 @@ import (
 
 const (
 	guide = plugins.Repo + "/blob/main/HARNESSES.md"
-	// scripts is what these files are called where files are named by their
-	// agent (App.Unsaved, recovery): no agent's name has a space.
-	scripts = "coding agents' scripts"
 	// checkAfter is how long the user stopped typing for a text to be read.
 	checkAfter = 400 * time.Millisecond
 )
@@ -32,7 +30,7 @@ const (
 // draft is a coding agent's script in the editor: its Lua file, and those it
 // brings. It's checked as it's typed; only saving gives it to agents.
 type draft struct {
-	v       *view
+	v       *machine
 	name    string
 	files   []*file // the Lua file first; nil until they're read
 	at      *ui.Signal[int]
@@ -44,6 +42,15 @@ type draft struct {
 	checked *ui.Signal[bool]
 }
 
+// scripts is what a machine's are called where files are named by their agent
+// (App.Unsaved, recovery): no agent's name has a space.
+func (m *machine) scripts() string {
+	if m.host == "" {
+		return "coding agents' scripts"
+	}
+	return "coding agents' scripts on " + m.host
+}
+
 type file struct {
 	name  string
 	saved string
@@ -51,57 +58,57 @@ type file struct {
 	copy  *recovery.Draft
 }
 
-func (v *view) edit(name string) {
-	v.a.Show(app.View{Kind: app.CodingAgents})
-	v.editing.Set(name)
+func (m *machine) edit(name string) {
+	m.a.ShowMachine(m.host, app.CodingAgents)
+	m.editing.Set(name)
 }
 
-func (v *view) draft(name string) *draft {
-	d := v.drafts[name]
+func (m *machine) draft(name string) *draft {
+	d := m.drafts[name]
 	if d == nil {
-		d = &draft{v: v, name: name, at: ui.NewSignal(0), ready: ui.NewSignal(false), loading: v.a.NewCall(), save: v.a.NewCall(), problem: ui.NewSignal(""), checked: ui.NewSignal(false)}
-		v.drafts[name] = d
+		d = &draft{v: m, name: name, at: ui.NewSignal(0), ready: ui.NewSignal(false), loading: m.a.NewCall(), save: m.a.NewCall(), problem: ui.NewSignal(""), checked: ui.NewSignal(false)}
+		m.drafts[name] = d
 	}
 	return d
 }
 
 // forget drops what isn't saved, and the editor if it shows that.
-func (v *view) forget(name string) {
-	if d := v.drafts[name]; d != nil {
+func (m *machine) forget(name string) {
+	if d := m.drafts[name]; d != nil {
 		for _, f := range d.files {
 			f.copy.Drop()
 		}
-		delete(v.drafts, name)
+		delete(m.drafts, name)
 	}
-	v.unsaved.Delete(name)
-	if v.editing.Peek() == name {
-		v.editing.Set("")
+	m.unsaved.Delete(name)
+	if m.editing.Peek() == name {
+		m.editing.Set("")
 	}
 }
 
 func (v *view) unsavedFiles() map[string][]string {
-	var out []string
-	for _, name := range v.unsaved.PeekKeys() {
-		for _, f := range v.drafts[name].files {
-			if f.text() != f.saved {
-				out = append(out, name+"/"+f.name)
+	all := map[string][]string{}
+	for _, m := range v.machines() {
+		for _, name := range slices.Sorted(slices.Values(m.unsaved.PeekKeys())) {
+			for _, f := range m.drafts[name].files {
+				if f.text() != f.saved {
+					all[m.scripts()] = append(all[m.scripts()], name+"/"+f.name)
+				}
 			}
 		}
 	}
-	if len(out) == 0 {
-		return nil
-	}
-	slices.Sort(out)
-	return map[string][]string{scripts: out}
+	return all
 }
 
 func (v *view) quit(ending bool) {
-	for _, d := range v.drafts {
-		for _, f := range d.files {
-			if ending {
-				f.copy.Flush()
-			} else {
-				f.copy.Drop()
+	for _, m := range v.machines() {
+		for _, d := range m.drafts {
+			for _, f := range d.files {
+				if ending {
+					f.copy.Flush()
+				} else {
+					f.copy.Drop()
+				}
 			}
 		}
 	}
@@ -109,18 +116,20 @@ func (v *view) quit(ending bool) {
 
 // current is the draft on screen, or nil.
 func (v *view) current() *draft {
-	if v.a.View.Peek().Kind != app.CodingAgents {
+	m := ui.Untrack(v.shown)
+	if m == nil {
 		return nil
 	}
-	return v.drafts[v.editing.Peek()]
+	return m.drafts[m.editing.Peek()]
 }
 
 func (v *view) keys() map[keys.Action]func() bool {
 	back := func() bool {
-		if v.current() == nil {
+		d := v.current()
+		if d == nil {
 			return false
 		}
-		v.editing.Set("")
+		d.v.editing.Set("")
 		return true
 	}
 	return map[keys.Action]func() bool{
@@ -144,7 +153,7 @@ func (d *draft) load() {
 		return
 	}
 	var got map[string][]byte
-	d.loading.Run(func() (err error) { got, err = d.v.a.Core.CodingAgentFiles("", d.name); return err }, func() {
+	d.loading.Run(func() (err error) { got, err = d.v.a.Core.CodingAgentFiles(d.v.host, d.name); return err }, func() {
 		for _, n := range slices.Sorted(maps.Keys(got)) {
 			d.files = append(d.files, d.open(n, string(got[n])))
 		}
@@ -208,7 +217,7 @@ func (d *draft) follow(f *file) {
 		f.copy.Drop()
 	} else {
 		f.copy.Put(func() recovery.Copy {
-			return recovery.Copy{Agent: scripts, Path: d.name + "/" + f.name, Base: recovery.Hash(saved), Text: []byte(text)}
+			return recovery.Copy{Agent: d.v.scripts(), Path: d.name + "/" + f.name, Base: recovery.Hash(saved), Text: []byte(text)}
 		})
 	}
 	if slices.ContainsFunc(d.files, func(f *file) bool { return f.text() != f.saved }) {
@@ -229,7 +238,7 @@ func (d *draft) texts() map[string][]byte {
 // check says what's wrong with the texts as they are now.
 func (d *draft) check() {
 	n, files := d.edits, d.texts()
-	app.Go(d.v.a, func() (*control.HarnessReview, error) { return d.v.a.Core.CheckCodingAgent("", d.name, files) }, func(r *control.HarnessReview, err error) {
+	app.Go(d.v.a, func() (*control.HarnessReview, error) { return d.v.a.Core.CheckCodingAgent(d.v.host, d.name, files) }, func(r *control.HarnessReview, err error) {
 		if n != d.edits {
 			return // another check comes
 		}
@@ -244,7 +253,7 @@ func (d *draft) check() {
 
 func (d *draft) write() {
 	files := d.texts()
-	d.save.Run(func() error { return d.v.a.Core.SaveCodingAgent("", d.name, files) }, func() {
+	d.save.Run(func() error { return d.v.a.Core.SaveCodingAgent(d.v.host, d.name, files) }, func() {
 		for _, f := range d.files {
 			f.saved = string(files[f.name])
 			d.follow(f)
@@ -255,53 +264,53 @@ func (d *draft) write() {
 
 // ---- its header and the view
 
-func (v *view) named(name string) core.CodingAgent {
-	all := v.all.Value.Get()
+func (m *machine) named(name string) core.CodingAgent {
+	all := m.all.Value.Get()
 	if i := slices.IndexFunc(all, func(x core.CodingAgent) bool { return x.Name == name }); i >= 0 {
 		return all[i]
 	}
 	return core.CodingAgent{Name: name, Label: name}
 }
 
-func (v *view) editHeader(name string) {
-	d := v.draft(name)
-	kit.IconButton(kit.SM, icon.ArrowLeft, "All coding agents", v.a.Keys.Label(keys.CloseWindow), func() { v.editing.Set("") })
-	ui.Text(func() string { return "The script of " + v.named(name).Label }).Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.One)
-	ui.Show(func() bool { return v.unsaved.Has(name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
+func (m *machine) editBar(name string) {
+	d := m.draft(name)
+	kit.IconButton(kit.SM, icon.ArrowLeft, "All coding agents", m.a.Keys.Label(keys.CloseWindow), func() { m.editing.Set("") })
+	ui.Text(func() string { return "The script of " + m.named(name).Label }).Role(ui.RoleHeading).Style(s.FontSize(14), s.FontWeight(s.Semibold), kit.One)
+	ui.Show(func() bool { return m.unsaved.Has(name) }, func() { kit.Badge(kit.Warn, "Unsaved") })
 	ui.Row().Style(kit.Grow)
 	kit.IconButton(kit.SM, icon.MoreHorizontal, "More", "", func() {}).Menu(kit.Menu(func() []kit.MenuItem {
-		out := []kit.MenuItem{{Text: "How to write one", Run: func() { v.a.OpenLink(guide) }}}
-		if v.unsaved.PeekHas(name) {
+		out := []kit.MenuItem{{Text: "How to write one", Run: func() { m.a.OpenLink(guide) }}}
+		if m.unsaved.PeekHas(name) {
 			out = append(out, kit.MenuItem{Text: "Undo what isn't saved", Run: func() {
 				for _, f := range d.files {
 					code.Put(f.st.Buffer, f.saved)
 				}
 			}})
 		}
-		out = append(out, kit.MenuItem{Text: "Share it: how to", Run: func() { v.a.OpenLink(plugins.Repo + "#readme") }})
-		if x := ui.Untrack(func() core.CodingAgent { return v.named(name) }); x.Own {
-			out = append(out, kit.MenuItem{}, kit.MenuItem{Text: "Go back to the shared script…", Danger: true, Run: func() { v.restore(name, x.Label) }})
+		out = append(out, kit.MenuItem{Text: "Share it: how to", Run: func() { m.a.OpenLink(plugins.Repo + "#readme") }})
+		if x := ui.Untrack(func() core.CodingAgent { return m.named(name) }); x.Own {
+			out = append(out, kit.MenuItem{}, kit.MenuItem{Text: "Go back to the shared script…", Danger: true, Run: func() { m.restore(name, x.Label) }})
 		}
 		return out
 	}))
 	save := "Ctrl+S"
-	if v.a.Keys.Mac {
+	if m.a.Keys.Mac {
 		save = "⌘S"
 	}
-	kit.Tip(kit.BusyButton(kit.Default, kit.SM, nil, "Save", d.save.Busy, d.write).Disabled(func() bool { return d.save.Busy.Get() || !d.ready.Get() || !v.unsaved.Has(name) }), "Save: agents use it from their next start", save)
+	kit.Tip(kit.BusyButton(kit.Default, kit.SM, nil, "Save", d.save.Busy, d.write).Disabled(func() bool { return d.save.Busy.Get() || !d.ready.Get() || !m.unsaved.Has(name) }), "Save: agents use it from their next start", save)
 }
 
-func (v *view) editor(name string) {
-	d := v.draft(name)
-	v.a.Post(d.load)
+func (m *machine) editor(name string) {
+	d := m.draft(name)
+	m.a.Post(d.load)
 	each := func(fn func(*editor.State)) {
 		for _, f := range d.files {
 			fn(f.st)
 			f.st.Refresh()
 		}
 	}
-	ui.Watch(v.a.Dark.Get, func(dark, _ bool) { each(func(st *editor.State) { st.Theme = code.Theme(dark) }) })
-	ui.Watch(v.a.TermSize.Get, func(n, _ float32) { each(func(st *editor.State) { st.Font = code.FontAt(n) }) })
+	ui.Watch(m.a.Dark.Get, func(dark, _ bool) { each(func(st *editor.State) { st.Theme = code.Theme(dark) }) })
+	ui.Watch(m.a.TermSize.Get, func(n, _ float32) { each(func(st *editor.State) { st.Font = code.FontAt(n) }) })
 	ui.DynamicOn(d.ready.Get, func(ready bool) {
 		if !ready {
 			ui.Column().Style(kit.Fill, s.Padding(24), s.Gap(12)).Children(func() {
@@ -314,15 +323,16 @@ func (v *view) editor(name string) {
 			return
 		}
 		ui.Column().Style(kit.Fill).Children(func() {
+			kit.Bar(func() { m.editBar(name) })
 			kit.Strip(kit.Info, func() {
 				ui.Text(func() string {
-					if v.named(name).Own {
-						return "This is your version of it, on all your machines. Updates of the shared one don't reach it."
+					if m.named(name).Own {
+						return "This is your version of it, on " + forms.Where(m.host) + ". Updates of the shared one don't reach it."
 					}
 					return "This is the shared version. Saving a change makes it your version; you can go back at any time."
 				}).Style(kit.Grow)
-				ui.Show(func() bool { return v.named(name).Own }, func() {
-					kit.Button(kit.Outline, kit.XS, nil, "Go back…", func() { v.restore(name, ui.Untrack(func() string { return v.named(name).Label })) })
+				ui.Show(func() bool { return m.named(name).Own }, func() {
+					kit.Button(kit.Outline, kit.XS, nil, "Go back…", func() { m.restore(name, ui.Untrack(func() string { return m.named(name).Label })) })
 				})
 			})
 			if len(d.files) > 1 {
@@ -350,7 +360,7 @@ func (v *view) editor(name string) {
 					}
 				})
 			})
-			kit.Foot(foot, v.onScreen)
+			kit.Foot(foot, m.onScreen)
 		})
 	})
 }

@@ -352,7 +352,7 @@ func (a *App) Requests(feature string) []Request {
 	case "add":
 		return []Request{Asked(a.AddProject)}
 	case "machines":
-		return []Request{Asked(a.AddMachine), Asked(a.HostSheet), Asked(a.RemoveMachine)}
+		return []Request{Asked(a.AddMachine), Asked(a.RemoveMachine)}
 	case "agent":
 		return []Request{Asked(a.AgentSettings), Asked(a.AddSubagent), Asked(a.RepoSpec), a.askedSignIn()}
 	case "harnesses":

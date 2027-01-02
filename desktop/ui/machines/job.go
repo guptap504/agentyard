@@ -91,6 +91,7 @@ func (f *feature) run(name, target string, args []string, space string, update b
 		}
 		f.drop(old)
 	}
+	delete(f.gones, name)
 	ctx, cancel := context.WithCancel(context.Background())
 	j := &job{name: name, target: target, args: args, space: space, update: update, state: ui.NewSignal(running), steps: ui.NewSignalFunc(forms.Steps(nil), nil),
 		err: ui.NewSignal(""), machine: forms.NewMachine(f.a), began: time.Now(), cancel: cancel}
@@ -186,6 +187,9 @@ func (d *adding) asked(q *app.AddMachine) {
 	if j := d.f.jobOf(q.Name); j != nil && q.Name != "" && (j.state.Peek() == running || !q.Update) {
 		d.job.Set(j)
 		return
+	}
+	if h, ok := ui.Untrack(func() core.Host { return d.f.at(q.Name) }), q.Update && q.Target == ""; ok {
+		q = &app.AddMachine{Name: h.Name, Target: h.Target, SSHArgs: h.SSHArgs, Update: true}
 	}
 	if q.Update && q.Name != "" && q.Target != "" {
 		d.job.Set(d.f.run(q.Name, q.Target, q.SSHArgs, q.Space, true))
@@ -425,7 +429,7 @@ func (d *adding) progress(j *job) {
 		next()
 		ui.OnCleanup(func() { tick.Stop(); next = func() {} })
 		ui.Text(func() string { return forms.Took(now.Get().Sub(j.began)) + " so far" }).Style(kit.Small)
-		ui.Text("You can close this: it goes on, and Machines shows how far it is. Quitting agentyard stops it; running it again carries on where it was.").Style(kit.Small)
+		ui.Text("You can close this: it goes on, and the page of the machine shows how far it is. Quitting agentyard stops it; running it again carries on where it was.").Style(kit.Small)
 	})
 	ui.Dynamic(func() {
 		switch j.state.Get() {

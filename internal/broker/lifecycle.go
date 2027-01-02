@@ -650,6 +650,19 @@ func (b *Broker) Reset(addr string) (failed, cancelled, dropped []string, err er
 	return failed, cancelled, dropped, nil
 }
 
+// Stopping reports whether a stop is ending the agent's start, which takes a
+// moment: it still says that it's starting, and isn't going to be up.
+func (b *Broker) Stopping(addr string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a := b.agents[addr]
+	return a != nil && a.stopping()
+}
+
+func (a *agent) stopping() bool {
+	return a.spawnCancel != nil && a.cancelSpawn != "" && a.cancelSpawn != cancelRestart && a.cancelSpawn != cancelUp
+}
+
 // SpawnAttempt is how many starts the agent has had since the broker
 // started, whether one is running, and why the last one failed ("" if it
 // didn't, or a later one succeeded).

@@ -124,6 +124,78 @@ func TestOpenWaitsForTheTemplate(t *testing.T) {
 	}
 }
 
+// stubbornTemplates are slowTemplates whose build takes a moment to end when
+// it's cancelled, as a VM's does.
+type stubbornTemplates struct {
+	slowTemplates
+	end chan struct{}
+}
+
+func (s stubbornTemplates) Build(ctx context.Context, p spec.TemplatePlan) error {
+	err := s.slowTemplates.Build(ctx, p)
+	if err != nil {
+		<-s.end
+	}
+	return err
+}
+
+// Started again, or opened, while a stop still ends its start, an agent comes
+// up. (It was said to be up already, and stayed stopped.)
+func TestStartedAgainWhileItStops(t *testing.T) {
+	for _, how := range []string{"up", "open"} {
+		t.Run(how, func(t *testing.T) {
+			root := t.TempDir()
+			m, err := config.ParseMesh("mesh.yaml", []byte("projects:\n  frontend: { path: "+root+" }\n"), "/home/me")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tpl := stubbornTemplates{slowTemplates{make(chan struct{})}, make(chan struct{})}
+			b, err := broker.New(broker.Config{Dir: t.TempDir(), Mesh: m, VM: fake.NewVM(), Rex: fake.NewRex(), Templates: tpl, Harness: &fake.Harness{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := b.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer b.Close()
+			ctx := context.Background()
+			d := &Daemon{Broker: b, started: time.Now(), log: slog.New(slog.DiscardHandler), o: Options{Dir: t.TempDir()}}
+			if _, err := d.Up(ctx, []string{"frontend"}); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(t, func() bool { return d.stateOf(ctx, "frontend") == state.Building })
+			if err := d.Stop(ctx, "frontend"); err != nil {
+				t.Fatal(err)
+			}
+			if !b.Stopping("frontend") {
+				t.Fatal("the stop is over already")
+			}
+			if r, err := d.OpenRunning(ctx, "frontend"); err != nil || !r.NotRunning {
+				t.Errorf("opened by itself: %+v, %v", r, err)
+			}
+			opened := make(chan error, 1)
+			if how == "up" {
+				if res, err := d.Up(ctx, []string{"frontend"}); err != nil || res["frontend"] != "starting" {
+					t.Errorf("up: %v, %v", res, err)
+				}
+				opened <- nil
+			} else {
+				go func() {
+					_, err := d.Open(ctx, "frontend")
+					opened <- err
+				}()
+				waitFor(t, func() bool { return !b.Stopping("frontend") })
+			}
+			close(tpl.done)
+			close(tpl.end)
+			if err := <-opened; err != nil {
+				t.Error(err)
+			}
+			waitFor(t, func() bool { _, ok := d.AgentBlock("frontend"); return ok })
+		})
+	}
+}
+
 // TestUpDown drives the lifecycle methods over fake drivers: up starts
 // only resident agents, a running agent is left alone, down stops them.
 func TestUpDown(t *testing.T) {

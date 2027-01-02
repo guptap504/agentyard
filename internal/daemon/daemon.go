@@ -1181,7 +1181,11 @@ func orEmpty(s []string) []string {
 	return s
 }
 
+// stateOf is an agent's state, for up and open: stopped is for them to start.
 func (d *Daemon) stateOf(ctx context.Context, addr string) state.State {
+	if d.Broker.Stopping(addr) {
+		return state.Stopped // as good as: it's started again once that's over
+	}
 	live, _ := d.Live(ctx)
 	if l := live[addr]; l.State == state.Error && l.StateReason.StartFailed() {
 		return state.Stopped // its start failed and nothing runs it: up and open try again
@@ -1455,7 +1459,7 @@ func (d *Daemon) open(ctx context.Context, agent string, start bool) (control.Op
 		return control.OpenResult{NotRunning: true}, nil
 	}
 	n0, starting, _ := d.SpawnAttempt(agent)
-	if starting {
+	if starting && !d.Broker.Stopping(agent) {
 		n0-- // a start under way is the one it waits for, whoever asked for it
 	}
 	d.Broker.Touch(agent, "open") // a person asked for it: idle_timeout no longer stops it

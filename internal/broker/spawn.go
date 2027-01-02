@@ -49,7 +49,7 @@ func (b *Broker) upIf(addr string, op progress.Op, ok func(*agent) bool) error {
 		return nil
 	}
 	a.stoppedByUser, a.ended = false, false
-	if a.spawnCancel != nil && a.cancelSpawn != "" && a.cancelSpawn != cancelRestart {
+	if a.stopping() {
 		// A stop is cancelling its start: start it again once that's over.
 		a.cancelSpawn = cancelUp
 		return nil

@@ -3,6 +3,7 @@ package disk
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"runtime"
 	"time"
 )
@@ -13,16 +14,35 @@ var (
 	apart = 250 * time.Millisecond
 )
 
-// Gone calls remove (os.RemoveAll of a folder) until it's done. A program of
-// the folder's that has just been ended, or one it left working in the
-// background, may put a file there while it's being emptied, or hold one a
-// moment longer on Windows. What may not be deleted isn't tried again, but
-// for there: Windows says that of a file in use too.
-func Gone(remove func() error) error {
-	err := remove()
+// Going ends the name of a folder that's being deleted.
+const Going = "~deleting"
+
+// Gone deletes a folder whose programs may still be writing to it: one that
+// has just been ended, or one that it left working in the background, which
+// may be at it for minutes. Such a folder gets another name, so that what
+// they write has nowhere to go. On Windows one may hold a file a moment
+// longer.
+func Gone(dir string) error { return gone(files{os.RemoveAll, os.Rename}, dir) }
+
+// GoneIn is Gone for a folder in r, by its path there.
+func GoneIn(r *os.Root, dir string) error { return gone(files{r.RemoveAll, r.Rename}, dir) }
+
+type files struct {
+	remove func(string) error
+	rename func(from, to string) error
+}
+
+// gone tries until it's deleted. What may not be deleted isn't tried again,
+// but on Windows, which says that of a file in use too.
+func gone(f files, dir string) error {
+	err := f.remove(dir)
 	for n := 1; err != nil && n < tries && (runtime.GOOS == "windows" || !errors.Is(err, fs.ErrPermission)); n++ {
-		time.Sleep(apart)
-		err = remove()
+		if to := dir + Going; n == 1 && f.remove(to) == nil && f.rename(dir, to) == nil {
+			dir = to
+		} else {
+			time.Sleep(apart)
+		}
+		err = f.remove(dir)
 	}
 	return err
 }

@@ -1108,7 +1108,7 @@ func (p *Plan) Do(ctx context.Context) Result {
 			if running["mount:"+it.Path] {
 				err = errors.New("a running VM has it mounted now")
 			} else {
-				err = disk.Gone(func() error { return os.RemoveAll(it.Path) })
+				err = disk.Gone(it.Path)
 			}
 		case KindSeed:
 			if !seedsLocked {

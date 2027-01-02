@@ -389,7 +389,7 @@ func purgeHome(env Env) error {
 		}
 		return fmt.Errorf("not removing %s: it has none of an agentyard home's files", dir)
 	}
-	return disk.Gone(func() error { return os.RemoveAll(dir) })
+	return disk.Gone(dir)
 }
 
 // purgeTries and purgeRetry bound removeTree's tries: about 5 s in all.

@@ -85,7 +85,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 		}
 		switch e.Kind {
 		case hn.PromptSubmitted:
-			a.used = true
+			a.used, a.signedIn = true, true
 			b.confirmed(a, e.Prompt)
 			if t := b.brief(a); t != a.briefed && !strings.Contains(e.Prompt, "["+kindBrief+"]") {
 				// The mesh changed since the session's brief (or the daemon

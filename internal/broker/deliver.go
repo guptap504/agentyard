@@ -308,6 +308,10 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		b.touch(a, "focused") // a person is at the pane: idle_timeout no longer applies
 	}
 	st = a.m.State(now)
+	signIn := a.signInFirst(st)
+	if signIn {
+		st = state.Blocked
+	}
 	act, reason := decide(decision{
 		Seen:             obsolete(d),
 		AwaitingApproval: d.kind == kindTask && d.task.Status == wire.TaskAwaitingApproval,
@@ -323,7 +327,7 @@ func (b *Broker) pumpOnce(a *agent) bool {
 		Alive:            look && capErr == nil && !capt.Exited,
 		Free:             a.m.Free(now),
 		Forced:           d.forced,
-		Dialog:           a.m.AtDialog(now),
+		Dialog:           signIn || a.m.AtDialog(now),
 		Settling:         now.Sub(a.upAt) < state.StableIdleFor,
 		Unsent:           b.unsentIn(a, now),
 	})

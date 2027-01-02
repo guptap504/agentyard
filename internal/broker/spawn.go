@@ -184,7 +184,10 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 		}
 	}
 	detail := map[string]any{"template": p.Template.Hash, "built": built, "created": created, "block": blk.ID, "continue": a.continued}
-	if d != nil {
+	if d != nil && a.atSignIn { // it waits in the queue for that (signInFirst)
+		a.inflight, d.launch = nil, false
+		a.queue = append([]*delivery{d}, a.queue...)
+	} else if d != nil {
 		d.attempts++
 		d.sentAt = now
 		// The prompt is submitted once the harness is up.
@@ -294,7 +297,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	}
 	atSignIn := b.cfg.AtSignIn != nil && b.cfg.AtSignIn(ctx, s, p)
 	b.mu.Lock()
-	a.atSignIn = atSignIn
+	a.atSignIn, a.signedIn = atSignIn, false
 	b.mu.Unlock()
 	// From here on one start at a time in the sandbox and Rex session it
 	// shares with its subagents, or they with it.
@@ -555,7 +558,7 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	// 5. Rex: the agent window in the project's session.
 	rep.Begin(progress.StepRex)
 	envelope := ""
-	if d != nil {
+	if d != nil && !atSignIn {
 		envelope = d.text
 	}
 	b.mu.Lock()
@@ -678,7 +681,11 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	}
 	if d != nil && d.task != nil {
 		task = d.task.ID
-		how = append(how, "task "+task+" as its first prompt")
+		if atSignIn {
+			how = append(how, "task "+task+" once you've signed in to it")
+		} else {
+			how = append(how, "task "+task+" as its first prompt")
+		}
 	}
 	launched := "launched " + s.Harness
 	if len(how) > 0 {

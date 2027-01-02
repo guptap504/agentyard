@@ -1603,6 +1603,14 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
   - **lead orchestrator:** it split one request into backend and frontend tasks, and both committed with passing tests (49 s).
 
 
+### A first task waits for the sign-in (2027-01-02)
+
+Found by trying all six harnesses with no login: Copilot, OpenCode and pi show their input box all the same. agentyard took them for idle, and the first task, given at launch, was dropped (Copilot) or failed.
+
+- An agent that begins at its sign-in (`Config.AtSignIn`) isn't started with a task. It stays in the queue, and the agent is blocked (`sign_in`), which notifies the user, whatever its harness's status says.
+- That ends when its own login is seen (`HostLogin.Own`, looked at every 9 s), or when a prompt of the user's goes through. A harness that can't say whether it has a login isn't held.
+- Seen with Copilot 1.0.129 and a made-up login. Not kept over a restart of the daemon: an agent that's adopted while it's at its sign-in goes by its harness's status again.
+
 ### Repositories of the user's own (2027-01-02)
 
 The user: "it is important for people to be able to point to their own plugins and harnesses repo". The environment variables did it only for who starts agentyard from a shell.

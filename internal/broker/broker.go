@@ -685,7 +685,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 	if st == state.Error && why == state.ReasonNone && startErr == "" {
 		startErr = a.harnessErr
 	}
-	if a.atSignIn && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {
+	if a.signInFirst(st) || a.atSignIn && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {
 		st, why, startErr = state.Blocked, state.ReasonSignIn, "" // up, and waiting for the user to sign in
 	}
 	if a.asks && a.block.ID != "" && !a.spawning && (st == state.Starting || st == state.Error && why == state.ReasonStartTimeout) {

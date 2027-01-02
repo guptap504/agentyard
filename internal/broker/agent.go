@@ -133,6 +133,7 @@ type agent struct {
 
 	retryAfter time.Time   // after a failed start, don't try again before this
 	atSignIn   bool        // what was started begins at its harness's sign-in screen (Config.AtSignIn)
+	signedIn   bool        // since then it has signed in, or been used (signInFirst)
 	ownLogin   bool        // registry.Live.OwnLogin (SetOwnLogin)
 	signIn     string      // registry.Live.SignIn (SetOwnLogin)
 	loginEnded string      // registry.Live.LoginEnded (SetLoginEnded)
@@ -516,4 +517,11 @@ func (a *agent) briefQueued() bool {
 		}
 	}
 	return a.inflight != nil && a.inflight.kind == kindBrief
+}
+
+// signInFirst reports whether a, in state st, still has to be signed in to in
+// its window. Some show an input box all the same: a prompt typed there would be
+// lost, or answered with an error. Callers hold mu.
+func (a *agent) signInFirst(st state.State) bool {
+	return a.atSignIn && !a.signedIn && a.block.ID != "" && !a.spawning && (st == state.Idle || st == state.Waiting)
 }

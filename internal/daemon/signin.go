@@ -847,14 +847,22 @@ func (d *Daemon) ownLogins() {
 	live, _ := d.Live(d.ctx)
 	for _, s := range d.local() {
 		a, ok := harness.Get(s.Harness)
-		if !ok || a.Auth().Host == nil || a.Auth().Host.Own == nil {
+		if !ok || a.Auth().Host == nil {
 			continue
 		}
 		h := a.Auth().Host
+		if h.Own == nil { // nothing says when: what's sent to it goes in as it's up
+			d.Broker.SignedIn(s.Address())
+			continue
+		}
 		l := live[s.Address()]
 		on, how := false, ""
 		if l.State != "" && l.State != state.Stopped && !(l.State == state.Error && l.StateReason.StartFailed()) {
-			switch own := h.Own(s.StateDir(d.o.Dir)); {
+			own := h.Own(s.StateDir(d.o.Dir))
+			if own {
+				d.Broker.SignedIn(s.Address())
+			}
+			switch {
 			case s.Auth.Mode == spec.AuthReuse:
 				on = own
 			case s.Auth.Mode == spec.AuthLogin && !own && h.InAgent != nil && !h.NoLogin(s.Model):

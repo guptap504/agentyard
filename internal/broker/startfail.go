@@ -480,6 +480,22 @@ func (b *Broker) SetOwnLogin(agent string, on bool, signIn string) {
 	}
 }
 
+// SignedIn says that agent, which began at its sign-in screen, holds its own
+// login now: what's queued for it goes in.
+func (b *Broker) SignedIn(agent string) {
+	b.mu.Lock()
+	a := b.agents[agent]
+	changed := a != nil && a.atSignIn && !a.signedIn
+	if changed {
+		a.signedIn = true
+	}
+	b.mu.Unlock()
+	if changed {
+		b.kick(a)
+		b.publish()
+	}
+}
+
 // SetLoginEnded says that the login which harness's agents here reuse is
 // machine's and has ended ("": it hasn't): registry.Live.LoginEnded.
 func (b *Broker) SetLoginEnded(harness, machine string) {

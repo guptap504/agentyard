@@ -121,7 +121,11 @@ func (w *world) clicks(x want, n int, button string) error {
 	if err != nil {
 		return err
 	}
-	ev := map[string]any{"type": "click", "x": at.Bounds.X + at.Bounds.Width/2, "y": at.Bounds.Y + at.Bounds.Height/2, "clicks": n}
+	across := at.Bounds.Width / 2
+	if x.Label == "Terminal" {
+		across = 4 // at its edge: a click on what a harness shows may open a menu of that
+	}
+	ev := map[string]any{"type": "click", "x": at.Bounds.X + across, "y": at.Bounds.Y + at.Bounds.Height/2, "clicks": n}
 	if button != "left" {
 		ev["button"] = button
 	}

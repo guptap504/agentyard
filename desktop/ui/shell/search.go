@@ -18,7 +18,7 @@ import (
 // texts is the search of a project's files for a text: the last agent's,
 // whose text, options and answer stay for the next time it's opened.
 type texts struct {
-	agent              string
+	at                 app.Place
 	query              string
 	exact, word, regex bool              // the options: capitals count, whole words, a regular expression
 	asked              control.FileQuery // what found answers
@@ -58,10 +58,10 @@ func (sh *Shell) findInFiles() {
 		x.latest.Store(int64(x.seq))
 		was := x.busy
 		x.busy = false
-		if agent, seq := x.agent, x.seq; was && tell {
+		if at, seq := x.at, x.seq; was && tell {
 			app.Go(a, func() (struct{}, error) {
 				if x.latest.Load() == int64(seq) { // none was asked for since
-					_, _ = a.Core.FileSearch(agent, control.FileQuery{}, false)
+					_, _ = a.Core.FileSearch(at.Agent, at.Look, control.FileQuery{}, false)
 				}
 				return struct{}{}, nil
 			}, func(struct{}, error) {})
@@ -77,14 +77,14 @@ func (sh *Shell) findInFiles() {
 		}
 		x.busy = true
 		changed()
-		agent, seq := x.agent, x.seq
+		at, seq := x.at, x.seq
 		app.Go(a, func() (control.FileFound, error) {
 			time.Sleep(typingPause)
 			if x.latest.Load() != int64(seq) {
 				return control.FileFound{}, nil // another key came
 			}
 			fresh := x.fresh.Swap(false)
-			f, err := a.Core.FileSearch(agent, query, fresh)
+			f, err := a.Core.FileSearch(at.Agent, at.Look, query, fresh)
 			if err != nil && fresh {
 				x.fresh.Store(true)
 			}
@@ -108,9 +108,9 @@ func (sh *Shell) findInFiles() {
 			changed()
 			return
 		}
-		if agent := app.MainOf(a.View.Peek().Agent); x.agent != agent {
+		if at := a.PeekPlace(app.MainOf(a.View.Peek().Agent)); x.at != at {
 			end(true)
-			x.agent, x.query, x.asked, x.found, x.err = agent, "", control.FileQuery{}, control.FileFound{}, ""
+			x.at, x.query, x.asked, x.found, x.err = at, "", control.FileQuery{}, control.FileFound{}, ""
 			q.Set("")
 		}
 		// What was found the last time shows at once, and is looked for
@@ -120,7 +120,7 @@ func (sh *Shell) findInFiles() {
 	})
 	// The agent it's about has gone from the screen, by no key of ours.
 	ui.Watch(func() string { return app.MainOf(a.View.Get().Agent) }, func(now, _ string) {
-		if now != x.agent && a.FindInFiles.Peek() {
+		if now != x.at.Agent && a.FindInFiles.Peek() {
 			a.FindInFiles.Set(false)
 		}
 	})
@@ -161,7 +161,9 @@ func (sh *Shell) findInFiles() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Find in files", PlaceholderOf: func() string { return "Find text in the files of " + app.MainOf(a.View.Get().Agent) + "…" },
+	pick := kit.Pick{Label: "Find in files", PlaceholderOf: func() string {
+		return "Find text in the files of " + a.Place(app.MainOf(a.View.Get().Agent)).Title() + "…"
+	},
 		Search: q, Width: 760, Fresh: answers.Get,
 		Key: func(mods ui.Modifiers, key ui.Key) bool {
 			for _, o := range options {
@@ -279,9 +281,9 @@ func (sh *Shell) textGroups(x *texts) []kit.PickGroup {
 
 // openMatch shows a line found in the editor, what was found selected.
 func (sh *Shell) openMatch(x *texts, m control.FileMatch) {
-	if sh.a.PeekAgent(x.agent) == nil {
+	if sh.a.PeekAgent(x.at.Agent) == nil {
 		return
 	}
-	sh.a.ShowPane(x.agent, app.Editor)
-	sh.a.OpenFile.Set(&app.OpenFile{Agent: x.agent, Path: m.Path, Line: m.Line, Col: m.Col, Len: m.Len})
+	sh.a.ShowPane(x.at.Agent, app.Editor)
+	sh.a.OpenFile.Set(&app.OpenFile{Agent: x.at.Agent, In: x.at, Path: m.Path, Line: m.Line, Col: m.Col, Len: m.Len})
 }

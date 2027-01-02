@@ -22,6 +22,11 @@ func ReadSmall(dir, rel string, max int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	return f.ReadSmall(rel, max)
+}
+
+// ReadSmall is ReadSmall of a file in f.
+func (f *FS) ReadSmall(rel string, max int64) ([]byte, error) {
 	real, shown, err := f.resolve(rel)
 	if err != nil {
 		return nil, err

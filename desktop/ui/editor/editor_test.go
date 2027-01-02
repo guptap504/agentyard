@@ -49,10 +49,16 @@ func show(r *uitest.Rig, file string) {
 	}
 }
 
-// click clicks a row of the tree: a tab may have the same label.
+// click clicks a row of the tree: a tab, or the line under the tabs, may have
+// the same label.
 func click(r *uitest.Rig, name string) {
 	r.T.Helper()
-	r.Click(name)
+	x, ok := r.AccessByRole(ui.RoleTreeItem, name)
+	if !ok {
+		r.T.Fatalf("no %s in the tree: %s", name, strings.Join(r.Texts(), " | "))
+	}
+	r.ClickAt(ui.Point{X: x.Bounds.X + x.Bounds.W/2, Y: x.Bounds.Y + x.Bounds.H/2})
+	r.Settle()
 }
 
 func disk(r *uitest.Rig, agent, file string) (text string) {
@@ -95,7 +101,7 @@ func answer(r *uitest.Rig, i int) *[]native.Question {
 
 func TestOpenEditSave(t *testing.T) {
 	r := open(t, uitest.Options{})
-	r.Has("Open a file from the folder on the left.", "No file open", "src", ".github", "package.json", "Find and replace")
+	r.Has("Open a file from the folder on the right.", "No file open", "src", ".github", "package.json", "Find and replace")
 	r.Shots("editor-empty")
 	click(r, "src")
 	r.Has("App.tsx", "main.tsx", "login")

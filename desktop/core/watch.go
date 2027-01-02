@@ -24,7 +24,10 @@ import (
 // bigger repo): commits there show in no file of it. An agent without a
 // project (an orchestrator) never calls. It returns at once. No call begins
 // after stop.
-func (c *Core) WatchProject(agent string, changed func()) (stop func()) {
+//
+// What's looked at in the folder's place (look, "" none) isn't watched: a
+// branch is no folder, and a worktree may be anywhere.
+func (c *Core) WatchProject(agent, look string, changed func()) (stop func()) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	do := changed
 	changed = func() {
@@ -37,7 +40,7 @@ func (c *Core) WatchProject(agent string, changed func()) (stop func()) {
 	switch {
 	case a != nil && a.Path == nil:
 		return cancel
-	case a != nil && a.Host == nil: // the agent's own word, not whether such a path is here
+	case a != nil && a.Host == nil && look == "": // the agent's own word, not whether such a path is here
 		go crash.Keep(ctx, func() { c.watchFolder(ctx, expandHome(*a.Path), changed) })
 	default:
 		go crash.Keep(ctx, func() { c.pollFolder(ctx, 0, changed) })

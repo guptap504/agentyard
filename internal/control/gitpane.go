@@ -15,7 +15,7 @@ import (
 // These are the user's calls on the control socket only: no agent's MCP
 // tools or guest API reach them.
 const (
-	MethodGitStatus = "git_status" // GitParams → GitStatus (a Gitter daemon only)
+	MethodGitStatus = "git_status" // GitStatusParams → GitStatus (a Gitter daemon only)
 	MethodGitDiff   = "git_diff"   // GitDiffParams → GitDiff
 	MethodGitDo     = "git_do"     // GitDoParams → GitStatus, after the change
 )
@@ -24,6 +24,14 @@ const (
 type GitParams struct {
 	Host  string `json:"host,omitempty"`
 	Agent string `json:"agent"`
+	Look  string `json:"look,omitempty"` // as FileParams has it: to read only
+}
+
+// GitStatusParams asks for the repo, or with Places for what there is to look
+// at alone (GitStatus.Places).
+type GitStatusParams struct {
+	GitParams
+	Places bool `json:"places,omitempty"`
 }
 
 // GitDiffParams asks for one file's change: staged (HEAD to the index)
@@ -33,6 +41,7 @@ type GitDiffParams struct {
 	Path   string `json:"path"`
 	Orig   string `json:"orig,omitempty"`
 	Staged bool   `json:"staged,omitempty"`
+	Since  bool   `json:"since,omitempty"` // what the commits since vcs.Status.Base changed (with Look)
 }
 
 // The pane's writes (GitDoParams.Op).
@@ -68,6 +77,10 @@ type GitStatus struct {
 	vcs.Status
 	Writable bool   `json:"writable"`
 	Why      string `json:"why,omitempty"`
+	// Places are what there is to look at, if that was asked; nil from a
+	// daemon that's older, which would answer a Look with the folder.
+	Places     []vcs.Place `json:"places,omitzero"`
+	MorePlaces bool        `json:"more_places,omitempty"`
 }
 
 // GitDiff is one file's change.
@@ -75,13 +88,13 @@ type GitDiff = vcs.Diff
 
 // Gitter is a daemon with the git pane's calls.
 type Gitter interface {
-	GitStatus(ctx context.Context, p GitParams) (GitStatus, error)
+	GitStatus(ctx context.Context, p GitStatusParams) (GitStatus, error)
 	GitDiff(ctx context.Context, p GitDiffParams) (GitDiff, error)
 	GitDo(ctx context.Context, p GitDoParams) (GitStatus, error)
 }
 
 // GitStatus asks the daemon for a project's repo.
-func (c *Client) GitStatus(ctx context.Context, p GitParams) (GitStatus, error) {
+func (c *Client) GitStatus(ctx context.Context, p GitStatusParams) (GitStatus, error) {
 	var r GitStatus
 	err := c.call(ctx, MethodGitStatus, p, &r)
 	return r, err
@@ -108,7 +121,7 @@ func handleGitPane(ctx context.Context, d any, method string, decode func(any) e
 	}
 	switch method {
 	case MethodGitStatus:
-		var p GitParams
+		var p GitStatusParams
 		if err := decode(&p); err != nil {
 			return nil, err
 		}

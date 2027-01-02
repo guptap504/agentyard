@@ -35,6 +35,9 @@ type FileParams struct {
 	Host  string `json:"host,omitempty"`
 	Agent string `json:"agent"`
 	Path  string `json:"path"`
+	// Look is what's read in the folder's place: another branch or worktree
+	// of its repo (vcs.Look). Nothing is written there.
+	Look string `json:"look,omitempty"`
 }
 
 // FilePartParams asks for the bytes of a file of any kind, from Off on, at most

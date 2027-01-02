@@ -108,27 +108,29 @@ type App struct {
 	// Requests: setting one opens a dialog or sheet of the feature named,
 	// which sets it back as it closes. This is how features reach each
 	// other.
-	AddProject     *ui.Signal[*AddProject]    // add
-	AddMachine     *ui.Signal[*AddMachine]    // machines
-	HostSheet      *ui.Signal[string]         // machines: a machine's details, by its name or ThisComputer
-	RemoveMachine  *ui.Signal[string]         // machines: asks before it removes one, by its name
-	AgentSettings  *ui.Signal[*AgentSettings] // agent: also a subagent's, by its address
-	MoreAgents     *ui.Signal[*MoreAgents]    // to add another coding agent, from a form
-	AddSubagent    *ui.Signal[string]         // agent: the agent that a subagent is added to
-	Schedule       *ui.Signal[*Schedule]      // scheduled: a scheduled task, to make or change
-	RepoSpec       *ui.Signal[*RepoAsk]       // agent: what a project asks for before it starts; Ask and Look set it
-	SignIn         *ui.Signal[*SignIn]        // agent: a login that's missing; Ask, SignInTo and SignInFor set it
-	OpenFile       *ui.Signal[*OpenFile]      // editor: a file to show in an agent's editor
-	OpenPage       *ui.Signal[*OpenPage]      // browser: an address to open in an agent's browser; Browse sets it
-	StopAgentyard  *ui.Signal[bool]           // system
-	DeleteData     *ui.Signal[bool]           // system: that stop deletes agentyard's data too
-	Shortcuts      *ui.Signal[bool]           // system
-	ImportSettings *ui.Signal[*Import]        // settings: a backup of them, before it's imported; PickBackup sets it
-	Report         *ui.Signal[*ReportAsk]     // problem: a report of one; ReportProblem sets it
-	Palette        *ui.Signal[bool]           // the shell
-	Switcher       *ui.Signal[bool]           // the shell
-	Files          *ui.Signal[bool]           // the shell: the files of the agent on screen, by name
-	FindInFiles    *ui.Signal[bool]           // the shell: a text in those files
+	AddProject     *ui.Signal[*AddProject]      // add
+	AddMachine     *ui.Signal[*AddMachine]      // machines
+	HostSheet      *ui.Signal[string]           // machines: a machine's details, by its name or ThisComputer
+	RemoveMachine  *ui.Signal[string]           // machines: asks before it removes one, by its name
+	AgentSettings  *ui.Signal[*AgentSettings]   // agent: also a subagent's, by its address
+	MoreAgents     *ui.Signal[*MoreAgents]      // to add another coding agent, from a form
+	AddSubagent    *ui.Signal[string]           // agent: the agent that a subagent is added to
+	Schedule       *ui.Signal[*Schedule]        // scheduled: a scheduled task, to make or change
+	RepoSpec       *ui.Signal[*RepoAsk]         // agent: what a project asks for before it starts; Ask and Look set it
+	SignIn         *ui.Signal[*SignIn]          // agent: a login that's missing; Ask, SignInTo and SignInFor set it
+	OpenFile       *ui.Signal[*OpenFile]        // editor: a file to show in an agent's editor
+	OpenPage       *ui.Signal[*OpenPage]        // browser: an address to open in an agent's browser; Browse sets it
+	StopAgentyard  *ui.Signal[bool]             // system
+	DeleteData     *ui.Signal[bool]             // system: that stop deletes agentyard's data too
+	Shortcuts      *ui.Signal[bool]             // system
+	ImportSettings *ui.Signal[*Import]          // settings: a backup of them, before it's imported; PickBackup sets it
+	Report         *ui.Signal[*ReportAsk]       // problem: a report of one; ReportProblem sets it
+	Palette        *ui.Signal[bool]             // the shell
+	Switcher       *ui.Signal[bool]             // the shell
+	Files          *ui.Signal[bool]             // the shell: the files of the agent on screen, by name
+	FindInFiles    *ui.Signal[bool]             // the shell: a text in those files
+	Branches       *ui.Signal[bool]             // editor: the branches and worktrees of the agent on screen, to look at one
+	places         *ui.Signal[map[string]Place] // what's looked at, by agent
 
 	// Setup is this computer being set up again (CheckAgain): one at a time,
 	// whichever form asked, and it goes on when that closes. SetUp is what
@@ -226,11 +228,12 @@ func (a *App) CheckAgain() {
 // OpenFile opens a file of an agent's project in its editor, at a line (from
 // 1, 0 none). Path is relative to the project's folder, with forward slashes.
 // Col is where in the line the caret goes and Len what's selected from there,
-// in bytes: a text that was found.
+// in bytes: a text that was found. In is where, if not in the folder.
 type OpenFile struct {
 	Agent, Path string
 	Line        int
 	Col, Len    int
+	In          Place
 }
 
 // LauncherPrefs is the launcher's shortcut, the one key the app takes in
@@ -263,7 +266,7 @@ func New(o Options) *App {
 		Recording: ui.NewSignal(false), LauncherError: ui.NewSignal(""), Update: ui.NewSignal(c.Update()), Launcher: ui.NewSignal(LauncherPrefs{}),
 		AddProject: ui.NewSignal[*AddProject](nil), AddMachine: ui.NewSignal[*AddMachine](nil),
 		HostSheet: ui.NewSignal(""), RemoveMachine: ui.NewSignal(""), AgentSettings: ui.NewSignal[*AgentSettings](nil), MoreAgents: ui.NewSignal[*MoreAgents](nil), AddSubagent: ui.NewSignal(""), Schedule: ui.NewSignal[*Schedule](nil), Folded: always(core.Pref(c, foldedPref, map[string]bool{})), RepoSpec: ui.NewSignal[*RepoAsk](nil), SignIn: ui.NewSignal[*SignIn](nil), StopAgentyard: ui.NewSignal(false), DeleteData: ui.NewSignal(false),
-		Shortcuts: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false),
+		Shortcuts: ui.NewSignal(false), ImportSettings: ui.NewSignal[*Import](nil), Report: ui.NewSignal[*ReportAsk](nil), Palette: ui.NewSignal(false), Switcher: ui.NewSignal(false), Files: ui.NewSignal(false), FindInFiles: ui.NewSignal(false), Branches: ui.NewSignal(false), places: always(map[string]Place{}),
 		ToView: func() {}, ToControls: func() {}, seconds: map[string]Second{}, seq: map[string]int{}, due: map[string]bool{},
 	}
 	a.readPrefs()

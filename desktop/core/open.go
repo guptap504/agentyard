@@ -46,6 +46,9 @@ type Link struct {
 	// Dir is the folder a relative path is of, "" for the project's own. One
 	// in the project can be given as of /workspace, whatever it's called.
 	Dir string
+	// Look is the branch or worktree whose file it's in, when that's looked at
+	// in the folder's place (vcs.Look): a path of the project is one there.
+	Look string
 }
 
 // How is what to do with a path: a menu offers them all.
@@ -74,6 +77,7 @@ type Followed struct {
 type EditAt struct {
 	Agent, Path string
 	Line        int
+	Look        string // as the link's
 }
 
 var (
@@ -219,6 +223,17 @@ func (c *Core) followPath(l Link, host string, how How) (Followed, error) {
 	}
 	away := "" // a share that isn't looked at
 	for _, s := range p.spots(text, l.Dir) {
+		if s.project && l.Look != "" {
+			if st, err := c.b.FileStat(c.ctx, p.agent, l.Look, s.rel); err != nil {
+				return Followed{}, err
+			} else if !st.Exists {
+				continue
+			}
+			if how == InApp || how == InFolder {
+				return Followed{Note: "Only the editor shows that", Detail: s.rel + " is as another branch or worktree has it."}, nil
+			}
+			return Followed{Edit: &EditAt{p.agent, s.rel, line, l.Look}}, nil
+		}
 		if s.project {
 			o, ok, err := c.openProjects(p, s, line, how)
 			if ok || err != nil {
@@ -274,7 +289,7 @@ func inside(dir, path string) bool {
 
 // openProjects opens what's at s in the project. ok is false when nothing is.
 func (c *Core) openProjects(p place, s spot, line int, how How) (o Followed, ok bool, err error) {
-	edit := Followed{Edit: &EditAt{p.agent, s.rel, line}}
+	edit := Followed{Edit: &EditAt{p.agent, s.rel, line, ""}}
 	first, err := c.b.FilePart(c.ctx, p.agent, s.rel, 0, sniffed)
 	if err != nil {
 		if old := errOld(err); old && !inApps[ext(s.rel)] && how != InApp && how != InFolder {

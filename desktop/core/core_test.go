@@ -585,7 +585,7 @@ func TestWatchProject(t *testing.T) {
 	r := start(t)
 	r.Snapshot()
 	var c counter
-	stop := r.WatchProject("web", c.add)
+	stop := r.WatchProject("web", "", c.add)
 	wait(t, "the first call", func() bool { return c.get() == 1 })
 	r.sys.FolderChanged()
 	if c.get() != 2 {
@@ -599,12 +599,12 @@ func TestWatchProject(t *testing.T) {
 
 	// On another machine: never this machine's folder, even one that's here.
 	var far counter
-	defer r.WatchProject("infra@devbox", far.add)()
+	defer r.WatchProject("infra@devbox", "", far.add)()
 	wait(t, "a poll", func() bool { return far.get() == 1 })
 	if len(r.sys.Watched()) != 1 {
 		t.Errorf("watched %q", r.sys.Watched())
 	}
-	r.WatchProject("lead", func() { t.Error("an orchestrator has no project") })()
+	r.WatchProject("lead", "", func() { t.Error("an orchestrator has no project") })()
 
 	// Its repo's HEAD and index are elsewhere: polled beside the watch.
 	repo := t.TempDir()
@@ -635,7 +635,7 @@ func TestWatchProject(t *testing.T) {
 	})
 	r.Snapshot()
 	var e counter
-	stop = r.WatchProject("web", e.add)
+	stop = r.WatchProject("web", "", e.add)
 	wait(t, "polls beside the watch", func() bool { return e.get() > 5 && len(r.sys.Watched()) == 1 })
 	stop()
 
@@ -645,7 +645,7 @@ func TestWatchProject(t *testing.T) {
 	r.Snapshot()
 	r.sys.WatchErr = errors.New("too many files")
 	var p counter
-	stop = r.WatchProject("web", p.add)
+	stop = r.WatchProject("web", "", p.add)
 	wait(t, "polls and new tries", func() bool { return p.get() > 3 && len(r.sys.Watched()) > 2 })
 	stop()
 }
@@ -727,7 +727,7 @@ func TestByteOrderMark(t *testing.T) {
 	r.daemon.Update(func(m *coretest.Mesh) {
 		m.Files = map[string]map[string]string{"web": {"a.cs": "\ufeffone\r\n", "b.txt": "\ufeffx"}}
 	})
-	f, err := r.FileRead("web", "a.cs")
+	f, err := r.FileRead("web", "", "a.cs")
 	if err != nil || f.Content != "one\r\n" {
 		t.Fatalf("read %q, %v", f.Content, err)
 	}
@@ -741,7 +741,7 @@ func TestByteOrderMark(t *testing.T) {
 		m.Files["web"]["a.cs"] = "none"
 	})
 	// Another program took it out.
-	f, _ = r.FileRead("web", "a.cs")
+	f, _ = r.FileRead("web", "", "a.cs")
 	r.FileWrite("web", "a.cs", "none now", &f.Stat)
 	r.daemon.Update(func(m *coretest.Mesh) {
 		if got := m.Files["web"]["a.cs"]; got != "none now" {

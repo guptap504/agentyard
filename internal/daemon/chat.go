@@ -116,7 +116,7 @@ func (d *Daemon) Decide(ctx context.Context, task, what string) error {
 
 // Changes is what changed in an agent's folder.
 func (d *Daemon) Changes(ctx context.Context, agent string) (vcs.Status, error) {
-	st, err := d.GitStatus(ctx, control.GitParams{Agent: config.MainOf(agent)})
+	st, err := d.GitStatus(ctx, control.GitStatusParams{Agent: config.MainOf(agent)})
 	return st.Status, err
 }
 

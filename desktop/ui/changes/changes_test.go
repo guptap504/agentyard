@@ -139,13 +139,13 @@ func TestBranchesAndSync(t *testing.T) {
 	r.Has("Pulled")
 	r.Click("Fetch")
 	r.Called("GitDo web push", "GitDo web pull", "GitDo web fetch")
-	r.Click("Switch branch")
-	if err := r.ChooseMenuItem("main"); err != nil {
+	r.Click("Branches: look at one, or switch")
+	if err := r.ChooseMenuItem("Switch to main"); err != nil {
 		t.Fatal(err)
 	}
 	r.Settle()
 	r.Called("GitDo web switch main")
-	r.Click("Switch branch")
+	r.Click("Branches: look at one, or switch")
 	if err := r.ChooseMenuItem("New branch…"); err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ const MaxNames = 200_000
 type Names struct {
 	Files []string `json:"files"`
 	More  bool     `json:"more,omitempty"`
+	ids   []string // a branch's: what each has in it, by git's name for that
 }
 
 // notYours are the folders passed over where no .gitignore speaks: what
@@ -33,18 +34,22 @@ var notYours = []string{".git", ".hg", ".svn", "node_modules", ".venv", "__pycac
 // or new, and not ignored. Where there's no repo, or git can't say, they're
 // looked up, less notYours.
 func Files(ctx context.Context, folder string) (Names, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	r, err := Open(folder)
 	if err != nil {
 		return Names{}, err
 	}
+	return r.files(ctx)
+}
+
+func (r *Repo) files(ctx context.Context) (Names, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	root, err := os.OpenRoot(r.dir)
 	if err != nil {
 		return Names{}, err
 	}
 	defer root.Close()
-	l := lister{root: root, dir: r.dir, room: projectfs.MaxEncoded}
+	l := lister{r: r, root: root, dir: r.dir, room: projectfs.MaxEncoded}
 	err = l.repo(ctx, "")
 	if err == errNotRepo || err == nil && len(l.out.Files) == 0 { // or the repo it's in ignores all of it
 		err = l.walk(ctx, ".")
@@ -59,6 +64,7 @@ func Files(ctx context.Context, folder string) (Names, error) {
 }
 
 type lister struct {
+	r    *Repo // the folder's own
 	root *os.Root
 	dir  string
 	out  Names
@@ -85,15 +91,18 @@ func (l *lister) add(p string) bool {
 // repo adds what git lists in a folder of the project ("" itself), and in
 // the repos inside it.
 func (l *lister) repo(ctx context.Context, at string) error {
-	r, err := Open(filepath.Join(l.dir, filepath.FromSlash(at)))
-	if err != nil {
-		return errNotRepo
+	r := l.r
+	if at != "" {
+		var err error
+		if r, err = Open(filepath.Join(l.dir, filepath.FromSlash(at))); err != nil {
+			return errNotRepo
+		}
 	}
 	if _, ok, err := r.prefix(ctx); err != nil || !ok {
 		return errNotRepo
 	}
 	ls := func(args ...string) ([]string, error) {
-		out, err := r.gitOut(ctx, nil, []string{"GIT_OPTIONAL_LOCKS=0"}, append([]string{"ls-files", "-z"}, args...)...)
+		out, err := r.gitOut(ctx, nil, nil, append([]string{"ls-files", "-z"}, args...)...)
 		return strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }), err
 	}
 	tracked, err := ls("--stage")

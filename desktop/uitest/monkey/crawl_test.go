@@ -559,6 +559,10 @@ func (c *crawl) run(until time.Time) (done int) {
 		c.one(todo{fmt.Sprintf("pane %d", i), []Step{{Do: "pane", N: i}}})
 	}
 	c.one(todo{"pages", []Step{{Do: "pane", N: 2}, {Do: "browser"}, {Do: "browser", N: 4}}})
+	// The files of another branch and of a worktree, and what changed in them.
+	for i := range 2 {
+		c.one(todo{fmt.Sprintf("look %d", i), []Step{{Do: "pane"}, {Do: "look", N: 2 - 2*i}, {Do: "press", What: "Changes"}}})
+	}
 	// And a terminal that a click gave the keyboard: however short the crawl,
 	// what the keyboard gets to from there is looked at (tabs).
 	if len(first) > 0 {

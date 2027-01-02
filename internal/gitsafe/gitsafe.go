@@ -250,8 +250,9 @@ func Feed(ctx context.Context, dir string, stdin io.Reader, env, extra []string,
 	}
 	full := append(append(append([]string{"-C", dir}, cs...), extra...), args...)
 	cmd := sys.CommandContext(ctx, "git", full...)
-	// C: callers read what git says.
-	cmd.Env = append(append(Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "LC_ALL=C"), append(where, env...)...)
+	// C: callers read what git says. No optional locks: a read that took the
+	// index's lock to refresh it would have the agent's git fail meanwhile.
+	cmd.Env = append(append(Environ(), "GIT_TERMINAL_PROMPT=0", noTransport, "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"), append(where, env...)...)
 	cmd.Stdin = stdin
 	// Killed outright, git leaves its lock files, and what it started (ssh)
 	// holds our pipes: asked to end it removes the first and stops the second.

@@ -1,6 +1,7 @@
 // Package changes is the git pane beside the editor's files: the project's
 // conflicts, staged and other changes, a diff of each, staging, discarding,
-// commits, branches and sync.
+// commits, branches and sync. Of another branch or worktree that's looked at
+// (app.Place) it shows what changed there, to read.
 //
 // Git runs on the machine the project's folder is on, through the daemon,
 // never in the agent's sandbox, and commits and pushes are the user's own.
@@ -14,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,15 +31,15 @@ import (
 // Changes are the git panes of all agents. The editor shows them (its Side).
 type Changes struct {
 	a       *app.App
-	repos   map[string]*repo
-	drafts  map[string]string // commit messages of closed editors
-	unified *ui.Signal[bool]  // diffs show one text over the other
+	repos   map[app.Place]*repo
+	drafts  map[app.Place]string // commit messages of closed editors
+	unified *ui.Signal[bool]     // diffs show one text over the other
 	wrap    *ui.Signal[bool]
 }
 
 // New is the pane.
 func New(a *app.App) *Changes {
-	c := &Changes{a: a, repos: map[string]*repo{}, drafts: map[string]string{}, unified: ui.NewSignal(false), wrap: ui.NewSignal(false)}
+	c := &Changes{a: a, repos: map[app.Place]*repo{}, drafts: map[app.Place]string{}, unified: ui.NewSignal(false), wrap: ui.NewSignal(false)}
 	c.readPrefs()
 	app.On(a, func(core.PrefsChanged) { c.readPrefs() })
 	return c
@@ -49,17 +51,19 @@ func (c *Changes) readPrefs() {
 }
 
 // selection is the diff on screen: a file's staged change (HEAD to the
-// index) or the other (to the file).
+// index) or the other (to the file); or what a branch that's looked at changed
+// since it left its base.
 type selection struct {
-	Path, Orig string
-	Staged     bool
+	Path, Orig    string
+	Staged, Since bool
 }
 
-// repo is what's kept of an agent's repo until its editor closes.
+// repo is what's kept of a repo until its editor closes.
 type repo struct {
 	c      *Changes
 	a      *app.App
 	agent  string
+	at     app.Place // the folder, or what's looked at: only to read
 	status *app.Load[control.GitStatus]
 	busy   *ui.Signal[string] // the write under way, "" none
 	sel    *ui.Signal[selection]
@@ -77,40 +81,40 @@ type repo struct {
 	later bool          // one is to be asked for then
 }
 
-func (c *Changes) repo(agent string) *repo {
-	r := c.repos[agent]
+func (c *Changes) repo(at app.Place) *repo {
+	r := c.repos[at]
 	if r != nil {
 		return r
 	}
-	r = &repo{c: c, a: c.a, agent: agent, busy: ui.NewSignal(""), sel: ui.NewSignal(selection{}), message: ui.NewSignal(c.drafts[agent]), amend: ui.NewSignal(false),
+	r = &repo{c: c, a: c.a, agent: at.Agent, at: at, busy: ui.NewSignal(""), sel: ui.NewSignal(selection{}), message: ui.NewSignal(c.drafts[at]), amend: ui.NewSignal(false),
 		naming: ui.NewSignal(false), name: ui.NewSignal(""), closed: ui.NewSet[string]()}
 	r.status = app.NewLoad(c.a, func() (control.GitStatus, error) {
 		began := time.Now()
-		st, err := c.a.Core.GitStatus(agent)
+		st, err := c.a.Core.GitStatus(at.Agent, at.Look)
 		took := time.Since(began)
 		c.a.Post(func() { r.took, r.next = took, time.Now().Add(2*took) })
 		return st, code.Error(err)
 	})
 	r.diff = app.NewLoad[control.GitDiff](c.a, nil)
-	c.repos[agent] = r
+	c.repos[at] = r
 	return r
 }
 
 // Status is an agent's repo as last read; ok is false until it was. It
 // follows it.
-func (c *Changes) Status(agent string) (st control.GitStatus, ok bool) {
-	r := c.repo(agent)
+func (c *Changes) Status(at app.Place) (st control.GitStatus, ok bool) {
+	r := c.repo(at)
 	return r.status.Value.Get(), r.status.Ready.Get()
 }
 
 // Refresh reads it again.
-func (c *Changes) Refresh(agent string) { c.repo(agent).status.Reload() }
+func (c *Changes) Refresh(at app.Place) { c.repo(at).status.Reload() }
 
 // Changed is Refresh for something that changed on disk, which an agent at
 // work does all the time: a repo so big that its status takes long isn't
 // read without a pause.
-func (c *Changes) Changed(agent string) {
-	r := c.repo(agent)
+func (c *Changes) Changed(at app.Place) {
+	r := c.repo(at)
 	wait := time.Until(r.next)
 	switch {
 	case r.later:
@@ -121,7 +125,7 @@ func (c *Changes) Changed(agent string) {
 		time.AfterFunc(wait, func() {
 			c.a.Post(func() {
 				r.later = false
-				if c.repos[agent] == r {
+				if c.repos[at] == r {
 					r.status.Reload()
 				}
 			})
@@ -131,14 +135,14 @@ func (c *Changes) Changed(agent string) {
 
 // Diff is the path of the file whose diff is over the files, "" for none.
 // It follows it.
-func (c *Changes) Diff(agent string) string { return c.repo(agent).sel.Get().Path }
+func (c *Changes) Diff(at app.Place) string { return c.repo(at).sel.Get().Path }
 
 // CloseDiff takes the diff away.
-func (c *Changes) CloseDiff(agent string) { c.repo(agent).show(selection{}) }
+func (c *Changes) CloseDiff(at app.Place) { c.repo(at).show(selection{}) }
 
 // Find opens the diff's find bar.
-func (c *Changes) Find(agent string) {
-	if d := c.repo(agent).shown; d != nil {
+func (c *Changes) Find(at app.Place) {
+	if d := c.repo(at).shown; d != nil {
 		d.Focus()
 		d.Run(editor.Find)
 	}
@@ -146,21 +150,22 @@ func (c *Changes) Find(agent string) {
 
 // Forget drops what's kept of an agent, as its editor closes: all but a
 // commit message being written, which nobody asked about.
-func (c *Changes) Forget(agent string) {
-	delete(c.drafts, agent)
-	if r := c.repos[agent]; r != nil {
+func (c *Changes) Forget(at app.Place) {
+	delete(c.drafts, at)
+	if r := c.repos[at]; r != nil {
 		if m := r.message.Peek(); strings.TrimSpace(m) != "" {
-			c.drafts[agent] = m
+			c.drafts[at] = m
 		}
-		delete(c.repos, agent)
+		delete(c.repos, at)
 	}
 }
 
-// Count is how many files changed. It follows the repo.
-func (c *Changes) Count(agent string) int {
-	st, _ := c.Status(agent)
+// Count is how many files changed, in what's looked at also since it left its
+// base. It follows the repo.
+func (c *Changes) Count(at app.Place) int {
+	st, _ := c.Status(at)
 	paths := map[string]bool{}
-	for _, f := range st.Files {
+	for _, f := range slices.Concat(st.Files, st.Since) {
 		paths[f.Path] = true
 	}
 	return len(paths)
@@ -175,7 +180,9 @@ func (r *repo) show(sel selection) {
 		return
 	}
 	r.diff.Fetch(func() (control.GitDiff, error) {
-		d, err := r.a.Core.GitDiff(r.agent, sel.Path, sel.Orig, sel.Staged)
+		p := control.GitDiffParams{Path: sel.Path, Orig: sel.Orig, Staged: sel.Staged, Since: sel.Since}
+		p.Look = r.at.Look
+		d, err := r.a.Core.GitDiff(r.agent, p)
 		return d, code.Error(err)
 	})
 }

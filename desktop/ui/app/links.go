@@ -70,7 +70,11 @@ func (a *App) edit(at core.EditAt) {
 	}
 	agent := MainOf(at.Agent)
 	a.ShowPane(agent, Editor)
-	a.OpenFile.Set(&OpenFile{Agent: agent, Path: at.Path, Line: at.Line})
+	in := a.PeekPlace(agent)
+	if in.Look != at.Look { // the folder, or what was looked at before
+		in = Place{Agent: agent}
+	}
+	a.OpenFile.Set(&OpenFile{Agent: agent, In: in, Path: at.Path, Line: at.Line})
 }
 
 // askLink shows a link whole, in the system's dialog: nothing that an agent

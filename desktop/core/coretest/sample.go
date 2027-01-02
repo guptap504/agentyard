@@ -168,6 +168,23 @@ func Sample() *Mesh {
 		Git: map[string]control.GitStatus{"web": {Status: vcs.Status{Repo: true, Branch: "login-form", Head: "3f2a91c", Upstream: "origin/login-form", Ahead: 1, Behind: 0,
 			Remote: "origin", PushURL: "https://example.com/acme/web.git", Branches: []string{"login-form", "main"},
 			Files: []vcs.File{{Path: "src/login/Login.tsx", Index: "A", Work: " "}, {Path: "src/App.tsx", Index: " ", Work: "M"}, {Path: "src/login/Login.css", Index: " ", Work: "?"}}}}},
+		Places: map[string][]vcs.Place{"web": {
+			{Look: "worktree/fix-css", Name: "fix-css", Branch: "fix-css", Path: "/workspace/.worktrees/fix-css"},
+			{Look: "worktree/spike", Name: "spike", Branch: "spike", Path: "/tmp/spike", Why: "its folder isn't here: it's gone, or only in the agent's sandbox, as it was made outside the project's folder. Its branch can be looked at"},
+			{Look: "refs/heads/fix-css", Name: "fix-css"}, {Look: "refs/heads/login-form", Name: "login-form"}, {Look: "refs/heads/main", Name: "main"},
+			{Look: "refs/remotes/origin/dark-mode", Name: "origin/dark-mode"}, {Look: "refs/remotes/origin/main", Name: "origin/main"},
+		}},
+		Looks: map[string]map[string]Look{"web": {
+			"worktree/fix-css": {Files: map[string]string{"README.md": "# web\n\nThe front end.\n", "src/App.tsx": "export function App() {\n  return <Login wide />;\n}\n", "src/grid.css": "main {\n  display: grid;\n}\n"},
+				Status: vcs.Status{Repo: true, Branch: "fix-css", Head: "9b1d2ce", Base: "main", Since: []vcs.File{{Path: "src/App.tsx", Index: "M", Work: " "}}, Files: []vcs.File{{Path: "src/grid.css", Index: " ", Work: "?"}}}},
+			"refs/heads/fix-css": {Files: map[string]string{"README.md": "# web\n\nThe front end.\n", "src/App.tsx": "export function App() {\n  return <Login wide />;\n}\n"},
+				Status: vcs.Status{Repo: true, Branch: "fix-css", Head: "9b1d2ce", Base: "main", Since: []vcs.File{{Path: "src/App.tsx", Index: "M", Work: " "}}}},
+			"refs/heads/login-form":    {Files: map[string]string{"README.md": "# web\n\nThe front end.\n"}, Status: vcs.Status{Repo: true, Branch: "login-form", Head: "3f2a91c", Base: "main"}},
+			"refs/heads/main":          {Files: map[string]string{"README.md": "# web\n"}, Status: vcs.Status{Repo: true, Branch: "main", Head: "77aa01b", NoBase: "There's no other branch to compare it with."}},
+			"refs/remotes/origin/main": {Files: map[string]string{"README.md": "# web\n"}, Status: vcs.Status{Repo: true, Branch: "origin/main", Head: "77aa01b", Base: "main"}},
+			"refs/remotes/origin/dark-mode": {Files: map[string]string{"README.md": "# web\n\nThe front end, also dark.\n", "src/theme/dark.css": ":root {\n  color-scheme: dark;\n}\n", "src/main.tsx": "import { App } from \"./App\";\nimport \"./theme/dark.css\";\n\nrender(<App />);\n"},
+				Status: vcs.Status{Repo: true, Branch: "origin/dark-mode", Head: "c0ffee1", Base: "main", Since: []vcs.File{{Path: "README.md", Index: "M", Work: " "}, {Path: "src/main.tsx", Index: "M", Work: " "}, {Path: "src/theme/dark.css", Index: "A", Work: " "}, {Path: "src/theme/old.css", Index: "D", Work: " "}}}},
+		}},
 		Canvas: map[string]control.CanvasScene{"web": {Agent: "web", Version: 3, Scene: json.RawMessage(`{"type":"excalidraw","version":2,"elements":[],"files":{}}`)}},
 		Schedules: []schedule.Schedule{
 			{ID: "s-1", Agent: "web", Name: "Nightly tests", Message: "Run all the tests, and fix what you can.", When: schedule.When{At: "02:00", Days: []time.Weekday{1, 2, 3, 4, 5}}, Created: now.Add(-90 * time.Hour), Next: now.Add(3 * time.Hour),

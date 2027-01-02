@@ -43,25 +43,50 @@ func (v *view) close() {
 // ErrElsewhere: the project's .git leads to a repo that isn't the project's.
 var ErrElsewhere = errors.New("the project's .git points at another repo, so agentyard runs no git here")
 
-// look makes a view of the repo dir is in, whose config is es.
-func look(ctx context.Context, dir string, es []entry) (*view, error) {
+// Repo is where the repo of a folder is: the folder with its .git, its own git
+// folder, and the one that all its worktrees share.
+type Repo struct{ Top, GitDir, Common string }
+
+// Where finds dir's repo; its Top is "" when it's in none.
+func Where(ctx context.Context, dir string) (Repo, error) {
+	es, err := entries(ctx, dir)
+	if err != nil {
+		return Repo{}, err
+	}
+	return where(ctx, dir, es)
+}
+
+func where(ctx context.Context, dir string, es []entry) (Repo, error) {
 	top := topOf(dir)
-	if top == "" { // no repo, and none that appears in the meantime
-		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil
+	if top == "" {
+		return Repo{}, nil
 	}
 	cmd := sys.CommandContext(ctx, "git", "-C", top, "rev-parse", "--absolute-git-dir", "--git-common-dir")
 	cmd.Env = Environ()
 	out, err := cmd.Output()
 	at := strings.Split(strings.TrimRight(string(out), "\r\n"), "\n")
 	if err != nil || len(at) != 2 {
-		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil // a .git that isn't one
+		return Repo{}, nil // a .git that isn't one
 	}
 	gitDir, common := filepath.FromSlash(strings.TrimSpace(at[0])), filepath.FromSlash(strings.TrimSpace(at[1]))
 	if !filepath.IsAbs(common) {
 		common = filepath.Join(top, common)
 	}
 	if !belongs(top, gitDir, common, es) {
-		return nil, ErrElsewhere
+		return Repo{}, ErrElsewhere
+	}
+	return Repo{top, gitDir, common}, nil
+}
+
+// look makes a view of the repo dir is in, whose config is es.
+func look(ctx context.Context, dir string, es []entry) (*view, error) {
+	r, err := where(ctx, dir, es)
+	if err != nil {
+		return nil, err
+	}
+	top, gitDir, common := r.Top, r.GitDir, r.Common
+	if top == "" { // no repo, and none that appears in the meantime
+		return &view{env: []string{"GIT_DIR=" + os.DevNull}, es: es}, nil
 	}
 	v := &view{env: []string{"GIT_DIR=" + gitDir, "GIT_WORK_TREE=" + top}}
 	tmp, err := os.MkdirTemp("", "agentyard-git-")

@@ -155,7 +155,7 @@ func TestLiveEditor(t *testing.T) {
 			w.Frame()
 			before := sys.changes.Load()
 			for range 5 {
-				if _, err := c.GitStatus(x.agent); err != nil {
+				if _, err := c.GitStatus(x.agent, ""); err != nil {
 					t.Fatal(err)
 				}
 				time.Sleep(300 * time.Millisecond)

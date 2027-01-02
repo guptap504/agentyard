@@ -28,6 +28,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/vcs"
 )
 
 // Step is one thing done to the app. It names what it's done to, so that it
@@ -360,7 +361,7 @@ func next(r *rand.Rand, w *world, v view) Step {
 	case n < 99:
 		return Step{Do: "terminal", N: r.IntN(9), What: pickOne(hostile)}
 	}
-	return Step{Do: []string{"advance", "window", "page", "go", "pane", "browser"}[r.IntN(6)], N: r.IntN(64)}
+	return Step{Do: []string{"advance", "window", "page", "go", "pane", "browser", "look"}[r.IntN(7)], N: r.IntN(64)}
 }
 
 // do does a step, and says whether there was something to do it to.
@@ -519,6 +520,14 @@ func (w *world) do(s Step) bool {
 		w.App.ShowPane([]string{"web", "api"}[s.N/3%2], []app.Pane{app.Editor, app.Canvas, app.Browser, app.Works}[s.N%4])
 	case "browser":
 		return w.browser(s.N)
+	case "look": // at another branch of web's, or back at its folder
+		at := app.Place{Agent: "web"}
+		var all []vcs.Place
+		w.Daemon.Update(func(m *coretest.Mesh) { all = m.Places["web"] })
+		if i := s.N % (len(all) + 1); i < len(all) {
+			at.Look, at.Name = all[i].Look, all[i].Name
+		}
+		w.App.LookAt(at)
 	case "go":
 		w.App.Go([]app.Target{{Agent: "web"}, {Agent: "gone"}, {Task: "t-15"}, {Task: "t-gone"}, {Agent: "web", Window: "sh-web"}, {Agent: "web", Window: "gone"}, {}}[s.N%7])
 	}

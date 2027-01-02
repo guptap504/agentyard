@@ -88,6 +88,13 @@ type Status struct {
 	Files     []File   `json:"files,omitempty"`
 	Truncated bool     `json:"truncated,omitempty"` // more than MaxFiles changed
 	Branches  []string `json:"branches,omitempty"`  // local branches
+	// Of a branch or a worktree that's looked at (Look): the branch it's
+	// compared with, what its commits changed since it left that one, and if
+	// that can't be told why.
+	Base      string `json:"base,omitempty"`
+	Since     []File `json:"since,omitempty"`
+	SinceMore bool   `json:"since_more,omitempty"` // than MaxFiles
+	NoBase    string `json:"no_base,omitempty"`
 }
 
 // Diff is one file's change: Original (HEAD's, or the index's for an
@@ -105,6 +112,10 @@ type Diff struct {
 type Repo struct {
 	dir string
 	fs  *projectfs.FS
+	// home and env are a worktree's that's looked at: the project's folder,
+	// whose config git runs with, and where git finds the worktree.
+	home string
+	env  []string
 	// May, if set, is asked before each write, once the writes before it
 	// are done: an error refuses it.
 	May func(ctx context.Context) error
@@ -201,16 +212,32 @@ func (r *Repo) git(ctx context.Context, extra []string, args ...string) (string,
 // gitOut runs git in the folder, pathspecs literal (a path with * in it
 // is that file).
 func (r *Repo) gitOut(ctx context.Context, extra, env []string, args ...string) ([]byte, error) {
-	env = append([]string{"GIT_LITERAL_PATHSPECS=1"}, env...)
-	out, err := gitsafe.Output(ctx, r.dir, env, extra, args...)
+	return r.run(ctx, "", extra, env, args...)
+}
+
+// feed is gitOut with stdin.
+func (r *Repo) feed(ctx context.Context, stdin string, args ...string) ([]byte, error) {
+	return r.run(ctx, stdin, nil, nil, args...)
+}
+
+func (r *Repo) run(ctx context.Context, stdin string, extra, env []string, args ...string) ([]byte, error) {
+	env = append(append([]string{"GIT_LITERAL_PATHSPECS=1"}, r.env...), env...)
+	dir := r.dir
+	if r.home != "" {
+		dir, extra = r.home, append([]string{"-C", r.dir}, extra...)
+	}
+	var in io.Reader
+	if stdin != "" {
+		in = strings.NewReader(stdin)
+	}
+	out, err := gitsafe.Feed(ctx, dir, in, env, extra, args...)
 	return out, friendly(err)
 }
 
 // gitPaths runs git with paths on its stdin, as many as there are: a command
 // line holds only so many (32 KB on Windows). args end in what reads them.
 func (r *Repo) gitPaths(ctx context.Context, extra, paths []string, args ...string) ([]byte, error) {
-	out, err := gitsafe.Feed(ctx, r.dir, strings.NewReader(strings.Join(paths, "\x00")+"\x00"), []string{"GIT_LITERAL_PATHSPECS=1"}, extra, args...)
-	return out, friendly(err)
+	return r.run(ctx, strings.Join(paths, "\x00")+"\x00", extra, nil, args...)
 }
 
 // fromStdin has a command take its pathspecs from stdin.
@@ -280,8 +307,8 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 		return Status{}, err
 	}
 	st := Status{Repo: true}
-	out, err := r.gitOut(ctx, trustedFilters(ctx), []string{"GIT_OPTIONAL_LOCKS=0"},
-		"--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
+	out, err := r.gitOut(ctx, trustedFilters(ctx), nil,
+		"status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=dirty", "--", ".")
 	if err != nil {
 		return Status{}, err
 	}
@@ -300,6 +327,16 @@ func (r *Repo) Status(ctx context.Context) (Status, error) {
 		if _, err := os.Stat(filepath.Join(gd, "index.lock")); err == nil {
 			st.Locked = true
 		}
+	}
+	if r.home != "" { // it's looked at: where it would go isn't asked
+		ref, commit := "", "HEAD"
+		if st.Branch != "" {
+			ref = heads + st.Branch
+		}
+		if st.Head == "" {
+			return st, nil
+		}
+		return st, r.sinceBase(ctx, &st, ref, commit)
 	}
 	if b, err := r.git(ctx, nil, "for-each-ref", "--count=200", "--format=%(refname:lstrip=2)", "refs/heads"); err == nil && b != "" {
 		st.Branches = strings.Split(b, "\n")
@@ -534,28 +571,37 @@ func (r *Repo) Diff(ctx context.Context, p, orig string, staged bool) (Diff, err
 			b = []byte(f.Content)
 		}
 	}
-	if aBig || bBig {
+	return sides(p, a, b, aBig || bBig), nil
+}
+
+// sides is a diff of two texts.
+func sides(p string, a, b []byte, tooBig bool) Diff {
+	d := Diff{Path: p}
+	if tooBig {
 		d.Note = fmt.Sprintf("it's larger than %d MB", MaxDiff>>20)
-		return d, nil
+		return d
 	}
 	if binary(a) || binary(b) {
 		d.Binary = true
-		return d, nil
+		return d
 	}
 	if !utf8.Valid(a) || !utf8.Valid(b) {
 		d.Note = "it isn't UTF-8 text"
-		return d, nil
+		return d
 	}
 	if why := projectfs.TooLarge(string(a) + string(b)); why != "" {
 		d.Note = "it's " + why
-		return d, nil
+		return d
 	}
 	d.Original, d.Modified = string(a), string(b)
-	return d, nil
+	return d
 }
 
 // write runs one pane write: one at a time per folder.
 func (r *Repo) write(ctx context.Context, timeout time.Duration, f func(ctx context.Context) error) error {
+	if r.home != "" {
+		return errors.New("this is only to look at: nothing is changed in it from here")
+	}
 	l := folderLock(r.dir)
 	l.Lock()
 	defer l.Unlock()

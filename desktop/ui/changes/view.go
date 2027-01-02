@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/guptap504/agentyard/desktop/core"
+	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/code"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
@@ -72,6 +73,7 @@ type row struct {
 	n       int
 	open    bool
 	staged  bool
+	since   bool
 	f       vcs.File
 }
 
@@ -83,15 +85,21 @@ const (
 	conflictsTitle = "Merge conflicts"
 	stagedTitle    = "Staged"
 	changesTitle   = "Changes"
+	sinceTitle     = "Committed since "
 )
 
 func (r *repo) rows() []row {
-	c, st, un := sections(r.status.Value.Get())
+	now := r.status.Value.Get()
+	c, st, un := sections(now)
+	since, rest := sinceTitle+code.Name(now.Base), changesTitle
+	if r.looking() {
+		rest = "Not committed"
+	}
 	var out []row
 	for _, x := range []struct {
 		title string
 		files []vcs.File
-	}{{conflictsTitle, c}, {stagedTitle, st}, {changesTitle, un}} {
+	}{{conflictsTitle, c}, {stagedTitle, st}, {rest, un}, {since, now.Since}} {
 		if len(x.files) == 0 {
 			continue
 		}
@@ -99,7 +107,7 @@ func (r *repo) rows() []row {
 		out = append(out, row{section: x.title, n: len(x.files), open: open, staged: x.title == stagedTitle})
 		if open {
 			for _, f := range x.files {
-				out = append(out, row{section: x.title, staged: x.title == stagedTitle, f: f})
+				out = append(out, row{section: x.title, staged: x.title == stagedTitle, since: x.title == since, f: f})
 			}
 		}
 	}
@@ -120,9 +128,9 @@ func (r *repo) files(section string) []vcs.File {
 
 var small = s.FontSize(12)
 
-// Panel is an agent's git pane; open opens a file in the editor.
-func (c *Changes) Panel(agent string, open func(path string)) {
-	r := c.repo(agent)
+// Panel is a place's git pane; open opens a file in the editor.
+func (c *Changes) Panel(at app.Place, open func(path string)) {
+	r := c.repo(at)
 	ui.DynamicOn(func() string {
 		switch {
 		case !r.status.Ready.Get() && r.status.Err.Get() == "":
@@ -152,12 +160,25 @@ func (c *Changes) Panel(agent string, open func(path string)) {
 }
 
 func (r *repo) pane(open func(string)) {
-	r.head()
-	ui.Show(r.naming, r.nameBranch)
-	r.notes()
-	r.commitBox()
-	ui.Show(func() bool { return len(r.status.Value.Get().Files) == 0 }, func() {
-		ui.Text("No changes.").Style(kit.Grow, s.Padding(8, 12), kit.Muted)
+	if r.looking() {
+		r.lookHead()
+	} else {
+		r.head()
+		ui.Show(r.naming, r.nameBranch)
+		r.notes()
+		r.commitBox()
+	}
+	ui.Show(func() bool { return len(r.now().Files)+len(r.now().Since) == 0 }, func() {
+		ui.Text(func() string {
+			switch st := r.now(); {
+			case !r.looking():
+				return "No changes."
+			case st.NoBase != "": // which is said above
+				return ""
+			default:
+				return "Nothing changed since " + code.Name(st.Base) + "."
+			}
+		}).Style(kit.Grow, s.Padding(8, 12), kit.Muted)
 	}, func() {
 		ui.List(ui.NewMemoFunc(r.rows, slices.Equal[[]row]).Get, func(x row) rowKey { return rowKey{x.section, x.f.Path} }, func(x row, _ ui.ListRow) {
 			if x.f.Path == "" {
@@ -167,7 +188,7 @@ func (r *repo) pane(open func(string)) {
 			}
 		}).RowHeight(24).Label("Changed files").Style(kit.Grow, kit.Wide, s.MinHeight(0), s.Padding(4, 0))
 	})
-	ui.Show(func() bool { return r.status.Value.Get().Truncated }, func() {
+	ui.Show(func() bool { return r.now().Truncated || r.now().SinceMore }, func() {
 		ui.Text(fmt.Sprintf("… and more: only the first %d changed files are listed.", vcs.MaxFiles)).Style(s.Padding(4, 12), kit.Muted)
 	})
 	ui.Show(func() bool { return r.status.Err.Get() != "" }, func() {
@@ -179,29 +200,62 @@ func (r *repo) pane(open func(string)) {
 // now is the repo as last read.
 func (r *repo) now() control.GitStatus { return r.status.Value.Get() }
 
+// looking says that the repo is only to read: it isn't the project's folder.
+func (r *repo) looking() bool { return r.at.Look != "" }
+
+// branchButton is the branch's name, with what there is to do about it.
+func (r *repo) branchButton(label string) ui.Element {
+	b := ui.ButtonBase().Label(label).
+		Style(kit.Row, s.MinWidth(0), s.Gap(4), s.Padding(2, 4), s.Radius(4), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
+		ui.Icon(icon.GitBranch).Style(kit.I14)
+		ui.Text(func() string {
+			if st := r.now(); st.Branch != "" {
+				return code.Name(st.Branch)
+			} else {
+				return "detached at " + st.Head
+			}
+		}).Style(kit.One, s.FontWeight(s.Medium))
+		ui.Icon(icon.ChevronDown).Style(kit.I12, s.Opacity(0.6))
+	})
+	kit.Tip(b, label, "")
+	return b
+}
+
+const headHeight = 32
+
+// lookHead is the branch that's looked at, which leads to the others, and why
+// what it changed can't be told.
+func (r *repo) lookHead() {
+	ui.Row().Style(kit.Row, kit.Wide, s.Height(headHeight), s.NoShrink(true), s.Padding(0, 4, 0, 8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
+		r.branchButton("Look at another branch").OnClick(func() { r.a.Branches.Set(true) })
+	})
+	ui.DynamicOn(func() string { return r.now().NoBase }, func(why string) {
+		if why != "" {
+			kit.Strip(kit.Info, func() { ui.Text(code.Text(why)).Style(kit.Grow) })
+		}
+	})
+}
+
 func (r *repo) head() {
-	ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(2), s.Padding(0, 4, 0, 8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
-		b := ui.ButtonBase().Label("Switch branch").Disabled(func() bool { return !r.can() }).
-			Style(kit.Row, s.MinWidth(0), s.Gap(4), s.Padding(2, 4), s.Radius(4), s.Hover(s.Background(kit.AccentHalf))).Children(func() {
-			ui.Icon(icon.GitBranch).Style(kit.I14)
-			ui.Text(func() string {
-				if st := r.now(); st.Branch != "" {
-					return code.Name(st.Branch)
-				} else {
-					return "detached at " + st.Head
+	ui.Row().Style(kit.Row, kit.Wide, s.Height(headHeight), s.NoShrink(true), s.Gap(2), s.Padding(0, 4, 0, 8), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
+		// It opens at any time, as looking disturbs nobody; what changes the
+		// folder waits for the agent.
+		r.branchButton("Branches: look at one, or switch").Menu(kit.Menu(func() []kit.MenuItem {
+			st, off := r.status.Value.Peek(), !r.peekCan()
+			items := []kit.MenuItem{{Text: "Look at another branch or worktree…", Run: func() { r.a.Branches.Set(true) }}, {}}
+			if off {
+				why := "git is at work"
+				if !st.Writable {
+					why, _, _ = strings.Cut(code.Text(st.Why), ": ") // the rest says that changes wait
 				}
-			}).Style(kit.One, s.FontWeight(s.Medium))
-			ui.Icon(icon.ChevronDown).Style(kit.I12, s.Opacity(0.6))
-		})
-		b.Menu(kit.Menu(func() []kit.MenuItem {
-			st := r.status.Value.Peek()
-			items := []kit.MenuItem{{Text: "New branch…", Run: func() { r.name.Set(""); r.naming.Set(true) }}, {}}
+				items = append(items, kit.MenuItem{Text: "To switch, wait: " + why, Disabled: true})
+			}
+			items = append(items, kit.MenuItem{Text: "New branch…", Disabled: off, Run: func() { r.name.Set(""); r.naming.Set(true) }}, kit.MenuItem{})
 			for _, x := range st.Branches {
-				items = append(items, kit.MenuItem{Text: code.Short(x), Checked: x == st.Branch, Disabled: x == st.Branch, Run: func() { r.switchTo(x, false) }})
+				items = append(items, kit.MenuItem{Text: "Switch to " + code.Short(x), Checked: x == st.Branch, Disabled: off || x == st.Branch, Run: func() { r.switchTo(x, false) }})
 			}
 			return items
 		}))
-		kit.Tip(b, "Switch branch", "")
 		ui.Spacer()
 		num := func(arrow, what string, n func(control.GitStatus) int) {
 			ui.DynamicOn(func() int { return n(r.now()) }, func(n int) {
@@ -368,6 +422,9 @@ func (r *repo) sectionRow(x row) {
 			ui.Text(x.section).Style(kit.One)
 			kit.Count(fmt.Sprint(x.n), false)
 		})
+		if r.looking() {
+			return
+		}
 		ui.Row().Style(hover).Children(func() {
 			all := func(fn func(...vcs.File)) func() { return func() { fn(r.files(x.section)...) } }
 			switch x.section {
@@ -385,11 +442,11 @@ func (r *repo) sectionRow(x row) {
 
 func (r *repo) fileRow(x row, open func(string)) {
 	f := x.f
-	letter, col, word := mark(f, x.staged)
+	letter, col, word := mark(f, x.staged || x.since)
 	name, full := code.Name(path.Base(f.Path)), code.Name(f.Path)
-	gone := f.Work == "D" || x.staged && f.Index == "D"
-	sel := selection{Path: f.Path, Staged: x.staged}
-	if x.staged {
+	gone := f.Work == "D" || (x.staged || x.since) && f.Index == "D"
+	sel := selection{Path: f.Path, Staged: x.staged, Since: x.since}
+	if x.staged || x.since {
 		sel.Orig = f.Orig
 	}
 	ui.Row().Group().Style(kit.Row, kit.Wide, s.Height(24), s.Gap(6), s.Padding(0, 6, 0, 20), s.Hover(s.Background(kit.AccentHalf)), s.Dynamic(func() s.Attr {
@@ -410,6 +467,7 @@ func (r *repo) fileRow(x row, open func(string)) {
 				r.act(icon.FileText, "Open the file", false, func() { open(f.Path) })
 			}
 			switch {
+			case r.looking():
 			case x.staged:
 				r.act(icon.Minus, "Unstage it", true, func() { r.unstage(f) })
 			case f.Conflict:
@@ -434,8 +492,11 @@ func (r *repo) fileRow(x row, open func(string)) {
 func (r *repo) file(sel selection) *vcs.File {
 	c, staged, un := sections(r.now())
 	in := append(c, un...)
-	if sel.Staged {
+	switch {
+	case sel.Staged:
 		in = staged
+	case sel.Since:
+		in = r.now().Since
 	}
 	for _, f := range in {
 		if f.Path == sel.Path {
@@ -445,9 +506,15 @@ func (r *repo) file(sel selection) *vcs.File {
 	return nil
 }
 
-// before names a diff's left side.
-func before(sel selection, f *vcs.File) string {
+// before names a diff's left side; base is the branch that Since is against.
+func before(sel selection, f *vcs.File, base string) string {
 	switch {
+	case sel.Since && f != nil && f.Index == "A":
+		return "nothing: a new file"
+	case sel.Since && sel.Orig != "":
+		return code.Name(base) + " (" + code.Name(sel.Orig) + ")"
+	case sel.Since:
+		return code.Name(base) + ", where this left it"
 	case sel.Staged && sel.Orig != "":
 		return "HEAD (" + code.Name(sel.Orig) + ")"
 	case sel.Staged && f != nil && f.Index == "A":
@@ -461,8 +528,8 @@ func before(sel selection, f *vcs.File) string {
 }
 
 // View is the diff that's open, over the files.
-func (c *Changes) View(agent string, open func(path string)) {
-	r := c.repo(agent)
+func (c *Changes) View(at app.Place, open func(path string)) {
+	r := c.repo(at)
 	ui.DynamicOn(r.sel.Get, func(sel selection) {
 		if sel.Path != "" {
 			r.diffView(sel, open)
@@ -514,6 +581,8 @@ func (r *repo) diffView(sel selection, open func(string)) {
 			kit.Tip(ui.Text(code.Name(sel.Path)).Style(kit.One, kit.Mono, s.Shrink(0.2)), code.Short(sel.Path), "") // the last to go
 			ui.Text(func() string {
 				switch f := file(); {
+				case sel.Since:
+					return "committed since " + code.Name(r.now().Base)
 				case sel.Staged:
 					return "staged change"
 				case f != nil && f.Conflict:
@@ -555,12 +624,12 @@ func (r *repo) diffView(sel selection, open func(string)) {
 			}))
 			ui.DynamicOn(func() [2]bool {
 				f := file()
-				return [2]bool{f != nil, f == nil || f.Work != "D" && !(sel.Staged && f.Index == "D")}
+				return [2]bool{f != nil, f == nil || f.Work != "D" && !((sel.Staged || sel.Since) && f.Index == "D")}
 			}, func(x [2]bool) {
 				if x[1] {
 					kit.IconButton(kit.XS, icon.FileText, "Open the file", "", func() { open(sel.Path) }) // as in the list
 				}
-				if !x[0] {
+				if !x[0] || r.looking() {
 					return
 				}
 				f := vcs.File{Path: sel.Path, Orig: sel.Orig}
@@ -644,10 +713,13 @@ func (r *repo) texts(sel selection, sh shape, state *ui.Signal[*editor.DiffState
 	if !sh.unified {
 		ui.Row().Style(kit.Wide, s.NoShrink(true), s.FontSize(11), kit.Muted).Children(func() {
 			side := s.Of(kit.One, s.Grow(1), s.Basis(0), s.Padding(4, 12))
-			ui.Text(func() string { return before(sel, r.file(sel)) }).Style(side, s.BorderWidth(0, 1, 0, 0), s.BorderColor(kit.Hairline))
+			ui.Text(func() string { return before(sel, r.file(sel), r.now().Base) }).Style(side, s.BorderWidth(0, 1, 0, 0), s.BorderColor(kit.Hairline))
 			after := "the file now"
-			if sel.Staged {
+			switch {
+			case sel.Staged:
 				after = "staged"
+			case sel.Since:
+				after = "its last commit"
 			}
 			ui.Text(after).Style(side)
 		})

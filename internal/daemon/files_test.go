@@ -195,6 +195,7 @@ func TestFilesThroughTheControlSocket(t *testing.T) {
 	if _, err := c.FileList(ctx, control.FileParams{Agent: "lead"}); err == nil || !strings.Contains(err.Error(), "no project folder") {
 		t.Errorf("an orchestrator's folder: %v", err)
 	}
+	testNoAgentHasTheAppsCalls(t, ctx, d, "backend")
 	if _, err := c.FileRead(ctx, control.FileParams{Agent: "backend", Path: "../../etc/passwd"}); err == nil {
 		t.Error("read out of the folder")
 	}

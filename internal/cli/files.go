@@ -21,8 +21,8 @@ type filer interface {
 }
 
 // files is the daemon's file calls, and agent (an address) as their host
-// and name.
-func (b *uiBackend) files(ctx context.Context, agent, path string) (filer, control.FileParams, error) {
+// and name; look is what's read in its folder's place.
+func (b *uiBackend) files(ctx context.Context, agent, look, path string) (filer, control.FileParams, error) {
 	a, err := config.ParseAddress(agent)
 	if err != nil {
 		return nil, control.FileParams{}, err
@@ -35,7 +35,7 @@ func (b *uiBackend) files(ctx context.Context, agent, path string) (filer, contr
 	if !ok {
 		return nil, control.FileParams{}, errors.New("this daemon can't open files: agentyard daemon restart")
 	}
-	return f, control.FileParams{Host: a.Host, Agent: a.Name, Path: path}, nil
+	return f, control.FileParams{Host: a.Host, Agent: a.Name, Look: look, Path: path}, nil
 }
 
 // filesOlder says so for a daemon from before the editor.
@@ -46,8 +46,8 @@ func older(err error) error {
 	return err
 }
 
-func (b *uiBackend) FileList(ctx context.Context, agent, path string) (control.FileList, error) {
-	f, p, err := b.files(ctx, agent, path)
+func (b *uiBackend) FileList(ctx context.Context, agent, look, path string) (control.FileList, error) {
+	f, p, err := b.files(ctx, agent, look, path)
 	if err != nil {
 		return control.FileList{}, err
 	}
@@ -55,8 +55,8 @@ func (b *uiBackend) FileList(ctx context.Context, agent, path string) (control.F
 	return r, older(err)
 }
 
-func (b *uiBackend) FileRead(ctx context.Context, agent, path string) (control.FileContent, error) {
-	f, p, err := b.files(ctx, agent, path)
+func (b *uiBackend) FileRead(ctx context.Context, agent, look, path string) (control.FileContent, error) {
+	f, p, err := b.files(ctx, agent, look, path)
 	if err != nil {
 		return control.FileContent{}, err
 	}
@@ -65,7 +65,7 @@ func (b *uiBackend) FileRead(ctx context.Context, agent, path string) (control.F
 }
 
 func (b *uiBackend) FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error) {
-	f, p, err := b.files(ctx, agent, path)
+	f, p, err := b.files(ctx, agent, "", path)
 	if err != nil {
 		return control.FileWritten{}, err
 	}
@@ -73,8 +73,8 @@ func (b *uiBackend) FileWrite(ctx context.Context, agent, path, content string, 
 	return r, older(err)
 }
 
-func (b *uiBackend) FileStat(ctx context.Context, agent, path string) (control.FileStat, error) {
-	f, p, err := b.files(ctx, agent, path)
+func (b *uiBackend) FileStat(ctx context.Context, agent, look, path string) (control.FileStat, error) {
+	f, p, err := b.files(ctx, agent, look, path)
 	if err != nil {
 		return control.FileStat{}, err
 	}
@@ -83,7 +83,7 @@ func (b *uiBackend) FileStat(ctx context.Context, agent, path string) (control.F
 }
 
 func (b *uiBackend) FilePart(ctx context.Context, agent, path string, off int64, most int) (control.FilePart, error) {
-	f, p, err := b.files(ctx, agent, path)
+	f, p, err := b.files(ctx, agent, "", path)
 	if err != nil {
 		return control.FilePart{}, err
 	}
@@ -112,7 +112,7 @@ func (b *uiBackend) Keys(ctx context.Context, agent string, ended bool) error {
 
 // gitter is a daemon connection with the git pane's calls.
 type gitter interface {
-	GitStatus(ctx context.Context, p control.GitParams) (control.GitStatus, error)
+	GitStatus(ctx context.Context, p control.GitStatusParams) (control.GitStatus, error)
 	GitDiff(ctx context.Context, p control.GitDiffParams) (control.GitDiff, error)
 	GitDo(ctx context.Context, p control.GitDoParams) (control.GitStatus, error)
 }
@@ -141,21 +141,23 @@ func gitOlder(err error) error {
 	return err
 }
 
-func (b *uiBackend) GitStatus(ctx context.Context, agent string) (control.GitStatus, error) {
+func (b *uiBackend) GitStatus(ctx context.Context, agent string, q control.GitStatusParams) (control.GitStatus, error) {
 	g, p, err := b.git(ctx, agent)
 	if err != nil {
 		return control.GitStatus{}, err
 	}
-	st, err := g.GitStatus(ctx, p)
+	q.Host, q.Agent = p.Host, p.Agent
+	st, err := g.GitStatus(ctx, q)
 	return st, gitOlder(err)
 }
 
-func (b *uiBackend) GitDiff(ctx context.Context, agent, path, orig string, staged bool) (control.GitDiff, error) {
+func (b *uiBackend) GitDiff(ctx context.Context, agent string, q control.GitDiffParams) (control.GitDiff, error) {
 	g, p, err := b.git(ctx, agent)
 	if err != nil {
 		return control.GitDiff{}, err
 	}
-	d, err := g.GitDiff(ctx, control.GitDiffParams{GitParams: p, Path: path, Orig: orig, Staged: staged})
+	q.Host, q.Agent = p.Host, p.Agent
+	d, err := g.GitDiff(ctx, q)
 	return d, gitOlder(err)
 }
 
@@ -169,8 +171,8 @@ func (b *uiBackend) GitDo(ctx context.Context, agent string, q control.GitDoPara
 	return st, gitOlder(err)
 }
 
-func (b *uiBackend) FileNames(ctx context.Context, agent string) (control.FileNames, error) {
-	f, p, err := b.files(ctx, agent, "")
+func (b *uiBackend) FileNames(ctx context.Context, agent, look string) (control.FileNames, error) {
+	f, p, err := b.files(ctx, agent, look, "")
 	if err != nil {
 		return control.FileNames{}, err
 	}
@@ -178,8 +180,8 @@ func (b *uiBackend) FileNames(ctx context.Context, agent string) (control.FileNa
 	return r, older(err)
 }
 
-func (b *uiBackend) FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
-	f, p, err := b.files(ctx, agent, "")
+func (b *uiBackend) FileSearch(ctx context.Context, agent, look string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
+	f, p, err := b.files(ctx, agent, look, "")
 	if err != nil {
 		return control.FileFound{}, err
 	}

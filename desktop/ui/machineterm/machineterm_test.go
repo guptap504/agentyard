@@ -16,7 +16,7 @@ import (
 	"github.com/guptap504/agentyard/internal/control"
 )
 
-// page is the view this test shows it in, as the machine's page will.
+// page is the view this test shows it in, as the machines' feature does.
 const page app.Kind = "machine-terminal"
 
 const far = "devbox"

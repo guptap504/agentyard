@@ -190,7 +190,6 @@ var MachineViews = []MachineView{
 	{CodingAgents, "Coding agents", icon.Harness, "harness versions install add update cli model login"},
 	{Connectors, "Connectors", icon.Plug, "services mail gmail github issues sign in mcp tools integrations accounts"},
 	{Programs, "Programs", icon.Isolation, "smolvm gvisor rex dev containers versions"},
-	{Shells, "Terminal", icon.SquareTerminal, "shell command line ssh"},
 }
 
 // MachinePage is an entry of a machine's page, by the feature that draws it.

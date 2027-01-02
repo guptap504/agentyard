@@ -99,16 +99,7 @@ func (f *feature) updateTip() string {
 func (f *feature) page() {
 	a, host := f.a, f.onPage()
 	f.follows()
-	known := func() bool { _, ok := f.hostNamed(host); return ok || host == "" }
-	ui.Watch(known, func(is, was bool) {
-		if was && !is { // it was removed
-			a.Show(app.View{Kind: app.Machines})
-			if !f.gones[host] {
-				a.Hint(host+" isn't one of your machines any more", "It was removed elsewhere.")
-			}
-			delete(f.gones, host)
-		}
-	})
+	f.leaves(host)
 	var all []kit.SideItem
 	for _, v := range app.MachineViews {
 		all = append(all, kit.SideItem{Title: v.Title, Icon: v.Icon, On: func() bool { return a.View.Get().Entry == v.Entry }, Go: func() { a.ShowMachine(host, v.Entry) }})
@@ -129,6 +120,20 @@ func (f *feature) page() {
 				return last
 			}, func(at app.Entry) { f.part(host, at) })
 		})
+	})
+}
+
+// leaves has what's on screen of a machine go to the list of those that are
+// left, once it's removed.
+func (f *feature) leaves(host string) {
+	ui.Watch(func() bool { _, ok := f.hostNamed(host); return ok || host == "" }, func(is, was bool) {
+		if was && !is {
+			f.a.Show(app.View{Kind: app.Machines})
+			if !f.gones[host] {
+				f.a.Hint(host+" isn't one of your machines any more", "It was removed elsewhere.")
+			}
+			delete(f.gones, host)
+		}
 	})
 }
 
@@ -156,9 +161,9 @@ func (f *feature) part(host string, at app.Entry) {
 			show()
 			return
 		}
-		what := "A terminal there opens"
+		what := ""
 		for _, v := range app.MachineViews {
-			if v.Entry == at && at != app.Shells {
+			if v.Entry == at {
 				what = "Its " + strings.ToLower(v.Title) + " show"
 			}
 		}
@@ -170,8 +175,21 @@ func (f *feature) part(host string, at app.Entry) {
 	})
 }
 
-// shells is the terminal on the machine itself.
-func (f *feature) shells(host string) {
+// shellHeader says where the shells on screen are.
+func (f *feature) shellHeader() {
+	host := f.onPage()
+	ui.Icon(icon.SquareTerminal).Style(kit.I16, kit.Muted, s.NoShrink(true), s.Margin(0, 0, 0, 4))
+	ui.Text(called(core.Host{Name: host})).Role(ui.RoleHeading).Style(kit.One, s.Shrink(1), s.MinWidth(48), s.FontSize(14), s.FontWeight(s.Semibold)).TooltipTruncated()
+	ui.Text("Shell").Style(kit.Small, s.NoShrink(true))
+	ui.Spacer()
+}
+
+// shells are the user's on the machine itself. They're a view of their own, and
+// no part of the machine's page: that's its settings.
+func (f *feature) shells() {
+	host := f.onPage()
+	f.follows()
+	f.leaves(host)
 	ui.Column().Style(kit.Fill, s.Padding(12, 16, 16, 16)).Children(func() { f.terms.Page(func() string { return host }) })
 }
 

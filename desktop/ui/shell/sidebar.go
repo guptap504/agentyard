@@ -170,7 +170,10 @@ func (sh *Shell) group(host string) {
 	}
 	menu := kit.Menu(func() []kit.MenuItem { return sh.machineMenu(host) })
 	ui.Column().Role(ui.RoleGroup).Label(orThis(host)).Style(kit.Wide, s.NoShrink(true), s.PaddingBottom(8)).Children(func() {
-		here := func() bool { v := a.View.Get(); return v.Kind == app.Machine && v.Host == host }
+		here := func() bool {
+			v := a.View.Get()
+			return (v.Kind == app.Machine || v.Kind == app.Shell) && v.Host == host
+		}
 		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 0), s.Gap(6), s.Radius(8), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70), s.Hover(s.Background(kit.SidebarAccent)), s.Dynamic(func() s.Attr {
 			if here() {
 				return s.Background(kit.SidebarAccent)
@@ -235,7 +238,7 @@ func (sh *Shell) machineMenu(host string) []kit.MenuItem {
 	}
 	return []kit.MenuItem{add,
 		{Text: "Settings", Run: func() { a.ShowMachine(host, app.Overview) }},
-		{Text: "Shell", Run: func() { a.ShowMachine(host, app.Shells) }},
+		{Text: "Shell", Run: func() { a.ShowShell(host) }},
 	}
 }
 

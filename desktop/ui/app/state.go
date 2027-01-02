@@ -32,6 +32,7 @@ const (
 	Peers     Kind = "peers"
 	Machines  Kind = "machines" // all of them
 	Machine   Kind = "machine"  // one of them, at an Entry
+	Shell     Kind = "shell"    // the user's shells on one of them
 
 	// The app's own settings, with Peers (SettingViews).
 	General    Kind = "general"
@@ -40,7 +41,7 @@ const (
 )
 
 // View is what's on screen: a view, with Kind Agent, whose, and with Kind
-// Machine, which ("" this computer) and where on its page.
+// Machine, which ("" this computer) and where on its page; with Shell, which.
 type View struct {
 	Kind  Kind
 	Agent string
@@ -56,7 +57,6 @@ const (
 	CodingAgents Entry = "coding-agents" // what agents there can be, and the editor of their scripts
 	Connectors   Entry = "connectors"    // the services agents use, and their editor
 	Programs     Entry = "programs"      // what agents there are run with
-	Shells       Entry = "terminal"      // on the machine itself
 )
 
 // Pane is one of an agent's tabs that isn't a window: closing it only hides
@@ -358,6 +358,9 @@ func (a *App) ShowMachine(host string, at Entry) {
 	a.Show(View{Kind: Machine, Host: host, Entry: cmp.Or(at, Overview)})
 }
 
+// ShowShell goes to the user's shells on a machine ("" this computer).
+func (a *App) ShowShell(host string) { a.Show(View{Kind: Shell, Host: host}) }
+
 // leave keeps the view on screen as the one to go back to: moving between
 // one agent's tabs isn't leaving it, nor is moving within the settings or the
 // machines' pages.
@@ -380,9 +383,9 @@ func (a *App) Back() bool {
 	return true
 }
 
-// gone says that v is the page of a machine that was removed.
+// gone says that v is the page or the shells of a machine that was removed.
 func (a *App) gone(v View) bool {
-	return v.Kind == Machine && v.Host != "" && !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == v.Host })
+	return (v.Kind == Machine || v.Kind == Shell) && v.Host != "" && !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == v.Host })
 }
 
 // Target is a place in the app that something outside its window goes to: a

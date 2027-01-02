@@ -1,6 +1,7 @@
 package uitest
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -413,17 +414,31 @@ func TestMachineMenu(t *testing.T) {
 	r := New(t)
 	r.Settle()
 	r.MachineMenu("devbox", "Shell")
-	onPage(r, "devbox", app.Shells)
+	shells := func(host string) {
+		t.Helper()
+		r.Settle()
+		if v := r.App.View.Peek(); v != (app.View{Kind: app.Shell, Host: host}) {
+			t.Errorf("shows %+v", v)
+		}
+		if _, ok := r.AccessByRole(ui.RoleNavigation, "The page of "+cmp.Or(host, "This computer")); ok {
+			t.Error("the settings' list is beside the shells")
+		}
+	}
+	shells("devbox")
+	r.Shots("machine-shell")
 	r.MachineMenu("devbox", "Settings")
 	onPage(r, "devbox", app.Overview)
 	r.MachineMenu("", "Shell")
-	onPage(r, "", app.Shells)
+	shells("")
 	r.MachineMenu("devbox", "Add an agent…")
 	if x := r.App.AddProject.Peek(); x == nil || x.Host != "devbox" {
 		t.Errorf("the form is for %+v", x)
 	}
 	r.Key(0, ui.KeyEscape)
 	r.Settle()
+	r.Go("web") // from the shells of a machine, back to them
+	r.Press(keys.Back)
+	shells("")
 
 	// None can be added where nothing can be asked.
 	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Links[0].Up = false })

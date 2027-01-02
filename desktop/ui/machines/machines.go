@@ -49,8 +49,8 @@ func New(a *app.App) app.Feature {
 	f.add, f.gone, f.terms = newAdding(f), newRemovals(f), machineterm.New(a)
 	return app.Feature{
 		Name:         "machines",
-		Screens:      map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}, app.Machine: {Title: "Machine", Header: f.pageHeader, Body: f.page}},
-		MachinePages: map[app.Entry]func(string){app.Overview: f.overview, app.Programs: f.programs, app.Shells: f.shells},
+		Screens:      map[app.Kind]app.Screen{app.Machines: {Title: "Machines", Header: f.header, Body: f.view}, app.Machine: {Title: "Machine", Header: f.pageHeader, Body: f.page}, app.Shell: {Title: "Shell", Header: f.shellHeader, Body: f.shells}},
+		MachinePages: map[app.Entry]func(string){app.Overview: f.overview, app.Programs: f.programs},
 		Overlay:      func() { f.add.dialog(); f.gone.dialog() },
 		Problems: func() (out []app.Note) {
 			for _, l := range a.Snap.Get().Links {
@@ -85,6 +85,7 @@ func New(a *app.App) app.Feature {
 					out = append(out, app.Command{ID: "machine:" + g.Host + ":" + string(v.Entry), Group: "Machines", Title: called(core.Host{Name: g.Host}) + ": " + v.Title, Words: "machine " + v.Words, Icon: v.Icon,
 						Run: func() { a.ShowMachine(g.Host, v.Entry) }})
 				}
+				out = append(out, app.Command{ID: "machine-shell:" + g.Host, Group: "Machines", Title: called(core.Host{Name: g.Host}) + ": Shell", Words: "terminal command line ssh", Icon: icon.SquareTerminal, Run: func() { a.ShowShell(g.Host) }})
 				if g.Host != "" {
 					out = append(out, app.Command{ID: "machine-remove:" + g.Host, Group: "Machines", Title: "Remove the machine " + g.Host + "…", Words: "delete host", Icon: icon.Trash2, Run: func() { f.remove(ui.Untrack(func() core.Host { return f.at(g.Host) })) }})
 				}

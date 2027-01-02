@@ -1288,3 +1288,22 @@ func TestBrowseOnlyInTheDialersApp(t *testing.T) {
 		t.Errorf("a got the browser of the host it dials: %v", err)
 	}
 }
+
+// Either end may ask the other what an agent may do with an account there,
+// and is told whether it's the user's computer that asks.
+func TestAccount(t *testing.T) {
+	p := newPair(t, nil, nil)
+	p.up(t)
+	for _, x := range []struct {
+		from *Manager
+		to   string
+		want string
+	}{{p.a, "b", "list for x of a, owner true"}, {p.b, "a", "list for x of b, owner false"}} {
+		if a, err := x.from.Account(t.Context(), x.to, connectors.FarCall{Agent: "x", What: connectors.FarList}); err != nil || a.Text != x.want {
+			t.Errorf("%q %v", a.Text, err)
+		}
+	}
+	if _, err := p.a.Account(t.Context(), "c", connectors.FarCall{}); err == nil {
+		t.Error("a machine that isn't")
+	}
+}

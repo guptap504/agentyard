@@ -1703,7 +1703,14 @@ The user: a clearer picture of each machine, a Telegram bot on a server rather t
 - **Signing in to a service on another machine** uses the browser of the computer the user is at. The service sends it back to that computer's `127.0.0.1`, whose daemon passes the answer on. The sign-in's secret half (PKCE) and what comes of it never leave the machine the account is on.
 - **Private repositories over ssh:** the machine gets the branch `published` with its own key, from any git server. Git keeps it in a bare clone under `<home>/repos`: nothing is checked out, and no hook or filter of it can run. Every script is still checked against the list. ssh never asks (`BatchMode`): a server it doesn't know, or a key with a passphrase and no agent, is said in words, with what to do. agentyard sees no key. A GitHub app or a token was the other way: more to set up, and only for GitHub.
 - **The terminal** is a shell of the machine itself, in no agent, with tabs, and goes on when the app closes. It's the user's alone.
-- **Next: accounts that live anywhere.** An agent on any machine uses an account where it is: the call is made there, and the sign-in and the script stay there. Moving one is an action of its own.
+- **Accounts live anywhere.** An agent on any machine uses an account where it is: the call is made there, and the sign-in and the script stay there.
+  - **The user gives access where the account is**, with the same four levels. An agent of another machine is `web@laptop` there. When an agent is gone, the computer that dials both says so, and the next of its name starts at nothing.
+  - **Who asks whom:** a machine asks any it's linked with, whichever of them dialled. Two servers aren't linked with each other, so the computer that dials both passes it on (one step, no further). A machine speaks for its own agents alone, and only the computer that dialled it may name another's.
+  - **Names:** the agent sees `work mail@devbox`, always with the machine, so that a name never comes to mean another account when one is added.
+  - **"Ask me first"** asks on the agent's machine, whose task it is, with the text the account's machine made; that one checks the script, the account and the access again when the yes comes. It takes that machine's word for the yes: a server that's been broken into could use what its agents may use with "ask" without asking. Accepted for now.
+  - **A machine that's away** is named in the list, so an agent doesn't take what's missing for what it hasn't got.
+  - **Moving one** takes the sign-in along, through the computer that asks for it, which neither writes nor shows it. It's on the new machine before it goes from the old. If the sign-in was renewed in between, the move is undone: a service may take a refresh token only once.
+  - **A chat isn't used across machines.** A bot reaches the agents of its own machine and those that one dials. One for all agents stays on the user's computer, with a server as its stand-in, which loses no message either.
 
 ---
 

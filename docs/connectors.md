@@ -1,6 +1,6 @@
 # Writing a connector
 
-A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's made of a plugin: one Lua file, and that's what you write. The user makes connectors of it, one for each login they have there, and names them. Your script doesn't know which one it runs for, so it needs nothing for that. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
+A connector lets agents use a service that isn't on your computer: mail, issues, a calendar, your company's own API. It's made of a plugin: one Lua file, and that's what you write. The user makes connectors of it, one for each login they have there, and names them. Your script doesn't know which one it runs for, nor on which machine the agent is that uses it, so it needs nothing for that: it always runs on the machine that the login is on. agentyard runs it, adds your sign-in to its requests, and gives agents its tools, the same in every coding agent.
 
 Those people share are in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), a folder for each, those of one company in a folder together. Two are good to start from: [slack.lua](https://github.com/guptap504/agentyard-plugins/blob/main/slack/slack.lua) (a key) and [gmail.lua](https://github.com/guptap504/agentyard-plugins/blob/main/google/gmail/gmail.lua) (a sign-in in the browser).
 
@@ -54,7 +54,7 @@ In the app, the script is called a connector, and each login in it an account. *
 
 It's a file, `~/.agentyard/connectors/tracker.lua`. Write it in another editor if you like, or have an agent do it: the page follows the file as it's saved, and so do agents. A file you put there yourself is a connector too: **Add account** lets agents use it.
 
-To give it to somebody else, send them the file: **From a file…**, under **Available**, shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Available**. For your own company or group, publish a repository of your own, such as a fork of that one, which they add under **Available › Repositories…**.
+To give it to somebody else, send them the file: **From a file…**, under **Available**, shows them what it declares before it's added. To give it to everybody, open a pull request in [agentyard-plugins](https://github.com/guptap504/agentyard-plugins), with the file as `tracker/tracker.lua`, or in a folder of several for one company: `google/gmail/gmail.lua`. It's then in everybody's list, under **Available**. For your own company or group, publish a repository of your own, such as a fork of that one, which they add under **Available › Repositories…**. It can be private: give its ssh address (`git@github.com:acme/plugins.git`, on any git server). The machine then gets the branch `published` with its own ssh key, which agentyard never sees.
 
 ## An MCP server instead
 

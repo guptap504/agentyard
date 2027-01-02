@@ -1651,6 +1651,8 @@ In this order: timing on a fake clock, and starts that are interrupted; the codi
 - **A folder that a shell still wrote to** couldn't be deleted. It's renamed first, so that nothing finds it.
 - **Started again while a stop was still ending its start:** it stayed stopped.
 - **A hook in the daemon's first moments:** the agents' sockets were open before the records were read, so it overwrote its agent's, which then counted as stopped; a message sent then got an older one's id. The records are read first now.
+- **An agent's program died and it was started again within a moment:** the app kept "This window's connection ended" over the old window, as it never heard of a stop. It looks for the agent's new session by itself now.
+- **agentyard restarted as the app opened an agent:** the closing daemon answered "context canceled", which the app showed and stayed with. It answers nothing then, so the app knows to ask the next one.
 
 ### Who changes what, and who has gone quiet (from pi-mesh, built 2027-01-02)
 

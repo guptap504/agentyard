@@ -42,9 +42,8 @@ func (b *Bus) Trouble() error {
 	return b.trouble
 }
 
-// Opened counts the times the store was opened. After another one, what a
-// Queue has may differ from what was said of it.
-func (b *Bus) Opened() int {
+// openings counts the times the store was opened.
+func (b *Bus) openings() int {
 	b.sm.Lock()
 	defer b.sm.Unlock()
 	return b.opened

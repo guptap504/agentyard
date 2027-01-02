@@ -41,8 +41,8 @@ func open(t *testing.T, dir string) (*Bus, *logBuf) {
 func put(t *testing.T, q *Queue, from, to int) {
 	t.Helper()
 	for i := from; i <= to; i++ {
-		if _, again, err := q.Put(fmt.Sprint("m", i), "task", map[string]string{"About": "x"}, []byte(strings.Repeat("d", 1000))); err != nil || again {
-			t.Fatalf("put %d: %v %v", i, again, err)
+		if _, err := q.Put("task", map[string]string{"Key": fmt.Sprint("m", i)}, []byte(strings.Repeat("d", 1000))); err != nil {
+			t.Fatalf("put %d: %v", i, err)
 		}
 	}
 }
@@ -64,11 +64,8 @@ func TestQueue(t *testing.T) {
 		t.Fatalf("a new one: %v %v", l, err)
 	}
 	put(t, q, 1, 10)
-	if seq, again, err := q.Put("m3", "task", nil, []byte("other")); err != nil || !again || seq != 3 {
-		t.Errorf("m3 again: %d %v %v", seq, again, err)
-	}
-	if _, _, err := b.Queue("other").Put("m3", "task", nil, []byte("x")); err != nil {
-		t.Errorf("the same id for another host: %v", err)
+	if _, err := b.Queue("other").Put("task", nil, []byte("x")); err != nil {
+		t.Errorf("another host's: %v", err)
 	}
 	if err := q.Drop(4, []uint64{6, 6}); err != nil {
 		t.Fatal(err)
@@ -91,8 +88,8 @@ func testKept(t *testing.T, dir string) {
 	}
 	var ids []string
 	for _, k := range got {
-		ids = append(ids, k.ID)
-		if k.What != "task" || k.Size != 1000 || k.Header["About"] != "x" || time.Since(k.At) > time.Minute {
+		ids = append(ids, k.Header["Key"])
+		if k.What != "task" || k.Size != 1000 || time.Since(k.At) > time.Minute {
 			t.Errorf("%+v", k)
 		}
 	}
@@ -119,7 +116,7 @@ func TestQueueFull(t *testing.T) {
 	big := make([]byte, MaxPayload-4096)
 	n := 0
 	for ; ; n++ {
-		if _, _, err := q.Put(fmt.Sprint(n), "task", nil, big); err != nil {
+		if _, err := q.Put("task", nil, big); err != nil {
 			if !errors.Is(err, ErrFull) {
 				t.Fatal(err)
 			}
@@ -132,13 +129,13 @@ func TestQueueFull(t *testing.T) {
 	if err := b.Trouble(); err != nil {
 		t.Errorf("full isn't trouble: %v", err)
 	}
-	if _, _, err := b.Queue("other").Put("1", "task", nil, big); err != nil {
+	if _, err := b.Queue("other").Put("task", nil, big); err != nil {
 		t.Errorf("another host's: %v", err)
 	}
 	if err := q.Drop(3, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := q.Put("more", "task", nil, big); err != nil {
+	if _, err := q.Put("task", nil, big); err != nil {
 		t.Errorf("with room again: %v", err)
 	}
 }
@@ -219,7 +216,7 @@ func TestStoreCantBeWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, l := open(t, dir)
-	_, _, err := b.Queue("box").Put("1", "task", nil, nil)
+	_, err := b.Queue("box").Put("task", nil, nil)
 	if err == nil || !strings.Contains(err.Error(), "can't be kept") || !strings.Contains(err.Error(), dir) {
 		t.Errorf("put: %v", err)
 	}
@@ -241,14 +238,14 @@ func TestWriteFails(t *testing.T) {
 	b, _ := open(t, filepath.Join(t.TempDir(), "bus"))
 	q := b.Queue("box")
 	put(t, q, 1, 3)
-	n := b.Opened()
+	n := b.openings()
 	logger{b}.Errorf("Filestore [%s] Critical write error: write /x/1.blk: no space left on device", "out-box")
-	if b.Opened() == n {
-		if _, _, err := q.Put("4", "task", nil, nil); err == nil || !strings.Contains(err.Error(), "no space left on device") {
+	if b.openings() == n {
+		if _, err := q.Put("task", nil, nil); err == nil || !strings.Contains(err.Error(), "no space left on device") {
 			t.Errorf("put: %v", err)
 		}
 	}
-	waitFor(t, "the store", func() bool { return b.Opened() > n })
+	waitFor(t, "the store", func() bool { return b.openings() > n })
 	put(t, q, 5, 6)
 	if l, err := q.List(); err != nil || len(l) != 5 {
 		t.Errorf("%d kept, %v", len(l), err)
@@ -277,7 +274,7 @@ func TestDiskFull(t *testing.T) {
 	kept := 0
 	for ; err == nil; kept++ {
 		start := time.Now()
-		if _, _, err = q.Put(fmt.Sprint(kept), "task", nil, make([]byte, 100_000)); err != nil && time.Since(start) > time.Second {
+		if _, err = q.Put("task", nil, make([]byte, 100_000)); err != nil && time.Since(start) > time.Second {
 			t.Errorf("told after %s", time.Since(start))
 		}
 	}
@@ -291,7 +288,7 @@ func TestDiskFull(t *testing.T) {
 	fill.Close()
 	b.Close()
 	b, l := open(t, dir) // the daemon starts on the full disk
-	if _, _, err := b.Queue("box").Put("more", "task", nil, make([]byte, 100_000)); err == nil || !strings.Contains(err.Error(), "no space left") {
+	if _, err := b.Queue("box").Put("task", nil, make([]byte, 100_000)); err == nil || !strings.Contains(err.Error(), "no space left") {
 		t.Errorf("put on a full disk: %v", err)
 	}
 	waitFor(t, "what it says", func() bool { return strings.Contains(l.String(), "no space left") })

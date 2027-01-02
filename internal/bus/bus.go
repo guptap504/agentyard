@@ -130,7 +130,8 @@ func (d dialed) Write(p []byte) (int, error) {
 }
 
 func clientOptions(id, ticket string) []nats.Option {
-	return []nats.Option{nats.Name(id), nats.Token(ticket), nats.CustomInboxPrefix(Inbox(id)), nats.PingInterval(-1), nats.Timeout(20 * time.Second), nats.IgnoreDiscoveredServers()}
+	return []nats.Option{nats.Name(id), nats.Token(ticket), nats.CustomInboxPrefix(Inbox(id)), nats.PingInterval(-1), nats.Timeout(20 * time.Second), nats.IgnoreDiscoveredServers(),
+		nats.ErrorHandler(func(*nats.Conn, *nats.Subscription, error) {})} // else it prints them
 }
 
 // guest is another host's connection.

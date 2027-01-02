@@ -24,7 +24,7 @@ const ExitNoDaemon = 3
 // local daemon's link socket. A dropped link ends only the pump, never a
 // task.
 //
-// It writes a leading newline first, so a login-shell banner with no
+// It writes a leading newline first, so a login shell's banner with no
 // newline of its own can't run into the first message. With no daemon it
 // prints one link_error line and returns ExitNoDaemon; autostart, if set,
 // is tried first (and the socket waited for).
@@ -48,7 +48,7 @@ func Stdio(ctx context.Context, dir string, in io.Reader, out io.Writer, autosta
 		}
 	}
 	if err != nil {
-		n, _ := wire.NewNotification(MethodLinkError, LinkErrorParams{Message: "no agentyard daemon on this host (" + err.Error() + ")"})
+		n, _ := wire.NewNotification(methodLinkError, LinkErrorParams{Message: "no agentyard daemon on this host (" + err.Error() + ")"})
 		_ = wire.NewWriter(out).Send(n)
 		return ExitNoDaemon
 	}

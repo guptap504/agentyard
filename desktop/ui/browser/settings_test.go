@@ -13,7 +13,7 @@ func TestVersionsInSettings(t *testing.T) {
 	r := uitest.New(t)
 	r.App.Show(app.View{Kind: app.General})
 	r.Settle()
-	r.Has("browser", "ad blocker", "not installed")
+	r.Has("browser", "ad blocker")
 	r.Hasnt("gVisor", "devcontainer CLI")
 	r.ScrollTo("Install ad blocker on " + forms.Here())
 	r.Shots("settings-browser")

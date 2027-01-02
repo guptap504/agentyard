@@ -530,7 +530,7 @@ func TestInstallAhead(t *testing.T) {
 	absent := versions.Status{Harness: "gvisor", Label: "gVisor"}
 	here := func() []versions.Status { return r.App.Snap.Peek().Versions }
 	r.Machine("", app.Programs)
-	r.Has("Not used here", "not installed", "installed", "devcontainer CLI")
+	r.Has("Not used here", "Install "+absent.Label+" on "+forms.Here(), "installed", "devcontainer CLI")
 	r.Hasnt("browser", "ad blocker")
 	r.Shots("machines-available")
 	if r.Tester.Click("Install devcontainer CLI on "+forms.Here()) == nil || r.Tester.Click("Remove "+absent.Label+" from "+forms.Here()) == nil || r.Tester.Click("Remove smolvm from "+forms.Here()) == nil {
@@ -541,7 +541,7 @@ func TestInstallAhead(t *testing.T) {
 	r.Daemon.Fail("InstallVersion", errors.New("the network is away"))
 	r.Click("Install " + absent.Label + " on " + forms.Here())
 	r.Called("InstallVersion " + absent.Harness)
-	r.Has("the network is away", "not installed")
+	r.Has("the network is away", "Install "+absent.Label+" on "+forms.Here())
 	r.Shots("machines-available-failed")
 	r.Daemon.Fail("InstallVersion", nil)
 	r.Click(absent.Label + "'s version on " + forms.Here())
@@ -560,9 +560,7 @@ func TestInstallAhead(t *testing.T) {
 	}
 	r.Has("downloading it: 12.0 MB of 80.0 MB")
 	r.Shots("machines-available-installing")
-	if !r.Off("Install " + absent.Label + " on " + forms.Here()) {
-		t.Error("the button pressed isn't busy")
-	}
+	r.Hasnt("Install " + absent.Label + " on " + forms.Here()) // how far it is stands there
 	release()
 	r.Settle()
 	r.Called("InstallVersion " + absent.Harness + " 20261201.0")

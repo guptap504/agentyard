@@ -134,12 +134,11 @@ func Line(all []versions.Status, busy bool) (text string, bad bool) {
 	return kit.Plural(len(all), "program") + ", up to date", false
 }
 
-// How they are, and what can be done with them, have columns of their own where
-// there's room for it. Else the one stands under the name, and the other under
-// the version.
+// How they are has a column of its own where there's room for it, and else
+// stands under the name.
 const stateFrom = 620
 
-var columns = []kit.Column{{Title: "Program"}, {Title: "In use", Width: 110, From: 480}, {Title: "State", From: stateFrom}, {Title: "Version", Width: 220}, {Width: 148, From: stateFrom}}
+var columns = []kit.Column{{Title: "Program"}, {Title: "In use", Width: 110, From: 480}, {Title: "State", From: stateFrom}, {Title: "Version", Width: 230}}
 
 func (f *list) table() {
 	key := func(v versions.Status) string {
@@ -161,28 +160,15 @@ func (f *list) table() {
 
 var line = s.Of(s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border))
 
-// row is one of them: how it is, the menu of its versions, and what can be
-// done with it.
+// row is one of them: how it is, with what can be done about that, and the menu
+// of its versions.
 func (f *list) row(v versions.Status, used bool, size ui.Reader[ui.Size]) {
 	job := f.jobs.get(v)
-	install := !used && (v.State == versions.Absent || v.Removable)
-	buttons := func() {
-		if install || v.Removable {
-			ui.Row().Style(kit.Row, s.Gap(6)).Children(func() {
-				if install {
-					f.install(v, job)
-				}
-				if v.Removable {
-					job.remove(v)
-				}
-			})
-		}
-	}
 	cells := []func(){
 		func() {
 			ui.Column().Style(kit.Wide, s.Gap(2)).Children(func() {
 				ui.Text(v.Label).Style(s.FontWeight(s.Medium))
-				ui.Show(func() bool { return size.Get().Width < stateFrom }, func() { f.status(v, used, job) })
+				ui.Show(func() bool { return size.Get().Width < stateFrom }, func() { f.state(v, used, job) })
 			})
 		},
 		func() {
@@ -192,7 +178,7 @@ func (f *list) row(v versions.Status, used bool, size ui.Reader[ui.Size]) {
 				ui.Text("no").Style(kit.Muted)
 			}
 		},
-		func() { f.status(v, used, job) },
+		func() { f.state(v, used, job) },
 		func() {
 			if used && len(v.Choices) == 0 { // an agentyard that can't keep one
 				return
@@ -203,10 +189,8 @@ func (f *list) row(v versions.Status, used bool, size ui.Reader[ui.Size]) {
 				} else {
 					f.pick(v, job)
 				}
-				ui.Show(func() bool { return size.Get().Width < stateFrom }, buttons)
 			})
 		},
-		buttons,
 	}
 	ui.Column().Role(ui.RoleRow).Label(v.Label).Style(kit.Wide, line, s.Gap(6), s.Padding(10, 16)).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Gap(12)).Children(func() {
@@ -225,7 +209,26 @@ func or(a, b string) string {
 	return b
 }
 
-// status is how it is.
+// state is how it is, and the buttons for that. One that isn't there has the
+// button that installs it instead.
+func (f *list) state(v versions.Status, used bool, job *install) {
+	if !used && v.State == versions.Absent {
+		ui.Show(job.call.Busy.Get, func() { f.status(v, used, job) }, func() { f.install(v, job) })
+		return
+	}
+	ui.Row().Style(kit.Row, s.MinWidth(0), s.Gap(4)).Children(func() {
+		f.status(v, used, job)
+		if !v.Removable {
+			return
+		}
+		if !used {
+			kit.IconButton(kit.XS, icon.ArrowDown, "Keep "+v.Label+" ready on "+where(f.host)+": up to date though no agent uses it", "", func() { job.install(v, job.pick.Peek(), nil) }).Disabled(job.call.Busy)
+		}
+		job.remove(v)
+	})
+}
+
+// status says how it is.
 func (f *list) status(v versions.Status, used bool, job *install) {
 	ui.Dynamic(func() {
 		text, refused := job.text(v), used && v.State == versions.Refused
@@ -263,12 +266,8 @@ func (f *list) pick(v versions.Status, job *install) {
 }
 
 func (f *list) install(v versions.Status, job *install) {
-	do, tip := "Install", "Downloads and checks it now, so it's here when it's first needed, and keeps it up to date."
-	if v.Removable {
-		do, tip = "Keep ready", "Keeps it up to date though no agent uses it, so the next one starts sooner."
-	}
-	kit.Tip(kit.BusyButton(kit.Outline, kit.SM, icon.ArrowDown, do, job.call.Busy, func() { job.install(v, job.pick.Peek(), nil) }).
-		Label(do+" "+v.Label+" on "+where(f.host)), tip, "")
+	kit.Tip(kit.Button(kit.Outline, kit.XS, icon.ArrowDown, "Install", func() { job.install(v, job.pick.Peek(), nil) }).
+		Label("Install "+v.Label+" on "+where(f.host)), "Downloads and checks it now, so it's here when it's first needed, and keeps it up to date.", "")
 }
 
 // installs are the installs and removals asked for here, kept while the
@@ -324,7 +323,7 @@ func (j *install) install(v versions.Status, version string, failed func()) {
 
 // remove is the button that takes v off the machine.
 func (j *install) remove(v versions.Status) {
-	kit.IconButton(kit.SM, icon.Trash2, "Remove "+v.Label+" from "+where(j.in.host), "", func() {
+	kit.IconButton(kit.XS, icon.Trash2, "Remove "+v.Label+" from "+where(j.in.host), "", func() {
 		j.line.Set("removing")
 		j.call.Run(func() error { return j.in.f.a.Core.RemoveVersion(j.in.host, v.Harness) }, j.in.m.Reload)
 	}).Disabled(j.call.Busy)

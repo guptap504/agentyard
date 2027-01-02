@@ -23,6 +23,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/gitguard"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/macperm"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -489,6 +490,9 @@ type MachineInfo struct {
 	// Logins say, for every harness whose host login agents reuse,
 	// whether the machine has one (nil from a daemon without them).
 	Logins []HarnessLogin `json:"logins,omitempty"`
+	// Harnesses are the coding agents that the machine has (nil from a daemon
+	// that went by the list of the computer that asks).
+	Harnesses []harness.Offer `json:"harnesses,omitempty"`
 	// MacPerms is macOS's Screen Recording and Accessibility for agents
 	// without isolation, asked for with MachineParams.MacPerms.
 	MacPerms *macperm.Status `json:"mac_perms,omitempty"`

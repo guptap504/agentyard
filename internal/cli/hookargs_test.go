@@ -97,7 +97,7 @@ func TestAgySpecAndList(t *testing.T) {
 func TestAgyOfferedEverywhere(t *testing.T) {
 	for _, iso := range []string{"none", "devcontainer", "gvisor", "vm"} {
 		var m ui.Machine
-		harnessesOf(&m, []ui.Sandbox{{ID: iso, Available: true}})
+		harnessesOf(&m, []ui.Sandbox{{ID: iso, Available: true}}, harness.Offers("linux"))
 		for _, c := range m.Harnesses {
 			if c.ID == "agy" && (!c.Available || c.Why != "" || strings.Contains(c.Detail, "microVM")) {
 				t.Errorf("%s: %+v", iso, c)

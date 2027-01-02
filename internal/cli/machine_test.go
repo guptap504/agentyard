@@ -3,9 +3,12 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/setup"
 	"github.com/guptap504/agentyard/internal/ui"
 )
@@ -131,5 +134,45 @@ func TestMachineSaysHowEachHarnessAsks(t *testing.T) {
 		if strings.Contains(none, h.Label) {
 			t.Errorf("the No isolation card names %s: %q", h.Label, none)
 		}
+	}
+}
+
+// Another machine offers what it has, whatever this computer has: one that's
+// only there by the names and abilities it gives, and its logins. An older one
+// that doesn't say goes by this computer's.
+func TestItsOwnHarnesses(t *testing.T) {
+	names := harness.Names()
+	apart := "its folder is shared"
+	m := remoteMachineOf("box", "mac", "linux", "amd64", setup.Manifest{Sandbox: setup.SandboxNone}, false, true, true, &control.SpaceInfo{ID: "k3f9x2"})
+	m.Logins = append(m.Logins, ui.Login{Harness: names[1], Known: true}, ui.Login{Harness: "quill", Known: true})
+	old := m
+	old.Logins = slices.Clone(m.Logins)
+
+	itsOwn(&m, control.MachineInfo{OS: "linux", Harnesses: []harness.Offer{
+		{Name: names[1], Label: "Second", Isolations: []string{"vm"}},
+		{Name: "quill", Label: "Quill", Detail: "a small one", Isolations: []string{"none"}, Asks: "never", SharedLogin: "no", Apart: &apart}}})
+	if len(m.Harnesses) != 2 || m.Harnesses[0].Label != "Second" || m.Harnesses[0].Available || m.Harnesses[1].Label != "Quill" || !m.Harnesses[1].Available {
+		t.Errorf("its coding agents: %+v", m.Harnesses)
+	}
+	if !slices.Equal(m.Runs["quill"], []string{"none"}) || m.Asks["quill"] != "never" || m.SharedLogin["quill"] != apart {
+		t.Errorf("what it says of its own: %v %q %q", m.Runs["quill"], m.Asks["quill"], m.SharedLogin["quill"])
+	}
+	if !slices.Equal(m.Runs[names[1]], []string{"vm"}) {
+		t.Errorf("its own word goes first: %v", m.Runs[names[1]])
+	}
+	if len(m.Runs[names[2]]) < 2 { // this computer's, which it gets with the first agent that is one
+		t.Errorf("one from here: %v", m.Runs[names[2]])
+	}
+	var logins []string
+	for _, l := range m.Logins {
+		logins = append(logins, l.Harness)
+	}
+	if !slices.Equal(logins, []string{names[1], "quill"}) {
+		t.Errorf("logins of %v", logins)
+	}
+
+	itsOwn(&old, control.MachineInfo{OS: "linux"})
+	if len(old.Harnesses) != len(names) || len(old.Logins) != 3 {
+		t.Errorf("an older one: %+v, %+v", old.Harnesses, old.Logins)
 	}
 }

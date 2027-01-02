@@ -965,10 +965,10 @@ func (d *Daemon) Machine(ctx context.Context, p control.MachineParams) (control.
 		if err := d.control(ctx, p.Host, "machine", control.MachineParams{SSH: p.SSH, SSHHosts: p.SSHHosts}, &mi); err != nil {
 			return mi, err
 		}
-		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx)
+		mi.ForwardLogin, mi.Forwardable = h.ForwardLogin, d.hostLogins(ctx, mi.Harnesses...)
 		return mi, nil
 	}
-	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus(), Available: d.available(),
+	mi := control.MachineInfo{OS: runtime.GOOS, Arch: runtime.GOARCH, AnyLogin: true, Versions: d.HarnessStatus(), Available: d.available(), Harnesses: harness.Offers(runtime.GOOS),
 		Isolation: new(d.Broker.Mesh().Defaults.Isolation.V)}
 	if p.MacPerms && runtime.GOOS == "darwin" {
 		st := d.macPerms(ctx)

@@ -24,38 +24,44 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// harnessesOf fills in what m offers of the harnesses: each one, which
+// harnessesOf fills in what m offers of the harnesses it has: each one, which
 // runs here if one of its isolations is available (with nil sandboxes,
 // as a form's fallback before a machine answers: each, as itself), its
-// models (none in a fallback), and what the forms look up about it.
-func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
+// models (none in a fallback), and what the forms look up about it. That's
+// also there for more, which it can get.
+func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox, have []harness.Offer, more ...harness.Offer) {
 	fallback := sandboxes == nil
 	m.DefaultHarness, m.Runs, m.SandboxLogin, m.Asks = harness.DefaultName(), map[string][]string{}, map[string]bool{}, map[string]string{}
-	m.SharedLogin = map[string]string{}
+	m.SharedLogin, m.Harnesses = map[string]string{}, nil
 	m.ProjectSettings = harness.Default().UI().ProjectSettings
-	for _, a := range harness.All() {
-		in := a.Info()
-		m.Runs[in.Name], m.SandboxLogin[in.Name] = in.Isolations, a.UI().SandboxLogin
-		if harness.Runs(a, harness.IsolationNone) {
-			m.Asks[in.Name] = a.Status().Text.Asks
-			if h := a.Auth().Host; h != nil && h.InAgent != nil {
-				if why := h.InAgent(harness.IsolationNone, runtime.GOOS).Why; why != "" {
-					m.SharedLogin[in.Name] = why
-				}
-			}
+	for _, o := range slices.Concat(more, have) { // what it says of its own goes first
+		m.Runs[o.Name], m.SandboxLogin[o.Name] = o.Isolations, o.SandboxLogin
+		delete(m.Asks, o.Name)
+		delete(m.SharedLogin, o.Name)
+		if slices.Contains(o.Isolations, harness.IsolationNone) {
+			m.Asks[o.Name] = o.Asks
 		}
-		c := ui.Choice{ID: in.Name, Label: in.Label, Detail: in.Detail, Available: fallback}
+		why := o.SharedLogin
+		if m.Space != "" && o.Apart != nil { // a login made in an agent's window there
+			why = *o.Apart
+		}
+		if why != "" {
+			m.SharedLogin[o.Name] = why
+		}
+	}
+	for _, o := range have {
+		c := ui.Choice{ID: o.Name, Label: o.Title(), Detail: o.Detail, Available: fallback}
 		if fallback {
 			m.Harnesses = append(m.Harnesses, c)
 			continue
 		}
-		if w := a.UI().Sandboxed; w != "" {
-			c.Detail += "; " + w
+		if o.Sandboxed != "" {
+			c.Detail += "; " + o.Sandboxed
 		}
 		for _, sb := range sandboxes {
-			c.Available = c.Available || sb.Available && slices.Contains(in.Isolations, sb.ID)
+			c.Available = c.Available || sb.Available && slices.Contains(o.Isolations, sb.ID)
 		}
-		if !c.Available && slices.Equal(in.Isolations, []string{harness.IsolationVM}) {
+		if !c.Available && slices.Equal(o.Isolations, []string{harness.IsolationVM}) {
 			c.Why = "runs only in a microVM so far"
 		}
 		m.Harnesses = append(m.Harnesses, c)
@@ -66,7 +72,7 @@ func harnessesOf(m *ui.Machine, sandboxes []ui.Sandbox) {
 // say: no sandboxes or logins, and every harness.
 func FallbackMachine() ui.Machine {
 	var m ui.Machine
-	harnessesOf(&m, nil)
+	harnessesOf(&m, nil, harness.Offers(runtime.GOOS))
 	return m
 }
 
@@ -340,8 +346,21 @@ func (b *uiBackend) remoteMachine(ctx context.Context, host string) (ui.Machine,
 	for i := range m.Logins {
 		standIn(&m.Logins[i], host, m.ForwardFrom, mi)
 	}
-	m.Logins = offered(m.Logins)
+	itsOwn(&m, mi)
 	return m, nil
+}
+
+// itsOwn has m, another machine, offer the coding agents that it says it has,
+// not this computer's.
+func itsOwn(m *ui.Machine, mi control.MachineInfo) {
+	if mi.Harnesses == nil { // an older one, which went by this computer's
+		m.Logins = offered(m.Logins)
+		return
+	}
+	harnessesOf(m, m.Sandboxes, mi.Harnesses, harness.Offers(mi.OS)...)
+	m.Logins = slices.DeleteFunc(m.Logins, func(l ui.Login) bool {
+		return !slices.ContainsFunc(mi.Harnesses, func(o harness.Offer) bool { return o.Name == l.Harness })
+	})
 }
 
 // selfCanForward: this machine has a login of the default harness to
@@ -401,15 +420,8 @@ func remoteMachineOf(host, self, goos, arch string, man setup.Manifest, hasLogin
 	m := machineOf(goos, arch, man, l, host+" hasn't been set up yet (Update it in Machines, or agentyard host add "+host+")")
 	m.Host, m.Forwards, m.ForwardFrom = host, forwarding, self
 	if space != nil {
-		for _, a := range harness.All() { // a login made in an agent's window there
-			if h := a.Auth().Host; h != nil && h.InApart != nil {
-				delete(m.SharedLogin, a.Info().Name)
-				if why := h.InApart(goos).Why; why != "" {
-					m.SharedLogin[a.Info().Name] = why
-				}
-			}
-		}
 		m.Space, m.Owner = "~/"+config.SpaceName(space.ID), space.Owner
+		harnessesOf(&m, m.Sandboxes, harness.Offers(goos))
 		for _, o := range space.Others {
 			if !o.Leaving && config.ValidID(o.ID) {
 				m.Others = append(m.Others, ui.OtherSpace{ID: o.ID, Names: cleanNames(o.Names), Used: o.Used, Linked: o.Linked})
@@ -463,7 +475,7 @@ func machineOf(goos, arch string, man setup.Manifest, login ui.Login, unset stri
 	}
 	m.Best = m.Default
 	m.Logins = []ui.Login{login}
-	harnessesOf(&m, m.Sandboxes)
+	harnessesOf(&m, m.Sandboxes, harness.Offers(goos))
 	return m
 }
 

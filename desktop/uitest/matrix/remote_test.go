@@ -629,12 +629,12 @@ func (f *far) raw() ([]string, error) {
 }
 
 func (f *far) project(dir, name string) error {
-	_, err := f.run(`mkdir -p `+quote(dir+"/src")+` && cd `+quote(dir)+` && echo "# `+name+`" > README.md && printf 'one\ntwo\n' > src/main.txt && echo ignored > .gitignore && echo kept > ignored && git init -q && git add . && git commit -q -m first`, "")
+	_, err := f.run(`mkdir -p `+quote(dir+"/src")+` && cd `+quote(dir)+` && echo "# `+name+`" > README.md && printf 'one\ntwo\n' > src/main.txt && echo ignored > .gitignore && echo kept > ignored && if command -v git >/dev/null; then git init -q && git add . && git commit -q -m first; fi`, "")
 	return err
 }
 
 func (f *far) contents(dir string) map[string]string {
-	out, err := f.run(`cd `+quote(dir)+` && find . -name .git -prune -o -type f -exec cksum {} + | sort; git status --porcelain; git rev-parse HEAD; git config --local --list`, "")
+	out, err := f.run(`cd `+quote(dir)+` && find . -name .git -prune -o -type f -exec cksum {} + | sort; if command -v git >/dev/null; then git status --porcelain; git rev-parse HEAD; git config --local --list; fi`, "")
 	return map[string]string{"the project there": out + fmt.Sprint(err)}
 }
 
@@ -695,7 +695,7 @@ func (f *far) read(at string) string {
 func (f *far) noRefresh() error {
 	const keys = `sk-ant-[a-z]+[0-9]+-[A-Za-z0-9_-]{24,}|sk-(proj-|or-v1-)?[A-Za-z0-9]{32,}|gh[opsu]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{40,}|ya29\.[A-Za-z0-9_-]{30,}|1//0[A-Za-z0-9_-]{30,}|AIza[A-Za-z0-9_-]{35}`
 	out, err := f.run(`cd ~ && { grep -rIlF FAKE-never-sent . --exclude-dir=node_modules 2>/dev/null | sed 's/^/the refresh token in /'
-grep -rIoE '`+keys+`' . --exclude-dir=node_modules 2>/dev/null | grep -v 'FAKE\|XXXX\|xxxx\|smph[0-9a-f]\{24\}' | sed 's/:[^:]*$//' | sort -u | sed 's/^/a key that is not the test'"'"'s in /'
+grep -rIoE '`+keys+`' . --exclude-dir=node_modules 2>/dev/null | grep -v 'FAKE\|made-up\|XXXX\|xxxx\|smph[0-9a-f]\{24\}' | sed 's/:[^:]*$//' | sort -u | sed 's/^/a key that is not the test'"'"'s in /'
 grep -q '`+slice+`' /proc/self/cgroup 2>/dev/null && for d in /proc/[0-9]*; do
 	grep -q '`+slice+`' $d/cgroup 2>/dev/null || continue
 	tr '\0' '\n' < $d/environ 2>/dev/null | grep -E 'FAKE-never-sent|`+keys+`' | grep -v 'FAKEmatrix\|smph[0-9a-f]\{24\}' | sed "s/=.*/ of process ${d#\/proc\/}/;s/^/a key in /"

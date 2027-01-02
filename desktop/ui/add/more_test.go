@@ -1,6 +1,7 @@
 package add_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,5 +77,27 @@ func TestNoDefault(t *testing.T) {
 	r.Has(all[1].Info().Label)
 	if got := strings.Join(r.Texts(), "\n"); strings.Contains(got, ", unless the project or your defaults say otherwise") || strings.Contains(got, all[0].Info().Label) {
 		t.Errorf("%q", got)
+	}
+}
+
+// On another machine the form offers that machine's coding agents, one that
+// this computer hasn't got included, and then this computer's.
+func TestAnotherMachinesCodingAgents(t *testing.T) {
+	all := harness.All()
+	m := coretest.Sample()
+	x := m.Machines["devbox"]
+	x.Harnesses = []ui.Choice{{ID: "quill", Label: "Quill", Detail: "a small one", Available: true}}
+	x.Logins = []ui.Login{{Harness: "quill", Here: true, Known: true}}
+	m.Machines["devbox"] = x
+	r := uitest.New(t, uitest.Options{Mesh: m})
+	r.App.AddProject.Set(&app.AddProject{Host: "devbox"})
+	r.Settle()
+	r.Until("the one signed in to there is chosen", func() bool { return r.HasText("Quill") })
+	pick(r)
+	r.Has("a small one")
+	r.Has(all[0].Info().Label)
+	r.Has(all[1].Info().Label)
+	if slices.Contains(r.Texts(), all[0].Info().Name+", unless the project or your defaults say otherwise") {
+		t.Error("the default by its short name")
 	}
 }

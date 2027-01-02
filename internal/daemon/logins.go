@@ -42,15 +42,21 @@ func (s seenLogin) old(now time.Time) bool {
 // hostLogins says, for every harness whose host login agents reuse,
 // whether this machine has one: what the start would reuse, never a
 // secret. A harness that keeps a login per provider lists the
-// ones it has.
-func (d *Daemon) hostLogins(ctx context.Context) []control.HarnessLogin {
+// ones it has. more are others to say it for: those that another machine has
+// and this one doesn't, whose agents there may use a login of here.
+func (d *Daemon) hostLogins(ctx context.Context, more ...harness.Offer) []control.HarnessLogin {
 	d.hostLogin.mu.Lock()
 	defer d.hostLogin.mu.Unlock()
 	if d.hostLogin.seen == nil {
 		d.hostLogin.seen = map[string]seenLogin{}
 	}
-	out := []control.HarnessLogin{}
-	for _, a := range harness.All() {
+	out, all := []control.HarnessLogin{}, harness.All()
+	for _, o := range more {
+		if a, ok := harness.Get(o.Name); ok && harness.Shelved(o.Name) {
+			all = append(all, a)
+		}
+	}
+	for _, a := range all {
 		h, src := a.Auth().Host, d.ownLogin(a.Info().Name)
 		if h == nil || src == nil {
 			continue

@@ -10,7 +10,6 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // IsolationIcon is an isolation level's icon.
@@ -562,7 +561,7 @@ func (f *Form) harness() {
 		// Agents that say nothing are agentyard's default. Where the user
 		// doesn't have that, a new one says what it is.
 		ui.Watch(func() string {
-			if f.agent.Get() != "" || f.main != nil || !f.Machine.Loaded() || !harness.Shelved(f.Machine.Get().DefaultHarness) {
+			if f.agent.Get() != "" || f.main != nil || !f.Machine.Loaded() || hasDefault(f.Machine.Get()) {
 				return ""
 			}
 			return SignedIn(f.Machine.Get())
@@ -580,7 +579,7 @@ func (f *Form) harness() {
 			out := []kit.Option{{Label: "Default", Detail: HarnessName(m, "") + ", unless " + says + " otherwise", Icon: icon.Sparkles}}
 			if f.main != nil {
 				out[0].Label, out[0].Detail = "The same as "+f.main.Address, HarnessName(m, f.main.Harness)
-			} else if harness.Shelved(m.DefaultHarness) && f.Harness.Get() != "" {
+			} else if noDefault(m) && f.Harness.Get() != "" {
 				out = nil
 			}
 			for _, h := range m.Harnesses {

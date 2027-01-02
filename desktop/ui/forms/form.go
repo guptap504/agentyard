@@ -15,7 +15,6 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/detect"
-	"github.com/guptap504/agentyard/internal/harness"
 )
 
 // The tabs of a form.
@@ -174,8 +173,8 @@ func (f *Form) Suggest(harness string) {
 // at before the machine's own order: the ones its other agents run.
 func SignedIn(m core.Machine, first ...string) string {
 	usable := func(h string) bool { l := LoginOf(m, h); return l != nil && (l.Here || l.Forwarding) }
-	gone := harness.Shelved(m.DefaultHarness) // the user doesn't have it
-	if l := LoginOf(m, ""); !gone && (l == nil || !l.Known || usable("")) {
+	gone := noDefault(m)
+	if l := LoginOf(m, ""); hasDefault(m) && (l == nil || !l.Known || usable("")) {
 		return ""
 	}
 	for _, c := range m.Harnesses {

@@ -354,6 +354,9 @@ func TestOwnLoginBeforeForwarded(t *testing.T) {
 	if mi, err = l.a.d.Machine(l.ctx, control.MachineParams{Host: "b"}); err != nil || !mi.AnyLogin || !mi.ForwardLogin || len(mi.Forwardable) == 0 {
 		t.Errorf("a's view of b: %+v %v", mi, err)
 	}
+	if len(mi.Harnesses) != len(harness.Names()) || mi.Harnesses[0].Label == "" || len(mi.Harnesses[0].Isolations) == 0 {
+		t.Errorf("b's coding agents: %+v", mi.Harnesses)
+	}
 }
 
 // The refresh loop there renews one that ends, by itself, and says what's

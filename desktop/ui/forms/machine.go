@@ -153,7 +153,18 @@ func HarnessName(m core.Machine, harness string) string {
 			return c.Label
 		}
 	}
-	return h
+	return app.HarnessName(h)
+}
+
+// noDefault says that agentyard's default can't be had on the machine: it
+// isn't there, and this computer doesn't have it to bring along.
+func noDefault(m core.Machine) bool {
+	return !hasDefault(m) && (m.Host == "" || !slices.ContainsFunc(core.HarnessChoices(), func(c core.Choice) bool { return c.ID == m.DefaultHarness }))
+}
+
+// hasDefault says that agentyard's default is on the machine.
+func hasDefault(m core.Machine) bool {
+	return slices.ContainsFunc(m.Harnesses, func(c core.Choice) bool { return c.ID == m.DefaultHarness })
 }
 
 // LoginOf is a harness's login on the machine, nil when agentyard doesn't

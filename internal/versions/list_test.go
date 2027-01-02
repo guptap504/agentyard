@@ -256,18 +256,19 @@ func TestTake(t *testing.T) {
 		is("newest")
 
 		// The user's own script goes along, and the shared one comes back.
+		// (On there: the scripts of one process are where its last Manager's are.)
 		mine := map[string][]byte{s.name + ".lua": []byte(strings.Replace(plugin(s.name, "1", "1.0.0", "", ""), "a coding agent", "my own", 1))}
-		if err := s.m.Write(s.name, mine); err != nil {
+		if err := there.Write(s.name, mine); err != nil {
 			t.Fatal(err)
 		}
-		if c, err = s.m.Choice(s.name); err != nil || len(c.Files) != 1 {
+		if c, err = there.Choice(s.name); err != nil || len(c.Files) != 1 {
 			t.Fatalf("%+v %v", c, err)
 		}
 		for _, x := range []Choice{{Name: s.name}, c, {Name: s.name}} {
-			if err := s.m.Take(t.Context(), x); err != nil {
+			if err := there.Take(t.Context(), x); err != nil {
 				t.Fatal(err)
 			}
-			if got, err := s.m.Choice(s.name); err != nil || len(got.Files) != len(x.Files) {
+			if got, err := there.Choice(s.name); err != nil || len(got.Files) != len(x.Files) {
 				t.Errorf("%+v %v", got, err)
 			}
 		}

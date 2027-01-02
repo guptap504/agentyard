@@ -45,13 +45,23 @@ func (n *node) set(h ...config.Host) { n.mu.Lock(); n.hosts = h; n.mu.Unlock() }
 
 func newNode(t *testing.T, name string, h *home, dial DialFunc, hosts ...config.Host) *node {
 	t.Helper()
+	return newNodeWith(t, name, h, dial, nil, hosts...)
+}
+
+// newNodeWith is newNode with its options changed by set.
+func newNodeWith(t *testing.T, name string, h *home, dial DialFunc, set func(*Options), hosts ...config.Host) *node {
+	t.Helper()
 	n := &node{l: newFakeLocal(name), b: newBus(t, h.dir), hosts: hosts}
 	st, err := OpenStore(h.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.Manager, err = New(quick(Options{Self: func() string { return name }, Store: st, Bus: n.b, Local: n.l, Dial: dial,
-		Hosts: func() []config.Host { n.mu.Lock(); defer n.mu.Unlock(); return slices.Clone(n.hosts) }}))
+	o := quick(Options{Self: func() string { return name }, Store: st, Bus: n.b, Local: n.l, Dial: dial,
+		Hosts: func() []config.Host { n.mu.Lock(); defer n.mu.Unlock(); return slices.Clone(n.hosts) }})
+	if set != nil {
+		set(&o)
+	}
+	n.Manager, err = New(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,21 +177,24 @@ func (slow) Why() string { return "" }
 func TestSlowLineAndSilentLine(t *testing.T) {
 	var far *node
 	var hole atomic.Bool
-	dial := func(context.Context, config.Host) (Conn, error) {
+	dial := func(ctx context.Context, _ config.Host) (Conn, error) {
 		if hole.Load() {
-			return nil, errors.New("no way there")
+			<-ctx.Done() // or its error would take the place of what ended the link
+			return nil, ctx.Err()
 		}
 		a, ai := net.Pipe()
 		bi, b := net.Pipe()
 		go copyHole(bi, ai, &hole)
 		go copyHole(ai, bi, &hole)
-		far.Accept(slow{b, 4 << 20})
-		return slow{a, 4 << 20}, nil
+		far.Accept(slow{b, 2 << 20})
+		return slow{a, 2 << 20}, nil
 	}
-	far = newNode(t, "b", newHome(t), nil, config.Host{Name: "a"})
-	near := newNode(t, "a", newHome(t), dial, config.Host{Name: "b", URL: "ssh://b"})
+	// A busy computer may itself say nothing for a moment.
+	patient := func(o *Options) { o.Keepalive = 150 * time.Millisecond }
+	far = newNodeWith(t, "b", newHome(t), nil, patient, config.Host{Name: "a"})
+	near := newNodeWith(t, "a", newHome(t), dial, patient, config.Host{Name: "b", URL: "ssh://b"})
 	waitUntil(t, 5*time.Second, "the link", near.is("b"))
-	big := strings.Repeat("x", 4<<20) // a second, and a dead link is given 150 ms
+	big := strings.Repeat("x", 4<<20) // two seconds, and a dead link is given 450 ms
 	start := time.Now()
 	if err := near.SendTask("b", TaskParams{TaskID: "t-1", Text: big}); err != nil {
 		t.Fatal(err)
@@ -190,7 +203,7 @@ func TestSlowLineAndSilentLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitUntil(t, 20*time.Second, "both", func() bool { return near.queued("b") == 0 && far.queued("a") == 0 })
-	if d := time.Since(start); d < 800*time.Millisecond {
+	if d := time.Since(start); d < 1600*time.Millisecond {
 		t.Errorf("the line wasn't slow: %s", d)
 	}
 	if n := near.Status()[0].Sessions; n != 1 {

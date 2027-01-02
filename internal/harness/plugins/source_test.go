@@ -126,3 +126,15 @@ func TestCopy(t *testing.T) {
 }
 
 func exists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+// What came from where the environment says is known to be from there, so that
+// agentyard's own takes its place once the environment says nothing.
+func TestFromTheEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	for at, repo := range map[string]string{dir: dir, Index: "", "https://plugins.example/index.json": "https://plugins.example/index.json"} {
+		t.Setenv(EnvFrom, at)
+		if all, fixed := From(); !fixed || len(all) != 1 || all[0].At != at || all[0].Repo != repo {
+			t.Errorf("%s: %+v %v", at, all, fixed)
+		}
+	}
+}

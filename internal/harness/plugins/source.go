@@ -54,7 +54,10 @@ type Source struct {
 // one's. fixed says that EnvFrom names it.
 func From() (all []Source, fixed bool) {
 	if at := strings.TrimSpace(os.Getenv(EnvFrom)); at != "" {
-		return []Source{{At: at}}, true
+		if at == Index {
+			return []Source{{At: at}}, true
+		}
+		return []Source{{At: at, Repo: at}}, true
 	}
 	for _, at := range pluginindex.Sources(base(), pluginindex.Harness, Repo) {
 		if at == Repo {

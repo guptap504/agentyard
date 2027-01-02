@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -133,40 +134,54 @@ func TestHostsComeAndGo(t *testing.T) {
 }
 
 // A machine that gets another name here is the same machine: what was kept for
-// it arrives, once, under its new name.
+// it arrives, once, under its new name; also when the line is back at that
+// moment, and some of it comes under the old one.
 func TestRenamed(t *testing.T) {
 	t.Parallel()
 	whole(t)
-	n, a, b := pair(t)
-	b.start()
-	a.start()
-	linked(t, a, b)
-	n.faults(func(string, string, int) fault { return fault{refuse: fmt.Errorf("no route")} })
-	n.cut()
-	for i := range 5 {
-		a.task("b", fmt.Sprint("t-", i), "for b, whatever it's called")
-		b.task("a", fmt.Sprint("t-", i), "for a, whatever it's called")
-	}
-	until(t, 5*time.Second, "them to be kept", func() bool { return a.waiting("b") == 5 && b.waiting("a") == 5 })
-	n.faults(nil)
-	a.setHosts(config.Host{Name: "devbox", URL: "ssh://b"})
-	b.setHosts(config.Host{Name: "mac", ID: a.id})
-	until(t, 10*time.Second, "the link under the new names", func() bool { return a.up("devbox") && b.up("mac") })
-	// Some may have come by a last link under the old names.
-	count := func(d *daemon, was, is string) (k int) {
-		d.book.mu.Lock()
-		defer d.book.mu.Unlock()
-		for key := range d.got {
-			if strings.HasPrefix(key, was+" task ") || strings.HasPrefix(key, is+" task ") {
-				k++
+	for _, down := range []bool{true, false} {
+		t.Run(fmt.Sprintf("with the line down %v", down), func(t *testing.T) {
+			n, a, b := pair(t)
+			b.start()
+			a.start()
+			linked(t, a, b)
+			n.faults(func(string, string, int) fault { return fault{refuse: fmt.Errorf("no route")} })
+			n.cut()
+			for i := range 5 {
+				a.task("b", fmt.Sprint("t-", i), "for b, whatever it's called")
+				b.task("a", fmt.Sprint("t-", i), "for a, whatever it's called")
 			}
-		}
-		return k
-	}
-	until(t, 10*time.Second, "what was kept", func() bool { return count(b, "a", "mac") >= 5 && count(a, "b", "devbox") >= 5 })
-	until(t, 10*time.Second, "word of it", func() bool { return a.waiting("devbox") == 0 && b.waiting("mac") == 0 })
-	if x, y := count(b, "a", "mac"), count(a, "b", "devbox"); x != 5 || y != 5 {
-		t.Errorf("of 5 each %d and %d came", x, y)
+			until(t, 5*time.Second, "them to be kept", func() bool { return a.waiting("b") == 5 && b.waiting("a") == 5 })
+			if !down {
+				n.faults(nil)
+			}
+			a.setHosts(config.Host{Name: "devbox", URL: "ssh://b"})
+			b.setHosts(config.Host{Name: "mac", ID: a.id})
+			if down {
+				time.Sleep(200 * time.Millisecond) // until both go by the new names
+				n.faults(nil)
+			}
+			until(t, 10*time.Second, "the link under the new names", func() bool { return a.up("devbox") && b.up("mac") })
+			count := func(d *daemon, names ...string) (k int) {
+				d.book.mu.Lock()
+				defer d.book.mu.Unlock()
+				for key := range d.got {
+					if from, _, ok := strings.Cut(key, " task "); ok && slices.Contains(names, from) {
+						k++
+					}
+				}
+				return k
+			}
+			atB, atA := []string{"mac"}, []string{"devbox"}
+			if !down {
+				atB, atA = append(atB, "a"), append(atA, "b")
+			}
+			until(t, 10*time.Second, "what was kept", func() bool { return count(b, atB...) >= 5 && count(a, atA...) >= 5 })
+			until(t, 10*time.Second, "word of it", func() bool { return a.waiting("devbox") == 0 && b.waiting("mac") == 0 })
+			if x, y := count(b, atB...), count(a, atA...); x != 5 || y != 5 {
+				t.Errorf("of 5 each %d and %d came", x, y)
+			}
+		})
 	}
 }
 

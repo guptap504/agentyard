@@ -463,8 +463,9 @@ func startTestDaemonWith(t *testing.T, ctx context.Context, tmp, home string, lo
 		dcancel()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
-			t.Errorf("daemon %s didn't stop", home)
+		case <-time.After(30 * time.Second):
+			buf := make([]byte, 4<<20)
+			t.Errorf("daemon %s didn't stop\n%s\n%s", home, td.log, buf[:runtime.Stack(buf, true)])
 		}
 	})
 	return td

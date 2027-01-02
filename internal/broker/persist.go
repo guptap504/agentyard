@@ -593,7 +593,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		} else {
 			b.note(a.addr, progress.OpRecover, progress.StepRecover, "adopted the running agent (block "+shortID(blk.ID)+")", map[string]any{"block": blk.ID})
 		}
-		a.block, a.used = blk, true
+		a.block, a.used, a.heard = blk, true, now
 		b.byBlock[blk.ID] = a
 		if t := b.tasks[a.current]; t != nil {
 			a.turn = b.taskDelivery(t, a.policy().Land) // re-delivered if it dies mid-turn

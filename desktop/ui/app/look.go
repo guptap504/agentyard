@@ -110,6 +110,9 @@ func StateWords(x core.Agent) string {
 	if x.State == state.Waiting && x.Awaits > 0 {
 		return "waiting for " + kit.Plural(x.Awaits, "subagent")
 	}
+	if x.Silent != nil {
+		return "working, but " + x.Silent.Words()
+	}
 	return string(x.State)
 }
 

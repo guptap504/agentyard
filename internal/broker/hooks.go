@@ -68,6 +68,7 @@ func (b *Broker) Hook(addr string, p wire.HookParams, at time.Time) (wire.HookRe
 			a.m.Apply(state.Event{Event: e, At: at})
 		}
 		a.conv.Hear(e)
+		a.hear(e, b.clk.Now())
 		source, reason = cmpOr(source, e.Source), cmpOr(reason, e.Reason)
 		switch e.Kind {
 		case hn.SessionStart, hn.SessionEnd, hn.Error:

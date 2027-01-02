@@ -259,6 +259,9 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 		if x.Awaits > 0 && x.State == state.Waiting {
 			return "waiting for " + strconv.Itoa(x.Awaits) // its subagents are under it, and the tooltip says it in full
 		}
+		if x.Silent != nil {
+			return "working, silent" // since when: the tooltip
+		}
 		return string(x.State)
 	}
 	any := func(is func(x core.Agent) bool) func() bool {
@@ -345,6 +348,9 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 		}
 		if x.Awaits > 0 && x.State == state.Waiting {
 			at = "Waiting for " + kit.Plural(x.Awaits, "subagent") + "\n" + at
+		}
+		if x.Silent != nil {
+			at = "It's at work, but " + x.Silent.Words() + ". It may be in something long, or stuck.\n" + at
 		}
 		if about := app.About(a.Snap.Get(), *x); about != "" {
 			return about + "\n" + at

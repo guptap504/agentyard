@@ -347,6 +347,8 @@ func writeAgents(w io.Writer, st control.Status) {
 			s += fmt.Sprintf(" (for %d of its subagents)", l.Awaits)
 		} else if l.StateReason != "" {
 			s += " (" + string(l.StateReason) + ")"
+		} else if l.Silent != nil {
+			s += " (" + l.Silent.Words() + ")"
 		}
 		if l.Stale != nil && *l.Stale {
 			if l.Update != "" && len(l.Changes) < 2 {

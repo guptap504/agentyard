@@ -79,6 +79,8 @@ type Card struct {
 	// Awaits is how many of its subagents are at work for it while it waits for
 	// them (state waiting, reason subagents).
 	Awaits int `json:"awaits,omitempty"`
+	// Silent: it's at work, and nothing has come from it for a long time.
+	Silent *Silence `json:"silent,omitempty"`
 	// Instances is how many tasks a subagent works on at once, if more than
 	// one, and InstancesWorking how many of those instances are at work. Each
 	// but the first has a card of its own while it runs, with the first's
@@ -119,6 +121,23 @@ func (c *Card) HostName() string {
 	return *c.Host
 }
 
+// Silence is since when an agent at work has said nothing. It may be stuck,
+// or in something that takes long: Tool, as its coding agent calls it, if
+// that's known.
+type Silence struct {
+	Since time.Time `json:"since"`
+	Tool  string    `json:"tool,omitempty"`
+}
+
+// Words says it in a sentence, with the time here.
+func (s Silence) Words() string {
+	at := s.Since.Local().Format("15:04")
+	if s.Tool != "" {
+		return "nothing from it since it began " + s.Tool + " at " + at
+	}
+	return "nothing from it since " + at
+}
+
 // Live is what the daemon knows about an agent.
 type Live struct {
 	State       state.State  `json:"state"`
@@ -150,8 +169,9 @@ type Live struct {
 	// Update is the version of its harness that a restart would bring, if
 	// it runs another.
 	Update string `json:"update,omitempty"`
-	// Awaits: see Card.
-	Awaits int `json:"awaits,omitempty"`
+	// Awaits and Silent: see Card.
+	Awaits int      `json:"awaits,omitempty"`
+	Silent *Silence `json:"silent,omitempty"`
 	// As is set with Held: what it starts (or runs) as without that, which
 	// a reader of its repo spec can't tell.
 	As *RunsAs `json:"as,omitempty"`
@@ -404,7 +424,7 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
-	c.StartError, c.Allows, c.Awaits = l.StartError, l.Allows, l.Awaits
+	c.StartError, c.Allows, c.Awaits, c.Silent = l.StartError, l.Allows, l.Awaits, l.Silent
 	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded, c.Update = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded, l.Update
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)

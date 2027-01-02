@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
@@ -13,6 +14,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -447,4 +449,24 @@ func TestInstancesInTheSettings(t *testing.T) {
 	save("1", 0)
 	save("2", 2)
 	save("", 0)
+}
+
+// An agent at work that has said nothing for long is marked in the sidebar,
+// with since when.
+func TestSilentAgent(t *testing.T) {
+	r := New(t)
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i := range m.Snap.Cards {
+			if c := &m.Snap.Cards[i]; c.Address == "web" {
+				c.State, c.Silent = state.Working, &registry.Silence{Since: time.Now().Add(-20 * time.Minute), Tool: "Bash"}
+			}
+		}
+	})
+	r.Refresh()
+	if got := r.Row("web").Description; !strings.HasSuffix(got, "\nworking, silent") || !strings.Contains(got, "nothing from it since it began Bash at ") {
+		t.Errorf("its row is %q", got)
+	}
+	r.Go("web")
+	r.Has("working, but nothing from it since it began Bash at " + time.Now().Add(-20*time.Minute).Format("15:04"))
+	r.Shots("silent")
 }

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -236,6 +237,53 @@ tool { name = "add", access = "write", about = "Add one", input = { { name = "te
 			t.Errorf("%s: %+v", f.why, r)
 		}
 	}
+
+	// A move: with its sign-in and its agents, and it's gone where it was.
+	id := do(control.ConnectorsParams{Action: control.ConnectorsMake, Name: "notes", Called: "Mover"}).ID
+	do(control.ConnectorsParams{Action: control.ConnectorsKey, ID: id, Key: "k-moves"})
+	for agent, may := range map[string]connectors.Access{"x": connectors.Write, "y@b": connectors.Read, "z@c": connectors.Ask} {
+		do(control.ConnectorsParams{Action: control.ConnectorsAccess, ID: id, Agent: agent, Access: may})
+	}
+	find := func(host string) *connectors.Info {
+		for _, x := range do(control.ConnectorsParams{Action: control.ConnectorsList, Host: host}).Connectors {
+			if x.Called == "Mover" {
+				return &x
+			}
+		}
+		return nil
+	}
+	from := ""
+	for _, to := range []string{"b", "c", ""} {
+		id = do(control.ConnectorsParams{Action: control.ConnectorsMove, Host: from, ID: id, To: to}).ID
+		x := find(to)
+		if x == nil || x.ID != id || !x.Signed || len(x.Access) != 3 || x.Access["x"] != connectors.Write || x.Access["y@b"] != connectors.Read || x.Access["z@c"] != connectors.Ask || find(from) != nil {
+			t.Fatalf("from %q to %q: %+v", from, to, x)
+		}
+		name := "Mover"
+		if to != "b" {
+			name += "@" + cmp.Or(to, "a")
+		}
+		if s, err := use("b", name, "read", ""); err != nil || !strings.Contains(s, "the notes") {
+			t.Errorf("used on %q: %s %v", to, s, err)
+		}
+		from = to
+	}
+	do(control.ConnectorsParams{Action: control.ConnectorsMake, Host: "b", Name: "notes", Called: "mover"})
+	for _, p := range []control.ConnectorsParams{
+		{Action: control.ConnectorsMove, ID: id, To: "b"}, // its name is taken
+		{Action: control.ConnectorsMove, ID: id, To: "a"},
+		{Action: control.ConnectorsMove, ID: id, To: "nowhere"},
+		{Action: control.ConnectorsMove, ID: "notes-0123456789ab", To: "b"},
+		{Action: control.ConnectorsPack, ID: id}, // the sign-in isn't shown
+	} {
+		if r, err := a.Connectors(ctx, p); err == nil {
+			t.Errorf("%s %s to %s: %+v", p.Action, p.ID, p.To, r)
+		}
+	}
+	if x := find(""); x == nil || !x.Signed {
+		t.Errorf("after moves that failed: %+v", x)
+	}
+	do(control.ConnectorsParams{Action: control.ConnectorsRemove, ID: id})
 
 	// An agent that's gone leaves nothing to the next of its name.
 	access := func(host string) map[string]connectors.Access {

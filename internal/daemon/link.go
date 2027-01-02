@@ -702,7 +702,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		if cp.Host = ""; cp.Action == control.ConnectorsEverywhere {
 			return nil, errors.New("that's for the computer you're at to do")
 		}
-		cp.Theirs = strings.Contains(cp.Agent, "@")
+		cp.Linked = true
 		return l.d.Connectors(ctx, cp)
 	case control.MethodModels:
 		var mp control.ModelsParams

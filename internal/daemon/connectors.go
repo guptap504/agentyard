@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/guptap504/agentyard/internal/chat"
 	"github.com/guptap504/agentyard/internal/config"
@@ -21,6 +24,10 @@ var _ control.Connector = (*Daemon)(nil)
 func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
 	if p.Action == control.ConnectorsEverywhere {
 		return a, d.connectorsEverywhere(ctx, p)
+	}
+	if p.Action == control.ConnectorsMove {
+		a.ID, err = d.moveConnector(ctx, p)
+		return a, err
 	}
 	if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
 		return d.connectorsOn(ctx, p.Host, p)
@@ -60,12 +67,17 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 	case control.ConnectorsSignOut:
 		err = set.SignOut(p.ID)
 	case control.ConnectorsAccess:
-		if !d.Broker.HasAgent(p.Agent) && !p.Theirs {
+		if !d.Broker.HasAgent(p.Agent) && !(p.Linked && strings.Contains(p.Agent, "@")) {
 			if _, _, far := d.remoteAgent(p.Agent); !far || config.MainOf(p.Agent) != p.Agent {
 				return a, fmt.Errorf("there's no agent %s", p.Agent)
 			}
 		}
 		err = set.SetAccess(p.ID, p.Agent, p.Access)
+	case control.ConnectorsPack, control.ConnectorsTake, control.ConnectorsGave:
+		if !p.Linked {
+			return a, fmt.Errorf("%s is for a computer that dials this one", p.Action)
+		}
+		return d.movedHere(ctx, p)
 	case control.ConnectorsKeep:
 		err = set.KeepFar(p.Hosts, p.Agents)
 	case control.ConnectorsReview:
@@ -190,6 +202,83 @@ func (d *Daemon) connectorsOn(ctx context.Context, host string, p control.Connec
 	return a, nil
 }
 
+// moveConnector has an account live on another machine. It's there before it's
+// gone here, so that whatever goes wrong leaves it on one of them.
+func (d *Daemon) moveConnector(ctx context.Context, p control.ConnectorsParams) (string, error) {
+	self := d.Broker.Mesh().SelfName()
+	from, to := cmp.Or(p.Host, self), cmp.Or(p.To, self)
+	if from == to {
+		return "", fmt.Errorf("it's on %s already", to)
+	}
+	on := func(host string, q control.ConnectorsParams) (control.ConnectorsAnswer, error) {
+		if host == self {
+			q.Linked = true
+			return d.movedHere(ctx, q)
+		}
+		ctx, cancel := context.WithTimeout(ctx, farFor)
+		defer cancel()
+		var a control.ConnectorsAnswer
+		err := d.control(ctx, host, control.MethodConnectors, q, &a)
+		return a, tooOld(host, err)
+	}
+	a, err := on(from, control.ConnectorsParams{Action: control.ConnectorsPack, ID: p.ID})
+	if err != nil {
+		return "", err
+	}
+	if a.Moved == nil {
+		return "", fmt.Errorf("%s didn't give it", from)
+	}
+	there := *a.Moved
+	there.Access = map[string]connectors.Access{}
+	for agent, may := range a.Moved.Access {
+		there.Access[seenFrom(seenFrom(agent, from, self), self, to)] = may
+	}
+	if a.Moved.Talk != nil {
+		t := *a.Moved.Talk
+		t.Standby = ""
+		// A chat is with agents of its own machine, and of those that dials.
+		t.Agents = slices.DeleteFunc(allSeenFrom(allSeenFrom(t.Agents, from, self), self, to), func(agent string) bool {
+			return to != self && strings.Contains(agent, "@")
+		})
+		there.Talk = &t
+	}
+	b, err := on(to, control.ConnectorsParams{Action: control.ConnectorsTake, Moved: &there})
+	if err != nil {
+		return "", err
+	}
+	if _, err := on(from, control.ConnectorsParams{Action: control.ConnectorsGave, ID: p.ID, Moved: &connectors.Moved{SignIn: a.Moved.SignIn}}); err != nil {
+		if _, e := d.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsRemove, Host: to, ID: b.ID}); e != nil {
+			return "", fmt.Errorf("it's on both machines now: remove it on one. %w", err)
+		}
+		return "", err
+	}
+	_, _ = d.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsLook, Host: to, ID: b.ID}) // its Trouble says how it went
+	return b.ID, nil
+}
+
+// movedHere is this machine's part in a move.
+func (d *Daemon) movedHere(ctx context.Context, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
+	set := d.Broker.Connectors()
+	switch {
+	case p.Action == control.ConnectorsPack:
+		var m connectors.Moved
+		if m, err = set.Pack(p.ID); err == nil {
+			a.Moved = &m
+		}
+		return a, err
+	case p.Moved == nil:
+		return a, errors.New("it says nothing to move")
+	case p.Action == control.ConnectorsTake:
+		a.ID, err = set.Unpack(*p.Moved)
+	default:
+		err = set.Gave(p.ID, p.Moved.SignIn)
+	}
+	if c := d.chats.Load(); c != nil && err == nil {
+		c.Changed()
+	}
+	return a, err
+}
+
 // signInOn is the user signing in to a connector of host's, with the browser
 // of this computer: it comes back here, and host is told with what.
 func (d *Daemon) signInOn(ctx context.Context, host string, p control.ConnectorsParams) (a control.ConnectorsAnswer, err error) {
@@ -221,7 +310,7 @@ func (d *Daemon) signInOn(ctx context.Context, host string, p control.Connectors
 // seenFrom is what agent, as it's named on the machine at, is called on other.
 func seenFrom(agent, at, other string) string {
 	a, err := config.ParseAddress(agent)
-	if err != nil {
+	if err != nil || at == other {
 		return agent
 	}
 	switch a.Host {

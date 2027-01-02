@@ -23,8 +23,15 @@ const (
 	ConnectorsSignOut = "sign_out" // or stop a sign-in under way
 	// ConnectorsBack is a sign-in that began with Back: Query is what the
 	// user's browser came back there with, and Called what was signed in to.
-	ConnectorsBack    = "back"
-	ConnectorsAccess  = "access"   // Agent may do Access with ID
+	ConnectorsBack   = "back"
+	ConnectorsAccess = "access" // Agent may do Access with ID
+	// ConnectorsMove has ID of Host live on To from now on, with its sign-in
+	// and who may use it: ID is its one there. The others are its steps, on
+	// each of the two, and only for the link.
+	ConnectorsMove    = "move"
+	ConnectorsPack    = "pack"     // Moved
+	ConnectorsGave    = "gave"     // Moved of ID is on another machine
+	ConnectorsTake    = "take"     // Moved lives here: ID
 	ConnectorsKeep    = "keep"     // agents on Hosts that aren't among Agents are gone: they may do nothing any more. For the link
 	ConnectorsReview  = "review"   // what the script Source declares, or the plugin Name, whose Text it gives: Script, and Replaces
 	ConnectorsServer  = "server"   // as review, of a plugin written for the MCP server at URL; How "key": the user has a key for it
@@ -77,9 +84,11 @@ type ConnectorsParams struct {
 	Talk         *connectors.Talk  `json:"talk,omitempty"`
 	Back         string            `json:"back,omitempty"` // where the browser comes back to, if not to this machine
 	Query        string            `json:"query,omitempty"`
-	// Theirs: Agent is one of the machines of the user who asks over the
-	// link, which this one may not know.
-	Theirs bool `json:"-"`
+	To           string            `json:"to,omitempty"`
+	Moved        *connectors.Moved `json:"moved,omitempty"`
+	// Linked: the user asks over the link, from a computer that dials this
+	// one. They may name agents that this one doesn't know.
+	Linked bool `json:"-"`
 }
 
 // ConnectorsAnswer is its answer.
@@ -98,6 +107,7 @@ type ConnectorsAnswer struct {
 	Problem    *connectors.Problem    `json:"problem,omitempty"`
 	Tried      *connectors.Tried      `json:"tried,omitempty"`
 	Plugins    *connectors.Plugins    `json:"plugins,omitempty"`
+	Moved      *connectors.Moved      `json:"moved,omitempty"`
 }
 
 // Connector is a daemon that has connectors.

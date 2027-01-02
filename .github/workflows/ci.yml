@@ -15,11 +15,18 @@ concurrency:
 
 jobs:
   go:
-    name: Go (${{ matrix.os }})
+    name: Go (${{ matrix.os }}${{ matrix.part && ', ' }}${{ matrix.part }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+          - os: windows-latest
+          # The broker's tests write most, and the disk there is slow: on a
+          # machine of their own.
+          - os: windows-latest
+            part: broker
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -49,25 +56,17 @@ jobs:
         run: go test -race -count=1 -timeout 20m ./...
 
       # The race detector needs cgo on Windows; the tests are the same. A
-      # hung test fails in 25 minutes with every goroutine's stack.
+      # hung test fails in 20 minutes with every goroutine's stack.
       - name: Test (Windows)
-        if: runner.os == 'Windows'
-        timeout-minutes: 35
+        if: runner.os == 'Windows' && !matrix.part
+        timeout-minutes: 30
         shell: bash
-        # The broker's tests write most, and the disk there is slow: they run
-        # in two parts, beside the others.
-        run: |
-          go test -c -o broker.test.exe ./internal/broker
-          cd internal/broker
-          ../../broker.test.exe -test.timeout 25m -test.run '^Test[A-P]' > ../../broker-1.txt 2>&1 & one=$!
-          ../../broker.test.exe -test.timeout 25m -test.skip '^Test[A-P]' > ../../broker-2.txt 2>&1 & two=$!
-          cd ../..
-          bad=0
-          go test -count=1 -timeout 25m $(go list ./... | grep -v '/internal/broker$') || bad=1
-          wait $one || bad=1
-          wait $two || bad=1
-          for f in broker-1.txt broker-2.txt; do echo "== $f"; cat $f; done
-          exit $bad
+        run: go test -count=1 -timeout 20m $(go list ./... | grep -v '/internal/broker$')
+
+      - name: Test (Windows, the broker)
+        if: runner.os == 'Windows' && matrix.part == 'broker'
+        timeout-minutes: 35
+        run: go test -count=1 -timeout 30m ./internal/broker
 
       - name: Linux builds (what Add a machine copies)
         if: runner.os != 'Windows'

@@ -28,8 +28,16 @@ func TestFullDisk(t *testing.T) {
 		t.Skipf("no disk to fill: %v: %s", err, out)
 	}
 	t.Cleanup(func() {
-		if out, err := exec.Command("hdiutil", "detach", "-force", at).CombinedOutput(); err != nil {
-			t.Errorf("%v: %s", err, out)
+		for try := 0; ; try++ { // the system may be looking at it just then
+			out, err := exec.Command("hdiutil", "detach", "-force", at).CombinedOutput()
+			if err == nil {
+				return
+			}
+			if try == 10 {
+				t.Errorf("%v: %s", err, out)
+				return
+			}
+			time.Sleep(time.Second)
 		}
 	})
 	n, a, b := pair(t)

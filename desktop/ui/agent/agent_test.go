@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/forms"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/uitest"
+	"github.com/guptap504/agentyard/internal/cli"
 	"github.com/guptap504/agentyard/internal/disk"
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/registry"
@@ -1196,6 +1197,25 @@ func TestOpenOverADrop(t *testing.T) {
 	infra(state.Idle, "")
 	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
 	r.Hasnt("the link to devbox is down")
+}
+
+// An agent is stopped and started again between two looks at it, and an
+// opening falls in between: its terminal comes by itself, though the app
+// hears no news of it.
+func TestOpeningOverARestart(t *testing.T) {
+	r := uitest.New(t)
+	var n atomic.Int32
+	r.Daemon.Gate = func(_ context.Context, method string) error {
+		if method == "OpenRunning" && n.Add(1) == 1 {
+			return cli.ErrNotRunning
+		}
+		return nil
+	}
+	r.Go("web")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	if n.Load() != 2 {
+		t.Errorf("%d tries", n.Load())
+	}
 }
 
 // The connection drops and is back while the first opening is under way, which

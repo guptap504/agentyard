@@ -853,13 +853,22 @@ func Held(dir string) bool {
 	return false
 }
 
+// lockWait is how long a daemon tries for its lock: Held takes it for an
+// instant to see whether it's free, and one that was killed has it until it's
+// quite gone.
+const lockWait = 500 * time.Millisecond
+
 // lockPID takes the pid file's flock, so one daemon runs per home.
 func lockPID(dir string) (func(), error) {
 	f, err := os.OpenFile(PIDFile(dir), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
 	}
-	if err := sys.TryLock(f); err != nil {
+	err = sys.TryLock(f)
+	for end := time.Now().Add(lockWait); err != nil && time.Now().Before(end); err = sys.TryLock(f) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err != nil {
 		b, _ := os.ReadFile(PIDFile(dir))
 		f.Close()
 		return nil, fmt.Errorf("an agentyard daemon is already running for %s (pid %s)", dir, string(b))

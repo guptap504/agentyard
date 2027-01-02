@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"os/exec"
@@ -64,6 +65,8 @@ type cutter struct {
 	rnd  *rand.Rand
 	dir  string
 	rows []string
+	// kills are when it killed the daemon.
+	kills []time.Time
 }
 
 // cuts are what can happen to a start. undo is what a person does after it,
@@ -78,7 +81,7 @@ var cuts = []struct {
 	{"restarted", func(x *cutter) error { go func() { _, _ = x.w.ay("restart", x.c.Name) }(); return nil }, nil},
 	{"started twice", func(x *cutter) error { x.up(); x.up(); return nil }, nil},
 	{"agentyard restarts", func(x *cutter) error { return x.ay("daemon", "restart") }, nil},
-	{"agentyard is killed", func(x *cutter) error { return x.kill("daemon") }, nil},
+	{"agentyard is killed", func(x *cutter) error { return x.killed() }, nil},
 	{"all is killed", func(x *cutter) error {
 		if _, err := x.w.killAll(); err != nil {
 			return err
@@ -115,6 +118,22 @@ func (x *cutter) stopped() error {
 		}
 		wins := len(x.w.inRex(x.c.Name))
 		return n == 0 && wins == 0, fmt.Sprintf("%d sandboxes, %d windows", n, wins)
+	})
+}
+
+// killed kills the daemon, which the app starts again: three times in ten
+// minutes, and not more.
+func (x *cutter) killed() error {
+	if err := x.kill("daemon"); err != nil {
+		return err
+	}
+	x.kills = slices.DeleteFunc(x.kills, func(t time.Time) bool { return time.Since(t) > 11*time.Minute })
+	if x.kills = append(x.kills, time.Now()); len(x.kills) > 3 {
+		return nil // the next command does
+	}
+	return x.w.until(20*time.Second, "the daemon back, by the app", func() (bool, string) {
+		is, _, err := x.w.whose()
+		return slices.Contains(slices.Collect(maps.Values(is)), "daemon"), fmt.Sprint("none runs ", err)
 	})
 }
 

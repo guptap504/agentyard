@@ -204,6 +204,7 @@ func (c *Core) took(snap Snapshot, raw ui.Snapshot, force bool) (_ Snapshot, eve
 	key := keyOf(snap)
 	changed = force || key != c.snapKey
 	c.snap, c.snapKey = snap, key
+	c.hadDaemon = c.hadDaemon || raw.Daemon != nil
 	return snap, events, changed
 }
 
@@ -215,13 +216,14 @@ func (c *Core) revive() bool {
 	if c.reviving {
 		return true
 	}
-	if c.snap.Daemon == nil || c.daemonStarting || c.stopping.Load() || !c.gui.DaemonDied() {
+	// One that's ending isn't dead yet, and is at the next look.
+	if !c.hadDaemon || c.daemonStarting || c.stopping.Load() || !c.gui.DaemonDied() {
 		return false
 	}
 	now := time.Now()
 	c.revived = slices.DeleteFunc(c.revived, func(t time.Time) bool { return now.Sub(t) > 10*time.Minute })
 	if len(c.revived) >= 3 {
-		c.daemonStartErr = "it stopped by itself three times in ten minutes"
+		c.daemonStartErr, c.hadDaemon = "it stopped by itself three times in ten minutes", false
 		return false
 	}
 	c.revived = append(c.revived, now)

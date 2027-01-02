@@ -124,8 +124,9 @@ type Core struct {
 	daemonStartErr string
 	daemonSetup    string // setup's current step, while it runs first
 	// The daemon's start after it died (revive), and when those were.
-	reviving bool
-	revived  []time.Time
+	reviving  bool
+	hadDaemon bool // one has run since the app opened, or since it was given up
+	revived   []time.Time
 	// stopping is set while StopAgentyard runs: nothing asked for then may
 	// start a daemon (an agent still shown as running, say).
 	stopping atomic.Bool

@@ -708,6 +708,19 @@ func TestDaemonDies(t *testing.T) {
 	}
 }
 
+// One that's looked at just as it ends, which isn't dead yet, is started
+// again too.
+func TestDaemonSeenDying(t *testing.T) {
+	r := start(t)
+	r.Snapshot()
+	r.daemon.Gone(true)
+	if s := r.Snapshot(); s.Daemon != nil {
+		t.Fatalf("%+v", s.Daemon)
+	}
+	r.daemon.Die()
+	wait(t, "the daemon", func() bool { return r.Snapshot().Daemon != nil })
+}
+
 // A byte order mark isn't in the text, and stays the file's.
 func TestByteOrderMark(t *testing.T) {
 	r := start(t)

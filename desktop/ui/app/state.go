@@ -533,6 +533,14 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 			a.cantOpen(agent, err)
 		} else if start {
 			a.start(agent, window)
+		} else {
+			// Stopped and started again at once, it runs for all the app
+			// heard, and no news of it comes.
+			a.after(time.Second, func() {
+				if x := a.PeekAgent(agent); x != nil && a.View.Peek() == (View{Agent, agent}) {
+					a.openRunning(x)
+				}
+			})
 		}
 	})
 }

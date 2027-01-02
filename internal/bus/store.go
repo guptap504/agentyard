@@ -142,7 +142,7 @@ func (b *Bus) enable() error {
 			b.log.Debug("bus: no copy of the store before opening it", "error", err.Error())
 		}
 	}
-	err := b.srv.EnableJetStream(&server.JetStreamConfig{StoreDir: b.dir, SyncAlways: true, SyncInterval: 2 * time.Minute, Strict: true,
+	err := b.srv.EnableJetStream(&server.JetStreamConfig{StoreDir: b.dir, SyncAlways: true, Strict: true,
 		MaxMemory: 64 << 20,
 		MaxStore:  1 << 50, // each queue has its own limit: this one is only for their sum
 	})

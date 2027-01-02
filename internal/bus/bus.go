@@ -67,7 +67,9 @@ func Open(dir string, log *slog.Logger) (*Bus, error) {
 	b := &Bus{dir: filepath.Clean(dir), log: log, own: rand.Text(), guests: map[string]*guest{}}
 	srv, err := server.NewServer(&server.Options{
 		ServerName: "agentyard", DontListen: true, NoSigs: true, DisableJetStreamBanner: true,
-		MaxPayload:                 MaxPayload,
+		MaxPayload: MaxPayload,
+		// Here, as the streams don't look at the store's own (enable).
+		SyncAlways: true, SyncInterval: 2 * time.Minute,
 		CustomClientAuthentication: gate{b}, AuthTimeout: 20,
 		// Whether a link lives is the link's to judge, by its bytes: a pong
 		// waits behind a big message, and so does a write on a slow line.

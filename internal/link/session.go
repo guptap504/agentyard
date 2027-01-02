@@ -34,8 +34,8 @@ type session struct {
 
 	me     string
 	nc     *nats.Conn
-	conn   net.Conn // the message server's end for it (only if it dialled)
-	inbox  string   // what the names of answers to kept messages begin with
+	conn   net.Conn      // the message server's end for it (only if it dialled)
+	inbox  string        // what the names of answers to kept messages begin with
 	heard  *atomic.Int64 // bytes, all in all
 	rtt    atomic.Int64  // ns
 	opened time.Time

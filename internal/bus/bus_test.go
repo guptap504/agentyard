@@ -110,6 +110,23 @@ func testKept(t *testing.T, dir string) {
 	}
 }
 
+// What's put is on the disk, and not only on its way there: on a Mac that
+// takes milliseconds, and microseconds otherwise. (A killed process doesn't
+// tell the two apart, only a power cut.)
+func TestPutWaitsForTheDisk(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("how long a disk takes isn't known here")
+	}
+	b, _ := open(t, filepath.Join(t.TempDir(), "bus"))
+	q := b.Queue("box")
+	put(t, q, 1, 1)
+	start := time.Now()
+	put(t, q, 2, 21)
+	if d := time.Since(start) / 20; d < 500*time.Microsecond {
+		t.Errorf("a put takes %s", d)
+	}
+}
+
 func TestQueueFull(t *testing.T) {
 	b, _ := open(t, filepath.Join(t.TempDir(), "bus"))
 	q := b.Queue("box")
@@ -246,6 +263,12 @@ func TestWriteFails(t *testing.T) {
 		}
 	}
 	waitFor(t, "the store", func() bool { return b.openings() > n })
+	if _, err := q.Put("task", nil, nil); !errors.Is(err, ErrReopened) || !q.Reopened() {
+		t.Errorf("put at places from before: %v", err)
+	}
+	if l, err := q.List(); err != nil || len(l) != 3 {
+		t.Errorf("%d kept, %v", len(l), err)
+	}
 	put(t, q, 5, 6)
 	if l, err := q.List(); err != nil || len(l) != 5 {
 		t.Errorf("%d kept, %v", len(l), err)

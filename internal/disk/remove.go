@@ -35,10 +35,12 @@ type files struct {
 // gone tries until it's deleted. What may not be deleted isn't tried again,
 // but on Windows, which says that of a file in use too.
 func gone(f files, dir string) error {
-	err := f.remove(dir)
+	err, renamed := f.remove(dir), false
 	for n := 1; err != nil && n < tries && (runtime.GOOS == "windows" || !errors.Is(err, fs.ErrPermission)); n++ {
-		if to := dir + Going; n == 1 && f.remove(to) == nil && f.rename(dir, to) == nil {
-			dir = to
+		// Windows renames no folder with a file in it open, which may be for a
+		// moment only.
+		if to := dir + Going; !renamed && f.remove(to) == nil && f.rename(dir, to) == nil {
+			dir, renamed = to, true
 		} else {
 			time.Sleep(apart)
 		}

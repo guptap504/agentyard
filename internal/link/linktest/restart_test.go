@@ -3,6 +3,7 @@ package linktest
 import (
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -43,6 +44,9 @@ func TestThousandsWait(t *testing.T) {
 	n, a, b := pair(t)
 	a.start()
 	count := pick(200, 1000, 10_000)
+	if runtime.GOOS == "windows" { // each waits for the disk, which is slow on GitHub's
+		count /= 5
+	}
 	at := time.Now()
 	for i := range count {
 		a.task("b", fmt.Sprintf("t-%d", i), fmt.Sprintf("do %d", i))

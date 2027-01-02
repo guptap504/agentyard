@@ -30,8 +30,10 @@ func TestInspectWithoutPortNews(t *testing.T) {
 		add("port_closed")
 	}
 	db.Close()
-	got, err := orchAdmin{b: newUIBackend(f.env)}.activity(context.Background(), []string{"backend"}, 10, "port_opened", "port_closed")
+	b := newUIBackend(f.env)
+	got, err := orchAdmin{b: b}.activity(context.Background(), []string{"backend"}, 10, "port_opened", "port_closed")
 	if err != nil || len(got) != 1 {
 		t.Errorf("%+v, %v", got, err)
 	}
+	b.db.Close() // Windows deletes no open file
 }

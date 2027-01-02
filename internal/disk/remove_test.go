@@ -49,6 +49,10 @@ func TestGoneGivesUpAtOnceWhereItMayNot(t *testing.T) {
 // One that goes on writing for as long as the folder is there, as a shell's
 // writer of completions does, doesn't keep it from being deleted.
 func TestGoneUnderAWriter(t *testing.T) {
+	writers, pause := 4, time.Duration(0)
+	if runtime.GOOS == "windows" { // with a file open at every moment nothing can be done there
+		writers, pause = 1, 2*time.Millisecond
+	}
 	for range 5 {
 		top := t.TempDir()
 		dir := filepath.Join(top, "web", "cache")
@@ -56,7 +60,7 @@ func TestGoneUnderAWriter(t *testing.T) {
 			t.Fatal(err)
 		}
 		stop, done := make(chan struct{}), make(chan struct{})
-		for w := range 4 {
+		for w := range writers {
 			go func() {
 				defer func() { done <- struct{}{} }()
 				for i := 0; ; i++ {
@@ -65,6 +69,7 @@ func TestGoneUnderAWriter(t *testing.T) {
 						return
 					default:
 						os.WriteFile(filepath.Join(dir, strconv.Itoa(w)+"-"+strconv.Itoa(i%500)), nil, 0o644)
+						time.Sleep(pause)
 					}
 				}
 			}()
@@ -77,7 +82,7 @@ func TestGoneUnderAWriter(t *testing.T) {
 		err = GoneIn(r, "web")
 		left, _ := os.ReadDir(top)
 		close(stop)
-		for range 4 {
+		for range writers {
 			<-done
 		}
 		r.Close()

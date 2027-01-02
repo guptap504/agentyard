@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -618,7 +619,10 @@ func child(dir string) {
 // what a daemon was at as it died.
 func TestKilled(t *testing.T) {
 	top := testkit.ShortDir(t)
-	kills := 0
+	kills, slow := 0, 1
+	if runtime.GOOS == "windows" { // a start, and what waits for the disk, take several times as long
+		slow = 4
+	}
 	type proc struct {
 		cmd *exec.Cmd
 		in  io.Closer
@@ -657,14 +661,14 @@ func TestKilled(t *testing.T) {
 	begun := time.Now()
 	for {
 		n, _, _ := count("a", "replied")
-		if n == killedTasks {
+		if n == killedTasks && kills >= 5 {
 			break
 		}
-		if time.Since(begun) > 90*time.Second {
+		if time.Since(begun) > time.Duration(slow)*90*time.Second {
 			r, _, _ := count("b", "ran")
 			t.Fatalf("after %s and %d kills: %d of %d ran, %d replied", time.Since(begun), kills, r, killedTasks, n)
 		}
-		time.Sleep(time.Duration(100+(kills*97)%400) * time.Millisecond)
+		time.Sleep(time.Duration(slow*(100+(kills*97)%400)) * time.Millisecond)
 		name := "ab"[kills*7%5%2:][:1]
 		kill(name)
 		kills++

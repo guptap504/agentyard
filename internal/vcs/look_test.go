@@ -76,7 +76,7 @@ func snapshot(t *testing.T, dir string) map[string]string {
 		if err != nil {
 			return err
 		}
-		fi, err := de.Info()
+		fi, err := os.Lstat(p) // Windows is late with a folder's own list of these
 		if err != nil {
 			return err
 		}

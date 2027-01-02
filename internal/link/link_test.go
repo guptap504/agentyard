@@ -265,6 +265,14 @@ func newBus(t *testing.T, dir string) *bus.Bus {
 	return b
 }
 
+// runs runs m until the test ends, and is done before its bus is closed.
+func runs(t *testing.T, m *Manager) {
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() { m.Run(ctx); close(ended) }()
+	t.Cleanup(func() { stop(); <-ended })
+}
+
 // home is what a daemon has on its disk.
 type home struct {
 	db  *sql.DB
@@ -670,7 +678,6 @@ func TestRefusalsAndLimits(t *testing.T) {
 }
 
 func TestUnknownHostRefused(t *testing.T) {
-	ctx := t.Context()
 	stA, _ := OpenStore(openDB(t))
 	stB, _ := OpenStore(openDB(t))
 	lb := newFakeLocal("b")
@@ -679,8 +686,8 @@ func TestUnknownHostRefused(t *testing.T) {
 	la := newFakeLocal("a")
 	a, _ := New(Options{Self: func() string { return "mac" }, Store: stA, Bus: newBus(t, ""), Local: la, Dial: ch.dialer(b), BackoffBase: 50 * time.Millisecond,
 		Hosts: func() []config.Host { return []config.Host{{Name: "devbox", URL: "ssh://me@devbox"}} }})
-	go b.Run(ctx)
-	go a.Run(ctx)
+	runs(t, b)
+	runs(t, a)
 	waitUntil(t, 5*time.Second, "the refusal", func() bool {
 		st := a.Status()
 		return len(st) == 1 && st[0].LastError != ""
@@ -1130,7 +1137,7 @@ func TestTwoComputersOfOneName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go box.Run(t.Context())
+	runs(t, box)
 	type computer struct {
 		m  *Manager
 		l  *fakeLocal
@@ -1242,7 +1249,7 @@ func TestNoiseFromAMachineThatLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go m.Run(t.Context())
+	runs(t, m)
 	var e string
 	waitUntil(t, 10*time.Second, "an error", func() bool {
 		if st := m.Status(); len(st) == 1 {

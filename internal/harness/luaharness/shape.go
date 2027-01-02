@@ -178,7 +178,7 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 		}
 		return x.hold(x.call.seal([]byte(v.String()), from))
 	case "string", "name":
-		if t := v.String(); in != nil && (in.hide || looksSecret(t) && (s.kind != "name" || len(t) > 64 || known.MatchString(t))) {
+		if t := v.String(); in != nil && (in.hide || looksSecret(t) && (s.kind != "name" || secretAsName(t))) {
 			return x.hold(in.part([]byte(v.String())))
 		}
 		x.vm.R.RequireBytes(v.Len())
@@ -220,6 +220,9 @@ func (x *instance) giveShape(s *shape, v reflect.Value, in *sealed) rt.Value {
 		t := rt.NewTable()
 		if s.kind == "map" {
 			for it := v.MapRange(); it.Next(); {
+				if in != nil && secretAsName(it.Key().String()) {
+					continue
+				}
 				t.Set(rt.StringValue(it.Key().String()), x.orNull(s.elem, x.giveShape(s.elem, it.Value(), in.named(it.Key().String()))))
 			}
 			return rt.TableValue(t)

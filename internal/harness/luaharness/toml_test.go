@@ -177,3 +177,30 @@ func TestPlaceholder(t *testing.T) {
 		}
 	}
 }
+
+// A key that stands where a name should, as the name of an entry, isn't shown:
+// the entry is left out. A name that's only long stays.
+func TestKeyAsAName(t *testing.T) {
+	const key = "sk-ant-made-up-0123456789abcdef"
+	long := strings.Repeat("ab12", 10)
+	for how, read := range map[string]string{
+		"with a shape": `json.read(s, { ["*"] = { type = "string" } })`,
+		"inside one":   `json.read(json.encode { all = json.read(s, { ["*"] = "any" }) }, { all = { ["*"] = { type = "string" } } }).all`,
+		"as it is":     `json.read(s, "any")`,
+	} {
+		a := made(t, parts{auth: `host = { find = function(h)
+			local s = h.read(h.home .. "/.tester/auth.json")
+			local names = {}
+			for name in pairs(` + read + `) do names[#names + 1] = name end
+			table.sort(names)
+			return { access_token = h.env("TESTER_KEY"), from = table.concat(names, " ") }
+		end }`})
+		h := hostenvtest.New("linux", "/home/me")
+		h.Put(".tester/auth.json", `{"openai": {"type": "api"}, "`+key+`": {"type": "api"}, "`+long+`": {"type": "api"}}`)
+		h.Env["TESTER_KEY"] = madeUp
+		l, err := a.Auth().Host.Find(context.Background(), h)
+		if err != nil || l.From != long+" openai" {
+			t.Errorf("%s: %q %v", how, l.From, err)
+		}
+	}
+}

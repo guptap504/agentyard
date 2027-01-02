@@ -207,6 +207,13 @@ func looksSecret(s string) bool {
 	return longWord.MatchString(s) && !uuid.MatchString(s) && !strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "./") && !strings.HasPrefix(s, "~")
 }
 
+// secretAsName reports whether what stands where a name should is a key or a
+// token all the same. Long words are names too (an account's, a project's), so
+// it takes more than looksSecret. A script never sees an entry of that name.
+func secretAsName(s string) bool {
+	return known.MatchString(s) || len(s) > 64 && looksSecret(s)
+}
+
 // cover seals what may be a secret in a value read from a sealed text: by its
 // look, its name, or the names it's under (all: everything).
 func (x *instance) cover(v any, from string, all bool) any {
@@ -222,6 +229,10 @@ func (x *instance) cover(v any, from string, all bool) any {
 		}
 	case map[string]any:
 		for k := range v {
+			if secretAsName(k) {
+				delete(v, k)
+				continue
+			}
 			v[k] = x.cover(v[k], from, all || secretName(k) || secretsUnder(k))
 		}
 	}

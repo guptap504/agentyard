@@ -681,12 +681,12 @@ func TestAdoptedWithHooksMissed(t *testing.T) {
 		after       bool // they're there only a moment after the daemon is
 		want        state.State
 	}{
-		"its start":                 {line("start"), "", false, state.Idle},
+		"its start":                {line("start"), "", false, state.Idle},
 		"its start a moment later": {line("start"), "", true, state.Idle},
 		"its start kept apart":     {"", line("start"), false, state.Idle},
-		"and a turn":                {line("start"), line("prompt", "tool.before"), false, state.Working},
-		"none":                      {"", "", false, state.Unknown},
-		"torn":                      {line("start")[:20], "", false, state.Unknown},
+		"and a turn":               {line("start"), line("prompt", "tool.before"), false, state.Working},
+		"none":                     {"", "", false, state.Unknown},
+		"torn":                     {line("start")[:20], "", false, state.Unknown},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t, withStore(), func(_ *harness, c *Config) { c.Store = &killStore{Store: c.Store} },

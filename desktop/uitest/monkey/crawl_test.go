@@ -160,6 +160,15 @@ func (c *crawl) at(path []Step) (*world, error) {
 	if err := w.settle(); err != nil {
 		return w, err
 	}
+	// What the app reads once it knows of its daemon isn't the next step's.
+	for end := time.Now().Add(12 * time.Second); !w.App.Loaded.Peek(); time.Sleep(200 * time.Microsecond) {
+		if w.pump(); time.Now().After(end) {
+			return w, errors.New("no first snapshot after 12 s")
+		}
+	}
+	if err := w.settle(); err != nil {
+		return w, err
+	}
 	for _, s := range path {
 		w.do(s)
 		w.pump()

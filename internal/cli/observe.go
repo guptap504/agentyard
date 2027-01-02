@@ -42,6 +42,8 @@ type inspected struct {
 
 	// Silent: it's at work, and nothing has come from it for a long time.
 	Silent *registry.Silence `json:"silent,omitempty"`
+	// Reserved are the files it's changing.
+	Reserved []registry.Reserved `json:"reserved,omitempty"`
 
 	Tasks    []wire.Task  `json:"open_tasks"` // to it and from it
 	Terminal []string     `json:"terminal,omitempty"`
@@ -82,7 +84,7 @@ func (o orchAdmin) Inspect(ctx context.Context, agent string) (any, error) {
 	c := snap.Cards[i]
 	out := inspected{Agent: agent, Kind: string(c.Kind), State: string(c.State), Reason: str(c.StateReason), NeedsUser: ui.NeedsYou(c), LastChange: c.UpdatedAt,
 		Error: c.StartError, Harness: c.Harness, Model: str(c.Model), Path: str(c.Path), After: c.Changes, NewVM: c.NewVM,
-		Tasks: tasksOf(snap.Tasks, []string{agent}, false), Awaits: c.Awaits, Silent: c.Silent}
+		Tasks: tasksOf(snap.Tasks, []string{agent}, false), Awaits: c.Awaits, Silent: c.Silent, Reserved: c.Reserved}
 	if c.Instances > 1 {
 		for _, x := range snap.Cards {
 			if x.Address == agent || x.InstanceOf == agent {

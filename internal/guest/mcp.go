@@ -95,6 +95,7 @@ func NewMCPServer(b *bridge, version string) *mcp.Server {
 		}
 	}
 	defs, instr = append(defs, canvasTools()...), instr+canvasInstructions
+	defs = append(defs, filesTools()...) // the brief of one that isn't alone tells of them
 	defs, instr = append(defs, resultTools()...), instr+resultInstructions
 	defs, instr = append(defs, browserTools()...), instr+browserInstructions
 	defs, instr = append(defs, connectorTools()...), instr+connectorInstructions
@@ -120,7 +121,7 @@ func ToolNames(orchestrator, sub bool) []string {
 	} else {
 		defs = append(defs, selfTools(sub)...)
 	}
-	defs = slices.Concat(defs, canvasTools(), resultTools(), browserTools(), connectorTools(), pluginTools())
+	defs = slices.Concat(defs, canvasTools(), filesTools(), resultTools(), browserTools(), connectorTools(), pluginTools())
 	out := make([]string, len(defs))
 	for i, d := range defs {
 		out[i] = d.tool.Name

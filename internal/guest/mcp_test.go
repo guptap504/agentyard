@@ -125,7 +125,7 @@ func TestMCPListTools(t *testing.T) {
 	want := append(slices.Clone(wire.MainMethods), wire.MethodCancelTask, wire.MethodCheckInbox, wire.MethodGetTask, wire.MethodListPeers, wire.MethodReply, wire.MethodSendTask,
 		wire.MethodCloseTab, wire.MethodOpenTab, wire.MethodReadTab, wire.MethodRestart, wire.MethodStop,
 		wire.MethodBrowserAct, wire.MethodBrowserOpen, wire.MethodBrowserRead, wire.MethodBrowserRun,
-		wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodConnectorList, wire.MethodConnectorUse, wire.ToolPluginCheck, wire.ToolPluginTry, wire.MethodResultList, wire.MethodResultPublish)
+		wire.MethodCanvasRead, wire.MethodCanvasWrite, wire.MethodFilesReserve, wire.MethodFilesRelease, wire.MethodConnectorList, wire.MethodConnectorUse, wire.ToolPluginCheck, wire.ToolPluginTry, wire.MethodResultList, wire.MethodResultPublish)
 	slices.Sort(names)
 	slices.Sort(want)
 	if !slices.Equal(names, want) {

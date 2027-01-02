@@ -81,6 +81,8 @@ type Card struct {
 	Awaits int `json:"awaits,omitempty"`
 	// Silent: it's at work, and nothing has come from it for a long time.
 	Silent *Silence `json:"silent,omitempty"`
+	// Reserved are the files it's changing, where it isn't alone in its folder.
+	Reserved []Reserved `json:"reserved,omitempty"`
 	// Instances is how many tasks a subagent works on at once, if more than
 	// one, and InstancesWorking how many of those instances are at work. Each
 	// but the first has a card of its own while it runs, with the first's
@@ -138,6 +140,14 @@ func (s Silence) Words() string {
 	return "nothing from it since " + at
 }
 
+// Reserved is a file or folder an agent is changing, which the others in its
+// folder leave alone: a path in the project's folder, or a full one.
+type Reserved struct {
+	Path  string    `json:"path"`
+	Why   string    `json:"why,omitempty"`
+	Since time.Time `json:"since"`
+}
+
 // Live is what the daemon knows about an agent.
 type Live struct {
 	State       state.State  `json:"state"`
@@ -169,9 +179,10 @@ type Live struct {
 	// Update is the version of its harness that a restart would bring, if
 	// it runs another.
 	Update string `json:"update,omitempty"`
-	// Awaits and Silent: see Card.
-	Awaits int      `json:"awaits,omitempty"`
-	Silent *Silence `json:"silent,omitempty"`
+	// Awaits, Silent and Reserved: see Card.
+	Awaits   int        `json:"awaits,omitempty"`
+	Silent   *Silence   `json:"silent,omitempty"`
+	Reserved []Reserved `json:"reserved,omitempty"`
 	// As is set with Held: what it starts (or runs) as without that, which
 	// a reader of its repo spec can't tell.
 	As *RunsAs `json:"as,omitempty"`
@@ -424,7 +435,7 @@ func (c Card) WithLive(l Live) Card {
 	}
 	c.Stale, c.Inbox, c.Task, c.Trace, c.UpdatedAt = l.Stale, l.Inbox, l.Task, l.Trace, l.UpdatedAt
 	c.StateReason = ptr(string(l.StateReason))
-	c.StartError, c.Allows, c.Awaits, c.Silent = l.StartError, l.Allows, l.Awaits, l.Silent
+	c.StartError, c.Allows, c.Awaits, c.Silent, c.Reserved = l.StartError, l.Allows, l.Awaits, l.Silent, l.Reserved
 	c.Changes, c.NewVM, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded, c.Update = l.Changes, l.NewVM, l.Held, l.OwnLogin, l.SignIn, l.LoginEnded, l.Update
 	if l.As != nil {
 		c.Harness, c.Model = l.As.Harness, ptr(l.As.Model)

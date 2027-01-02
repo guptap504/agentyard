@@ -19,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/driver"
 	hn "github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -129,6 +130,8 @@ type agentRecord struct {
 	// idle_timeout: started for a message, and touched by a person since.
 	ForMessage bool `json:"for_message,omitempty"`
 	Touched    bool `json:"touched,omitempty"`
+	// Reserved are the files it's changing (files.go).
+	Reserved []registry.Reserved `json:"reserved,omitempty"`
 	// Worker: an ephemeral project's worker (worker.go).
 	Worker *workerRecord `json:"worker,omitempty"`
 	// ApprovedRepo is its repo spec as the user approved it (repohold.go);
@@ -253,7 +256,7 @@ func (b *Broker) persistLocked() {
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
 	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Again: a.secondTry, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Offers: a.offers, Made: a.made, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
-		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
+		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo, Reserved: a.reserved}
 	if a.worker == nil && !a.stoppedByUser {
 		rec.Back = a.relaunch && !a.spawning || a.spawning && b.closed && (a.cancelSpawn == "" || a.cancelSpawn == cancelRestart || a.cancelSpawn == cancelUp)
 	}
@@ -416,7 +419,11 @@ func (b *Broker) hearMissed(a *agent) bool {
 		text, _ := os.ReadFile(f)
 		for line := range bytes.Lines(text) {
 			var p wire.HookParams
-			if json.Unmarshal(line, &p) == nil {
+			switch err := json.Unmarshal(line, &p); {
+			case err != nil:
+			case len(p.Events) == 0:
+				evs = append(evs, hn.OldDialect(p.Event, p.Input)...)
+			default:
 				evs = append(evs, p.Events...)
 			}
 		}
@@ -609,7 +616,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	now := b.clk.Now()
 	a.stoppedByUser, a.secondTry = rec.StoppedByUser, rec.Again
 	a.spawnPrint, a.spawned, a.createdAs, a.offers, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Offers, rec.Isolation
-	a.made = rec.Made
+	a.made, a.reserved = rec.Made, rec.Reserved
 	if sp := rec.Spawned; sp != nil && sp.Harness == a.spec.Harness && blk.ID != "" {
 		run := *a.spec // it goes on with the plugin it was started with
 		run.Script, a.script = sp.Script, sp.Script

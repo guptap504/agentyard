@@ -452,7 +452,7 @@ func (b *Broker) about(a *agent) string {
 		fmt.Fprintf(&w, " Git over SSH to %s works with the user's SSH keys, through agentyard: the keys aren't in this sandbox, and each use is shown to the user. For ssh itself, use ssh -F /state/ssh/config.", strings.Join(s.SSH.Hosts, ", "))
 	}
 	if len(subs) > 0 {
-		fmt.Fprintf(&w, " You have subagents, each an agent with a conversation of its own that it keeps, who work in your folder and with your access: %s. Hand them work that fits them with a2a_send_task, as to any agent (peer: `%s`), several at once if the pieces are independent. They change the same files as you do: say which are theirs, and leave those alone meanwhile. They know only what you tell them and what they did before.", strings.Join(subs, "; "), firstSub)
+		fmt.Fprintf(&w, " You have subagents, each an agent with a conversation of its own that it keeps, who work in your folder and with your access: %s. Hand them work that fits them with a2a_send_task, as to any agent (peer: `%s`), several at once if the pieces are independent. They change the same files as you do: say which are theirs, and leave those alone meanwhile. "+filesUse+" They know only what you tell them and what they did before.", strings.Join(subs, "; "), firstSub)
 	}
 	if s.Sub == "" && s.NoSubagents() == "" {
 		if len(subs) > 0 {
@@ -493,6 +493,9 @@ func (b *Broker) about(a *agent) string {
 	return w.String()
 }
 
+// filesUse is for those who aren't alone in their folder.
+const filesUse = "Before you change files there, reserve them with files_reserve, and give them back with files_release when you're done: the others are told who has what. What another has reserved isn't yours to change."
+
 // subBrief says what a subagent is. Callers hold mu.
 func (b *Broker) subBrief(s *spec.Spec, host bool) string {
 	main := "`" + config.MainOf(s.Address()) + "`"
@@ -513,7 +516,7 @@ func (b *Broker) subBrief(s *spec.Spec, host bool) string {
 	if d := strings.TrimSpace(s.Description); d != "" {
 		out += " What you're for: " + strings.TrimSuffix(oneLine(d, 300), ".") + "."
 	}
-	return out + " Others work in the same folder meanwhile, so keep to the files your work needs, and leave changes that aren't yours as they are. Each task says whether to commit; if you do, then only your own files, by name, and never on another branch."
+	return out + " Others work in the same folder meanwhile, so keep to the files your work needs, and leave changes that aren't yours as they are. " + filesUse + " Each task says whether to commit; if you do, then only your own files, by name, and never on another branch."
 }
 
 // mountsBrief tells the agent about the user's folders shared with it

@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -435,7 +436,20 @@ func (h *harness) submit(addr, prompt string) {
 func (h *harness) hookAt(addr, event string, input map[string]any) {
 	h.t.Helper()
 	raw, _ := json.Marshal(input)
-	if _, err := h.b.Hook(addr, wire.HookParams{Event: event, Input: raw}, h.clk.Now()); err != nil {
+	b := h.b
+	p := wire.HookParams{Event: event, Input: raw}
+	_, err := b.Hook(addr, p, h.clk.Now())
+	if errors.Is(err, errClosed) { // the guest keeps it for the next daemon
+		p.Replayed = true
+		b.mu.Lock()
+		spool := filepath.Join(b.agents[addr].spec.StateDir(b.cfg.Dir), wire.SpoolName)
+		b.mu.Unlock()
+		line, _ := json.Marshal(p)
+		if err = os.MkdirAll(filepath.Dir(spool), 0o755); err == nil {
+			err = os.WriteFile(spool, append(line, '\n'), 0o600)
+		}
+	}
+	if err != nil {
 		h.t.Fatal(err)
 	}
 }

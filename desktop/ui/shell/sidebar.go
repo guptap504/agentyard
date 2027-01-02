@@ -349,6 +349,13 @@ func (sh *Shell) agent(addr string, stands func() []core.Agent, subs func() int,
 		if x.Awaits > 0 && x.State == state.Waiting {
 			at = "Waiting for " + kit.Plural(x.Awaits, "subagent") + "\n" + at
 		}
+		if n := len(x.Reserved); n > 0 {
+			files := x.Reserved[0].Path
+			if n > 1 {
+				files += " and " + kit.Plural(n-1, "more file")
+			}
+			at = "Has reserved " + files + "\n" + at
+		}
 		if x.Silent != nil {
 			at = "It's at work, but " + x.Silent.Words() + ". It may be in something long, or stuck.\n" + at
 		}

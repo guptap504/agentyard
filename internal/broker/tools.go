@@ -80,6 +80,9 @@ func (b *Broker) Call(ctx context.Context, caller, method string, params json.Ra
 	if wire.IsCanvas(method) {
 		return b.canvasCall(caller, method, params)
 	}
+	if wire.IsFiles(method) {
+		return b.filesCall(caller, method, params)
+	}
 	if wire.IsResult(method) {
 		return b.resultCall(caller, method, params)
 	}

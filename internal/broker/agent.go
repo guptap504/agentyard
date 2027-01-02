@@ -215,12 +215,16 @@ type agent struct {
 	// before SessionStart (the last lines, such as smolvm's error), until
 	// the next start or SessionStart. vmReset says this start already
 	// restarted the VM once to get past a broken exec.
-	launchErr  string
-	cutShort   bool      // the daemons before this one ended while they were starting it; until its next start
-	heard      time.Time // its harness's last word, whatever it was (silent.go)
-	inTool     string    // the tool it's in, as its harness calls it
-	secondTry  bool      // this start, or the one to come, is the second try of one that was cut short
-	launchExit string    // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
+	launchErr string
+	cutShort  bool      // the daemons before this one ended while they were starting it; until its next start
+	heard     time.Time // its harness's last word, whatever it was (silent.go)
+	inTool    string    // the tool it's in, as its harness calls it
+	// reserved are the files it's changing (files.go), and rested since when
+	// it has done nothing, if it has any.
+	reserved   []registry.Reserved
+	rested     time.Time
+	secondTry  bool   // this start, or the one to come, is the second try of one that was cut short
+	launchExit string // how it ended, after "exited": " (code 1)"; "" if it didn't, or that isn't known
 	// asks: it was launched, and a question of its own is on its window
 	// before it's up: a first run's, or its update's (state.ReasonAsks).
 	asks        bool

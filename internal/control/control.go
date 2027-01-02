@@ -734,6 +734,9 @@ func serveConn(ctx context.Context, c net.Conn, d Daemon) {
 			continue
 		}
 		res, err := handle(ctx, d, w, m)
+		if err != nil && ctx.Err() != nil {
+			return // it failed of the daemon's end: with no answer the caller knows that (ErrCut)
+		}
 		if err != nil {
 			w.Send(wire.NewError(m.ID, &wire.Error{Code: wire.CodeToolError, Message: err.Error()}))
 			continue

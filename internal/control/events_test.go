@@ -284,3 +284,37 @@ func TestInstallBrowser(t *testing.T) {
 		t.Errorf("an older daemon: %v", err)
 	}
 }
+
+// slowDaemon is at a call until it's told to end.
+type slowDaemon struct {
+	*fakeDaemon
+	at chan struct{}
+}
+
+func (d slowDaemon) ResetAgent(ctx context.Context, _ string) (ResetResult, error) {
+	close(d.at)
+	<-ctx.Done()
+	return ResetResult{}, ctx.Err()
+}
+
+// A daemon that ends in the middle of a call says nothing of its own end as
+// the call's error: who called learns that it went away.
+func TestEndsInACall(t *testing.T) {
+	d := slowDaemon{&fakeDaemon{}, make(chan struct{})}
+	dir := testkit.ShortDir(t)
+	ln, err := net.Listen("unix", SocketPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, end := context.WithCancel(context.Background())
+	defer end()
+	go Serve(ctx, ln, d)
+	c, err := Dial(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { <-d.at; end() }()
+	if _, err := c.Reset(t.Context(), "backend"); !errors.Is(err, ErrCut) {
+		t.Errorf("%v", err)
+	}
+}

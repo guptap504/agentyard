@@ -792,7 +792,28 @@ func (a *App) SetUnsaved(agent string, n int) {
 
 // Ended says that the program of a window ended or the window closed
 // (Terminal's OnEnd): its tab goes if the window did.
-func (a *App) Ended(agent, window string) { a.list(agent, nil) }
+func (a *App) Ended(agent, window string) {
+	a.list(agent, nil)
+	a.after(time.Second, func() { a.elsewhere(agent, window) })
+}
+
+// elsewhere opens an agent again that runs in another session than the one
+// whose window ended: it stopped and was started at once, by a message say, and
+// runs for all the app heard, so no news of it comes.
+func (a *App) elsewhere(agent, window string) {
+	still := func() bool {
+		x := a.PeekAgent(agent)
+		return x != nil && x.Running && !x.Away && slices.ContainsFunc(a.PeekTabs(agent).Windows, func(w core.Window) bool { return w.ID == window })
+	}
+	if !still() {
+		return
+	}
+	Go(a, func() (struct{}, error) { _, err := a.Core.Windows(agent); return struct{}{}, err }, func(_ struct{}, err error) {
+		if err != nil && still() {
+			a.openRun(agent, "")
+		}
+	})
+}
 
 // ---- windows and tab states, read again as core says they changed
 

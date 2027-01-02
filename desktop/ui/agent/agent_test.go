@@ -1237,6 +1237,26 @@ func TestOpeningOverARestart(t *testing.T) {
 	r.Hasnt("before it answered")
 }
 
+// The agent's program dies and it's started again before the app hears that it
+// stopped: its page shows the new window by itself.
+func TestStartedAnewUnheard(t *testing.T) {
+	r := uitest.New(t)
+	r.Go("web")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	old := r.Shell.Term().Window
+	r.Daemon.Fail("Windows", errors.New("no session web")) // the one the app knows
+	r.Daemon.Update(func(m *coretest.Mesh) {
+		for i, w := range m.Windows["web"] {
+			if w.ID == old {
+				m.Windows["web"][i].ID = "w-anew"
+			}
+		}
+	})
+	r.Showing().Options.OnState(app.TermStatus{State: app.TermEnded, Why: "the program exited (code -1)"})
+	r.Until("its new window", func() bool { x := r.Shell.Term(); return x != nil && x.Window == "w-anew" })
+	r.Hasnt("This window's connection ended.")
+}
+
 // The connection drops and is back while the first opening is under way, which
 // fails for it: the page opens by itself, whichever news comes first. One that
 // fails so each time isn't tried for ever.

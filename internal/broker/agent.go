@@ -471,6 +471,7 @@ type Task struct {
 	round            int
 	checked, checkOf []string
 	remoteDone       bool
+	remoteErr        string // why the link didn't take its end, last
 	remoteNote       string
 	nudge            chan struct{}
 }

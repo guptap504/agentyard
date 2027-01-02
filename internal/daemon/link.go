@@ -16,6 +16,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/audit"
 	"github.com/guptap504/agentyard/internal/broker"
+	"github.com/guptap504/agentyard/internal/bus"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/creds"
@@ -89,6 +90,11 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		d.log.Error("links: " + err.Error())
 		return func() {}
 	}
+	msgs, err := bus.Open(filepath.Join(d.o.Dir, "bus"), d.log)
+	if err != nil {
+		d.log.Error("links: " + err.Error())
+		return func() {}
+	}
 	lo := d.o.Link
 	mgr, err := link.New(link.Options{
 		Self: func() string { return d.Broker.Mesh().SelfName() },
@@ -100,13 +106,13 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 			return id
 		},
 		Hosts: func() []config.Host { return d.Broker.Mesh().Hosts },
-		Store: st, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
+		Store: st, Bus: msgs, Local: &linkLocal{d: d}, Log: d.log, Dial: lo.Dial,
 		Build:     link.Build{ID: update.BuildID(), Version: d.o.Version, Platform: runtime.GOOS + "/" + runtime.GOARCH},
 		Keepalive: lo.Keepalive, Misses: lo.Misses, BackoffMax: lo.BackoffMax,
 	})
 	if err != nil {
 		d.log.Error("links: " + err.Error())
-		return func() {}
+		return msgs.Close
 	}
 	d.links.Store(mgr)
 	d.Broker.SetRemote(linkRemote{mgr})
@@ -114,11 +120,12 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 	ln, err := listen.Unix(sock) // ours: we hold the pid lock
 	if err != nil {
 		d.log.Error("links: the link socket: " + err.Error())
-		return func() {}
+		return msgs.Close
 	}
 	lctx, cancel := context.WithCancel(ctx)
 	go mgr.Serve(lctx, ln)
-	go mgr.Run(lctx)
+	ended := make(chan struct{})
+	go func() { mgr.Run(lctx); close(ended) }()
 	// Our cards follow our agents' live state, and mesh.yaml (peers decide
 	// what each host sees): changes go out as they happen.
 	stopSub := d.Broker.Subscribe(func(addr string, _ registry.Live) {
@@ -191,6 +198,8 @@ func (d *Daemon) startLinks(ctx context.Context, db *audit.Log) (stop func()) {
 		cancel()
 		ln.Close()
 		os.Remove(sock)
+		<-ended
+		msgs.Close()
 		if _, linked := config.LastUsed(d.o.Dir, time.Now()); linked {
 			d.markUsed(true) // not any more
 		}

@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -21,7 +22,7 @@ import (
 // Multi-host (PLAN.md §7). An agent on another host is name@host. A task
 // for one is made here as usual (peers, trace stamping, max_hops and
 // max_tasks_per_trace are checked on this side) and handed to the link
-// (internal/link), which journals it in the host's outbox. That host's
+// (internal/link), which keeps it until that host has it. That host's
 // daemon checks its own peers and guardrails, owns the task from then on
 // and delivers it to its agent with its own policy; it sends the task's
 // end back (a reply, a failure or a cancel) and best-effort progress.
@@ -204,13 +205,23 @@ func allowsOf(p *RemotePeers, host string) *registry.Allows {
 	return out
 }
 
+// remoteOp is a message for a host that's yet to be handed to the link.
+type remoteOp struct {
+	host, op, task, trace string
+	do                    func(Remote) error
+	failed                bool // and it was said
+}
+
 // remoteState is the broker's view of its links. Guarded by Broker.mu.
 type remoteState struct {
 	r     Remote
 	up    map[string]bool                  // host → link up
 	cards map[string]map[string]RemoteCard // host → name → card
-	ops   []func(Remote)                   // cancels and kills to send, in order
-	kick  chan struct{}
+	ops   []remoteOp                       // cancels and kills to send, in order
+	// resent are the hosts that were sent what may not have been queued
+	// for them when this daemon's last run ended.
+	resent map[string]bool
+	kick   chan struct{}
 }
 
 // SetRemote connects the broker to its links and starts sending what
@@ -218,7 +229,7 @@ type remoteState struct {
 // cancels and kills. Call it once, after New.
 func (b *Broker) SetRemote(r Remote) {
 	b.mu.Lock()
-	b.rs = &remoteState{r: r, up: map[string]bool{}, cards: map[string]map[string]RemoteCard{}, kick: make(chan struct{}, 1)}
+	b.rs = &remoteState{r: r, up: map[string]bool{}, cards: map[string]map[string]RemoteCard{}, kick: make(chan struct{}, 1), resent: map[string]bool{}}
 	rs := b.rs
 	b.mu.Unlock()
 	go func() {
@@ -283,8 +294,9 @@ func (b *Broker) remoteNudgeLocked() {
 func (b *Broker) sendRemote(t *Task, s *spec.Spec) error {
 	b.mu.Lock()
 	rs := b.rs
-	rt := RemoteTask{ID: t.ID, From: config.FirstOf(t.From), To: config.Address{Name: s.Name, Sub: s.Sub}.String(), Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
+	rt := b.asRemoteLocked(t, s.Host)
 	b.mu.Unlock()
+	b.flushStore() // else a crash could give its id, which that host will know, to another task
 	var err error
 	if rs == nil {
 		err = fmt.Errorf("this daemon has no links to other hosts")
@@ -307,6 +319,11 @@ func (b *Broker) sendRemote(t *Task, s *spec.Spec) error {
 	b.audit(audit.Entry{Kind: "sent_remote", Agent: t.From, Task: t.ID, Trace: t.Trace, Detail: map[string]any{"host": s.Host, "to": s.Name, "link_up": up}})
 	b.taskEvent(t.To, t, progress.StepTaskQueued, progress.Info, fmt.Sprintf("%s from %s: %s", t.ID, t.From, how), map[string]any{"host": s.Host, "link_up": up}, 0)
 	return nil
+}
+
+// asRemoteLocked is t as it goes to host. Callers hold mu.
+func (b *Broker) asRemoteLocked(t *Task, host string) RemoteTask {
+	return RemoteTask{ID: t.ID, From: config.FirstOf(t.From), To: strings.TrimSuffix(t.To, "@"+host), Message: t.Message, Trace: t.Trace, Hop: t.Hop, TraceTasks: b.traces[t.Trace], ToolUseID: t.ToolUseID, Created: t.Created}
 }
 
 // remotePeerState is a task on another host as its waiting sender sees
@@ -337,13 +354,7 @@ func (b *Broker) remoteCancelLocked(t *Task, why string) {
 		return
 	}
 	id := t.ID
-	b.rs.ops = append(b.rs.ops, func(r Remote) {
-		if err := r.SendCancel(host, id, why); err != nil {
-			b.mu.Lock()
-			b.audit(audit.Entry{Kind: "remote_failed", Task: id, Detail: map[string]any{"host": host, "op": "cancel", "error": err.Error()}})
-			b.mu.Unlock()
-		}
-	})
+	b.rs.ops = append(b.rs.ops, remoteOp{host: host, op: "cancel", task: id, do: func(r Remote) error { return r.SendCancel(host, id, why) }})
 	b.remoteNudgeLocked()
 }
 
@@ -362,13 +373,7 @@ func (b *Broker) remoteKillLocked(killed []*Task, from string) {
 				continue
 			}
 			seen[k] = true
-			b.rs.ops = append(b.rs.ops, func(r Remote) {
-				if err := r.SendKill(k.host, k.trace); err != nil {
-					b.mu.Lock()
-					b.audit(audit.Entry{Kind: "remote_failed", Trace: k.trace, Detail: map[string]any{"host": k.host, "op": "kill", "error": err.Error()}})
-					b.mu.Unlock()
-				}
-			})
+			b.rs.ops = append(b.rs.ops, remoteOp{host: k.host, op: "kill", trace: k.trace, do: func(r Remote) error { return r.SendKill(k.host, k.trace) }})
 		}
 	}
 	b.remoteNudgeLocked()
@@ -412,13 +417,25 @@ func (b *Broker) remoteSweep() {
 	}
 	b.mu.Unlock()
 	for _, op := range ops {
-		op(rs.r)
+		if err := op.do(rs.r); err != nil {
+			b.mu.Lock()
+			if !op.failed {
+				b.audit(audit.Entry{Kind: "remote_failed", Task: op.task, Trace: op.trace, Detail: map[string]any{"host": op.host, "op": op.op, "error": err.Error()}})
+			}
+			if op.failed = true; b.mesh().Host(op.host) != nil { // no room for it now: again
+				rs.ops = append(rs.ops, op)
+			}
+			b.mu.Unlock()
+		}
 	}
 	var sent []*Task
 	for i, t := range replies {
 		if err := rs.r.SendReply(t.RemoteHost, replyMsgs[i]); err != nil {
 			b.mu.Lock()
-			b.audit(audit.Entry{Kind: "remote_failed", Task: t.ID, Detail: map[string]any{"host": t.RemoteHost, "op": "reply", "error": err.Error()}})
+			if t.remoteErr != err.Error() { // it's tried again at every sweep
+				t.remoteErr = err.Error()
+				b.audit(audit.Entry{Kind: "remote_failed", Task: t.ID, Detail: map[string]any{"host": t.RemoteHost, "op": "reply", "error": err.Error()}})
+			}
 			b.mu.Unlock()
 			continue
 		}
@@ -597,6 +614,7 @@ func (b *Broker) RemoteReply(host string, r RemoteReply) error {
 	}
 	b.persistLocked()
 	b.mu.Unlock()
+	b.flushStore() // it isn't sent again once the link has our answer
 	b.publish()
 	return nil
 }
@@ -611,20 +629,16 @@ func or(s, def string) string {
 // RemoteCancel cancels a task host sent here (its sender cancelled it).
 func (b *Broker) RemoteCancel(host, theirID, why string) error {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, t := range b.tasks {
-		if t.RemoteHost == host && t.RemoteID == theirID {
-			if t.open() {
-				if why == "" {
-					why = "cancelled on " + host
-				}
-				b.cancelLocked(t, why)
-				b.persistLocked()
-			}
-			return nil
+		if t.RemoteHost == host && t.RemoteID == theirID && t.open() {
+			b.cancelLocked(t, cmp.Or(why, "cancelled on "+host))
+			b.persistLocked()
+			break
 		}
 	}
-	return nil // never arrived, or already gone: nothing to cancel
+	b.mu.Unlock() // one that never arrived, or is already gone, has nothing to cancel
+	b.flushStore()
+	return nil
 }
 
 // RemoteKill is agentyard kill of a trace on host that crossed to here.
@@ -635,6 +649,7 @@ func (b *Broker) RemoteKill(host, trace string) error {
 		b.audit(audit.Entry{Kind: "killed_remote", Trace: trace, Detail: map[string]any{"host": host, "tasks": killed}})
 		b.mu.Unlock()
 	}
+	b.flushStore()
 	return err
 }
 
@@ -679,6 +694,24 @@ func (b *Broker) RemoteLinkChanged(host string, up bool) {
 		for _, t := range b.tasks {
 			if t.RemoteHost == host && t.open() {
 				t.remoteNote = "" // send its progress again on the new session
+			}
+		}
+		// A task from before this daemon that it may have died on before it
+		// was queued. One that was is the same again.
+		if !b.rs.resent[host] {
+			b.rs.resent[host] = true
+			for _, t := range b.tasks {
+				if t.open() && hostOf(t.To) == host && t.RemoteID == "" {
+					b.rs.ops = append(b.rs.ops, remoteOp{host: host, op: "task", task: t.ID, do: func(r Remote) error {
+						b.mu.Lock()
+						rt, open := b.asRemoteLocked(t, host), t.open()
+						b.mu.Unlock()
+						if !open {
+							return nil
+						}
+						return r.SendTask(host, rt)
+					}})
+				}
 			}
 		}
 	}

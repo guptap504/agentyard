@@ -625,8 +625,11 @@ func (f *Form) model() {
 		}
 		return ""
 	}, HintOf: func() string {
+		if id := strings.TrimSpace(f.Model.Get()); listed() && id != "" && !slices.ContainsFunc(f.models.Value.Get(), func(c core.Choice) bool { return c.ID == id }) {
+			return name() + " doesn't list " + id + " on " + Where(f.Machine.Host()) + ". Check how it's written: some coding agents use another model without a word if they don't know one."
+		}
 		if listed() {
-			return kit.Plural(len(f.models.Value.Get()), "model") + " listed by " + name() + " on " + Where(f.Machine.Host()) + ", with its login there. Any other ID works too."
+			return kit.Plural(len(f.models.Value.Get()), "model") + " listed by " + name() + " on " + Where(f.Machine.Host()) + ", with its login there. You can type another ID too."
 		}
 		first := "Its own default"
 		if f.main != nil {

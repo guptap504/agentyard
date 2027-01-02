@@ -24,7 +24,7 @@
 
 connector {
   api = 6,
-  version = 1,
+  version = 2,
   kind = "harness",
   name = "agy",
   title = "Antigravity CLI",
@@ -467,6 +467,10 @@ end
 local function planned_files(inp, cfg, mode)
   local allows = inp.permissions.mode == "allow"
   local trusted = json.list { inp.workdir }
+  if inp.isolation == "none" then
+    local real = files.real(inp.workdir)
+    if real and real ~= inp.workdir then table.insert(trusted, real) end
+  end
   local settings, purpose = { trustedWorkspaces = trusted }, "merged: " .. inp.workdir .. " trusted"
   if mode == "api_key" then
     settings.modelProvider = "gemini"

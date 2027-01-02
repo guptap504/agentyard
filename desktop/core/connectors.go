@@ -278,6 +278,15 @@ func (c *Core) RenameConnector(host, id, called string) error {
 	return c.connector(control.ConnectorsParams{Action: control.ConnectorsRename, Host: host, ID: id, Called: called})
 }
 
+// MoveConnector has one of host's live on to from now on, with its sign-in and
+// its agents, and gives its ID there.
+func (c *Core) MoveConnector(host, id, to string) (string, error) {
+	ctx, cancel := c.call(3 * time.Minute)
+	defer cancel()
+	a, err := c.b.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsMove, Host: host, ID: id, To: to})
+	return a.ID, err
+}
+
 // Writing one: its text, what's wrong with it, and how a tool of it did.
 type (
 	ConnectorText    = connectors.Script

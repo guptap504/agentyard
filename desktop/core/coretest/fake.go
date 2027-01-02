@@ -310,7 +310,13 @@ func (f *Fake) Snapshot(ctx context.Context) ui.Snapshot {
 	defer f.mu.Unlock()
 	s := f.Snap
 	s.At, s.Err = time.Now(), err
-	s.Cards, s.Tasks = slices.Clone(s.Cards), slices.Clone(s.Tasks)
+	// Its own copy, as a real one is: Update changes the mesh while core reads.
+	s.Cards, s.Tasks, s.Links = slices.Clone(s.Cards), slices.Clone(s.Tasks), slices.Clone(s.Links)
+	s.Live, s.Peers, s.Versions = maps.Clone(s.Live), maps.Clone(s.Peers), slices.Clone(s.Versions)
+	if s.Daemon != nil {
+		d := *s.Daemon
+		s.Daemon = &d
+	}
 	for i, c := range s.Cards {
 		for _, x := range spec.Asks(f.Asks[c.Address]) {
 			s.Cards[i].Held = append(s.Cards[i].Held, x.Short())

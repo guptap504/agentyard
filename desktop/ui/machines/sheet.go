@@ -347,7 +347,8 @@ func (f *feature) isolation(m *forms.Machine) {
 		if v == ui.Untrack(now) {
 			return
 		}
-		call.Run(func() error { return a.Core.DefaultIsolation(ui.Untrack(m.Host), v) }, func() {
+		host := ui.Untrack(m.Host) // not in the call, which isn't on the window's thread
+		call.Run(func() error { return a.Core.DefaultIsolation(host, v) }, func() {
 			m.Reload()
 			f.hosts.Reload()
 		})

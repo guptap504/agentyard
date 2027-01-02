@@ -150,9 +150,12 @@ jobs:
         working-directory: desktop
         run: go run ./term/natives
 
+      # The race detector needs no C compiler on a Mac: it finds what's read
+      # off the window's thread. The test left out there is of speed, which the
+      # detector takes away.
       - name: Test
         working-directory: desktop
-        run: go test -count=1 ./...
+        run: go test ${{ runner.os == 'macOS' && '-race -skip TestTextsMadeToHang' || '' }} -count=1 ./...
 
       - name: Test our patches to MyGo's packaging and updates
         working-directory: desktop/third_party/mygo

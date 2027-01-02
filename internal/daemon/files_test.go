@@ -56,6 +56,29 @@ func testFilesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon, repo 
 		}
 		os.WriteFile(filepath.Join(repo, "y", "notes.md"), []byte("# y\n"), 0o640)
 	}
+	// A file that's no text, in parts, and what isn't one.
+	pic := []byte("\x89PNG\x00\xff\xfe and the rest")
+	os.WriteFile(filepath.Join(repo, "y", "pic.png"), pic, 0o644)
+	part := control.FilePartParams{FileParams: control.FileParams{Agent: "y@b", Path: "pic.png"}, Off: 4, Max: 3}
+	if r, err := a.FilePart(ctx, part); err != nil || string(r.Data) != "\x00\xff\xfe" || r.Size != int64(len(pic)) || r.Dir {
+		t.Errorf("a part: %+v %v", r, err)
+	}
+	part.Off, part.Max = 0, 0
+	if r, err := a.FilePart(ctx, part); err != nil || !slices.Equal(r.Data, pic) {
+		t.Errorf("all of it: %+v %v", r, err)
+	}
+	part.Path = ""
+	if r, err := a.FilePart(ctx, part); err != nil || !r.Dir || !r.Exists {
+		t.Errorf("the folder: %+v %v", r, err)
+	}
+	part.Path = "gone.png"
+	if r, err := a.FilePart(ctx, part); err != nil || r.Exists {
+		t.Errorf("one that isn't there: %+v %v", r, err)
+	}
+	part.Path = "../x/secret"
+	if r, err := a.FilePart(ctx, part); err == nil {
+		t.Errorf("a part of x's file: %+v", r)
+	}
 	if l, err := a.FileNames(ctx, control.FileParams{Agent: "y@b"}); err != nil || !slices.Contains(l.Files, "notes.md") || l.More {
 		t.Errorf("names: %+v %v", l, err)
 	}

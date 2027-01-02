@@ -107,6 +107,9 @@ type Backend interface {
 	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
 	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	// FilePart reads up to most bytes (0: as many as a message takes) of a
+	// file of any kind from off on, or says that it's a folder.
+	FilePart(ctx context.Context, agent, path string, off int64, most int) (control.FilePart, error)
 	// FileNames is every file of a project, less what git ignores, to go
 	// to one by its name.
 	FileNames(ctx context.Context, agent string) (control.FileNames, error)

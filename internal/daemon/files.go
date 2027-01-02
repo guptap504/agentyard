@@ -123,6 +123,26 @@ func (d *Daemon) FileStat(ctx context.Context, p control.FileParams) (control.Fi
 	return fs.Stat(p.Path)
 }
 
+// FilePart reads some of a file's bytes: for what the editor doesn't show.
+func (d *Daemon) FilePart(ctx context.Context, p control.FilePartParams) (control.FilePart, error) {
+	host, name, err := d.fileHost(p.FileParams)
+	if err != nil {
+		return control.FilePart{}, err
+	}
+	if host != "" {
+		var r control.FilePart
+		q := p
+		q.FileParams = control.FileParams{Agent: name, Path: p.Path}
+		err := d.fileRemote(ctx, host, control.MethodFilePart, q, &r)
+		return r, err
+	}
+	fs, err := d.projectFS(name)
+	if err != nil {
+		return control.FilePart{}, err
+	}
+	return fs.Part(p.Path, p.Off, p.Max)
+}
+
 // FileNames is every file of a project's folder (vcs.Files).
 func (d *Daemon) FileNames(ctx context.Context, p control.FileParams) (control.FileNames, error) {
 	host, name, err := d.fileHost(p)
@@ -174,6 +194,17 @@ func (d *Daemon) FileWrite(ctx context.Context, p control.FileWriteParams) (cont
 // filesFromLink is the dialing host's app at one of our projects' files.
 // It names an agent of this host, never another hop.
 func (d *Daemon) filesFromLink(ctx context.Context, host, method string, raw json.RawMessage) (any, error) {
+	if method == control.MethodFilePart {
+		var p control.FilePartParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		if p.Host != "" || strings.Contains(p.Agent, "@") {
+			return nil, errors.New("files from another host name a project of this one")
+		}
+		d.log.Debug("links: "+host+" asks to "+method+" "+p.Path+" in "+p.Agent, "host", host)
+		return d.FilePart(ctx, p)
+	}
 	var p control.FileWriteParams // a FileParams, or a write
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err

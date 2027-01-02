@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ type far struct {
 	Hosts []string          // as for network.add
 	Dirs  map[string]string // the others' folders
 	Seed  uint64
-	Die   string // kill yourself: as you "take" a task, or "hear" of one; once
+	Die   string // kill yourself: as you "take" a task, or "hear" of one, at once or "hear slowly"; once
 	Panic string // the task that makes the daemon panic
 	Own   bool   // the daemon's own times, not quick ones
 }
@@ -163,7 +164,14 @@ func (f far) run() {
 		}
 		return nil
 	}
-	d.hears = func(string, string) { once("hear") }
+	var first atomic.Bool
+	d.hears = func(string, string) {
+		once("hear")
+		if f.Die == "hear slowly" && first.CompareAndSwap(false, true) {
+			time.Sleep(500 * time.Millisecond) // what comes after it is told meanwhile
+			once("hear slowly")
+		}
+	}
 	d.write(record{Kind: "began"})
 	if err := d.open(); err != nil {
 		fmt.Fprintln(os.Stderr, f.Name+":", err)
@@ -467,7 +475,13 @@ func dies(t *testing.T, who, when string) {
 func TestKilledAsItTakes(t *testing.T) { t.Parallel(); dies(t, "b", "take") }
 
 // Killed as it's told what became of a task: it's told again.
-func TestKilledAsItHears(t *testing.T) { t.Parallel(); whole(t); dies(t, "a", "hear") }
+func TestKilledAsItHears(t *testing.T) {
+	t.Parallel()
+	whole(t)
+	for _, when := range []string{"hear", "hear slowly"} {
+		t.Run(when, func(t *testing.T) { t.Parallel(); dies(t, "a", when) })
+	}
+}
 
 // A message that makes the daemon panic doesn't do so for ever: what comes
 // after it arrives, and its sender hears of it.

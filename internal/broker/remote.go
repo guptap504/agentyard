@@ -99,7 +99,9 @@ type RemoteCard struct {
 	UpdatedAt        *time.Time
 	Peers            *RemotePeers // nil: its host's agentyard is older, and doesn't say
 	Awaits           int          // registry.Card.Awaits
-	Instances        int          // registry.Card.Instances
+	Silent           *registry.Silence
+	Reserved         []registry.Reserved
+	Instances        int // registry.Card.Instances
 }
 
 // RemotePeers is whom an agent may exchange tasks with by its own host's
@@ -775,7 +777,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 		}
 		rc := RemoteCard{Name: c.Address, Kind: string(c.Kind), Harness: c.Harness, Lifecycle: c.Lifecycle, Inbound: c.Inbound,
 			ApprovalRequired: c.ApprovalRequired, RexSession: c.RexSession, State: c.State, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt,
-			Peers: peersFor(m, c.Address, host, all), Awaits: c.Awaits, Instances: c.Instances}
+			Peers: peersFor(m, c.Address, host, all), Awaits: c.Awaits, Silent: c.Silent, Instances: c.Instances}
 		if c.Description != nil {
 			rc.Description = *c.Description
 		}
@@ -790,6 +792,7 @@ func (b *Broker) CardsFor(host string, all bool) []RemoteCard {
 		}
 		if all { // its owner: what it needs to fix; peers get the reason
 			rc.StartError, rc.Held, rc.OwnLogin, rc.SignIn, rc.LoginEnded, rc.Update = c.StartError, c.Held, c.OwnLogin, c.SignIn, c.LoginEnded, c.Update
+			rc.Reserved = c.Reserved
 		}
 		if c.Trace != nil {
 			rc.Trace = *c.Trace
@@ -831,7 +834,7 @@ func (b *Broker) remoteLivesLocked(now time.Time) []liveChange {
 				l.Allows = &registry.Allows{From: []string{}, To: []string{}, ToUnknown: true}
 			}
 			if c, ok := b.rs.cards[s.Host][name]; ok {
-				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits,
+				l = registry.Live{Allows: allowsOf(c.Peers, s.Host), State: c.State, StateReason: c.Reason, StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, Inbox: c.Inbox, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits, Silent: c.Silent, Reserved: c.Reserved,
 					Remote: &registry.RemoteInfo{Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 						Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession, Instances: c.Instances}}
 				if l.Inbox == nil {

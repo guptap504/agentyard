@@ -291,6 +291,22 @@ peers:
 	if r, err := b.d.Broker.Call(ctx, "y", "canvas_read", nil, nil); err != nil || !strings.Contains(r.(broker.CanvasReadResult).Text, "ellipse mine") {
 		t.Errorf("y reads %v, %v", r, err)
 	}
+	// Which files it's changing is shown to y's owner, and x's not to b, which
+	// isn't x's.
+	for d, agent := range map[*Daemon]string{a.d: "x", b.d: "y"} {
+		if _, err := d.Broker.Call(ctx, agent, wire.MethodFilesReserve, json.RawMessage(`{"paths":["train.py"],"why":"the loss"}`), nil); err != nil {
+			t.Fatalf("%s reserves: %v", agent, err)
+		}
+	}
+	waitUntil(t, "y's files on A", 10*time.Second, func() bool {
+		la, _ := a.d.Broker.Live(ctx)
+		r := la["y@b"].Reserved
+		return len(r) == 1 && r[0].Path == "train.py" && r[0].Why == "the loss" && !r[0].Since.IsZero()
+	})
+	time.Sleep(300 * time.Millisecond)
+	if lb, _ := b.d.Broker.Live(ctx); len(lb["x@a"].Reserved) != 0 || len(lb["y"].Reserved) != 1 {
+		t.Errorf("on B: x has %v, y %v", lb["x@a"].Reserved, lb["y"].Reserved)
+	}
 	testResultsOverTheLink(t, ctx, a.d, b.d)
 	testSchedulesOverTheLink(t, ctx, a.d, b.d)
 	// y opens a tab on B: A's progress gets the cue that y@b's tabs

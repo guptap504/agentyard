@@ -856,7 +856,7 @@ func (l *linkLocal) Cards(host string, owner bool) []link.Card {
 	for _, c := range l.d.Broker.CardsFor(host, owner) {
 		lc := link.Card{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits, Instances: c.Instances}
+			State: string(c.State), StateReason: string(c.Reason), StartError: c.StartError, Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits, Silent: c.Silent, Reserved: c.Reserved, Instances: c.Instances}
 		if p := c.Peers; p != nil {
 			lc.Peers = &link.CardPeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}
@@ -893,7 +893,7 @@ func (l *linkLocal) PeerCards(host string, cards []link.Card) {
 	for _, c := range all {
 		rc := broker.RemoteCard{Name: c.Name, Kind: c.Kind, Description: c.Description, Harness: c.Harness, Model: c.Model, Lifecycle: c.Lifecycle,
 			Inbound: c.Inbound, ApprovalRequired: c.ApprovalRequired, Path: c.Path, RexSession: c.RexSession,
-			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: broker.OnHost(c.StartError, c.Name, host), Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits, Instances: c.Instances}
+			State: state.State(c.State), Reason: state.Reason(c.StateReason), StartError: broker.OnHost(c.StartError, c.Name, host), Held: c.Held, OwnLogin: c.OwnLogin, SignIn: c.SignIn, LoginEnded: c.LoginEnded, Update: c.Update, Stale: c.Stale, UpdatedAt: c.UpdatedAt, Awaits: c.Awaits, Silent: c.Silent, Reserved: c.Reserved, Instances: c.Instances}
 		if p := c.Peers; p != nil {
 			rc.Peers = &broker.RemotePeers{From: p.From, To: p.To, Here: p.Here, Owner: p.Owner}
 		}

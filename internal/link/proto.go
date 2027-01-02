@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
+	"github.com/guptap504/agentyard/internal/registry"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -183,8 +184,11 @@ type Card struct {
 	Subs []Card `json:"subs,omitempty"`
 	// Awaits and Instances: registry.Card's. An instance's own card has the
 	// Name "web/review#2", which an older agentyard leaves out.
-	Awaits    int `json:"awaits,omitempty"`
-	Instances int `json:"instances,omitempty"`
+	Awaits int `json:"awaits,omitempty"`
+	// Silent and Reserved: registry.Card's.
+	Silent    *registry.Silence   `json:"silent,omitempty"`
+	Reserved  []registry.Reserved `json:"reserved,omitempty"`
+	Instances int                 `json:"instances,omitempty"`
 }
 
 // CardPeers is whom an agent may exchange tasks with, by its own host's

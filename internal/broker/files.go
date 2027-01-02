@@ -133,6 +133,10 @@ func (b *Broker) files(caller, method string, p wire.FilesParams) (any, error) {
 	return out, nil
 }
 
+// sameReserved leaves out since when: it's read anew from each card of another
+// machine.
+func sameReserved(a, b registry.Reserved) bool { return a.Path == b.Path && a.Why == b.Why }
+
 func pathsOf(rs []registry.Reserved) (out []string) {
 	for _, r := range rs {
 		out = append(out, r.Path)

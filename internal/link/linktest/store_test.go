@@ -107,7 +107,7 @@ func TestDamagedStore(t *testing.T) {
 					}
 					return k
 				}
-				end := time.Now().Add(20 * time.Second) // each message waits for the disk, and many tests do at once
+				end := time.Now().Add(20 * time.Second)                  // each message waits for the disk, and many tests do at once
 				if _, known := flaws["damage that ends a link"]; known { // it would be waited for in vain
 					end = end.Add(-3 * time.Second)
 				}

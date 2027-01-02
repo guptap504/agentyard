@@ -744,7 +744,7 @@ func (b *Broker) liveOf(a *agent, now time.Time) registry.Live {
 func sameLive(a, b registry.Live) bool {
 	eq := func(x, y *string) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
 	eqb := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
-	return a.State == b.State && a.StateReason == b.StateReason && a.Awaits == b.Awaits && (a.Silent == nil) == (b.Silent == nil) && slices.Equal(a.Reserved, b.Reserved) && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && a.Update == b.Update && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
+	return a.State == b.State && a.StateReason == b.StateReason && a.Awaits == b.Awaits && (a.Silent == nil) == (b.Silent == nil) && slices.EqualFunc(a.Reserved, b.Reserved, sameReserved) && a.StartError == b.StartError && a.OwnLogin == b.OwnLogin && a.SignIn == b.SignIn && a.LoginEnded == b.LoginEnded && eqb(a.Stale, b.Stale) && a.Update == b.Update && slices.Equal(a.Held, b.Held) && (a.As == nil) == (b.As == nil) && (a.As == nil || *a.As == *b.As) &&
 		*a.Inbox == *b.Inbox && eq(a.Task, b.Task) && eq(a.Trace, b.Trace) && workerSame(a.Worker, b.Worker)
 }
 

@@ -552,7 +552,11 @@ func (r *room) hand(ctx context.Context, m said, to []string, text string) {
 	live, _ := r.d.Live(ctx)
 	for _, a := range to {
 		x := sent{Agent: a, Thread: m.Thread, Message: m.Message, Text: text}
-		if why := r.away(live, a); why != "" {
+		why := r.away(live, a)
+		if r.unheard(live, a) {
+			why = r.standby() + " is only just connected"
+		}
+		if why != "" {
 			if len(r.k.Waits) >= mostWaits {
 				r.say(ctx, message{Thread: m.Thread, To: m.Message, Text: "That didn't get to " + a + ": " + why + ", and too much waits for that already."})
 				continue
@@ -601,7 +605,7 @@ func (r *room) pass(ctx context.Context, x sent, l registry.Live) {
 // waits passes on what was kept for agents that can be reached again.
 func (r *room) waits(ctx context.Context, live map[string]registry.Live) {
 	for _, x := range slices.Clone(r.k.Waits) {
-		if r.away(live, x.Agent) != "" {
+		if r.unheard(live, x.Agent) || r.away(live, x.Agent) != "" {
 			continue
 		}
 		r.k.Waits = slices.DeleteFunc(r.k.Waits, func(y sent) bool { return x == y })

@@ -368,6 +368,7 @@ type lease struct {
 	at    time.Time // when that one last answered, by the clock: a sleeping computer's other one stands still
 	alone bool      // it can't be reached, so there's nobody to wait for
 	err   string
+	back  time.Time // when its agents could be reached again, before it said what they got (unheard)
 }
 
 func clock() time.Time { return time.Now().Round(0) }
@@ -425,12 +426,44 @@ func (r *room) renew(ctx context.Context) {
 		r.mu.Lock()
 		n := r.saves
 		r.mu.Unlock()
-		if r.standby() == "" || time.Since(last) < every && n == sent {
+		if r.standby() == "" || time.Since(last) < every && n == sent && !r.wanted() {
 			continue
 		}
 		last, sent = time.Now(), n
 		_ = r.ask(ctx)
 	}
+}
+
+// unheard says that what's for this agent has to wait a moment: it's one of
+// the other machine's, which can be reached again, but may have given it this
+// itself and hasn't said so yet. It has as long as Config.Gone to say it.
+func (r *room) unheard(live map[string]registry.Live, agent string) bool {
+	host := r.standby()
+	if host == "" || !strings.HasSuffix(agent, "@"+host) {
+		return false
+	}
+	away := r.away(live, agent) != ""
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if away || !r.lease.alone && !r.old() {
+		r.lease.back = time.Time{}
+		return false
+	}
+	if r.lease.back.IsZero() {
+		r.lease.back = clock()
+	}
+	return r.awaited()
+}
+
+func (r *room) awaited() bool {
+	return !r.lease.back.IsZero() && clock().Sub(r.lease.back) < r.s.c.Gone
+}
+
+// wanted says that unheard waits for the answer.
+func (r *room) wanted() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.awaited()
 }
 
 // ask has the other one stand by, and takes back what it did.

@@ -27,6 +27,7 @@ type box struct {
 	y     *yard
 	svc   *Service
 	home  string
+	mac   string // the computer's
 	begin func()
 	end   func()
 
@@ -53,10 +54,10 @@ func newBox(t *testing.T) *box {
 	b.begin()
 	t.Cleanup(func() { b.end() })
 	r.end()
-	home := t.TempDir()
+	b.mac = t.TempDir()
 	r.start = func() {
 		ctx, cancel := context.WithCancel(context.Background())
-		svc := Start(ctx, Config{Set: r.set, Home: home, Agents: r.y, Computer: "Mac", Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: r.tg.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		svc := Start(ctx, Config{Set: r.set, Home: b.mac, Agents: r.y, Computer: "Mac", Wait: 1, Every: 10 * time.Millisecond, Gone: gone, Via: r.tg.via, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Hand: func(_ context.Context, host string, s Stand) (Stood, error) {
 				b.mu.Lock()
 				slow := b.slow
@@ -496,4 +497,29 @@ func testStandInPassesOnce(t *testing.T) {
 			t.Errorf("again: %q", b.rig.y.sent)
 		}
 	})
+}
+
+// Nor is it when the computer can reach the agent again before the other
+// machine has said that it got it.
+func TestStandInSaysFirst(t *testing.T) { clocked(t, testStandInSaysFirst) }
+
+func testStandInSaysFirst(t *testing.T) {
+	b := newBox(t)
+	far := func(l registry.Live) { b.rig.y.do(func() { b.rig.y.live["far@box"] = l }) }
+	far(registry.Live{State: state.Unknown, StateReason: state.ReasonLinkDown})
+	b.tg.write(mine, "@far@box once")
+	b.says("Kept for far@box: box isn't connected")
+	time.Sleep(gone / 2) // box has heard of it
+	b.rig.end()
+	b.sentTo(b.y, "far: once")
+	b.set(func() { b.cut = true })
+	b.rig.start()
+	b.until("the computer listens", func() bool { return b.info().On && !b.listens() })
+	time.Sleep(2 * gone)
+	far(registry.Live{State: state.Idle})
+	b.set(func() { b.cut = false })
+	b.tg.write(mine, "@far@box twice")
+	b.sentTo(b.rig.y, "far@box: twice")
+	time.Sleep(2 * gone)
+	b.sentTo(b.rig.y, "far@box: twice")
 }

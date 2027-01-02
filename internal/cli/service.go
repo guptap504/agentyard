@@ -106,7 +106,7 @@ func newServiceSpec(env Env) (serviceSpec, error) {
 	dir := env.dir()
 	s := serviceSpec{Exe: exe, Dir: dir, LogFile: daemon.LogFile(dir)}
 	s.Env = append(s.Env, [2]string{"PATH", servicePath(env.Getenv("PATH"), exe)}, [2]string{"AGENTYARD_HOME", dir})
-	for _, k := range []string{daemon.EnvRexServer, "AGENTYARD_LOG"} {
+	for _, k := range []string{daemon.EnvRexServer, daemon.EnvLogLevel, "AGENTYARD_PLUGINS", "AGENTYARD_HARNESSES"} {
 		if v := env.Getenv(k); v != "" {
 			s.Env = append(s.Env, [2]string{k, v})
 		}

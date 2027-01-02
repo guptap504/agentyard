@@ -85,8 +85,16 @@ tool { name = "all", about = "All the notes", run = function() return {} end }`,
 	if l, err := b.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsList}); err != nil || l.Connectors[0].Access["y"] != connectors.Read {
 		t.Errorf("%+v %v", l.Connectors, err)
 	}
-	if _, err := a.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsAccess, Host: "b", ID: id, Agent: "x", Access: connectors.Read}); err == nil {
-		t.Error("an agent of a's may use what's on b")
+	// So may a's, which b doesn't know.
+	do(control.ConnectorsParams{Action: control.ConnectorsAccess, Host: "b", ID: id, Agent: "x", Access: connectors.Ask})
+	if x := on("b")[0]; len(x.Access) != 2 || x.Access["x"] != connectors.Ask {
+		t.Errorf("%+v", x.Access)
+	}
+	if l, err := b.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsList}); err != nil || l.Connectors[0].Access["x@a"] != connectors.Ask {
+		t.Errorf("%+v %v", l.Connectors, err)
+	}
+	if _, err := b.Connectors(ctx, control.ConnectorsParams{Action: control.ConnectorsAccess, ID: id, Agent: "nobody@a", Access: connectors.Read}); err == nil {
+		t.Error("b's own user may let in an agent that b doesn't know")
 	}
 
 	do(control.ConnectorsParams{Action: control.ConnectorsEverywhere, Host: "b", Name: "notes"})

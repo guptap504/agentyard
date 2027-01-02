@@ -25,6 +25,7 @@ const (
 	// user's browser came back there with, and Called what was signed in to.
 	ConnectorsBack    = "back"
 	ConnectorsAccess  = "access"   // Agent may do Access with ID
+	ConnectorsKeep    = "keep"     // agents on Hosts that aren't among Agents are gone: they may do nothing any more. For the link
 	ConnectorsReview  = "review"   // what the script Source declares, or the plugin Name, whose Text it gives: Script, and Replaces
 	ConnectorsServer  = "server"   // as review, of a plugin written for the MCP server at URL; How "key": the user has a key for it
 	ConnectorsLook    = "look"     // ask the MCP server of ID for its tools again
@@ -64,6 +65,8 @@ type ConnectorsParams struct {
 	ClientSecret string            `json:"client_secret,omitempty"`
 	Agent        string            `json:"agent,omitempty"`
 	Access       connectors.Access `json:"access,omitempty"`
+	Agents       []string          `json:"agents,omitempty"`
+	Hosts        []string          `json:"hosts,omitempty"`
 	Source       string            `json:"source,omitempty"`
 	Tool         string            `json:"tool,omitempty"`
 	Input        json.RawMessage   `json:"input,omitempty"`
@@ -74,6 +77,9 @@ type ConnectorsParams struct {
 	Talk         *connectors.Talk  `json:"talk,omitempty"`
 	Back         string            `json:"back,omitempty"` // where the browser comes back to, if not to this machine
 	Query        string            `json:"query,omitempty"`
+	// Theirs: Agent is one of the machines of the user who asks over the
+	// link, which this one may not know.
+	Theirs bool `json:"-"`
 }
 
 // ConnectorsAnswer is its answer.

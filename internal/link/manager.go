@@ -18,6 +18,7 @@ import (
 
 	"github.com/guptap504/agentyard/internal/bus"
 	"github.com/guptap504/agentyard/internal/config"
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/wire"
 )
@@ -49,6 +50,10 @@ type Local interface {
 	// Browse has this host's app do an agent's browser tool, for a host this
 	// one dials (ErrNoApp: none is open).
 	Browse(ctx context.Context, host string, c wire.BrowseCall) (wire.BrowseAnswer, error)
+	// Account does what an agent of host's may with an account of this
+	// machine. owner: host dialled in as this machine's user, and may ask for
+	// an agent of another of their machines too.
+	Account(ctx context.Context, host string, owner bool, c connectors.FarCall) (connectors.FarAnswer, error)
 	// Forwards is whether this host forwards its logins to host, one it
 	// dials; Forwarding that host, which dialled in, says whether it does.
 	Forwards(host string) bool
@@ -1054,7 +1059,28 @@ func (m *Manager) Login(ctx context.Context, only string, lp LoginParams) (Login
 const (
 	browseWait  = 100 * time.Second
 	controlWait = time.Hour
+	accountWait = 3 * time.Minute // longer than a tool may run
 )
+
+// Account asks host, whichever of the two dialled, what an agent of this
+// machine may do with an account there, or has it do that.
+func (m *Manager) Account(ctx context.Context, host string, c connectors.FarCall) (a connectors.FarAnswer, err error) {
+	p := m.peer(host)
+	if p == nil {
+		return a, errNoHost(host)
+	}
+	s := m.current(p)
+	if s == nil {
+		return a, ErrAway
+	}
+	ctx, cancel := context.WithTimeout(ctx, accountWait)
+	defer cancel()
+	res, err := s.call(ctx, methodAccount, c)
+	if err != nil {
+		return a, err
+	}
+	return a, json.Unmarshal(res, &a)
+}
 
 // ErrNoApp: no app with a browser is open where it was looked for.
 var ErrNoApp = errors.New("no agentyard app with a browser is open")

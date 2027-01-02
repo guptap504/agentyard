@@ -8,6 +8,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 
+	"github.com/guptap504/agentyard/internal/connectors"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -213,6 +214,11 @@ func (m *Manager) now(s *session, msg *nats.Msg) {
 				err = &wire.Error{Code: CodeNoApp, Message: err.Error()}
 			}
 			return a, err
+		})
+	case methodAccount:
+		owner := m.theyDial(p, s)
+		ask(m, s, msg, accountWait, func(ctx context.Context, host string, c connectors.FarCall) (connectors.FarAnswer, error) {
+			return m.o.Local.Account(ctx, host, owner, c)
 		})
 	default:
 		s.answer(msg, nil, &wire.Error{Code: wire.CodeMethodNotFound, Message: "unknown method " + what(msg)})

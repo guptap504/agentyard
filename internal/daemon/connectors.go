@@ -60,10 +60,14 @@ func (d *Daemon) Connectors(ctx context.Context, p control.ConnectorsParams) (a 
 	case control.ConnectorsSignOut:
 		err = set.SignOut(p.ID)
 	case control.ConnectorsAccess:
-		if !d.Broker.HasAgent(p.Agent) {
-			return a, fmt.Errorf("there's no agent %s on this computer", p.Agent)
+		if !d.Broker.HasAgent(p.Agent) && !p.Theirs {
+			if _, _, far := d.remoteAgent(p.Agent); !far || config.MainOf(p.Agent) != p.Agent {
+				return a, fmt.Errorf("there's no agent %s", p.Agent)
+			}
 		}
 		err = set.SetAccess(p.ID, p.Agent, p.Access)
+	case control.ConnectorsKeep:
+		err = set.KeepFar(p.Hosts, p.Agents)
 	case control.ConnectorsReview:
 		if p.Source != "" {
 			a.Script, a.Replaces, err = set.Review(p.Source)

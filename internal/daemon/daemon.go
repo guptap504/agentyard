@@ -181,32 +181,33 @@ type Daemon struct {
 	adBlocker sync.Mutex              // held while its ad blocker is
 	storeErr  *atomic.Pointer[string] // why the log and the tasks can't be written now (nil: they can)
 
-	mu           sync.Mutex
-	logins       map[string]time.Time // per harness: the projected host login's expiry
-	loginVia     string               // the machine the default harness's is forwarded from; mu
-	notice       string               // every harness's notice, joined
-	notices      map[string]string    // per harness: the login notice (§11 decision 6)
-	lastErr      string
-	swap         *swapproxy.Proxy
-	macApp       string        // the app macOS judges agents by (macperm.App at start)
-	keyCopies    chan struct{} // keepKeyCopies is to look
-	unused       chan struct{} // keepForwarded is to look
-	fwd          forwarding
-	refill       sync.Mutex              // refillKeys
-	listing      sync.Mutex              // followAgents
-	saidAgents   sync.Map                // host → hostAgents
-	own          map[string]creds.Source // per harness: this machine's own login, which it forwards (never a forwarded one)
-	srcs         map[string]creds.Source // own, then a forwarded one: what agents reuse
-	srcMu        sync.Mutex              // guards the two, which are asked for with ownLogin and source
-	madeOf       map[string]harness.Adapter
-	makeLogins   func(name string, h *harness.HostLogin) (own creds.Source, srcs map[string]creds.Source)
-	hostEnv      *creds.Host
-	loginCheck   *creds.HostLoginCheck
-	signins      signIns
-	hostLogin    loginCache      // hostLogins, for a while
-	unisolated   bool            // no sandbox: agents run on the host as the user (setup.SandboxNone)
-	refreshing   map[string]bool // per harness: its login refresh loop runs
-	startRefresh func(harness string)
+	mu            sync.Mutex
+	logins        map[string]time.Time // per harness: the projected host login's expiry
+	loginVia      string               // the machine the default harness's is forwarded from; mu
+	notice        string               // every harness's notice, joined
+	notices       map[string]string    // per harness: the login notice (§11 decision 6)
+	lastErr       string
+	swap          *swapproxy.Proxy
+	macApp        string        // the app macOS judges agents by (macperm.App at start)
+	keyCopies     chan struct{} // keepKeyCopies is to look
+	unused        chan struct{} // keepForwarded is to look
+	fwd           forwarding
+	refill        sync.Mutex              // refillKeys
+	listing       sync.Mutex              // followAgents
+	tellingAgents sync.Mutex              // tellAgents
+	saidAgents    sync.Map                // host → hostAgents
+	own           map[string]creds.Source // per harness: this machine's own login, which it forwards (never a forwarded one)
+	srcs          map[string]creds.Source // own, then a forwarded one: what agents reuse
+	srcMu         sync.Mutex              // guards the two, which are asked for with ownLogin and source
+	madeOf        map[string]harness.Adapter
+	makeLogins    func(name string, h *harness.HostLogin) (own creds.Source, srcs map[string]creds.Source)
+	hostEnv       *creds.Host
+	loginCheck    *creds.HostLoginCheck
+	signins       signIns
+	hostLogin     loginCache      // hostLogins, for a while
+	unisolated    bool            // no sandbox: agents run on the host as the user (setup.SandboxNone)
+	refreshing    map[string]bool // per harness: its login refresh loop runs
+	startRefresh  func(harness string)
 
 	// mesh.yaml as last loaded (reload.go).
 	meshMu     sync.Mutex
@@ -406,7 +407,7 @@ func Run(ctx context.Context, o Options) error {
 		// rex: vm: each such agent's own Rex server, in its VM.
 		VMRex:   func(server string) driver.Rex { return rex.New(rex.WithServer(server)) },
 		Harness: writer,
-		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse,
+		Audit:   q, Store: q, Progress: hub, Admin: o.Admin, CheckFar: d.checkFar, Browse: d.doBrowse, Far: d.farAccounts,
 		Reload: d.ReloadConfig, LowMemory: lowMemory, Tools: guest.ToolNames,
 		// Every spawn resolves from mesh.yaml as it is now.
 		Resolve: func(addr string) (*spec.Spec, error) {

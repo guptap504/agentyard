@@ -702,6 +702,7 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 		if cp.Host = ""; cp.Action == control.ConnectorsEverywhere {
 			return nil, errors.New("that's for the computer you're at to do")
 		}
+		cp.Theirs = strings.Contains(cp.Agent, "@")
 		return l.d.Connectors(ctx, cp)
 	case control.MethodModels:
 		var mp control.ModelsParams
@@ -924,6 +925,7 @@ func (l *linkLocal) LinkChanged(host string, up bool) {
 	l.d.Broker.RemoteLinkChanged(host, up)
 	l.d.markUsed(up)
 	if up {
+		go l.d.tellAgents()
 		l.d.lookAtForwarded() // it may have what agents here wait for
 	}
 }

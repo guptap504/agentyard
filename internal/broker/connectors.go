@@ -2,8 +2,10 @@ package broker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,6 +29,22 @@ func (b *Broker) HasAgent(addr string) bool {
 	return a != nil && a.worker == nil && !a.removed
 }
 
+// AnswerFar does a call of an agent on another machine with an account of this
+// one, and logs it as agent's: web@laptop.
+func (b *Broker) AnswerFar(ctx context.Context, agent string, c connectors.FarCall) (connectors.FarAnswer, error) {
+	a, err := b.connectors.Answer(ctx, agent, c)
+	if c.What == connectors.FarUse && a.Title != "" && !a.Asks {
+		did := map[string]any{"connector": a.Title, "tool": a.Call.Tool, "write": a.Write}
+		if a.Error != "" {
+			did["error"] = a.Error
+		}
+		b.mu.Lock()
+		b.audit(audit.Entry{Kind: "connector_used", Agent: agent, Detail: did})
+		b.mu.Unlock()
+	}
+	return a, err
+}
+
 // connectorWait is how long a call waits for the user's yes before it says
 // that it waits. An answer after that is typed in.
 const connectorWait = 2 * time.Minute
@@ -38,6 +56,24 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 		var p wire.ConnectorList
 		if len(params) > 0 && json.Unmarshal(params, &p) != nil {
 			return nil, toolErr("invalid arguments: connector and tool are texts")
+		}
+		if name, on, far := b.farAccount(who, p.Connector); far {
+			what := connectors.FarList
+			if p.Tool != "" {
+				what = connectors.FarDetail
+			}
+			a, err := b.cfg.Far(ctx, connectors.FarCall{Agent: who, On: on, What: what, Call: connectors.Call{Connector: name, Tool: p.Tool}})
+			if err != nil {
+				return nil, toolErr("%v", err)
+			}
+			if p.Tool != "" {
+				return a.Tool, nil
+			}
+			a.Has = slices.DeleteFunc(a.Has, func(u connectors.Usable) bool { return u.On != "" || !strings.EqualFold(u.Connector, name) })
+			if len(a.Has) == 0 {
+				return nil, toolErr("you have no connector %q", p.Connector)
+			}
+			return map[string]any{"connectors": farNamed(a.Has, on)}, nil
 		}
 		b.connectors.Freshen(ctx, who)
 		if p.Tool != "" {
@@ -58,16 +94,31 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 			}
 			has = one
 		}
-		if len(has) == 0 {
-			return map[string]any{"connectors": has, "note": "The user gave you none. They can, in agentyard, Connectors: tell them if one would help."}, nil
+		out := map[string]any{}
+		if b.cfg.Far != nil && p.Connector == "" {
+			a, err := b.cfg.Far(ctx, connectors.FarCall{Agent: who, What: connectors.FarList})
+			if err != nil {
+				return nil, toolErr("%v", err)
+			}
+			has = append(has, farNamed(a.Has, "")...)
+			if len(a.Away) > 0 {
+				out["away"] = "These machines can't be asked now, so what you may have there is missing: " + strings.Join(a.Away, ", ")
+			}
 		}
-		return map[string]any{"connectors": has}, nil
+		out["connectors"] = has
+		if len(has) == 0 {
+			out["note"] = "The user gave you none. They can, in agentyard, Connectors: tell them if one would help."
+		}
+		return out, nil
 	}
 	var p wire.ConnectorUse
 	d := json.NewDecoder(bytes.NewReader(params))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&p); err != nil {
 		return nil, toolErr("invalid arguments: %v", strings.TrimPrefix(err.Error(), "json: "))
+	}
+	if name, on, far := b.farAccount(who, p.Connector); far {
+		return b.useFar(ctx, caller, connectors.Call{Connector: name, Tool: p.Tool, Input: p.Input, On: on}, false)
 	}
 	call, err := b.connectors.May(who, connectors.Call{Connector: p.Connector, Tool: p.Tool, Input: p.Input})
 	if err == nil && call.Asks {
@@ -82,9 +133,56 @@ func (b *Broker) connectorCall(ctx context.Context, caller, method string, param
 	return b.useConnector(ctx, caller, call)
 }
 
+// farAccount is an account of who's on another machine: work mail@devbox. One
+// of this machine may have an @ in its name too, and comes first.
+func (b *Broker) farAccount(who, name string) (connector, on string, far bool) {
+	if b.cfg.Far == nil || b.connectors.Has(who, name) {
+		return "", "", false
+	}
+	return connectors.SplitFar(strings.TrimSpace(name))
+}
+
+// farNamed gives accounts the names an agent uses them by, which say where
+// they are: on, if they don't say so themselves.
+func farNamed(has []connectors.Usable, on string) []connectors.Usable {
+	out := slices.Clone(has)
+	for i := range out {
+		out[i].On = cmp.Or(out[i].On, on)
+		out[i].Connector += "@" + out[i].On
+	}
+	return out
+}
+
+// useFar has the machine an account lives on do a call, or asks the user if
+// that says they're to be asked.
+func (b *Broker) useFar(ctx context.Context, caller string, call connectors.Call, approved bool) (any, error) {
+	on := call.On
+	a, err := b.cfg.Far(ctx, connectors.FarCall{Agent: config.MainOf(caller), On: on, What: connectors.FarUse, Call: call, Approved: approved})
+	if err != nil {
+		return nil, toolErr("%v", err)
+	}
+	call = a.Call
+	call.On, call.Title, call.About, call.Shown, call.Write = on, a.Title+" on "+on, a.About, a.Shown, a.Write
+	if a.Asks {
+		if approved {
+			return nil, toolErr("%s didn't take the user's yes, so nothing was done: ask again", on)
+		}
+		return b.askConnector(ctx, caller, call)
+	}
+	if a.Error != "" {
+		err = errors.New(a.Error)
+	}
+	return b.usedConnector(caller, call, a.Text, err)
+}
+
 // useConnector makes a call that may be made.
 func (b *Broker) useConnector(ctx context.Context, caller string, call connectors.Call) (any, error) {
 	out, err := b.connectors.Run(ctx, call)
+	return b.usedConnector(caller, call, out, err)
+}
+
+// usedConnector logs a call that was made, and gives what came of it.
+func (b *Broker) usedConnector(caller string, call connectors.Call, out string, err error) (any, error) {
 	did := map[string]any{"connector": call.Title, "tool": call.Tool, "write": call.Write}
 	if err != nil {
 		did["error"] = err.Error()
@@ -177,6 +275,9 @@ func (b *Broker) useApproved(ctx context.Context, caller string, raw json.RawMes
 	var call connectors.Call
 	if err := json.Unmarshal(raw, &call); err != nil || call.Script == "" {
 		return nil, toolErr("what was approved can't be read, so nothing was done")
+	}
+	if call.On != "" {
+		return b.useFar(ctx, caller, call, true)
 	}
 	call, err := b.connectors.May(config.MainOf(caller), call)
 	if err != nil {

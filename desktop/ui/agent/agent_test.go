@@ -1257,6 +1257,51 @@ func TestStartedAnewUnheard(t *testing.T) {
 	r.Hasnt("This window's connection ended.")
 }
 
+// Rex restarts as the app asks for the session, which isn't there for a
+// moment: the page opens by itself.
+func TestOpeningAsRexRestarts(t *testing.T) {
+	r := uitest.New(t)
+	var n atomic.Int32
+	r.Daemon.Gate = func(_ context.Context, method string) error {
+		if method == "OpenRunning" && n.Add(1) <= 2 {
+			return errors.New("rex: session s-web not found (status=404 code=session_not_found)")
+		}
+		return nil
+	}
+	r.Go("web")
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+	r.Hasnt("session_not_found")
+
+	// One that stays so is said, and not tried for ever.
+	r = uitest.New(t)
+	n.Store(0)
+	r.Daemon.Gate = func(_ context.Context, method string) error {
+		if method == "OpenRunning" {
+			n.Add(1)
+			return errors.New("rex: session s-web not found")
+		}
+		return nil
+	}
+	r.Go("web")
+	r.Until("every try", func() bool { return n.Load() == 4 })
+	time.Sleep(200 * time.Millisecond)
+	r.Settle()
+	r.Has("rex: session s-web not found")
+	if n.Load() != 4 {
+		t.Errorf("%d tries", n.Load())
+	}
+
+	// It was being started again all the while, and is up now.
+	to := func(s state.State) {
+		r.Daemon.Update(func(m *coretest.Mesh) { card(m, "web").State = s })
+		r.Until("the app to hear", func() bool { return r.App.PeekAgent("web").State == s })
+	}
+	to(state.Starting)
+	r.Daemon.Gate = nil
+	to(state.Idle)
+	r.Until("its session open", func() bool { return r.Shell.Term() != nil })
+}
+
 // The connection drops and is back while the first opening is under way, which
 // fails for it: the page opens by itself, whichever news comes first. One that
 // fails so each time isn't tried for ever.

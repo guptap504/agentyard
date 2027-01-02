@@ -1654,6 +1654,7 @@ In this order: timing on a fake clock, and starts that are interrupted; the codi
 - **An agent's program died and it was started again within a moment:** the app kept "This window's connection ended" over the old window, as it never heard of a stop. It looks for the agent's new session by itself now.
 - **agentyard restarted as the app opened an agent:** the closing daemon answered "context canceled", which the app showed and stayed with. It answers nothing then, so the app knows to ask the next one.
 - **What an agent said while agentyard restarted was thrown away:** a daemon that ends in order takes its agents' sockets with it, and a hook that found no socket took itself for one outside agentyard. An agent that got ready in that moment stayed "unknown" until somebody typed to it. Where there's a state folder the hook is kept now, as after a crash.
+- **Rex restarted as the app asked for an agent's session:** the page stayed with "session not found" though the agent was up again a moment later. The app tries a running agent again a few times, and once more when it has started.
 
 ### Who changes what, and who has gone quiet (from pi-mesh, built 2027-01-02)
 

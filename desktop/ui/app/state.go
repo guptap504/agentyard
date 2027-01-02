@@ -73,6 +73,7 @@ type Open struct {
 	lost    bool          // Error is of when its machine wasn't connected
 	cut     bool          // its machine wasn't connected for a moment while it was being opened
 	again   int           // times it was opened again by itself since the user did
+	later   bool          // Error is of a running agent, whose session may be there once it has started
 	State   wire.TabState // its tabs' programs, progress, bells and ports
 	Unsaved int           // files open in its editor with unsaved changes
 	bells   map[string]int
@@ -205,6 +206,9 @@ func (a *App) took(s core.Snapshot) {
 		case o.Error != "" && !o.Opening && !o.asking && !o.lost:
 			a.set(agent, func(o *Open) { o.lost = true })
 		}
+		if x, before := s.Agent(agent), was.Agent(agent); o.later && o.Error != "" && !o.asking && x != nil && x.Running && !x.Away && before != nil && begins(before.State) && !begins(x.State) {
+			a.set(agent, func(o *Open) { o.Error, o.later, o.again = "", false, 0 }) // it has started since: openRunning
+		}
 		a.regain(agent)
 	}
 	// The agent on screen was removed: home. (Not while the mesh can't be
@@ -229,6 +233,11 @@ func (a *App) took(s core.Snapshot) {
 	}
 	a.openRunning(x)
 	a.openMain(v.Agent)
+}
+
+// begins says that an agent in this state has no session yet, or not for long.
+func begins(s state.State) bool {
+	return s == state.Starting || s == state.Building || s == state.Stopped
 }
 
 // openMain opens the session of a subagent's main agent, whose ports and panes
@@ -475,17 +484,42 @@ func (a *App) mayStart(agent string, restart bool, then func(), failed func(erro
 	})
 }
 
-func (a *App) openNow(agent, window string) { a.openWith(agent, window, a.Core.Open) }
+func (a *App) openNow(agent, window string) { a.openWith(agent, window, a.Core.Open, nil) }
 
 // openRun opens an agent that runs, and starts nothing: it may have been
 // stopped, or all of agentyard, since the app last heard.
-func (a *App) openRun(agent, window string) { a.openWith(agent, window, a.Core.OpenRunning) }
+func (a *App) openRun(agent, window string) {
+	a.openWith(agent, window, a.Core.OpenRunning, func(err error) { a.openLater(agent, window, err) })
+}
 
-func (a *App) openWith(agent, window string, open func(string) (core.Opened, error)) {
+// openLater tries an agent again that runs and couldn't be opened, a few
+// times: its session may be between two, as when Rex restarted under it, and
+// of an agent that was idle before and is again no news comes.
+func (a *App) openLater(agent, window string, err error) {
+	n := a.PeekTabs(agent).again
+	a.set(agent, func(o *Open) { o.later, o.again = true, o.again+1 })
+	if n >= 3 {
+		return
+	}
+	a.after(time.Second/2<<n, func() {
+		x, o := a.PeekAgent(agent), a.PeekTabs(agent)
+		if x == nil || !x.Running || x.Away || o.Opening || o.asking || o.Error != err.Error() {
+			return
+		}
+		a.set(agent, func(o *Open) { o.Error = "" }) // gone from the screen, it's opened as it's shown
+		if a.View.Peek() == (View{Agent, agent}) {
+			a.openRun(agent, window)
+		}
+	})
+}
+
+// openWith opens an agent's session with open. failed, if any, is called when
+// that fails of something else than the connection.
+func (a *App) openWith(agent, window string, open func(string) (core.Opened, error), failed func(error)) {
 	if a.PeekTabs(agent).Opening {
 		return
 	}
-	a.set(agent, func(o *Open) { o.Opening, o.Error, o.lost, o.cut = true, "", false, false })
+	a.set(agent, func(o *Open) { o.Opening, o.Error, o.lost, o.cut, o.later = true, "", false, false, false })
 	Go(a, func() (core.Opened, error) { return open(agent) }, func(t core.Opened, err error) {
 		start := a.PeekTabs(agent).start
 		a.set(agent, func(o *Open) {
@@ -518,8 +552,11 @@ func (a *App) openWith(agent, window string, open func(string) (core.Opened, err
 				o.Active = t.Windows[0].ID
 			}
 		})
-		if a.PeekTabs(agent).lost {
+		switch {
+		case a.PeekTabs(agent).lost:
 			a.after(time.Second, func() { a.regain(agent) })
+		case err != nil && !errors.Is(err, core.ErrNotRunning) && failed != nil:
+			failed(err)
 		}
 		if err == nil {
 			a.CloseToast("act:Opening " + agent) // an earlier try's, which is no longer so

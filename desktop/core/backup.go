@@ -26,7 +26,7 @@ var BackupName = backup.Name
 // where the user was, on this computer: stay.
 var (
 	carried = []string{"theme", "sidebar", "terminal-dark", "terminal-size", "launcher", "keep-awake", "keep-awake-lid",
-		"diff-unified", "diff-wrap", "editor-minimap", "editor-wrap", "editor-side"}
+		"diff-unified", "diff-wrap", "editor-minimap", "editor-wrap", "editor-side", "editor-side-hidden"}
 	// joined are kept by agent: what this computer has stays, and the others of
 	// the backup come to it.
 	joined = []string{"own-browser"}

@@ -182,9 +182,9 @@ func TestPanesOpenAsTabs(t *testing.T) {
 	r.Settle()
 	r.Hasnt("Close Canvas")
 	command("Editor: show")
-	r.Has("Open a file from the folder on the left.", "README.md", "Changes")
+	r.Has("Open a file from the folder on the right.", "README.md", "Changes")
 	r.Click("Close Editor")
-	r.Hasnt("Open a file from the folder on the left.")
+	r.Hasnt("Open a file from the folder on the right.")
 }
 
 // The number keys count every tab, in the order of the bar, from whichever is

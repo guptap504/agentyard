@@ -95,7 +95,7 @@ func (x *session) reveal(p string) {
 	if p = path.Clean(p); p == "." || p == "/" || p == ".." || strings.HasPrefix(p, "../") {
 		return
 	}
-	x.side.Set(0)
+	x.showSide(0)
 	for i := 1; i <= len(p); i++ {
 		if i == len(p) || p[i] == '/' {
 			x.open.Add(p[:i])

@@ -677,12 +677,12 @@ func TestEditorSideFitsItsNarrowest(t *testing.T) {
 		if b := box("", folder); b.Ellipsis != (folder == long) {
 			t.Errorf("%d changes: the name %q is cut: %v", n, folder, b.Ellipsis)
 		}
-		was := box("List the folders again", "").Rect
-		edge := ui.Point{X: was.X + was.W + 4 + 4, Y: was.Y + 200} // past the header's padding, in the handle
-		r.Tester.Drag(edge, ui.Point{X: edge.X - 300, Y: edge.Y})
+		was := box(folder, "").Rect
+		edge := ui.Point{X: was.X - 4 - 1, Y: was.Y + 200} // past the header's padding, in the handle
+		r.Tester.Drag(edge, ui.Point{X: edge.X + 300, Y: edge.Y})
 		r.Settle()
-		if now := box("List the folders again", "").Rect; was.X-now.X < 40 {
-			t.Fatalf("%d changes: the side wasn't dragged to its narrowest: its button was at %v and is at %v", n, was, now)
+		if now := box(folder, "").Rect; now.X-was.X < 40 {
+			t.Fatalf("%d changes: the side wasn't dragged to its narrowest: its first tab was at %v and is at %v", n, was, now)
 		}
 		clean(t, r, fmt.Sprintf("%d changes", n))
 		// Each tab keeps its icon, and the count, in it; the buttons are whole.

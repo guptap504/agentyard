@@ -1,5 +1,6 @@
-// Package editor is an agent's editor tab: its project's files beside the
-// open ones, with the git changes pane (package changes) in the same place.
+// Package editor is an agent's editor tab: the open files, and right of them
+// a panel, which can be hidden, with the project's files or the git changes
+// (package changes).
 //
 // Every read and write goes through the daemon, which keeps paths inside the
 // project's folder; the agent needn't run. Agents write what's shown here:
@@ -53,7 +54,8 @@ type Editor struct {
 	sessions map[string]*session
 	wrap     *ui.Signal[bool]
 	minimap  *ui.Signal[bool]    // the file drawn small beside its text
-	side     *ui.Signal[float32] // the width of the files' column
+	width    *ui.Signal[float32] // the panel's, with the files and the git changes
+	hidden   *ui.Signal[bool]    // the panel
 	bindings []editor.Binding
 	left     *ui.Signal[[]*lost] // what the last run left (recover.go)
 }
@@ -62,14 +64,15 @@ type Editor struct {
 func New(a *app.App, git Side) app.Feature {
 	e := &Editor{a: a, git: git, sessions: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
 		minimap: ui.NewSignal(core.Pref(a.Core, "editor-minimap", false)),
-		side:    ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), bindings: code.Bindings(a.Keys),
+		width:   ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), hidden: ui.NewSignal(core.Pref(a.Core, "editor-side-hidden", false)), bindings: code.Bindings(a.Keys),
 		left: ui.NewSignalFunc[[]*lost](nil, nil)}
 	e.offer()
 	app.On(a, func(ev core.SnapshotChanged) { e.took(ev.Snapshot) })
 	app.On(a, func(core.PrefsChanged) {
 		e.setWrap(core.Pref(a.Core, "editor-wrap", false))
 		e.minimap.Set(core.Pref(a.Core, "editor-minimap", false))
-		e.side.Set(core.Pref(a.Core, "editor-side", float32(sideWidth)))
+		e.width.Set(core.Pref(a.Core, "editor-side", float32(sideWidth)))
+		e.hidden.Set(core.Pref(a.Core, "editor-side-hidden", false))
 	})
 	return app.Feature{
 		Name: "editor",
@@ -185,6 +188,14 @@ func (e *Editor) setMinimap(on bool) {
 	core.SetPref(e.a.Core, "editor-minimap", on)
 }
 
+// hide hides the panel, or shows it, in every agent's editor.
+func (e *Editor) hide(on bool) {
+	if e.hidden.Peek() != on {
+		e.hidden.Set(on)
+		core.SetPref(e.a.Core, "editor-side-hidden", on)
+	}
+}
+
 // commands are the palette's: a file's while an editor is on screen.
 func (e *Editor) commands() []app.Command {
 	v := e.a.View.Peek()
@@ -212,8 +223,13 @@ func (e *Editor) commands() []app.Command {
 			add("preview", map[bool]string{true: "Edit the Markdown", false: "Preview the Markdown"}[d.preview.Peek()], "md read", icon.FileText, x.togglePreview)
 		}
 	}
-	add("files", "Show the project's files", "tree folder", icon.Files, func() { x.side.Set(0) })
-	add("changes", "Show the git changes", "commit stage branch", icon.GitBranch, func() { x.side.Set(1) })
+	add("files", "Show the project's files", "tree folder", icon.Files, func() { x.showSide(0) })
+	add("changes", "Show the git changes", "commit stage branch", icon.GitBranch, func() { x.showSide(1) })
+	side := "Hide the files and changes"
+	if e.hidden.Peek() {
+		side = "Show the files and changes"
+	}
+	add("side", side, "side panel collapse toggle right", icon.PanelRight, func() { e.hide(!e.hidden.Peek()) })
 	return out
 }
 

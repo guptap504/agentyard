@@ -95,13 +95,19 @@ func (x *session) view() {
 			}
 		}
 	})
-	ui.Watch(x.e.side.Get, func(w, was float32) {
+	ui.Watch(x.e.width.Get, func(w, was float32) {
 		if was != 0 && w != was {
 			core.SetPref(x.a.Core, "editor-side", w)
 		}
 	})
-	ui.Split(x.e.side, x.sideView, x.mainView).Reset(sideWidth).Handle(8).
-		Limits(ui.SplitLimits{FirstMin: 180, FirstMax: 560, SecondMin: 320}).Style(kit.Fill)
+	ui.Split(x.e.width, x.mainView, x.sideView).Second().Collapsed(x.e.hidden).Reset(sideWidth).Handle(8).
+		Limits(ui.SplitLimits{FirstMin: 320, SecondMin: 180, SecondMax: 560}).Style(kit.Fill)
+}
+
+// showSide brings the panel back, at its files (0) or the git changes (1).
+func (x *session) showSide(i int) {
+	x.side.Set(i)
+	x.e.hide(false)
 }
 
 func (x *session) sideView() {
@@ -373,6 +379,7 @@ func (x *session) mainView() {
 				})
 			})
 			x.menu()
+			x.panelButton()
 		})
 		x.crumbs()
 		ui.Column().Style(kit.Grow, kit.Wide, s.MinHeight(0)).Children(func() {
@@ -558,7 +565,11 @@ func (x *session) nothing(v area) {
 			})
 			return
 		}
-		ui.Text("Open a file from the folder on the left.")
+		ui.Show(x.e.hidden, func() {
+			kit.Button(kit.Outline, kit.SM, icon.Files, "Show the project's files", func() { x.showSide(0) })
+		}, func() {
+			ui.Text("Open a file from the folder on the right.")
+		})
 		ui.Text("A file the agent changes reloads if you haven't changed it too.").Style(small)
 		ui.Column().Style(s.Margin(12, 0), s.Gap(6)).Children(func() {
 			for _, k := range [][2]string{{x.a.Keys.Mod("S"), "Save"}, {x.e.key(editor.FindReplace), "Find and replace"}, {x.e.key(editor.GoToLine), "Go to line"}, {x.e.key(editor.ToggleComment), "Comment the line"}} {
@@ -690,6 +701,25 @@ func (x *session) menu() {
 		return append(items, kit.MenuItem{}, kit.MenuItem{Text: "All keyboard shortcuts", Run: func() { x.a.Shortcuts.Set(true) }})
 	}))
 	kit.Tip(b, "Editor commands and their keys", "")
+}
+
+// panelButton hides the panel, and shows it again with how many files changed.
+func (x *session) panelButton() {
+	ui.DynamicOn(x.e.hidden.Get, func(hidden bool) {
+		label := map[bool]string{true: "Show the files and changes", false: "Hide the files and changes"}[hidden]
+		b := ui.ButtonBase().Style(kit.Row, s.Justify(s.Center), s.Gap(4), s.MinWidth(32), s.Height(s.Fill), s.NoShrink(true), s.Padding(0, 6), kit.Muted,
+			s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text))).Label(label).OnClick(func() { x.e.hide(!hidden) }).Children(func() {
+			if hidden {
+				ui.DynamicOn(func() int { return x.e.git.Count(x.agent) }, func(n int) {
+					if n > 0 {
+						kit.Count(fmt.Sprint(n), false)
+					}
+				})
+			}
+			ui.Icon(icon.PanelRight).Style(kit.I16)
+		})
+		kit.Tip(b, label, "")
+	})
 }
 
 func (x *session) status() {

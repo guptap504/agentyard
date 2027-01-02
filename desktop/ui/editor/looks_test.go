@@ -387,6 +387,7 @@ func TestMinimapHands(t *testing.T) {
 					maps.Copy(m.Files["web"], files)
 				})
 			}}, names...)
+			r.Click(hideSide) // nothing but the minimap is right of the text
 			pick(r, "Minimap")
 			file := names[len(names)-1]
 			field := func() (ui.AccessInfo, bool) { return r.AccessByRole(ui.RoleTextField, file) }

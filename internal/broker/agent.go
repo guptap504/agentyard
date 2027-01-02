@@ -131,13 +131,14 @@ type agent struct {
 	launched   bool
 	sessionAt  time.Time
 
-	retryAfter time.Time  // after a failed start, don't try again before this
-	atSignIn   bool       // what was started begins at its harness's sign-in screen (Config.AtSignIn)
-	ownLogin   bool       // registry.Live.OwnLogin (SetOwnLogin)
-	signIn     string     // registry.Live.SignIn (SetOwnLogin)
-	loginEnded string     // registry.Live.LoginEnded (SetLoginEnded)
-	startFail  *startFail // why the last start failed (startfail.go); nil after a success
-	lastFail   *startFail // it too, kept when that's let go: for who asks just then
+	retryAfter time.Time   // after a failed start, don't try again before this
+	atSignIn   bool        // what was started begins at its harness's sign-in screen (Config.AtSignIn)
+	ownLogin   bool        // registry.Live.OwnLogin (SetOwnLogin)
+	signIn     string      // registry.Live.SignIn (SetOwnLogin)
+	loginEnded string      // registry.Live.LoginEnded (SetLoginEnded)
+	startFail  *startFail  // why the last start failed (startfail.go); nil after a success
+	watch      *startWatch // of the start under way (watchstart.go); the start's own
+	lastFail   *startFail  // it too, kept when that's let go: for who asks just then
 	pumping    bool
 	again      bool
 

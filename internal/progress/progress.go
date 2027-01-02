@@ -313,6 +313,7 @@ type Reporter struct {
 	steps   map[string]time.Time
 	current string
 	failed  bool
+	moved   int64
 }
 
 // NewReporter starts reporting for agent. now is the clock (nil: time.Now).
@@ -377,6 +378,9 @@ func (r *Reporter) emitBytes(step string, st Status, msg string, detail map[stri
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	r.moved++
+	r.mu.Unlock()
 	r.sink.Emit(Event{Time: r.now(), Agent: r.agent, Op: r.op, Step: step, Status: st, Msg: msg, Detail: detail, Elapsed: elapsed, Bytes: b})
 }
 
@@ -389,7 +393,18 @@ func (r *Reporter) Begin(step string) {
 	r.mu.Lock()
 	r.steps[step] = r.now()
 	r.current = step
+	r.moved++
 	r.mu.Unlock()
+}
+
+// Moved is another number each time a step begins or something is said of one.
+func (r *Reporter) Moved() int64 {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.moved
 }
 
 // Start emits a start and times the step from now.

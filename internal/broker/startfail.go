@@ -60,6 +60,7 @@ type startFail struct {
 	login    *spec.Plan         // no login: Retry, once the daemon finds one (WaitingLogin)
 	need     *signin.Need       // … and what's wrong
 	shared   bool               // it waits for its main agent's restart (errSharedBox)
+	hung     bool               // nothing moved in it (hungError)
 	checked  time.Time
 }
 
@@ -165,6 +166,14 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 		err = networkError(err)
 		f.msg, a.failure = err.Error(), startFailed+err.Error()
 	}
+	if _, f.hung = errors.AsType[*hungError](err); f.hung {
+		// What hangs works the next time as a rule; twice in a row, and it's
+		// the user's to look at.
+		f.permanent, f.reason = false, ""
+		if prev := a.startFail; prev != nil && prev.hung {
+			f.permanent, f.reason = true, state.ReasonStartFailed
+		}
+	}
 	to, said := b.otherLayer(a, f, err, p), ""
 	if to != "" {
 		said = notStarting(a, err.Error(), "", to)
@@ -232,6 +241,9 @@ func (b *Broker) failStart(a *agent, d *delivery, rep *progress.Reporter, err er
 			dir := s.Path
 			f.folder = func() bool { fi, err := os.Stat(dir); return err == nil && fi.IsDir() }
 		}
+	case f.hung:
+		f.hint = "agentyard up " + a.addr + " tries again; agentyard log --agent " + a.addr + " shows how far it got"
+		f.short = err.Error() + ", twice (agentyard up " + a.addr + " tries again)"
 	case f.permanent && step == progress.StepSpec:
 		f.short = "its spec doesn't resolve (agentyard spec " + a.addr + ")"
 	case f.permanent:

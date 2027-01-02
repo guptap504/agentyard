@@ -115,14 +115,20 @@ func (b *Broker) spawn(a *agent, d *delivery) {
 	}
 	// Its own context: a stop, restart or start asked for meanwhile
 	// cancels it (cancelStart), and the driver calls end with it.
-	ctx, cancel := context.WithCancel(b.ctx)
+	ctx, hung := context.WithCancelCause(b.ctx)
+	cancel := func() { hung(nil) }
 	a.spawnCancel, a.cancelSpawn = cancel, ""
+	a.watch = b.watchStart(rep, hung)
 	a.startPrint = a.wantPrint
 	a.offers = b.toolsOf(a) // before it can say anything
 	b.persistLocked()       // should this start end the daemon, the next one doesn't try it by itself
 	b.mu.Unlock()
 
 	blk, built, created, s, p, ok, err := b.start(ctx, a, d, recover, rep)
+	a.watch.stop()
+	if stuck, is := errors.AsType[*hungError](context.Cause(ctx)); is && err != nil {
+		err = stuck // not what its step says of being ended
+	}
 	cancel()
 
 	// What was asked meanwhile is done once this start is over, without
@@ -292,10 +298,12 @@ func (b *Broker) start(ctx context.Context, a *agent, d *delivery, recover bool,
 	// From here on one start at a time in the sandbox and Rex session it
 	// shares with its subagents, or they with it.
 	release, err := b.lockBox(ctx, a, func(others string) {
+		a.watch.turn(true)
 		if others != "" {
 			rep.Info(progress.StepSpec, "waiting for "+others+", which shares its sandbox and is starting or stopping", nil)
 		}
 	})
+	a.watch.turn(false)
 	if err != nil {
 		return
 	}

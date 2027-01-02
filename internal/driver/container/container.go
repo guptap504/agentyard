@@ -104,6 +104,7 @@ func (c *CLI) runArgv(ctx context.Context, argv []string, line func(string)) ([]
 		argv = append([]string{node, script}, argv[1:]...)
 	}
 	cmd := sys.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = 10 * time.Second // the docker commands devcontainer runs outlive it, and hold its output
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb

@@ -264,7 +264,7 @@ func ofLink(err error) bool {
 // openRunning opens the session of a local agent on screen that runs. (One
 // of another machine waits for the user: opening it connects.)
 func (a *App) openRunning(x *core.Agent) {
-	if o := a.PeekTabs(x.Address); x.Running && o.Windows == nil && !o.Opening && !o.asking && o.Error == "" && x.Host == nil && a.Snap.Peek().Daemon != nil {
+	if o := a.PeekTabs(x.Address); x.Running && len(o.Windows) == 0 && !o.Opening && !o.asking && o.Error == "" && x.Host == nil && a.Snap.Peek().Daemon != nil {
 		a.openRun(x.Address, "")
 	}
 }

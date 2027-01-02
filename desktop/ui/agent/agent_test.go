@@ -1216,6 +1216,12 @@ func TestOpeningOverARestart(t *testing.T) {
 	if n.Load() != 2 {
 		t.Errorf("%d tries", n.Load())
 	}
+
+	// Its window ends while it's on screen, which leaves its session empty.
+	n.Store(0)
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Windows["web"] = nil })
+	r.App.Ended("web", "")
+	r.Until("its session open again", func() bool { return n.Load() > 1 && r.Shell.Term() != nil })
 }
 
 // The connection drops and is back while the first opening is under way, which

@@ -291,9 +291,10 @@ func TestDiskFull(t *testing.T) {
 	fill.Close()
 	b.Close()
 	b, l := open(t, dir) // the daemon starts on the full disk
-	if _, _, err := b.Queue("box").Put("more", "task", nil, make([]byte, 100_000)); err == nil || !strings.Contains(l.String(), "no space left") {
-		t.Errorf("put on a full disk: %v; said %s", err, l)
+	if _, _, err := b.Queue("box").Put("more", "task", nil, make([]byte, 100_000)); err == nil || !strings.Contains(err.Error(), "no space left") {
+		t.Errorf("put on a full disk: %v", err)
 	}
+	waitFor(t, "what it says", func() bool { return strings.Contains(l.String(), "no space left") })
 	os.Remove(fill.Name())
 	os.Remove(ballast)
 	waitFor(t, "the store", func() bool { return b.Trouble() == nil })

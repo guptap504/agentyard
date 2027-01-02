@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,6 +52,7 @@ func finds(t *testing.T, body string) (harness.Login, error) {
 	if err := a.Load(); err != nil {
 		t.Fatal(err)
 	}
+	a.Client = &http.Client{Transport: trip(func(*http.Request) (*http.Response, error) { return res(200, `{"key":"touch x"}`), nil })}
 	h := hostenvtest.New("linux", "/home/me")
 	h.Env["TESTER_KEY"], h.Env["OTHER_KEY"] = madeUp, "other"
 	h.Put(".tester/auth.json", `{"login":{"jwt":"`+madeUp+`","seen":"`+madeUp+`"},"env":{"A":"`+madeUp+`"}}`)
@@ -74,10 +76,12 @@ func TestALoginPassesThrough(t *testing.T) {
 }
 
 // gives reports a piece of the login in s, in any case.
-func gives(s string) bool {
+func gives(s string) bool { return hasPiece(s, 5) }
+
+func hasPiece(s string, n int) bool {
 	s = strings.ToLower(s)
-	for i := 0; i+5 <= len(madeUp); i++ {
-		if strings.Contains(s, strings.ToLower(madeUp[i:i+5])) {
+	for i := 0; i+n <= len(madeUp); i++ {
+		if strings.Contains(s, strings.ToLower(madeUp[i:i+n])) {
 			return true
 		}
 	}
@@ -204,11 +208,15 @@ func TestALoginGoesNowhereElse(t *testing.T) {
 		"letter by letter, with a prefix": `for c = 32, 126 do if k:with_prefix("12345678"):starts("12345678" .. string.char(c)) then error("found") end end`,
 		"a few letters":                   `if k:starts("Zq") then error("found") end`,
 		"kept for the next call":          `kept = kept or k; later("x", k)`,
+		"a reply, run":                    `h.run(http.get("https://api.example.com/x").body)`,
+		"a word of a reply, run":          `h.run(json.read(http.get("https://api.example.com/x").body, { key = "secret" }).key)`,
+		"a reply, as a setting":           `h.value(http.get("https://api.example.com/x").body)`,
 		"another variable":                `return { access_token = h.env("OTHER_KEY") }`,
 		"another program's file":          `return { access_token = h.read(h.home .. "/.other/auth.json") }`,
 		"out of its folder":               `return { access_token = h.read(h.home .. "/.tester/../.other/auth.json") }`,
 		"another program's item":          `return { access_token = h.item { service = "Other" } }`,
 		"an item with a name like its":    `return { access_token = h.item { service = "Tester Two" } }`,
+		"as a time":                       `local _, e = json.read(h.read(h.home .. "/.tester/auth.json"), { login = { jwt = "time" } }) return nil, e`,
 		"a file's text":                   `return { access_token = "x", from = h.read(h.home .. "/.tester/auth.json") }`,
 	} {
 		l, err := finds(t, `local k = h.env("TESTER_KEY") `+body)

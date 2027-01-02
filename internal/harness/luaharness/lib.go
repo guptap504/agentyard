@@ -1080,7 +1080,7 @@ func (x *instance) hostLib(raise func(error) error) {
 			return nil, raise(err)
 		}
 		x.vm.R.RequireBytes(len(b))
-		return x.sealedOut(b, fromLogin), nil
+		return x.sealedOut(b, fromReply), nil
 	}
 	def("run", func(h harness.HostEnv, args []rt.Value) ([]rt.Value, error) {
 		line, ok := arg(args, 0).TryString()

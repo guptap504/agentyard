@@ -25,10 +25,14 @@ type sealed struct {
 // Where a sealed text is from.
 const (
 	fromLogin = "login" // the host's: only ever a Login's token
+	fromReply = "reply" // what a service or a command answered: as a login, but never run
 	fromInput = "input" // what agentyard gave: may go in the agent's files
 	fromHome  = "home:" // a file of the agent's home: may go in that one again
 	fromMixed = "mixed" // of several places: may go nowhere
 )
+
+// isLogin is where a Login's token may be from.
+func isLogin(from string) bool { return from == fromLogin || from == fromReply }
 
 var (
 	errSealed = errors.New("a sealed text can't go there: it may be a login, which only agentyard reads")

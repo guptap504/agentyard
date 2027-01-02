@@ -45,7 +45,7 @@ func (x *instance) settingsLib(lib addLib, raise func(error) error) {
 				return nil, raise(err)
 			}
 			x.vm.R.RequireBytes(len(b))
-			return x.sealedOut(b, fromLogin), nil
+			return x.sealedOut(b, fromReply), nil
 		}
 		plain, ok := arg(args, 1).TryString()
 		if !ok {

@@ -1664,6 +1664,8 @@ In this order: timing on a fake clock, and starts that are interrupted; the codi
 - **What an agent said while agentyard restarted was thrown away:** a daemon that ends in order takes its agents' sockets with it, and a hook that found no socket took itself for one outside agentyard. An agent that got ready in that moment stayed "unknown" until somebody typed to it. Where there's a state folder the hook is kept now, as after a crash.
 - **Rex restarted as the app asked for an agent's session:** the page stayed with "session not found" though the agent was up again a moment later. The app tries a running agent again a few times, and once more when it has started.
 
+**The border around the scripts:** `TestChains` calls a script's functions in any order, 1–2 million calls in 40 s, and looks for the login in all the script sees, asks for and runs; nine ways of breaking the seal on purpose are each found by it or by the tests beside it. `TestBrokenLogins` gives the real scripts login files that are wrong in any way, and `TestBrokenScripts` loads scripts that are damaged. Found and put right: a service's answer could be run as a command (`h.run`, `h.value`), past the commands a script says it runs; and a token standing where a date belongs was in the error. None of the six scripts did the first. Not reached: a login in a database (OpenCode's), which its own tests in agentyard-harnesses are for.
+
 ### Who changes what, and who has gone quiet (from pi-mesh, built 2027-01-02)
 
 - **Agents in one folder reserve the files they're about to change** (`files_reserve`, `files_release`), and are told who has one. All or nothing, 100 at most, and given back when the agent stops or has rested for 5 minutes. It's an agreement: nothing is blocked.

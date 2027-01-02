@@ -3,8 +3,8 @@ package term
 // Finding the link under the pointer. The terminal finds one that stands on
 // its row, or that it wrapped itself. Coding agents lay out their text
 // themselves, so a long path comes in pieces: each on a row of its own, with
-// an indent, cut at the width of the text (Claude Code) or after a - or / or .
-// before it (Codex, OpenCode), and beside borders and panels. testdata/links has
+// an indent, cut at the width of the text by some, or after a - or / or . before
+// it by others, and beside borders and panels. testdata/links has
 // their screens as they print them.
 //
 // Nothing says for sure whether the next row goes on with a path or with the

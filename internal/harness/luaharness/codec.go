@@ -483,9 +483,9 @@ func mayGo(at string) func(from string) bool {
 	return func(from string) bool {
 		switch {
 		case strings.HasSuffix(at, ".access_token"):
-			return from == fromLogin
+			return isLogin(from)
 		case strings.Contains(at, "().pass.headers."):
-			return from == fromLogin
+			return isLogin(from)
 		case strings.HasSuffix(at, ".content"), strings.Contains(at, ".command["), strings.HasSuffix(at, ".url"), strings.Contains(at, ".env."):
 			return from == fromInput
 		}

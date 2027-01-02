@@ -135,7 +135,24 @@ func (x *instance) readBy(s *shape, b []byte, in *sealed, unmarshal func([]byte,
 		}
 		err = fmt.Errorf("json: cannot unmarshal %s into %s", wrong.Value, at)
 	}
+	if in != nil {
+		err = withoutValue(err)
+	}
 	return x.giveShape(s, p.Elem(), in), err
+}
+
+// withoutValue is an error of reading a sealed text that says nothing of what
+// stands in it: a login may stand where a time or a number belongs.
+func withoutValue(err error) error {
+	if _, ok := errors.AsType[*time.ParseError](err); ok {
+		return errors.New("json: what should be a time isn't one")
+	}
+	if wrong, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
+		said := *wrong
+		said.Value, _, _ = strings.Cut(said.Value, " ") // "number 12"
+		return &said
+	}
+	return err
 }
 
 // named is in for what's under name in it.
@@ -266,6 +283,9 @@ func both(a, b string) string {
 		return a
 	case a == "" || a == fromInput && strings.HasPrefix(b, fromHome):
 		return b
+	}
+	if isLogin(a) && isLogin(b) {
+		return fromReply
 	}
 	if to, ok := beside(a, b); ok {
 		return to

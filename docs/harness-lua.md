@@ -67,9 +67,17 @@ go test ./...    # in agentyard-harnesses
 
 `TestNoFunctionGivesALoginAway` gives a login to every function there is, as each of its arguments, and looks for it in all that comes back. A new function is added to it.
 
+`TestChains` puts the functions together in any order, and looks for the login in all that the script sees, in what goes out and in what runs. `TestBrokenLogins` has the real scripts look for a login in files that are wrong in any way, and `TestBrokenScripts` loads damaged scripts. Each is quick, with the same numbers each time; `AGENTYARD_FUZZ=1m` lets it go on for that long, with others:
+
+```
+AGENTYARD_FUZZ=1m go test -v -run 'TestChains|TestBroken' ./internal/harness/...
+```
+
+To see whether a change of `TestChains` still finds what it's there for, break the seal on purpose (have `lower` give plain text, let a query take a sealed one) and run it.
+
 ## Logins
 
-A login, and every file that may hold one, comes to a script sealed. The script can pass it on and ask a few things of it, and never sees its text.
+A login, and every file that may hold one, comes to a script sealed. The script can pass it on and ask a few things of it, and never sees its text. What a service or a command answered comes sealed too, and can be a login, but is never run as a command or read as a setting: only what the user's own files and variables say is.
 
 **What this doesn't cover.** A script writes the command that installs its harness and the one that starts it, and both run as the user. So it has to come from someone the user trusts as much as agentyard. Sealing keeps a mistake in a script from showing a login, and makes one that means harm easy to see in a review; it isn't a wall against its author. And a field that holds a login, under a name and with a look that don't say so, comes as text if the script reads it as `"string"` instead of `"secret"`.
 

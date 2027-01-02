@@ -281,7 +281,7 @@ func (x *instance) webLib(lib addLib, raise func(error) error) {
 			x.vm.R.RequireBytes(len(b))
 			t := rt.NewTable()
 			t.Set(rt.StringValue("status"), rt.IntValue(int64(res.StatusCode)))
-			t.Set(rt.StringValue("body"), x.sealedOut(b, fromLogin)[0])
+			t.Set(rt.StringValue("body"), x.sealedOut(b, fromReply)[0])
 			return []rt.Value{rt.TableValue(t)}, nil
 		}
 	}
@@ -332,7 +332,7 @@ func (x *instance) askOptions(v rt.Value, may []string) (askOptions, error) {
 		switch name {
 		case "headers":
 			o.headers, err = texts(v, name, func(s *sealed) (any, error) {
-				return x.call.open(s, func(from string) bool { return from == fromLogin })
+				return x.call.open(s, isLogin)
 			})
 		case "query":
 			o.query, err = texts(v, name, shut)

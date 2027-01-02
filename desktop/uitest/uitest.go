@@ -436,7 +436,7 @@ func (t *Term) View() {
 		if t.Options.Menu == nil {                  // a sign-in's
 			return own
 		}
-		return append(own, t.Options.Menu(t.Link)...)
+		return append(own, t.Options.Menu(core.Link{Text: t.Link})...)
 	})).Style(kit.Fill, s.Padding(12), s.Dynamic(func() s.Attr { return s.Background(t.Theme.Get().Background) })).
 		OnKey(func(e ui.KeyEvent) bool {
 			if !t.Options.Key(e.Mods, e.Key) {

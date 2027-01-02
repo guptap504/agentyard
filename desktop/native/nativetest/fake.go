@@ -20,6 +20,7 @@ type Fake struct {
 	notifications                   []native.Notification
 	opened                          []string
 	revealed                        []string
+	openedPaths                     []string
 	text                            string
 	wake, change, installed, folder listeners
 	holds                           []string
@@ -41,6 +42,8 @@ type Fake struct {
 	Folder string
 	Files  []string
 	Save   string
+	// NoApp is OpenPath's error: no app for that kind of file.
+	NoApp error
 	// NotifyErr is Notify's, such as native.ErrDenied.
 	NotifyErr error
 	// Guide is GuidePermission (nil: it waits for ctx, as a user who does
@@ -64,10 +67,11 @@ func locked[T any](f *Fake, v *T) T {
 	return *v
 }
 
-// Asked, Opened, Revealed, Notifications, Beeps and Relaunched are what was
+// Asked, Opened, OpenedPaths, Revealed, Notifications, Beeps and Relaunched are what was
 // asked for so far; Notifications only those still shown.
 func (f *Fake) Asked() []native.Question { return slices.Clone(locked(f, &f.asked)) }
 func (f *Fake) Opened() []string         { return slices.Clone(locked(f, &f.opened)) }
+func (f *Fake) OpenedPaths() []string    { return slices.Clone(locked(f, &f.openedPaths)) }
 func (f *Fake) Revealed() []string       { return slices.Clone(locked(f, &f.revealed)) }
 func (f *Fake) Notifications() []native.Notification {
 	return slices.Clone(locked(f, &f.notifications))
@@ -84,6 +88,13 @@ func (f *Fake) OpenExternal(url string) error {
 	defer f.mu.Unlock()
 	f.opened = append(f.opened, url)
 	return nil
+}
+
+func (f *Fake) OpenPath(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.openedPaths = append(f.openedPaths, path)
+	return f.NoApp
 }
 
 func (f *Fake) Reveal(path string) error {

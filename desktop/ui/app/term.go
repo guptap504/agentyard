@@ -1,12 +1,6 @@
 package app
 
 import (
-	"os"
-	pathpkg "path"
-	"regexp"
-	"strconv"
-	"strings"
-
 	"github.com/egoist/mygo/ui"
 	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
@@ -89,18 +83,17 @@ type TerminalOptions struct {
 	OnFind  func(TermFind)
 	// OnUnsent tells, once the window shows, that keys typed before got lost.
 	OnUnsent func(TermUnsent)
-	// OnLink gets a link and OnPath a file's path, as printed and with the
-	// program's folder ("" unknown), that was ⌘-clicked (Ctrl elsewhere).
-	OnLink func(url string)
-	OnPath func(path, dir string)
+	// OnLink gets a link or a path that was ⌘-clicked (Ctrl elsewhere), as
+	// printed and with the program's folder; whose it is the app knows.
+	OnLink func(core.Link)
 	// OnCopy tells that a program put text on the clipboard.
 	OnCopy func()
 	// OnHover gets the link under the pointer, "" once there is none.
 	OnHover func(link string)
 	OnZoom  func(steps int)
 	// Menu is what the app adds to its context menu, for the link that was
-	// clicked ("" none); nil adds nothing.
-	Menu func(link string) []kit.MenuItem
+	// clicked (Text "" none); nil adds nothing.
+	Menu func(core.Link) []kit.MenuItem
 }
 
 // Term is a terminal with what the app knows of it.
@@ -133,12 +126,11 @@ func (a *App) NewTerminal(agent, window string) *Term {
 		},
 		OnFind:   t.Found.Set,
 		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
-		OnLink:   a.OpenLink,
-		OnPath:   func(path, dir string) { a.openPath(agent, path, dir) },
+		OnLink:   func(l core.Link) { l.Agent = agent; a.Follow(l, core.Click) },
 		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
 		OnHover:  t.Link.Set,
 		OnZoom:   a.ZoomTerm,
-		Menu:     func(link string) []kit.MenuItem { return a.termMenu(agent, window, link) },
+		Menu:     func(l core.Link) []kit.MenuItem { l.Agent = agent; return a.termMenu(window, l) },
 	})
 	t.SetFront(a.Core.Front())
 	return t
@@ -163,11 +155,16 @@ func (a *App) SignInTerminal(run core.SignInRun) *Term {
 		},
 		OnFind:   t.Found.Set,
 		OnUnsent: func(u TermUnsent) { a.Post(func() { t.Unsent.Set(u) }) },
-		OnLink:   a.OpenLink,
-		OnPath:   func(string, string) {},
-		OnCopy:   func() { t.Copies.Set(t.Copies.Peek() + 1) },
-		OnHover:  t.Link.Set,
-		OnZoom:   a.ZoomTerm,
+		OnLink: func(l core.Link) {
+			if run.Host != "" && core.IsPath(l.Text) {
+				a.Hint("That's on "+run.Host, "It can't be opened from here: "+l.Text)
+				return
+			}
+			a.Follow(l, core.Click)
+		},
+		OnCopy:  func() { t.Copies.Set(t.Copies.Peek() + 1) },
+		OnHover: t.Link.Set,
+		OnZoom:  a.ZoomTerm,
 	})
 	t.SetFront(a.Core.Front())
 	return t
@@ -199,8 +196,9 @@ func (a *App) ZoomTerm(steps int) {
 
 // termMenu is what a terminal's context menu has after Copy, Paste, Select
 // All and Clear.
-// link is the one that was clicked, or "".
-func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
+// link is the one that was clicked, of the agent whose terminal it is.
+func (a *App) termMenu(window string, link core.Link) []kit.MenuItem {
+	agent := link.Agent
 	item := func(text string, act keys.Action) kit.MenuItem {
 		mods, key := a.Keys.Of(act)
 		return kit.MenuItem{Text: text, Mods: mods, Key: key, Run: func() { a.Do(act) }}
@@ -208,7 +206,7 @@ func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
 	usual := item("Usual", keys.TextUsual)
 	usual.Disabled = a.TermSize.Peek() == TermSize
 	var out []kit.MenuItem
-	if l := a.linkItems(link, agent); len(l) > 0 {
+	if l := a.linkItems(link); len(l) > 0 {
 		out = append(append(out, kit.MenuItem{}), l...)
 	}
 	out = append(out, []kit.MenuItem{{}, item("Find…", keys.Find),
@@ -224,73 +222,4 @@ func (a *App) termMenu(agent, window, link string) []kit.MenuItem {
 		}
 	}
 	return out
-}
-
-// openPath shows a file that a program printed in the agent's editor, if
-// it's one of the project's.
-func (a *App) openPath(agent, path, dir string) {
-	x := a.PeekAgent(agent)
-	if !CanEdit(x) {
-		return
-	}
-	home := ""
-	if Host(x.Card) == "" {
-		home, _ = os.UserHomeDir()
-	}
-	rel, line := projectFile(path, dir, *x.Path, home)
-	if rel == "" {
-		a.Toast(ui.Toast{ID: "hint", Title: "That file isn't in " + agent + "'s project", Description: path})
-		return
-	}
-	agent = MainOf(agent)
-	a.ShowPane(agent, Editor)
-	a.OpenFile.Set(&OpenFile{Agent: agent, Path: rel, Line: line})
-}
-
-var lineSuffix = regexp.MustCompile(`^(.*?):(\d+)(?::\d+)?:?$`)
-
-// homes are the usual places of a home folder.
-var homes = regexp.MustCompile(`^(?:/home/[^/]+|/Users/[^/]+|/root|[A-Za-z]:/Users/[^/]+)/`)
-
-// projectFile is a printed path, with a :line:column suffix or not, as one
-// relative to the project's folder, or "" when it's outside it. dir is the
-// program's folder ("" unknown: the project's), project the folder on its
-// machine (~ for the home folder, whose path is home, "" when unknown); in a
-// sandbox it's /workspace.
-func projectFile(p, dir, project, home string) (rel string, line int) {
-	if m := lineSuffix.FindStringSubmatch(p); m != nil {
-		p = m[1]
-		line, _ = strconv.Atoi(m[2])
-	}
-	slash := func(p string) string { return strings.ReplaceAll(p, `\`, "/") }
-	windows := strings.Contains(project, `\`) || len(project) > 1 && project[1] == ':'
-	if windows || strings.Contains(home, `\`) {
-		p, dir, project, home = slash(p), slash(dir), slash(project), slash(home)
-	}
-	abs := func(p string) bool {
-		return strings.HasPrefix(p, "/") || strings.HasPrefix(p, "~/") || len(p) > 2 && p[1] == ':' && p[2] == '/'
-	}
-	if !abs(p) {
-		if dir == "" || !abs(dir) {
-			dir = "/workspace"
-		}
-		p = dir + "/" + p
-	}
-	p, project = pathpkg.Clean(p), pathpkg.Clean(project)
-	roots := []string{"/workspace", project}
-	if rest, ok := strings.CutPrefix(project, "~/"); ok {
-		if home != "" {
-			roots = append(roots, pathpkg.Join(home, rest))
-		} else { // another machine: the home folder is one of the usual ones
-			if h := homes.FindString(p); h != "" && strings.HasPrefix(p[len(h):]+"/", rest+"/") {
-				roots = append(roots, h+rest)
-			}
-		}
-	}
-	for _, r := range roots {
-		if rest, ok := strings.CutPrefix(p, strings.TrimSuffix(r, "/")+"/"); ok {
-			return rest, line
-		}
-	}
-	return "", 0
 }

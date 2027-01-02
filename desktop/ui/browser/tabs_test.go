@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/guptap504/agentyard/desktop/core"
 	"github.com/guptap504/agentyard/desktop/core/coretest"
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
@@ -171,7 +172,7 @@ func TestLinksFromATerminal(t *testing.T) {
 	r.Go("web")
 	x := r.Showing()
 	has := func() (out []string) {
-		for _, i := range x.Options.Menu(x.Link) {
+		for _, i := range x.Options.Menu(core.Link{Text: x.Link}) {
 			out = append(out, i.Text)
 		}
 		return out
@@ -185,7 +186,7 @@ func TestLinksFromATerminal(t *testing.T) {
 		}
 	}
 	x.Link = "https://example.com/x"
-	for _, i := range x.Options.Menu(x.Link) {
+	for _, i := range x.Options.Menu(core.Link{Text: x.Link}) {
 		if i.Text == app.BrowseLabel {
 			i.Run()
 		}
@@ -973,7 +974,7 @@ func TestNoBrowserHere(t *testing.T) {
 	if n := slices.IndexFunc(r.App.AgentMenu("web"), func(i kit.MenuItem) bool { return strings.Contains(i.Text, "Browser") }); n >= 0 {
 		t.Error("the menu offers it")
 	}
-	for _, i := range r.Showing().Options.Menu("https://example.com") {
+	for _, i := range r.Showing().Options.Menu(core.Link{Text: "https://example.com"}) {
 		if i.Text == app.BrowseLabel {
 			t.Error("a terminal offers it")
 		}

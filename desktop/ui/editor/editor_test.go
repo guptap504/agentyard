@@ -456,6 +456,25 @@ func TestPreview(t *testing.T) {
 	r.Has("Ln 1, Col 1")
 }
 
+// A page's paths are as of its own folder.
+func TestPreviewPaths(t *testing.T) {
+	for name, want := range map[string]string{"a page": "Close docs/my plan.md", "guide.ts:2": "Ln 2, Col 1"} {
+		r := open(t, uitest.Options{Before: func(r *uitest.Rig) {
+			r.Daemon.Update(func(m *coretest.Mesh) {
+				m.Files["web"]["help/start.md"] = "See [a page](../docs/my%20plan.md#goals) and `guide.ts:2`.\n"
+				m.Files["web"]["docs/my plan.md"] = "the plan's text\n"
+				m.Files["web"]["help/guide.ts"] = "one\ntwo\n"
+			})
+		}})
+		r.App.OpenFile.Set(&app.OpenFile{Agent: "web", Path: "help/start.md"})
+		r.Settle()
+		r.Click("Preview")
+		r.Settle()
+		link(r, name)
+		r.Has(want)
+	}
+}
+
 // link clicks a link of a page.
 func link(r *uitest.Rig, name string) {
 	r.T.Helper()

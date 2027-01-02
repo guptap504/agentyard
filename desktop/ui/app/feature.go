@@ -230,12 +230,6 @@ func (a *App) menu(out []kit.MenuItem, part func(f *Feature) []kit.MenuItem) []k
 	return out
 }
 
-// OpenLink opens a link from an agent's text in the browser: http and https
-// only (core.OpenURL).
-func (a *App) OpenLink(url string) {
-	a.Act("Opening the link", func() error { return a.Core.OpenURL(url) })
-}
-
 // ---- shortcuts
 
 // Key does the app shortcut a key press asks for; false when it isn't one.

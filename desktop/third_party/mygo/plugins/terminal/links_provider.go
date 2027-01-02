@@ -81,6 +81,16 @@ func (s LinkScreen) Wraps(row int) bool {
 	return s.s.v.wraps(row)
 }
 
+// Hyperlink returns the address of the hyperlink (OSC 8) at a cell, or "":
+// what an app finds in its text is only what the link is called. Answer false
+// there, and the built-in detection takes the address. (agentyard)
+func (s LinkScreen) Hyperlink(col, row int) string {
+	if s.s == nil || !s.s.valid || s.s.v.t.term == nil || col < 0 || col >= s.s.cols || row < 0 || row >= s.s.rows {
+		return ""
+	}
+	return s.s.v.hyperlinkAt(col, row)
+}
+
 // linkSpans is the cells of a link in the viewport: one range for each row
 // it covers, sorted by row and column; nil is no link.
 type linkSpans []LinkSpan

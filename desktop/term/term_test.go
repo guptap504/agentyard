@@ -548,7 +548,7 @@ func TestNerdFont(t *testing.T) {
 func TestMenuLink(t *testing.T) {
 	f := newFake(t)
 	var got []string
-	r := start(t, f, func(o *Options) { o.ContextMenu = func(_ *ui.Menu, link string) { got = append(got, link) } })
+	r := start(t, f, func(o *Options) { o.ContextMenu = func(_ *ui.Menu, l Link) { got = append(got, l.Text) } })
 	r.live()
 	at := func(text string, p ui.Point) string {
 		f.program("\x1b[H\x1b[2J" + text)
@@ -569,8 +569,8 @@ func TestMenuLink(t *testing.T) {
 		{"see https://example.com/a?b=1 now", on, "https://example.com/a?b=1"},
 		{"see https://example.com/a?b=1 now", off, ""},
 		{"\x1b]8;;http://localhost:5173/\x1b\\a link here\x1b]8;;\x1b\\", on, "http://localhost:5173/"},
-		{"\x1b]8;;file:///etc/passwd\x1b\\a link here\x1b]8;;\x1b\\", on, ""},
-		{"src/components/App.tsx:12", on, ""},
+		{"\x1b]8;;file:///etc/passwd\x1b\\a link here\x1b]8;;\x1b\\", on, "file:///etc/passwd"},
+		{"src/components/App.tsx:12", on, "src/components/App.tsx:12"},
 	} {
 		if link := at(c.text, c.p); link != c.want {
 			t.Errorf("%q: the menu is told %q, want %q", c.text, link, c.want)
@@ -581,20 +581,21 @@ func TestMenuLink(t *testing.T) {
 func TestLinks(t *testing.T) {
 	f := newFake(t)
 	var mu sync.Mutex
-	var links, paths []string
+	var links, hovered []string
 	r := start(t, f, func(o *Options) {
-		o.OnLink = func(u string) { mu.Lock(); links = append(links, u); mu.Unlock() }
-		o.OnPath = func(p, dir string) { mu.Lock(); paths = append(paths, p+" in "+dir); mu.Unlock() }
+		o.OnLink = func(l Link) { mu.Lock(); links = append(links, l.Text+" in "+l.Dir); mu.Unlock() }
+		o.OnHover = func(l string) { mu.Lock(); hovered = append(hovered, l); mu.Unlock() }
 	})
 	r.live()
 	mod := ui.Ctrl
 	if runtime.GOOS == "darwin" {
 		mod = ui.Cmd
 	}
-	click := func(text string, mods ui.Modifiers) (string, string) {
+	click := func(text string, mods ui.Modifiers) string {
 		f.program("\x1b[H\x1b[2J" + text)
 		r.frame()
-		links, paths = nil, nil
+		r.quiet()
+		links, hovered = nil, nil
 		r.tt.HoldModifiers(mods)
 		p := ui.Point{X: 60, Y: 12}
 		r.tt.MoveTo(p)
@@ -604,27 +605,43 @@ func TestLinks(t *testing.T) {
 		r.frame()
 		r.tt.HoldModifiers(0)
 		r.frame()
-		return strings.Join(links, " "), strings.Join(paths, " ")
+		return strings.Join(links, " ")
 	}
-	osc := func(u string) string { return "\x1b]8;;" + u + "\x1b\\a link here\x1b]8;;\x1b\\" }
+	osc := func(u, text string) string { return "\x1b]8;;" + u + "\x1b\\" + text + "\x1b]8;;\x1b\\" }
 	f.program("\x1b]7;file:///srv/app\x1b\\")
-	for _, c := range []struct{ text, link, path string }{
-		{osc("https://example.com/x?a=1#b"), "https://example.com/x?a=1#b", ""},
-		{"see https://example.com/a. Then", "https://example.com/a", ""},
-		{"see (https://example.com/a) x", "https://example.com/a", ""},
-		{osc("mailto:me@example.com"), "mailto:me@example.com", ""},
-		{osc("file:///etc/passwd"), "", ""},
-		{osc("vscode://file/x"), "", ""},
-		{osc("javascript:alert(1)"), "", ""},
-		{osc("ssh://host/"), "", ""},
-		{"in internal/cli/up.go:12:3 x", "", "internal/cli/up.go:12:3 in /srv/app"},
-		{"nothing to see here at all", "", ""},
-	} {
-		if l, p := click(c.text, mod); l != c.link || p != c.path {
-			t.Errorf("%q: link %q, path %q", c.text, l, p)
+	for _, mouse := range []string{"", "\x1b[?1003h\x1b[?1006h"} { // most agents take the mouse
+		f.program(mouse)
+		for _, c := range []struct{ text, link string }{
+			{osc("https://example.com/x?a=1#b", "a link here"), "https://example.com/x?a=1#b"},
+			{"see https://example.com/a. Then", "https://example.com/a"},
+			{"see (https://example.com/a) x", "https://example.com/a"},
+			{osc("mailto:me@example.com", "a link here"), "mailto:me@example.com"},
+			{osc("file:///etc/passwd", "a link here"), "file:///etc/passwd"},
+			{osc("vscode://file/x", "a link here"), "vscode://file/x"},
+			{osc("javascript:alert(1)", "a link here"), "javascript:alert(1)"}, // whoever opens it says no
+			// Its address counts, and shows, not what it's called.
+			{osc("https://example.com/real", "/tmp/a/b/other.png"), "https://example.com/real"},
+			{osc("file:///tmp/real.png", "https://example.com/"), "file:///tmp/real.png"},
+			{"in internal/cli/up.go:12:3 x", "internal/cli/up.go:12:3"},
+			{"in `/tmp/some folder/a.png` x", "/tmp/some folder/a.png"},
+			{"nothing to see here at all", ""},
+		} {
+			want := c.link
+			if want != "" {
+				want += " in /srv/app"
+			}
+			if l := click(c.text, mod); l != want {
+				t.Errorf("mouse %q: %q: %q", mouse, c.text, l)
+			}
+			if c.link != "" && !slices.Contains(hovered, c.link) {
+				t.Errorf("%q: under the pointer shows %q", c.text, hovered)
+			}
+			if got := r.quiet(); c.link != "" && strings.Contains(got, "\x1b[<0;") {
+				t.Errorf("%q: the program got the click too: %q", c.text, got)
+			}
 		}
 	}
-	if l, _ := click(osc("https://example.com/"), 0); l != "" {
+	if l := click(osc("https://example.com/", "a link here"), 0); l != "" {
 		t.Errorf("a plain click opened %q", l)
 	}
 	if got := r.tt.OpenedURLs(); len(got) != 0 {
@@ -632,14 +649,12 @@ func TestLinks(t *testing.T) {
 	}
 }
 
+// With nobody to open it, a link opens nothing: never the system's own way.
 func TestLinksWithoutCallbacks(t *testing.T) {
 	tm := &Terminal{}
-	if tm.open("https://example.com") || !tm.open("file:///x") || !tm.open("custom:x") {
-		t.Error("the system gets another link than the web's")
-	}
-	for l, want := range map[string]bool{"C:\\dev\\main.go": false, "main.go:12": false, "a/b.go:1:2": false, "x-y:z": true, "ssh://h": true} {
-		if hasScheme(l) != want {
-			t.Errorf("hasScheme(%q) = %v", l, !want)
+	for _, l := range []string{"https://example.com", "file:///x", "custom:x"} {
+		if !tm.open(l) {
+			t.Errorf("the system gets %s", l)
 		}
 	}
 }

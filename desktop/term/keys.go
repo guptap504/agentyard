@@ -1,10 +1,6 @@
 package term
 
 import (
-	"net/url"
-	"regexp"
-	"strings"
-
 	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 )
@@ -48,47 +44,20 @@ func (t *Terminal) key(mods ui.Modifiers, key ui.Key) bool {
 // open takes a ⌘-clicked link. It always reports it opened it, so that
 // nothing else does: a program can print any scheme.
 func (t *Terminal) open(link string) bool {
-	if u := openable(link); u != "" {
-		if t.o.OnLink != nil {
-			t.o.OnLink(u)
-			return true
-		}
-		return false // the system's browser
-	}
-	if t.o.OnPath != nil && !hasScheme(link) {
-		t.o.OnPath(link, t.term.Dir())
+	if t.o.OnLink != nil {
+		t.o.OnLink(t.link(link))
 	}
 	return true
 }
 
 // menu adds the app's items to the context menu.
 func (t *Terminal) menu(m *ui.Menu) {
-	if t.o.ContextMenu != nil {
-		t.o.ContextMenu(m, openable(t.term.MenuLink()))
+	if t.o.ContextMenu == nil {
+		return
 	}
+	var l Link
+	if at := t.term.MenuLink(); at != "" {
+		l = t.link(at)
+	}
+	t.o.ContextMenu(m, l)
 }
-
-// openable is link when it's one of the web or mail, else "".
-func openable(link string) string {
-	u, err := url.Parse(link)
-	if err != nil {
-		return ""
-	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-		if u.Host != "" {
-			return link
-		}
-	case "mailto":
-		if u.Opaque != "" {
-			return link
-		}
-	}
-	return ""
-}
-
-// scheme is a URL's: two letters or more, so not a Windows drive, before
-// what isn't a :line suffix.
-var scheme = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+-]+:(?:[^0-9]|$)`)
-
-func hasScheme(link string) bool { return scheme.MatchString(link) }

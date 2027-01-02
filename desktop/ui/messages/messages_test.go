@@ -3,6 +3,8 @@ package messages_test
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -242,6 +244,40 @@ func TestReply(t *testing.T) {
 	to := m.Snap.Tasks[slices.IndexFunc(m.Snap.Tasks, func(x wire.Task) bool { return x.TaskID == "t-11" })].To
 	if r.App.PeekTabs(to).Pane != app.Browser {
 		t.Errorf("it isn't in the browser of %s, who wrote it", to)
+	}
+}
+
+// A path in a reply opens, also one in backquotes, as it's where the agent that
+// wrote it runs.
+func TestReplyPaths(t *testing.T) {
+	pic := filepath.Join(t.TempDir(), "a chart.png")
+	if err := os.WriteFile(pic, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"`" + pic + "`", "[the chart](<" + pic + ">)"} {
+		for box, want := range map[string]int{"none": 1, "vm": 0} {
+			m := coretest.Sample()
+			m.Tabs["api"] = wire.TabState{Agent: "api", Running: true, Isolation: box}
+			edit(m, "t-11", func(x *wire.Task) { x.Summary = text })
+			r := open(t, tall(m))
+			r.Click("Details of t-11")
+			name := "the chart"
+			if text[0] == '`' {
+				name = pic
+			}
+			at, ok := r.AccessByRole(ui.RoleLink, name)
+			if !ok {
+				t.Fatalf("%s is no link", text)
+			}
+			r.ClickAt(ui.Point{X: at.Bounds.X + 20, Y: at.Bounds.Y + 8})
+			r.Settle()
+			if got := r.Sys.OpenedPaths(); len(got) != want {
+				t.Errorf("%s with isolation %s: opened %q", text, box, got)
+			}
+			if want == 0 {
+				r.Has("That's in api's VM")
+			}
+		}
 	}
 }
 

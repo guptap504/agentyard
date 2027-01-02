@@ -3,8 +3,8 @@
 // (nativetest.Fake stands in). New(nil) is the system itself, through MyGo.
 //
 // Agents write files, links and text that reach the app, so this interface
-// has no way to open or launch a path, and no way to delete: a file is shown
-// in its folder (Reveal), and core.OpenURL decides which links may leave.
+// has no way to delete, and core/open.go alone decides which links leave
+// (OpenExternal) and which files open (OpenPath): never one that would run.
 //
 // Everything here is this machine's. For an agent on another machine, don't
 // offer it (Reveal and the like) and don't guess a local path.
@@ -26,8 +26,12 @@ var ErrDenied = errors.New("the system shows no notifications of agentyard")
 // ready made).
 type System interface {
 	// OpenExternal opens a URL in the app the system has for it. Only for
-	// constants of our own code and core.OpenURL.
+	// constants of our own code and core/open.go.
 	OpenExternal(url string) error
+	// OpenPath opens a file of this machine in the app the system has for its
+	// kind, a folder in the file manager. Only for core/open.go, which has
+	// seen that it wouldn't run.
+	OpenPath(path string) error
 	// Reveal shows a file or folder of this machine, selected, in its folder.
 	Reveal(path string) error
 	// FileIcon and TypeIcon are the system's icons (a PNG, size in pixels) of

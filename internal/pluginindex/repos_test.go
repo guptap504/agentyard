@@ -80,26 +80,21 @@ func TestSources(t *testing.T) {
 	}
 	is(Harness, a)
 
-	// Those of two computers that dial this one.
-	tell := func(from string, r Repos, want bool) {
-		t.Helper()
-		if changed, err := TellRepos(home, from, r); err != nil || changed != want {
-			t.Error(changed, err)
-		}
-	}
-	tell("mac", Repos{Own: []string{b, t.TempDir(), "not tidy"}, NotOurs: true}, true)
-	tell("mac", Repos{Own: []string{b}, NotOurs: true}, false)
-	is(Harness, a, b)
-	if err := AddRepo(home, Harness, ours, "us/ours", yes); err != nil { // wanted again here, and the mac still doesn't
+	// Before v0.15 a machine was told those of the computers that dial it. They
+	// go on being asked, and are its own.
+	old := `{"harnesses":{"own":["` + a + `"],"not_ours":true},"told":{"mac":{"own":["` + b + `"],"not_ours":true},"pc":{"own":["` + c + `","` + a + `"]}}}`
+	if err := os.WriteFile(filepath.Join(home, ReposFile), []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	is(Harness, a, b)
-	tell("pc", Repos{Own: []string{c, a}}, true)
-	is(Harness, a, b, c, ours)
+	is(Harness, a, b, c)
 	is(Connector, ours)
-	tell("mac", Repos{}, true)
-	tell("pc", Repos{}, true)
-	is(Harness, a, ours)
+	if err := DropRepo(home, Harness, ours, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddRepo(home, Harness, ours, "us/ours", yes); err != nil {
+		t.Fatal(err)
+	}
+	is(Harness, a, c, ours)
 	if b, _ := os.ReadFile(filepath.Join(home, ReposFile)); strings.Contains(string(b), "told") {
 		t.Errorf("%s", b)
 	}

@@ -2,10 +2,11 @@ package daemon
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
@@ -14,8 +15,8 @@ import (
 	"github.com/guptap504/agentyard/internal/versions"
 )
 
-// testHarnessesOverTheLink: what a's user chooses of a coding agent is so on b
-// too, and b, which was dialed, has no such say on a.
+// testHarnessesOverTheLink: a's user sets up b's coding agents from a, each
+// machine has its own, and b, which was dialed, has no say on a.
 func testHarnessesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 	name := harness.DefaultName()
 	wasA, wasB := a.versions, b.versions
@@ -32,45 +33,78 @@ func testHarnessesOverTheLink(t *testing.T, ctx context.Context, a, b *Daemon) {
 	d, _ := harness.Get(name)
 	v := d.Info().Version
 
-	if err := a.UseVersion(ctx, control.VersionsParams{Host: "b", Harness: name}); err == nil || !strings.Contains(err.Error(), "same version on all your machines") {
-		t.Errorf("a version of its own on b: %v", err)
+	kept := func(d *Daemon) string {
+		t.Helper()
+		c, err := d.versions.Choice(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Version == nil {
+			return "newest"
+		}
+		return c.Version.Version
 	}
-	of := func(d *Daemon) versions.Choice {
-		all := d.versions.Choices()
-		return all[slices.IndexFunc(all, func(c versions.Choice) bool { return c.Name == name })]
+	want := func(onA, onB string) {
+		t.Helper()
+		if x, y := kept(a), kept(b); x != onA || y != onB {
+			t.Errorf("a stays on %s, b on %s: want %s, %s", x, y, onA, onB)
+		}
 	}
-	if _, err := a.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesVersion, Name: name, Version: v}); err != nil {
+	do := func(p control.HarnessesParams) control.HarnessesAnswer {
+		t.Helper()
+		r, err := a.Harnesses(ctx, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	do(control.HarnessesParams{Action: control.HarnessesVersion, Host: "b", Name: name, Version: v})
+	want("newest", v)
+	if err := a.UseVersion(ctx, control.VersionsParams{Harness: name, Version: v}); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "b stays on it too", 10*time.Second, func() bool { c := of(b); return c.Version != nil && c.Version.Version == v })
+	if err := a.UseVersion(ctx, control.VersionsParams{Host: "b", Harness: name}); err != nil {
+		t.Fatal(err)
+	}
+	want(v, "newest")
+	do(control.HarnessesParams{Action: control.HarnessesEverywhere, Name: name})
+	want(v, v)
 	if err := a.UseVersion(ctx, control.VersionsParams{Harness: name}); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "b follows the newest again", 10*time.Second, func() bool { return of(b).Version == nil })
-
-	// Where they come from goes along, without the folders.
-	const theirs = "https://plugins.invalid/index.json"
-	for _, x := range []struct {
-		is   string
-		own  []string
-		want []string
-	}{{"b asks a's repository too", []string{theirs, t.TempDir()}, []string{theirs, plugins.Repo}}, {"b doesn't any more", nil, []string{plugins.Repo}}} {
-		if err := pluginindex.SetRepos(homeA, pluginindex.Harness, pluginindex.Repos{Own: x.own}); err != nil {
-			t.Fatal(err)
-		}
-		a.tellHarnesses()
-		waitUntil(t, x.is, 10*time.Second, func() bool {
-			return slices.Equal(pluginindex.Sources(homeB, pluginindex.Harness, plugins.Repo), x.want)
-		})
+	want("newest", v) // it was once
+	do(control.HarnessesParams{Action: control.HarnessesEverywhere, Host: "b", Name: name})
+	want(v, v)
+	if got := do(control.HarnessesParams{Action: control.HarnessesList, Host: "b"}).Installed; len(got) == 0 {
+		t.Error("b lists none")
 	}
 
-	if _, err := b.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesVersion, Name: name, Version: v}); err != nil {
+	// A repository of b's is b's alone, and b is who looks at it.
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "theirs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.control(ctx, "a", control.MethodFollowHarnesses, control.HarnessChoices{Choices: b.versions.Choices()}, nil); err == nil {
-		t.Error("b told a")
+	if err := os.WriteFile(filepath.Join(dir, "theirs", "theirs.lua"), []byte("harness { api = 6, version = 1, title = \"Theirs\" }"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if of(a).Version != nil {
-		t.Error("what was chosen on b is so on a")
+	do(control.HarnessesParams{Action: control.HarnessesFrom, Host: "b", Repo: dir})
+	from := func(home string) []string { return pluginindex.Sources(home, pluginindex.Harness, plugins.Repo) }
+	if x, y := from(homeA), from(homeB); !slices.Equal(x, []string{plugins.Repo}) || !slices.Equal(y, []string{dir, plugins.Repo}) {
+		t.Errorf("a gets them from %q, b from %q", x, y)
+	}
+	do(control.HarnessesParams{Action: control.HarnessesEverywhere, Repo: dir}) // that b has it is no error
+	if x := from(homeA); !slices.Equal(x, []string{dir, plugins.Repo}) {
+		t.Errorf("a gets them from %q", x)
+	}
+	gone := filepath.Join(dir, "gone")
+	if _, err := a.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesEverywhere, Repo: gone}); err == nil || !strings.Contains(err.Error(), "b: ") || !strings.Contains(err.Error(), "this computer: ") {
+		t.Errorf("both should say what's wrong: %v", err)
+	}
+
+	if _, err := b.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesList, Host: "a"}); err == nil {
+		t.Error("b sets up a")
+	}
+	if err := a.control(ctx, "b", control.MethodHarnesses, control.HarnessesParams{Action: control.HarnessesEverywhere, Name: name}, nil); err == nil {
+		t.Error("b was asked to tell everybody")
 	}
 }

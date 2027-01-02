@@ -685,20 +685,15 @@ func (l *linkLocal) Control(ctx context.Context, host string, p link.ControlPara
 			return struct{}{}, l.d.RemoveVersion(ctx, vp)
 		}
 		return struct{}{}, l.d.CheckVersions(ctx, vp)
-	case control.MethodFollowHarnesses:
-		var c control.HarnessChoices
-		if err := json.Unmarshal(p.Params, &c); err != nil {
+	case control.MethodHarnesses:
+		var hp control.HarnessesParams
+		if err := json.Unmarshal(p.Params, &hp); err != nil {
 			return nil, err
 		}
-		if l.d.versions == nil {
-			return nil, errors.New("agentyard isn't set up there yet")
+		if hp.Host = ""; hp.Action == control.HarnessesEverywhere {
+			return nil, errors.New("that's for the computer you're at to do")
 		}
-		if c.Repos != nil { // first: what's chosen may be from there
-			if err := l.d.versions.FollowRepos(host, *c.Repos); err != nil {
-				l.d.log.Warn("links: where "+host+"'s coding agents come from can't be kept", "host", host, "error", err.Error())
-			}
-		}
-		return struct{}{}, l.d.versions.Follow(ctx, c.Choices)
+		return l.d.Harnesses(ctx, hp)
 	case control.MethodModels:
 		var mp control.ModelsParams
 		if err := json.Unmarshal(p.Params, &mp); err != nil {
@@ -921,9 +916,6 @@ func (l *linkLocal) LinkChanged(host string, up bool) {
 	l.d.markUsed(up)
 	if up {
 		l.d.lookAtForwarded() // it may have what agents here wait for
-		if h := l.d.Broker.Mesh().Host(host); h != nil && h.URL != "" {
-			go l.d.tellHarnessesTo(host)
-		}
 	}
 }
 

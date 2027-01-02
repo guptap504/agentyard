@@ -208,9 +208,9 @@ func TestOwnScript(t *testing.T) {
 	})
 }
 
-// Another machine has what the user chose on this one, and what they chose
-// last where they did on both.
-func TestFollow(t *testing.T) {
+// What the user chose on one machine is done on another as they ask, whatever
+// was chosen there before.
+func TestTake(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newShelf(t, "followed")
 		unlist(t)
@@ -218,43 +218,68 @@ func TestFollow(t *testing.T) {
 		if err := there.save(map[string]bool{"one": true}); err != nil {
 			t.Fatal(err)
 		}
-		follow := func(c ...Choice) {
+		take := func(c Choice) {
 			t.Helper()
-			if err := there.Follow(t.Context(), c); err != nil {
+			if err := there.Take(t.Context(), c); err != nil {
 				t.Fatal(err)
 			}
 		}
-		rel := release("1.5.0")
-		at := time.Now()
-		follow(Choice{Name: s.name}, Choice{Name: "one", Version: &rel, At: at})
+		c, err := s.m.Choice(s.name)
+		if err != nil || c.Version != nil || c.Files != nil {
+			t.Fatalf("%+v %v", c, err)
+		}
+		take(c)
 		if got := readList(there.c.Home); !got[s.name] || !got["one"] || len(got) != 2 {
 			t.Errorf("%v", got)
 		}
-		kept := func() string {
-			r := read(there.c.Home, nil)["one"]
-			if !r.Kept {
-				return "newest"
+		is := func(want string) {
+			t.Helper()
+			got := "newest"
+			if c, err := there.Choice("one"); err != nil {
+				t.Fatal(err)
+			} else if c.Version != nil {
+				got = c.Version.Version
 			}
-			return r.InUse.Version
+			if got != want {
+				t.Errorf("it stays on %s, not %s", got, want)
+			}
 		}
-		if got := kept(); got != "1.5.0" {
-			t.Errorf("it stays on %s", got)
-		}
-		time.Sleep(time.Minute)
+		rel := release("1.5.0")
+		take(Choice{Name: "one", Version: &rel})
+		is("1.5.0")
 		if err := there.Set(t.Context(), "one", "1.0.0"); err != nil {
 			t.Fatal(err)
 		}
-		follow(Choice{Name: "one", Version: &rel, At: at})
-		if got := kept(); got != "1.0.0" {
-			t.Errorf("an older choice won: %s", got)
+		take(Choice{Name: "one", Version: &rel})
+		is("1.5.0")
+		take(Choice{Name: "one"})
+		is("newest")
+
+		// The user's own script goes along, and the shared one comes back.
+		mine := map[string][]byte{s.name + ".lua": []byte(strings.Replace(plugin(s.name, "1", "1.0.0", "", ""), "a coding agent", "my own", 1))}
+		if err := s.m.Write(s.name, mine); err != nil {
+			t.Fatal(err)
 		}
-		follow(Choice{Name: "one", At: time.Now().Add(time.Second)})
-		if got := kept(); got != "newest" {
-			t.Errorf("it stays on %s", got)
+		if c, err = s.m.Choice(s.name); err != nil || len(c.Files) != 1 {
+			t.Fatalf("%+v %v", c, err)
 		}
+		take(c)
+		if c, err := there.Choice(s.name); err != nil || len(c.Files) != 1 {
+			t.Errorf("%+v %v", c, err)
+		}
+		take(Choice{Name: s.name})
+		if c, err := there.Choice(s.name); err != nil || c.Files != nil {
+			t.Errorf("%+v %v", c, err)
+		}
+
 		bad := release("../x")
-		if err := there.Follow(t.Context(), []Choice{{Name: "../x"}, {Name: "nobody"}, {Name: "one", Version: &bad, At: time.Now().Add(time.Hour)}}); err == nil || strings.Count(err.Error(), "\n") != 2 {
-			t.Errorf("%v", err)
+		for _, c := range []Choice{{Name: "../x"}, {Name: "nobody"}, {Name: "one", Version: &bad}} {
+			if err := there.Take(t.Context(), c); err == nil {
+				t.Errorf("%+v was done", c)
+			}
+		}
+		if _, err := there.Choice("nobody"); err == nil {
+			t.Error("there's a choice of one that isn't here")
 		}
 	})
 }

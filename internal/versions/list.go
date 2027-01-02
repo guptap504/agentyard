@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/harness/luaharness"
@@ -252,10 +251,7 @@ func (m *Manager) Files(name string) (map[string][]byte, error) {
 // Write has name be the user's own files from now on: agents get them at their
 // next start, and no published one takes their place until Restore.
 func (m *Manager) Write(name string, files map[string][]byte) error {
-	return m.writeAt(name, files, m.c.Now())
-}
-
-func (m *Manager) writeAt(name string, files map[string][]byte, at time.Time) error {
+	at := m.c.Now()
 	a, err := plugins.Made(name, files, func(version int) string { return fmt.Sprintf("%d.%d", version, at.Unix()) })
 	if err != nil {
 		return err
@@ -275,7 +271,7 @@ func (m *Manager) writeAt(name string, files map[string][]byte, at time.Time) er
 		r.Failed = nil
 		r.remember(rel)
 		r.use(t, rel)
-		r.Kept, r.Own, r.KeptAt = true, true, at.Round(0)
+		r.Kept, r.Own = true, true
 	})
 	if t, _ := get(t.Name); t.inUse() != rel.Version {
 		return errors.New("it can't be used: agentyard's log says why")
@@ -290,10 +286,6 @@ func (m *Manager) writeAt(name string, files map[string][]byte, at time.Time) er
 // Restore has name be the published one again, or what agentyard comes with if
 // that can't be asked for now.
 func (m *Manager) Restore(ctx context.Context, name string) error {
-	return m.restoreAt(ctx, name, m.c.Now())
-}
-
-func (m *Manager) restoreAt(ctx context.Context, name string, at time.Time) error {
 	plug := harness.PluginOf(name)
 	m.mu.Lock()
 	own := m.rec(plug).Own
@@ -308,7 +300,7 @@ func (m *Manager) restoreAt(ctx context.Context, name string, at time.Time) erro
 		}
 		rel = harness.Release{} // the next look gets it
 	}
-	m.change(plug, func(r *record) { *r = record{InUse: rel, KeptAt: at.Round(0)} })
+	m.change(plug, func(r *record) { *r = record{InUse: rel} })
 	m.prune(plug)
 	return nil
 }
@@ -324,19 +316,18 @@ func (m *Manager) Set(ctx context.Context, name, version string) error {
 	if !ok || t.Of != "" || t.Newest == nil || !m.has(t.Name) {
 		return fmt.Errorf("there's no coding agent %q here", name)
 	}
-	at := m.c.Now()
 	if version == "" {
-		return m.unpin(t, at)
+		return m.unpin(t)
 	}
 	rel, err := m.release(ctx, t, version)
 	if err != nil {
 		return err
 	}
-	return m.want(t, rel, at)
+	return m.want(t, rel)
 }
 
-func (m *Manager) unpin(t Tool, at time.Time) error {
-	m.change(t.Name, func(r *record) { r.Want, r.KeptAt = nil, at.Round(0); r.forgive() })
+func (m *Manager) unpin(t Tool) error {
+	m.change(t.Name, func(r *record) { r.Want = nil; r.forgive() })
 	return m.Choose(t.Name, "")
 }
 
@@ -373,7 +364,7 @@ func (m *Manager) release(ctx context.Context, t Tool, version string) (harness.
 }
 
 // want has agents stay on rel.
-func (m *Manager) want(t Tool, rel harness.Release, at time.Time) error {
+func (m *Manager) want(t Tool, rel harness.Release) error {
 	if harness.Older(rel.Version, t.Min) {
 		return fmt.Errorf("agentyard runs %s from %s on, not %s", t.Label, t.Min, harness.Plain(rel.Version))
 	}
@@ -383,7 +374,7 @@ func (m *Manager) want(t Tool, rel harness.Release, at time.Time) error {
 	m.mu.Unlock()
 	_, used := m.used()[t.Name]
 	if !passed && ran && used {
-		m.change(t.Name, func(r *record) { r.Want, r.KeptAt, r.Note = &rel, at.Round(0), ""; r.forgive() })
+		m.change(t.Name, func(r *record) { r.Want, r.Note = &rel, ""; r.forgive() })
 		m.ask(t.Name, true, nil)
 		return nil
 	}
@@ -393,7 +384,7 @@ func (m *Manager) want(t Tool, rel harness.Release, at time.Time) error {
 			r.Failed = nil
 		}
 		r.use(t, rel)
-		r.Want, r.Kept, r.KeptAt = nil, true, at.Round(0)
+		r.Want, r.Kept = nil, true
 	})
 	return nil
 }
@@ -519,75 +510,57 @@ func (m *Manager) LookAll() {
 	}
 }
 
-// ---- the user's other machines
+// ---- as on another machine
 
-// Choice is what the user chose of one coding agent, for the machines that
-// this one connects to: there's one list and one version for all of them.
+// Choice is what the user chose of one coding agent on one machine, for
+// another to do the same.
 type Choice struct {
 	Name string `json:"name"`
-	// Version is the one to stay on (nil: the newest that works), chosen At.
+	// Version is the one to stay on (nil: the newest that works).
 	Version *harness.Release `json:"version,omitempty"`
-	At      time.Time        `json:"at,omitzero"`
-	// Files are the user's own script's (nil: the published one), written
-	// WrittenAt.
-	Files     map[string][]byte `json:"files,omitempty"`
-	WrittenAt time.Time         `json:"written_at,omitzero"`
+	// Files are the user's own script's (nil: the published one).
+	Files map[string][]byte `json:"files,omitempty"`
 }
 
-// Choices are this machine's.
-func (m *Manager) Choices() []Choice {
-	var out []Choice
-	for _, name := range harness.Names() {
-		m.mu.Lock()
-		r, p := *m.rec(name), *m.rec(harness.PluginOf(name))
-		m.mu.Unlock()
-		c := Choice{Name: name, At: r.KeptAt, WrittenAt: p.KeptAt}
-		switch {
-		case r.Want != nil:
-			c.Version = r.Want
-		case r.Kept:
-			c.Version = &r.InUse
-		}
-		if p.Own {
-			var err error
-			if c.Files, err = m.Files(name); err != nil {
-				continue
-			}
-		}
-		out = append(out, c)
+// Choice is this machine's of name.
+func (m *Manager) Choice(name string) (Choice, error) {
+	c := Choice{Name: name}
+	if _, ok := harness.Get(name); !ok || !m.has(name) {
+		return c, fmt.Errorf("there's no coding agent %q here", name)
 	}
-	return out
-}
-
-// Follow does here what the user chose on another machine, unless they chose
-// something here since. What's only here stays. Its error is of all that
-// couldn't be done.
-func (m *Manager) Follow(ctx context.Context, all []Choice) error {
-	var errs []error
-	for _, c := range all {
-		if err := m.followOne(ctx, c); err != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", c.Name, err))
-		}
+	m.mu.Lock()
+	r, p := *m.rec(name), *m.rec(harness.PluginOf(name))
+	m.mu.Unlock()
+	switch {
+	case r.Want != nil:
+		c.Version = r.Want
+	case r.Kept:
+		c.Version = &r.InUse
 	}
-	return errors.Join(errs...)
+	var err error
+	if p.Own {
+		c.Files, err = m.Files(name)
+	}
+	return c, err
 }
 
-func (m *Manager) followOne(ctx context.Context, c Choice) error {
+// Take does here as c says, which the user chose on another machine. A coding
+// agent that isn't here is added.
+func (m *Manager) Take(ctx context.Context, c Choice) error {
 	if !pluginindex.IsName(c.Name) {
 		return errors.New("that's no name of a coding agent")
 	}
 	m.mu.Lock()
-	r, p := *m.rec(c.Name), *m.rec(harness.PluginOf(c.Name))
+	own := m.rec(harness.PluginOf(c.Name)).Own
 	m.mu.Unlock()
-	if c.WrittenAt.After(p.KeptAt) {
-		if c.Files != nil {
-			if err := m.writeAt(c.Name, c.Files, c.WrittenAt); err != nil {
-				return err
-			}
-		} else if p.Own {
-			if err := m.restoreAt(ctx, c.Name, c.WrittenAt); err != nil {
-				return err
-			}
+	switch {
+	case c.Files != nil:
+		if err := m.Write(c.Name, c.Files); err != nil {
+			return err
+		}
+	case own && m.has(c.Name):
+		if err := m.Restore(ctx, c.Name); err != nil {
+			return err
 		}
 	}
 	if !m.has(c.Name) {
@@ -595,20 +568,17 @@ func (m *Manager) followOne(ctx context.Context, c Choice) error {
 			return err
 		}
 	}
-	if !c.At.After(r.KeptAt) {
-		return nil
-	}
 	t, ok := get(c.Name)
 	if !ok || t.Newest == nil {
 		return nil
 	}
 	if c.Version == nil {
-		return m.unpin(t, c.At)
+		return m.unpin(t)
 	}
 	if err := t.check(*c.Version); err != nil {
 		return err
 	}
-	return m.want(t, *c.Version, c.At)
+	return m.want(t, *c.Version)
 }
 
 // errFixed: the environment says where plugins are from.
@@ -644,21 +614,6 @@ func (m *Manager) DropRepo(at string) error {
 	}
 	err := pluginindex.DropRepo(m.c.Home, pluginindex.Harness, plugins.Repo, at)
 	if err == nil {
-		m.elsewhere()
-	}
-	return err
-}
-
-// Repos are those the user chose, for the machines this one dials.
-func (m *Manager) Repos() (pluginindex.Repos, error) {
-	return pluginindex.ReposOf(m.c.Home, pluginindex.Harness)
-}
-
-// FollowRepos has coding agents come from where those of the computer from do,
-// besides where they come from here.
-func (m *Manager) FollowRepos(from string, r pluginindex.Repos) error {
-	changed, err := pluginindex.TellRepos(m.c.Home, from, r)
-	if changed && err == nil {
 		m.elsewhere()
 	}
 	return err

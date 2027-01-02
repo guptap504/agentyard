@@ -32,8 +32,8 @@ type Repos struct {
 type reposFile struct {
 	Connectors Repos `json:"connectors,omitzero"`
 	Harnesses  Repos `json:"harnesses,omitzero"`
-	// Told are those of the computers that dial this machine, for the coding
-	// agents that it has as they have them.
+	// Told is from before v0.15, when a machine got its coding agents from where
+	// the computers that dial it did, too. They're its own now (readRepos).
 	Told map[string]Repos `json:"told,omitempty"`
 }
 
@@ -56,6 +56,19 @@ func readRepos(home string) (f reposFile, err error) {
 	}
 	if err == nil {
 		err = json.Unmarshal(b, &f)
+	}
+	if len(f.Told) > 0 {
+		h, all := f.Harnesses, true // who dialled this machine and wanted ours got it
+		for _, from := range slices.Sorted(maps.Keys(f.Told)) {
+			for _, at := range f.Told[from].Own {
+				if !slices.Contains(h.Own, at) {
+					h.Own = append(slices.Clone(h.Own), at)
+				}
+			}
+			all = all && f.Told[from].NotOurs
+		}
+		h.NotOurs = h.NotOurs || all
+		f.Harnesses, f.Told = h, nil
 	}
 	return f, err
 }
@@ -88,32 +101,6 @@ func SetRepos(home, kind string, r Repos) error {
 	return changeRepos(home, func(f *reposFile) error { *f.of(kind) = r; return nil })
 }
 
-// TellRepos has home also get coding agents from where the computer from does.
-// A folder is only on that computer. It reports whether that's another than it
-// was.
-func TellRepos(home, from string, r Repos) (changed bool, err error) {
-	r.Own = slices.DeleteFunc(slices.Clone(r.Own), func(at string) bool {
-		t, err := Tidy(at)
-		return err != nil || t != at || filepath.IsAbs(at)
-	})
-	if f, err := readRepos(home); err == nil {
-		if was := f.Told[from]; was.NotOurs == r.NotOurs && slices.Equal(was.Own, r.Own) {
-			return false, nil
-		}
-	}
-	return true, changeRepos(home, func(f *reposFile) error {
-		told := maps.Clone(f.Told)
-		if told == nil {
-			told = map[string]Repos{}
-		}
-		if told[from] = r; len(r.Own) == 0 && !r.NotOurs {
-			delete(told, from)
-		}
-		f.Told = told
-		return nil
-	})
-}
-
 // Sources are the repositories that plugins of a kind come from in home, ours
 // among them, in their order.
 func Sources(home, kind, ours string) []string {
@@ -122,24 +109,11 @@ func Sources(home, kind, ours string) []string {
 		return []string{ours}
 	}
 	r := *f.of(kind)
-	out, not := slices.Clone(r.Own), r.NotOurs
-	if kind == Harness && len(f.Told) > 0 {
-		all := true // who dials this machine and wants ours gets it
-		for _, from := range slices.Sorted(maps.Keys(f.Told)) {
-			out = append(out, f.Told[from].Own...)
-			all = all && f.Told[from].NotOurs
-		}
-		not = not || all
-	}
-	if !not {
+	out := slices.Clone(r.Own)
+	if !r.NotOurs {
 		out = append(out, ours)
 	}
-	seen := map[string]bool{}
-	return slices.DeleteFunc(out, func(at string) bool {
-		was := seen[at]
-		seen[at] = true
-		return was
-	})
+	return out
 }
 
 var (
@@ -216,6 +190,10 @@ func Explain(at string, err error) error {
 	return fmt.Errorf("%s: %w", Called(at), err)
 }
 
+// ErrThere is how AddRepo's error ends for one that's there. It's a text: it may
+// come from another machine.
+const ErrThere = "is there already"
+
 // AddRepo has plugins of a kind come from at too, before those of agentyard's
 // own repository, ours. check says what's wrong with it, by what it's kept as.
 func AddRepo(home, kind, ours, at string, check func(at string) error) error {
@@ -227,7 +205,7 @@ func AddRepo(home, kind, ours, at string, check func(at string) error) error {
 		return changeRepos(home, func(f *reposFile) error { f.of(kind).NotOurs = false; return nil })
 	}
 	if r, err := ReposOf(home, kind); err == nil && slices.Contains(r.Own, at) {
-		return fmt.Errorf("%s is there already", Called(at))
+		return fmt.Errorf("%s "+ErrThere, Called(at))
 	}
 	if err := check(at); err != nil {
 		return err

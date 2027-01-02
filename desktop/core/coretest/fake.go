@@ -103,7 +103,6 @@ type Mesh struct {
 	AgentShelf      []versions.Shared
 	AgentShelfError string
 	AgentFiles      map[string]map[string][]byte
-	AgentsAway      []control.HarnessAway
 	ResultFiles     map[string][]byte // by "id/version/file"
 	NoResults       map[string]string // why a machine's can't be read
 	NoSchedules     map[string]string // the same
@@ -1892,8 +1891,8 @@ func (f *Fake) Harnesses(ctx context.Context, p control.HarnessesParams) (a cont
 	switch p.Action {
 	case control.HarnessesList:
 		return a, see("CodingAgents", func(m *Mesh) error { a.Installed = slices.Clone(m.CodingAgents); return nil })
-	case control.HarnessesAway:
-		return a, see("CodingAgentsAway", func(m *Mesh) error { a.Away = slices.Clone(m.AgentsAway); return nil })
+	case control.HarnessesEverywhere:
+		return a, f.do(ctx, "CodingAgentEverywhere", strings.TrimSpace(p.Name+" "+p.Repo), nil)
 	case control.HarnessesLibrary:
 		look := func(m *Mesh) error {
 			a.Library = &versions.Library{From: scripts.Repo, Repos: m.AgentRepos.All(scripts.Repo, nil), List: slices.Clone(m.AgentShelf), Error: m.AgentShelfError}

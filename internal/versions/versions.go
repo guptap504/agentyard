@@ -65,10 +65,8 @@ type record struct {
 	Looked time.Time         `json:"looked,omitzero"`
 	Next   time.Time         `json:"next,omitzero"` // when to look again
 	Note   string            `json:"note,omitempty"`
-	// KeptAt is when the user last said which version they want. Want is the
-	// one they chose that has to pass first (nil: none).
-	KeptAt time.Time        `json:"kept_at,omitzero"`
-	Want   *harness.Release `json:"want,omitempty"`
+	// Want is the one the user chose that has to pass first (nil: none).
+	Want *harness.Release `json:"want,omitempty"`
 	// Own: the script in use is the user's own.
 	Own bool `json:"own,omitempty"`
 }

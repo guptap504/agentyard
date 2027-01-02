@@ -1,7 +1,7 @@
 package core
 
-// The coding agents the user has: one list, and one version of each, for this
-// computer and the machines it's linked to.
+// The coding agents that a machine has: each has its own list, versions,
+// scripts and repositories. host is "" for this computer.
 
 import (
 	"errors"
@@ -17,8 +17,6 @@ type (
 	CodingAgent = versions.Listed
 	SharedAgent = versions.Shared
 	AgentShelf  = versions.Library
-	// AgentAway is one that's another on a linked machine.
-	AgentAway = control.HarnessAway
 )
 
 // AgentScript is one the user might add from a file: what it says, or what's
@@ -28,22 +26,16 @@ type AgentScript struct {
 	Files map[string][]byte
 }
 
-// CodingAgents are those the user has.
-func (c *Core) CodingAgents() ([]CodingAgent, error) {
-	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesList})
+// CodingAgents are those host has.
+func (c *Core) CodingAgents(host string) ([]CodingAgent, error) {
+	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesList, Host: host})
 	return a.Installed, err
-}
-
-// CodingAgentsAway are those that a linked machine has at another version.
-func (c *Core) CodingAgentsAway() ([]AgentAway, error) {
-	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesAway})
-	return a.Away, err
 }
 
 // AgentShelf is what there is to add. now looks again even if that was just
 // done.
-func (c *Core) AgentShelf(now bool) (AgentShelf, error) {
-	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesLibrary, Now: now})
+func (c *Core) AgentShelf(host string, now bool) (AgentShelf, error) {
+	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesLibrary, Host: host, Now: now})
 	if err == nil && a.Library == nil {
 		err = errors.New("the daemon didn't list the coding agents")
 	}
@@ -63,34 +55,34 @@ func (c *Core) harnesses(p control.HarnessesParams) error {
 
 // AddCodingAgent adds one of the AgentShelf. Its program comes with the first
 // agent that is one.
-func (c *Core) AddCodingAgent(name string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesAdd, Name: name})
+func (c *Core) AddCodingAgent(host, name string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesAdd, Host: host, Name: name})
 }
 
 // RemoveCodingAgent removes one that no agent is, with its program.
-func (c *Core) RemoveCodingAgent(name string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesRemove, Name: name})
+func (c *Core) RemoveCodingAgent(host, name string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesRemove, Host: host, Name: name})
 }
 
-// SetCodingAgent has agents that are name stay on version from their next
-// start, on every machine ("": the newest that works).
-func (c *Core) SetCodingAgent(name, version string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesVersion, Name: name, Version: version})
+// SetCodingAgent has agents on host that are name stay on version from their
+// next start ("": the newest that works).
+func (c *Core) SetCodingAgent(host, name, version string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesVersion, Host: host, Name: name, Version: version})
 }
 
 // LookForCodingAgents looks for newer ones of all the user has.
-func (c *Core) LookForCodingAgents() error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesLook})
+func (c *Core) LookForCodingAgents(host string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesLook, Host: host})
 }
 
 // ReadCodingAgent reads the one whose script is the file at path, for the user
 // to see what it is.
-func (c *Core) ReadCodingAgent(path string) (*AgentScript, error) {
+func (c *Core) ReadCodingAgent(host, path string) (*AgentScript, error) {
 	name, files, err := plugins.Read(path)
 	if err != nil {
 		return nil, err
 	}
-	r, err := c.CheckCodingAgent(name, files)
+	r, err := c.CheckCodingAgent(host, name, files)
 	if err != nil {
 		return nil, err
 	}
@@ -98,8 +90,8 @@ func (c *Core) ReadCodingAgent(path string) (*AgentScript, error) {
 }
 
 // CheckCodingAgent says what files are, or what's wrong with them, unsaved.
-func (c *Core) CheckCodingAgent(name string, files map[string][]byte) (*control.HarnessReview, error) {
-	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesReview, Name: name, Files: files})
+func (c *Core) CheckCodingAgent(host, name string, files map[string][]byte) (*control.HarnessReview, error) {
+	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesReview, Host: host, Name: name, Files: files})
 	if err == nil && a.Review == nil {
 		err = errors.New("the daemon didn't say what's in it")
 	}
@@ -107,28 +99,39 @@ func (c *Core) CheckCodingAgent(name string, files map[string][]byte) (*control.
 }
 
 // CodingAgentFiles are the files of its script, as they're in use.
-func (c *Core) CodingAgentFiles(name string) (map[string][]byte, error) {
-	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesFiles, Name: name})
+func (c *Core) CodingAgentFiles(host, name string) (map[string][]byte, error) {
+	a, err := c.b.Harnesses(c.ctx, control.HarnessesParams{Action: control.HarnessesFiles, Host: host, Name: name})
 	return a.Files, err
 }
 
 // SaveCodingAgent makes files the user's own script of name, which is added if
 // it isn't there.
-func (c *Core) SaveCodingAgent(name string, files map[string][]byte) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesWrite, Name: name, Files: files})
+func (c *Core) SaveCodingAgent(host, name string, files map[string][]byte) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesWrite, Host: host, Name: name, Files: files})
 }
 
 // RestoreCodingAgent drops the user's own script for the shared one.
-func (c *Core) RestoreCodingAgent(name string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesRestore, Name: name})
+func (c *Core) RestoreCodingAgent(host, name string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesRestore, Host: host, Name: name})
 }
 
 // AddAgentRepo has coding agents come from the repository at too, or
 // agentyard's own again, and DropAgentRepo not any more.
-func (c *Core) AddAgentRepo(at string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesFrom, Repo: at})
+func (c *Core) AddAgentRepo(host, at string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesFrom, Host: host, Repo: at})
 }
 
-func (c *Core) DropAgentRepo(at string) error {
-	return c.harnesses(control.HarnessesParams{Action: control.HarnessesNotFrom, Repo: at})
+func (c *Core) DropAgentRepo(host, at string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesNotFrom, Host: host, Repo: at})
+}
+
+// CodingAgentEverywhere has all the machines do with name as host does now: its
+// version, and the user's own script if it has one. Each is on its own again
+// from then on. AgentRepoEverywhere is that for a repository.
+func (c *Core) CodingAgentEverywhere(host, name string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesEverywhere, Host: host, Name: name})
+}
+
+func (c *Core) AgentRepoEverywhere(at string) error {
+	return c.harnesses(control.HarnessesParams{Action: control.HarnessesEverywhere, Repo: at})
 }

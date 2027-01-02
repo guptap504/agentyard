@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/guptap504/agentyard/internal/harness/plugins"
-	"github.com/guptap504/agentyard/internal/pluginindex"
 )
 
 // A coding agent that's in two repositories is the first one's, whichever has
@@ -89,22 +88,4 @@ func TestRepos(t *testing.T) {
 			t.Errorf("%+v", f)
 		}
 	})
-}
-
-// A machine has the coding agents of whoever dials it come from where theirs
-// do.
-func TestFollowRepos(t *testing.T) {
-	w := newWorld(t)
-	w.m = New(w.c)
-	r := pluginindex.Repos{Own: []string{"https://plugins.example/index.json"}, NotOurs: true}
-	if err := w.m.FollowRepos("mac", r); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(plugins.EnvFrom, "")
-	if all, fixed := plugins.From(); fixed || len(all) != 1 || all[0].At != r.Own[0] {
-		t.Errorf("%+v", all)
-	}
-	if mine, err := w.m.Repos(); err != nil || len(mine.Own) != 0 || mine.NotOurs {
-		t.Errorf("they aren't this machine's own choice: %+v %v", mine, err)
-	}
 }

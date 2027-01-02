@@ -144,7 +144,7 @@ func (d *draft) load() {
 		return
 	}
 	var got map[string][]byte
-	d.loading.Run(func() (err error) { got, err = d.v.a.Core.CodingAgentFiles(d.name); return err }, func() {
+	d.loading.Run(func() (err error) { got, err = d.v.a.Core.CodingAgentFiles("", d.name); return err }, func() {
 		for _, n := range slices.Sorted(maps.Keys(got)) {
 			d.files = append(d.files, d.open(n, string(got[n])))
 		}
@@ -229,7 +229,7 @@ func (d *draft) texts() map[string][]byte {
 // check says what's wrong with the texts as they are now.
 func (d *draft) check() {
 	n, files := d.edits, d.texts()
-	app.Go(d.v.a, func() (*control.HarnessReview, error) { return d.v.a.Core.CheckCodingAgent(d.name, files) }, func(r *control.HarnessReview, err error) {
+	app.Go(d.v.a, func() (*control.HarnessReview, error) { return d.v.a.Core.CheckCodingAgent("", d.name, files) }, func(r *control.HarnessReview, err error) {
 		if n != d.edits {
 			return // another check comes
 		}
@@ -244,7 +244,7 @@ func (d *draft) check() {
 
 func (d *draft) write() {
 	files := d.texts()
-	d.save.Run(func() error { return d.v.a.Core.SaveCodingAgent(d.name, files) }, func() {
+	d.save.Run(func() error { return d.v.a.Core.SaveCodingAgent("", d.name, files) }, func() {
 		for _, f := range d.files {
 			f.saved = string(files[f.name])
 			d.follow(f)

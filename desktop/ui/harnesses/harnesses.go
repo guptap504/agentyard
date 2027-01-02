@@ -26,12 +26,12 @@ const whatTheyAre = "What your agents can be. One's program is downloaded when a
 
 // New is the feature.
 func New(a *app.App) app.Feature {
-	v := &view{a: a, all: app.NewLoad(a, a.Core.CodingAgents), away: app.NewLoad(a, a.Core.CodingAgentsAway),
+	v := &view{a: a, all: app.NewLoad(a, func() ([]core.CodingAgent, error) { return a.Core.CodingAgents("") }),
 		tab: ui.NewSignal(tabInstalled), find: ui.NewSignal(""), folder: ui.NewSignal(""), pages: [2]*ui.Signal[int]{ui.NewSignal(0), ui.NewSignal(0)}, filters: [2]*ui.Signal[string]{ui.NewSignal(shelf.All), ui.NewSignal(shelf.All)},
 		adding: ui.NewSignal[*adding](nil), add: a.NewCall(), do: a.NewCall(), look: a.NewCall(),
 		asking: ui.NewSignal[*core.CodingAgent](nil), version: ui.NewSignal(""), set: a.NewCall(),
 		editing: ui.NewSignal(""), drafts: map[string]*draft{}, unsaved: ui.NewSet[string]()}
-	v.shared = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf(v.now.Swap(false)) })
+	v.shared = app.NewLoad(a, func() (core.AgentShelf, error) { return a.Core.AgentShelf("", v.now.Swap(false)) })
 	v.repos = shelf.Repos{Kind: "coding agent", Example: "acme/agentyard-harnesses",
 		Description: "Where coding agents and their updates come from, on all your machines. If two have the same one, the upper one's is used. Their scripts run as you, and update by themselves: add only a repository you trust. A folder is for this computer alone.",
 		All:         func() []pluginindex.Repo { return v.shared.Value.Get().Repos },
@@ -41,7 +41,7 @@ func New(a *app.App) app.Feature {
 			}
 			return ""
 		},
-		Add: a.Core.AddAgentRepo, Drop: a.Core.DropAgentRepo, Then: v.reload}.New(a)
+		Add: func(at string) error { return a.Core.AddAgentRepo("", at) }, Drop: func(at string) error { return a.Core.DropAgentRepo("", at) }, Then: v.reload}.New(a)
 	return app.Feature{Name: "harnesses", Overlay: v.overlay, Asks: []app.Request{app.Asked(v.adding), app.Asked(v.asking), v.repos.Asks()},
 		Screens: map[app.Kind]app.Screen{app.CodingAgents: {Title: "Coding agents", Header: v.header, Body: v.body}},
 		Commands: func() []app.Command {
@@ -68,10 +68,9 @@ func New(a *app.App) app.Feature {
 type view struct {
 	a      *app.App
 	all    *app.Load[[]core.CodingAgent]
-	away   *app.Load[[]core.AgentAway] // those that are another elsewhere
-	shared *app.Load[core.AgentShelf]  // all there are
-	repos  *shelf.Repos                // where they're from
-	now    atomic.Bool                 // its next look is for newer ones, however old the last is
+	shared *app.Load[core.AgentShelf] // all there are
+	repos  *shelf.Repos               // where they're from
+	now    atomic.Bool                // its next look is for newer ones, however old the last is
 
 	tab     *ui.Signal[int]
 	find    *ui.Signal[string] // in both
@@ -102,7 +101,6 @@ func (v *view) onScreen() bool { return v.a.View.Get().Kind == app.CodingAgents 
 
 func (v *view) reload() {
 	v.all.Reload()
-	v.away.Reload()
 	v.shared.Reload()
 }
 
@@ -229,7 +227,7 @@ func (v *view) act(do func() error) {
 
 func (v *view) restore(name, label string) {
 	v.a.Confirm(app.Confirm{Title: "Go back to the shared script of " + label + "?", Body: "Yours is deleted, and the newest shared one is used from your agents' next start, on all your machines.", Action: "Go back", Danger: true, Run: func() {
-		v.do.Run(func() error { return v.a.Core.RestoreCodingAgent(name) }, func() {
+		v.do.Run(func() error { return v.a.Core.RestoreCodingAgent("", name) }, func() {
 			v.forget(name)
 			v.reload()
 		})
@@ -242,7 +240,7 @@ func (v *view) remove(x core.CodingAgent) {
 		body = "Its program is deleted from this computer, and the script you wrote for it. Your sign-in to it stays."
 	}
 	v.a.Confirm(app.Confirm{Title: "Remove " + x.Label + "?", Body: body, Action: "Remove", Danger: true, Run: func() {
-		v.do.Run(func() error { return v.a.Core.RemoveCodingAgent(x.Name) }, func() {
+		v.do.Run(func() error { return v.a.Core.RemoveCodingAgent("", x.Name) }, func() {
 			v.forget(x.Name)
 			v.reload()
 		})
@@ -268,7 +266,7 @@ func (v *view) pick() {
 		if err != nil || len(files) == 0 {
 			return err
 		}
-		x, err = v.a.Core.ReadCodingAgent(files[0])
+		x, err = v.a.Core.ReadCodingAgent("", files[0])
 		return err
 	}, func() {
 		if x != nil {
@@ -304,9 +302,9 @@ func (v *view) addDialog() {
 		}
 		v.add.Run(func() error {
 			if x.script != nil {
-				return v.a.Core.SaveCodingAgent(x.Name, x.script.Files)
+				return v.a.Core.SaveCodingAgent("", x.Name, x.script.Files)
 			}
-			return v.a.Core.AddCodingAgent(x.Name)
+			return v.a.Core.AddCodingAgent("", x.Name)
 		}, func() {
 			v.adding.Set(nil)
 			if x.script != nil {
@@ -403,7 +401,7 @@ func (v *view) versionDialog() {
 		if x == nil || to == "" {
 			return
 		}
-		v.set.Run(func() error { return v.a.Core.SetCodingAgent(x.Name, to) }, func() {
+		v.set.Run(func() error { return v.a.Core.SetCodingAgent("", x.Name, to) }, func() {
 			v.asking.Set(nil)
 			v.reload()
 		})

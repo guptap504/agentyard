@@ -13,7 +13,6 @@ import (
 	"github.com/guptap504/agentyard/desktop/native"
 	"github.com/guptap504/agentyard/desktop/ui/app"
 	"github.com/guptap504/agentyard/desktop/uitest"
-	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/harness"
 	"github.com/guptap504/agentyard/internal/pluginindex"
 	"github.com/guptap504/agentyard/internal/versions"
@@ -54,17 +53,15 @@ func more(r *uitest.Rig, of, item string) {
 
 func all(r *uitest.Rig) string { return strings.Join(r.Texts(), "\n") }
 
-// What the user has: each with its version, how it is, and where it's another.
+// What the user has: each with its version, and how it is.
 func TestInstalled(t *testing.T) {
-	r := open(t, func(m *coretest.Mesh) {
-		m.AgentsAway = []control.HarnessAway{{Host: "devbox", Name: name(0), Is: versions.Status{Harness: name(0), Version: "3.1.2", State: versions.Waiting, Note: "the network is away"}}}
-	})
+	r := open(t)
 	for i := range 4 {
 		r.Has(label(i))
 	}
 	r.Hasnt(label(4), "Keep ready")
 	for _, want := range []string{"Up to date", "3.2.0 didn't pass: a message in, and its reply back; 3.1.4 stays in use", "A newer script for it: 4 didn't pass",
-		"Newest doesn't work", "Not downloaded", "devbox has 3.1.2: the network is away"} {
+		"Newest doesn't work", "Not downloaded"} {
 		if !strings.Contains(all(r), want) {
 			t.Errorf("no %q in %q", want, r.Texts())
 		}

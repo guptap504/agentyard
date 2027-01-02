@@ -389,12 +389,9 @@ func (d *Daemon) CheckVersions(ctx context.Context, p control.VersionsParams) er
 
 // UseVersion has agents there stay on a version (control.VersionChecker).
 func (d *Daemon) UseVersion(ctx context.Context, p control.VersionsParams) error {
-	if _, ok := harness.Get(p.Harness); ok { // one version for all machines
-		if p.Host != "" && p.Host != d.Broker.Mesh().SelfName() {
-			return fmt.Errorf("a coding agent has the same version on all your machines: choose it without naming %s", p.Host)
-		}
-		_, err := d.Harnesses(ctx, control.HarnessesParams{Action: control.HarnessesVersion, Name: p.Harness, Version: p.Version})
-		return err
+	far := p.Host != "" && p.Host != d.Broker.Mesh().SelfName()
+	if _, ok := harness.Get(p.Harness); ok && !far { // as on its page; another machine does the same
+		return d.versions.Set(ctx, p.Harness, p.Version)
 	}
 	return d.onVersions(ctx, control.MethodUseVersion, p, func(m *versions.Manager) error { return m.Choose(p.Harness, p.Version) })
 }

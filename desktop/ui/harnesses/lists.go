@@ -139,7 +139,7 @@ const menuWidth = 28
 func (v *view) table(here func() []core.CodingAgent) {
 	shelf.Tools("Installed", func() string { return whatTheyAre }, v.filters[tabInstalled],
 		[]kit.Option{{Value: shelf.All, Label: "All"}, {Value: shelf.Used, Label: "Used by agents"}, {Value: shelf.Idle, Label: "Not used"}, {Value: shelf.Wrong, Label: "With a problem"}}, func() {
-			kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for updates", v.look.Busy, func() { v.look.Run(v.a.Core.LookForCodingAgents, v.reload) })
+			kit.BusyButton(kit.Outline, kit.SM, icon.RefreshCw, "Look for updates", v.look.Busy, func() { v.look.Run(func() error { return v.a.Core.LookForCodingAgents("") }, v.reload) })
 		})
 	kit.ErrorBox(func() string { return cmp.Or(v.all.Err.Get(), v.look.Err.Get()) })
 	ui.Show(func() bool { return !v.all.Ready.Get() && v.all.Err.Get() == "" }, func() { kit.Spinner(18) })
@@ -240,16 +240,6 @@ func (v *view) row(x core.CodingAgent, size ui.Reader[ui.Size]) {
 				default:
 					ui.Text(kit.Visible(x.About)).Style(kit.Small, kit.One).TooltipTruncated()
 				}
-				ui.For(func() (out []core.AgentAway) {
-					for _, y := range v.away.Value.Get() {
-						if y.Name == x.Name {
-							out = append(out, y)
-						}
-					}
-					return out
-				}, key, func(y core.AgentAway) {
-					ui.Text(kit.Visible(y.Host)+" has "+harness.Plain(y.Is.Version)+": "+kit.Calm(y.Is.Text())).Style(kit.Small, s.MaxLines(3)).Selectable()
-				})
 			})
 		},
 		func() {
@@ -308,7 +298,7 @@ func (v *view) versionMenu(x core.CodingAgent) {
 			v.asking.Set(&x)
 		default:
 			v.act(func() error {
-				err := v.a.Core.SetCodingAgent(x.Name, to)
+				err := v.a.Core.SetCodingAgent("", x.Name, to)
 				if err != nil {
 					back()
 				}

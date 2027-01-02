@@ -274,6 +274,7 @@ func TestSubagentsOverADaemonRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.b = b
+	h.brk.Store(b)
 	if err := b.Start(); err != nil {
 		t.Fatal(err)
 	}

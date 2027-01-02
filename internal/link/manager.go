@@ -561,7 +561,9 @@ func (m *Manager) register(p *peer, s *session) error {
 func (m *Manager) adopt(p *peer, s *session) {
 	for _, name := range m.o.Bus.Queues() {
 		m.mu.Lock()
-		was := m.ids[name] == s.id && m.peers[name] == nil && !m.over
+		// p itself may have been renamed by now: then name can be its own, and
+		// what's kept for it is for who has its new name.
+		was := m.ids[name] == s.id && m.peers[name] == nil && m.peers[p.name] == p && !m.over
 		gone := m.leaving[name]
 		m.mu.Unlock()
 		if !was {

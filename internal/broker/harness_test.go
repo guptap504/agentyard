@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -57,6 +58,7 @@ type harness struct {
 	hn    *fake.Harness
 	aud   *audit.Log
 	b     *Broker
+	brk   atomic.Pointer[Broker] // b, for what runs beside the test
 	cfg   Config
 	dir   string // agentyard home
 	root  string // project repos
@@ -120,6 +122,7 @@ func (h *harness) restartBroker() {
 		h.t.Fatal(err)
 	}
 	h.b = b
+	h.brk.Store(b)
 	if err := b.Start(); err != nil {
 		h.t.Fatal(err)
 	}
@@ -167,6 +170,7 @@ func newHarness(t *testing.T, opts ...option) *harness {
 	if h.b, err = New(cfg); err != nil {
 		t.Fatal(err)
 	}
+	h.brk.Store(h.b)
 	h.rex.OnLaunch = h.onLaunch
 	h.rex.OnWrite = h.onWrite
 	if err := h.b.Start(); err != nil {
@@ -330,7 +334,7 @@ func (h *harness) onLaunch(l fake.Launch) {
 	}
 	if early != "" {
 		raw, _ := json.Marshal(map[string]any{"source": "startup"})
-		if _, err := h.b.Hook(name, wire.HookParams{Event: "SessionStart", Input: raw, TTY: early}, h.clk.Now()); err != nil {
+		if _, err := h.brk.Load().Hook(name, wire.HookParams{Event: "SessionStart", Input: raw, TTY: early}, h.clk.Now()); err != nil {
 			h.t.Fatal(err)
 		}
 		h.rexFor(l.Block.ID).Status(l.Block.ID, "idle", "")
@@ -436,7 +440,7 @@ func (h *harness) submit(addr, prompt string) {
 func (h *harness) hookAt(addr, event string, input map[string]any) {
 	h.t.Helper()
 	raw, _ := json.Marshal(input)
-	b := h.b
+	b := h.brk.Load()
 	p := wire.HookParams{Event: event, Input: raw}
 	_, err := b.Hook(addr, p, h.clk.Now())
 	if errors.Is(err, errClosed) { // the guest keeps it for the next daemon
@@ -579,7 +583,7 @@ func (h *harness) callAsync(addr, method string, params any) *pending {
 	p := &pending{cancel: cancel, done: make(chan struct{})}
 	go func() {
 		defer close(p.done)
-		res, err := h.b.Call(ctx, addr, method, raw, func(pp wire.ProgressParams) {
+		res, err := h.brk.Load().Call(ctx, addr, method, raw, func(pp wire.ProgressParams) {
 			p.mu.Lock()
 			p.progress = append(p.progress, pp)
 			p.mu.Unlock()

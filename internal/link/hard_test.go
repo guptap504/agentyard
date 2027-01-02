@@ -682,3 +682,28 @@ func TestKilled(t *testing.T) {
 		t.Errorf("more came twice than daemons died: %d tasks, %d replies", all-n, rall-killedTasks)
 	}
 }
+
+// A link comes up, and its host gets another name before what comes after that
+// is done: what's kept for it isn't moved from its old name to its old name,
+// and then deleted there.
+func TestRenamedAsTheLinkComesUp(t *testing.T) {
+	n := newNode(t, "a", newHome(t), nil, config.Host{Name: "b"})
+	waitUntil(t, 5*time.Second, "b to be there", func() bool { return n.queued("b") == 0 })
+	if err := n.SendTask("b", TaskParams{TaskID: "t-1", Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	n.Manager.mu.Lock()
+	p := n.peers["b"]
+	n.ids["b"] = "h-b"
+	n.Manager.mu.Unlock()
+	n.set(config.Host{Name: "c"})
+	waitUntil(t, 5*time.Second, "b to be c", func() bool { return n.queued("b") < 0 && n.queued("c") == 0 })
+	n.adopt(p, &session{id: "h-b"})
+	if list, err := n.b.Queue("b").List(); err != nil || len(list) != 1 {
+		t.Fatalf("kept for b: %d, %v", len(list), err)
+	}
+	n.adopt(n.peer("c"), &session{id: "h-b"})
+	if k := n.queued("c"); k != 1 {
+		t.Errorf("under its new name %d are kept", k)
+	}
+}

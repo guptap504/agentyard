@@ -706,6 +706,7 @@ func TestHeardBeforeTheStart(t *testing.T) {
 						t.Fatal(err)
 					}
 					h.b = b
+					h.brk.Store(b)
 					t.Cleanup(b.Close)
 					if err := b.ListenAgents(t.Context()); err != nil {
 						t.Fatal(err)

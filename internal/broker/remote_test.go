@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -33,13 +34,14 @@ peers:
 
 // fakeRemote records what the broker hands the link.
 type fakeRemote struct {
-	mu       sync.Mutex
-	tasks    []RemoteTask
-	cancels  []string
-	replies  []RemoteReply
-	kills    []string
-	progress []string
-	fail     error
+	mu         sync.Mutex
+	tasks      []RemoteTask
+	cancels    []string
+	replies    []RemoteReply
+	kills      []string
+	progress   []string
+	fail       error
+	failCancel error
 }
 
 func (r *fakeRemote) SendTask(host string, t RemoteTask) error {
@@ -54,6 +56,9 @@ func (r *fakeRemote) SendTask(host string, t RemoteTask) error {
 func (r *fakeRemote) SendCancel(host, id, why string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.failCancel != nil {
+		return r.failCancel
+	}
 	r.cancels = append(r.cancels, host+":"+id)
 	return nil
 }
@@ -434,4 +439,57 @@ func TestRemoteNamesake(t *testing.T) {
 	if _, _, err := h.b.RemoteTask("devbox", RemoteTask{ID: "t-4", From: "backend", To: "frontend", Message: "x", Trace: "tr-8@devbox", Hop: 1}); err == nil || !strings.Contains(err.Error(), "backend@devbox may not message frontend") {
 		t.Errorf("devbox's backend with this host's backend's link to frontend: %v", err)
 	}
+}
+
+// A task that the daemon may have died on before the link had it is handed to
+// it at the host's first link, unless that host has it or it has ended.
+func TestRemoteTaskSentAfterACrash(t *testing.T) {
+	h, r := newRemoteHarness(t)
+	h.up("backend")
+	send := func() string {
+		return h.mustCall("backend", wire.MethodSendTask, map[string]any{"peer": "trainer@devbox", "message": "x", "wait": false})["task_id"].(string)
+	}
+	lost, has, over := send(), send(), send()
+	h.b.RemoteAcked("devbox", has, "t-7")
+	h.b.RemoteFailed("devbox", over, "no")
+	r.mu.Lock()
+	r.tasks = nil // as if it had died there
+	r.mu.Unlock()
+	h.b.RemoteLinkChanged("devbox", true)
+	eventually(t, "the task on the link", func() bool { return len(r.snapshot().tasks) > 0 })
+	h.b.RemoteLinkChanged("devbox", false)
+	h.b.RemoteLinkChanged("devbox", true)
+	time.Sleep(400 * time.Millisecond)
+	if got := r.snapshot().tasks; len(got) != 1 || got[0].ID != lost || got[0].To != "trainer" {
+		t.Errorf("sent %+v, want %s once", got, lost)
+	}
+}
+
+// A cancel that the link has no room for goes when it has, and is said to
+// have failed once.
+func TestRemoteCancelTriedAgain(t *testing.T) {
+	h, r := newRemoteHarness(t)
+	h.up("backend")
+	id := h.mustCall("backend", wire.MethodSendTask, map[string]any{"peer": "trainer@devbox", "message": "x", "wait": false})["task_id"].(string)
+	r.mu.Lock()
+	r.failCancel = errors.New("the queue is full")
+	r.mu.Unlock()
+	h.mustCall("backend", wire.MethodCancelTask, map[string]any{"task_id": id})
+	failed := func() (n int) {
+		for _, k := range h.auditKinds(id) {
+			if k == "remote_failed" {
+				n++
+			}
+		}
+		return n
+	}
+	eventually(t, "the failure", func() bool { return failed() > 0 })
+	time.Sleep(600 * time.Millisecond)
+	if n := failed(); n != 1 {
+		t.Errorf("it's said %d times", n)
+	}
+	r.mu.Lock()
+	r.failCancel = nil
+	r.mu.Unlock()
+	eventually(t, "the cancel", func() bool { return slices.Contains(r.snapshot().cancels, "devbox:"+id) })
 }

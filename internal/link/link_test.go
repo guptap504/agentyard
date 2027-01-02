@@ -22,6 +22,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"github.com/guptap504/agentyard/internal/bus"
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
@@ -250,6 +251,28 @@ func openDB(t *testing.T) *sql.DB {
 	return db
 }
 
+// newBus is a home's message server, in dir ("": a new one).
+func newBus(t *testing.T, dir string) *bus.Bus {
+	t.Helper()
+	if dir == "" {
+		dir = t.TempDir()
+	}
+	b, err := bus.Open(filepath.Join(dir, "bus"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(b.Close)
+	return b
+}
+
+// home is what a daemon has on its disk.
+type home struct {
+	db  *sql.DB
+	dir string
+}
+
+func newHome(t *testing.T) *home { t.Helper(); return &home{openDB(t), t.TempDir()} }
+
 // chaos sits between the two managers: each dial is a pair of in-memory
 // pipes it copies between, and a drop either cuts both ends or black-holes
 // one or both directions until keepalive notices.
@@ -355,46 +378,50 @@ type pair struct {
 	la, lb *fakeLocal
 	ch     *chaos
 	cancel context.CancelFunc
+	stop   func() // and waits until both have stopped
 }
 
 // newPair makes host a (which dials b) and host b, linked through chaos.
-func newPair(t *testing.T, dbA, dbB *sql.DB) *pair {
+func newPair(t *testing.T, a, b *home) *pair {
 	t.Helper()
-	if dbA == nil {
-		dbA = openDB(t)
+	if a == nil {
+		a = newHome(t)
 	}
-	if dbB == nil {
-		dbB = openDB(t)
+	if b == nil {
+		b = newHome(t)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
 	p := &pair{la: newFakeLocal("a"), lb: newFakeLocal("b"), ch: &chaos{}, cancel: cancel}
-	stA, err := OpenStore(dbA)
+	stA, err := OpenStore(a.db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stB, err := OpenStore(dbB)
+	stB, err := OpenStore(b.db)
 	if err != nil {
 		t.Fatal(err)
 	}
+	busA, busB := newBus(t, a.dir), newBus(t, b.dir)
 	fast := func(o Options) Options {
 		o.Keepalive, o.Misses, o.BackoffBase, o.BackoffMax, o.HelloTimeout, o.SyncEvery = 50*time.Millisecond, 3, 10*time.Millisecond, 200*time.Millisecond, 2*time.Second, 100*time.Millisecond
 		return o
 	}
-	p.b, err = New(fast(Options{Self: func() string { return "b" }, Store: stB, Local: p.lb,
+	p.b, err = New(fast(Options{Self: func() string { return "b" }, Store: stB, Bus: busB, Local: p.lb,
 		Build: Build{ID: "bbbbbbbbbbbb", Version: "20261219-dev", Platform: "linux/amd64"},
 		Hosts: func() []config.Host { return []config.Host{{Name: "a"}} }}))
 	if err != nil {
 		t.Fatal(err)
 	}
-	p.a, err = New(fast(Options{Self: func() string { return "a" }, Store: stA, Local: p.la, Dial: p.ch.dialer(p.b),
+	p.a, err = New(fast(Options{Self: func() string { return "a" }, Store: stA, Bus: busA, Local: p.la, Dial: p.ch.dialer(p.b),
 		Hosts: func() []config.Host { return []config.Host{{Name: "b", URL: "ssh://me@b"}} }}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	p.la.m, p.lb.m = p.a, p.b
-	go p.b.Run(ctx)
-	go p.a.Run(ctx)
+	var ran sync.WaitGroup
+	ran.Go(func() { p.b.Run(ctx) })
+	ran.Go(func() { p.a.Run(ctx) })
+	p.stop = func() { cancel(); ran.Wait(); busA.Close(); busB.Close() }
+	t.Cleanup(p.stop)
 	return p
 }
 
@@ -580,8 +607,8 @@ func TestChaos(t *testing.T) {
 // TestOutboxSurvivesRestart: tasks queued while the host is unreachable
 // are journaled, survive a daemon restart, and go out once it's back.
 func TestOutboxSurvivesRestart(t *testing.T) {
-	dbA, dbB := openDB(t), openDB(t)
-	p := newPair(t, dbA, dbB)
+	a, b := newHome(t), newHome(t)
+	p := newPair(t, a, b)
 	p.up(t)
 	p.ch.fail.Store(true)
 	p.ch.cutAll()
@@ -594,11 +621,10 @@ func TestOutboxSurvivesRestart(t *testing.T) {
 	if st := p.a.Status()[0]; st.Outbox != 5 || st.Up || !strings.Contains(st.LastError, "") {
 		t.Fatalf("status while down: %+v", st)
 	}
-	p.cancel()
-	time.Sleep(50 * time.Millisecond)
+	p.stop()
 
-	// The same homes again: a fresh pair of managers on the same databases.
-	q := newPair(t, dbA, dbB)
+	// The same homes again.
+	q := newPair(t, a, b)
 	q.up(t)
 	waitUntil(t, 5*time.Second, "the replies", func() bool {
 		_, replies := q.la.snapshot()
@@ -648,10 +674,10 @@ func TestUnknownHostRefused(t *testing.T) {
 	stA, _ := OpenStore(openDB(t))
 	stB, _ := OpenStore(openDB(t))
 	lb := newFakeLocal("b")
-	b, _ := New(Options{Self: func() string { return "devbox" }, Store: stB, Local: lb, Hosts: func() []config.Host { return nil }})
+	b, _ := New(Options{Self: func() string { return "devbox" }, Store: stB, Bus: newBus(t, ""), Local: lb, Hosts: func() []config.Host { return nil }})
 	ch := &chaos{}
 	la := newFakeLocal("a")
-	a, _ := New(Options{Self: func() string { return "mac" }, Store: stA, Local: la, Dial: ch.dialer(b), BackoffBase: 50 * time.Millisecond,
+	a, _ := New(Options{Self: func() string { return "mac" }, Store: stA, Bus: newBus(t, ""), Local: la, Dial: ch.dialer(b), BackoffBase: 50 * time.Millisecond,
 		Hosts: func() []config.Host { return []config.Host{{Name: "devbox", URL: "ssh://me@devbox"}} }})
 	go b.Run(ctx)
 	go a.Run(ctx)
@@ -745,11 +771,14 @@ func TestNewestHelloWins(t *testing.T) {
 	p := newPair(t, nil, nil)
 	p.up(t)
 	first := p.b.current(p.b.peer("a"))
-	// a second session from a (a half-open old one b hasn't noticed).
+	// a second session from a, which knows that the old one is no more.
+	p.a.mu.Lock()
+	p.a.peers["b"].cur = nil
+	p.a.mu.Unlock()
 	go p.a.dialOnce(context.Background(), p.a.peer("b"))
-	waitUntil(t, 5*time.Second, "the old session closed", func() bool { return first.closed() })
-	if !strings.Contains(first.err().Error(), "superseded") {
-		t.Errorf("old session ended with %v", first.err())
+	waitUntil(t, 5*time.Second, "the old session closed", func() bool { return first.ctx.Err() != nil })
+	if !strings.Contains(first.why().Error(), "superseded") {
+		t.Errorf("old session ended with %v", first.why())
 	}
 }
 
@@ -1082,7 +1111,7 @@ func TestTwoComputersOfOneName(t *testing.T) {
 		}
 		return s
 	}
-	box, err := New(fast(Options{Self: func() string { return "box" }, Store: store(), Local: newFakeLocal("box"), Hosts: func() []config.Host {
+	box, err := New(fast(Options{Self: func() string { return "box" }, Store: store(), Bus: newBus(t, ""), Local: newFakeLocal("box"), Hosts: func() []config.Host {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(at)
@@ -1100,7 +1129,7 @@ func TestTwoComputersOfOneName(t *testing.T) {
 		c := &computer{l: newFakeLocal(id)}
 		none := ""
 		c.as.Store(&none)
-		c.m, err = New(fast(Options{Self: func() string { return "mac" }, ID: func() string { return id }, Store: store(), Local: c.l, Dial: (&chaos{}).dialer(box),
+		c.m, err = New(fast(Options{Self: func() string { return "mac" }, ID: func() string { return id }, Store: store(), Bus: newBus(t, ""), Local: c.l, Dial: (&chaos{}).dialer(box),
 			Hosts: func() []config.Host { return []config.Host{{Name: "box", URL: "ssh://me@box", As: *c.as.Load()}} }}))
 		if err != nil {
 			t.Fatal(err)
@@ -1194,7 +1223,7 @@ func TestNoiseFromAMachineThatLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := New(Options{Self: func() string { return "a" }, Store: st, Local: newFakeLocal("a"), HelloTimeout: 5 * time.Second,
+	m, err := New(Options{Self: func() string { return "a" }, Store: st, Bus: newBus(t, ""), Local: newFakeLocal("a"), HelloTimeout: 5 * time.Second,
 		Hosts: func() []config.Host { return []config.Host{h} },
 		Dial: func(context.Context, config.Host) (Conn, error) {
 			return &leftConn{said: strings.NewReader("Welcome\n"), failed: make(chan struct{}), closed: make(chan struct{})}, nil

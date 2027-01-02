@@ -1,29 +1,25 @@
 // Package link is the daemon-to-daemon link between agentyard hosts (PLAN.md
-// §7 "the link protocol", spike P7): newline-delimited JSON-RPC
-// 2.0 (internal/wire framing) over `ssh <host> agentyard link --stdio`,
-// which is a stateless byte pump into that host's daemon.
+// §7 "NATS carries the messages"): the one that dials runs `ssh <host>
+// agentyard link --stdio`, a stateless byte pump into that host's daemon, and
+// connects through it to that daemon's message server (internal/bus) as a
+// client of it. So one of the two is a client of the other, and both send
+// and take the same messages.
 //
-// The link is symmetric: both daemons run this package, and either may
-// send any method. The only difference is who dialled.
-//
-//   - hello is the dialer's first request: proto, host_id (stable per
-//     agentyard home), incarnation (random per daemon start) and the name
-//     the dialer goes by in the mesh. The newest hello from a host replaces
-//     its older session.
-//   - cards is a snapshot of the agent cards each side shares, sent after
-//     every hello; card notifications carry versioned changes, and a gap
-//     asks for a new snapshot (cards.get).
-//   - task, cancel, reply and kill are durable: requests with idempotency
-//     keys whose response is the ack. They go through a journaled, ordered
-//     outbox per peer (in the daemon's SQLite database), at most Window in
-//     flight, and everything unacked is resent on each new session. The
-//     receiver journals the key with its answer before acking, and answers
-//     a duplicate from the journal.
-//   - progress and card are best effort: sent on the current session,
-//     dropped while the link is down.
-//   - ping runs both ways; a session is dead when no byte has arrived for
-//     Keepalive × Misses (bytes, not whole messages: a big line that takes
-//     seconds to arrive must not look like a dead link).
+//   - hello comes first, in lines of JSON, before the message server says a
+//     word (hello.go): a login shell may print what it likes first, both say
+//     who they are, and the dialer gets a ticket for the server.
+//   - A message's name says for whom it is and from whom, by host id, and
+//     the server checks it (internal/bus). Nothing else is believed about
+//     the sender.
+//   - task, cancel, reply and kill are kept: in the sender's bus until the
+//     other end has answered that it's done (outgoing.go). It remembers each
+//     by the sender's id and the key, with its answer, for good, so one that
+//     comes again is only answered again (incoming.go).
+//   - everything else is for now, and lost while the link is down: cards are
+//     sent whole at every link-up, and one by one as they change.
+//   - a session is dead when no byte has arrived for Keepalive × Misses
+//     (bytes, not messages: a big one that takes seconds to arrive must not
+//     look like a dead link).
 package link
 
 import (
@@ -35,86 +31,94 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// Proto is the link protocol version; MinProto the oldest one this side
-// still speaks.
+// Proto is the link's version. Both ends must be of the same one.
+const Proto = 2
+
+// Messages that are kept until they're answered.
 const (
-	Proto    = 1
-	MinProto = 1
+	MethodTask   = "task"
+	MethodCancel = "cancel"
+	MethodReply  = "reply" // owner → sender
+	MethodKill   = "kill"  // agentyard kill of a trace that crossed the link
 )
 
-// Methods.
+// Messages for now. Those marked ? are answered.
 const (
-	MethodHello     = "hello"      // request, dialer → dialee, first on every connection
-	MethodPing      = "ping"       // request, both ways
-	MethodCards     = "cards"      // request (acked), both ways: the full set of shared cards
-	MethodCardsGet  = "cards.get"  // request → Cards: ask for a snapshot (after a version gap)
-	MethodCard      = "card"       // notification: one card changed
-	MethodTask      = "task"       // durable request
-	MethodCancel    = "cancel"     // durable request
-	MethodReply     = "reply"      // durable request, owner → sender
-	MethodKill      = "kill"       // durable request: agentyard kill of a trace that crossed the link
-	MethodProgress  = "progress"   // notification, owner → sender: best effort
-	MethodSteps     = "steps"      // notification, to the dialer only: one of our agents' start steps, best effort
-	MethodControl   = "control"    // request, from the dialer only: open or shell an agent's session here
-	MethodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
-	MethodLogin     = "login"      // request, to the dialer only: a login of its, or an agent's API key kept there (forward_login)
-	MethodBrowse    = "browse"     // request, to the dialer only: its app does an agent's browser tool
-	MethodForwards  = "forwards"   // request, from the dialer only: whether it forwards its logins here
+	methodUp       = "up"       // ? from the dialer, last of the opening: it's listening
+	methodPing     = "ping"     // both ways, all the time
+	methodPong     = "pong"     // what a ping said, back
+	methodCards    = "cards"    // the full set of shared cards
+	methodCard     = "card"     // one that changed
+	methodProgress = "progress" // owner → sender
+	methodSteps    = "steps"    // to the dialer only: one of our agents' start steps
+	methodControl  = "control"  // ? from the dialer only: open or shell an agent's session here
+	methodLogin    = "login"    // ? to the dialer only: a login of its, or an agent's API key kept there (forward_login)
+	methodBrowse   = "browse"   // ? to the dialer only: its app does an agent's browser tool
+	methodForwards = "forwards" // ? from the dialer only: whether it forwards its logins here
 )
 
-// Error codes. Busy and HelloFirst are retryable: an outbox never drops a
-// message for them. Every other error is permanent: the item leaves the
-// outbox and its sender is told.
+// Lines before the message server's.
+const (
+	methodHello     = "hello"      // request, dialer → dialee, first on every connection
+	methodLinkError = "link_error" // notification from `link --stdio` itself: no daemon on this host
+)
+
+// Error codes. A message that's answered Busy stays queued; any other error
+// is for good: it leaves the queue, and its sender is told.
 const (
 	CodeBusy        = -32001
-	CodeHelloFirst  = -32002
-	CodeUnknownHost = -32003 // hello refused: the dialer isn't under hosts: here
+	CodeUnknownHost = -32003 // the dialer isn't under hosts: here
 	CodeRefused     = -32004 // ACL, guardrail, unknown agent
 	CodeTooLarge    = -32005
 	CodeNoApp       = -32006 // browse: no app that could is open there
+	codeLinked      = -32007 // the two are linked already, the other way round
+	codeLost        = -32008 // it was lost here, with the store
 )
 
 // Retryable reports whether an error answer leaves the message queued.
-func Retryable(e *wire.Error) bool {
-	return e != nil && (e.Code == CodeBusy || e.Code == CodeHelloFirst)
-}
+func Retryable(e *wire.Error) bool { return e != nil && e.Code == CodeBusy }
 
 // Refused builds a permanent refusal.
 func Refused(format string, args ...any) *wire.Error {
-	return &wire.Error{Code: CodeRefused, Message: sprintf(format, args...)}
+	return &wire.Error{Code: CodeRefused, Message: fmt.Sprintf(format, args...)}
 }
 
-// Hello opens a session.
-type Hello struct {
-	Proto       int    `json:"proto"`
-	MinProto    int    `json:"min_proto"`
-	HostID      string `json:"host_id"`
-	Incarnation string `json:"incarnation"`
-	Name        string `json:"name"`         // the dialer's name in the mesh (its self:)
-	As          string `json:"as,omitempty"` // what the dialer calls the dialee (diagnostic)
+// hello is the dialer's first line.
+type hello struct {
+	Proto  int    `json:"proto"`
+	HostID string `json:"host_id"`
+	Name   string `json:"name"`         // the dialer's name in the mesh (its self:)
+	As     string `json:"as,omitempty"` // what the dialer calls the dialee
 	// Computer is the dialer's id (config.ID), which tells it from another
 	// computer of the same name; HostID is its database's.
 	Computer string `json:"computer,omitempty"`
+	// Linked: the two are linked by the other's dialling. This is only to
+	// show that it can dial too, and so may ask for what a dialer may.
+	Linked bool `json:"linked,omitempty"`
 	Build
 }
 
-// Build is the agentyard a daemon runs, as its hello says (empty from one
-// older than this): the other side shows it, and says when it isn't the
-// build its app would install there.
+// Build is the agentyard a daemon runs, as its hello says: the other side
+// shows it, and says when it isn't the build its app would install there.
 type Build struct {
 	ID       string `json:"build,omitempty"`    // update.BuildID: its binary's hash
 	Version  string `json:"version,omitempty"`  // its version stamp (a build date)
 	Platform string `json:"platform,omitempty"` // GOOS/GOARCH
 }
 
-// HelloResult answers it.
-type HelloResult struct {
-	Proto       int    `json:"proto"`
-	HostID      string `json:"host_id"`
-	Incarnation string `json:"incarnation"`
-	Name        string `json:"name"`
-	Superseded  bool   `json:"superseded"` // an older session from the same host was closed
+// welcome answers it.
+type welcome struct {
+	Proto  int    `json:"proto"`
+	HostID string `json:"host_id"`
+	Name   string `json:"name"`
+	Ticket string `json:"ticket"` // for its message server, once
 	Build
+}
+
+// answer is what comes back for a message: one of the two.
+type answer struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *wire.Error     `json:"error,omitempty"`
 }
 
 // Trace is a trace id where it was made: ID as its home host names it
@@ -193,22 +197,13 @@ type CardPeers struct {
 	Owner bool     `json:"owner,omitempty"`
 }
 
-// Cards is a snapshot (MethodCards, and cards.get's answer).
-type Cards struct {
-	Incarnation string `json:"incarnation"`
-	Version     int64  `json:"version"`
-	Cards       []Card `json:"cards"`
+// cardSet is the full set of a host's shared cards (methodCards).
+type cardSet struct {
+	Cards []Card `json:"cards"`
 	// Agents are all the host's own agents, also one whose settings don't
 	// resolve and which has no card: for the host's own user only (null:
 	// not said).
 	Agents []string `json:"agents"`
-}
-
-// CardChange is one change (MethodCard).
-type CardChange struct {
-	Incarnation string `json:"incarnation"`
-	Version     int64  `json:"version"`
-	Card        Card   `json:"card"`
 }
 
 // TaskParams is a delegated task. Key is "task:<task_id>".

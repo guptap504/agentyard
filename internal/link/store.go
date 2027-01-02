@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -12,23 +11,12 @@ import (
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
-// Store is the link's journal, in the daemon's SQLite database (audit.db):
-// each peer's outbox, the keys this side has answered (receiver dedupe),
-// the host ids seen per host name, and this home's own host id. Every
-// write is a committed transaction before the caller goes on: an outbox
-// item counts as queued, and an ack is sent, only after it.
+// Store is what the link remembers, in the daemon's SQLite database
+// (audit.db): the messages this side has answered, each with its answer, for
+// good; the host ids seen per host name; and this home's own host id.
 type Store struct{ db *sql.DB }
 
 const schema = `
-CREATE TABLE IF NOT EXISTS link_outbox (
-	id     INTEGER PRIMARY KEY AUTOINCREMENT,
-	peer   TEXT NOT NULL,
-	key    TEXT NOT NULL,
-	method TEXT NOT NULL,
-	params BLOB NOT NULL,
-	enq    TEXT NOT NULL,
-	UNIQUE(peer, key)
-);
 CREATE TABLE IF NOT EXISTS link_seen (
 	peer    TEXT NOT NULL,
 	key     TEXT NOT NULL,
@@ -36,6 +24,12 @@ CREATE TABLE IF NOT EXISTS link_seen (
 	code    INTEGER NOT NULL DEFAULT 0,
 	message TEXT NOT NULL DEFAULT '',
 	at      TEXT NOT NULL,
+	PRIMARY KEY (peer, key)
+);
+CREATE TABLE IF NOT EXISTS link_trying (
+	peer TEXT NOT NULL,
+	key  TEXT NOT NULL,
+	n    INTEGER NOT NULL,
 	PRIMARY KEY (peer, key)
 );
 CREATE TABLE IF NOT EXISTS link_hosts (
@@ -75,88 +69,55 @@ func (st *Store) HostID() (string, error) {
 	return id, err
 }
 
-// item is one durable message waiting for its ack.
-type item struct {
-	seq    int64
-	key    string
-	method string
-	params json.RawMessage
-	enq    time.Time
-	sends  int
-	acked  bool
-}
-
-func (st *Store) put(peer string, it *item) (bool, error) {
-	res, err := st.db.Exec(`INSERT OR IGNORE INTO link_outbox (peer, key, method, params, enq) VALUES (?, ?, ?, ?, ?)`,
-		peer, it.key, it.method, []byte(it.params), it.enq.UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return false, err
-	}
-	n, _ := res.RowsAffected()
-	if n == 0 {
-		return false, nil
-	}
-	it.seq, _ = res.LastInsertId()
-	return true, nil
-}
-
-func (st *Store) done(peer, key string) error {
-	_, err := st.db.Exec(`DELETE FROM link_outbox WHERE peer = ? AND key = ?`, peer, key)
-	return err
-}
-
-func (st *Store) pending(peer string) ([]*item, error) {
-	rows, err := st.db.Query(`SELECT id, key, method, params, enq FROM link_outbox WHERE peer = ? ORDER BY id`, peer)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*item
-	for rows.Next() {
-		it := &item{}
-		var enq string
-		var params []byte
-		if err := rows.Scan(&it.seq, &it.key, &it.method, &params, &enq); err != nil {
-			return nil, err
-		}
-		it.params = params
-		it.enq, _ = time.Parse(time.RFC3339Nano, enq)
-		out = append(out, it)
-	}
-	return out, rows.Err()
-}
-
-// seen is the stored answer to a key from a peer (by host id).
-func (st *Store) seen(peer, key string) (result json.RawMessage, e *wire.Error, ok bool, err error) {
+// seen is the answer given to the message key of host id (nil: it's new).
+func (st *Store) seen(id, key string) (*answer, error) {
 	var res []byte
 	var code int
 	var msg string
-	err = st.db.QueryRow(`SELECT result, code, message FROM link_seen WHERE peer = ? AND key = ?`, peer, key).Scan(&res, &code, &msg)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil, false, nil
+	err := st.db.QueryRow(`SELECT result, code, message FROM link_seen WHERE peer = ? AND key = ?`, id, key).Scan(&res, &code, &msg)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case code != 0:
+		return &answer{Error: &wire.Error{Code: code, Message: msg}}, nil
 	}
-	if err != nil {
-		return nil, nil, false, err
-	}
-	if code != 0 {
-		return nil, &wire.Error{Code: code, Message: msg}, true, nil
-	}
-	return res, nil, true, nil
+	return &answer{Result: res}, nil
 }
 
-func (st *Store) remember(peer, key string, result json.RawMessage, e *wire.Error) error {
+// trying is that the message is begun, and says how often it has been. That
+// is more than once only if the daemon died each time before remember or
+// notNow.
+func (st *Store) trying(id, key string) (n int, err error) {
+	err = st.db.QueryRow(`INSERT INTO link_trying (peer, key, n) VALUES (?, ?, 1) ON CONFLICT (peer, key) DO UPDATE SET n = n + 1 RETURNING n`, id, key).Scan(&n)
+	return n, err
+}
+
+// notNow is that it wasn't done, and comes again.
+func (st *Store) notNow(id, key string) {
+	_, _ = st.db.Exec(`DELETE FROM link_trying WHERE peer = ? AND key = ?`, id, key)
+}
+
+// remember keeps the answer to a message.
+func (st *Store) remember(id, key string, a answer) error {
 	code, msg := 0, ""
-	if e != nil {
-		code, msg = e.Code, e.Message
+	if a.Error != nil {
+		code, msg = a.Error.Code, a.Error.Message
 	}
-	_, err := st.db.Exec(`INSERT OR REPLACE INTO link_seen (peer, key, result, code, message, at) VALUES (?, ?, ?, ?, ?, ?)`,
-		peer, key, []byte(result), code, msg, time.Now().UTC().Format(time.RFC3339Nano))
-	return err
-}
-
-// forget drops answers older than d (a resend never comes that late).
-func (st *Store) forget(d time.Duration) {
-	_, _ = st.db.Exec(`DELETE FROM link_seen WHERE at < ?`, time.Now().Add(-d).UTC().Format(time.RFC3339Nano))
+	tx, err := st.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() // after Commit it does nothing
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO link_seen (peer, key, result, code, message, at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, key, []byte(a.Result), code, msg, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM link_trying WHERE peer = ? AND key = ?`, id, key); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (st *Store) hostIDs() (map[string]string, error) {

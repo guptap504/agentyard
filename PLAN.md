@@ -708,10 +708,10 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
     - OpenCode: each provider's key or sign-in from its own store (see OpenCode, decided, above), plus `opencode.ai` and `models.dev`.
     - GitHub: `token {}`; GitLab: `Bearer {}`.
   - **Next: logins made inside the agent** (nono's sandboxed OAuth). The proxy watches the harness's own token endpoint (Claude `platform.claude.com/v1/oauth/token`; Codex `auth.openai.com/oauth/token` and `/api/accounts/deviceauth/token`) and rewrites the access and refresh tokens in the response to placeholders, keeping the real ones. A later refresh request has its placeholder resolved before it goes out. That gives `auth: login` in a VM, and Codex's ChatGPT login, without the agent ever holding a token.
-- **The link protocol** (P7, `spikes/07-ssh-link/`): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
+- **The link protocol** (P7, `spikes/07-ssh-link/`; what carries the messages is NATS since, see "NATS carries the messages"): 50 drops of six kinds during 1000 tasks, plus 5 `kill -9`s of the remote daemon, lost and duplicated nothing.
   - **`link --stdio` is a byte pump** into the remote daemon's socket. It writes a leading `\n` so login-shell banners can't corrupt the stream, exits 3 with `link_error` when no daemon runs, and can autostart one. A dropped link never touches a task.
-  - **Symmetric sessions:** the dialer sends `hello` (proto, host_id, incarnation), and the newest hello from a computer (by its id, else its name) replaces its older session. A `cards` snapshot follows, then versioned `card` updates, with a gap triggering a new snapshot.
-  - **Durable messages:** `task`, `cancel` and `reply` are requests with idempotency keys, and the response is the ack. Each peer has a journaled, ordered outbox with up to 256 in flight, and everything unacked is resent on each new session. The receiver journals before acking and dedupes. `progress` and `card` are best effort.
+  - **Symmetric sessions:** the dialer says who it is first, and the newest link of a computer (by its id, else its name) replaces its older one. All cards follow, then each one that changes.
+  - **Durable messages:** `task`, `cancel`, `reply` and `kill` stay with their sender until they're answered, and what isn't is sent again on each new session. The receiver records what it answered before it answers, and does nothing twice. `progress` and `card` are best effort.
   - **Liveness:** an app-level ping on both ends, judged on bytes received, catches a black hole, a hung daemon or a hung link in about 2.7 s at 1 s × 3. ssh `ServerAlive` alone missed a hung daemon. Reconnect backs off from 100 ms, doubling with jitter.
   - **Size:** check at enqueue against the 16 MiB line cap. Payloads over 1 MB go by reference.
   - **ssh flags:** `-T -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ServerAliveInterval=15 -o ServerAliveCountMax=3`, plus an absolute path to the remote `agentyard`. A pty echoes the stream back, and a mux master hangs on redial when its network is black-holed.
@@ -725,8 +725,8 @@ The pattern is one daemon per machine, local sockets only, and SSH as the only t
   - **What a host sees:** only the agents named in some `*@thathost` peers entry, plus orchestrators coordinating there. Others show `unknown` (`not_shared`); behind a down link, `unknown` (`link_down`), never dropped. Each card says whom its host lets the agent exchange tasks with, so Peers (and `agentyard list --json`, `allows`) shows a link the other side doesn't allow yet as such, with the lines its mesh.yaml needs, and as not known while the host can't say.
   - **Cancel and kill** propagate without echo. open/shell for `y@b` are accepted only from the side that dialled: b's daemon opens the session on its own Rex server, and the local side prints how to see it (never `rex hosts add`).
   - **Transport:**
-    - **Sockets and errors:** `agentyardd-link.sock` (0600), separate from control. Error codes run -32001 busy and -32002 hello-first, both retryable; -32003 unknown host, -32004 refused and -32005 too large are permanent.
-    - **Storage:** the outbox and dedupe tables live in audit.db.
+    - **Sockets and errors:** `agentyardd-link.sock` (0600), separate from control. Error codes: -32001 busy is the one that's sent again; -32003 unknown host, -32004 refused and -32005 too large are permanent.
+    - **Storage:** what waits for a host is in `<home>/bus`; what was answered, in audit.db.
     - **A replaced remote home** (changed host_id) is warned about and re-pinned.
   - **Config:**
     - `hosts:` takes a URL or `{url, agentyard, home, ssh_args, autostart}`, and `{}` means accept-only.
@@ -1601,21 +1601,34 @@ Rebuilt from the PoC READMEs and skeleton notes, not copied from spike code. The
 
 **Trial (nats-server 2.15.4, nats.go 1.56):** two daemons, each with a server of its own, one reaching the other through a pipe only. Killed at random about 420 times while 20,000 messages went: none lost, none twice, and in order with one in flight. No port open. A kept message costs 4 ms (synced to the disk), the server 68 ms at the start and 3 MB; the binary grows by 14 MB. It builds for Windows. Open: with about 5,000 waiting, catching up took 14 s and more.
 
-**What changes, and what doesn't**
+**What changed, and what didn't** (built 2027-01-02)
 - `internal/bus` is new: the server inside the daemon, its store in `<home>/bus`, who may connect and what each may do.
-- `internal/link` keeps its name and what the daemon calls (`Manager`, `Local`), and is made anew on the bus: `proto.go`'s hello, versions and acks, `session.go`, `outbox.go` and `store.go` go.
-- `internal/broker` stays: when a message is typed into an agent, and that it arrived there, is agentyard's own. So are starting agents and everything else it does.
+- `internal/link` kept its name and what the daemon calls (`Manager`, `Local`), and was made anew on the bus: `session.go`, `outbox.go`, and the versions, acks and window of `proto.go` are gone; `store.go` is only what was answered, and the host ids.
+- `internal/broker` stays: when a message is typed into an agent, and that it arrived there, is agentyard's own. So are starting agents and everything else it does. New there: what the link brought is on the disk before its answer goes, and a task that the daemon died on before it was queued is sent after its next start.
 - ssh stays what connects two machines: `agentyard link --stdio` pumps bytes into the daemon's link socket, whose connection is handed to the server (`InProcessConn`). Nothing listens on a port.
 
 **How it works**
-- Each daemon has a server. The daemon that dials is a client of the other's, over the pipe. It carries both ways: what its own server keeps for that host goes there, and what that one's keeps for it is fetched. Neither server needs the other to be there.
-- Names go by host id, not by what a mesh.yaml calls a host: `to.<host id>.<what>` is kept until it's handled (task, cancel, reply, kill, and the answer to each); `now.<host id>.<what>` isn't kept (progress, start steps) or is asked and answered (control, login, browse).
-- Kept messages have an id (`task:<id>`, as today). NATS drops one sent twice within its window, and the receiver knows those it has handled for good, as its database records them with what they did: the window alone isn't enough.
-- An answer (accepted as t-9; refused, and why) is a kept message too, so it survives both sides going away.
-- Agents' cards are a key-value bucket that the other side watches: the first look and every change, with no version numbers of ours.
-- **Logins never touch a stream or a bucket.** They're asked and answered only, so nothing of them is written to a disk.
-- A host may use only its own names: the server checks, not our code. Who it is comes from ssh, as today.
-- A message over the cap is refused where it's sent (the server's largest payload is set to the cap).
+- **Each daemon has a server, and the one that dials is a client of the other's**, over the pipe. Both send and take the same messages over that one connection. Neither server needs the other to be there. It doesn't reach the other's streams: the client library would need rights there that say nothing about whose messages they are.
+- **A short hello comes first**, in lines of JSON, as a login shell may print what it likes before NATS's first line, which has to be the very first its client reads. Both say who they are, and the dialer gets a ticket for the server, good once. Both must run the same version of the link.
+- **Names say for whom and from whom, by host id:** `to.<to>.<from>.<what>` is kept by its sender until it's answered (task, cancel, reply, kill); `now.<to>.<from>.<what>` is for now (cards, progress, start steps, pings) or is asked and answered (control, login, browse). The server lets a host write only names with its own id as the sender, and read only those for it. An answer goes only to a name of the one that asked.
+- **A kept message is in a stream of its sender's server** (`out-<host>`, by the host's name there, as its id isn't known before the first link), until the receiver has done it and answered. Up to 256, or 32 MiB, are on their way at once; only those about one task wait for each other, and a kill waits for its trace's. "Busy" has it sent again after 0.1 s, then more and more slowly, up to 2 s. Answered ones leave the disk together: that, and not one at a time, is what made the trial's catching up slow.
+- **The answer comes back at once, and isn't a second kept message.** It's recorded for good in the receiver's database, with the sender's id and the message's key, before it goes. If it's lost, the message comes again and gets the same answer. So NATS's own window for doubles isn't used at all.
+- **A message that the daemon dies of** is begun three times, and then refused: it would keep all others from it.
+- **Cards** are messages too, and not a key-value bucket, which would need the streams: all of them at each link-up, then each that changes. They come in order, so they have no versions.
+- **Logins never touch a stream.** They're asked and answered only, so nothing of them is written to a disk.
+- **Of two hosts that dial each other** the link dialled by the one with the smaller id stays. The other dials once more to show that it can, so both may open the other's agents.
+- **A host that's renamed in mesh.yaml** gets what was kept under its old name, once it links.
+- **A dead link** is told by the bytes that arrive, as before, and not by NATS's own pings: those wait behind a big message. Three seconds without one, counted by ticks, so a computer that slept has missed none.
+
+**The store**
+- Every message waits for the disk (`SyncAlways`, which has to be the server's own option: the streams don't look at JetStream's).
+- **Limits:** 256 MiB and 100,000 messages for a host. Tasks are refused at three quarters of that, and their sender is told; how earlier ones ended still fits. Nothing is dropped for its age.
+- **A full disk, or one that fails:** NATS doesn't answer a write that failed, and refuses all later ones. Its log tells us; what's sent is refused with the reason, links and everything for now go on, and the store is opened again once it can be written.
+- **A damaged store:** NATS cuts off what it can't read and doesn't say so, and with its index there it doesn't even look. So the index is deleted before each start, and a copy from before is compared with what there is after: if anything is missing the copy is kept (`bus.damaged-<time>`) and it's said. The number of messages at the last stop tells a file that's gone altogether.
+
+**Numbers** (this Mac): a kept message costs 4 ms and more, by how busy the disk is; 3,000 waiting are caught up with in 1.1 s; a silent line is noticed in 3 to 4 s; the binary grew from 43.3 to 57.2 MB.
+
+**Not covered:** the receiver's database waits for `fsync`, which on a Mac isn't the disk itself: a power cut in just that moment can lose what it had answered.
 
 **For the central server later:** the same names and the same bus, with the daemons as clients over TLS, a key for each machine, and an account for each team. Nothing now may assume that the two ends are one person's, or that there are only two.
 

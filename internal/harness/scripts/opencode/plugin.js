@@ -1,5 +1,5 @@
 // agentyard's OpenCode plugin, rendered by agentyard at every start (edits
-// here are overwritten). It does five things and nothing else:
+// here are overwritten). It does six things and nothing else:
 //   - signs OpenCode in with the logins agentyard gives it (LOGINS): the
 //     host's reused API keys and sign-ins, one of each provider, as
 //     placeholders that agentyard swaps for the real ones on egress (no
@@ -11,19 +11,25 @@
 //     once, when that setting has changed: a session keeps the model it
 //     has, whatever opencode.json says since. One picked in the window
 //     stays until then;
-//   - sends the free models' requests (OpenCode's own provider, no input
+//   - holds the first prompt until startup login sync and model loading
+//     have finished, and repairs any session that OpenCode created with its
+//     fallback free model before the configured provider was ready;
+//   - refuses requests to a free model that nobody chose (in agentyard, in
+//     OpenCode's settings, or via /models in the window) whenever the agent
+//     has a configured model or a provider login of its own, so a prompt
+//     never leaves the machine to an unchosen provider;
+//   - sends chosen free models' requests (OpenCode's own provider, no input
 //     price) through a tunnel agentyard doesn't open, signed out: their
 //     service refuses them when anything between opens their TLS;
 //   - reports OpenCode's events to agentyard, one at a time and in order,
 //     by running `agentyard guest hook --harness opencode <event>` with the
-//     event as JSON on stdin (the command every harness's hooks run);
-//   - puts agentyard's brief (who this agent is, its peers) into the
-//     session's instructions, from what that command prints at the start
-//     and when the peers change.
+//     event as JSON on stdin (the command every harness's hooks run), and
+//     puts agentyard's brief into the session's instructions.
 const HOOK = __HOOK__
 const LOGINS = __LOGINS__
 const MODEL_FILE = __MODEL_FILE__
 const DB = __DB__
+const STATE_MODEL = __STATE_MODEL__
 const LABEL = __LABEL__
 const METHOD = __METHOD__
 const MODEL = __MODEL__
@@ -36,12 +42,130 @@ const LOOK_EVERY = 2000 // ms
 
 const data = (r) => r?.data ?? r
 
+const parseModel = (s) => {
+  if (s && typeof s === "object" && typeof s.providerID === "string") {
+    const id = s.id ?? s.model ?? s.modelID ?? ""
+    return s.providerID && id ? { providerID: s.providerID, id } : null
+  }
+  if (typeof s !== "string") return null
+  const i = s.indexOf("/")
+  return i > 0 && i < s.length - 1 ? { providerID: s.slice(0, i), id: s.slice(i + 1) } : null
+}
+
+const modelIDOf = (m) => m?.id ?? m?.modelID ?? ""
+
 // errorText is a failed turn's error: its type and message.
 const errorText = (e) => {
   if (!e || typeof e !== "object") return String(e ?? "")
   const msg = e.message ?? e.data?.message ?? ""
   const status = e.data?.statusCode ?? e.statusCode
   return [e.type ?? e.name ?? e._tag, status ? "HTTP " + status : "", msg].filter(Boolean).join(": ")
+}
+
+// parseJsonc parses JSON or JSONC (line/block comments and trailing commas),
+// returning null on any syntax error.
+const parseJsonc = (text) => {
+  let out = ""
+  let inStr = false
+  let esc = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    const n = text[i + 1]
+    if (inStr) {
+      out += c
+      if (esc) esc = false
+      else if (c === "\\") esc = true
+      else if (c === '"') inStr = false
+      continue
+    }
+    if (c === '"') {
+      inStr = true
+      out += c
+    } else if (c === "/" && n === "/") {
+      while (i < text.length && text[i] !== "\n") i++
+      if (i < text.length) out += "\n"
+    } else if (c === "/" && n === "*") {
+      i += 2
+      while (i < text.length && !(text[i] === "*" && text[i + 1] === "/")) i++
+      i++
+    } else {
+      out += c
+    }
+  }
+  try {
+    return JSON.parse(out.replace(/,\s*([}\]])/g, "$1"))
+  } catch {
+    return null
+  }
+}
+
+const readConfigModel = async (filePath) => {
+  try {
+    const f = Bun.file(filePath)
+    if (!(await f.exists())) return null
+    const obj = parseJsonc(await f.text())
+    return parseModel(obj?.model)
+  } catch {
+    return null
+  }
+}
+
+// configuredModel returns the effective "model" setting across OpenCode's
+// config layers (user global config -> agentyard MODEL -> project config ->
+// OPENCODE_CONFIG_CONTENT), or null when none sets a model.
+const configuredModel = async (dir) => {
+  const { dirname, join, resolve } = await import("node:path")
+  let picked = null
+  const home = process.env.HOME || process.env.USERPROFILE || ""
+  const globalDir =
+    process.env.OPENCODE_CONFIG_DIR ||
+    (process.env.XDG_CONFIG_HOME ? join(process.env.XDG_CONFIG_HOME, "opencode") : home ? join(home, ".config", "opencode") : "")
+  if (globalDir) {
+    for (const name of ["opencode.json", "opencode.jsonc"]) {
+      const m = await readConfigModel(join(globalDir, name))
+      if (m) picked = m
+    }
+  }
+  if (MODEL) picked = parseModel(MODEL) ?? picked
+  if (dir) {
+    const dirs = []
+    let cur = resolve(dir)
+    for (let i = 0; i < 64; i++) {
+      dirs.push(cur)
+      const up = dirname(cur)
+      if (up === cur) break
+      cur = up
+    }
+    dirs.reverse()
+    for (const d of dirs) {
+      for (const rel of ["opencode.json", "opencode.jsonc", join(".opencode", "opencode.json"), join(".opencode", "opencode.jsonc")]) {
+        const m = await readConfigModel(join(d, rel))
+        if (m) picked = m
+      }
+    }
+  }
+  if (process.env.OPENCODE_CONFIG_CONTENT) {
+    const obj = parseJsonc(process.env.OPENCODE_CONFIG_CONTENT)
+    const m = parseModel(obj?.model)
+    if (m) picked = m
+  }
+  return picked
+}
+
+// recentModel returns the most recent model picked in OpenCode's TUI (/models)
+// from STATE_MODEL (state/opencode/model.json), which OpenCode only writes on
+// explicit model selection (never on silent startup fallback). When since > 0,
+// picks from before that timestamp are ignored (agentyard's MODEL changed).
+const recentModel = async (since) => {
+  try {
+    const f = Bun.file(STATE_MODEL)
+    if (!(await f.exists())) return null
+    if (since > 0 && f.lastModified < since) return null
+    const obj = JSON.parse(await f.text())
+    const r = obj?.recent?.[0]
+    if (r?.providerID && (r.modelID || r.id)) return { providerID: r.providerID, id: r.modelID ?? r.id }
+  } catch {}
+  return null
 }
 
 // wanted is LOGINS as it is now: its text, and the logins in it (none
@@ -201,6 +325,22 @@ class Logins {
   }
 }
 
+// hasDbCredential reports whether the agent's database holds any saved login.
+const hasDbCredential = async () => {
+  try {
+    const { Database } = await import("bun:sqlite")
+    const db = new Database(DB, { readonly: true })
+    try {
+      db.exec("PRAGMA busy_timeout = 1000")
+      return !!db.query("SELECT 1 FROM credential WHERE integration_id IS NOT NULL AND integration_id != '' LIMIT 1").get()
+    } finally {
+      db.close()
+    }
+  } catch {
+    return false
+  }
+}
+
 // latest is the conversation --continue opens: the folder's newest one
 // ("" with none yet).
 const latest = async (ctx) => {
@@ -209,18 +349,20 @@ const latest = async (ctx) => {
 }
 
 // useModel gives the session sid MODEL if the setting isn't the one it was
-// last started with (MODEL_FILE). Best effort: with no session yet
-// its first prompt takes the config's.
+// last started with (MODEL_FILE). Returns the mtime after which a /models
+// selection in STATE_MODEL counts as newer than agentyard's MODEL setting
+// (0 on the very first start). Best effort: with no session yet its first
+// prompt takes the config's.
 const useModel = async (ctx, sid) => {
   const file = Bun.file(MODEL_FILE)
   const last = (await file.exists()) ? await file.text() : null
-  if (last === MODEL) return
-  const slash = MODEL.indexOf("/")
-  if (sid && last !== null && slash > 0) {
-    const model = { providerID: MODEL.slice(0, slash), id: MODEL.slice(slash + 1) }
+  if (last === MODEL) return file.lastModified
+  const model = parseModel(MODEL)
+  if (sid && last !== null && model) {
     await ctx.session.switchModel({ sessionID: sid, model }).catch(() => {})
   }
   await Bun.write(file, MODEL)
+  return last === null ? 0 : Bun.file(MODEL_FILE).lastModified
 }
 
 // tunnel is the proxy that opens nothing: agentyard's, under its user for
@@ -239,8 +381,10 @@ const tunnel = () => {
 
 // isFree is OpenCode's own rule for its free models.
 const isFree = async (ctx, ref) => {
-  const m = data(await ctx.model.list())?.find((m) => m.providerID === ref.providerID && m.id === ref.id)
-  return !!m && !m.cost.some((c) => c.input > 0)
+  if (!ref?.providerID) return false
+  const id = modelIDOf(ref)
+  const m = data(await ctx.model.list().catch(() => []))?.find((m) => m.providerID === ref.providerID && m.id === id)
+  return !!m && !(m.cost ?? []).some((c) => c.input > 0)
 }
 
 // CREDENTIALS are the headers that say who asks. The rest are OpenCode's.
@@ -285,6 +429,13 @@ export default {
   async setup(ctx) {
     const children = new Set()
     const sub = (sid) => !!sid && children.has(sid)
+    const chosenFree = new Map() // sid -> { providerID, id }, from /models in the window
+    const pendingSessions = new Set() // sessions created before startup login sync finished
+    let isReady = false
+    let modelSince = 0
+    let markReady
+    const ready = new Promise((r) => (markReady = r))
+
     let brief = ""
     const briefed = new Set()
     const put = async (sid, text) => {
@@ -305,14 +456,105 @@ export default {
       }
     }
 
-    // Signed in before anything else: the first prompt's turn needs it.
     const logins = new Logins(ctx)
-    const login = await logins.sync()
-    setInterval(() => logins.look().catch(() => {}), LOOK_EVERY).unref?.()
-    const own = await latest(ctx).catch(() => "")
-    await useModel(ctx, own).catch(() => {})
-    report("start", { sessionID: own, directory: ctx.location?.directory ?? "", login }).then((out) => answer(own, out))
 
+    // hasLogin reports whether this agent has any provider login or paid
+    // model of its own (reused, saved in opencode.db, or connected via env).
+    const hasLogin = async () => {
+      if (logins.stored.size > 0) return true
+      const want = await wanted()
+      if ((want?.logins ?? []).length > 0) return true
+      if (await hasDbCredential()) return true
+      const list = data(await ctx.model.list().catch(() => [])) ?? []
+      return list.some((m) => (m.cost ?? []).some((c) => c.input > 0))
+    }
+
+    // freeChosen reports whether the user explicitly chose a free model:
+    // in agentyard (MODEL), in OpenCode's settings (user/project config), or
+    // via /models in the window (session.model.selected or model.json).
+    const freeChosen = async (sid) => {
+      const cfg = await configuredModel(ctx.location?.directory)
+      if (cfg && cfg.providerID === FREE && (await isFree(ctx, cfg))) return true
+      if (sid && chosenFree.has(sid)) return true
+      const rec = await recentModel(modelSince)
+      if (rec && rec.providerID === FREE && (await isFree(ctx, rec))) return true
+      return false
+    }
+
+    // freeAllowed reports whether a request to the free model may proceed:
+    // either the user explicitly chose a free model, or the agent has neither
+    // a configured model nor any provider login of its own.
+    const freeAllowed = async (sid) => {
+      if (await freeChosen(sid)) return true
+      const cfg = await configuredModel(ctx.location?.directory)
+      if (cfg) return false
+      return !(await hasLogin())
+    }
+
+    // waitForModels waits until OpenCode's model list reflects the configured
+    // model or the logins just synced, so a session isn't stuck on the free
+    // fallback while provider.updated / model.updated are still in flight.
+    const waitForModels = async () => {
+      const cfg = await configuredModel(ctx.location?.directory)
+      const wantTarget = cfg && !(cfg.providerID === FREE && (await isFree(ctx, cfg))) ? cfg : null
+      const synced = [...logins.stored.keys()]
+      if (!wantTarget && synced.length === 0) return
+      const hasReady = (list) => {
+        if (wantTarget) return list.some((m) => m.providerID === wantTarget.providerID && m.id === wantTarget.id)
+        return list.some((m) => synced.includes(m.providerID) && (m.cost ?? []).some((c) => c.input > 0))
+      }
+      const list0 = data(await ctx.model.list().catch(() => [])) ?? []
+      if (hasReady(list0)) return
+      await ctx.provider.reload().catch(() => {})
+      await ctx.model.reload().catch(() => {})
+      // Bound wait: longer if we actually have a login for the provider,
+      // short if not (so a missing login fails fast instead of hanging).
+      const hasProviderLogin = wantTarget ? synced.includes(wantTarget.providerID) || (await hasDbCredential()) : synced.length > 0
+      const deadline = Date.now() + (hasProviderLogin ? 5000 : 500)
+      while (Date.now() < deadline) {
+        const list = data(await ctx.model.list().catch(() => [])) ?? []
+        if (hasReady(list)) return
+        await new Promise((r) => setTimeout(r, 50))
+      }
+    }
+
+    // desiredModel is the non-free model a session that silently fell back to
+    // a free model during startup should be switched to (or null if none is
+    // available, in which case the http.request guard refuses the request).
+    const desiredModel = async () => {
+      const list = data(await ctx.model.list().catch(() => [])) ?? []
+      const cfg = await configuredModel(ctx.location?.directory)
+      if (cfg && !(cfg.providerID === FREE && (await isFree(ctx, cfg)))) {
+        return list.some((m) => m.providerID === cfg.providerID && m.id === cfg.id) ? cfg : null
+      }
+      for (let i = 0; i < 10; i++) {
+        const def = data(await ctx.model.default().catch(() => null))
+        if (def?.providerID && !(def.providerID === FREE && (await isFree(ctx, def)))) {
+          return { providerID: def.providerID, id: modelIDOf(def) }
+        }
+        if (i === 0) await ctx.model.reload().catch(() => {})
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      const synced = [...logins.stored.keys()]
+      const m = list.find((x) => synced.includes(x.providerID) && (x.cost ?? []).some((c) => c.input > 0))
+      return m ? { providerID: m.providerID, id: m.id } : null
+    }
+
+    // ensureModel repairs a session that was stamped with OpenCode's fallback
+    // free model before logins/models finished loading.
+    const ensureModel = async (sid) => {
+      if (!sid) return
+      const sess = data(await ctx.session.get({ sessionID: sid }).catch(() => null))
+      const cur = sess?.model
+      if (!cur || cur.providerID !== FREE || !(await isFree(ctx, cur))) return
+      if (await freeChosen(sid)) return
+      const target = await desiredModel()
+      if (target) await ctx.session.switchModel({ sessionID: sid, model: target }).catch(() => {})
+    }
+
+    // Register event subscription and hooks BEFORE awaiting logins.sync(), so
+    // a --prompt or session.created that arrives while startup sync is still
+    // running is intercepted and held until the configured model is ready.
     ;(async () => {
       for await (const ev of ctx.event.subscribe({})) {
         const d = ev.data ?? {}
@@ -327,8 +569,19 @@ export default {
           case "session.created":
             if (d.parentID) {
               children.add(sid)
+              if (chosenFree.has(d.parentID)) chosenFree.set(sid, chosenFree.get(d.parentID))
             } else if (brief) {
               put(sid, brief)
+            }
+            if (sid && !isReady) pendingSessions.add(sid)
+            break
+          case "session.model.selected":
+            if (sid && d.model) {
+              if (d.model.providerID === FREE && (await isFree(ctx, d.model))) {
+                chosenFree.set(sid, { providerID: d.model.providerID, id: modelIDOf(d.model) })
+              } else {
+                chosenFree.delete(sid)
+              }
             }
             break
           case "session.execution.started":
@@ -355,9 +608,18 @@ export default {
     await ctx.session.hook(
       "http.request",
       async (e) => {
+        if (!(await isFree(ctx, e.model))) return
+        await ready
+        if (!(await freeAllowed(e.sessionID ?? ""))) {
+          const cfg = await configuredModel(ctx.location?.directory)
+          const why = cfg ? ` (configured model: ${cfg.providerID}/${cfg.id})` : " (this agent has a provider login)"
+          const message = `agentyard refused to send this request to OpenCode's free model (${e.model.providerID}/${e.model.id}) because nobody chose it${why}. Choose a model with /models if you want a free model, or check the provider login.`
+          e.response = Response.json({ error: { type: "agentyard_model_guard", message } }, { status: 400 })
+          return
+        }
         const url = new URL(e.request.url)
         const proxy = tunnel()
-        if (!proxy || url.protocol !== "https:" || url.host !== FREE_HOST || !(await isFree(ctx, e.model))) return
+        if (!proxy || url.protocol !== "https:" || url.host !== FREE_HOST) return
         try {
           e.response = await sendFree(e.request, proxy)
         } catch (err) {
@@ -371,8 +633,10 @@ export default {
       },
       { providerID: FREE },
     )
-    await ctx.session.hook("prompt", (e) => {
+    await ctx.session.hook("prompt", async (e) => {
       const sid = e.sessionID ?? ""
+      await ready
+      await ensureModel(sid).catch(() => {})
       report("prompt", { sessionID: sid, sub: sub(sid), text: e.prompt?.text ?? "" }).then((out) => answer(sid, out))
     })
     await ctx.session.hook("context", (e) => {
@@ -385,5 +649,25 @@ export default {
     await ctx.tool.hook("execute.after", (e) => {
       report("tool.after", { sessionID: e.sessionID ?? "", sub: sub(e.sessionID), tool: e.tool ?? "", status: e.status ?? "" })
     })
+
+    // Signed in before releasing ready: the first prompt's turn waits for it.
+    let login = ""
+    try {
+      login = await logins.sync()
+      await waitForModels().catch(() => {})
+      const own = await latest(ctx).catch(() => "")
+      modelSince = await useModel(ctx, own).catch(() => 0)
+      isReady = true
+      markReady()
+      for (const sid of pendingSessions) await ensureModel(sid).catch(() => {})
+      pendingSessions.clear()
+      setInterval(() => logins.look().catch(() => {}), LOOK_EVERY).unref?.()
+      report("start", { sessionID: own, directory: ctx.location?.directory ?? "", login }).then((out) => answer(own, out))
+    } finally {
+      if (!isReady) {
+        isReady = true
+        markReady()
+      }
+    }
   },
 }

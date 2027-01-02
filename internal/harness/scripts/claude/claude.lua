@@ -18,7 +18,7 @@
 
 connector {
   api = 6,
-  version = 1,
+  version = 2,
   kind = "harness",
   name = "claude",
   title = "Claude Code",
@@ -288,13 +288,15 @@ local function permission_mode(p) return MODES[p.mode] or "default" end
 local function hook_command(exe, event) return exe .. " guest hook " .. event end
 
 -- Those of agentyard's tools that don't ask, in every mode: messages to other
--- agents, and what only shows the user something, a result or the canvas, or is
--- asked about by agentyard itself where the user wants that, connectors; and
--- trying a plugin, which reaches nothing. With Claude's own default it asked
--- before each one, so an agent given a task sat waiting for a click before it
--- could even reply. The others still ask: agentyard_open_tab runs a command.
+-- agents, file reservations (telling others in the folder which files it works
+-- on), what only shows the user something, a result or the canvas, or is asked
+-- about by agentyard itself where the user wants that, connectors; and trying
+-- a plugin, which reaches nothing. With Claude's own default it asked before
+-- each one, so an agent given a task sat waiting for a click before it could
+-- even reply. The others still ask: agentyard_open_tab runs a command.
 local QUIET = {
   "a2a_list_peers", "a2a_send_task", "a2a_get_task", "a2a_check_inbox", "a2a_reply", "a2a_cancel_task",
+  "files_reserve", "files_release",
   "result_publish", "result_list", "canvas_read", "canvas_write", "connector_list", "connector_use",
   "plugin_check", "plugin_try",
 }

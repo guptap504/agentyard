@@ -1,20 +1,25 @@
 -- OpenCode, for every isolation, in its v2 rewrite: native v2 config keys only.
 --
--- OpenCode keeps its config in OPENCODE_CONFIG_DIR and its data (one SQLite
--- database, opencode.db, with its sessions and saved logins) and state under
--- the XDG roots. agentyard gives each agent its own, under its state dir,
--- <state>/opencode/{config,data,state}. In a sandbox OPENCODE_CONFIG_DIR points
--- at /state/opencode/config and the layer's wrapper links
--- ~/.local/{share,state}/opencode into it; unisolated, the variables point there
--- for OpenCode alone, so an agent never joins the user's own sessions or logins.
+-- OpenCode keeps its config in OPENCODE_CONFIG_DIR (or ~/.config/opencode with
+-- OPENCODE_CONFIG layered on top) and its data (one SQLite database,
+-- opencode.db, with its sessions and saved logins) and state under the XDG
+-- roots. agentyard gives each agent its own, under its state dir,
+-- <state>/opencode/{config,data,state}. In a sandbox (and unisolated when
+-- apart) OPENCODE_CONFIG_DIR points at the agent's config folder, and the
+-- layer's wrapper links ~/.local/{share,state}/opencode into it; unisolated on
+-- the user's own account, OPENCODE_CONFIG points at config/opencode.json so the
+-- user's own ~/.config/opencode is read first and agentyard's keys come on top,
+-- while XDG_* keep the agent's data, state and cache apart from the user's.
 -- Before it starts, render writes into it:
 --
 --   config/opencode.json: agentyard's keys (model, update off, sharing off, web
---     search off, permissions, mcp.servers, the claude-agent provider off).
+--     search off, permissions, mcp.servers, the claude-agent provider off, and
+--     on the user's own account the paths to agentyard's plugin and instructions).
 --     Every other key is kept.
---   config/plugins/agentyard.js: plugin.js, which reports OpenCode's events to
---     agentyard, puts the brief in the session's instructions and signs
---     OpenCode in.
+--   config/plugins/agentyard.js (or config/plugins/agentyard/index.js on the
+--     user's own account, where configured plugin paths must be directories):
+--     plugin.js, which reports OpenCode's events to agentyard, puts the brief
+--     in the session's instructions and signs OpenCode in.
 --   config/AGENTS.md: the spec's instructions (the repo's own is still read).
 --   config/agentyard-logins.json (auth reuse): what that plugin signs in with,
 --     placeholders and no refresh token.
@@ -30,7 +35,7 @@
 
 connector {
   api = 6,
-  version = 1,
+  version = 2,
   kind = "harness",
   name = "opencode",
   title = "OpenCode",
@@ -275,10 +280,13 @@ local CATALOG_HOSTS = { "models.dev", "opencode.ai" }
 
 local GUEST_HOME = "/state/opencode"
 local CONFIG_DIR = "OPENCODE_CONFIG_DIR"
+local CONFIG_ENV = "OPENCODE_CONFIG"
 
 -- Rendered files, relative to the agent's OpenCode home.
 local CONFIG = "config/opencode.json"
 local PLUGIN = "config/plugins/agentyard.js"
+local PLUGIN_DIR = "config/plugins/agentyard"
+local PLUGIN_ENTRY = PLUGIN_DIR .. "/index.js"
 local INSTRUCTIONS = "config/AGENTS.md"
 -- The logins plugin.js signs OpenCode in with, one of each provider. It looks
 -- at the file as long as OpenCode runs.
@@ -886,6 +894,7 @@ local function plugin(inp, at)
     __LOGINS__ = json.encode(at(LOGINS)),
     __MODEL_FILE__ = json.encode(at(MODEL_FILE)),
     __DB__ = json.encode(at("data/opencode/opencode.db")),
+    __STATE_MODEL__ = json.encode(at("state/opencode/model.json")),
     __LABEL__ = json.encode(LOGIN_LABEL),
     __METHOD__ = json.encode(LOGIN_METHOD),
     __MODEL__ = json.encode(model_id(inp.model)),
@@ -901,15 +910,27 @@ local PLUGIN_EVENTS = {
   "form.created", "form.replied", "form.cancelled", "session.execution.succeeded", "session.execution.interrupted", "session.execution.failed",
 }
 
-local function planned_files(inp, host, pl, at)
+local function planned_files(inp, host, pl, at, own_account)
   local model = model_id(inp.model)
+  -- It shells out to Claude Code and uses its login: never another harness's.
+  local plugins = { "-opencode.provider.claude-agent" }
+  local plugin_rel = PLUGIN
+  local instructions
+  if own_account then
+    -- Without OPENCODE_CONFIG_DIR OpenCode doesn't scan the agent's config
+    -- folder, so agentyard's plugin (a directory with index.js) and the spec's
+    -- instructions are loaded by path from OPENCODE_CONFIG.
+    table.insert(plugins, at(PLUGIN_DIR))
+    plugin_rel = PLUGIN_ENTRY
+    if inp.instructions ~= "" then instructions = { at(INSTRUCTIONS) } end
+  end
   local config = {
     ["$schema"] = "https://opencode.ai/config.json",
     update = "disable",
     share = "disabled",
     websearch = false,
-    -- It shells out to Claude Code and uses its login: never another harness's.
-    plugins = { "-opencode.provider.claude-agent" },
+    plugins = plugins,
+    instructions = instructions,
     permissions = permissions(inp),
     mcp = { servers = servers(inp) },
     model = model ~= "" and model or nil,
@@ -917,7 +938,7 @@ local function planned_files(inp, host, pl, at)
   local out = {
     { rel = CONFIG, merge = "keys", content = json.file(config),
       purpose = "merged: update and sharing off, web search off, permissions, MCP servers (agentyard and the spec's), the claude-agent provider off" .. (model ~= "" and ", model " .. model or "") },
-    { rel = PLUGIN, merge = "replace", content = plugin(inp, at),
+    { rel = plugin_rel, merge = "replace", content = plugin(inp, at),
       purpose = ("agentyard's plugin: reports OpenCode's events (%d) to agentyard and puts the brief in the session's instructions"):format(#PLUGIN_EVENTS) },
   }
   if inp.instructions ~= "" then
@@ -934,10 +955,13 @@ local function planned_files(inp, host, pl, at)
   return out
 end
 
--- What a login shell may not change for an unisolated OpenCode: its homes, its
--- pin, and the provider keys agentyard set.
+-- What a login shell may not change for an unisolated OpenCode: its config
+-- overlay (or config dir when apart), its data/state/cache homes, its pin, and
+-- the provider keys agentyard set.
 local function keep_vars(apart)
-  local out = { CONFIG_DIR, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_CLAUDE_CODE", TOKEN }
+  local cfg = CONFIG_ENV
+  if apart then cfg = CONFIG_DIR end
+  local out = { cfg, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_CLAUDE_CODE", TOKEN }
   for _, p in ipairs(PROVIDERS) do
     if p.env then table.insert(out, p.env) end
     if key_reused(p) or p.sign_ins then table.insert(out, token_env(p.id)) end
@@ -962,22 +986,26 @@ end
 
 local function configure(inp)
   local unisolated = inp.isolation == "none"
+  local own_account = unisolated and not inp.apart
   local host = home_of(inp.state_dir)
   local home = host -- where OpenCode sees it
   if not unisolated then home = path.slash(inp.guest_state, "opencode") end
   local function at(rel) return (unisolated and path.join or path.slash)(home, rel) end
 
-  local config_dir = CONFIG_DIR .. "=" .. at("config")
+  local config_env = CONFIG_DIR .. "=" .. at("config")
+  if own_account then config_env = CONFIG_ENV .. "=" .. at(CONFIG) end
   local c = {
-    home = { host = host, guest = home, env = config_dir },
+    home = { host = host, guest = home, env = config_env },
     env = join({ "AGENTYARD_HARNESS=opencode" }, ENV),
   }
   local function add(...) c.env = join(c.env, { ... }) end
   local data, state = "XDG_DATA_HOME=" .. at("data"), "XDG_STATE_HOME=" .. at("state")
   if unisolated then
     -- Its own data and state, not the user's, for the OpenCode process alone.
-    add(config_dir, data, state, "XDG_CACHE_HOME=" .. at("cache"))
-    -- On the user's own account their config is read too, before the agent's.
+    -- On the user's own account OPENCODE_CONFIG layers agentyard's settings on
+    -- top of ~/.config/opencode (OPENCODE_CONFIG_DIR would replace it); when
+    -- apart, OPENCODE_CONFIG_DIR and XDG_CONFIG_HOME isolate config too.
+    add(config_env, data, state, "XDG_CACHE_HOME=" .. at("cache"))
     if inp.apart then add("XDG_CONFIG_HOME=" .. at("global")) end
     local e = own_dirs(inp, host)
     if e then return c, e end
@@ -989,7 +1017,7 @@ local function configure(inp)
   c.warnings = pl.warn and { pl.warn } or nil
   c.credentials = credentials(inp, pl)
   if not unisolated then c.egress = egress(pl) end
-  c.files = planned_files(inp, host, pl, at)
+  c.files = planned_files(inp, host, pl, at, own_account)
   c.continues = inp.session == "resume" and has_conversation(inp.state_dir)
   c.launch = launch(inp, c.continues)
   return c
@@ -998,8 +1026,8 @@ end
 ---- Render
 
 -- The top-level keys of opencode.json that are agentyard's: replaced, or
--- removed when there's none (model).
-local OWNED = { "$schema", "model", "update", "share", "websearch", "permissions", "mcp", "plugins" }
+-- removed when there's none (model, instructions).
+local OWNED = { "$schema", "model", "update", "share", "websearch", "permissions", "mcp", "plugins", "instructions" }
 
 -- So far ahead that the agent's OpenCode never refreshes its copy of a sign-in,
 -- which it does 5 minutes before the end: the real token's life is the host's
@@ -1046,9 +1074,9 @@ end
 local function render(home, list, inp)
   local of = {}
   for _, f in each(list) do of[f.rel] = f end
-  for _, name in ipairs { CONFIG, PLUGIN } do
-    if not of[name] then error(err.new("the plan renders no OpenCode " .. name .. " (harness opencode)")) end
-  end
+  if not of[CONFIG] then error(err.new("the plan renders no OpenCode " .. CONFIG .. " (harness opencode)")) end
+  local plugin_file = of[PLUGIN] or of[PLUGIN_ENTRY]
+  if not plugin_file then error(err.new("the plan renders no OpenCode " .. PLUGIN .. " (harness opencode)")) end
   -- The data and state dirs are where the sandbox's links lead.
   for _, dir in ipairs { "config/plugins", "data/opencode", "state/opencode" } do home.folder(dir) end
   local ours, e = try(json.object, of[CONFIG].content)
@@ -1056,7 +1084,17 @@ local function render(home, list, inp)
   local cur = home.json(CONFIG)
   for _, k in ipairs(OWNED) do cur[k] = ours[k] end
   home.write_json(CONFIG, cur)
-  home.write(PLUGIN, of[PLUGIN].content)
+  if plugin_file.rel == PLUGIN_ENTRY then
+    home.folder(PLUGIN_DIR)
+    home.write(PLUGIN_ENTRY, plugin_file.content)
+    home.remove(PLUGIN)
+  else
+    home.write(PLUGIN, plugin_file.content)
+    if try(home.read, PLUGIN_ENTRY) ~= nil then
+      home.remove(PLUGIN_ENTRY)
+      try(home.remove, PLUGIN_DIR)
+    end
+  end
   if of[INSTRUCTIONS] then
     home.write(INSTRUCTIONS, of[INSTRUCTIONS].content)
   else -- agentyard's own file: gone with the spec's instructions

@@ -113,7 +113,11 @@ func TestReadsDontGetInTheWay(t *testing.T) {
 	for _, r := range reads {
 		wg.Go(func() {
 			for ctx.Err() == nil {
-				if err := r.fn(); err != nil && ctx.Err() == nil && !r.mayFail {
+				err := r.fn()
+				if r.of == "the folder" && err != nil && err.Error() == "a.txt: no such file or directory" {
+					err = nil // git replaces a file by deleting it first
+				}
+				if err != nil && ctx.Err() == nil && !r.mayFail {
 					t.Errorf("%s: %v", r.of, err)
 				}
 				n.Add(1)

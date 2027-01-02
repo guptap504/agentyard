@@ -93,7 +93,8 @@ type Entry struct {
 	Dir  bool   `json:"dir"` // a directory, or a symlink to one inside the folder
 	// Link: a symlink. One that leads out of the folder, or nowhere, has
 	// Outside set and can't be opened.
-	Link    bool  `json:"link,omitempty"`
+	Link bool `json:"link,omitempty"`
+	// A submodule of a branch that's looked at has Outside, and no Link.
 	Outside bool  `json:"outside,omitempty"`
 	Size    int64 `json:"size"`
 }
@@ -112,6 +113,9 @@ type Stat struct {
 	Exists bool      `json:"exists"`
 	Size   int64     `json:"size"`
 	Mtime  time.Time `json:"mtime"`
+	// ID is the content's own name in git, for a file of a branch that's
+	// looked at: it has no Mtime.
+	ID string `json:"id,omitempty"`
 }
 
 // File is a file's text, with its stat when it was read.
@@ -127,6 +131,7 @@ var ErrConflict = errors.New("the file changed on disk since it was opened")
 // FS is one project folder.
 type FS struct {
 	root string // the folder's real path
+	top  string // what the files are opened through: root, or a folder around it
 }
 
 // Open is folder (absolute) as an FS.
@@ -145,7 +150,60 @@ func Open(folder string) (*FS, error) {
 	if !fi.IsDir() {
 		return nil, fmt.Errorf("the project folder %s isn't a folder", folder)
 	}
-	return &FS{root: real}, nil
+	return &FS{root: real, top: real}, nil
+}
+
+// OpenIn is the folder rel of a project's folder as an FS. Its files are
+// opened through the project's: whoever can write there can put a link in the
+// folder's place, and it still leads nowhere else.
+func OpenIn(folder, rel string) (*FS, error) {
+	f, err := Open(folder)
+	if err != nil {
+		return nil, err
+	}
+	return f.In(rel)
+}
+
+// In is a folder of f as an FS, opened through f's.
+func (f *FS) In(rel string) (*FS, error) {
+	real, shown, err := f.resolve(rel)
+	if err != nil {
+		return nil, err
+	}
+	root, err := f.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if fi, err := root.Stat(real); err != nil {
+		return nil, fmt.Errorf("%s: %w", shown, unwrapPath(err))
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%s isn't a folder", shown)
+	}
+	return &FS{root: filepath.Join(f.top, real), top: f.top}, nil
+}
+
+// Within is p's path in folder, if it's in it (links resolved, for what's
+// there of them).
+func Within(folder, p string) (rel string, ok bool) {
+	in := func(folder, p string) (string, bool) {
+		if !within(folder, p) {
+			return "", false
+		}
+		r, err := filepath.Rel(folder, p)
+		return filepath.ToSlash(r), err == nil
+	}
+	if rel, ok := in(folder, p); ok {
+		return rel, true
+	}
+	a, err := filepath.EvalSymlinks(folder)
+	if err != nil {
+		return "", false
+	}
+	if b, err := filepath.EvalSymlinks(p); err == nil {
+		p = b
+	}
+	return in(a, p)
 }
 
 // clean checks a path from the API and gives its parts ("" or "." is the
@@ -179,7 +237,7 @@ func within(root, p string) bool {
 	return err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) && !filepath.IsAbs(r)
 }
 
-// resolve is rel's real path under the folder, relative to it (in the
+// resolve is rel's real path under the folder, relative to top (in the
 // OS's separators; "." for the folder itself), and rel cleaned (forward
 // slashes) for answers.
 func (f *FS) resolve(rel string) (real, shown string, err error) {
@@ -216,7 +274,7 @@ func (f *FS) resolve(rel string) (real, shown string, err error) {
 	if !within(f.root, r) {
 		return "", "", fmt.Errorf("%s: a symlink leads out of the project's folder", shown)
 	}
-	out, err := filepath.Rel(f.root, r)
+	out, err := filepath.Rel(f.top, r)
 	if err != nil {
 		return "", "", err
 	}
@@ -278,7 +336,7 @@ func unwrapPath(err error) error {
 	return err
 }
 
-func (f *FS) openRoot() (*os.Root, error) { return os.OpenRoot(f.root) }
+func (f *FS) openRoot() (*os.Root, error) { return os.OpenRoot(f.top) }
 
 // List lists a directory.
 func (f *FS) List(rel string) (List, error) {
@@ -327,6 +385,12 @@ func (f *FS) List(rel string) (List, error) {
 		}
 		out.Entries = append(out.Entries, e)
 	}
+	Sort(&out)
+	return out, nil
+}
+
+// Sort puts a listing in its order, and cuts it to MaxEntries.
+func Sort(out *List) {
 	slices.SortFunc(out.Entries, func(a, b Entry) int {
 		if a.Dir != b.Dir {
 			if a.Dir {
@@ -342,7 +406,6 @@ func (f *FS) List(rel string) (List, error) {
 	if len(out.Entries) > MaxEntries {
 		out.Entries, out.Truncated = out.Entries[:MaxEntries], true
 	}
-	return out, nil
 }
 
 // Stat is a file's size and mtime; one that isn't there has Exists false.
@@ -402,8 +465,8 @@ func (f *FS) Read(rel string) (File, error) {
 		return File{}, fmt.Errorf("%s isn't a regular file", shown)
 	}
 	// Encoding never shrinks a file, so one over MaxEncoded can't fit.
-	if fi.Size() > MaxEncoded {
-		return File{}, fmt.Errorf("%s is too large to open here (%s; the editor opens files up to %s)", shown, size(fi.Size()), size(MaxEncoded))
+	if err := Fits(shown, fi.Size()); err != nil {
+		return File{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(fh, MaxEncoded+1)) // it may grow as it's read
 	if err != nil {
@@ -412,18 +475,34 @@ func (f *FS) Read(rel string) (File, error) {
 	if len(data) > MaxEncoded {
 		return File{}, fmt.Errorf("%s is too large to open here (over %s)", shown, size(MaxEncoded))
 	}
-	if bytes.IndexByte(data, 0) >= 0 {
-		return File{}, fmt.Errorf("%s looks binary (it has NUL bytes), so it isn't opened as text", shown)
-	}
-	if !utf8.Valid(data) {
-		return File{}, fmt.Errorf("%s isn't UTF-8 text, so it isn't opened (saving it would change it)", shown)
-	}
-	if why := TooLarge(string(data)); why != "" {
-		return File{}, fmt.Errorf("%s is %s: it has many characters that are escaped when sent", shown, why)
+	if err := Text(shown, data); err != nil {
+		return File{}, err
 	}
 	st := statOf(shown, fi)
 	st.Size = int64(len(data))
 	return File{Stat: st, Content: string(data)}, nil
+}
+
+// Fits says why a file of n bytes isn't opened, if it's for its size.
+func Fits(shown string, n int64) error {
+	if n > MaxEncoded {
+		return fmt.Errorf("%s is too large to open here (%s; the editor opens files up to %s)", shown, size(n), size(MaxEncoded))
+	}
+	return nil
+}
+
+// Text says why a file's content isn't opened as text, if it isn't.
+func Text(shown string, data []byte) error {
+	if bytes.IndexByte(data, 0) >= 0 {
+		return fmt.Errorf("%s looks binary (it has NUL bytes), so it isn't opened as text", shown)
+	}
+	if !utf8.Valid(data) {
+		return fmt.Errorf("%s isn't UTF-8 text, so it isn't opened (saving it would change it)", shown)
+	}
+	if why := TooLarge(string(data)); why != "" {
+		return fmt.Errorf("%s is %s: it has many characters that are escaped when sent", shown, why)
+	}
+	return nil
 }
 
 // Write replaces a file's content, keeping its mode (a new file is

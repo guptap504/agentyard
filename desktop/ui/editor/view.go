@@ -33,7 +33,7 @@ func (x *session) view() {
 	// folders and git.
 	ui.Watch(x.onScreen, func(on, _ bool) {
 		if on {
-			ui.OnCleanup(x.a.Core.WatchProject(x.agent, func() {
+			ui.OnCleanup(x.a.Core.WatchProject(x.agent, x.at.Look, func() {
 				x.a.Post(func() {
 					if ui.Untrack(x.onScreen) { // it may have gone since
 						x.changed()
@@ -51,6 +51,14 @@ func (x *session) view() {
 	})
 	ui.Watch(x.a.OpenFile.Get, func(f, _ *app.OpenFile) {
 		if f != nil && f.Agent == x.agent {
+			in := f.In
+			if in.Look == "" {
+				in = app.Place{Agent: x.agent}
+			}
+			if in != x.at {
+				x.a.Post(func() { x.a.LookAt(in) }) // whose view opens it
+				return
+			}
 			x.a.OpenFile.Set(nil)
 			x.openAt(f.Path, f.Line, f.Col, f.Len)
 		}
@@ -63,11 +71,11 @@ func (x *session) view() {
 		return ""
 	}, func(st, was string) {
 		if st != "" && was != "" {
-			x.e.git.Refresh(x.agent)
+			x.e.git.Refresh(x.at)
 		}
 	})
 	n := 0
-	ui.Watch(func() int { x.e.git.Status(x.agent); x.current(); n++; return n }, func(_, _ int) {
+	ui.Watch(func() int { x.e.git.Status(x.at); x.current(); n++; return n }, func(_, _ int) {
 		if d := ui.Untrack(x.current); d != nil {
 			d.look()
 		}
@@ -100,8 +108,13 @@ func (x *session) view() {
 			core.SetPref(x.a.Core, "editor-side", w)
 		}
 	})
-	ui.Split(x.e.width, x.mainView, x.sideView).Second().Collapsed(x.e.hidden).Reset(sideWidth).Handle(8).
-		Limits(ui.SplitLimits{FirstMin: 320, SecondMin: 180, SecondMax: 560}).Style(kit.Fill)
+	ui.Column().Style(kit.Fill).Children(func() {
+		if x.looking() {
+			x.lookStrip()
+		}
+		ui.Split(x.e.width, x.mainView, x.sideView).Second().Collapsed(x.e.hidden).Reset(sideWidth).Handle(8).
+			Limits(ui.SplitLimits{FirstMin: 320, SecondMin: 180, SecondMax: 560}).Style(kit.Grow, kit.Wide, s.MinHeight(0))
+	})
 }
 
 // showSide brings the panel back, at its files (0) or the git changes (1).
@@ -126,7 +139,7 @@ func (x *session) sideView() {
 		})).Label(label).OnClick(func() {
 			x.side.Set(i)
 			if i == 1 {
-				x.e.git.Refresh(x.agent)
+				x.e.git.Refresh(x.at)
 			}
 		}).Children(func() {
 			ui.Icon(ic).Style(kit.I14)
@@ -142,11 +155,16 @@ func (x *session) sideView() {
 			folder = strings.TrimRight(full, `/\`)[at+1:]
 		}
 	}
+	changes := "The folder's git changes"
+	if x.looking() {
+		changes = "What changed in it"
+		folder, full = code.Name(strings.TrimPrefix(x.at.Name, aWorktree)), "The files of "+code.Name(x.at.Name)
+	}
 	ui.Column().Style(kit.Fill, small).Children(func() {
 		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.NoShrink(true), s.Gap(2), s.Padding(0, 4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(kit.Hairline)).Children(func() {
 			tab(0, icon.Files, folder, full, func() {})
-			tab(1, icon.GitBranch, "Changes", "The folder's git changes", func() {
-				ui.DynamicOn(func() int { return x.e.git.Count(x.agent) }, func(n int) {
+			tab(1, icon.GitBranch, "Changes", changes, func() {
+				ui.DynamicOn(func() int { return x.e.git.Count(x.at) }, func(n int) {
 					if n > 0 {
 						kit.Count(fmt.Sprint(n), false)
 					}
@@ -158,7 +176,7 @@ func (x *session) sideView() {
 				kit.IconButton(kit.XS, icon.RefreshCw, "List the folders again", "", x.relist)
 			})
 		})
-		ui.TabPanels(x.side, x.tree, func() { x.e.git.Panel(x.agent, x.openFile) }).Style(kit.Grow, kit.Wide, s.MinHeight(0))
+		ui.TabPanels(x.side, x.tree, func() { x.e.git.Panel(x.at, x.openFile) }).Style(kit.Grow, kit.Wide, s.MinHeight(0))
 	})
 }
 
@@ -221,8 +239,12 @@ func (x *session) tree() {
 		switch {
 		case e.note != "":
 		case e.outside:
-			x.e.git.CloseDiff(x.agent)
+			x.e.git.CloseDiff(x.at)
 			name := code.Short(e.path)
+			if !e.link {
+				x.refuse(e.path, name+" is a git repo of its own (a submodule), so its files aren't in this branch.")
+				return
+			}
 			x.refuse(e.path, name+" is a symlink that leads out of the project's folder (or nowhere), so the editor doesn't open it.")
 		case e.dir:
 			toggle()
@@ -266,7 +288,11 @@ func (x *session) tree() {
 		switch {
 		case e.outside:
 			el.Style(s.TextColor(kit.Muted70), s.Italic(true))
-			tip += ": a symlink that leads out of the project's folder, or nowhere"
+			if e.link {
+				tip += ": a symlink that leads out of the project's folder, or nowhere"
+			} else {
+				tip += ": a git repo of its own (a submodule)"
+			}
 		case strings.HasPrefix(e.name, "."):
 			el.Style(kit.Muted)
 		}
@@ -384,7 +410,7 @@ func (x *session) mainView() {
 		x.crumbs()
 		ui.Column().Style(kit.Grow, kit.Wide, s.MinHeight(0)).Children(func() {
 			ui.DynamicOn(func() area {
-				if p := x.e.git.Diff(x.agent); p != "" {
+				if p := x.e.git.Diff(x.at); p != "" {
 					return area{diff: p}
 				}
 				d := x.current()
@@ -399,7 +425,7 @@ func (x *session) mainView() {
 			}, func(v area) {
 				switch {
 				case v.diff != "":
-					x.e.git.View(x.agent, x.openFile)
+					x.e.git.View(x.at, x.openFile)
 				case v.clash != nil:
 					x.merge(v.d, v.clash)
 				case v.d != nil:
@@ -419,9 +445,17 @@ func (x *session) file(d *doc, preview bool) {
 	}, func(v [2]string) {
 		switch {
 		case v[0] != "":
-			kit.Strip(kit.Bad, func() { ui.Text("On disk, " + v[0] + ". What's here is how it was.").Style(kit.Grow) })
+			now := "On disk, "
+			if x.looking() {
+				now = "Now, "
+			}
+			kit.Strip(kit.Bad, func() { ui.Text(now + v[0] + ". What's here is how it was.").Style(kit.Grow) })
 		case v[1] != "":
 			kit.Strip(kit.Info, func() {
+				if x.looking() {
+					ui.Text(code.Short(d.path) + " isn't there any more. What's here is how it was.").Style(kit.Grow)
+					return
+				}
 				ui.Text(code.Short(d.path) + " was deleted on disk. Saving writes it again.").Style(kit.Grow)
 			})
 		}
@@ -570,6 +604,9 @@ func (x *session) nothing(v area) {
 		}, func() {
 			ui.Text("Open a file from the folder on the right.")
 		})
+		if x.looking() {
+			return
+		}
 		ui.Text("A file the agent changes reloads if you haven't changed it too.").Style(small)
 		ui.Column().Style(s.Margin(12, 0), s.Gap(6)).Children(func() {
 			for _, k := range [][2]string{{x.a.Keys.Mod("S"), "Save"}, {x.e.key(editor.FindReplace), "Find and replace"}, {x.e.key(editor.GoToLine), "Go to line"}, {x.e.key(editor.ToggleComment), "Comment the line"}} {
@@ -610,7 +647,7 @@ func (x *session) tabs() {
 					}
 					return s.Attr{}
 				})).OnClick(func() {
-				x.e.git.CloseDiff(x.agent)
+				x.e.git.CloseDiff(x.at)
 				x.opening.Set("")
 				x.show(d)
 			}).OnPointer(func(ev ui.PointerEvent) {
@@ -618,7 +655,7 @@ func (x *session) tabs() {
 					x.close(d)
 				}
 			}).ContextMenu(kit.Menu(func() []kit.MenuItem {
-				return []kit.MenuItem{{Text: "Save", Disabled: !d.dirty.Peek() && !d.gone.Peek(), Run: d.save}, {Text: "Close", Run: func() { x.close(d) }}, {},
+				return []kit.MenuItem{{Text: "Save", Disabled: x.looking() || !d.dirty.Peek() && !d.gone.Peek(), Run: d.save}, {Text: "Close", Run: func() { x.close(d) }}, {},
 					{Text: "Copy the path", Run: func() { x.copy(d.path) }}}
 			}))
 			kit.Tip(tab, code.Short(d.path), "")
@@ -681,12 +718,12 @@ func (x *session) menu() {
 		off := d == nil
 		mods, key := x.a.Keys.Of(keys.CloseWindow)
 		items := []kit.MenuItem{
-			{Text: "Save", Mods: ui.Cmd, Key: ui.KeyS, Disabled: off || !d.dirty.Peek() && !d.gone.Peek() && d.clash.Peek() == nil, Run: x.saveShown},
+			{Text: "Save", Mods: ui.Cmd, Key: ui.KeyS, Disabled: off || x.looking() || !d.dirty.Peek() && !d.gone.Peek() && d.clash.Peek() == nil, Run: x.saveShown},
 			{Text: "Close the file", Mods: mods, Key: key, Disabled: off, Run: func() { x.close(d) }},
 			{},
 		}
 		for _, g := range menu {
-			sub := kit.MenuItem{Text: g.title, Disabled: off}
+			sub := kit.MenuItem{Text: g.title, Disabled: off || x.looking() && g.title == "Edit"}
 			for _, it := range g.items {
 				m, k := code.KeyOf(x.a.Keys, it.cmd)
 				sub.Items = append(sub.Items, kit.MenuItem{Text: it.text, Mods: m, Key: k, Disabled: off || it.cmd == editor.Undo && !d.st.Buffer.CanUndo() || it.cmd == editor.Redo && !d.st.Buffer.CanRedo(), Run: func() { x.run(it.cmd) }})
@@ -710,7 +747,7 @@ func (x *session) panelButton() {
 		b := ui.ButtonBase().Style(kit.Row, s.Justify(s.Center), s.Gap(4), s.MinWidth(32), s.Height(s.Fill), s.NoShrink(true), s.Padding(0, 6), kit.Muted,
 			s.Hover(s.Background(kit.AccentHalf), s.TextColor(s.Palette.Text))).Label(label).OnClick(func() { x.e.hide(!hidden) }).Children(func() {
 			if hidden {
-				ui.DynamicOn(func() int { return x.e.git.Count(x.agent) }, func(n int) {
+				ui.DynamicOn(func() int { return x.e.git.Count(x.at) }, func(n int) {
 					if n > 0 {
 						kit.Count(fmt.Sprint(n), false)
 					}
@@ -778,6 +815,8 @@ func (x *session) status() {
 			})
 			ui.Text(func() string {
 				switch {
+				case x.looking():
+					return "read only"
 				case d.saving.Get():
 					return "saving…"
 				case d.clash.Get() != nil:

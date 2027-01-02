@@ -72,7 +72,9 @@ type Mesh struct {
 	Tabs       map[string]wire.TabState
 	Files      map[string]map[string]string // agent → path → text
 	Git        map[string]control.GitStatus
-	GitDid     []control.GitDoParams // the writes asked for
+	Places     map[string][]vcs.Place     // what there is to look at, by agent
+	Looks      map[string]map[string]Look // and what's there, by agent and look
+	GitDid     []control.GitDoParams      // the writes asked for
 	Canvas     map[string]control.CanvasScene
 	Results    []results.Result
 	Schedules  []schedule.Schedule
@@ -1111,14 +1113,18 @@ func (m *Mesh) connectorText(name string) (a control.ConnectorsAnswer, err error
 	return a, nil
 }
 
-func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileList, error) {
+func (f *Fake) FileList(ctx context.Context, agent, look, dir string) (control.FileList, error) {
 	if err := f.begin(ctx, "FileList"); err != nil {
 		return control.FileList{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	l, seen := control.FileList{Path: dir}, map[string]bool{}
-	for p, text := range f.Files[agent] {
+	files, err := f.files(agent, look)
+	if err != nil {
+		return l, err
+	}
+	for p, text := range files {
 		rest := p
 		if dir != "" {
 			var ok bool
@@ -1152,19 +1158,20 @@ func (f *Fake) FileList(ctx context.Context, agent, dir string) (control.FileLis
 	return l, nil
 }
 
-func (f *Fake) FileNames(ctx context.Context, agent string) (control.FileNames, error) {
+func (f *Fake) FileNames(ctx context.Context, agent, look string) (control.FileNames, error) {
 	if err := f.begin(ctx, "FileNames"); err != nil {
 		return control.FileNames{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return control.FileNames{Files: slices.Sorted(maps.Keys(f.Files[agent]))}, nil
+	files, err := f.files(agent, look)
+	return control.FileNames{Files: slices.Sorted(maps.Keys(files))}, err
 }
 
 // FileSearch searches the fake files as the daemon does a folder's.
-func (f *Fake) FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
+func (f *Fake) FileSearch(ctx context.Context, agent, look string, q control.FileQuery, session string, fresh bool) (control.FileFound, error) {
 	f.mu.Lock()
-	f.searches = append(f.searches, Search{agent, q, session, fresh})
+	f.searches = append(f.searches, Search{agent, look, q, session, fresh})
 	f.mu.Unlock()
 	if q.Short() { // it only ends the one before
 		return control.FileFound{Matches: []control.FileMatch{}}, nil
@@ -1174,7 +1181,10 @@ func (f *Fake) FileSearch(ctx context.Context, agent string, q control.FileQuery
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	files := f.Files[agent]
+	files, err := f.files(agent, look)
+	if err != nil {
+		return control.FileFound{}, err
+	}
 	return projectfs.SearchTexts(slices.Sorted(maps.Keys(files)), func(name string) string { return files[name] }, q), nil
 }
 
@@ -1188,16 +1198,35 @@ func (f *Fake) Searched() []Search {
 // Search is a search that was asked for.
 type Search struct {
 	Agent   string
+	Look    string
 	Query   control.FileQuery
 	Session string
 	Fresh   bool
 }
 
+// files are an agent's, or those of what's looked at in its repo (Looks).
+func (m *Mesh) files(agent, look string) (map[string]string, error) {
+	if look == "" {
+		return m.Files[agent], nil
+	}
+	l, ok := m.Looks[agent][look]
+	if !ok {
+		return nil, fmt.Errorf("there's no branch %s any more", path.Base(look))
+	}
+	return l.Files, nil
+}
+
+// Look is a branch or a worktree to look at, by its look.
+type Look struct {
+	Files  map[string]string
+	Status vcs.Status
+}
+
 // changed is every fake file's mtime, unless FileWrite wrote it since.
 var changed = time.Date(2026, 12, 1, 9, 30, 0, 0, time.UTC)
 
-func (m *Mesh) stat(agent, p string) control.FileStat {
-	text, ok := m.Files[agent][p]
+func stat(files map[string]string, p string) control.FileStat {
+	text, ok := files[p]
 	st := control.FileStat{Path: p, Exists: ok, Size: int64(len(text))}
 	if ok {
 		st.Mtime = changed.Add(time.Duration(len(text)) * time.Second) // another length, another time
@@ -1205,23 +1234,27 @@ func (m *Mesh) stat(agent, p string) control.FileStat {
 	return st
 }
 
-func (f *Fake) FileRead(ctx context.Context, agent, p string) (control.FileContent, error) {
+func (f *Fake) FileRead(ctx context.Context, agent, look, p string) (control.FileContent, error) {
 	if err := f.begin(ctx, "FileRead"); err != nil {
 		return control.FileContent{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	text, ok := f.Files[agent][p]
+	files, err := f.files(agent, look)
+	if err != nil {
+		return control.FileContent{}, err
+	}
+	text, ok := files[p]
 	if !ok {
 		return control.FileContent{}, fmt.Errorf("%s: no such file", p)
 	}
-	return control.FileContent{Stat: f.stat(agent, p), Content: text}, nil
+	return control.FileContent{Stat: stat(files, p), Content: text}, nil
 }
 
 func (f *Fake) FileWrite(ctx context.Context, agent, p, content string, base *control.FileStat) (control.FileWritten, error) {
 	var w control.FileWritten
 	err := f.do(ctx, "FileWrite", agent+" "+p, func(m *Mesh) error {
-		if now := m.stat(agent, p); base != nil && (now.Exists != base.Exists || !now.Mtime.Equal(base.Mtime) || now.Size != base.Size) {
+		if now := stat(m.Files[agent], p); base != nil && (now.Exists != base.Exists || !now.Mtime.Equal(base.Mtime) || now.Size != base.Size) {
 			w = control.FileWritten{FileStat: now, Conflict: true}
 			return nil
 		}
@@ -1229,27 +1262,37 @@ func (f *Fake) FileWrite(ctx context.Context, agent, p, content string, base *co
 			m.Files[agent] = map[string]string{}
 		}
 		m.Files[agent][p] = content
-		w.FileStat = m.stat(agent, p)
+		w.FileStat = stat(m.Files[agent], p)
 		return nil
 	})
 	return w, err
 }
 
-func (f *Fake) FileStat(ctx context.Context, agent, p string) (control.FileStat, error) {
+func (f *Fake) FileStat(ctx context.Context, agent, look, p string) (control.FileStat, error) {
 	if err := f.begin(ctx, "FileStat"); err != nil {
 		return control.FileStat{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.stat(agent, p), nil
+	files, err := f.files(agent, look)
+	return stat(files, p), err
 }
 
-func (f *Fake) GitStatus(ctx context.Context, agent string) (control.GitStatus, error) {
+func (f *Fake) GitStatus(ctx context.Context, agent string, p control.GitStatusParams) (control.GitStatus, error) {
 	if err := f.begin(ctx, "GitStatus"); err != nil {
 		return control.GitStatus{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if p.Places {
+		return control.GitStatus{Places: slices.Clone(f.Places[agent])}, nil
+	}
+	if p.Look != "" {
+		if _, err := f.files(agent, p.Look); err != nil {
+			return control.GitStatus{}, err
+		}
+		return control.GitStatus{Status: f.Looks[agent][p.Look].Status}, nil
+	}
 	return f.git(agent), nil
 }
 
@@ -1263,18 +1306,22 @@ func (m *Mesh) git(agent string) control.GitStatus {
 	return g
 }
 
-func (f *Fake) GitDiff(ctx context.Context, agent, p, orig string, staged bool) (control.GitDiff, error) {
+func (f *Fake) GitDiff(ctx context.Context, agent string, p control.GitDiffParams) (control.GitDiff, error) {
 	if err := f.begin(ctx, "GitDiff"); err != nil {
 		return control.GitDiff{}, err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	now := f.Files[agent][p]
-	return control.GitDiff{Path: p, Original: strings.Replace(now, "\n", "\n// before\n", 1), Modified: now}, nil
+	files, err := f.files(agent, p.Look)
+	now := files[p.Path]
+	return control.GitDiff{Path: p.Path, Original: strings.Replace(now, "\n", "\n// before\n", 1), Modified: now}, err
 }
 
 func (f *Fake) GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error) {
 	var g control.GitStatus
+	if p.Look != "" {
+		return g, errors.New("that's only to look at")
+	}
 	err := f.do(ctx, "GitDo", strings.TrimSpace(agent+" "+p.Op+" "+strings.Join(p.Paths, " ")+p.Branch+p.Message), func(m *Mesh) error {
 		m.GitDid = append(m.GitDid, p)
 		if g = m.git(agent); !g.Writable {

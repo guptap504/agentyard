@@ -34,6 +34,9 @@ type FileParams struct {
 	Host  string `json:"host,omitempty"`
 	Agent string `json:"agent"`
 	Path  string `json:"path"`
+	// Look is what's read in the folder's place: another branch or worktree
+	// of its repo (vcs.Look). Nothing is written there.
+	Look string `json:"look,omitempty"`
 }
 
 // FileWriteParams replaces a file's content. With Base, the file must

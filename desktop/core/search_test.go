@@ -13,10 +13,10 @@ import (
 // is asked for a text too short to search for, unless there's one to end.
 func TestFileSearchEndsTheOneBefore(t *testing.T) {
 	r := start(t)
-	if got, err := r.FileSearch("web", control.FileQuery{Text: "l"}, true); err != nil || got.Matches == nil || len(got.Matches) != 0 || len(r.daemon.Searched()) != 0 {
+	if got, err := r.FileSearch("web", "", control.FileQuery{Text: "l"}, true); err != nil || got.Matches == nil || len(got.Matches) != 0 || len(r.daemon.Searched()) != 0 {
 		t.Fatalf("a letter: %+v, %v, asked %v", got, err, r.daemon.Searched())
 	}
-	got, err := r.FileSearch("web", control.FileQuery{Text: "login"}, true)
+	got, err := r.FileSearch("web", "", control.FileQuery{Text: "login"}, true)
 	if err != nil || len(got.Matches) != 2 {
 		t.Fatalf("%+v, %v", got, err)
 	}
@@ -24,13 +24,13 @@ func TestFileSearchEndsTheOneBefore(t *testing.T) {
 	defer release()
 	first := make(chan error, 1)
 	go func() {
-		_, err := r.FileSearch("web", control.FileQuery{Text: "login"}, false)
+		_, err := r.FileSearch("web", "", control.FileQuery{Text: "login"}, false)
 		first <- err
 	}()
 	wait(t, "the search", func() bool { return len(r.daemon.Searched()) == 2 })
 	second := make(chan error, 1)
 	go func() {
-		_, err := r.FileSearch("web", control.FileQuery{Text: "logins"}, false)
+		_, err := r.FileSearch("web", "", control.FileQuery{Text: "logins"}, false)
 		second <- err
 	}()
 	if err := <-first; !errors.Is(err, context.Canceled) {
@@ -40,7 +40,7 @@ func TestFileSearchEndsTheOneBefore(t *testing.T) {
 	// Nothing to find now: the one under way is ended, here and there.
 	third := make(chan error, 1)
 	go func() {
-		_, err := r.FileSearch("web", control.FileQuery{}, false)
+		_, err := r.FileSearch("web", "", control.FileQuery{}, false)
 		third <- err
 	}()
 	if err := <-second; !errors.Is(err, context.Canceled) {
@@ -62,12 +62,12 @@ func TestFileSearchEndsTheOneBefore(t *testing.T) {
 		t.Errorf("fresh: %+v", s)
 	}
 	// With none under way, nothing more is asked.
-	if _, err := r.FileSearch("web", control.FileQuery{}, false); err != nil || len(r.daemon.Searched()) != 4 {
+	if _, err := r.FileSearch("web", "", control.FileQuery{}, false); err != nil || len(r.daemon.Searched()) != 4 {
 		t.Errorf("%v, asked %d", err, len(r.daemon.Searched()))
 	}
 	// Another app's searches are another session's.
 	other := start(t)
-	if _, err := other.FileSearch("web", control.FileQuery{Text: "login"}, true); err != nil {
+	if _, err := other.FileSearch("web", "", control.FileQuery{Text: "login"}, true); err != nil {
 		t.Error(err)
 	}
 	if o := other.daemon.Searched(); len(o) != 1 || o[0].Session == s[0].Session {
@@ -76,7 +76,7 @@ func TestFileSearchEndsTheOneBefore(t *testing.T) {
 	// As the app closes, a search under way is let go of.
 	last := make(chan error, 1)
 	go func() {
-		_, err := r.FileSearch("web", control.FileQuery{Text: "login"}, false)
+		_, err := r.FileSearch("web", "", control.FileQuery{Text: "login"}, false)
 		last <- err
 	}()
 	wait(t, "the search", func() bool { return len(r.daemon.Searched()) == 5 })

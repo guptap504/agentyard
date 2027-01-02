@@ -39,16 +39,33 @@ func (d *Daemon) gitRemote(ctx context.Context, host, method string, params, res
 	return err
 }
 
-// repoOf is a local project's folder's repo.
-func (d *Daemon) repoOf(agent string) (*vcs.Repo, error) {
-	s, err := d.specOf(agent)
+// errLookOnly is why nothing is written in another branch or worktree.
+var errLookOnly = errors.New("that's only to look at: changes are made in the project's folder alone")
+
+// tree is a local project's folder, or what's looked at in its place.
+func (d *Daemon) tree(ctx context.Context, agent, look string) (vcs.Tree, error) {
+	folder, err := d.projectFolder(agent)
 	if err != nil {
 		return nil, err
 	}
-	if s.Kind != spec.KindProject || s.Path == "" || s.Host != "" {
-		return nil, fmt.Errorf("%s has no project folder (it's an %s)", agent, s.Kind)
+	return vcs.Look(ctx, folder, look, d.mountOf(agent))
+}
+
+// mountOf is where agent's sandbox has its folder, "" if it has no sandbox.
+func (d *Daemon) mountOf(agent string) string {
+	if s, err := d.specOf(agent); err == nil && s.Isolation != spec.IsolationNone {
+		return s.Workdir()
 	}
-	return vcs.Open(s.Path)
+	return ""
+}
+
+// repoOf is a local project's folder's repo.
+func (d *Daemon) repoOf(agent string) (*vcs.Repo, error) {
+	folder, err := d.projectFolder(agent)
+	if err != nil {
+		return nil, err
+	}
+	return vcs.Open(folder)
 }
 
 // gitWritable says whether the pane may write to agent's repo now: the
@@ -68,27 +85,43 @@ func (d *Daemon) gitWritable(ctx context.Context, agent string) (bool, string) {
 	return false, fmt.Sprintf("%s is %s, and may be using git: changes here wait until it's idle", agent, l.State)
 }
 
-func (d *Daemon) GitStatus(ctx context.Context, p control.GitParams) (control.GitStatus, error) {
-	host, name, err := d.gitHost(p)
+func (d *Daemon) GitStatus(ctx context.Context, p control.GitStatusParams) (control.GitStatus, error) {
+	host, name, err := d.gitHost(p.GitParams)
 	if err != nil {
 		return control.GitStatus{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.GitStatus
-		err := d.gitRemote(ctx, host, control.MethodGitStatus, control.GitParams{Agent: name}, &r)
+		err := d.gitRemote(ctx, host, control.MethodGitStatus, p, &r)
 		return r, err
 	}
-	r, err := d.repoOf(name)
+	if p.Places {
+		return d.places(ctx, name)
+	}
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.GitStatus{}, err
 	}
-	st, err := r.Status(ctx)
+	st, err := t.Status(ctx)
 	if err != nil {
 		return control.GitStatus{}, err
 	}
 	out := control.GitStatus{Status: st}
-	out.Writable, out.Why = d.gitWritable(ctx, name)
+	if p.Look == "" {
+		out.Writable, out.Why = d.gitWritable(ctx, name)
+	}
 	return out, nil
+}
+
+// places is what there is to look at in name's repo.
+func (d *Daemon) places(ctx context.Context, name string) (out control.GitStatus, err error) {
+	r, err := d.repoOf(name)
+	if err != nil {
+		return out, err
+	}
+	out.Places, out.MorePlaces, err = r.Places(ctx, d.mountOf(name))
+	return out, err
 }
 
 func (d *Daemon) GitDiff(ctx context.Context, p control.GitDiffParams) (control.GitDiff, error) {
@@ -96,21 +129,23 @@ func (d *Daemon) GitDiff(ctx context.Context, p control.GitDiffParams) (control.
 	if err != nil {
 		return control.GitDiff{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.GitDiff
-		q := p
-		q.GitParams = control.GitParams{Agent: name}
-		err := d.gitRemote(ctx, host, control.MethodGitDiff, q, &r)
+		err := d.gitRemote(ctx, host, control.MethodGitDiff, p, &r)
 		return r, err
 	}
-	r, err := d.repoOf(name)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.GitDiff{}, err
 	}
-	return r.Diff(ctx, p.Path, p.Orig, p.Staged)
+	return t.Change(ctx, p.Path, p.Orig, p.Staged, p.Since)
 }
 
 func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitStatus, error) {
+	if p.Look != "" {
+		return control.GitStatus{}, errLookOnly
+	}
 	host, name, err := d.gitHost(p.GitParams)
 	if err != nil {
 		return control.GitStatus{}, err
@@ -170,7 +205,7 @@ func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitS
 		return control.GitStatus{}, err
 	}
 	d.log.Info("git: the user ran "+p.Op+" in "+name, detail...)
-	return d.GitStatus(ctx, control.GitParams{Agent: name})
+	return d.GitStatus(ctx, control.GitStatusParams{Agent: name})
 }
 
 // gitFromLink is the dialing host's app at one of our projects' repos.
@@ -178,6 +213,7 @@ func (d *Daemon) GitDo(ctx context.Context, p control.GitDoParams) (control.GitS
 func (d *Daemon) gitFromLink(ctx context.Context, host, method string, raw json.RawMessage) (any, error) {
 	var p control.GitDoParams // GitParams, a diff's (Path, Orig), or a write
 	var diff control.GitDiffParams
+	var status control.GitStatusParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
@@ -186,7 +222,10 @@ func (d *Daemon) gitFromLink(ctx context.Context, host, method string, raw json.
 	}
 	switch method {
 	case control.MethodGitStatus:
-		return d.GitStatus(ctx, p.GitParams)
+		if err := json.Unmarshal(raw, &status); err != nil {
+			return nil, err
+		}
+		return d.GitStatus(ctx, status)
 	case control.MethodGitDiff:
 		if err := json.Unmarshal(raw, &diff); err != nil {
 			return nil, err

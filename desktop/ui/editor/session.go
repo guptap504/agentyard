@@ -19,11 +19,13 @@ import (
 	"github.com/guptap504/agentyard/internal/vcs"
 )
 
-// session is an agent's open files and folders.
+// session is an agent's open files and folders: its project's, or those of
+// what's looked at in its place, which nothing is written to.
 type session struct {
 	e     *Editor
 	a     *app.App
 	agent string
+	at    app.Place
 
 	docs    *ui.Signal[[]*doc]
 	active  *ui.Signal[int]
@@ -99,8 +101,11 @@ type clash struct {
 	merge  *editor.DiffState // theirs beside the file's own buffer
 }
 
-func newSession(e *Editor, agent string) *session {
-	return &session{e: e, a: e.a, agent: agent, docs: ui.NewSignalFunc[[]*doc](nil, nil), active: ui.NewSignal(0), opening: ui.NewSignal(""),
+// looking says that it isn't the project's folder.
+func (x *session) looking() bool { return x.at.Look != "" }
+
+func newSession(e *Editor, at app.Place) *session {
+	return &session{e: e, a: e.a, agent: at.Agent, at: at, docs: ui.NewSignalFunc[[]*doc](nil, nil), active: ui.NewSignal(0), opening: ui.NewSignal(""),
 		refused: ui.NewSignal(refusal{}), dirs: ui.NewSignalFunc(map[string]dir{}, nil), open: ui.NewSet[string](), chosen: ui.NewSignal(""), side: ui.NewSignal(0),
 		roomy: ui.NewSignal(true), wanted: ui.NewSignal(0)}
 }
@@ -138,7 +143,7 @@ func (x *session) current() *doc {
 
 // shown is the file on screen: none under a diff.
 func (x *session) shown() *doc {
-	if x.e.git.Diff(x.agent) != "" {
+	if x.e.git.Diff(x.at) != "" {
 		return nil
 	}
 	return x.current()
@@ -150,7 +155,7 @@ func (x *session) focus() {
 	d := x.peekShown()
 	switch {
 	case d == nil:
-		if x.treeFocus != nil && ui.Untrack(func() bool { return x.e.git.Diff(x.agent) == "" }) {
+		if x.treeFocus != nil && ui.Untrack(func() bool { return x.e.git.Diff(x.at) == "" }) {
 			x.treeFocus()
 		}
 	case d.clash.Peek() != nil:
@@ -167,12 +172,12 @@ func (x *session) focus() {
 // do is an app shortcut while the editor is on screen.
 func (x *session) do(act keys.Action) bool {
 	d := x.peekShown()
-	diff := ui.Untrack(func() string { return x.e.git.Diff(x.agent) })
+	diff := ui.Untrack(func() string { return x.e.git.Diff(x.at) })
 	switch act {
 	case keys.Find:
 		switch {
 		case diff != "":
-			x.e.git.Find(x.agent)
+			x.e.git.Find(x.at)
 		case d != nil:
 			x.run(editor.FindReplace)
 		default:
@@ -182,7 +187,7 @@ func (x *session) do(act keys.Action) bool {
 	case keys.CloseWindow:
 		switch {
 		case diff != "":
-			x.e.git.CloseDiff(x.agent)
+			x.e.git.CloseDiff(x.at)
 		case d != nil:
 			x.close(d)
 		case x.refused.Peek().path != "":
@@ -202,6 +207,9 @@ func (x *session) run(cmd editor.Command) {
 		return
 	}
 	d.preview.Set(false)
+	if x.looking() && cmd == editor.FindReplace {
+		cmd = editor.Find
+	}
 	opens := cmd == editor.Find || cmd == editor.FindReplace || cmd == editor.GoToLine // a bar, which takes the keyboard
 	x.later(func() {
 		if !opens {
@@ -261,7 +269,7 @@ func (x *session) relist() {
 			if p != "" && out[path.Dir(p)].err != "" { // its folder is gone
 				continue
 			}
-			l, err := x.a.Core.FileList(x.agent, p)
+			l, err := x.a.Core.FileList(x.agent, x.at.Look, p)
 			d := dir{list: l}
 			if err != nil {
 				d.err = code.Text(err.Error())
@@ -311,7 +319,7 @@ func (x *session) keep(got map[string]dir) {
 
 // list lists a folder just unfolded.
 func (x *session) list(p string) {
-	app.Go(x.a, func() (control.FileList, error) { return x.a.Core.FileList(x.agent, p) }, func(l control.FileList, err error) {
+	app.Go(x.a, func() (control.FileList, error) { return x.a.Core.FileList(x.agent, x.at.Look, p) }, func(l control.FileList, err error) {
 		d := dir{list: l}
 		if err != nil {
 			d.err = code.Text(err.Error())
@@ -325,7 +333,7 @@ func (x *session) list(p string) {
 func (x *session) changed() {
 	x.check()
 	x.relist()
-	x.e.git.Changed(x.agent)
+	x.e.git.Changed(x.at)
 }
 
 // ---- files
@@ -351,7 +359,7 @@ func (x *session) openFile(p string) {
 	if x.line.path != p {
 		x.line = fileLine{}
 	}
-	x.e.git.CloseDiff(x.agent)
+	x.e.git.CloseDiff(x.at)
 	x.chosen.Set(p)
 	if d := x.find(p); d != nil {
 		x.opening.Set("")
@@ -362,7 +370,7 @@ func (x *session) openFile(p string) {
 		return
 	}
 	x.opening.Set(p)
-	app.Go(x.a, func() (control.FileContent, error) { return x.a.Core.FileRead(x.agent, p) }, func(f control.FileContent, err error) {
+	app.Go(x.a, func() (control.FileContent, error) { return x.a.Core.FileRead(x.agent, x.at.Look, p) }, func(f control.FileContent, err error) {
 		if x.opening.Peek() != p { // another was asked for since
 			return
 		}
@@ -421,7 +429,7 @@ func (x *session) newDoc(p string, f control.FileContent) *doc {
 	d := &doc{x: x, path: p, lang: lang, disk: f.Content, base: f.Stat, dirty: ui.NewSignal(false), edits: ui.NewSignal(0), saving: ui.NewSignal(false),
 		gone: ui.NewSignal(false), problem: ui.NewSignal(""), clash: ui.NewSignal[*clash](nil), hidden: ui.NewSignal(0), noGit: ui.NewSignal(""), preview: ui.NewSignal(false),
 		copy: x.a.Recovery.Draft()}
-	d.st = code.Look(&editor.State{Buffer: b, SoftWrap: x.e.wrap.Peek(), Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input},
+	d.st = code.Look(&editor.State{Buffer: b, ReadOnly: x.looking(), SoftWrap: x.e.wrap.Peek(), Bindings: x.e.bindings, ChangeColumn: true, Label: code.Name(p), OnInput: d.input},
 		x.a.Dark.Peek())
 	d.st.Font = code.FontAt(x.a.TermSize.Peek())
 	// It indents as the file's own lines do, which the status bar says.
@@ -467,21 +475,33 @@ func (d *doc) follow() {
 // look shows git's version again, as marks of changes in the gutter.
 func (d *doc) look() {
 	var st control.GitStatus
-	if !ui.Untrack(func() (ok bool) { st, ok = d.x.e.git.Status(d.x.agent); return ok }) {
+	if !ui.Untrack(func() (ok bool) { st, ok = d.x.e.git.Status(d.x.at); return ok }) {
 		return
 	}
 	d.looks++
 	n := d.looks
-	i := slices.IndexFunc(st.Files, func(f vcs.File) bool { return f.Path == d.path })
+	in, more := st.Files, st.Truncated
+	p := control.GitDiffParams{Path: d.path}
+	p.Look = d.x.at.Look
+	if strings.HasPrefix(p.Look, "refs/") { // a branch's: what it changed
+		in, more, p.Since = st.Since, st.SinceMore || st.NoBase != "", true
+	}
+	i := slices.IndexFunc(in, func(f vcs.File) bool { return f.Path == d.path })
+	if i >= 0 {
+		p.Orig = in[i].Orig
+		if !p.Since {
+			p.Orig = ""
+		}
+	}
 	switch {
-	case !st.Repo, i < 0 && st.Truncated, i >= 0 && (st.Files[i].Work == "?" || st.Files[i].Index == "A" && st.Files[i].Work == " "):
+	case !st.Repo, i < 0 && more, i >= 0 && (in[i].Work == "?" || in[i].Index == "A" && in[i].Work == " "):
 		d.noGit.Set("")
 		d.against("", false)
 	case i < 0: // as git has it
 		d.noGit.Set("")
 		d.against(d.disk, true)
 	default:
-		app.Go(d.x.a, func() (control.GitDiff, error) { return d.x.a.Core.GitDiff(d.x.agent, d.path, "", false) }, func(g control.GitDiff, err error) {
+		app.Go(d.x.a, func() (control.GitDiff, error) { return d.x.a.Core.GitDiff(d.x.agent, p) }, func(g control.GitDiff, err error) {
 			if n != d.looks {
 				return
 			}
@@ -638,6 +658,9 @@ func (x *session) saveShown() {
 
 // save writes the file, unless it changed on disk since it was read.
 func (d *doc) save() {
+	if d.x.looking() {
+		return
+	}
 	c := d.clash.Peek()
 	if d.saving.Peek() {
 		d.again = true
@@ -675,7 +698,7 @@ func (d *doc) write(at editor.Snapshot, base control.FileStat, gone bool) {
 			return x.a.Core.FileWrite(x.agent, d.path, text, &base)
 		}
 		// It isn't there to compare with: unless it's back by now.
-		if now, err := x.a.Core.FileStat(x.agent, d.path); err != nil || now.Exists {
+		if now, err := x.a.Core.FileStat(x.agent, x.at.Look, d.path); err != nil || now.Exists {
 			return control.FileWritten{FileStat: now, Conflict: err == nil}, err
 		}
 		return x.a.Core.FileWrite(x.agent, d.path, text, &control.FileStat{}) // still not there
@@ -692,7 +715,7 @@ func (d *doc) write(at editor.Snapshot, base control.FileStat, gone bool) {
 		default:
 			x.a.CloseToast("save:" + x.agent + ":" + d.path)
 			d.saved(at, text, w.FileStat)
-			x.e.git.Refresh(x.agent)
+			x.e.git.Refresh(x.at)
 			if d.again {
 				d.save()
 			}
@@ -779,13 +802,13 @@ func (x *session) check() {
 		var out []found
 		for _, q := range asks {
 			f := q.found
-			st, err := x.a.Core.FileStat(x.agent, f.d.path)
+			st, err := x.a.Core.FileStat(x.agent, x.at.Look, f.d.path)
 			if err != nil {
 				continue // the daemon or the link is away: the next change tries again
 			}
 			f.stat = st
-			if st.Exists && (!q.known.Exists || st.Size != q.known.Size || !st.Mtime.Equal(q.known.Mtime)) {
-				got, err := x.a.Core.FileRead(x.agent, f.d.path)
+			if st.Exists && (!q.known.Exists || st.Size != q.known.Size || st.ID != q.known.ID || !st.Mtime.Equal(q.known.Mtime)) {
+				got, err := x.a.Core.FileRead(x.agent, x.at.Look, f.d.path)
 				if err != nil {
 					f.problem = code.Text(err.Error())
 				} else {

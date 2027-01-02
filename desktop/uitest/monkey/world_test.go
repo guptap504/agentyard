@@ -154,6 +154,9 @@ var meshes = map[string]func() *coretest.Mesh{
 				g.Files = append(g.Files, vcs.File{Path: name, Index: " ", Work: "M"})
 				g.Branches = append(g.Branches, h(i))
 				m.Git["web"] = g
+				at := "refs/heads/" + name
+				m.Places["web"] = append([]vcs.Place{{Look: at, Name: name}, {Look: "worktree/" + name, Name: name, Path: "/" + name, Branch: h(i + 1), Why: h(i + 2)}}, m.Places["web"]...)
+				m.Looks["web"][at] = coretest.Look{Files: map[string]string{name: h(i + 1)}, Status: vcs.Status{Repo: true, Branch: name, Base: h(i + 3), Since: []vcs.File{{Path: name, Index: "R", Work: " ", Orig: h(i + 4)}}}}
 			}
 		}
 		m.Snap.Warnings = []string{h(3), h(4), h(9)}
@@ -477,6 +480,11 @@ func change(m *coretest.Mesh, r *rand.Rand) {
 		}
 	case 19:
 		delete(m.Files["web"], "README.md")
+		for at := range m.Looks["web"] { // or a branch
+			if r.IntN(4) == 0 {
+				delete(m.Looks["web"], at)
+			}
+		}
 	case 20:
 		g := m.Git["web"]
 		g.Branch, g.Ahead, g.Behind, g.Repo = text(), r.IntN(3), r.IntN(3), r.IntN(5) > 0

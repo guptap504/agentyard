@@ -28,23 +28,24 @@ import (
 )
 
 // Side is the git changes pane (changes.New): features don't import each
-// other. What reads something follows it.
+// other. Each is of a place: the project's folder, or what's looked at. What
+// reads something follows it.
 type Side interface {
 	// Panel is what's beside the files; open opens a file here.
-	Panel(agent string, open func(path string))
+	Panel(at app.Place, open func(path string))
 	// View is the diff over the files, of the file Diff names ("" none).
-	View(agent string, open func(path string))
-	Diff(agent string) string
-	CloseDiff(agent string)
-	Find(agent string)
+	View(at app.Place, open func(path string))
+	Diff(at app.Place) string
+	CloseDiff(at app.Place)
+	Find(at app.Place)
 	// Status is the repo, once it was read; Count how many files changed.
-	Status(agent string) (st control.GitStatus, ok bool)
-	Count(agent string) int
+	Status(at app.Place) (st control.GitStatus, ok bool)
+	Count(at app.Place) int
 	// Refresh reads it again; Changed does as something changed on disk.
-	Refresh(agent string)
-	Changed(agent string)
+	Refresh(at app.Place)
+	Changed(at app.Place)
 	// Forget drops what's kept, as the editor closes.
-	Forget(agent string)
+	Forget(at app.Place)
 }
 
 // Editor is the feature's state.
@@ -52,6 +53,7 @@ type Editor struct {
 	a        *app.App
 	git      Side
 	sessions map[string]*session
+	looks    map[string]*session // of what's looked at, while it is (look.go)
 	wrap     *ui.Signal[bool]
 	minimap  *ui.Signal[bool]    // the file drawn small beside its text
 	width    *ui.Signal[float32] // the panel's, with the files and the git changes
@@ -62,7 +64,7 @@ type Editor struct {
 
 // New is the feature.
 func New(a *app.App, git Side) app.Feature {
-	e := &Editor{a: a, git: git, sessions: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
+	e := &Editor{a: a, git: git, sessions: map[string]*session{}, looks: map[string]*session{}, wrap: ui.NewSignal(core.Pref(a.Core, "editor-wrap", false)),
 		minimap: ui.NewSignal(core.Pref(a.Core, "editor-minimap", false)),
 		width:   ui.NewSignal(core.Pref(a.Core, "editor-side", float32(sideWidth))), hidden: ui.NewSignal(core.Pref(a.Core, "editor-side-hidden", false)), bindings: code.Bindings(a.Keys),
 		left: ui.NewSignalFunc[[]*lost](nil, nil)}
@@ -78,7 +80,7 @@ func New(a *app.App, git Side) app.Feature {
 		Name: "editor",
 		Panes: map[app.Pane]app.PaneOf{app.Editor: {
 			Title: "Editor", Words: "files code edit git diff changes commit", Icon: icon.FileCode,
-			View:     func(agent string) { e.session(agent).view() },
+			View:     e.view,
 			Focus:    func(agent string) { e.session(agent).focus() },
 			Do:       func(agent string, act keys.Action) bool { return e.session(agent).do(act) },
 			MayClose: e.mayClose,
@@ -90,14 +92,37 @@ func New(a *app.App, git Side) app.Feature {
 		Quit:     e.quit,
 
 		SidebarFoot: e.foot,
-		Overlay:     e.recovered,
+		Overlay: func() {
+			e.recovered()
+			e.pickLook()
+		},
 	}
 }
 
+// session is what's on screen of an agent: its folder, or what's looked at.
 func (e *Editor) session(agent string) *session {
+	at, x := e.a.PeekPlace(agent), e.looks[agent]
+	if x != nil && x.at != at {
+		delete(e.looks, agent)
+		e.git.Forget(x.at)
+		x = nil
+	}
+	if at.Look == "" {
+		return e.folder(agent)
+	}
+	if x == nil {
+		x = newSession(e, at)
+		x.side = ui.NewSignal(e.folder(agent).side.Peek()) // the files, or the changes, as it was
+		e.looks[agent] = x
+	}
+	return x
+}
+
+// folder is an agent's project's, with what the user changed there.
+func (e *Editor) folder(agent string) *session {
 	x := e.sessions[agent]
 	if x == nil {
-		x = newSession(e, agent)
+		x = newSession(e, app.Place{Agent: agent})
 		e.sessions[agent] = x
 	}
 	return x
@@ -141,7 +166,12 @@ func (e *Editor) forget(agent string) {
 		}
 	}
 	delete(e.sessions, agent)
-	e.git.Forget(agent)
+	e.git.Forget(app.Place{Agent: agent})
+	e.a.LookAt(app.Place{Agent: agent})
+	if x := e.looks[agent]; x != nil {
+		delete(e.looks, agent)
+		e.git.Forget(x.at)
+	}
 	e.a.SetUnsaved(agent, 0)
 }
 
@@ -152,7 +182,7 @@ func (e *Editor) mayClose(agent string, shut func()) {
 		shut()
 		e.forget(agent)
 	}
-	names := e.session(agent).unsaved()
+	names := e.folder(agent).unsaved()
 	if len(names) == 0 {
 		done()
 		return
@@ -173,10 +203,12 @@ func (e *Editor) mayClose(agent string, shut func()) {
 func (e *Editor) setWrap(on bool) {
 	e.wrap.Set(on)
 	core.SetPref(e.a.Core, "editor-wrap", on)
-	for _, x := range e.sessions {
-		for _, d := range x.docs.Peek() {
-			d.st.SoftWrap = on
-			d.st.Refresh()
+	for _, all := range []map[string]*session{e.sessions, e.looks} {
+		for _, x := range all {
+			for _, d := range x.docs.Peek() {
+				d.st.SoftWrap = on
+				d.st.Refresh()
+			}
 		}
 	}
 }
@@ -225,6 +257,10 @@ func (e *Editor) commands() []app.Command {
 	}
 	add("files", "Show the project's files", "tree folder", icon.Files, func() { x.showSide(0) })
 	add("changes", "Show the git changes", "commit stage branch", icon.GitBranch, func() { x.showSide(1) })
+	add("look", "Look at another branch or worktree", "git switch files read only", icon.GitBranch, func() { e.a.Branches.Set(true) })
+	if x.looking() {
+		add("back", "Back to the project's folder", "git look branch worktree stop", icon.Undo2, func() { e.back(v.Agent) })
+	}
 	side := "Hide the files and changes"
 	if e.hidden.Peek() {
 		side = "Show the files and changes"

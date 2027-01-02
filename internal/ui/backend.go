@@ -102,27 +102,30 @@ type Backend interface {
 	// by a path relative to its folder, with forward slashes. The daemon
 	// keeps every path inside the folder, and the agent needn't run. A
 	// write with base (the file's stat when it was read) is refused, with
-	// Conflict, if the file changed on disk since.
-	FileList(ctx context.Context, agent, path string) (control.FileList, error)
-	FileRead(ctx context.Context, agent, path string) (control.FileContent, error)
+	// Conflict, if the file changed on disk since. What's read with look is
+	// another branch or worktree of the project's repo, in its folder's
+	// place ("" the folder itself; vcs.Look): to look at, at any time.
+	FileList(ctx context.Context, agent, look, path string) (control.FileList, error)
+	FileRead(ctx context.Context, agent, look, path string) (control.FileContent, error)
 	FileWrite(ctx context.Context, agent, path, content string, base *control.FileStat) (control.FileWritten, error)
-	FileStat(ctx context.Context, agent, path string) (control.FileStat, error)
+	FileStat(ctx context.Context, agent, look, path string) (control.FileStat, error)
 	// FileNames is every file of a project, less what git ignores, to go
 	// to one by its name.
-	FileNames(ctx context.Context, agent string) (control.FileNames, error)
+	FileNames(ctx context.Context, agent, look string) (control.FileNames, error)
 	// FileSearch finds a text in those files, on the project's machine:
 	// the first lines that have it, in the files' order. session is the
 	// asker's own name for its searches: each ends the one before it, and
 	// one with a query too short to search for only does that. fresh has
 	// the files listed anew, not as they were seconds ago.
-	FileSearch(ctx context.Context, agent string, q control.FileQuery, session string, fresh bool) (control.FileFound, error)
+	FileSearch(ctx context.Context, agent, look string, q control.FileQuery, session string, fresh bool) (control.FileFound, error)
 	// GitStatus, GitDiff and GitDo are the git pane's: a project's repo,
 	// through the daemon (git on the machine its folder is on, over the
 	// link for another), never git in its sandbox. GitDo is one write
 	// (control.GitStage and the rest), refused while the agent isn't idle;
-	// it returns the repo after it.
-	GitStatus(ctx context.Context, agent string) (control.GitStatus, error)
-	GitDiff(ctx context.Context, agent, path, orig string, staged bool) (control.GitDiff, error)
+	// it returns the repo after it. A status with Places is what there is to
+	// look at.
+	GitStatus(ctx context.Context, agent string, p control.GitStatusParams) (control.GitStatus, error)
+	GitDiff(ctx context.Context, agent string, p control.GitDiffParams) (control.GitDiff, error)
 	GitDo(ctx context.Context, agent string, p control.GitDoParams) (control.GitStatus, error)
 	// Keys says you typed in an agent's own window; ended: the last key
 	// sent or cleared its input (Enter, Ctrl-C). It's how agentyard knows

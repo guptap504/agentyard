@@ -420,24 +420,97 @@ func (f *FS) Search(ctx context.Context, names []string, q Query) (Found, error)
 }
 
 func (f *FS) search(ctx context.Context, names []string, q Query, limit time.Duration) (Found, error) {
-	out := Found{Matches: []Match{}, Of: len(names)}
+	root, err := f.openRoot()
+	if err != nil {
+		return Found{Matches: []Match{}, Of: len(names)}, err
+	}
+	defer root.Close()
+	at, err := filepath.Rel(f.top, f.root)
+	if err != nil {
+		return Found{Matches: []Match{}, Of: len(names)}, err
+	}
+	s := &search{units: len(names)}
+	s.look = func(_ context.Context, i int, r *room) []Match { return s.file(root, at, names[i], r) }
+	return s.run(ctx, len(names), q, limit)
+}
+
+// Blobs are texts to search that come many at a time: a branch's files, which
+// git reads. Each is named, as Search's files are.
+type Blobs struct {
+	Names []string
+	Sizes []int64 // below 0: it can't be read
+	// Read is those from a to b, in their order; nil for one that can't be.
+	Read func(ctx context.Context, a, b int) ([][]byte, error)
+}
+
+// readAtOnce is how much is asked of Blobs.Read at a time, unless one alone
+// is larger.
+const readAtOnce = 8 << 20
+
+// Search is FS.Search over blobs. What can't be read makes the answer Part.
+func (b Blobs) Search(ctx context.Context, q Query) (Found, error) {
+	type span struct{ a, b int }
+	var spans []span
+	var some int64 // in the last span
+	missing := false
+	for i, n := range b.Sizes {
+		missing = missing || n < 0
+		if n > MaxEncoded {
+			n = 0 // it isn't read
+		}
+		if len(spans) == 0 || some+n > readAtOnce || i-spans[len(spans)-1].a >= 20_000 {
+			spans, some = append(spans, span{i, i}), 0
+		}
+		spans[len(spans)-1].b, some = i+1, some+max(n, 0)
+	}
+	s := &search{units: len(spans)}
+	s.look = func(ctx context.Context, i int, r *room) (out []Match) {
+		var at []int
+		for k := spans[i].a; k < spans[i].b; k++ {
+			if b.Sizes[k] > MaxEncoded {
+				s.large.Add(1)
+			} else if b.Sizes[k] >= 0 {
+				at = append(at, k)
+			}
+		}
+		if len(at) == 0 {
+			return nil
+		}
+		texts, err := b.Read(ctx, at[0], at[len(at)-1]+1)
+		if err != nil {
+			s.failed.Store(true)
+			return nil
+		}
+		for _, k := range at {
+			if s.stop.Load() || len(out) > MaxMatches {
+				break
+			}
+			if text := texts[k-at[0]]; text != nil {
+				out = append(out, s.m.scan(b.Names[k], text, &r.low, MaxMatches+1, &s.stop)...)
+				s.done.Add(1)
+			}
+		}
+		return out
+	}
+	f, err := s.run(ctx, len(b.Names), q, SearchTime)
+	f.Part = (f.Part || missing || s.failed.Load()) && !f.More
+	return f, err
+}
+
+func (s *search) run(ctx context.Context, files int, q Query, limit time.Duration) (Found, error) {
+	out := Found{Matches: []Match{}, Of: files}
 	m, bad := q.compile()
 	if m == nil || ctx.Err() != nil {
 		out.Bad = bad
 		return out, ctx.Err()
 	}
-	root, err := f.openRoot()
-	if err != nil {
-		return out, err
-	}
-	defer root.Close()
 	timed, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	s := &search{m: m, root: root, names: names, cut: len(names)}
+	s.m, s.cut = m, s.units
 	defer context.AfterFunc(timed, func() { s.stop.Store(true) })()
 	var wg sync.WaitGroup
-	for range max(1, min(8, runtime.GOMAXPROCS(0), len(names))) {
-		wg.Go(s.work)
+	for range max(1, min(8, runtime.GOMAXPROCS(0), s.units)) {
+		wg.Go(func() { s.work(timed) })
 	}
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
@@ -456,44 +529,49 @@ func (f *FS) search(ctx context.Context, names []string, q Query, limit time.Dur
 		out.Matches, out.More = out.Matches[:MaxMatches], true
 	}
 	out.Files, out.Large = int(s.done.Load()), int(s.large.Load())
-	out.Part = s.cut < len(names) && !out.More
+	out.Part = s.cut < s.units && !out.More
 	return out, nil
 }
 
 // search is one search as its workers share it.
 type search struct {
 	m     *matcher
-	root  *os.Root
-	names []string
-	next  atomic.Int64 // the next file to take
-	found atomic.Int64 // lines so far
-	done  atomic.Int64 // files searched
-	large atomic.Int64 // files too large to search
-	stop  atomic.Bool  // out of time, or cancelled: leave the file at hand
+	units int // what the workers take one at a time: a file, or a few
+	// look searches one of them.
+	look   func(ctx context.Context, i int, r *room) []Match
+	next   atomic.Int64 // the next unit to take
+	found  atomic.Int64 // lines so far
+	done   atomic.Int64 // files searched
+	large  atomic.Int64 // files too large to search
+	stop   atomic.Bool  // out of time, or cancelled: leave the file at hand
+	failed atomic.Bool  // something couldn't be read
 
 	big sync.Mutex // held for a file over smallFile
 
 	mu   sync.Mutex
 	hits []fileHits
-	cut  int // the first file that was left unfinished
+	cut  int // the first unit that was left unfinished
 }
 
 type fileHits struct {
-	i       int
+	i       int // the unit
 	matches []Match
 }
+
+// room is a worker's own, kept from one file to the next.
+type room struct{ buf, low []byte }
 
 // work takes files in their order until there are none, or lines enough: the
 // files taken by then are finished, so that the first MaxMatches lines are the
 // same whichever worker had which file.
-func (s *search) work() {
-	var buf, low []byte
+func (s *search) work(ctx context.Context) {
+	var r room
 	for !s.stop.Load() && s.found.Load() <= MaxMatches {
 		i := int(s.next.Add(1)) - 1
-		if i >= len(s.names) {
+		if i >= s.units {
 			return
 		}
-		ms := s.file(s.names[i], &buf, &low)
+		ms := s.look(ctx, i, &r)
 		s.mu.Lock()
 		if s.stop.Load() {
 			s.cut = min(s.cut, i)
@@ -505,15 +583,19 @@ func (s *search) work() {
 	}
 }
 
-// file searches one file.
-func (s *search) file(name string, buf, low *[]byte) []Match {
+// file searches one file, of the folder at in root.
+func (s *search) file(root *os.Root, at, name string, r *room) []Match {
+	buf, low := &r.buf, &r.low
 	if strings.ContainsRune(name, 0) {
 		return nil
 	}
 	p := filepath.FromSlash(name)
+	if at != "." {
+		p = at + string(filepath.Separator) + p // not Join, which makes another name's out of some
+	}
 	// A link isn't followed, wherever it leads; and what a link was put in
 	// place of since, the root keeps inside the folder.
-	fi, err := s.root.Lstat(p)
+	fi, err := root.Lstat(p)
 	if err != nil || !fi.Mode().IsRegular() {
 		return nil
 	}
@@ -521,7 +603,7 @@ func (s *search) file(name string, buf, low *[]byte) []Match {
 		s.large.Add(1)
 		return nil
 	}
-	fh, err := s.root.OpenFile(p, os.O_RDONLY|nonblock, 0)
+	fh, err := root.OpenFile(p, os.O_RDONLY|nonblock, 0)
 	if err != nil {
 		return nil
 	}
@@ -543,8 +625,8 @@ func (s *search) file(name string, buf, low *[]byte) []Match {
 			return nil
 		}
 		// Not the worker's room: these are let go as the search ends.
-		var room, lowRoom []byte
-		buf, low = &room, &lowRoom
+		var big room
+		buf, low = &big.buf, &big.low
 		if data, err = readUpTo(fh, buf, int(fi.Size()), MaxEncoded); err == errGrew {
 			s.large.Add(1)
 		}

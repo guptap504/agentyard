@@ -9,18 +9,23 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/guptap504/agentyard/internal/config"
 	"github.com/guptap504/agentyard/internal/control"
+	"github.com/guptap504/agentyard/internal/vcs"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
+// What's read with a look is another branch or worktree of the project's repo,
+// in its folder's place: "" is the folder itself, the others are in Places.
+
 // FileList lists a folder of the agent's project ("" = the folder itself).
-func (c *Core) FileList(agent, path string) (control.FileList, error) {
-	return c.b.FileList(c.ctx, agent, path)
+func (c *Core) FileList(agent, look, path string) (control.FileList, error) {
+	return c.b.FileList(c.ctx, agent, look, path)
 }
 
 // FileRead reads a text file of the agent's project (up to 2 MB, no NUL
@@ -29,11 +34,14 @@ func (c *Core) FileList(agent, path string) (control.FileList, error) {
 // A UTF-8 byte order mark, as many Windows programs put first in a file, is
 // left out, and FileWrite puts it back: in an editor's text it's a character
 // that nothing shows, which text typed at the top would come before.
-func (c *Core) FileRead(agent, path string) (control.FileContent, error) {
-	f, err := c.b.FileRead(c.ctx, agent, path)
+func (c *Core) FileRead(agent, look, path string) (control.FileContent, error) {
+	f, err := c.b.FileRead(c.ctx, agent, look, path)
 	if err == nil {
 		var marked bool
 		f.Content, marked = strings.CutPrefix(f.Content, byteOrderMark)
+		if look != "" { // it isn't written
+			return f, nil
+		}
 		c.mu.Lock()
 		if marked {
 			if c.marked == nil {
@@ -64,14 +72,14 @@ func (c *Core) FileWrite(agent, path, content string, base *control.FileStat) (c
 }
 
 // FileStat is a file's size and mtime, for watching it.
-func (c *Core) FileStat(agent, path string) (control.FileStat, error) {
-	return c.b.FileStat(c.ctx, agent, path)
+func (c *Core) FileStat(agent, look, path string) (control.FileStat, error) {
+	return c.b.FileStat(c.ctx, agent, look, path)
 }
 
 // FileNames is every file of the agent's project by its path in the folder,
 // less what git ignores.
-func (c *Core) FileNames(agent string) (control.FileNames, error) {
-	return c.b.FileNames(c.ctx, agent)
+func (c *Core) FileNames(agent, look string) (control.FileNames, error) {
+	return c.b.FileNames(c.ctx, agent, look)
 }
 
 // FileSearch finds a text in those files, on the project's machine: the first
@@ -80,7 +88,7 @@ func (c *Core) FileNames(agent string) (control.FileNames, error) {
 // further does; one whose query is too short to search for (q.Short) only
 // does that, which is how a search is let go of. fresh lists the project's
 // files anew: the first search after the user starts to.
-func (c *Core) FileSearch(agent string, q control.FileQuery, fresh bool) (control.FileFound, error) {
+func (c *Core) FileSearch(agent, look string, q control.FileQuery, fresh bool) (control.FileFound, error) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	c.mu.Lock()
@@ -103,19 +111,36 @@ func (c *Core) FileSearch(agent string, q control.FileQuery, fresh bool) (contro
 	} else if q.Short() {
 		return control.FileFound{Matches: []control.FileMatch{}}, nil // none to end, nothing to find
 	}
-	return c.b.FileSearch(ctx, agent, q, session, fresh)
+	return c.b.FileSearch(ctx, agent, look, q, session, fresh)
 }
 
 // GitStatus is the agent's project's repo for the git pane: its branch,
 // changes, and whether it may be changed now (not while the agent works).
-func (c *Core) GitStatus(agent string) (control.GitStatus, error) {
-	return c.b.GitStatus(c.ctx, agent)
+func (c *Core) GitStatus(agent, look string) (control.GitStatus, error) {
+	var p control.GitStatusParams
+	p.Look = look
+	return c.b.GitStatus(c.ctx, agent, p)
+}
+
+// Places are the branches and the worktrees of the agent's project's repo
+// that can be looked at, and whether there are more.
+func (c *Core) Places(agent string) (ps []vcs.Place, more bool, err error) {
+	st, err := c.b.GitStatus(c.ctx, agent, control.GitStatusParams{Places: true})
+	if err == nil && st.Places == nil { // it read the folder's status
+		if _, host, far := strings.Cut(agent, "@"); far {
+			err = fmt.Errorf("%s's agentyard is older than this one: update %s in Machines to look at its other branches", host, host)
+		} else {
+			err = errors.New("the daemon is older than this app: restart it to look at other branches (agentyard daemon restart; agents keep running)")
+		}
+	}
+	return st.Places, st.MorePlaces, err
 }
 
 // GitDiff is one file's change: staged (HEAD to the index) or not (the
-// index to the file); orig is a staged rename's old path.
-func (c *Core) GitDiff(agent, path, orig string, staged bool) (control.GitDiff, error) {
-	return c.b.GitDiff(c.ctx, agent, path, orig, staged)
+// index to the file); orig is a staged rename's old path. With a look, Since
+// is what its commits changed.
+func (c *Core) GitDiff(agent string, p control.GitDiffParams) (control.GitDiff, error) {
+	return c.b.GitDiff(c.ctx, agent, p)
 }
 
 // GitDo is one of the git pane's writes (op: stage, unstage, discard,

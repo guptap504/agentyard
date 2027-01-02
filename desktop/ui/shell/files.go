@@ -14,7 +14,7 @@ import (
 // files is a project's files to go through by name: the last one's, read
 // again each time it's opened and shown as it was meanwhile.
 type files struct {
-	agent string
+	at    app.Place
 	all   *switcher.Files // nil: not read yet
 	more  bool
 	err   string
@@ -34,9 +34,9 @@ func (sh *Shell) goFile() {
 	sh.files = &files{}
 	search := "" // as it's typed
 	read := func() {
-		agent := app.MainOf(a.View.Peek().Agent)
-		if sh.files.agent != agent {
-			sh.files = &files{agent: agent}
+		at := a.PeekPlace(app.MainOf(a.View.Peek().Agent))
+		if sh.files.at != at {
+			sh.files = &files{at: at}
 		}
 		x := sh.files
 		x.err, x.enter = "", false
@@ -46,7 +46,7 @@ func (sh *Shell) goFile() {
 			more bool
 		}
 		app.Go(a, func() (got, error) {
-			l, err := a.Core.FileNames(agent)
+			l, err := a.Core.FileNames(at.Agent, at.Look)
 			return got{switcher.NewFiles(l.Files), l.More}, err
 		}, func(g got, err error) {
 			if err != nil {
@@ -75,7 +75,9 @@ func (sh *Shell) goFile() {
 		turn int
 		out  []kit.PickGroup
 	}
-	pick := kit.Pick{Label: "Find a file", PlaceholderOf: func() string { return "Find a file in " + app.MainOf(a.View.Get().Agent) + " by its name…" }, Key: func(mods ui.Modifiers, key ui.Key) bool {
+	pick := kit.Pick{Label: "Find a file", PlaceholderOf: func() string {
+		return "Find a file in " + a.Place(app.MainOf(a.View.Get().Agent)).Title() + " by its name…"
+	}, Key: func(mods ui.Modifiers, key ui.Key) bool {
 		if x := sh.files; mods == 0 && key == ui.KeyEnter && x.all == nil && x.err == "" && search != "" {
 			x.enter = true
 			return true
@@ -97,7 +99,7 @@ func (sh *Shell) goFile() {
 			case x.all == nil:
 				return "Listing the project's files…"
 			case x.all.Len() == 0:
-				return "There are no files in this project yet."
+				return "There are no files in " + x.at.Title() + " yet."
 			}
 			return "No file matches."
 		},
@@ -156,8 +158,8 @@ func (sh *Shell) fileGroups(q string) []kit.PickGroup {
 func (sh *Shell) openFile(x *files, p string, line int) {
 	x.last = append([]string{p}, without(x.last, p)...)
 	x.last = x.last[:min(len(x.last), 5)]
-	sh.a.ShowPane(x.agent, app.Editor)
-	sh.a.OpenFile.Set(&app.OpenFile{Agent: x.agent, Path: p, Line: line})
+	sh.a.ShowPane(x.at.Agent, app.Editor)
+	sh.a.OpenFile.Set(&app.OpenFile{Agent: x.at.Agent, In: x.at, Path: p, Line: line})
 }
 
 func without(xs []string, not string) (out []string) {

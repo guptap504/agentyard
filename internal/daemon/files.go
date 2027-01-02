@@ -64,29 +64,22 @@ func (d *Daemon) projectFolder(agent string) (string, error) {
 	return s.Path, nil
 }
 
-func (d *Daemon) projectFS(agent string) (*projectfs.FS, error) {
-	folder, err := d.projectFolder(agent)
-	if err != nil {
-		return nil, err
-	}
-	return projectfs.Open(folder)
-}
-
 func (d *Daemon) FileList(ctx context.Context, p control.FileParams) (control.FileList, error) {
 	host, name, err := d.fileHost(p)
 	if err != nil {
 		return control.FileList{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.FileList
-		err := d.fileRemote(ctx, host, control.MethodFileList, control.FileParams{Agent: name, Path: p.Path}, &r)
+		err := d.fileRemote(ctx, host, control.MethodFileList, p, &r)
 		return r, err
 	}
-	fs, err := d.projectFS(name)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.FileList{}, err
 	}
-	return fs.List(p.Path)
+	return t.List(ctx, p.Path)
 }
 
 func (d *Daemon) FileRead(ctx context.Context, p control.FileParams) (control.FileContent, error) {
@@ -94,16 +87,17 @@ func (d *Daemon) FileRead(ctx context.Context, p control.FileParams) (control.Fi
 	if err != nil {
 		return control.FileContent{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.FileContent
-		err := d.fileRemote(ctx, host, control.MethodFileRead, control.FileParams{Agent: name, Path: p.Path}, &r)
+		err := d.fileRemote(ctx, host, control.MethodFileRead, p, &r)
 		return r, err
 	}
-	fs, err := d.projectFS(name)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.FileContent{}, err
 	}
-	return fs.Read(p.Path)
+	return t.Read(ctx, p.Path)
 }
 
 func (d *Daemon) FileStat(ctx context.Context, p control.FileParams) (control.FileStat, error) {
@@ -111,16 +105,17 @@ func (d *Daemon) FileStat(ctx context.Context, p control.FileParams) (control.Fi
 	if err != nil {
 		return control.FileStat{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.FileStat
-		err := d.fileRemote(ctx, host, control.MethodFileStat, control.FileParams{Agent: name, Path: p.Path}, &r)
+		err := d.fileRemote(ctx, host, control.MethodFileStat, p, &r)
 		return r, err
 	}
-	fs, err := d.projectFS(name)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.FileStat{}, err
 	}
-	return fs.Stat(p.Path)
+	return t.Stat(ctx, p.Path)
 }
 
 // FileNames is every file of a project's folder (vcs.Files).
@@ -129,22 +124,26 @@ func (d *Daemon) FileNames(ctx context.Context, p control.FileParams) (control.F
 	if err != nil {
 		return control.FileNames{}, err
 	}
+	p.Host, p.Agent = "", name
 	if host != "" {
 		var r control.FileNames
-		err := d.fileRemote(ctx, host, control.MethodFileNames, control.FileParams{Agent: name}, &r)
+		err := d.fileRemote(ctx, host, control.MethodFileNames, p, &r)
 		return r, err
 	}
-	folder, err := d.projectFolder(name)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return control.FileNames{}, err
 	}
-	return vcs.Files(ctx, folder)
+	return t.Names(ctx)
 }
 
 func (d *Daemon) FileWrite(ctx context.Context, p control.FileWriteParams) (control.FileWritten, error) {
 	host, name, err := d.fileHost(p.FileParams)
 	if err != nil {
 		return control.FileWritten{}, err
+	}
+	if p.Look != "" {
+		return control.FileWritten{}, errLookOnly
 	}
 	if why := projectfs.TooLarge(p.Content); why != "" {
 		return control.FileWritten{}, fmt.Errorf("%s isn't saved: it's %s", p.Path, why)
@@ -156,7 +155,11 @@ func (d *Daemon) FileWrite(ctx context.Context, p control.FileWriteParams) (cont
 		err := d.fileRemote(ctx, host, control.MethodFileWrite, q, &r)
 		return r, err
 	}
-	fs, err := d.projectFS(name)
+	folder, err := d.projectFolder(name)
+	if err != nil {
+		return control.FileWritten{}, err
+	}
+	fs, err := projectfs.Open(folder)
 	if err != nil {
 		return control.FileWritten{}, err
 	}
@@ -200,11 +203,11 @@ func (d *Daemon) filesFromLink(ctx context.Context, host, method string, raw jso
 // searches are the searches of projects' files under way, by the session
 // that asked for each, and the files last listed for one.
 type searches struct {
-	mu     sync.Mutex
-	by     map[string]*context.CancelFunc
-	folder string // whose names these are
-	names  vcs.Names
-	at     time.Time
+	mu    sync.Mutex
+	by    map[string]*context.CancelFunc
+	of    string // the folder, and what's looked at in it, whose names these are
+	names vcs.Names
+	at    time.Time
 }
 
 // namesFor is how long a project's list of files serves the searches typed
@@ -237,16 +240,16 @@ func (s *searches) begin(ctx context.Context, session string) (_ context.Context
 	}
 }
 
-// files is a project's files to search (vcs.Files), listed again once the
+// files is a project's files to search (vcs.Tree.Names), listed again once the
 // list is namesFor old, or now if fresh.
-func (s *searches) files(ctx context.Context, folder string, fresh bool) (vcs.Names, error) {
+func (s *searches) files(ctx context.Context, of string, t vcs.Tree, fresh bool) (vcs.Names, error) {
 	s.mu.Lock()
-	if !fresh && s.folder == folder && time.Since(s.at) < namesFor {
+	if !fresh && s.of == of && time.Since(s.at) < namesFor {
 		defer s.mu.Unlock()
 		return s.names, nil
 	}
 	s.mu.Unlock()
-	names, err := vcs.Files(ctx, folder)
+	names, err := t.Names(ctx)
 	if err == nil {
 		err = ctx.Err() // cut short, it lists what it had found
 	}
@@ -254,7 +257,7 @@ func (s *searches) files(ctx context.Context, folder string, fresh bool) (vcs.Na
 		return vcs.Names{}, err
 	}
 	s.mu.Lock()
-	s.folder, s.names, s.at = folder, names, time.Now()
+	s.of, s.names, s.at = of, names, time.Now()
 	s.mu.Unlock()
 	return names, nil
 }
@@ -289,7 +292,7 @@ func (d *Daemon) fileSearch(ctx context.Context, p control.FileSearchParams) (co
 			return none, nil
 		}
 		r := none
-		err := d.control(ctx, host, methodFileSearch, control.FileSearchParams{Agent: name, Query: p.Query, Session: p.Session, Fresh: p.Fresh}, &r)
+		err := d.control(ctx, host, methodFileSearch, control.FileSearchParams{Agent: name, Look: p.Look, Query: p.Query, Session: p.Session, Fresh: p.Fresh}, &r)
 		if err != nil && strings.Contains(err.Error(), "unknown control method") {
 			return none, fmt.Errorf("%s's agentyard is older than this one: update %s in Machines to search its files", host, host)
 		}
@@ -299,15 +302,15 @@ func (d *Daemon) fileSearch(ctx context.Context, p control.FileSearchParams) (co
 	if err != nil || p.Query.Short() {
 		return none, err
 	}
-	fs, err := projectfs.Open(folder)
+	t, err := d.tree(ctx, name, p.Look)
 	if err != nil {
 		return none, err
 	}
-	names, err := d.searches.files(ctx, folder, p.Fresh)
+	names, err := d.searches.files(ctx, folder+"\x00"+p.Look, t, p.Fresh)
 	if err != nil {
 		return none, err
 	}
-	found, err := fs.Search(ctx, names.Files, p.Query)
+	found, err := t.Search(ctx, names, p.Query)
 	found.Part = found.Part || names.More && !found.More
 	return found, err
 }

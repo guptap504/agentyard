@@ -116,11 +116,11 @@ func (e *Editor) compare() {
 		}
 		l.asked = true
 		app.Go(e.a, func() (string, error) {
-			st, err := e.a.Core.FileStat(l.Agent, l.Path)
+			st, err := e.a.Core.FileStat(l.Agent, "", l.Path)
 			if err != nil || !st.Exists {
 				return deleted, err
 			}
-			f, err := e.a.Core.FileRead(l.Agent, l.Path)
+			f, err := e.a.Core.FileRead(l.Agent, "", l.Path)
 			switch {
 			case err != nil:
 				return "", err
@@ -171,15 +171,16 @@ func (e *Editor) restore(ls ...*lost) {
 		file control.FileContent
 	}
 	app.Go(e.a, func() (n now, err error) {
-		if n.stat, err = e.a.Core.FileStat(l.Agent, l.Path); err == nil && n.stat.Exists {
-			n.file, err = e.a.Core.FileRead(l.Agent, l.Path)
+		if n.stat, err = e.a.Core.FileStat(l.Agent, "", l.Path); err == nil && n.stat.Exists {
+			n.file, err = e.a.Core.FileRead(l.Agent, "", l.Path)
 		}
 		return n, err
 	}, func(n now, err error) {
 		if err == nil {
-			err = e.session(l.Agent).recover(l.Copy, n.stat.Exists, n.file)
+			err = e.folder(l.Agent).recover(l.Copy, n.stat.Exists, n.file)
 		}
 		if err == nil {
+			e.a.LookAt(app.Place{Agent: l.Agent})
 			e.a.ShowPane(l.Agent, app.Editor)
 		}
 		next(err)

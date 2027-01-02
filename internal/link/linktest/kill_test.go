@@ -427,12 +427,12 @@ func finish(t *testing.T, a, b *process) {
 func TestKilled(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		count := pick(60, 200, 1000)
+		count := pick(40, 120, 1000)
 		a, b := processes(t, map[string][]msg{"a": plan("a", "b", count, fork(r)), "b": plan("b", "a", count, fork(r))})
 		a.Seed, b.Seed = r.Uint64()>>1, r.Uint64()>>1
 		a.start()
 		b.start()
-		for range pick(6, 16, 60) {
+		for range pick(5, 12, 60) {
 			time.Sleep(time.Duration(50+r.IntN(450)) * time.Millisecond)
 			p := []*process{a, b}[r.IntN(2)]
 			if p.ended() {

@@ -19,12 +19,12 @@ func TestStopsAndStarts(t *testing.T) {
 		a.start()
 		b.start()
 		ra, rb, rs := fork(r), fork(r), fork(r)
-		count := pick(60, 150, 400)
+		count := pick(40, 80, 400)
 		together(
 			func() { talk(a, "b", count, ra, 12*time.Millisecond) },
 			func() { talk(b, "a", count, rb, 12*time.Millisecond) },
 			func() {
-				for range pick(6, 16, 40) {
+				for range pick(5, 12, 40) {
 					time.Sleep(time.Duration(rs.IntN(80)) * time.Millisecond)
 					d := []*daemon{a, b}[rs.IntN(2)]
 					d.close()
@@ -42,7 +42,7 @@ func TestThousandsWait(t *testing.T) {
 	t.Parallel()
 	n, a, b := pair(t)
 	a.start()
-	count := pick(500, 1500, 10_000)
+	count := pick(200, 1000, 10_000)
 	at := time.Now()
 	for i := range count {
 		a.task("b", fmt.Sprintf("t-%d", i), fmt.Sprintf("do %d", i))

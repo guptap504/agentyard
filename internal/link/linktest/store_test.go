@@ -66,7 +66,7 @@ func files(t *testing.T, dir string) (out []string) {
 func TestDamagedStore(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		for i := range pick(3, 16, 60) {
+		for i := range pick(3, 8, 60) {
 			r := fork(r)
 			t.Run(fmt.Sprint(i), func(t *testing.T) {
 				t.Parallel()

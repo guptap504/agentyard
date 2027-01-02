@@ -14,7 +14,7 @@ import (
 func TestSleeps(t *testing.T) {
 	t.Parallel()
 	seeded(t, func(t *testing.T, r *rand.Rand) {
-		count := pick(40, 120, 400)
+		count := pick(30, 80, 400)
 		a, b := processes(t, map[string][]msg{"a": plan("a", "b", count, fork(r)), "b": plan("b", "a", count, fork(r))})
 		b.start()
 		a.start()

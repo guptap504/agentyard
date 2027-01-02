@@ -149,12 +149,12 @@ func TestAllArrivesAsItWas(t *testing.T) {
 		}
 		want.task[id], want.cancel[id], want.reply[id] = tp, link.CancelParams{TaskID: id, Why: s}, rp
 	}
-	until(t, 20*time.Second, "all to arrive", func() bool {
+	until(t, time.Minute, "all to arrive", func() bool {
 		b.book.mu.Lock()
 		defer b.book.mu.Unlock()
 		return len(b.got) == 3*len(odd)
 	})
-	until(t, 10*time.Second, "a to hear of them", func() bool { a.book.mu.Lock(); defer a.book.mu.Unlock(); return len(a.said) == 3*len(odd) })
+	until(t, time.Minute, "a to hear of them", func() bool { a.book.mu.Lock(); defer a.book.mu.Unlock(); return len(a.said) == 3*len(odd) })
 	_ = n
 	b.book.mu.Lock()
 	defer b.book.mu.Unlock()

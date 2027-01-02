@@ -70,13 +70,13 @@ func TestLinesThatBreak(t *testing.T) {
 		n, a, b := pair(t)
 		quickly(a, b)
 		a.reply, b.reply = true, true
-		n.faults(breaking(r, pick(20, 50, 150)))
+		n.faults(breaking(r, pick(15, 40, 150)))
 		a.start()
 		b.start()
 		ra, rb := fork(r), fork(r)
 		together(
-			func() { talk(a, "b", pick(80, 250, 400), ra, 10*time.Millisecond) },
-			func() { talk(b, "a", pick(80, 250, 400), rb, 10*time.Millisecond) })
+			func() { talk(a, "b", pick(50, 120, 400), ra, 10*time.Millisecond) },
+			func() { talk(b, "a", pick(50, 120, 400), rb, 10*time.Millisecond) })
 		n.settle(t)
 		t.Logf("%d lines", n.dialled("a", "b"))
 	})

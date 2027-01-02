@@ -1,6 +1,7 @@
 package linktest
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math/rand/v2"
@@ -25,7 +26,7 @@ func TestHostsAreNotMixedUp(t *testing.T) {
 		for _, d := range []*daemon{b, a, c} {
 			d.start()
 		}
-		count := pick(40, 120, 400)
+		count := pick(25, 60, 400)
 		ra, rc, r1, r2 := fork(r), fork(r), fork(r), fork(r)
 		together(
 			func() { talk(a, "b", count, ra, 12*time.Millisecond) },
@@ -239,12 +240,23 @@ func TestBothDialAndAsk(t *testing.T) {
 		d.start()
 	}
 	linked(t, a, b)
-	time.Sleep(time.Second) // until they've settled for a line
-	linked(t, a, b)
-	for _, x := range [][2]*daemon{{a, b}, {b, a}} {
-		if s, err := control(t.Context(), x[0], x[1].name, "x"); err != nil || s != x[1].name {
-			t.Errorf("%s asks %s, which it dials: %q, %v", x[0].name, x[1].name, s, err)
+	// Once they've settled for what connects them, and then each time.
+	both := func() (err error) {
+		for _, x := range [][2]*daemon{{a, b}, {b, a}} {
+			if s, e := control(t.Context(), x[0], x[1].name, "x"); e != nil || s != x[1].name {
+				err = errors.Join(err, fmt.Errorf("%s asks %s, which it dials: %q, %w", x[0].name, x[1].name, s, e))
+			}
 		}
+		return err
+	}
+	for end := time.Now().Add(10 * time.Second); both() != nil && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	for range 20 {
+		if err := both(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

@@ -92,7 +92,15 @@ var cuts = []struct {
 		x.w.open()
 		return nil
 	}, nil},
-	{"its sandbox dies", func(x *cutter) error { return x.sandboxDies() }, nil},
+	{"its sandbox dies", func(x *cutter) error { return x.sandboxDies() }, func(x *cutter) error {
+		// One that was idle has nothing to come back for: it's stopped, and
+		// starts when it's wanted.
+		if x.w.becomes(x.c.Name, 15*time.Second, "stopped") == nil {
+			x.up()
+			return x.w.becomes(x.c.Name, 20*time.Second, "starting", "building", "idle")
+		}
+		return nil
+	}},
 	{"rex is killed", func(x *cutter) error { return x.kill("rex") }, nil},
 }
 

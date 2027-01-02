@@ -23,8 +23,12 @@ func SocketPath(dir, name string) string { return filepath.Join(dir, "agents", n
 
 // ListenAgents opens every local agent's socket and serves it until ctx
 // ends or the broker closes. It returns once all are listening. Agents
-// that a later SetMesh adds get their socket then.
+// that a later SetMesh adds get their socket then, and a worker its own
+// once Start has made its task go on.
 func (b *Broker) ListenAgents(ctx context.Context) error {
+	if err := b.recall(); err != nil {
+		return err
+	}
 	dir := filepath.Join(b.cfg.Dir, "agents")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -34,6 +38,9 @@ func (b *Broker) ListenAgents(ctx context.Context) error {
 	agents := b.agentList()
 	b.mu.Unlock()
 	for _, a := range agents {
+		if a.worker != nil {
+			continue
+		}
 		if err := b.listenAgent(a.addr, a.spec.Name, true); err != nil {
 			b.closeListeners()
 			return err

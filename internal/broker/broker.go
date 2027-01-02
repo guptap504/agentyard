@@ -258,8 +258,8 @@ type Broker struct {
 	nSub       int
 	closed     bool
 	boxes      map[string]chan struct{} // the lock of each sandbox (lockBox), by its main agent
-	unmatched  map[string]agentRecord   // what Start has still to match
-	matching   bool                     // Start is matching agents to their windows: a record written now would lack its own
+	recs       map[string]agentRecord   // as the last daemon left them, from recall to Start
+	unmatched  map[string]agentRecord   // those of agents that Start hasn't matched to their windows yet
 	stopRex    func()
 	instance   string            // of cfg.Rex, as last seen
 	notice     string            // a mesh-wide notice badge (SetNotice)
@@ -377,18 +377,12 @@ func (b *Broker) Mesh() *config.Mesh { return b.mesh() }
 // queues and starts the delivery clock. Agents that are still running stay
 // unknown until their next hook.
 func (b *Broker) Start() error {
+	if err := b.recall(); err != nil {
+		return err
+	}
 	b.mu.Lock()
-	recs, err := b.load()
-	if err == nil {
-		b.restoreWorkers(recs)
-		b.restoreRemoved(recs)
-		b.takeLast(recs)
-		b.matching = true
-	}
+	recs := b.recs
 	b.mu.Unlock()
-	if err != nil {
-		return fmt.Errorf("broker: loading state: %w", err)
-	}
 	stop, err := b.cfg.Rex.WatchServer(b.ctx, b.onServerEvent)
 	if err != nil {
 		return fmt.Errorf("broker: rex events: %w", err)
@@ -429,16 +423,8 @@ func (b *Broker) Start() error {
 			}
 		}
 	}
-	b.unmatched = maps.Clone(recs)
 	b.mu.Unlock()
 	for _, a := range agents {
-		if a.removed { // not there yet as the others' sockets were opened
-			if err := b.listenAgent(a.addr, a.spec.Name, true); err != nil {
-				b.mu.Lock()
-				b.audit(audit.Entry{Kind: "listen_failed", Agent: a.addr, Detail: map[string]any{"error": err.Error()}})
-				b.mu.Unlock()
-			}
-		}
 		if err := b.reconcile(a, recs[a.addr], instance); err != nil {
 			return err
 		}
@@ -447,7 +433,7 @@ func (b *Broker) Start() error {
 	b.mu.Lock()
 	b.requeue()
 	b.requeuedWorkers()
-	b.matching = false
+	b.recs, b.unmatched = nil, nil
 	b.pruneLocked() // one that mesh.yaml has no more, whose window went meanwhile
 	b.persistLocked()
 	b.mu.Unlock()

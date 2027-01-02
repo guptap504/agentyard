@@ -879,6 +879,7 @@ func (b *Broker) removeWorker(addr, why string) error {
 // Callers hold mu.
 func (b *Broker) forgetLocked(addr string) {
 	delete(b.live, addr)
+	delete(b.unmatched, addr)
 	if b.cfg.Store != nil {
 		key := keyAgent + addr
 		b.saved[key] = "{}"

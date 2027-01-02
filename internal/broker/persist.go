@@ -236,7 +236,7 @@ func (b *Broker) putLocked(key string, v any) {
 // Marshalling happens here, under the lock; the Store queues the writes.
 // Callers hold mu.
 func (b *Broker) persistLocked() {
-	if b.cfg.Store == nil || b.matching {
+	if b.cfg.Store == nil {
 		return
 	}
 	// Counters first: an id is never reused, even if the task's row is lost.
@@ -255,6 +255,15 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
+	if rec, ok := b.unmatched[a.addr]; ok { // a knows nothing of its window yet
+		if statusOf(a.spec).HooksOnly() {
+			if last := a.m.Last(true); last != nil {
+				rec.Last = last
+			}
+		}
+		rec.Reserved = a.reserved
+		return rec
+	}
 	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Again: a.secondTry, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Offers: a.offers, Made: a.made, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo, Reserved: a.reserved}
 	if a.worker == nil && !a.stoppedByUser {
@@ -305,9 +314,32 @@ func (b *Broker) keepLast(a *agent, was *state.Last) (written func()) {
 	}
 }
 
+// recall takes in what the last daemon left, once. It comes before any agent
+// can say a word: a hook or a task that did would be written over it.
+func (b *Broker) recall() error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.recs != nil {
+		return nil
+	}
+	recs, err := b.load()
+	if err != nil {
+		return fmt.Errorf("broker: loading state: %w", err)
+	}
+	b.restoreWorkers(recs)
+	b.restoreRemoved(recs)
+	b.recs, b.unmatched = recs, maps.Clone(recs)
+	b.takeLast(recs)
+	for addr, r := range recs {
+		if a := b.agents[addr]; a != nil {
+			a.reserved = r.Reserved
+		}
+	}
+	return nil
+}
+
 // load reads the persisted tasks, counters and agent records. Callers hold
-// mu; Store.Load is the only blocking call, made at Start before anything
-// else runs.
+// mu; Store.Load is the only blocking call, made before anything else runs.
 func (b *Broker) load() (map[string]agentRecord, error) {
 	recs := map[string]agentRecord{}
 	if b.cfg.Store == nil {
@@ -377,6 +409,7 @@ func (b *Broker) takeLast(recs map[string]agentRecord) {
 			continue
 		}
 		r.Last = nil // in the store; recs keeps it
+		b.unmatched[addr] = r
 		b.putLocked(keyAgent+addr, r)
 	}
 }
@@ -616,7 +649,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	now := b.clk.Now()
 	a.stoppedByUser, a.secondTry = rec.StoppedByUser, rec.Again
 	a.spawnPrint, a.spawned, a.createdAs, a.offers, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Offers, rec.Isolation
-	a.made, a.reserved = rec.Made, rec.Reserved
+	a.made = rec.Made
 	if sp := rec.Spawned; sp != nil && sp.Harness == a.spec.Harness && blk.ID != "" {
 		run := *a.spec // it goes on with the plugin it was started with
 		run.Script, a.script = sp.Script, sp.Script

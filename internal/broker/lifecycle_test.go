@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/guptap504/agentyard/internal/progress"
 	"github.com/guptap504/agentyard/internal/spec"
 	"github.com/guptap504/agentyard/internal/state"
+	"github.com/guptap504/agentyard/internal/testkit"
 	"github.com/guptap504/agentyard/internal/wire"
 )
 
@@ -656,6 +658,85 @@ func TestAdoptedAsItsLastHookSaid(t *testing.T) {
 				t.Errorf("kept: %s", s)
 			}
 		})
+	}
+}
+
+// TestHeardBeforeTheStart has an agent's hook, and its message to another,
+// come as soon as the next daemon's sockets are there, which is before it has
+// matched the agents to their windows. Both are taken, and nothing of what
+// the last daemon left is lost: also not if that daemon is killed just then.
+func TestHeardBeforeTheStart(t *testing.T) {
+	for _, name := range []string{"claude", "opencode"} {
+		for _, killed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s killed=%v", name, killed), func(t *testing.T) {
+				h := newHarness(t, withStore(), func(h *harness, c *Config) {
+					h.dir = testkit.ShortDir(t)
+					c.Dir = h.dir
+					c.Store = &killStore{Store: c.Store}
+				}, withMesh("projects:\n  backend: { path: $ROOT/backend, harness: "+name+" }\n  frontend: { path: $ROOT/frontend, harness: "+name+" }\npeers:\n  backend: [frontend]\n"))
+				if err := h.b.Up("backend"); err != nil {
+					t.Fatal(err)
+				}
+				h.advance(3 * time.Second)
+				send := func() string {
+					res, err := h.b.Call(t.Context(), "backend", wire.MethodSendTask, json.RawMessage(`{"peer":"frontend","message":"Look at it.","wait":false}`), nil)
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, _ := json.Marshal(res)
+					var r struct {
+						TaskID string `json:"task_id"`
+					}
+					if err := json.Unmarshal(raw, &r); err != nil || r.TaskID == "" {
+						t.Fatalf("sent: %s", raw)
+					}
+					return r.TaskID
+				}
+				spool := filepath.Join(h.b.agents["backend"].spec.StateDir(h.cfg.Dir), wire.SpoolName) // the guest's first hook makes it
+				if err := errors.Join(os.MkdirAll(filepath.Dir(spool), 0o755), os.WriteFile(spool, nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+				first := send()
+				block := h.b.agents["backend"].block.ID
+				h.b.Close()
+				h.cfg.Store.(*killStore).Flush()
+				next := func() {
+					b, err := New(h.cfg)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h.b = b
+					t.Cleanup(b.Close)
+					if err := b.ListenAgents(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+				}
+				next()
+				if _, err := h.b.Hook("backend", wire.HookParams{Event: "turn", Events: []hn.Event{{Kind: hn.PromptSubmitted}}}, h.clk.Now()); err != nil {
+					t.Fatal(err)
+				}
+				if second := send(); second == first {
+					t.Errorf("another task got the id %s too", first)
+				}
+				h.cfg.Store.(*killStore).Flush()
+				if killed {
+					h.kill()
+					next()
+				}
+				if err := h.b.Start(); err != nil {
+					t.Fatal(err)
+				}
+				if got := h.b.agents["backend"].block.ID; got != block {
+					t.Errorf("its window is %q, and it runs in %q", got, block)
+				}
+				if st := h.state("backend"); st != state.Working && !(killed && name == "claude") {
+					t.Errorf("it's %s, and it said it works", st)
+				}
+				if h.b.tasks[first] == nil || h.b.tasks[first].To != "frontend" {
+					t.Errorf("%s is gone", first)
+				}
+			})
+		}
 	}
 }
 

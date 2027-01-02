@@ -85,6 +85,9 @@ func New(a *app.App) app.Feature {
 					out = append(out, app.Command{ID: "machine:" + g.Host + ":" + string(v.Entry), Group: "Machines", Title: called(core.Host{Name: g.Host}) + ": " + v.Title, Words: "machine " + v.Words, Icon: v.Icon,
 						Run: func() { a.ShowMachine(g.Host, v.Entry) }})
 				}
+				if g.Host != "" {
+					out = append(out, app.Command{ID: "machine-remove:" + g.Host, Group: "Machines", Title: "Remove the machine " + g.Host + "…", Words: "delete host", Icon: icon.Trash2, Run: func() { f.remove(ui.Untrack(func() core.Host { return f.at(g.Host) })) }})
+				}
 			}
 			return out
 		},

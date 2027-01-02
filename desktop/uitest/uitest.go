@@ -352,6 +352,16 @@ func (r *Rig) Machine(host string, at app.Entry) {
 	r.Settle()
 }
 
+// MachineMenu chooses an entry of a machine's menu in the sidebar.
+func (r *Rig) MachineMenu(host, entry string) {
+	r.T.Helper()
+	r.Click(cmp.Or(host, "This computer") + ": actions")
+	if err := r.ChooseMenuItem(entry); err != nil {
+		r.T.Fatal(err)
+	}
+	r.Settle()
+}
+
 // Has fails the test unless each text is on screen.
 func (r *Rig) Has(texts ...string) {
 	r.T.Helper()

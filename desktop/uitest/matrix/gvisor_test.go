@@ -78,7 +78,7 @@ func (w *world) cantIsolate(id string) string { return w.cantIsolateFor("", id) 
 
 func (w *world) cantIsolateFor(h, id string) string {
 	defer w.clear()
-	if err := w.click(cell{}.addButton()); err != nil {
+	if err := w.askForm(cell{}); err != nil {
 		return err.Error()
 	}
 	if h != "" {

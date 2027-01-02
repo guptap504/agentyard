@@ -82,7 +82,7 @@ func TestList(t *testing.T) {
 	r.Shots("machines-details-here-update")
 	r.Sys.InstallUpdate()
 	r.Until("it's installed", func() bool { return r.HasText("Restart to finish updating") })
-	r.Click("devbox: details")
+	r.MachineMenu("devbox", "Settings")
 	r.Click("Show infra@devbox")
 	if v := r.App.View.Peek(); v.Agent != "infra@devbox" {
 		t.Errorf("shows %+v", v)

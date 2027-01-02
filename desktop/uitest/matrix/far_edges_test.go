@@ -221,7 +221,7 @@ func TestRemoteEdges(t *testing.T) {
 // whyNot is what the form says of each isolation the cell's machine lacks.
 func (w *world) whyNot(c cell) (string, error) {
 	defer w.clear()
-	if err := errors.Join(w.click(c.addButton()), w.click(want{Role: "tab", Label: "Isolation & login", In: dialog})); err != nil {
+	if err := errors.Join(w.askForm(c), w.click(want{Role: "tab", Label: "Isolation & login", In: dialog})); err != nil {
 		return "", err
 	}
 	if _, err := w.find(want{Role: "radio", Label: "No isolation", In: "Isolation"}, 20*time.Second); err != nil {

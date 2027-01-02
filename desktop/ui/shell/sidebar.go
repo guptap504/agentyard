@@ -15,6 +15,7 @@ import (
 	"github.com/guptap504/agentyard/desktop/ui/icon"
 	"github.com/guptap504/agentyard/desktop/ui/keys"
 	"github.com/guptap504/agentyard/desktop/ui/kit"
+	"github.com/guptap504/agentyard/internal/control"
 	"github.com/guptap504/agentyard/internal/state"
 )
 
@@ -151,10 +152,6 @@ func (sh *Shell) item(ic *ui.SVG, text, tip string, fn func()) {
 	}), tip, "")
 }
 
-func (sh *Shell) small(ic *ui.SVG, label, chord string, fn func()) {
-	kit.IconButton(kit.XS, ic, label, chord, fn).Style(smallAct)
-}
-
 // group is a machine: its name, which opens its page, with what can be done
 // there, and its agents.
 func (sh *Shell) group(host string) {
@@ -171,6 +168,7 @@ func (sh *Shell) group(host string) {
 		}
 		return nil
 	}
+	menu := kit.Menu(func() []kit.MenuItem { return sh.machineMenu(host) })
 	ui.Column().Role(ui.RoleGroup).Label(orThis(host)).Style(kit.Wide, s.NoShrink(true), s.PaddingBottom(8)).Children(func() {
 		here := func() bool { v := a.View.Get(); return v.Kind == app.Machine && v.Host == host }
 		ui.Row().Style(kit.Row, kit.Wide, s.Height(32), s.Padding(0, 4, 0, 0), s.Gap(6), s.Radius(8), s.FontSize(12), s.FontWeight(s.Medium), s.TextColor(kit.Muted70), s.Hover(s.Background(kit.SidebarAccent)), s.Dynamic(func() s.Attr {
@@ -213,13 +211,8 @@ func (sh *Shell) group(host string) {
 					}
 				}
 			})
-			sh.small(icon.Settings2, orThis(host)+": details", "", open)
-			if host == "" {
-				sh.small(icon.Plus, "Add an agent", a.Keys.Label(keys.AddProject), func() { a.AddProject.Set(&app.AddProject{}) })
-			} else {
-				sh.small(icon.Plus, "Add an agent on "+host, "", func() { a.AddProject.Set(&app.AddProject{Host: host}) })
-			}
-		})
+			kit.IconButton(kit.XS, icon.MoreHorizontal, orThis(host)+": actions", "", func() {}).Style(smallAct).Menu(menu)
+		}).ContextMenu(menu)
 		ui.For(list, func(x string) string { return x }, sh.crew)
 		ui.Show(func() bool { return a.Loaded.Get() && len(list()) == 0 }, func() {
 			tip := "Add one for a project's folder, or without one"
@@ -229,6 +222,21 @@ func (sh *Shell) group(host string) {
 			sh.item(icon.AddProject, "Add an agent…", tip, func() { a.AddProject.Set(&app.AddProject{Host: host}) })
 		})
 	})
+}
+
+// machineMenu is what can be done with a machine from here.
+func (sh *Shell) machineMenu(host string) []kit.MenuItem {
+	a := sh.a
+	add := kit.MenuItem{Text: "Add an agent…", Run: func() { a.AddProject.Set(&app.AddProject{Host: host}) }}
+	if host == "" {
+		add.Mods, add.Key = a.Keys.Of(keys.AddProject)
+	} else {
+		add.Disabled = !slices.ContainsFunc(a.Snap.Peek().Links, func(l control.LinkInfo) bool { return l.Host == host && l.Up })
+	}
+	return []kit.MenuItem{add,
+		{Text: "Settings", Run: func() { a.ShowMachine(host, app.Overview) }},
+		{Text: "Shell", Run: func() { a.ShowMachine(host, app.Shells) }},
+	}
 }
 
 func orThis(host string) string {

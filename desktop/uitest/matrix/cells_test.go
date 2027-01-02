@@ -142,17 +142,18 @@ const dialog = "Add an agent"
 // before it takes work, as Claude Code does in a folder it has not seen.
 const usual = "opencode"
 
-// addButton is what opens the form for the cell's machine.
-func (c cell) addButton() want {
-	if c.Host != "" {
-		return want{Role: "button", Label: "Add an agent on " + c.Host}
+// askForm opens the form for the cell's machine: another one's from its page,
+// as its menu in the sidebar is the system's, which no test can reach.
+func (w *world) askForm(c cell) error {
+	if c.Host == "" {
+		return w.click(want{Role: "button", Label: "Add an agent…"})
 	}
-	return want{Role: "button", Label: "Add an agent…"}
+	return errors.Join(w.sheet(c.Host), w.click(want{Role: "button", Label: "Add an agent here"}))
 }
 
 // form fills "Add a project" in for a cell, up to the button that checks it.
 func (w *world) form(c cell, dir string) error {
-	if err := w.click(c.addButton()); err != nil {
+	if err := w.askForm(c); err != nil {
 		return err
 	}
 	in := func(role, label string) want { return want{Role: role, Label: label, In: dialog} }

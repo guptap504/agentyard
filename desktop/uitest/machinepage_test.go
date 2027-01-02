@@ -68,7 +68,7 @@ func pick(r *Rig, menu, item string) {
 	r.Settle()
 }
 
-// A machine's name and its sliders open its page, of this computer's too; the
+// A machine's name and its menu open its page, of this computer's too; the
 // one that's open is marked, and another one's opens at the same entry.
 func TestMachinePageFromTheSidebar(t *testing.T) {
 	r := New(t, Options{Mesh: fleet(0)})
@@ -86,12 +86,12 @@ func TestMachinePageFromTheSidebar(t *testing.T) {
 	onPage(r, "", app.Overview)
 	marked("This computer")
 	r.Shots("page-overview-here")
-	r.Click("devbox: details")
+	r.MachineMenu("devbox", "Settings")
 	onPage(r, "devbox", app.Overview)
 	marked("devbox")
 	r.Has("me@devbox.example.com")
 	r.Shots("page-overview")
-	r.Click("This computer: details")
+	r.MachineMenu("", "Settings")
 	onPage(r, "", app.Overview)
 	for _, v := range app.MachineViews {
 		r.Click(v.Title)
@@ -406,4 +406,33 @@ func TestMoreCodingAgentsThere(t *testing.T) {
 		}
 		return r.Daemon.Called("AddCodingAgent devbox " + free)
 	})
+}
+
+// A machine's menu in the sidebar: an agent there, its page, and its shells.
+func TestMachineMenu(t *testing.T) {
+	r := New(t)
+	r.Settle()
+	r.MachineMenu("devbox", "Shell")
+	onPage(r, "devbox", app.Shells)
+	r.MachineMenu("devbox", "Settings")
+	onPage(r, "devbox", app.Overview)
+	r.MachineMenu("", "Shell")
+	onPage(r, "", app.Shells)
+	r.MachineMenu("devbox", "Add an agent…")
+	if x := r.App.AddProject.Peek(); x == nil || x.Host != "devbox" {
+		t.Errorf("the form is for %+v", x)
+	}
+	r.Key(0, ui.KeyEscape)
+	r.Settle()
+
+	// None can be added where nothing can be asked.
+	r.Daemon.Update(func(m *coretest.Mesh) { m.Snap.Links[0].Up = false })
+	r.Until("it's away", func() bool {
+		_, s := app.HostStatus(r.App.Snap.Peek(), "devbox", time.Now())
+		return strings.Contains(s, "not linked")
+	})
+	r.Click("devbox: actions")
+	if err := r.ChooseMenuItem("Add an agent…"); err == nil {
+		t.Error("an agent can be added to a machine that isn't linked")
+	}
 }

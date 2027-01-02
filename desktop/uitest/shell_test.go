@@ -352,7 +352,7 @@ func TestKeyboardLeavesATerminal(t *testing.T) {
 					break
 				}
 			}
-			for _, want := range []string{"Home", "Add an agent", "lead", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
+			for _, want := range []string{"Home", "This computer: actions", "lead", "New shell, where web runs", "Agent actions", "Menu", "Terminal"} {
 				if !slices.Contains(stops, want) {
 					t.Errorf("Tab from there doesn't stop at %q: %q", want, stops)
 				}
@@ -1239,7 +1239,7 @@ func TestMachinesColour(t *testing.T) {
 	})
 	r.Refresh()
 	is("devbox", kit.Red, "not linked")
-	b := rect(t, r, "devbox: details")
+	b := rect(t, r, "devbox: actions")
 	r.MoveTo(ui.Point{X: 40, Y: b.Y + b.H/2}) // its name, in that row
 	r.Advance(2 * time.Second)
 	if all := strings.Join(r.Texts(), " | "); !strings.Contains(all, "devbox: not linked") || !strings.Contains(all, "connection refused") {

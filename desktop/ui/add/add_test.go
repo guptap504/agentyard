@@ -310,7 +310,7 @@ func TestAddThere(t *testing.T) {
 			"~/shop": {Path: "~/shop", Parent: "~", Git: true},
 		}
 	})
-	r.Click("Add an agent on devbox")
+	r.MachineMenu("devbox", "Add an agent…")
 	r.Has("The folder is on devbox", "goes in devbox's mesh.yaml")
 	r.Hasnt("Choose…")
 	r.Click("Browse…")
@@ -606,11 +606,11 @@ func TestOrchestratorThrownAway(t *testing.T) {
 	}
 }
 
-// One + for the three kinds, and what was filled in goes along from one to
+// One form for the three kinds, and what was filled in goes along from one to
 // another.
 func TestKinds(t *testing.T) {
 	r := rig(t)
-	r.Click("Add an agent")
+	r.MachineMenu("", "Add an agent…")
 	r.Has("Add a project", "Works in a folder", "An empty workspace, no folder", "Manages your other agents", "Folder")
 	r.Shots("kinds-project")
 	r.Fill("Folder", "/code/shop")
@@ -678,10 +678,10 @@ func TestKindsNames(t *testing.T) {
 	r.Has("7 of 9 picked", "scratch-2") // the first two scratch agents can be managed too
 }
 
-// Another machine's + adds a project there; what has no folder runs here.
+// Another machine's menu adds a project there; what has no folder runs here.
 func TestKindsElsewhere(t *testing.T) {
 	r := rig(t)
-	r.Click("Add an agent on devbox")
+	r.MachineMenu("devbox", "Add an agent…")
 	r.Fill("Folder", "/srv/shop")
 	r.Click("Scratch")
 	r.Has("on this computer")
@@ -797,7 +797,7 @@ func TestNamesAreByMachine(t *testing.T) {
 		m.Folders = map[string]uib.Dirs{"~": {Path: "~", Parent: "/home", Dirs: []uib.Dir{{Name: "shop", Git: true}}}, "~/shop": {Path: "~/shop", Parent: "~", Git: true}}
 	})
 	// On devbox: this computer's names are free, devbox's own aren't.
-	r.Click("Add an agent on devbox")
+	r.MachineMenu("devbox", "Add an agent…")
 	r.Click("Browse…")
 	r.Click("Choose shop")
 	for _, name := range []string{"web", "api", "lead"} {

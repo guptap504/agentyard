@@ -526,7 +526,7 @@ func (w *world) try(c cell) row {
 // cantLogin is why the form offers a cell no login of its own, "" if it does.
 func (w *world) cantLogin(c cell) string {
 	defer w.clear()
-	if w.click(c.addButton()) != nil ||
+	if w.askForm(c) != nil ||
 		w.choose(want{Role: "popUpButton", Label: "Agent", In: dialog}, harnessLabel(c.Harness)) != nil ||
 		w.click(want{Role: "tab", Label: "Isolation & login", In: dialog}) != nil ||
 		w.click(want{Role: "radio", Label: isolations[c.Isolation], In: "Isolation"}) != nil {

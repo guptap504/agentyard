@@ -56,7 +56,7 @@ func TestControlsKey(t *testing.T) {
 		}
 	}
 	t.Logf("Tab from the sidebar's button stops at: %q", stops)
-	for _, want := range []string{"Agents", "Add an agent", mate, "Agent actions", "Menu", terminal} {
+	for _, want := range []string{"Agents", "This computer: actions", mate, "Agent actions", "Menu", terminal} {
 		if !slices.Contains(stops, want) {
 			t.Errorf("Tab from there doesn't stop at %q", want)
 		}

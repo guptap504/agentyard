@@ -83,7 +83,7 @@ func TestLongMachineError(t *testing.T) {
 // So has a host given to an agent, and its button to remove it stays.
 func TestLongChip(t *testing.T) {
 	r := rig(t, 900, 840, nil)
-	r.Click("Add an agent")
+	r.MachineMenu("", "Add an agent…")
 	r.Click("Access")
 	host := strings.Repeat(strings.Repeat("w", 61)+".", 4) + "com" // as long as one may be: a longer one is refused
 	r.Fill("Allowed hosts", host)
@@ -129,7 +129,7 @@ func TestKeyboardStaysInADialog(t *testing.T) {
 	for _, press := range []string{"", "Review"} {
 		r := rig(t, 1320, 840, nil)
 		r.Go("web")
-		r.Click("Add an agent")
+		r.MachineMenu("", "Add an agent…")
 		if press != "" {
 			r.Click(press)
 		}
@@ -227,7 +227,7 @@ func TestLongReasonInTheSwitcher(t *testing.T) {
 // The tooltip of what the pointer rests on doesn't come up over a palette
 // opened by its keys, while the palette is being made.
 func TestTooltipUnderThePalette(t *testing.T) {
-	steps := []Step{{Do: "double", What: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW…"}, {Do: "press", What: "Add an agent on devbox"}, {Do: "press", What: "Next agent that needs you"}, {Do: "key", N: 4}}
+	steps := []Step{{Do: "double", What: "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW…"}, {Do: "press", What: "devbox: actions"}, {Do: "press", What: "Next agent that needs you"}, {Do: "key", N: 4}}
 	if _, err := play(startOf(110137), t.TempDir(), steps, nil); err != nil {
 		t.Error(err)
 	}
@@ -299,7 +299,7 @@ func TestEditorFootInANarrowWindow(t *testing.T) {
 // A project's folder has any length and no space to break at.
 func TestLongFolderInReview(t *testing.T) {
 	r := rig(t, 760, 460, nil)
-	r.Click("Add an agent")
+	r.MachineMenu("", "Add an agent…")
 	r.Fill("Folder", "/tmp/"+strings.Repeat("W", 200))
 	r.Settle()
 	r.Click("Review")

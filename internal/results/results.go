@@ -291,7 +291,7 @@ func (s *Store) Publish(agent, uploadID string, m Meta) (Result, error) {
 	if err := os.RemoveAll(to); err != nil { // one whose record was never written
 		return Result{}, err
 	}
-	if err := os.Rename(u.dir, to); err != nil {
+	if err := sys.MoveNew(u.dir, to); err != nil {
 		return Result{}, err
 	}
 	r.Versions = append(r.Versions, v)

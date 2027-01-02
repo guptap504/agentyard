@@ -17,3 +17,7 @@ func ReplaceFileIf(from, to string, ok func() error) error {
 	}
 	return os.Rename(from, to)
 }
+
+// MoveNew is os.Rename of what was just written to its place, where nothing
+// is; on Windows, also while a virus scanner looks at it.
+func MoveNew(from, to string) error { return os.Rename(from, to) }

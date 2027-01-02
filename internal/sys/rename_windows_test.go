@@ -69,3 +69,30 @@ func TestReadWaitsForAFileInUse(t *testing.T) {
 		t.Fatalf("%q %v", b, err)
 	}
 }
+
+// A folder can't be moved while a file in it is open: a new one is once it
+// isn't, and what never can be says why.
+func TestMoveNewWaitsForAScanner(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "x.new"), filepath.Join(dir, "x")
+	os.Mkdir(from, 0o755)
+	p := filepath.Join(from, "f")
+	os.WriteFile(p, []byte("new"), 0o644)
+	letGo := hold(t, p)
+	if err := os.Rename(from, to); err == nil {
+		t.Fatal("it could be moved all the same")
+	}
+	time.AfterFunc(300*time.Millisecond, letGo)
+	if err := MoveNew(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(to, "f")); string(b) != "new" {
+		t.Errorf("it has %q", b)
+	}
+	defer func(d time.Duration) { moveFor = d }(moveFor)
+	moveFor = 100 * time.Millisecond
+	defer hold(t, filepath.Join(to, "f"))()
+	if err := MoveNew(to, from); !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Errorf("got %v", err)
+	}
+}

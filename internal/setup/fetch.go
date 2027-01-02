@@ -22,6 +22,7 @@ import (
 	"github.com/ulikunitz/xz"
 
 	"github.com/guptap504/agentyard/internal/progress"
+	"github.com/guptap504/agentyard/internal/sys"
 )
 
 // fetch downloads a into a temporary file in dir and checks its
@@ -137,7 +138,7 @@ func unzip(file, dst string, strip int) error {
 	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return sys.MoveNew(tmp, dst)
 }
 
 // untarGzWith unpacks the entries rename maps to a path into dst
@@ -182,7 +183,7 @@ func untarTo(r io.Reader, dst string, rename func(string) string, part func(rel 
 	if err := os.RemoveAll(dst); err != nil {
 		return err
 	}
-	return os.Rename(tmp, dst)
+	return sys.MoveNew(tmp, dst)
 }
 
 // untar writes the entries rename maps to a path ("" skips one) under dst.

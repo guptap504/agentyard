@@ -133,7 +133,7 @@ func Keep(base, name, script string, files map[string][]byte) error {
 		if try == 0 || errors.Is(err, fs.ErrExist) {
 			_ = os.RemoveAll(dir)
 		}
-		time.Sleep(10 * time.Millisecond) // Windows: one that's read can't be replaced just then
+		time.Sleep(time.Duration(try+1) * 10 * time.Millisecond) // Windows: one that's read can't be replaced just then, nor moved
 	}
 	return err
 }

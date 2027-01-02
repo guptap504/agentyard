@@ -32,6 +32,22 @@ func ReplaceFileIf(from, to string, ok func() error) error {
 	}, func() (os.FileInfo, error) { return os.Stat(to) }, to)
 }
 
+// moveFor is how long MoveNew tries: a scanner goes through a big download file
+// by file.
+var moveFor = 15 * time.Second
+
+// MoveNew is os.Rename of a file or folder that was just written to its place,
+// where nothing is: a folder can't be moved while a virus scanner has one of
+// its new files open.
+func MoveNew(from, to string) error {
+	for end := time.Now().Add(moveFor); ; time.Sleep(50 * time.Millisecond) {
+		err := os.Rename(from, to)
+		if err == nil || !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
 func whenFree(rename func() error, stat func() (os.FileInfo, error), to string) error {
 	end := time.Now().Add(patience)
 	for {

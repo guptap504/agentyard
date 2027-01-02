@@ -359,7 +359,7 @@ func (a *agent) loginRefused() bool {
 }
 
 // startOK forgets a failed start once one succeeds. Callers hold mu.
-func (a *agent) startOK() { a.startFail = nil }
+func (a *agent) startOK() { a.startFail, a.secondTry = nil, false }
 
 // startBlocked is the failed start the agent waits on, if it isn't
 // retried by itself: the agent shows error, with nothing running.

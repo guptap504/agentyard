@@ -295,8 +295,8 @@ func TestWaitingForItsTurn(t *testing.T) {
 	}
 }
 
-// A start that takes the daemon with it (no memory left, say) is tried once:
-// that agent says so, and the others come back.
+// A start that takes the daemon with it (no memory left, say) is tried once
+// more, and then that agent says so, and the others come back.
 func TestAStartThatEndsTheDaemon(t *testing.T) {
 	h := newHarness(t, withStore(), withKillStore())
 	h.up("backend")
@@ -319,7 +319,7 @@ func TestAStartThatEndsTheDaemon(t *testing.T) {
 		h.reboot(true)
 		h.advance(time.Minute)
 	}
-	if n := launches(); n != 2 {
+	if n := launches(); n != 3 {
 		t.Errorf("backend launched %d times: each time it ended the daemon", n)
 	}
 	if l := h.live("backend"); l["state"] != "error" || !strings.Contains(fmt.Sprint(l["start_error"]), "start it again") {

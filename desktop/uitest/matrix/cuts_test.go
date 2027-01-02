@@ -41,6 +41,7 @@ func TestStartCuts(t *testing.T) {
 		if w.boxes == "" || err != nil {
 			t.Skip("AGENTYARD_MATRIX_DOCKER isn't set, or no docker here")
 		}
+		_ = os.Remove(w.in("b", "docker")) // an earlier run's
 		if err := os.Symlink(docker, w.in("b", "docker")); err != nil {
 			t.Fatal(err)
 		}

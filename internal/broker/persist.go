@@ -93,6 +93,7 @@ type agentRecord struct {
 	Current       string `json:"current,omitempty"`
 	StoppedByUser bool   `json:"stopped_by_user,omitempty"`
 	Starting      bool   `json:"starting,omitempty"` // a start was under way
+	Again         bool   `json:"again,omitempty"`    // it's the second, after one that was cut short
 	// Back: it isn't up, but is to be started: it waited its turn, or for a
 	// failed start's next try, or the daemon ended in order while starting it.
 	Back bool `json:"back,omitempty"`
@@ -249,7 +250,7 @@ func (b *Broker) persistLocked() {
 
 // recordLocked is a's record as it stands. Callers hold mu.
 func (b *Broker) recordLocked(a *agent) agentRecord {
-	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Offers: a.offers, Made: a.made, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
+	rec := agentRecord{Block: a.block, Server: b.serverOfLocked(a), Current: a.current, StoppedByUser: a.stoppedByUser, Starting: a.spawning || a.cutShort, Again: a.secondTry, Under: b.ranUnder(a), Print: a.spawnPrint, Spawned: a.spawned, Create: a.createdAs, Offers: a.offers, Made: a.made, Isolation: a.ranIn, Tabs: a.tabs, Opened: a.opened, TabCmd: a.tabCmd, SavedTabs: a.saved,
 		ForMessage: a.forMessage, Touched: a.touched, ApprovedRepo: a.okRepo, DeniedRepo: a.deniedRepo}
 	if a.worker == nil && !a.stoppedByUser {
 		rec.Back = a.relaunch && !a.spawning || a.spawning && b.closed && (a.cancelSpawn == "" || a.cancelSpawn == cancelRestart || a.cancelSpawn == cancelUp)
@@ -527,13 +528,16 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			how = "vanished"
 		}
 	}
+	// A start that was cut short is made once more, and no more than that: it
+	// may be what ended the daemon.
+	cut := rec.Starting && !rec.Back && !rec.Again
 	switch {
 	case a.worker != nil || rec.StoppedByUser:
 	case a.removed:
 		if how == "stale" {
 			how = "vanished" // it isn't started again
 		}
-	case how == "vanished" && wentDown, how == "stopped" && (rec.Back || wentDown):
+	case how == "vanished" && wentDown, how == "stopped" && (rec.Back || cut || wentDown && !rec.Starting):
 		how = "back"
 		if blk.ID != "" && !a.spec.RexInVM() && !otherDown {
 			_ = rex.CloseBlock(ctx, blk.SessionID, blk.ID) // a plain shell now, if it's there
@@ -552,7 +556,7 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 		sweep = sweep && o.block.ID == "" && b.unmatched[o.addr].Block.ID == ""
 	}
 	now := b.clk.Now()
-	a.stoppedByUser = rec.StoppedByUser
+	a.stoppedByUser, a.secondTry = rec.StoppedByUser, rec.Again
 	a.spawnPrint, a.spawned, a.createdAs, a.offers, a.ranIn = rec.Print, rec.Spawned, rec.Create, rec.Offers, rec.Isolation
 	a.made = rec.Made
 	if sp := rec.Spawned; sp != nil && sp.Harness == a.spec.Harness && blk.ID != "" {
@@ -605,7 +609,11 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 			a.cutOff, a.restartVM = blk, vmDown // as vmServerGone does
 		}
 		why := "it ran when this computer, or agentyard's Rex server, went down"
-		if !wentDown {
+		switch {
+		case cut:
+			a.secondTry = true
+			why = "agentyard ended while it was starting it"
+		case !wentDown:
 			why = "agentyard ended before it was started"
 		}
 		b.note(a.addr, progress.OpRecover, progress.StepRecover, why+": starting it again, continuing its conversation", map[string]any{"block": blk.ID})
@@ -671,9 +679,9 @@ func (b *Broker) reconcile(a *agent, rec agentRecord, instance string) error {
 	return nil
 }
 
-// cutShort is why an agent isn't up whose start never ended. It isn't
-// started again by itself: the start may be what ended the daemon.
-const cutShort = "agentyard ended while it was starting it (stopped, restarted, or out of memory): start it again"
+// cutShort is why an agent isn't up whose start never ended, twice in a row.
+// It isn't started again by itself: the start may be what ended the daemon.
+const cutShort = "agentyard ended twice while it was starting it (stopped, restarted, or out of memory): start it again"
 
 // adoptStatus reads the harness's status as it stands, for an agent just
 // adopted: no hook has come since the restart, and its own status says

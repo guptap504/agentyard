@@ -373,20 +373,36 @@ func TestStartGoesOnAfterTheDaemon(t *testing.T) {
 }
 
 // A daemon that's killed while a template is built (its computer ran out of
-// memory, say) leaves an agent that says so, not one that's just stopped as
-// if nobody had started it. It isn't started again by itself.
+// memory, say) starts the agent once more. Killed in that one too, it leaves
+// an agent that says so, not one that's just stopped as if nobody had started
+// it, and doesn't start it again by itself.
 func TestStartCutShort(t *testing.T) {
 	h := newHarness(t, withStore(), withKillStore())
-	release, over := building(h, func() {
+	cut := func(start func()) {
+		t.Helper()
+		release, over := building(h, start, false)
+		h.advance(10 * time.Second)
+		h.killed()
+		release()
+		<-over
+		h.kill() // what that start came to is written by nobody
+	}
+	up := func() {
 		if err := h.b.Up("backend"); err != nil {
 			t.Fatal(err)
 		}
-	}, false)
-	h.advance(10 * time.Second)
-	h.killed()
-	release()
-	<-over
-	h.kill() // what that start came to is written by nobody
+	}
+	cut(up)
+	h.restartBroker()
+	eventually(t, "it's up by itself", func() bool {
+		h.advance(500 * time.Millisecond)
+		return h.state("backend") == state.Idle
+	})
+	if err := h.b.Stop("backend"); err != nil {
+		t.Fatal(err)
+	}
+	cut(up) // a later one counts anew
+	cut(h.restartBroker)
 	h.restartBroker()
 	for range 2 {
 		h.advance(time.Minute)

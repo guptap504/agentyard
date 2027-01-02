@@ -373,12 +373,12 @@ var interruptions = []struct {
 		}
 	}, []state.State{state.Idle}, false},
 	{"agentyard ends", func(x *interrupted) { x.ended(); x.restartBroker() }, []state.State{state.Idle}, false},
-	{"agentyard is killed", func(x *interrupted) { x.gone(); x.restartBroker() }, []state.State{state.Error, state.Idle}, false},
+	{"agentyard is killed", func(x *interrupted) { x.gone(); x.restartBroker() }, []state.State{state.Idle}, false},
 	{"the computer goes off", func(x *interrupted) {
 		x.gone()
 		x.boxDies()
 		x.reboot(false)
-	}, []state.State{state.Error, state.Idle}, false},
+	}, []state.State{state.Idle}, false},
 	{"no disk space", func(x *interrupted) { x.s.release <- fmt.Errorf("writing: %w", syscall.ENOSPC) }, []state.State{state.Error, state.Idle}, false},
 	{"no network", func(x *interrupted) { x.s.release <- errors.New("dial tcp: lookup example.com: no such host") }, []state.State{state.Idle}, false},
 	{"its program dies", func(x *interrupted) { x.s.release <- errors.New("signal: killed") }, []state.State{state.Error, state.Idle}, false},

@@ -58,6 +58,7 @@ func (b *Broker) upIf(addr string, op progress.Op, ok func(*agent) bool) error {
 		b.startedBy(a)
 		a.relaunch, a.exiting, a.waiting = true, false, false // a /exit is over once it's stopped
 		a.forgetFailure()                                     // a person asked: try now, whatever failed before
+		a.secondTry = false
 		a.vmReset, a.freshTried, a.reopen = false, false, false
 		a.op, a.rep = op, progress.NewReporter(b.sink(), addr, op, b.clk.Now)
 		b.kick(a)

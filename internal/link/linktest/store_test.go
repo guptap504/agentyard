@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/guptap504/agentyard/internal/testkit"
 )
 
 // try has the daemon start on what there is, and says how that went. It's to
@@ -107,8 +109,8 @@ func TestDamagedStore(t *testing.T) {
 					}
 					return k
 				}
-				end := time.Now().Add(20 * time.Second)                  // each message waits for the disk, and many tests do at once
-				if _, known := flaws["damage that ends a link"]; known { // it would be waited for in vain
+				end := time.Now().Add(testkit.Patience(20 * time.Second)) // each message waits for the disk, and many tests do at once
+				if _, known := flaws["damage that ends a link"]; known {  // it would be waited for in vain
 					end = time.Now().Add(time.Second)
 				}
 				for (got("after") < 5 || got("kept") < 20 && a.waiting("b") > 0) && time.Now().Before(end) {

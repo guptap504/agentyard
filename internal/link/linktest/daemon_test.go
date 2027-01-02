@@ -630,7 +630,7 @@ func (d *daemon) task(to, id, text string) {
 // it was sent, in order for its task, and nothing that wasn't sent.
 func (n *network) settle(t *testing.T) {
 	t.Helper()
-	const still = 20 * time.Second
+	still := testkit.Patience(20 * time.Second)
 	for last, at := -1, time.Now(); ; time.Sleep(5 * time.Millisecond) {
 		open, moved := n.open()
 		if len(open) == 0 {
@@ -781,6 +781,7 @@ func linked(t *testing.T, a, b *daemon) {
 
 func until(t *testing.T, d time.Duration, what string, ok func() bool) {
 	t.Helper()
+	d = testkit.Patience(d)
 	for end := time.Now().Add(d); !ok(); time.Sleep(3 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("waited %s for %s", d, what)
@@ -791,6 +792,7 @@ func until(t *testing.T, d time.Duration, what string, ok func() bool) {
 // within fails the test, with what all goroutines do, if f takes longer.
 func within(t *testing.T, d time.Duration, what string, f func()) {
 	t.Helper()
+	d = testkit.Patience(d)
 	done := make(chan struct{})
 	go func() { defer close(done); f() }()
 	select {

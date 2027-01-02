@@ -493,7 +493,18 @@ func TestCatchUp(t *testing.T) {
 	t.Logf("%d put in %s", n, time.Since(start))
 	p.ch.fail.Store(false)
 	start = time.Now()
-	waitUntil(t, time.Minute, "all to be answered", func() bool { return p.a.Status()[0].Outbox == 0 })
+	for last, at := -1, time.Now(); ; time.Sleep(5 * time.Millisecond) { // on a slow disk it takes long, but it goes on
+		left := p.a.Status()[0].Outbox
+		if left == 0 {
+			break
+		}
+		if left != last {
+			last, at = left, time.Now()
+		}
+		if time.Since(at) > 20*time.Second {
+			t.Fatalf("%d of %d aren't answered, and nothing goes on: a %+v; b %+v", left, n, p.a.Status(), p.b.Status())
+		}
+	}
 	t.Logf("answered %s later", time.Since(start))
 }
 

@@ -23,10 +23,12 @@ jobs:
           - os: ubuntu-latest
           - os: macos-latest
           - os: windows-latest
-          # The broker's tests write most, and the disk there is slow: on a
-          # machine of their own.
+          # These tests write most, and the disk there is slow: each on a
+          # machine of its own.
           - os: windows-latest
             part: broker
+          - os: windows-latest
+            part: link
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -62,12 +64,12 @@ jobs:
         timeout-minutes: 30
         # Not in Git's bash: what it starts can read files that are in use,
         # and the tests of waiting for those would find nothing to wait for.
-        run: go test -count=1 -timeout 20m @(go list ./... | Where-Object { $_ -notlike '*/internal/broker' })
+        run: go test -count=1 -timeout 20m @(go list ./... | Where-Object { $_ -notmatch '/internal/(broker|link)(/|$)' })
 
-      - name: Test (Windows, the broker)
-        if: runner.os == 'Windows' && matrix.part == 'broker'
+      - name: Test (Windows, one part)
+        if: runner.os == 'Windows' && matrix.part
         timeout-minutes: 35
-        run: go test -count=1 -timeout 30m ./internal/broker
+        run: go test -count=1 -timeout 30m ./internal/${{ matrix.part }}/...
 
       - name: Linux builds (what Add a machine copies)
         if: runner.os != 'Windows'
@@ -87,7 +89,7 @@ jobs:
       matrix:
         engine: [docker, podman]
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       ENGINE: ${{ matrix.engine }}
     steps:

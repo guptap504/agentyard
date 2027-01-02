@@ -440,7 +440,7 @@ func newPair(t *testing.T, a, b *home) *pair {
 
 func waitUntil(t *testing.T, d time.Duration, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(d)
+	deadline := time.Now().Add(testkit.Patience(d))
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -609,7 +609,7 @@ func TestChaos(t *testing.T) {
 				if left != last {
 					last, at = left, time.Now()
 				}
-				if time.Since(at) > 30*time.Second {
+				if time.Since(at) > testkit.Patience(30*time.Second) {
 					t.Fatalf("the outboxes don't empty: a %+v; b %+v", p.a.Status(), p.b.Status())
 				}
 			}

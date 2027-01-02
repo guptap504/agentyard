@@ -31,9 +31,11 @@ func you(t *testing.T, extra ...string) string {
 	return global
 }
 
+// run has git tidy nothing up: it does that in the background, where a test
+// that looks at every file meets it.
 func run(t *testing.T, dir string, args ...string) string {
 	t.Helper()
-	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=agent", "GIT_AUTHOR_EMAIL=agent@x", "GIT_COMMITTER_NAME=agent", "GIT_COMMITTER_EMAIL=agent@x")
 	out, err := cmd.CombinedOutput()
 	if err != nil {

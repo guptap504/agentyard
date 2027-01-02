@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -90,6 +91,8 @@ type far struct {
 	mu      sync.Mutex
 	conn    net.Conn
 	down    bool
+
+	noWindows, dies atomic.Bool // b's Rex makes no window; b's harness dies as it starts
 }
 
 func newFar(t *testing.T) *far {
@@ -178,110 +181,124 @@ func (f *far) ends(evs <-chan progress.Event) progress.Event {
 // it from here is told so at once and in the same words as there, with the
 // machine's name: the answer, its row, its steps, and the task that waits.
 func TestFarStartSaysWhyItFailed(t *testing.T) {
-	defer func(d time.Duration) { openLimit = d }(openLimit)
+	was := openLimit
+	t.Cleanup(func() { openLimit = was })
 	openLimit = 15 * time.Second // five minutes, for whoever waited it out
-	f := newFar(t)
-	repo := filepath.Join(f.tmp, "repo", "y")
 	raw, _ := json.Marshal(map[string]any{"peer": "y@b", "message": "Do it", "wait": false})
-	f.builds.fails(errors.New("step 3 (install): exit status 1: E: no such package"))
-	launch := f.rex.OnLaunch
+	repo := func(f *far) string { return filepath.Join(f.tmp, "repo", "y") }
+	builds := func(err error) func(*far) { return func(f *far) { f.builds.fails(err) } }
+	renders := func(err error) func(*far) { return func(f *far) { f.harness.fails(err) } }
+	// Each on machines of their own: a start that's tried again by itself
+	// would come in between those of the next.
 	for _, c := range []struct {
 		name      string
-		breaks    func()
-		mends     func()
+		breaks    func(f *far)
+		mends     func(f *far)
 		state     state.State
 		reason    state.Reason
 		why, hint string // of the answer, the row and the steps
 		task      string // what the sender of a waiting task is told
 	}{
-		{"its setup fails", func() {}, func() {}, state.Error, state.ReasonStartFailed,
+		{"its setup fails", builds(errors.New("step 3 (install): exit status 1: E: no such package")), builds(nil), state.Error, state.ReasonStartFailed,
 			"step 3 (install): exit status 1: E: no such package", "on b, agentyard build y -v shows the build's output",
 			"can't start: its template build failed (on b, agentyard build y -v)"},
-		{"no disk space", func() {
-			f.builds.fails(&disk.ErrNoSpace{What: "build it", Path: "/v", Free: 1 << 30, Need: 5 << 30, Frees: 2 << 30})
-		}, func() {}, state.Error, state.ReasonNoDiskSpace,
+		{"no disk space", builds(&disk.ErrNoSpace{What: "build it", Path: "/v", Free: 1 << 30, Need: 5 << 30, Frees: 2 << 30}), builds(nil), state.Error, state.ReasonNoDiskSpace,
 			"not enough disk space to build it: 1.1 GB free on the volume of /v, needs about 5.4 GB; on b, agentyard clean frees 2.1 GB", "y@b starts by itself once there's room",
 			"can't start: out of disk space (1.1 GB free, needs about 5.4 GB); on b, agentyard clean frees 2.1 GB"},
-		{"a download fails", func() { f.builds.fails(errors.New("dial tcp: lookup registry.example: no such host")) }, func() { f.builds.fails(nil) }, state.Stopped, "",
+		{"a download fails", builds(errors.New("dial tcp: lookup registry.example: no such host")), builds(nil), state.Stopped, "",
 			"couldn't reach registry.example: is b's network up?", "on b, agentyard log --agent y|check b's network; it tries again by itself",
 			"its start failed (couldn't reach registry.example: is b's network up?); retrying in "},
-		{"no login", func() {
-			f.harness.fails(&signin.Error{Need: &signin.Need{Harness: "h", Label: "Some Agent", State: signin.Missing, OS: "darwin", Command: "some login"}})
-		}, func() {}, state.Error, state.ReasonNoLogin,
+		{"no login", renders(&signin.Error{Need: &signin.Need{Harness: "h", Label: "Some Agent", State: signin.Missing, OS: "darwin", Command: "some login"}}), renders(nil), state.Error, state.ReasonNoLogin,
 			"No Some Agent login was found on b", "y@b starts by itself once the login is there",
 			"can't start: it needs a login: No Some Agent login was found on b"},
-		{"no sandbox", func() {
-			f.harness.fails(fmt.Errorf("%w: this machine can't run one (agentyard setup --check says why)", spec.ErrNeedsSandbox))
-		}, func() { f.harness.fails(nil) }, state.Error, state.ReasonStartFailed,
+		{"no sandbox", renders(fmt.Errorf("%w: this machine can't run one (agentyard setup --check says why)", spec.ErrNeedsSandbox)), renders(nil), state.Error, state.ReasonStartFailed,
 			"needs a sandbox: b can't run one (on b, agentyard setup --check says why)", "agentyard log --agent y", "can't start: "},
-		{"its window can't be made", func() { f.rex.OnAnswer = func(context.Context) error { return errors.New("rex: timed out") } }, func() { f.rex.OnAnswer = nil }, state.Stopped, "",
+		{"its window can't be made", func(f *far) { f.noWindows.Store(true) }, func(f *far) { f.noWindows.Store(false) }, state.Stopped, "",
 			"rex: timed out", "on b, agentyard log --agent y|is the Rex server running? on b, agentyard status shows which one the daemon uses",
 			"its start failed (rex: timed out); retrying in "},
-		{"its harness dies", func() {
+		{"its harness dies", func(f *far) { f.dies.Store(true) }, func(f *far) { f.dies.Store(false) }, state.Error, state.ReasonStartFailed,
+			"error: b's glibc is too old", "agentyard open y@b to see its window",
+			"its start failed (the harness exited at launch (code 3): error: b's glibc is too old"},
+		{"its settings don't load", func(f *far) {
+			os.WriteFile(filepath.Join(repo(f), config.SpecFileName), []byte("nonsense: [\n"), 0o600)
+		},
+			func(f *far) { os.Remove(filepath.Join(repo(f), config.SpecFileName)) }, state.Error, state.ReasonStartFailed,
+			config.SpecFileName + ":", "on b, agentyard spec y shows the resolved spec", "can't start: its spec doesn't resolve (on b, agentyard spec y)"},
+		{"its folder is gone", func(f *far) { os.Rename(repo(f), repo(f)+"-away") }, func(f *far) { os.Rename(repo(f)+"-away", repo(f)) }, state.Error, state.ReasonNoFolder,
+			"was moved or deleted. Bring it back, or say where it is now (path: in b's mesh.yaml)", "", "can't start: its project folder isn't there"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFar(t)
+			launch := f.rex.OnLaunch
 			f.rex.OnLaunch = func(l fake.Launch) {
+				if !f.dies.Load() {
+					launch(l)
+					return
+				}
 				f.rex.SetDialog(l.Block.ID, "error: this machine's glibc is too old")
 				f.rex.ExitWith(l.Block.ID, 3)
 			}
-		}, func() { f.rex.OnLaunch = launch }, state.Error, state.ReasonStartFailed,
-			"error: b's glibc is too old", "agentyard open y@b to see its window",
-			"its start failed (the harness exited at launch (code 3): error: b's glibc is too old"},
-		{"its settings don't load", func() { os.WriteFile(filepath.Join(repo, config.SpecFileName), []byte("nonsense: [\n"), 0o600) },
-			func() { os.Remove(filepath.Join(repo, config.SpecFileName)) }, state.Error, state.ReasonStartFailed,
-			config.SpecFileName + ":", "on b, agentyard spec y shows the resolved spec", "can't start: its spec doesn't resolve (on b, agentyard spec y)"},
-		{"its folder is gone", func() { os.Rename(repo, repo+"-away") }, func() { os.Rename(repo+"-away", repo) }, state.Error, state.ReasonNoFolder,
-			"was moved or deleted. Bring it back, or say where it is now (path: in b's mesh.yaml)", "", "can't start: its project folder isn't there"},
-	} {
-		c.breaks()
-		evs, stop := f.a.d.SubscribeEvents([]string{"y@b"})
-		_, err := f.a.d.Open(f.ctx, "y@b")
-		anyOf := func(s string) bool {
-			for h := range strings.SplitSeq(c.hint, "|") {
-				if strings.Contains(s, h) {
-					return true
+			f.rex.OnAnswer = func(context.Context) error {
+				if f.noWindows.Load() {
+					return errors.New("rex: timed out")
+				}
+				return nil
+			}
+			c.breaks(f)
+			evs, stop := f.a.d.SubscribeEvents([]string{"y@b"})
+			_, err := f.a.d.Open(f.ctx, "y@b")
+			anyOf := func(s string) bool {
+				for h := range strings.SplitSeq(c.hint, "|") {
+					if strings.Contains(s, h) {
+						return true
+					}
+				}
+				return false
+			}
+			if err == nil && c.name == "its harness dies" {
+				// It was up for a moment, so there's a window to open, with its last words.
+			} else if err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) || !anyOf(err.Error()) || strings.Contains(err.Error(), "didn't start within") {
+				t.Errorf("%s: open says %v", c.name, err)
+			}
+			if e := f.ends(evs); e.Status != progress.Fail || !strings.Contains(e.Msg, c.why) || !anyOf(e.Str(progress.DetailHint)) {
+				t.Errorf("%s: its steps end with %s %q, %v", c.name, e.Status, e.Msg, e.Detail)
+			}
+			stop()
+			waitUntil(t, c.name+": its row", 10*time.Second, func() bool {
+				l := f.card()
+				return l.State == c.state && l.StateReason == c.reason && strings.Contains(l.StartError, c.why)
+			})
+			if _, err := f.a.d.Broker.Call(f.ctx, "x", wire.MethodSendTask, raw, nil); err != nil {
+				t.Fatal(err)
+			}
+			waitUntil(t, c.name+": its task", 10*time.Second, func() bool {
+				for _, tk := range f.a.d.Broker.Tasks() {
+					if strings.Contains(tk.PeerState, c.task) {
+						return true
+					}
+				}
+				return false
+			})
+			// A shell, a tab and a restart start it too.
+			if c.name == "no login" || c.name == "its folder is gone" {
+				if _, err := f.a.d.Shell(f.ctx, control.ShellParams{Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
+					t.Errorf("%s: a shell says %v", c.name, err)
+				}
+				if _, err := f.a.d.Tabs(f.ctx, control.TabsParams{Action: control.TabOpen, Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
+					t.Errorf("%s: a tab says %v", c.name, err)
 				}
 			}
-			return false
-		}
-		if err == nil && c.name == "its harness dies" {
-			// It was up for a moment, so there's a window to open, with its last words.
-		} else if err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) || !anyOf(err.Error()) || strings.Contains(err.Error(), "didn't start within") {
-			t.Errorf("%s: open says %v", c.name, err)
-		}
-		if e := f.ends(evs); e.Status != progress.Fail || !strings.Contains(e.Msg, c.why) || !anyOf(e.Str(progress.DetailHint)) {
-			t.Errorf("%s: its steps end with %s %q, %v", c.name, e.Status, e.Msg, e.Detail)
-		}
-		stop()
-		waitUntil(t, c.name+": its row", 10*time.Second, func() bool {
-			l := f.card()
-			return l.State == c.state && l.StateReason == c.reason && strings.Contains(l.StartError, c.why)
+			c.mends(f)
+			// Mended, it starts, and nothing of it stays. One that was on its
+			// way just then may still fail.
+			waitUntil(t, "y@b starting", 20*time.Second, func() bool { _, err := f.a.d.Open(f.ctx, "y@b"); return err == nil })
+			waitUntil(t, "y@b up, without a reason", 20*time.Second, func() bool {
+				l := f.card()
+				return (l.State == state.Idle || l.State == state.Working) && l.StartError == ""
+			})
 		})
-		if _, err := f.a.d.Broker.Call(f.ctx, "x", wire.MethodSendTask, raw, nil); err != nil {
-			t.Fatal(err)
-		}
-		waitUntil(t, c.name+": its task", 10*time.Second, func() bool {
-			for _, tk := range f.a.d.Broker.Tasks() {
-				if strings.Contains(tk.PeerState, c.task) {
-					return true
-				}
-			}
-			return false
-		})
-		// A shell, a tab and a restart start it too.
-		if c.name == "no login" || c.name == "its folder is gone" {
-			if _, err := f.a.d.Shell(f.ctx, control.ShellParams{Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
-				t.Errorf("%s: a shell says %v", c.name, err)
-			}
-			if _, err := f.a.d.Tabs(f.ctx, control.TabsParams{Action: control.TabOpen, Agent: "y@b"}); err == nil || !strings.HasPrefix(err.Error(), "y@b: start failed: ") || !strings.Contains(err.Error(), c.why) {
-				t.Errorf("%s: a tab says %v", c.name, err)
-			}
-		}
-		c.mends()
 	}
-	// Mended, it starts, and nothing of it stays.
-	if _, err := f.a.d.Open(f.ctx, "y@b"); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "y@b up, without a reason", 20*time.Second, func() bool { l := f.card(); return l.State == state.Idle && l.StartError == "" })
 }
 
 // The link going down while it starts isn't a failed start, and what became

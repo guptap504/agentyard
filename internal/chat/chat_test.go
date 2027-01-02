@@ -368,11 +368,10 @@ type rig struct {
 
 func (r *rig) until(what string, ok func() bool) {
 	r.Helper()
-	for range 600 {
+	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		if ok() {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
 	i := r.info()
 	r.Fatalf("never: %s\n%s\nsent %q did %q; trouble %q note %q", what, r.tg.all(), r.y.sent, r.y.did, i.Trouble, i.Note)

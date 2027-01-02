@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -390,13 +391,13 @@ func TestItEndsWithItsAgent(t *testing.T) {
 	p := r.visit("https://mine.test/")
 	p.Set(func(s *app.PageState) { s.Edited = true })
 	r.Settle()
-	asked := false
+	var asked atomic.Bool // it's asked off the window's thread
 	r.Sys.Answer = func(q native.Question) int {
-		asked = strings.Contains(q.Detail, "has text you typed")
+		asked.Store(strings.Contains(q.Detail, "has text you typed"))
 		return 1
 	}
 	r.App.Restart("web")
-	r.Until("it asks", func() bool { return asked })
+	r.Until("it asks", asked.Load)
 	if !open(r) {
 		t.Error("it closed all the same")
 	}
